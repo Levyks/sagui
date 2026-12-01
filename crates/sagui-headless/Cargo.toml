@@ -1,0 +1,21 @@
+[package]
+name = "sagui-headless"
+description = "Headless test harness, virtual clock, and command-stream capture for sagui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["a11y"]
+a11y = ["sagui-core/a11y", "sagui-widgets/a11y"]
+
+[dependencies]
+sagui-core.workspace = true
+
+[dev-dependencies]
+sagui-widgets.workspace = true

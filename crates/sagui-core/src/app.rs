@@ -1,0 +1,127 @@
+//! Platform-agnostic application builder.
+
+use crate::color::Color;
+use crate::geometry::Size;
+use crate::platform::{AppConfig, PlatformHost, TrayIconConfig, UiDispatcher};
+use crate::reactive::RwSignal;
+use crate::style::{Theme, WindowBackdrop};
+use crate::tree::View;
+
+/// Platform-agnostic builder for configuring and running a `sagui` application.
+#[derive(Default)]
+pub struct App {
+    config: AppConfig,
+}
+
+impl App {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.config.title = title.into();
+        self
+    }
+
+    pub fn size(mut self, width: f64, height: f64) -> Self {
+        self.config.size = Size::new(width, height);
+        self
+    }
+
+    /// Shows or hides the OS-native title bar & window frame (defaults to `true`).
+    ///
+    /// Set to `false` to build your own custom title bar with `window_drag_area` and `Cx` window actions;
+    /// native edge resizing and Windows 11 rounded corners/shadows remain active automatically.
+    pub fn decorations(mut self, decorations: bool) -> Self {
+        self.config.decorations = decorations;
+        self
+    }
+
+    /// Enables or disables window resizing (defaults to `true`).
+    pub fn resizable(mut self, resizable: bool) -> Self {
+        self.config.resizable = resizable;
+        self
+    }
+
+    /// Binds a reactive signal that stays in sync with the window's maximized state
+    /// (useful for flipping a custom Maximize/Restore button icon).
+    pub fn maximized_signal(mut self, signal: RwSignal<bool>) -> Self {
+        self.config.maximized_signal = Some(signal);
+        self
+    }
+
+    pub fn background(mut self, color: Color) -> Self {
+        self.config.background = Some(color);
+        self
+    }
+
+    /// Binds the application window and widget tree to a reactive `RwSignal<Theme>`.
+    pub fn theme(mut self, theme: RwSignal<Theme>) -> Self {
+        self.config.theme = Some(theme);
+        self
+    }
+
+    /// Attaches a system tray icon (requires the `tray` feature on desktop hosts).
+    pub fn tray_icon(mut self, tray: TrayIconConfig) -> Self {
+        self.config.tray = Some(tray);
+        self
+    }
+
+    /// Sets the default OS font family name (e.g. `"Inter"`, `"Arial"`, `"Consolas"`).
+    pub fn font_family(mut self, family: impl Into<String>) -> Self {
+        self.config.font_family = Some(family.into());
+        self
+    }
+
+    /// Loads custom TTF/OTF font bytes as the default font (works on desktop `sw`/`wgpu` and WASM).
+    pub fn font_bytes(mut self, bytes: impl Into<std::sync::Arc<[u8]>>) -> Self {
+        self.config.font_bytes = Some(bytes.into());
+        self
+    }
+
+    /// Sets the window icon from straight-alpha RGBA8 pixels.
+    pub fn icon_rgba(mut self, rgba: Vec<u8>, width: u32, height: u32) -> Self {
+        self.config.icon_rgba = Some((rgba, width, height));
+        self
+    }
+
+    /// Requests a Windows 11 DWM system backdrop material (Mica / Acrylic / Tabbed).
+    pub fn backdrop(mut self, backdrop: WindowBackdrop) -> Self {
+        self.config.backdrop = backdrop;
+        self
+    }
+
+    /// Registers a callback invoked when the user drops a file from the OS onto the window.
+    pub fn on_file_drop(mut self, f: impl FnMut(std::path::PathBuf) + 'static) -> Self {
+        self.config.on_file_drop = Some(Box::new(f));
+        self
+    }
+
+    /// Provides the thread-safe `UiDispatcher` once the platform event loop is initialized,
+    /// allowing background threads and timers to post updates onto the UI thread.
+    pub fn on_dispatcher_ready(mut self, f: impl FnOnce(UiDispatcher) + 'static) -> Self {
+        self.config.on_dispatcher_ready = Some(Box::new(f));
+        self
+    }
+
+    pub fn config(&self) -> &AppConfig {
+        &self.config
+    }
+
+    /// Runs the application using an explicit `PlatformHost` implementation.
+    pub fn run_with<H, V>(self, host: H, build_root: impl FnOnce() -> V + 'static)
+    where
+        H: PlatformHost,
+        V: View + 'static,
+    {
+        host.run(
+            self.config,
+            Some(Box::new(move |tree| build_root().build(tree))),
+        );
+    }
+
+    /// Runs the application without a main window (e.g. a system-tray-only utility).
+    pub fn run_windowless_with<H: PlatformHost>(self, host: H) {
+        host.run(self.config, None);
+    }
+}

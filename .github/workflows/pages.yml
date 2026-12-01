@@ -1,0 +1,70 @@
+name: Deploy sagui Docs to GitHub Pages
+
+on:
+  push:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (wasm32-unknown-unknown)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build sagui-wasm-demo (wasm32 release)
+        run: cargo build --target wasm32-unknown-unknown --release -p sagui-wasm-demo
+
+      - name: Install wasm-bindgen-cli matching Cargo.lock
+        run: |
+          WB_VER=$(grep -A1 'name = "wasm-bindgen"' Cargo.lock | grep 'version =' | head -n1 | cut -d'"' -f2)
+          echo "Installing wasm-bindgen-cli v${WB_VER}"
+          cargo install wasm-bindgen-cli --version "${WB_VER}" --locked
+
+      - name: Generate wasm-bindgen package into docs/pkg
+        run: |
+          wasm-bindgen --target web \
+            --out-dir docs/pkg \
+            target/wasm32-unknown-unknown/release/sagui_wasm_demo.wasm
+
+      - name: Fetch Inter font (SIL OFL 1.1) for crisp browser typography
+        run: |
+          if [ ! -f docs/font.ttf ]; then
+            curl -sSL "https://github.com/google/fonts/raw/main/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf" -o docs/font.ttf
+          fi
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

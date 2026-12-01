@@ -1,0 +1,321 @@
+﻿//! Headless test harness, deterministic virtual clock, and command-stream recorder for `sagui`.
+
+use sagui_core::color::Color;
+use sagui_core::event::{Event, Key, Modifiers, MouseButton};
+use sagui_core::geometry::{Point, Rect, Size};
+use sagui_core::id::NodeId;
+use sagui_core::platform::Clock;
+use sagui_core::render::{RenderCommand, RenderList, Renderer};
+use sagui_core::tree::{UiTree, View};
+use std::time::Duration;
+
+/// Deterministic clock for testing timers and animations without sleeping.
+#[derive(Debug, Default, Clone)]
+pub struct VirtualClock {
+    elapsed: Duration,
+}
+
+impl VirtualClock {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn advance(&mut self, delta: Duration) {
+        self.elapsed += delta;
+    }
+}
+
+impl Clock for VirtualClock {
+    fn now(&self) -> Duration {
+        self.elapsed
+    }
+}
+
+/// Captures recorded frames for headless assertions without needing a GPU or display server.
+#[derive(Debug, Default)]
+pub struct RecordingRenderer {
+    pub last_clear: Option<Color>,
+    pub last_size: (u32, u32),
+    pub last_dpi_scale: f64,
+    pub commands: Vec<RenderCommand>,
+    pub frames_rendered: u64,
+}
+
+impl RecordingRenderer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl Renderer for RecordingRenderer {
+    fn begin_frame(&mut self, width: u32, height: u32, dpi_scale: f64, clear: Color) {
+        self.last_size = (width, height);
+        self.last_dpi_scale = dpi_scale;
+        self.last_clear = Some(clear);
+        self.commands.clear();
+    }
+
+    fn replay(&mut self, list: &RenderList) {
+        self.commands.extend_from_slice(list.commands());
+    }
+
+    fn end_frame(&mut self) {
+        self.frames_rendered += 1;
+    }
+}
+
+/// Drives a `sagui` UI tree headlessly (no OS window, parallel-safe under `cargo test`).
+pub struct TestHarness {
+    tree: UiTree,
+    viewport: Size,
+    clear_color: Color,
+    clock: VirtualClock,
+    render_list: RenderList,
+    renderer: RecordingRenderer,
+}
+
+impl TestHarness {
+    pub fn new(root: impl View) -> Self {
+        let mut tree = UiTree::new();
+        let root_id = root.build(&mut tree);
+        tree.set_root(root_id);
+
+        let mut harness = Self {
+            tree,
+            viewport: Size::new(400.0, 300.0),
+            clear_color: Color::WHITE,
+            clock: VirtualClock::new(),
+            render_list: RenderList::new(),
+            renderer: RecordingRenderer::new(),
+        };
+        harness.pump_frame();
+        harness
+    }
+
+    pub fn with_size(mut self, width: f64, height: f64) -> Self {
+        self.viewport = Size::new(width, height);
+        self.force_frame();
+        self
+    }
+
+    fn force_frame(&mut self) {
+        self.tree.layout(self.viewport);
+        self.tree.paint(&mut self.render_list);
+        self.renderer.begin_frame(
+            self.viewport.width as u32,
+            self.viewport.height as u32,
+            self.tree.dpi_scale(),
+            self.clear_color,
+        );
+        self.renderer.replay(&self.render_list);
+        self.renderer.end_frame();
+    }
+
+    pub fn bind_theme(mut self, theme: sagui_core::reactive::RwSignal<sagui_core::style::Theme>) -> Self {
+        self.tree.bind_theme(theme);
+        self.pump_frame();
+        self
+    }
+
+    pub fn clock(&self) -> &VirtualClock {
+        &self.clock
+    }
+
+    pub fn advance_time(&mut self, delta: Duration) {
+        self.clock.advance(delta);
+        self.tree.tick_animations(self.clock.now());
+        self.pump_frame();
+    }
+
+    #[cfg(feature = "a11y")]
+    pub fn accessibility_tree(&self) -> sagui_core::accesskit::TreeUpdate {
+        self.tree.build_accessibility_update("Test Window")
+    }
+
+    #[cfg(feature = "a11y")]
+    pub fn perform_accessibility_action(&mut self, req: sagui_core::accesskit::ActionRequest) {
+        self.tree.handle_accessibility_action(&req);
+        self.pump_frame();
+    }
+
+    pub fn bounds_of(&self, id: NodeId) -> Rect {
+        self.tree.bounds(id).expect("unknown NodeId")
+    }
+
+    pub fn center_of(&self, id: NodeId) -> Point {
+        self.tree.center_of(id).expect("unknown NodeId")
+    }
+
+    pub fn focused(&self) -> Option<NodeId> {
+        self.tree.focused()
+    }
+
+    pub fn hit_test(&self, pos: Point) -> Option<NodeId> {
+        self.tree.hit_test(pos)
+    }
+
+    pub fn move_to(&mut self, pos: Point) {
+        self.tree.dispatch_event(&Event::PointerMove {
+            pos,
+            modifiers: Modifiers::empty(),
+        });
+        self.pump_frame();
+    }
+
+    pub fn click_at(&mut self, pos: Point) {
+        self.tree.dispatch_event(&Event::PointerMove {
+            pos,
+            modifiers: Modifiers::empty(),
+        });
+        self.tree.dispatch_event(&Event::PointerDown {
+            pos,
+            button: MouseButton::Left,
+            click_count: 1,
+            modifiers: Modifiers::empty(),
+        });
+        self.tree.dispatch_event(&Event::PointerUp {
+            pos,
+            button: MouseButton::Left,
+            modifiers: Modifiers::empty(),
+        });
+        self.pump_frame();
+    }
+
+    pub fn click(&mut self, id: NodeId) {
+        let center = self.center_of(id);
+        self.click_at(center);
+    }
+
+    pub fn double_click_at(&mut self, pos: Point) {
+        self.tree.dispatch_event(&Event::PointerDown {
+            pos,
+            button: MouseButton::Left,
+            click_count: 2,
+            modifiers: Modifiers::empty(),
+        });
+        self.tree.dispatch_event(&Event::PointerUp {
+            pos,
+            button: MouseButton::Left,
+            modifiers: Modifiers::empty(),
+        });
+        self.pump_frame();
+    }
+
+    pub fn take_window_commands(&mut self) -> Vec<sagui_core::tree::WindowCommand> {
+        self.tree.take_window_commands()
+    }
+
+    pub fn right_click_at(&mut self, pos: Point) {
+        self.tree.dispatch_event(&Event::PointerMove {
+            pos,
+            modifiers: Modifiers::empty(),
+        });
+        self.tree.dispatch_event(&Event::PointerDown {
+            pos,
+            button: MouseButton::Right,
+            click_count: 1,
+            modifiers: Modifiers::empty(),
+        });
+        self.tree.dispatch_event(&Event::PointerUp {
+            pos,
+            button: MouseButton::Right,
+            modifiers: Modifiers::empty(),
+        });
+        self.pump_frame();
+    }
+
+    pub fn has_open_popups(&self) -> bool {
+        self.tree.has_open_popups()
+    }
+
+    pub fn wheel_at(&mut self, pos: Point, delta_x: f64, delta_y: f64) {
+        self.tree.dispatch_event(&Event::PointerWheel {
+            pos,
+            delta_x,
+            delta_y,
+            modifiers: Modifiers::empty(),
+        });
+        self.pump_frame();
+    }
+
+    pub fn press_key(&mut self, key: Key, modifiers: Modifiers) {
+        self.tree.dispatch_event(&Event::KeyDown { key, modifiers });
+        self.tree.dispatch_event(&Event::KeyUp { key, modifiers });
+        self.pump_frame();
+    }
+
+    pub fn type_text(&mut self, text: &str) {
+        self.tree.dispatch_event(&Event::TextInput(text.to_owned()));
+        self.pump_frame();
+    }
+
+    pub fn drag(&mut self, from: Point, to: Point) {
+        self.tree.dispatch_event(&Event::PointerMove {
+            pos: from,
+            modifiers: Modifiers::empty(),
+        });
+        self.tree.dispatch_event(&Event::PointerDown {
+            pos: from,
+            button: MouseButton::Left,
+            click_count: 1,
+            modifiers: Modifiers::empty(),
+        });
+        self.tree.dispatch_event(&Event::PointerMove {
+            pos: to,
+            modifiers: Modifiers::empty(),
+        });
+        self.tree.dispatch_event(&Event::PointerUp {
+            pos: to,
+            button: MouseButton::Left,
+            modifiers: Modifiers::empty(),
+        });
+        self.pump_frame();
+    }
+
+    pub fn clipboard_text(&mut self) -> Option<String> {
+        self.tree.clipboard_mut().get_text()
+    }
+
+    pub fn set_clipboard_text(&mut self, text: &str) {
+        self.tree.clipboard_mut().set_text(text);
+    }
+
+    pub fn pump_frame(&mut self) {
+        if !self.tree.needs_redraw() {
+            return;
+        }
+        self.tree.layout(self.viewport);
+        self.tree.paint(&mut self.render_list);
+        self.renderer.begin_frame(
+            self.viewport.width as u32,
+            self.viewport.height as u32,
+            self.tree.dpi_scale(),
+            self.clear_color,
+        );
+        self.renderer.replay(&self.render_list);
+        self.renderer.end_frame();
+    }
+
+    pub fn commands(&self) -> &[RenderCommand] {
+        &self.renderer.commands
+    }
+
+    pub fn drawn_texts(&self) -> Vec<&str> {
+        self.renderer
+            .commands
+            .iter()
+            .filter_map(|cmd| match cmd {
+                RenderCommand::DrawText { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn frames_rendered(&self) -> u64 {
+        self.renderer.frames_rendered
+    }
+}
+
+
+#[cfg(test)]
+mod tests;

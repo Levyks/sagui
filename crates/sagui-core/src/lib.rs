@@ -1,0 +1,21 @@
+//! Core reactive, layout, input, and retained rendering primitives for `sagui`.
+//!
+//! This crate intentionally has zero OS, windowing, or GPU dependencies so it
+//! compiles quickly, targets WebAssembly cleanly, and runs headless tests in parallel.
+
+#[cfg(feature = "a11y")]
+pub use accesskit;
+
+pub mod animation;
+pub mod app;
+pub mod color;
+pub mod event;
+pub mod geometry;
+pub mod id;
+pub mod layout;
+pub mod platform;
+pub mod reactive;
+pub mod render;
+pub mod style;
+pub mod tree;
+pub mod view;

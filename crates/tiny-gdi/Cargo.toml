@@ -1,0 +1,17 @@
+[package]
+name = "tiny-gdi"
+description = "Lightweight native Win32 GDI/GDI+ 2D drawing canvas with zero heavy dependencies"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["windows", "gdi", "gdiplus", "2d", "graphics"]
+categories = ["graphics", "rendering::graphics-api", "os::windows-apis"]
+
+[lints]
+workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

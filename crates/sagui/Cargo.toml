@@ -1,0 +1,33 @@
+[package]
+name = "sagui"
+description = "A tiny, agile, code-first cross-platform Rust GUI framework"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["winit", "sw", "a11y", "dialogs"]
+winit = ["dep:sagui-winit"]
+wgpu = ["dep:sagui-wgpu", "sagui-winit?/wgpu"]
+sw = ["dep:sagui-sw", "sagui-winit?/sw"]
+gdi = ["dep:sagui-gdi", "sagui-winit?/gdi"]
+d2d = ["dep:sagui-d2d", "sagui-winit?/d2d"]
+a11y = ["sagui-core/a11y", "sagui-widgets/a11y", "sagui-winit?/a11y"]
+dialogs = ["sagui-winit?/dialogs"]
+headless = ["dep:sagui-headless"]
+tray = ["winit", "sagui-winit/tray"]
+
+[dependencies]
+sagui-core.workspace = true
+sagui-widgets.workspace = true
+sagui-winit = { workspace = true, optional = true }
+sagui-wgpu = { workspace = true, optional = true }
+sagui-sw = { workspace = true, optional = true }
+sagui-gdi = { workspace = true, optional = true }
+sagui-d2d = { workspace = true, optional = true }
+sagui-headless = { workspace = true, optional = true }

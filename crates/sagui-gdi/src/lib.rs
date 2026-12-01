@@ -1,0 +1,319 @@
+//! Native Win32 GDI/GDI+ `sagui` renderer backend powered by `tiny-gdi`.
+//!
+//! Uses Win32 GDI+ for antialiased shapes/rounded rects and native Win32 ClearType
+//! (`DrawTextW` / `GetTextExtentPoint32W`) for text — zero software font rasterizer
+//! overhead and ultra-low RAM usage on Windows.
+
+use sagui_core::color::{Brush, Color};
+use sagui_core::geometry::{Rect, Size};
+use sagui_core::render::{RenderCommand, RenderList, Renderer, TextMeasurer};
+use sagui_core::style::{FontFamily, FontWeight};
+use tiny_gdi::{GdiCanvas, GdiTextMeasurer as NativeTextMeasurer, RectF, Rgba};
+
+#[inline]
+fn to_rgba(c: Color) -> Rgba {
+    Rgba::new(c.r, c.g, c.b, c.a)
+}
+
+#[inline]
+fn to_rect_f(r: Rect) -> RectF {
+    RectF::new(
+        r.x0 as f32,
+        r.y0 as f32,
+        r.width() as f32,
+        r.height() as f32,
+    )
+}
+
+/// `sagui_core::render::TextMeasurer` backed by Win32 `GetTextExtentPoint32W`.
+pub struct GdiTextMeasurer {
+    inner: Option<NativeTextMeasurer>,
+}
+
+impl Default for GdiTextMeasurer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GdiTextMeasurer {
+    pub fn new() -> Self {
+        Self {
+            inner: NativeTextMeasurer::new().ok(),
+        }
+    }
+
+    pub fn with_family(family: Option<&str>) -> Self {
+        Self {
+            inner: match family {
+                Some(f) => NativeTextMeasurer::with_family(f).ok(),
+                None => NativeTextMeasurer::new().ok(),
+            },
+        }
+    }
+}
+
+impl TextMeasurer for GdiTextMeasurer {
+    fn measure_text(&self, text: &str, font_size: f64) -> Size {
+        if let Some(m) = &self.inner {
+            let sz = m.measure_text(text, font_size as f32);
+            Size::new(sz.width as f64, sz.height as f64)
+        } else {
+            let char_count = text.chars().count() as f64;
+            Size::new(char_count * font_size * 0.56, font_size * 1.25)
+        }
+    }
+}
+
+/// `sagui` renderer backed by an offscreen `tiny-gdi` DIBSection + GDI+ canvas.
+pub struct GdiRenderer {
+    canvas: Option<GdiCanvas>,
+    dpi_scale: f32,
+    default_family: String,
+    last_dirty_px: Option<(i32, i32, i32, i32)>,
+}
+
+impl Default for GdiRenderer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GdiRenderer {
+    pub fn new() -> Self {
+        Self::with_default_family(None)
+    }
+
+    pub fn with_default_family(family: Option<String>) -> Self {
+        Self {
+            canvas: None,
+            dpi_scale: 1.0,
+            default_family: family.unwrap_or_else(|| "Segoe UI".to_owned()),
+            last_dirty_px: None,
+        }
+    }
+
+    pub fn text_measurer(&self) -> GdiTextMeasurer {
+        GdiTextMeasurer::with_family(Some(&self.default_family))
+    }
+
+    /// Blits the rendered frame (or just the dirty region from the last frame) to a Win32 `HWND`.
+    pub fn present_to_hwnd(&mut self, hwnd: isize) -> bool {
+        if let Some(canvas) = &mut self.canvas {
+            canvas.present_to_hwnd(hwnd, self.last_dirty_px)
+        } else {
+            false
+        }
+    }
+
+    /// Raw 32bpp BGRA pixel slice of the backing DIBSection (useful for tests/snapshots).
+    pub fn pixels_bgra(&self) -> &[u8] {
+        self.canvas
+            .as_ref()
+            .map(GdiCanvas::pixels_bgra)
+            .unwrap_or(&[])
+    }
+}
+
+impl Renderer for GdiRenderer {
+    fn begin_frame(&mut self, width: u32, height: u32, dpi_scale: f64, clear: Color) {
+        self.begin_frame_dirty(width, height, dpi_scale, clear, None);
+    }
+
+    fn begin_frame_dirty(
+        &mut self,
+        width: u32,
+        height: u32,
+        dpi_scale: f64,
+        clear: Color,
+        dirty: Option<Rect>,
+    ) {
+        let w = width.max(1);
+        let h = height.max(1);
+        let scale = dpi_scale.max(0.5) as f32;
+        self.dpi_scale = scale;
+
+        let reallocated = match &mut self.canvas {
+            Some(c) => c.resize(w, h, scale).unwrap_or(false),
+            None => {
+                self.canvas = GdiCanvas::new(w, h, scale).ok();
+                true
+            }
+        };
+
+        let Some(canvas) = &mut self.canvas else {
+            return;
+        };
+        canvas.reset_clip();
+
+        if !reallocated {
+            if let Some(dirty_rect) = dirty {
+                let x0 = (dirty_rect.x0 as f32 * scale).floor() as i32;
+                let y0 = (dirty_rect.y0 as f32 * scale).floor() as i32;
+                let x1 = (dirty_rect.x1 as f32 * scale).ceil() as i32;
+                let y1 = (dirty_rect.y1 as f32 * scale).ceil() as i32;
+                self.last_dirty_px = Some((x0, y0, (x1 - x0).max(0), (y1 - y0).max(0)));
+                canvas.push_clip(to_rect_f(dirty_rect));
+                canvas.clear(to_rgba(clear));
+                return;
+            }
+        }
+
+        self.last_dirty_px = None;
+        canvas.clear(to_rgba(clear));
+    }
+
+    fn replay(&mut self, list: &RenderList) {
+        let Some(canvas) = &mut self.canvas else {
+            return;
+        };
+        for cmd in list.commands() {
+            match cmd {
+                RenderCommand::FillRect { rect, brush } => {
+                    let Brush::Solid(color) = *brush;
+                    canvas.fill_rect(to_rect_f(*rect), to_rgba(color));
+                }
+                RenderCommand::FillRoundedRect { rect, brush } => {
+                    let Brush::Solid(color) = *brush;
+                    let radius = rect.radii().top_left as f32;
+                    canvas.fill_rounded_rect(to_rect_f(rect.rect()), radius, to_rgba(color));
+                }
+                RenderCommand::StrokeRect { rect, brush, width } => {
+                    let Brush::Solid(color) = *brush;
+                    canvas.stroke_rect(to_rect_f(*rect), to_rgba(color), *width as f32);
+                }
+                RenderCommand::StrokeRoundedRect { rect, brush, width } => {
+                    let Brush::Solid(color) = *brush;
+                    let radius = rect.radii().top_left as f32;
+                    canvas.stroke_rounded_rect(
+                        to_rect_f(rect.rect()),
+                        radius,
+                        to_rgba(color),
+                        *width as f32,
+                    );
+                }
+                RenderCommand::DrawLine {
+                    p0,
+                    p1,
+                    color,
+                    width,
+                } => {
+                    canvas.draw_line(
+                        p0.x as f32,
+                        p0.y as f32,
+                        p1.x as f32,
+                        p1.y as f32,
+                        to_rgba(*color),
+                        *width as f32,
+                    );
+                }
+                RenderCommand::FillCircle {
+                    center,
+                    radius,
+                    color,
+                } => {
+                    canvas.fill_circle(
+                        center.x as f32,
+                        center.y as f32,
+                        *radius as f32,
+                        to_rgba(*color),
+                    );
+                }
+                RenderCommand::StrokeCircle {
+                    center,
+                    radius,
+                    color,
+                    width,
+                } => {
+                    canvas.stroke_circle(
+                        center.x as f32,
+                        center.y as f32,
+                        *radius as f32,
+                        to_rgba(*color),
+                        *width as f32,
+                    );
+                }
+                RenderCommand::DrawImage { rect, image } => {
+                    canvas.draw_image_rgba(to_rect_f(*rect), image.width, image.height, &image.rgba);
+                }
+                RenderCommand::DrawText {
+                    text,
+                    origin,
+                    font_size,
+                    font,
+                    color,
+                } => {
+                    let family = match &font.family {
+                        FontFamily::System => self.default_family.as_str(),
+                        FontFamily::Monospace => "Consolas",
+                        FontFamily::Named(n) => n.as_ref(),
+                    };
+                    let bold = font.weight == FontWeight::Bold;
+                    canvas.draw_text_styled(
+                        text,
+                        origin.x as f32,
+                        origin.y as f32,
+                        *font_size as f32,
+                        family,
+                        bold,
+                        to_rgba(*color),
+                    );
+                }
+                RenderCommand::PushClip(rect) => {
+                    canvas.push_clip(to_rect_f(*rect));
+                }
+                RenderCommand::PopClip => {
+                    canvas.pop_clip();
+                }
+                RenderCommand::PushTransform(_) | RenderCommand::PopTransform => {}
+            }
+        }
+    }
+
+    fn end_frame(&mut self) {
+        if let Some(canvas) = &mut self.canvas {
+            canvas.reset_clip();
+            canvas.flush();
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use sagui_core::geometry::{Point, RoundedRect};
+
+    #[test]
+    fn gdi_renderer_replays_render_list_and_dirty_rect() {
+        let mut renderer = GdiRenderer::new();
+        let mut list = RenderList::new();
+        list.push(RenderCommand::FillRoundedRect {
+            rect: RoundedRect::from_rect(Rect::new(10.0, 10.0, 70.0, 40.0), 6.0),
+            brush: Brush::Solid(Color::rgb(30, 120, 230)),
+        });
+        list.push(RenderCommand::DrawText {
+            text: "GDI".to_string(),
+            origin: Point::new(20.0, 18.0),
+            font_size: 14.0,
+            font: Default::default(),
+            color: Color::WHITE,
+        });
+
+        renderer.begin_frame(120, 60, 1.0, Color::WHITE);
+        renderer.replay(&list);
+        renderer.end_frame();
+        assert_eq!(renderer.pixels_bgra().len(), 120 * 60 * 4);
+
+        // Partial dirty repaint inside (0, 0, 50, 50)
+        renderer.begin_frame_dirty(
+            120,
+            60,
+            1.0,
+            Color::WHITE,
+            Some(Rect::new(0.0, 0.0, 50.0, 50.0)),
+        );
+        renderer.replay(&list);
+        renderer.end_frame();
+        assert_eq!(renderer.last_dirty_px, Some((0, 0, 50, 50)));
+    }
+}

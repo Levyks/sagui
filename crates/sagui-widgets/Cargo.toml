@@ -1,0 +1,19 @@
+[package]
+name = "sagui-widgets"
+description = "Built-in desktop controls and layout panels for sagui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+a11y = ["sagui-core/a11y"]
+
+[dependencies]
+rustc-hash.workspace = true
+sagui-core.workspace = true
+smallvec.workspace = true

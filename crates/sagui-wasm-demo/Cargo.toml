@@ -1,0 +1,23 @@
+[package]
+name = "sagui-wasm-demo"
+description = "WebAssembly interactive component catalog and browser demo for sagui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+sagui = { path = "../sagui", default-features = false, features = ["winit", "sw"] }
+sagui-core.workspace = true
+rustc-hash.workspace = true
+smallvec.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"

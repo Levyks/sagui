@@ -1,0 +1,162 @@
+use sagui_core::color::Color;
+use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
+use sagui_core::id::NodeId;
+use sagui_core::render::PaintCx;
+use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, ViewTuple, Widget};
+
+pub struct WrapPanel<C> {
+    h_spacing: f64,
+    v_spacing: f64,
+    padding: Insets,
+    background: Option<Color>,
+    children: C,
+}
+
+/// Flows children left-to-right and wraps onto new rows when available width is exceeded.
+pub fn wrap_panel<C: ViewTuple>(children: C) -> WrapPanel<C> {
+    WrapPanel {
+        h_spacing: 0.0,
+        v_spacing: 0.0,
+        padding: Insets::ZERO,
+        background: None,
+        children,
+    }
+}
+
+impl<C> WrapPanel<C> {
+    pub fn spacing(mut self, spacing: f64) -> Self {
+        self.h_spacing = spacing;
+        self.v_spacing = spacing;
+        self
+    }
+
+    pub fn spacing_xy(mut self, h: f64, v: f64) -> Self {
+        self.h_spacing = h;
+        self.v_spacing = v;
+        self
+    }
+
+    pub fn padding(mut self, padding: impl Into<Insets>) -> Self {
+        self.padding = padding.into();
+        self
+    }
+
+    pub fn background(mut self, color: Color) -> Self {
+        self.background = Some(color);
+        self
+    }
+}
+
+struct WrapPanelWidget {
+    h_spacing: f64,
+    v_spacing: f64,
+    padding: Insets,
+    background: Option<Color>,
+    child_sizes: Vec<Size>,
+}
+
+impl<C: ViewTuple> View for WrapPanel<C> {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        let ids = self.children.build_all(tree);
+        tree.insert_widget(
+            WrapPanelWidget {
+                h_spacing: self.h_spacing,
+                v_spacing: self.v_spacing,
+                padding: self.padding,
+                background: self.background,
+                child_sizes: Vec::new(),
+            },
+            ids,
+        )
+    }
+}
+
+impl Widget for WrapPanelWidget {
+    fn measure(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        children: &[NodeId],
+        constraints: BoxConstraints,
+    ) -> Size {
+        self.child_sizes.clear();
+        let max_w = (constraints.max.width - self.padding.x_value()).max(0.0);
+        let child_constraints = BoxConstraints::loose(Size::new(max_w, f64::INFINITY));
+
+        let mut line_w = 0.0_f64;
+        let mut line_h = 0.0_f64;
+        let mut total_w = 0.0_f64;
+        let mut total_h = 0.0_f64;
+        let mut items_on_line = 0usize;
+
+        for &child in children {
+            let size = cx.measure_child(child, child_constraints);
+            self.child_sizes.push(size);
+
+            let needed = if items_on_line > 0 {
+                self.h_spacing + size.width
+            } else {
+                size.width
+            };
+
+            if items_on_line > 0 && line_w + needed > max_w {
+                total_w = total_w.max(line_w);
+                total_h += line_h + self.v_spacing;
+                line_w = size.width;
+                line_h = size.height;
+                items_on_line = 1;
+            } else {
+                line_w += needed;
+                line_h = line_h.max(size.height);
+                items_on_line += 1;
+            }
+        }
+
+        if items_on_line > 0 {
+            total_w = total_w.max(line_w);
+            total_h += line_h;
+        }
+
+        Size::new(
+            total_w + self.padding.x_value(),
+            total_h + self.padding.y_value(),
+        )
+    }
+
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        let max_w = (bounds.width() - self.padding.x_value()).max(0.0);
+        let origin_x = bounds.x0 + self.padding.x0;
+        let mut x = origin_x;
+        let mut y = bounds.y0 + self.padding.y0;
+        let mut line_h = 0.0_f64;
+        let mut items_on_line = 0usize;
+
+        for (i, &child) in children.iter().enumerate() {
+            let size = self.child_sizes.get(i).copied().unwrap_or(Size::ZERO);
+            let next_x = if items_on_line > 0 {
+                x + self.h_spacing
+            } else {
+                x
+            };
+
+            if items_on_line > 0 && (next_x - origin_x) + size.width > max_w {
+                y += line_h + self.v_spacing;
+                x = origin_x;
+                line_h = 0.0;
+                items_on_line = 0;
+            } else {
+                x = next_x;
+            }
+
+            cx.arrange_child(child, Rect::from_origin_size(Point::new(x, y), size));
+            x += size.width;
+            line_h = line_h.max(size.height);
+            items_on_line += 1;
+        }
+    }
+
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
+        if let Some(bg) = self.background {
+            cx.fill_rect(bounds, bg);
+        }
+    }
+}

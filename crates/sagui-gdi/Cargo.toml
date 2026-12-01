@@ -1,0 +1,15 @@
+[package]
+name = "sagui-gdi"
+description = "Native Win32 GDI/GDI+ renderer backend for sagui powered by tiny-gdi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sagui-core.workspace = true
+tiny-gdi.workspace = true

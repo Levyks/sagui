@@ -1,0 +1,233 @@
+//! Multi-backend window renderer abstraction (`Software`, `Gdi`, `Direct2D`, `Wgpu`).
+
+use sagui_core::color::Color;
+use sagui_core::geometry::Rect;
+use sagui_core::render::{RenderList, TextMeasurer};
+use std::sync::Arc;
+use winit::window::Window;
+
+#[cfg(any(feature = "sw", all(feature = "gdi", windows), all(feature = "d2d", windows)))]
+use sagui_core::render::Renderer as _;
+
+/// Selects which rendering backend `WinitPlatformHost` uses for windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderBackend {
+    /// CPU software renderer (`tiny-skia` + `swash` + `softbuffer`).
+    #[cfg(feature = "sw")]
+    Software,
+    /// Native Win32 GDI/GDI+ renderer (`tiny-gdi` + ClearType).
+    #[cfg(all(feature = "gdi", windows))]
+    Gdi,
+    /// Native Win32 Direct2D + DirectWrite GPU renderer (`sagui-d2d`).
+    #[cfg(all(feature = "d2d", windows))]
+    Direct2D,
+    /// GPU-accelerated renderer (`wgpu` — DX12 / Metal / Vulkan).
+    #[cfg(feature = "wgpu")]
+    Wgpu,
+}
+
+impl RenderBackend {
+    /// Returns the default compiled backend (`Software` > `Direct2D` > `Gdi` > `Wgpu`).
+    #[allow(unreachable_code)]
+    pub fn default_backend() -> Option<Self> {
+        #[cfg(feature = "sw")]
+        {
+            return Some(Self::Software);
+        }
+        #[cfg(all(feature = "d2d", windows))]
+        {
+            return Some(Self::Direct2D);
+        }
+        #[cfg(all(feature = "gdi", windows))]
+        {
+            return Some(Self::Gdi);
+        }
+        #[cfg(feature = "wgpu")]
+        {
+            return Some(Self::Wgpu);
+        }
+        None
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            #[cfg(feature = "sw")]
+            Self::Software => "sw",
+            #[cfg(all(feature = "gdi", windows))]
+            Self::Gdi => "gdi",
+            #[cfg(all(feature = "d2d", windows))]
+            Self::Direct2D => "d2d",
+            #[cfg(feature = "wgpu")]
+            Self::Wgpu => "wgpu",
+        }
+    }
+
+    /// Creates a `TextMeasurer` matching this backend's font engine.
+    pub fn create_text_measurer(
+        self,
+        font_family: Option<&str>,
+        font_bytes: Option<Arc<[u8]>>,
+    ) -> Box<dyn TextMeasurer> {
+        let _ = (font_family, &font_bytes);
+        match self {
+            #[cfg(feature = "sw")]
+            Self::Software => {
+                let font = font_bytes
+                    .and_then(sagui_sw::FontData::from_arc)
+                    .or_else(sagui_sw::load_default_system_font);
+                Box::new(sagui_sw::SwashTextMeasurer::new(font))
+            }
+            #[cfg(all(feature = "gdi", windows))]
+            Self::Gdi => Box::new(sagui_gdi::GdiTextMeasurer::with_family(font_family)),
+            #[cfg(all(feature = "d2d", windows))]
+            Self::Direct2D => Box::new(sagui_d2d::D2dTextMeasurer::with_family(font_family)),
+            #[cfg(feature = "wgpu")]
+            Self::Wgpu => {
+                let font = font_bytes
+                    .and_then(sagui_wgpu::FontData::from_arc)
+                    .or_else(sagui_wgpu::load_default_system_font);
+                Box::new(sagui_wgpu::WgpuTextMeasurer::new(font))
+            }
+        }
+    }
+}
+
+pub(crate) enum WindowRenderer {
+    #[cfg(feature = "sw")]
+    Software {
+        renderer: sagui_sw::SoftwareRenderer,
+        surface: sagui_sw::softbuffer::Surface<Arc<Window>, Arc<Window>>,
+        last_size: (u32, u32),
+    },
+    #[cfg(all(feature = "gdi", windows))]
+    Gdi {
+        renderer: sagui_gdi::GdiRenderer,
+        hwnd: isize,
+    },
+    #[cfg(all(feature = "d2d", windows))]
+    Direct2D {
+        renderer: sagui_d2d::D2dRenderer,
+    },
+    #[cfg(feature = "wgpu")]
+    Wgpu {
+        renderer: sagui_wgpu::WgpuRenderer,
+    },
+}
+
+impl WindowRenderer {
+    pub(crate) fn create(
+        backend: RenderBackend,
+        window: Arc<Window>,
+        width: u32,
+        height: u32,
+        font_family: Option<String>,
+        font_bytes: Option<Arc<[u8]>>,
+    ) -> Option<Self> {
+        let _ = (&window, width, height, &font_family, &font_bytes);
+        match backend {
+            #[cfg(feature = "sw")]
+            RenderBackend::Software => {
+                let context = sagui_sw::softbuffer::Context::new(window.clone()).ok()?;
+                let surface = sagui_sw::softbuffer::Surface::new(&context, window).ok()?;
+                Some(Self::Software {
+                    renderer: sagui_sw::SoftwareRenderer::with_font_bytes(font_bytes),
+                    surface,
+                    last_size: (0, 0),
+                })
+            }
+            #[cfg(all(feature = "gdi", windows))]
+            RenderBackend::Gdi => {
+                use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                let hwnd = match window.window_handle().ok()?.as_raw() {
+                    RawWindowHandle::Win32(h) => h.hwnd.get(),
+                    _ => return None,
+                };
+                Some(Self::Gdi {
+                    renderer: sagui_gdi::GdiRenderer::with_default_family(font_family),
+                    hwnd,
+                })
+            }
+            #[cfg(all(feature = "d2d", windows))]
+            RenderBackend::Direct2D => {
+                use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                let hwnd = match window.window_handle().ok()?.as_raw() {
+                    RawWindowHandle::Win32(h) => h.hwnd.get(),
+                    _ => return None,
+                };
+                let renderer = sagui_d2d::D2dRenderer::with_default_family(
+                    hwnd,
+                    width.max(1),
+                    height.max(1),
+                    font_family,
+                )
+                .ok()?;
+                Some(Self::Direct2D { renderer })
+            }
+            #[cfg(feature = "wgpu")]
+            RenderBackend::Wgpu => {
+                let renderer = sagui_wgpu::WgpuRenderer::new_with_font(
+                    window,
+                    width.max(1),
+                    height.max(1),
+                    font_bytes,
+                )
+                .ok()?;
+                Some(Self::Wgpu { renderer })
+            }
+        }
+    }
+
+    pub(crate) fn render_frame(
+        &mut self,
+        width: u32,
+        height: u32,
+        scale: f64,
+        clear: Color,
+        dirty: Option<Rect>,
+        list: &RenderList,
+    ) {
+        let _ = (width, height, scale, clear, dirty, list);
+        match self {
+            #[cfg(feature = "sw")]
+            Self::Software {
+                renderer,
+                surface,
+                last_size,
+            } => {
+                renderer.begin_frame_dirty(width, height, scale, clear, dirty);
+                renderer.replay(list);
+                renderer.end_frame();
+                if let (Some(w), Some(h)) = (
+                    std::num::NonZeroU32::new(width),
+                    std::num::NonZeroU32::new(height),
+                ) {
+                    if *last_size != (width, height) {
+                        let _ = surface.resize(w, h);
+                        *last_size = (width, height);
+                    }
+                    if let Ok(mut buffer) = surface.buffer_mut() {
+                        renderer.copy_to_softbuffer(&mut buffer);
+                        let _ = buffer.present();
+                    }
+                }
+            }
+            #[cfg(all(feature = "gdi", windows))]
+            Self::Gdi { renderer, hwnd } => {
+                renderer.begin_frame_dirty(width, height, scale, clear, dirty);
+                renderer.replay(list);
+                renderer.end_frame();
+                renderer.present_to_hwnd(*hwnd);
+            }
+            #[cfg(all(feature = "d2d", windows))]
+            Self::Direct2D { renderer } => {
+                renderer.begin_frame_dirty(width, height, scale, clear, dirty);
+                renderer.replay(list);
+                renderer.end_frame();
+            }
+            #[cfg(feature = "wgpu")]
+            Self::Wgpu { renderer } => {
+                renderer.render_and_present(width, height, scale, clear, list);
+            }
+        }
+    }
+}

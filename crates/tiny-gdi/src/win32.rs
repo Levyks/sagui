@@ -1,0 +1,726 @@
+//! Native Win32 GDI + GDI+ implementation for `tiny-gdi`.
+
+use crate::{GdiError, RectF, Rgba, SizeF};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::ptr::null_mut;
+use std::sync::OnceLock;
+use windows_sys::Win32::Foundation::{HWND, RECT, SIZE};
+use windows_sys::Win32::Graphics::Gdi::{
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
+    CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateRectRgn, DIB_RGB_COLORS, DT_LEFT,
+    DT_NOPREFIX, DT_SINGLELINE, DT_TOP, DeleteDC, DeleteObject, DrawTextW, FF_SWISS, FW_BOLD,
+    FW_NORMAL, GetDC, GetTextExtentPoint32W, HBITMAP, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, RGBQUAD,
+    ReleaseDC, SRCCOPY, SelectClipRgn, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+};
+use windows_sys::Win32::Graphics::GdiPlus::{
+    CombineModeReplace, CompositingModeSourceCopy, CompositingModeSourceOver, FillModeAlternate,
+    FlushIntentionSync, GdipAddPathArc, GdipClosePathFigure, GdipCreateBitmapFromScan0,
+    GdipCreateFromHDC, GdipCreatePath, GdipCreatePen1, GdipCreateSolidFill, GdipDeleteBrush,
+    GdipDeleteGraphics, GdipDeletePath, GdipDeletePen, GdipDisposeImage, GdipDrawEllipse,
+    GdipDrawImageRect, GdipDrawLine, GdipDrawPath, GdipDrawRectangle, GdipFillEllipse,
+    GdipFillPath, GdipFillRectangle, GdipFlush, GdipGraphicsClear, GdipResetClip, GdipSetClipRect,
+    GdipSetCompositingMode, GdipSetPenColor, GdipSetPenWidth, GdipSetPixelOffsetMode,
+    GdipSetSmoothingMode, GdipSetSolidFillColor, GdiplusStartup, GdiplusStartupInput, GpBitmap,
+    GpBrush, GpGraphics, GpImage, GpPath, GpPen, GpSolidFill, PixelOffsetModeHalf,
+    PixelOffsetModeNone, SmoothingModeAntiAlias, SmoothingModeNone, UnitPixel,
+};
+
+pub use windows_sys::Win32::Foundation::HWND as Win32Hwnd;
+pub use windows_sys::Win32::Graphics::Gdi::HDC as Win32Hdc;
+
+static GDIPLUS_TOKEN: OnceLock<usize> = OnceLock::new();
+
+fn ensure_gdiplus() -> Result<(), GdiError> {
+    if GDIPLUS_TOKEN.get().is_some() {
+        return Ok(());
+    }
+    let input = GdiplusStartupInput {
+        GdiplusVersion: 1,
+        DebugEventCallback: 0,
+        SuppressBackgroundThread: 0,
+        SuppressExternalCodecs: 0,
+    };
+    let mut token: usize = 0;
+    let status = unsafe { GdiplusStartup(&mut token, &input, null_mut()) };
+    if status != 0 {
+        return Err(GdiError::InitFailed);
+    }
+    let _ = GDIPLUS_TOKEN.set(token);
+    Ok(())
+}
+
+fn create_gdi_font(family: &str, pixel_height: i32, bold: bool) -> HFONT {
+    let mut face: [u16; 32] = [0; 32];
+    for (dst, src) in face.iter_mut().take(31).zip(family.encode_utf16()) {
+        *dst = src;
+    }
+    unsafe {
+        CreateFontW(
+            -pixel_height.max(1),
+            0,
+            0,
+            0,
+            if bold { FW_BOLD as i32 } else { FW_NORMAL as i32 },
+            0,
+            0,
+            0,
+            1, // DEFAULT_CHARSET
+            OUT_DEFAULT_PRECIS as u32,
+            CLIP_DEFAULT_PRECIS as u32,
+            CLEARTYPE_QUALITY as u32,
+            FF_SWISS as u32,
+            face.as_ptr(),
+        )
+    }
+}
+
+fn encode_utf16(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+fn create_rounded_rect_path(rect: RectF, radius: f32) -> *mut GpPath {
+    let mut path: *mut GpPath = null_mut();
+    unsafe {
+        if GdipCreatePath(FillModeAlternate, &mut path) != 0 || path.is_null() {
+            return null_mut();
+        }
+        let max_r = (rect.width * 0.5).min(rect.height * 0.5).max(0.0);
+        let r = radius.clamp(0.0, max_r);
+        let d = (r * 2.0).max(0.001);
+        let x = rect.x;
+        let y = rect.y;
+        let w = rect.width;
+        let h = rect.height;
+
+        GdipAddPathArc(path, x, y, d, d, 180.0, 90.0);
+        GdipAddPathArc(path, x + w - d, y, d, d, 270.0, 90.0);
+        GdipAddPathArc(path, x + w - d, y + h - d, d, d, 0.0, 90.0);
+        GdipAddPathArc(path, x, y + h - d, d, d, 90.0, 90.0);
+        GdipClosePathFigure(path);
+    }
+    path
+}
+
+/// Offscreen 32bpp BGRA DIBSection canvas backed by Win32 GDI + GDI+.
+pub struct GdiCanvas {
+    mem_dc: HDC,
+    bitmap: HBITMAP,
+    old_bitmap: HGDIOBJ,
+    pixels: *mut u8,
+    graphics: *mut GpGraphics,
+    solid_brush: *mut GpSolidFill,
+    pen: *mut GpPen,
+    width: u32,
+    height: u32,
+    dpi_scale: f32,
+    clip_stack: Vec<RectF>,
+    font_cache: HashMap<(String, i32, bool), HFONT>,
+}
+
+impl GdiCanvas {
+    /// Creates a new offscreen GDI/GDI+ canvas with physical dimensions `(width, height)`.
+    pub fn new(width: u32, height: u32, dpi_scale: f32) -> Result<Self, GdiError> {
+        ensure_gdiplus()?;
+        let width = width.max(1);
+        let height = height.max(1);
+        let dpi_scale = dpi_scale.max(0.5);
+
+        let mut solid_brush: *mut GpSolidFill = null_mut();
+        let mut pen: *mut GpPen = null_mut();
+        unsafe {
+            let _ = GdipCreateSolidFill(Rgba::BLACK.to_argb(), &mut solid_brush);
+            let _ = GdipCreatePen1(Rgba::BLACK.to_argb(), 1.0, UnitPixel, &mut pen);
+        }
+
+        let mut canvas = Self {
+            mem_dc: null_mut(),
+            bitmap: null_mut(),
+            old_bitmap: null_mut(),
+            pixels: null_mut(),
+            graphics: null_mut(),
+            solid_brush,
+            pen,
+            width: 0,
+            height: 0,
+            dpi_scale,
+            clip_stack: Vec::new(),
+            font_cache: HashMap::new(),
+        };
+        canvas.allocate(width, height)?;
+        Ok(canvas)
+    }
+
+    fn release_surface(&mut self) {
+        unsafe {
+            if !self.graphics.is_null() {
+                GdipDeleteGraphics(self.graphics);
+                self.graphics = null_mut();
+            }
+            if !self.mem_dc.is_null() {
+                if !self.old_bitmap.is_null() {
+                    SelectObject(self.mem_dc, self.old_bitmap);
+                    self.old_bitmap = null_mut();
+                }
+                if !self.bitmap.is_null() {
+                    DeleteObject(self.bitmap);
+                    self.bitmap = null_mut();
+                }
+                DeleteDC(self.mem_dc);
+                self.mem_dc = null_mut();
+            }
+        }
+        self.pixels = null_mut();
+        self.width = 0;
+        self.height = 0;
+    }
+
+    fn allocate(&mut self, width: u32, height: u32) -> Result<(), GdiError> {
+        self.release_surface();
+
+        let mem_dc = unsafe { CreateCompatibleDC(null_mut()) };
+        if mem_dc.is_null() {
+            return Err(GdiError::AllocationFailed);
+        }
+
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width as i32,
+                biHeight: -(height as i32), // top-down DIB
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                biSizeImage: 0,
+                biXPelsPerMeter: 0,
+                biYPelsPerMeter: 0,
+                biClrUsed: 0,
+                biClrImportant: 0,
+            },
+            bmiColors: [RGBQUAD {
+                rgbBlue: 0,
+                rgbGreen: 0,
+                rgbRed: 0,
+                rgbReserved: 0,
+            }],
+        };
+
+        let mut bits: *mut c_void = null_mut();
+        let bitmap =
+            unsafe { CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0) };
+        if bitmap.is_null() || bits.is_null() {
+            unsafe { DeleteDC(mem_dc) };
+            return Err(GdiError::AllocationFailed);
+        }
+
+        let old_bitmap = unsafe { SelectObject(mem_dc, bitmap) };
+
+        let mut graphics: *mut GpGraphics = null_mut();
+        let status = unsafe { GdipCreateFromHDC(mem_dc, &mut graphics) };
+        if status != 0 || graphics.is_null() {
+            unsafe {
+                SelectObject(mem_dc, old_bitmap);
+                DeleteObject(bitmap);
+                DeleteDC(mem_dc);
+            }
+            return Err(GdiError::AllocationFailed);
+        }
+
+        unsafe {
+            GdipSetSmoothingMode(graphics, SmoothingModeAntiAlias);
+            GdipSetPixelOffsetMode(graphics, PixelOffsetModeHalf);
+            GdipSetCompositingMode(graphics, CompositingModeSourceOver);
+        }
+
+        self.mem_dc = mem_dc;
+        self.bitmap = bitmap;
+        self.old_bitmap = old_bitmap;
+        self.pixels = bits as *mut u8;
+        self.graphics = graphics;
+        self.width = width;
+        self.height = height;
+        Ok(())
+    }
+
+    /// Resizes the backing DIBSection if dimensions changed. Returns `true` if reallocated.
+    pub fn resize(&mut self, width: u32, height: u32, dpi_scale: f32) -> Result<bool, GdiError> {
+        let width = width.max(1);
+        let height = height.max(1);
+        self.dpi_scale = dpi_scale.max(0.5);
+        if self.width == width && self.height == height {
+            return Ok(false);
+        }
+        self.allocate(width, height)?;
+        Ok(true)
+    }
+
+    #[inline]
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    #[inline]
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    #[inline]
+    pub fn dpi_scale(&self) -> f32 {
+        self.dpi_scale
+    }
+
+    /// Raw 32bpp BGRA pixel slice (`width * height * 4` bytes).
+    pub fn pixels_bgra(&self) -> &[u8] {
+        if self.pixels.is_null() {
+            return &[];
+        }
+        let len = (self.width as usize) * (self.height as usize) * 4;
+        unsafe { std::slice::from_raw_parts(self.pixels, len) }
+    }
+
+    #[inline]
+    fn to_px_rect(&self, r: RectF) -> RectF {
+        let s = self.dpi_scale;
+        RectF::new(r.x * s, r.y * s, r.width * s, r.height * s)
+    }
+
+    fn apply_current_clip(&mut self) {
+        unsafe {
+            if let Some(&clip) = self.clip_stack.last() {
+                GdipSetClipRect(
+                    self.graphics,
+                    clip.x,
+                    clip.y,
+                    clip.width,
+                    clip.height,
+                    CombineModeReplace,
+                );
+                let rgn = CreateRectRgn(
+                    clip.x.floor() as i32,
+                    clip.y.floor() as i32,
+                    (clip.x + clip.width).ceil() as i32,
+                    (clip.y + clip.height).ceil() as i32,
+                );
+                SelectClipRgn(self.mem_dc, rgn);
+                DeleteObject(rgn);
+            } else {
+                GdipResetClip(self.graphics);
+                SelectClipRgn(self.mem_dc, null_mut());
+            }
+        }
+    }
+
+    pub fn reset_clip(&mut self) {
+        self.clip_stack.clear();
+        self.apply_current_clip();
+    }
+
+    pub fn push_clip(&mut self, rect: RectF) {
+        let raw = self.to_px_rect(rect);
+        // Snap clip rects to integer physical pixels so GDI+ and GDI32 regions match exactly.
+        let x0 = raw.x.floor();
+        let y0 = raw.y.floor();
+        let x1 = (raw.x + raw.width).ceil();
+        let y1 = (raw.y + raw.height).ceil();
+        let px = RectF::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0));
+        let next = match self.clip_stack.last().copied() {
+            Some(prev) => prev.intersect(px),
+            None => px,
+        };
+        self.clip_stack.push(next);
+        self.apply_current_clip();
+    }
+
+    pub fn pop_clip(&mut self) {
+        self.clip_stack.pop();
+        self.apply_current_clip();
+    }
+
+    /// Clears either the entire surface or the active clip region with `color`.
+    pub fn clear(&mut self, color: Rgba) {
+        unsafe {
+            if let Some(&clip) = self.clip_stack.last() {
+                // Disable antialiasing & half-pixel offset during SourceCopy clear so
+                // boundary pixels are never blended with transparent black (0,0,0,0).
+                GdipSetSmoothingMode(self.graphics, SmoothingModeNone);
+                GdipSetPixelOffsetMode(self.graphics, PixelOffsetModeNone);
+                GdipSetCompositingMode(self.graphics, CompositingModeSourceCopy);
+                if !self.solid_brush.is_null() {
+                    GdipSetSolidFillColor(self.solid_brush, color.to_argb());
+                    GdipFillRectangle(
+                        self.graphics,
+                        self.solid_brush as *mut GpBrush,
+                        clip.x,
+                        clip.y,
+                        clip.width,
+                        clip.height,
+                    );
+                }
+                GdipSetCompositingMode(self.graphics, CompositingModeSourceOver);
+                GdipSetPixelOffsetMode(self.graphics, PixelOffsetModeHalf);
+                GdipSetSmoothingMode(self.graphics, SmoothingModeAntiAlias);
+            } else {
+                GdipGraphicsClear(self.graphics, color.to_argb());
+            }
+        }
+    }
+
+    pub fn fill_rect(&mut self, rect: RectF, color: Rgba) {
+        if color.a == 0 || rect.width <= 0.0 || rect.height <= 0.0 || self.solid_brush.is_null() {
+            return;
+        }
+        let r = self.to_px_rect(rect);
+        unsafe {
+            GdipSetSolidFillColor(self.solid_brush, color.to_argb());
+            GdipFillRectangle(
+                self.graphics,
+                self.solid_brush as *mut GpBrush,
+                r.x,
+                r.y,
+                r.width,
+                r.height,
+            );
+        }
+    }
+
+    pub fn fill_rounded_rect(&mut self, rect: RectF, radius: f32, color: Rgba) {
+        if color.a == 0 || rect.width <= 0.0 || rect.height <= 0.0 || self.solid_brush.is_null() {
+            return;
+        }
+        if radius <= 0.01 {
+            self.fill_rect(rect, color);
+            return;
+        }
+        let r = self.to_px_rect(rect);
+        let rad = radius * self.dpi_scale;
+        unsafe {
+            let path = create_rounded_rect_path(r, rad);
+            if path.is_null() {
+                return;
+            }
+            GdipSetSolidFillColor(self.solid_brush, color.to_argb());
+            GdipFillPath(self.graphics, self.solid_brush as *mut GpBrush, path);
+            GdipDeletePath(path);
+        }
+    }
+
+    pub fn stroke_rect(&mut self, rect: RectF, color: Rgba, width: f32) {
+        if color.a == 0 || width <= 0.0 || rect.width <= 0.0 || rect.height <= 0.0 || self.pen.is_null() {
+            return;
+        }
+        let r = self.to_px_rect(rect);
+        let w = (width * self.dpi_scale).max(1.0);
+        let half = w * 0.5;
+        unsafe {
+            GdipSetPenColor(self.pen, color.to_argb());
+            GdipSetPenWidth(self.pen, w);
+            GdipDrawRectangle(
+                self.graphics,
+                self.pen,
+                r.x + half,
+                r.y + half,
+                (r.width - w).max(0.0),
+                (r.height - w).max(0.0),
+            );
+        }
+    }
+
+    pub fn stroke_rounded_rect(&mut self, rect: RectF, radius: f32, color: Rgba, width: f32) {
+        if color.a == 0 || width <= 0.0 || rect.width <= 0.0 || rect.height <= 0.0 || self.pen.is_null() {
+            return;
+        }
+        if radius <= 0.01 {
+            self.stroke_rect(rect, color, width);
+            return;
+        }
+        let r = self.to_px_rect(rect);
+        let w = (width * self.dpi_scale).max(1.0);
+        let half = w * 0.5;
+        let inset = RectF::new(
+            r.x + half,
+            r.y + half,
+            (r.width - w).max(0.0),
+            (r.height - w).max(0.0),
+        );
+        let rad = (radius * self.dpi_scale - half).max(0.0);
+        unsafe {
+            let path = create_rounded_rect_path(inset, rad);
+            if path.is_null() {
+                return;
+            }
+            GdipSetPenColor(self.pen, color.to_argb());
+            GdipSetPenWidth(self.pen, w);
+            GdipDrawPath(self.graphics, self.pen, path);
+            GdipDeletePath(path);
+        }
+    }
+
+    pub fn draw_line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, color: Rgba, width: f32) {
+        if color.a == 0 || width <= 0.0 || self.pen.is_null() {
+            return;
+        }
+        let s = self.dpi_scale;
+        let w = (width * s).max(1.0);
+        unsafe {
+            GdipSetPenColor(self.pen, color.to_argb());
+            GdipSetPenWidth(self.pen, w);
+            GdipDrawLine(self.graphics, self.pen, x0 * s, y0 * s, x1 * s, y1 * s);
+        }
+    }
+
+    pub fn fill_circle(&mut self, cx: f32, cy: f32, radius: f32, color: Rgba) {
+        if color.a == 0 || radius <= 0.0 || self.solid_brush.is_null() {
+            return;
+        }
+        let s = self.dpi_scale;
+        let d = radius * 2.0 * s;
+        unsafe {
+            GdipSetSolidFillColor(self.solid_brush, color.to_argb());
+            GdipFillEllipse(
+                self.graphics,
+                self.solid_brush as *mut GpBrush,
+                (cx - radius) * s,
+                (cy - radius) * s,
+                d,
+                d,
+            );
+        }
+    }
+
+    pub fn stroke_circle(&mut self, cx: f32, cy: f32, radius: f32, color: Rgba, width: f32) {
+        if color.a == 0 || radius <= 0.0 || width <= 0.0 || self.pen.is_null() {
+            return;
+        }
+        let s = self.dpi_scale;
+        let w = (width * s).max(1.0);
+        let d = radius * 2.0 * s;
+        unsafe {
+            GdipSetPenColor(self.pen, color.to_argb());
+            GdipSetPenWidth(self.pen, w);
+            GdipDrawEllipse(
+                self.graphics,
+                self.pen,
+                (cx - radius) * s,
+                (cy - radius) * s,
+                d,
+                d,
+            );
+        }
+    }
+
+    /// Draws a straight-alpha RGBA8 image into `rect` with GDI+ scaling.
+    pub fn draw_image_rgba(&mut self, rect: RectF, img_w: u32, img_h: u32, rgba: &[u8]) {
+        if img_w == 0 || img_h == 0 || rect.width <= 0.0 || rect.height <= 0.0 {
+            return;
+        }
+        if rgba.len() < (img_w as usize) * (img_h as usize) * 4 {
+            return;
+        }
+        // Convert RGBA -> BGRA for GDI+ PixelFormat32bppARGB (0x26200A).
+        let mut bgra = vec![0u8; (img_w as usize) * (img_h as usize) * 4];
+        for (dst, src) in bgra.chunks_exact_mut(4).zip(rgba.chunks_exact(4)) {
+            dst[0] = src[2];
+            dst[1] = src[1];
+            dst[2] = src[0];
+            dst[3] = src[3];
+        }
+        let r = self.to_px_rect(rect);
+        let stride = (img_w * 4) as i32;
+        const PIXEL_FORMAT_32BPP_ARGB: i32 = 0x0026_200A;
+        let mut bmp: *mut GpBitmap = null_mut();
+        unsafe {
+            if GdipCreateBitmapFromScan0(
+                img_w as i32,
+                img_h as i32,
+                stride,
+                PIXEL_FORMAT_32BPP_ARGB,
+                bgra.as_mut_ptr(),
+                &mut bmp,
+            ) == 0
+                && !bmp.is_null()
+            {
+                GdipDrawImageRect(self.graphics, bmp as *mut GpImage, r.x, r.y, r.width, r.height);
+                GdipDisposeImage(bmp as *mut GpImage);
+            }
+        }
+    }
+
+    fn get_font(&mut self, family: &str, px_height: i32, bold: bool) -> HFONT {
+        let key = (family.to_owned(), px_height.max(1), bold);
+        *self
+            .font_cache
+            .entry(key)
+            .or_insert_with(|| create_gdi_font(family, px_height.max(1), bold))
+    }
+
+    /// Draws crisp native ClearType text via Win32 `DrawTextW` using the default `"Segoe UI"` font.
+    pub fn draw_text(&mut self, text: &str, x: f32, y: f32, font_size: f32, color: Rgba) {
+        self.draw_text_styled(text, x, y, font_size, "Segoe UI", false, color);
+    }
+
+    /// Draws crisp native ClearType text with an explicit font family and bold flag.
+    pub fn draw_text_styled(
+        &mut self,
+        text: &str,
+        x: f32,
+        y: f32,
+        font_size: f32,
+        family: &str,
+        bold: bool,
+        color: Rgba,
+    ) {
+        if text.is_empty() || color.a == 0 {
+            return;
+        }
+        let px_size = (font_size * self.dpi_scale).round() as i32;
+        let font = self.get_font(family, px_size, bold);
+        let wide = encode_utf16(text);
+        let px_x = (x * self.dpi_scale).round() as i32;
+        let px_y = (y * self.dpi_scale).round() as i32;
+
+        unsafe {
+            GdipFlush(self.graphics, FlushIntentionSync);
+            let old_font = SelectObject(self.mem_dc, font);
+            SetBkMode(self.mem_dc, TRANSPARENT as i32);
+            SetTextColor(self.mem_dc, color.to_colorref());
+            let mut rc = RECT {
+                left: px_x,
+                top: px_y,
+                right: self.width as i32 + 4096,
+                bottom: self.height as i32 + 4096,
+            };
+            DrawTextW(
+                self.mem_dc,
+                wide.as_ptr(),
+                wide.len() as i32,
+                &mut rc,
+                DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX,
+            );
+            SelectObject(self.mem_dc, old_font);
+        }
+    }
+
+    /// Flushes any pending GDI+ commands to the backing DIBSection.
+    pub fn flush(&mut self) {
+        unsafe {
+            if !self.graphics.is_null() {
+                GdipFlush(self.graphics, FlushIntentionSync);
+            }
+        }
+    }
+
+    /// Blits the offscreen surface (or just `dirty_px`) to a Win32 `HWND` via `BitBlt`.
+    pub fn present_to_hwnd(&mut self, hwnd: isize, dirty_px: Option<(i32, i32, i32, i32)>) -> bool {
+        if hwnd == 0 || self.mem_dc.is_null() {
+            return false;
+        }
+        self.flush();
+        let hwnd_ptr = hwnd as HWND;
+        unsafe {
+            let dst_dc = GetDC(hwnd_ptr);
+            if dst_dc.is_null() {
+                return false;
+            }
+            let (x, y, w, h) = match dirty_px {
+                Some((dx, dy, dw, dh)) => {
+                    let x0 = dx.clamp(0, self.width as i32);
+                    let y0 = dy.clamp(0, self.height as i32);
+                    let x1 = (dx + dw).clamp(x0, self.width as i32);
+                    let y1 = (dy + dh).clamp(y0, self.height as i32);
+                    (x0, y0, x1 - x0, y1 - y0)
+                }
+                None => (0, 0, self.width as i32, self.height as i32),
+            };
+            let ok = if w > 0 && h > 0 {
+                BitBlt(dst_dc, x, y, w, h, self.mem_dc, x, y, SRCCOPY) != 0
+            } else {
+                true
+            };
+            ReleaseDC(hwnd_ptr, dst_dc);
+            ok
+        }
+    }
+}
+
+impl Drop for GdiCanvas {
+    fn drop(&mut self) {
+        self.release_surface();
+        unsafe {
+            if !self.solid_brush.is_null() {
+                GdipDeleteBrush(self.solid_brush as *mut GpBrush);
+                self.solid_brush = null_mut();
+            }
+            if !self.pen.is_null() {
+                GdipDeletePen(self.pen);
+                self.pen = null_mut();
+            }
+        }
+        for (_, font) in self.font_cache.drain() {
+            if !font.is_null() {
+                unsafe { DeleteObject(font) };
+            }
+        }
+    }
+}
+
+/// Lightweight native Win32 ClearType text measurer (`GetTextExtentPoint32W`).
+pub struct GdiTextMeasurer {
+    mem_dc: HDC,
+    default_family: String,
+    font_cache: RefCell<HashMap<i32, HFONT>>,
+}
+
+impl GdiTextMeasurer {
+    pub fn new() -> Result<Self, GdiError> {
+        Self::with_family("Segoe UI")
+    }
+
+    pub fn with_family(family: impl Into<String>) -> Result<Self, GdiError> {
+        let mem_dc = unsafe { CreateCompatibleDC(null_mut()) };
+        if mem_dc.is_null() {
+            return Err(GdiError::AllocationFailed);
+        }
+        Ok(Self {
+            mem_dc,
+            default_family: family.into(),
+            font_cache: RefCell::new(HashMap::new()),
+        })
+    }
+
+    pub fn measure_text(&self, text: &str, font_size: f32) -> SizeF {
+        if text.is_empty() {
+            return SizeF::new(0.0, font_size * 1.3);
+        }
+        let scale = 2.0f32;
+        let px = (font_size * scale).round().max(1.0) as i32;
+        let font = {
+            let mut cache = self.font_cache.borrow_mut();
+            *cache
+                .entry(px)
+                .or_insert_with(|| create_gdi_font(&self.default_family, px, false))
+        };
+        let wide = encode_utf16(text);
+        let mut sz = SIZE { cx: 0, cy: 0 };
+        unsafe {
+            let old = SelectObject(self.mem_dc, font);
+            GetTextExtentPoint32W(self.mem_dc, wide.as_ptr(), wide.len() as i32, &mut sz);
+            SelectObject(self.mem_dc, old);
+        }
+        SizeF::new(sz.cx as f32 / scale, sz.cy as f32 / scale)
+    }
+}
+
+impl Drop for GdiTextMeasurer {
+    fn drop(&mut self) {
+        for (_, font) in self.font_cache.borrow_mut().drain() {
+            if !font.is_null() {
+                unsafe { DeleteObject(font) };
+            }
+        }
+        if !self.mem_dc.is_null() {
+            unsafe { DeleteDC(self.mem_dc) };
+            self.mem_dc = null_mut();
+        }
+    }
+}

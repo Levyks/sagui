@@ -1,0 +1,18 @@
+[package]
+name = "sagui-sw"
+description = "Cross-platform CPU software renderer backend for sagui via softbuffer and tiny-skia"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sagui-core.workspace = true
+rustc-hash.workspace = true
+softbuffer.workspace = true
+swash.workspace = true
+tiny-skia.workspace = true

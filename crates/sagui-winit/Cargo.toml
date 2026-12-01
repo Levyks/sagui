@@ -1,0 +1,46 @@
+[package]
+name = "sagui-winit"
+description = "Cross-platform desktop and WebAssembly platform host for sagui via winit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["sw"]
+sw = ["dep:sagui-sw"]
+gdi = ["dep:sagui-gdi"]
+d2d = ["dep:sagui-d2d"]
+wgpu = ["dep:sagui-wgpu"]
+a11y = ["dep:accesskit", "dep:accesskit_winit", "sagui-core/a11y"]
+tray = ["dep:tray-icon", "dep:muda", "dep:sagui-widgets"]
+dialogs = ["dep:rfd"]
+
+[dependencies]
+sagui-core.workspace = true
+sagui-sw = { workspace = true, optional = true }
+sagui-gdi = { workspace = true, optional = true }
+sagui-d2d = { workspace = true, optional = true }
+sagui-wgpu = { workspace = true, optional = true }
+sagui-widgets = { workspace = true, optional = true }
+winit.workspace = true
+accesskit = { workspace = true, optional = true }
+accesskit_winit = { workspace = true, optional = true }
+web-time.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+arboard.workspace = true
+tray-icon = { workspace = true, optional = true }
+muda = { workspace = true, optional = true }
+rfd = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["CssStyleDeclaration", "Document", "Element", "HtmlCanvasElement", "HtmlElement", "Window"] }

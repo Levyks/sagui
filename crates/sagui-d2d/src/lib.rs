@@ -1,0 +1,617 @@
+//! Native Win32 Direct2D + DirectWrite GPU renderer backend for `sagui`.
+//!
+//! Uses built-in Windows `d2d1.dll` and `dwrite.dll` for hardware-accelerated
+//! antialiased rounded rectangles, clipping, and ClearType text with a tiny binary
+//! and low RAM footprint.
+
+#[cfg(windows)]
+mod win32 {
+    use rustc_hash::FxHashMap;
+    use sagui_core::color::{Brush, Color};
+    use sagui_core::geometry::{Rect, Size};
+    use sagui_core::render::{RenderCommand, RenderList, Renderer, TextMeasurer};
+    use sagui_core::style::{FontFamily, FontWeight};
+    use std::cell::RefCell;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Direct2D::Common::{
+        D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE,
+        D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
+    };
+    use windows::Win32::Graphics::Direct2D::{
+        D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES,
+        D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+        D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_IMMEDIATELY,
+        D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES,
+        D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+        D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1SolidColorBrush,
+    };
+    use windows::Win32::Graphics::DirectWrite::{
+        DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+        DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_MEASURING_MODE_NATURAL,
+        DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::{
+        DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
+    };
+    use windows::core::HSTRING;
+
+    #[inline]
+    fn to_d2d_color(c: Color) -> D2D1_COLOR_F {
+        D2D1_COLOR_F {
+            r: c.r as f32 / 255.0,
+            g: c.g as f32 / 255.0,
+            b: c.b as f32 / 255.0,
+            a: c.a as f32 / 255.0,
+        }
+    }
+
+    #[inline]
+    fn to_d2d_rect(r: Rect) -> D2D_RECT_F {
+        D2D_RECT_F {
+            left: r.x0 as f32,
+            top: r.y0 as f32,
+            right: r.x1 as f32,
+            bottom: r.y1 as f32,
+        }
+    }
+
+    fn create_text_format(
+        dwrite: &IDWriteFactory,
+        family_name: &str,
+        font_size: f32,
+        bold: bool,
+    ) -> Option<IDWriteTextFormat> {
+        let family = HSTRING::from(family_name);
+        let locale = HSTRING::from("en-us");
+        let weight = if bold {
+            DWRITE_FONT_WEIGHT_BOLD
+        } else {
+            DWRITE_FONT_WEIGHT_NORMAL
+        };
+        let fmt = unsafe {
+            dwrite
+                .CreateTextFormat(
+                    &family,
+                    None,
+                    weight,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    font_size.max(1.0),
+                    &locale,
+                )
+                .ok()?
+        };
+        unsafe {
+            let _ = fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        }
+        Some(fmt)
+    }
+
+    /// `sagui_core::render::TextMeasurer` backed by DirectWrite (`IDWriteTextLayout`).
+    pub struct D2dTextMeasurer {
+        dwrite: Option<IDWriteFactory>,
+        default_family: String,
+        formats: RefCell<FxHashMap<u32, IDWriteTextFormat>>,
+    }
+
+    impl Default for D2dTextMeasurer {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl D2dTextMeasurer {
+        pub fn new() -> Self {
+            Self::with_family(None)
+        }
+
+        pub fn with_family(family: Option<&str>) -> Self {
+            let dwrite: Option<IDWriteFactory> =
+                unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok() };
+            Self {
+                dwrite,
+                default_family: family.unwrap_or("Segoe UI").to_owned(),
+                formats: RefCell::new(FxHashMap::default()),
+            }
+        }
+    }
+
+    impl TextMeasurer for D2dTextMeasurer {
+        fn measure_text(&self, text: &str, font_size: f64) -> Size {
+            if text.is_empty() {
+                return Size::new(0.0, font_size * 1.3);
+            }
+            let Some(dwrite) = &self.dwrite else {
+                return Size::new(text.chars().count() as f64 * font_size * 0.56, font_size * 1.25);
+            };
+            let key = (font_size * 10.0).round().max(10.0) as u32;
+            let fmt = {
+                let mut cache = self.formats.borrow_mut();
+                if let Some(existing) = cache.get(&key) {
+                    existing.clone()
+                } else if let Some(created) =
+                    create_text_format(dwrite, &self.default_family, font_size as f32, false)
+                {
+                    cache.insert(key, created.clone());
+                    created
+                } else {
+                    return Size::new(
+                        text.chars().count() as f64 * font_size * 0.56,
+                        font_size * 1.25,
+                    );
+                }
+            };
+            let wide: Vec<u16> = text.encode_utf16().collect();
+            let layout = unsafe { dwrite.CreateTextLayout(&wide, &fmt, 100_000.0, 100_000.0) };
+            if let Ok(layout) = layout {
+                let mut metrics = Default::default();
+                if unsafe { layout.GetMetrics(&mut metrics) }.is_ok() {
+                    return Size::new(
+                        metrics.widthIncludingTrailingWhitespace as f64,
+                        (metrics.height as f64).max(font_size * 1.2),
+                    );
+                }
+            }
+            Size::new(text.chars().count() as f64 * font_size * 0.56, font_size * 1.25)
+        }
+    }
+
+    /// Hardware-accelerated Direct2D + DirectWrite `sagui` renderer targeting an `HWND`.
+    pub struct D2dRenderer {
+        factory: ID2D1Factory,
+        dwrite: IDWriteFactory,
+        hwnd: HWND,
+        rt: Option<ID2D1HwndRenderTarget>,
+        brush: Option<ID2D1SolidColorBrush>,
+        default_family: String,
+        formats: FxHashMap<(String, u32, bool), IDWriteTextFormat>,
+        width: u32,
+        height: u32,
+        dpi_scale: f64,
+        no_vsync: bool,
+        dirty_clipped: bool,
+    }
+
+    impl D2dRenderer {
+        pub fn new(hwnd: isize, width: u32, height: u32) -> Result<Self, String> {
+            Self::with_default_family(hwnd, width, height, None)
+        }
+
+        pub fn with_default_family(
+            hwnd: isize,
+            width: u32,
+            height: u32,
+            family: Option<String>,
+        ) -> Result<Self, String> {
+            let factory: ID2D1Factory =
+                unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) }
+                    .map_err(|e| format!("D2D1CreateFactory failed: {e}"))?;
+            let dwrite: IDWriteFactory =
+                unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }
+                    .map_err(|e| format!("DWriteCreateFactory failed: {e}"))?;
+            let no_vsync = std::env::var_os("BENCH_STRESS").as_deref() == Some("1".as_ref());
+
+            let mut renderer = Self {
+                factory,
+                dwrite,
+                hwnd: HWND(hwnd as *mut _),
+                rt: None,
+                brush: None,
+                default_family: family.unwrap_or_else(|| "Segoe UI".to_owned()),
+                formats: FxHashMap::default(),
+                width: width.max(1),
+                height: height.max(1),
+                dpi_scale: 1.0,
+                no_vsync,
+                dirty_clipped: false,
+            };
+            renderer.ensure_target()?;
+            Ok(renderer)
+        }
+
+        fn ensure_target(&mut self) -> Result<(), String> {
+            if self.rt.is_some() {
+                return Ok(());
+            }
+            let rt_props = D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_IGNORE,
+                },
+                dpiX: 96.0 * self.dpi_scale as f32,
+                dpiY: 96.0 * self.dpi_scale as f32,
+                ..Default::default()
+            };
+            let hwnd_props = D2D1_HWND_RENDER_TARGET_PROPERTIES {
+                hwnd: self.hwnd,
+                pixelSize: D2D_SIZE_U {
+                    width: self.width.max(1),
+                    height: self.height.max(1),
+                },
+                presentOptions: if self.no_vsync {
+                    D2D1_PRESENT_OPTIONS_IMMEDIATELY
+                } else {
+                    D2D1_PRESENT_OPTIONS_NONE
+                },
+            };
+            let rt = unsafe { self.factory.CreateHwndRenderTarget(&rt_props, &hwnd_props) }
+                .map_err(|e| format!("CreateHwndRenderTarget failed: {e}"))?;
+            unsafe {
+                rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+            }
+            let brush = unsafe { rt.CreateSolidColorBrush(&to_d2d_color(Color::WHITE), None) }
+                .map_err(|e| format!("CreateSolidColorBrush failed: {e}"))?;
+            self.rt = Some(rt);
+            self.brush = Some(brush);
+            Ok(())
+        }
+
+        fn get_text_format(
+            &mut self,
+            family: &str,
+            font_size: f32,
+            bold: bool,
+        ) -> Option<IDWriteTextFormat> {
+            let key = (family.to_owned(), (font_size * 10.0).round().max(10.0) as u32, bold);
+            if let Some(fmt) = self.formats.get(&key) {
+                return Some(fmt.clone());
+            }
+            let created = create_text_format(&self.dwrite, family, font_size, bold)?;
+            self.formats.insert(key, created.clone());
+            Some(created)
+        }
+    }
+
+    impl Renderer for D2dRenderer {
+        fn begin_frame(&mut self, width: u32, height: u32, dpi_scale: f64, clear: Color) {
+            self.begin_frame_dirty(width, height, dpi_scale, clear, None);
+        }
+
+        fn begin_frame_dirty(
+            &mut self,
+            width: u32,
+            height: u32,
+            dpi_scale: f64,
+            clear: Color,
+            dirty: Option<Rect>,
+        ) {
+            let w = width.max(1);
+            let h = height.max(1);
+            self.dpi_scale = dpi_scale.max(0.5);
+            self.dirty_clipped = false;
+
+            let was_none = self.rt.is_none();
+            if self.ensure_target().is_err() {
+                return;
+            }
+            let Some(rt) = &self.rt else {
+                return;
+            };
+            let resized = was_none || self.width != w || self.height != h;
+            if self.width != w || self.height != h {
+                self.width = w;
+                self.height = h;
+                let _ = unsafe { rt.Resize(&D2D_SIZE_U { width: w, height: h }) };
+            }
+            let dpi = 96.0 * self.dpi_scale as f32;
+            unsafe {
+                rt.SetDpi(dpi, dpi);
+                rt.BeginDraw();
+                if !resized {
+                    if let Some(d) = dirty {
+                        rt.PushAxisAlignedClip(&to_d2d_rect(d), D2D1_ANTIALIAS_MODE_ALIASED);
+                        self.dirty_clipped = true;
+                    }
+                }
+                rt.Clear(Some(&to_d2d_color(clear)));
+            }
+        }
+
+        fn replay(&mut self, list: &RenderList) {
+            let (Some(rt), Some(brush)) = (self.rt.clone(), self.brush.clone()) else {
+                return;
+            };
+            for cmd in list.commands() {
+                match cmd {
+                    RenderCommand::PushClip(rect) => unsafe {
+                        rt.PushAxisAlignedClip(&to_d2d_rect(*rect), D2D1_ANTIALIAS_MODE_ALIASED);
+                    },
+                    RenderCommand::PopClip => unsafe {
+                        rt.PopAxisAlignedClip();
+                    },
+                    RenderCommand::FillRect { rect, brush: b } => {
+                        let Brush::Solid(color) = *b;
+                        if color.a == 0 {
+                            continue;
+                        }
+                        unsafe {
+                            brush.SetColor(&to_d2d_color(color));
+                            rt.FillRectangle(&to_d2d_rect(*rect), &brush);
+                        }
+                    }
+                    RenderCommand::FillRoundedRect { rect, brush: b } => {
+                        let Brush::Solid(color) = *b;
+                        if color.a == 0 {
+                            continue;
+                        }
+                        let rad = rect.radii().top_left as f32;
+                        let rr = D2D1_ROUNDED_RECT {
+                            rect: to_d2d_rect(rect.rect()),
+                            radiusX: rad,
+                            radiusY: rad,
+                        };
+                        unsafe {
+                            brush.SetColor(&to_d2d_color(color));
+                            rt.FillRoundedRectangle(&rr, &brush);
+                        }
+                    }
+                    RenderCommand::StrokeRect { rect, brush: b, width } => {
+                        let Brush::Solid(color) = *b;
+                        if color.a == 0 || *width <= 0.0 {
+                            continue;
+                        }
+                        let half = *width * 0.5;
+                        let inset = rect.inset(-half);
+                        unsafe {
+                            brush.SetColor(&to_d2d_color(color));
+                            rt.DrawRectangle(&to_d2d_rect(inset), &brush, *width as f32, None);
+                        }
+                    }
+                    RenderCommand::StrokeRoundedRect { rect, brush: b, width } => {
+                        let Brush::Solid(color) = *b;
+                        if color.a == 0 || *width <= 0.0 {
+                            continue;
+                        }
+                        let half = *width * 0.5;
+                        let inset = rect.rect().inset(-half);
+                        let rad = (rect.radii().top_left - half).max(0.0) as f32;
+                        let rr = D2D1_ROUNDED_RECT {
+                            rect: to_d2d_rect(inset),
+                            radiusX: rad,
+                            radiusY: rad,
+                        };
+                        unsafe {
+                            brush.SetColor(&to_d2d_color(color));
+                            rt.DrawRoundedRectangle(&rr, &brush, *width as f32, None);
+                        }
+                    }
+                    RenderCommand::DrawLine {
+                        p0,
+                        p1,
+                        color,
+                        width,
+                    } => {
+                        if color.a == 0 || *width <= 0.0 {
+                            continue;
+                        }
+                        unsafe {
+                            brush.SetColor(&to_d2d_color(*color));
+                            rt.DrawLine(
+                                D2D_POINT_2F {
+                                    x: p0.x as f32,
+                                    y: p0.y as f32,
+                                },
+                                D2D_POINT_2F {
+                                    x: p1.x as f32,
+                                    y: p1.y as f32,
+                                },
+                                &brush,
+                                *width as f32,
+                                None,
+                            );
+                        }
+                    }
+                    RenderCommand::FillCircle {
+                        center,
+                        radius,
+                        color,
+                    } => {
+                        if color.a == 0 || *radius <= 0.0 {
+                            continue;
+                        }
+                        let ellipse = D2D1_ELLIPSE {
+                            point: D2D_POINT_2F {
+                                x: center.x as f32,
+                                y: center.y as f32,
+                            },
+                            radiusX: *radius as f32,
+                            radiusY: *radius as f32,
+                        };
+                        unsafe {
+                            brush.SetColor(&to_d2d_color(*color));
+                            rt.FillEllipse(&ellipse, &brush);
+                        }
+                    }
+                    RenderCommand::StrokeCircle {
+                        center,
+                        radius,
+                        color,
+                        width,
+                    } => {
+                        if color.a == 0 || *radius <= 0.0 || *width <= 0.0 {
+                            continue;
+                        }
+                        let ellipse = D2D1_ELLIPSE {
+                            point: D2D_POINT_2F {
+                                x: center.x as f32,
+                                y: center.y as f32,
+                            },
+                            radiusX: *radius as f32,
+                            radiusY: *radius as f32,
+                        };
+                        unsafe {
+                            brush.SetColor(&to_d2d_color(*color));
+                            rt.DrawEllipse(&ellipse, &brush, *width as f32, None);
+                        }
+                    }
+                    RenderCommand::DrawImage { rect, image } => {
+                        if image.width == 0 || image.height == 0 {
+                            continue;
+                        }
+                        let expected = (image.width as usize) * (image.height as usize) * 4;
+                        if image.rgba.len() < expected {
+                            continue;
+                        }
+                        let mut premul = vec![0u8; expected];
+                        for (dst, src) in
+                            premul.chunks_exact_mut(4).zip(image.rgba[..expected].chunks_exact(4))
+                        {
+                            let a = src[3] as u32;
+                            dst[0] = ((src[0] as u32 * a) / 255) as u8;
+                            dst[1] = ((src[1] as u32 * a) / 255) as u8;
+                            dst[2] = ((src[2] as u32 * a) / 255) as u8;
+                            dst[3] = src[3];
+                        }
+                        let props = D2D1_BITMAP_PROPERTIES {
+                            pixelFormat: D2D1_PIXEL_FORMAT {
+                                format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                            },
+                            dpiX: 96.0,
+                            dpiY: 96.0,
+                        };
+                        let bmp = unsafe {
+                            rt.CreateBitmap(
+                                D2D_SIZE_U {
+                                    width: image.width,
+                                    height: image.height,
+                                },
+                                Some(premul.as_ptr().cast()),
+                                image.width * 4,
+                                &props,
+                            )
+                        };
+                        if let Ok(bmp) = bmp {
+                            let dst = to_d2d_rect(*rect);
+                            unsafe {
+                                rt.DrawBitmap(
+                                    &bmp,
+                                    Some(&dst),
+                                    1.0,
+                                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                                    None,
+                                );
+                            }
+                        }
+                    }
+                    RenderCommand::DrawText {
+                        text,
+                        origin,
+                        font_size,
+                        font,
+                        color,
+                    } => {
+                        if text.is_empty() || color.a == 0 {
+                            continue;
+                        }
+                        let family = match &font.family {
+                            FontFamily::System => self.default_family.clone(),
+                            FontFamily::Monospace => "Consolas".to_owned(),
+                            FontFamily::Named(n) => n.to_string(),
+                        };
+                        let bold = font.weight == FontWeight::Bold;
+                        let Some(fmt) = self.get_text_format(&family, *font_size as f32, bold)
+                        else {
+                            continue;
+                        };
+                        let wide: Vec<u16> = text.encode_utf16().collect();
+                        let layout_rect = D2D_RECT_F {
+                            left: origin.x as f32,
+                            top: origin.y as f32,
+                            right: origin.x as f32 + 4096.0,
+                            bottom: origin.y as f32 + (*font_size as f32 * 2.0),
+                        };
+                        unsafe {
+                            brush.SetColor(&to_d2d_color(*color));
+                            rt.DrawText(
+                                &wide,
+                                &fmt,
+                                &layout_rect,
+                                &brush,
+                                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                                DWRITE_MEASURING_MODE_NATURAL,
+                            );
+                        }
+                    }
+                    RenderCommand::PushTransform(_) | RenderCommand::PopTransform => {}
+                }
+            }
+        }
+
+        fn end_frame(&mut self) {
+            let Some(rt) = &self.rt else {
+                return;
+            };
+            if self.dirty_clipped {
+                unsafe { rt.PopAxisAlignedClip() };
+                self.dirty_clipped = false;
+            }
+            if unsafe { rt.EndDraw(None, None) }.is_err() {
+                // Device lost / recreate target on next frame.
+                self.rt = None;
+                self.brush = None;
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+pub use win32::{D2dRenderer, D2dTextMeasurer};
+
+#[cfg(not(windows))]
+mod stub {
+    use sagui_core::color::Color;
+    use sagui_core::geometry::Size;
+    use sagui_core::render::{RenderList, Renderer, TextMeasurer};
+
+    #[derive(Default)]
+    pub struct D2dTextMeasurer;
+    impl D2dTextMeasurer {
+        pub fn new() -> Self {
+            Self
+        }
+    }
+    impl TextMeasurer for D2dTextMeasurer {
+        fn measure_text(&self, text: &str, font_size: f64) -> Size {
+            Size::new(text.chars().count() as f64 * font_size * 0.56, font_size * 1.25)
+        }
+    }
+
+    pub struct D2dRenderer;
+    impl D2dRenderer {
+        pub fn new(_hwnd: isize, _width: u32, _height: u32) -> Result<Self, String> {
+            Err("sagui-d2d requires Windows".to_owned())
+        }
+    }
+    impl Renderer for D2dRenderer {
+        fn begin_frame(&mut self, _w: u32, _h: u32, _dpi: f64, _clear: Color) {}
+        fn replay(&mut self, _list: &RenderList) {}
+        fn end_frame(&mut self) {}
+    }
+}
+
+#[cfg(not(windows))]
+pub use stub::{D2dRenderer, D2dTextMeasurer};
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use sagui_core::render::TextMeasurer;
+
+    #[test]
+    fn directwrite_text_measurer_measures_proportional_widths() {
+        let measurer = D2dTextMeasurer::new();
+        let narrow = measurer.measure_text("iii", 14.0);
+        let wide = measurer.measure_text("WWW", 14.0);
+        assert!(
+            wide.width > narrow.width,
+            "WWW ({}) should be wider than iii ({})",
+            wide.width,
+            narrow.width
+        );
+        assert!(wide.height >= 14.0);
+    }
+}

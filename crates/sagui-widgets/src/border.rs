@@ -1,0 +1,189 @@
+use sagui_core::color::Color;
+use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
+use sagui_core::id::NodeId;
+use sagui_core::render::PaintCx;
+use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use smallvec::smallvec;
+
+pub struct Border<C> {
+    child: C,
+    padding: Insets,
+    background: Option<Color>,
+    border_color: Option<Color>,
+    border_width: f64,
+    corner_radius: f64,
+    themed_surface: bool,
+    out_id: Option<*mut NodeId>,
+}
+
+/// Wraps a single child view with optional background, border stroke, corner radius, and padding.
+pub fn border<C: View>(child: C) -> Border<C> {
+    Border {
+        child,
+        padding: Insets::ZERO,
+        background: None,
+        border_color: None,
+        border_width: 1.0,
+        corner_radius: 0.0,
+        themed_surface: false,
+        out_id: None,
+    }
+}
+
+/// Shorthand for a themed card container (uses `theme.surface_bg` + `theme.border` + 8px radius).
+pub fn card<C: View>(child: C) -> Border<C> {
+    Border {
+        child,
+        padding: Insets::uniform(14.0),
+        background: None,
+        border_color: None,
+        border_width: 1.0,
+        corner_radius: 8.0,
+        themed_surface: true,
+        out_id: None,
+    }
+}
+
+impl<C> Border<C> {
+    pub fn padding(mut self, padding: impl Into<Insets>) -> Self {
+        self.padding = padding.into();
+        self
+    }
+
+    pub fn background(mut self, color: Color) -> Self {
+        self.background = Some(color);
+        self
+    }
+
+    pub fn border_color(mut self, color: Color) -> Self {
+        self.border_color = Some(color);
+        self
+    }
+
+    pub fn border_width(mut self, width: f64) -> Self {
+        self.border_width = width;
+        self
+    }
+
+    pub fn corner_radius(mut self, radius: f64) -> Self {
+        self.corner_radius = radius;
+        self
+    }
+
+    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
+        self.out_id = Some(slot as *mut NodeId);
+        self
+    }
+}
+
+struct BorderWidget {
+    padding: Insets,
+    background: Option<Color>,
+    border_color: Option<Color>,
+    border_width: f64,
+    corner_radius: f64,
+    themed_surface: bool,
+}
+
+impl<C: View> View for Border<C> {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        let child_id = self.child.build(tree);
+        let id = tree.insert_widget(
+            BorderWidget {
+                padding: self.padding,
+                background: self.background,
+                border_color: self.border_color,
+                border_width: self.border_width,
+                corner_radius: self.corner_radius,
+                themed_surface: self.themed_surface,
+            },
+            smallvec![child_id],
+        );
+        if let Some(slot) = self.out_id {
+            // SAFETY: `capture_id` borrows `&mut NodeId` only for the synchronous `build` call.
+            unsafe { *slot = id };
+        }
+        id
+    }
+}
+
+impl Widget for BorderWidget {
+    fn measure(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        children: &[NodeId],
+        constraints: BoxConstraints,
+    ) -> Size {
+        let bw = if self.border_color.is_some() {
+            self.border_width
+        } else {
+            0.0
+        };
+        let extra_w = self.padding.x_value() + bw * 2.0;
+        let extra_h = self.padding.y_value() + bw * 2.0;
+
+        let inner = BoxConstraints::new(
+            Size::new(
+                (constraints.min.width - extra_w).max(0.0),
+                (constraints.min.height - extra_h).max(0.0),
+            ),
+            Size::new(
+                (constraints.max.width - extra_w).max(0.0),
+                (constraints.max.height - extra_h).max(0.0),
+            ),
+        );
+
+        let child_size = children
+            .first()
+            .map(|&c| cx.measure_child(c, inner))
+            .unwrap_or(Size::ZERO);
+
+        Size::new(child_size.width + extra_w, child_size.height + extra_h)
+    }
+
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        let Some(&child) = children.first() else {
+            return;
+        };
+        let bw = if self.border_color.is_some() {
+            self.border_width
+        } else {
+            0.0
+        };
+        let inner = Rect::from_origin_size(
+            Point::new(bounds.x0 + self.padding.x0 + bw, bounds.y0 + self.padding.y0 + bw),
+            Size::new(
+                (bounds.width() - self.padding.x_value() - bw * 2.0).max(0.0),
+                (bounds.height() - self.padding.y_value() - bw * 2.0).max(0.0),
+            ),
+        );
+        cx.arrange_child(child, inner);
+    }
+
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
+        let theme = *cx.theme();
+        let bg = self
+            .background
+            .or_else(|| self.themed_surface.then_some(theme.surface_bg));
+        let bc = self
+            .border_color
+            .or_else(|| self.themed_surface.then_some(theme.border));
+        let rr = RoundedRect::from_rect(bounds, self.corner_radius);
+        if let Some(bg) = bg {
+            if self.corner_radius > 0.0 {
+                cx.fill_rounded_rect(rr, bg);
+            } else {
+                cx.fill_rect(bounds, bg);
+            }
+        }
+        if let Some(bc) = bc {
+            if self.border_width > 0.0 {
+                if self.corner_radius > 0.0 {
+                    cx.stroke_rounded_rect(rr, bc, self.border_width);
+                } else {
+                    cx.stroke_rect(bounds, bc, self.border_width);
+                }
+            }
+        }
+    }
+}
