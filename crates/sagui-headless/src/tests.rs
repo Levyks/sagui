@@ -1118,22 +1118,26 @@ fn accessibility_tree_exposes_roles_labels_and_executes_uia_actions() {
     // Drive every control programmatically via accesskit ActionRequests (just like Windows UIA!).
     app.perform_accessibility_action(ActionRequest {
         action: Action::Click,
-        target: node_id_to_a11y(btn_id),
+        target_tree: sagui_core::accesskit::TreeId::ROOT,
+        target_node: node_id_to_a11y(btn_id),
         data: None,
     });
     app.perform_accessibility_action(ActionRequest {
         action: Action::Click,
-        target: node_id_to_a11y(chk_id),
+        target_tree: sagui_core::accesskit::TreeId::ROOT,
+        target_node: node_id_to_a11y(chk_id),
         data: None,
     });
     app.perform_accessibility_action(ActionRequest {
         action: Action::SetValue,
-        target: node_id_to_a11y(tb_id),
+        target_tree: sagui_core::accesskit::TreeId::ROOT,
+        target_node: node_id_to_a11y(tb_id),
         data: Some(ActionData::Value("from UIA".into())),
     });
     app.perform_accessibility_action(ActionRequest {
         action: Action::Increment,
-        target: node_id_to_a11y(num_id),
+        target_tree: sagui_core::accesskit::TreeId::ROOT,
+        target_node: node_id_to_a11y(num_id),
         data: None,
     });
 

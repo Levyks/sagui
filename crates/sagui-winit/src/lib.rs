@@ -680,8 +680,11 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             }
         }
         #[cfg(feature = "a11y")]
-        let a11y_adapter =
-            accesskit_winit::Adapter::with_event_loop_proxy(&window, self.proxy.clone());
+        let a11y_adapter = accesskit_winit::Adapter::with_event_loop_proxy(
+            event_loop,
+            &window,
+            self.proxy.clone(),
+        );
         window.set_ime_allowed(true);
         #[cfg(windows)]
         {

@@ -83,9 +83,9 @@ impl LiveTray {
             let _ = proxy_tray.send_event(TrayUserEvent::Tray(ev));
         }));
 
-        MenuEvent::set_event_handler(Some(move |ev| {
+        MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |ev| {
             let _ = proxy.send_event(TrayUserEvent::Menu(ev));
-        }));
+        })));
 
         let tray = builder.build().ok()?;
 

@@ -11,7 +11,9 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 struct CatalogBridge {
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     active_slot: RwSignal<usize>,
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     theme: RwSignal<Theme>,
     dispatcher: Option<UiDispatcher>,
 }

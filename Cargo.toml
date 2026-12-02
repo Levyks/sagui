@@ -15,9 +15,9 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.92"
 license = "MIT"
 repository = "https://github.com/Levyks/sagui"
 
@@ -29,19 +29,19 @@ all = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
 # Internal crates
-sagui-core = { path = "crates/sagui-core", version = "0.1.0" }
-sagui-widgets = { path = "crates/sagui-widgets", version = "0.1.0" }
-sagui-headless = { path = "crates/sagui-headless", version = "0.1.0" }
-sagui-winit = { path = "crates/sagui-winit", version = "0.1.0", default-features = false }
-sagui-wgpu = { path = "crates/sagui-wgpu", version = "0.1.0" }
-sagui-sw = { path = "crates/sagui-sw", version = "0.1.0" }
-sagui-gdi = { path = "crates/sagui-gdi", version = "0.1.0" }
-sagui-d2d = { path = "crates/sagui-d2d", version = "0.1.0" }
-tiny-gdi = { path = "crates/tiny-gdi", version = "0.1.0" }
+sagui-core = { path = "crates/sagui-core", version = "0.1.1" }
+sagui-widgets = { path = "crates/sagui-widgets", version = "0.1.1" }
+sagui-headless = { path = "crates/sagui-headless", version = "0.1.1" }
+sagui-winit = { path = "crates/sagui-winit", version = "0.1.1", default-features = false }
+sagui-wgpu = { path = "crates/sagui-wgpu", version = "0.1.1" }
+sagui-sw = { path = "crates/sagui-sw", version = "0.1.1" }
+sagui-gdi = { path = "crates/sagui-gdi", version = "0.1.1" }
+sagui-d2d = { path = "crates/sagui-d2d", version = "0.1.1" }
+tiny-gdi = { path = "crates/tiny-gdi", version = "0.1.1" }
 
 # Core data structures & geometry
 bitflags = "2"
-kurbo = "0.11"
+kurbo = "0.13"
 rustc-hash = "2"
 slotmap = "1"
 smallvec = "1"
@@ -49,21 +49,21 @@ web-time = "1"
 
 # Windowing, rendering & platform
 winit = "0.30"
-accesskit = "0.17"
-accesskit_winit = "0.23"
-wgpu = "24"
+accesskit = "0.25"
+accesskit_winit = "0.34"
+wgpu = "29"
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
-tiny-skia = "0.11"
+tiny-skia = "0.12"
 softbuffer = "0.4"
 swash = "0.2"
-tray-icon = "0.20"
-muda = "0.16"
+tray-icon = "0.27"
+muda = "0.22"
 arboard = "3"
-rfd = "0.15"
+rfd = "0.18"
 
 # Windows native bindings (used by tiny-gdi)
-windows-sys = { version = "0.59", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",

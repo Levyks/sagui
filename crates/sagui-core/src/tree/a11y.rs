@@ -6,7 +6,10 @@
 
 use super::{Cx, ExternalPopupRequest, NodeFlags, Overlay, PendingAction, UiTree, WindowCommand};
 use crate::id::NodeId;
-use accesskit::{Action, ActionRequest, Node as A11yNode, NodeId as A11yId, Rect as A11yRect, Role, Tree, TreeUpdate};
+use accesskit::{
+    Action, ActionRequest, Node as A11yNode, NodeId as A11yId, Rect as A11yRect, Role, TreeId,
+    TreeInfo, TreeUpdate,
+};
 use slotmap::{Key, KeyData};
 
 /// Reserved `accesskit::NodeId` for the synthetic top-level `Role::Window` node.
@@ -65,7 +68,8 @@ impl UiTree {
 
         TreeUpdate {
             nodes: all_nodes,
-            tree: Some(Tree::new(WINDOW_ROOT_ID)),
+            tree: Some(TreeInfo::new(WINDOW_ROOT_ID)),
+            tree_id: TreeId::ROOT,
             focus,
         }
     }
@@ -126,10 +130,10 @@ impl UiTree {
 
     /// Dispatches an incoming `accesskit::ActionRequest` (e.g. from Windows UIA / Inspect.exe).
     pub fn handle_accessibility_action(&mut self, req: &ActionRequest) {
-        if req.target == WINDOW_ROOT_ID {
+        if req.target_node == WINDOW_ROOT_ID {
             return;
         }
-        let id = a11y_to_node_id(req.target);
+        let id = a11y_to_node_id(req.target_node);
         if !self.nodes.contains_key(id) {
             return;
         }
