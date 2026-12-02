@@ -31,15 +31,22 @@ impl UiTree {
         for i in 0..overlay_count {
             let (node, origin) = (self.overlays[i].node, self.overlays[i].origin);
             let desired = self.measure_node(node, BoxConstraints::loose(viewport));
-            // Keep popup clamped inside the viewport.
+            // Keep popup inside the viewport; if it overflows the bottom, flip above the anchor
+            // when there is more room above than below so it doesn't cover the trigger input.
             let x = origin
                 .x
-                .min((viewport.width - desired.width).max(0.0))
+                .min((viewport.width - desired.width - 6.0).max(0.0))
                 .max(0.0);
-            let y = origin
-                .y
-                .min((viewport.height - desired.height).max(0.0))
-                .max(0.0);
+            let y = if origin.y + desired.height <= viewport.height - 4.0 {
+                origin.y.max(0.0)
+            } else {
+                let flipped = origin.y - 38.0 - desired.height;
+                if flipped >= 4.0 {
+                    flipped
+                } else {
+                    (viewport.height - desired.height - 4.0).max(0.0)
+                }
+            };
             self.arrange_node(node, Rect::from_origin_size(Point::new(x, y), desired));
         }
         self.needs_layout = false;

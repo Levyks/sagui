@@ -2,6 +2,37 @@
 // Every `slot` index matches `crates/sagui-wasm-demo/src/catalog.rs` 1-to-1.
 
 export const CATALOG = [
+  // ---- Showcase ----
+  {
+    id: "full-app-demo",
+    name: "Full App Demo",
+    category: "Showcase",
+    expanded: true,
+    description: "Realistic multi-page desktop application (Service Deployment Studio) combining MenuBar, ToolBar, NavigationView, forms, GridView, custom 2D Canvas sparkline, ToastHost, and clock-driven animations.",
+    variants: [
+      {
+        label: "Service Deployment Studio",
+        slot: 57,
+        code: `// Composing a realistic multi-page desktop app with sagui:
+toast_host(
+    toast_msg,
+    dock_panel((
+        vstack((top_menu, top_toolbar)).dock_top(),
+        navigation_view(
+            nav_page,
+            vec![
+                nav_item("Deploy Form", form_page).icon("D"),
+                nav_item("Services", services_page).icon("S"),
+                nav_item("Animations", motion_page).icon("A"),
+            ],
+        )
+        .pane_width(145.0),
+    )),
+)`
+      }
+    ]
+  },
+
   // ---- Buttons & Actions ----
   {
     id: "button",
@@ -399,14 +430,45 @@ color_picker(color)`
     id: "progress-bar",
     name: "ProgressBar",
     category: "Display & Feedback",
-    description: "Determinate reactive progress indicator visualizing value out of max (default 100.0).",
+    description: "Reactive progress indicator supporting both determinate values and an animated indeterminate marquee sweep.",
     variants: [
       {
-        label: "Default",
+        label: "Determinate",
         slot: 26,
         code: `let progress = RwSignal::new(68.0);
 
 progress_bar(progress).width(340.0)`
+      },
+      {
+        label: "Indeterminate",
+        slot: 55,
+        code: `let value = RwSignal::new(0.0);
+let loading = RwSignal::new(true);
+
+progress_bar(value)
+    .width(340.0)
+    .indeterminate_signal(loading)`
+      }
+    ]
+  },
+  {
+    id: "animations",
+    name: "Animations",
+    category: "Display & Feedback",
+    description: "Clock-driven animations via AnimatedValue, Easing (Linear, EaseOutCubic, EaseInOutCubic), and Widget::tick — deterministically testable with VirtualClock.",
+    variants: [
+      {
+        label: "Easing Curves",
+        slot: 56,
+        code: `use sagui_core::animation::{AnimatedValue, Easing};
+use std::time::Duration;
+
+let mut anim = AnimatedValue::new(0.0, Duration::from_millis(700), Easing::EaseOutCubic);
+anim.animate_to(1.0);
+
+// Inside Widget::tick(&mut self, now: Duration) -> (bool, bool):
+let changed = anim.tick(now);
+(changed, anim.is_active())`
       }
     ]
   },

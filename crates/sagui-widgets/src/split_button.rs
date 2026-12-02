@@ -92,20 +92,10 @@ impl Widget for DropDownButtonWidget {
             14.0,
             theme.text,
         );
-        // Crisp vector down-chevron (no font-glyph dependency)
-        let cx_mid = bounds.x1 - 14.0;
-        let cy_mid = bounds.y0 + bounds.height() * 0.5;
-        cx.draw_line(
-            Point::new(cx_mid - 3.5, cy_mid - 1.5),
-            Point::new(cx_mid, cy_mid + 2.0),
+        crate::icons::draw_chevron_down(
+            cx,
+            Point::new(bounds.x1 - 14.0, bounds.y0 + bounds.height() * 0.5),
             theme.muted_text,
-            1.6,
-        );
-        cx.draw_line(
-            Point::new(cx_mid, cy_mid + 2.0),
-            Point::new(cx_mid + 3.5, cy_mid - 1.5),
-            theme.muted_text,
-            1.6,
         );
     }
 
@@ -258,19 +248,10 @@ impl Widget for SplitButtonWidget {
         } else {
             theme.muted_text
         };
-        let cx_mid = div_x + Self::ARROW_W * 0.5;
-        let cy_mid = bounds.y0 + bounds.height() * 0.5;
-        cx.draw_line(
-            Point::new(cx_mid - 3.5, cy_mid - 1.5),
-            Point::new(cx_mid, cy_mid + 2.0),
+        crate::icons::draw_chevron_down(
+            cx,
+            Point::new(div_x + Self::ARROW_W * 0.5, bounds.y0 + bounds.height() * 0.5),
             arrow_col,
-            1.6,
-        );
-        cx.draw_line(
-            Point::new(cx_mid, cy_mid + 2.0),
-            Point::new(cx_mid + 3.5, cy_mid - 1.5),
-            arrow_col,
-            1.6,
         );
     }
 

@@ -4,6 +4,7 @@
 //! so the static documentation site can drive a single live `sagui` `<canvas>`.
 
 mod catalog;
+mod demo_app;
 mod switcher;
 
 use sagui::prelude::*;

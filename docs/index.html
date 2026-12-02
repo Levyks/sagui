@@ -3,196 +3,173 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>sagui — Tiny, Agile, Code-First Rust GUI</title>
+  <title>sagui — Rust GUI Documentation &amp; Component Reference</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <a href="#" class="brand">
-        <span class="brand-mark">s</span>
-        <span>sagui</span>
-        <span class="badge">v0.1</span>
-      </a>
-      <nav class="nav-links">
-        <a href="#catalog">Components</a>
-        <a href="#quickstart">Quick Start</a>
-        <a href="#benchmarks">Benchmarks</a>
-        <a href="https://github.com/Levyks/sagui" target="_blank" rel="noopener">GitHub</a>
-        <button id="docs-theme-btn" class="icon-btn" type="button">Light Docs</button>
-      </nav>
-    </div>
-  </header>
-
-  <main class="container">
-    <section class="hero">
-      <div class="hero-eyebrow">Rust 2024 • Zero Macros • Desktop + WebAssembly</div>
-      <h1>A tiny, agile, code-first GUI framework for Rust.</h1>
-      <p>
-        Inspired by <a href="https://github.com/Levyks/MewUI" target="_blank" rel="noopener">MewUI</a>,
-        <strong>sagui</strong> combines fine-grained reactive signals, retained per-node paint caching,
-        and 4 interchangeable rendering backends — compiling to sub-megabyte desktop binaries and
-        interactive WebAssembly.
-      </p>
-      <div class="hero-actions">
-        <a href="#catalog" class="btn btn-primary">Explore 32 Live Components</a>
-        <a href="#quickstart" class="btn">Quick Start</a>
-        <a href="https://github.com/Levyks/sagui" target="_blank" rel="noopener" class="btn">View on GitHub</a>
-      </div>
-      <div class="stats-strip">
-        <div class="stat-card">
-          <div class="stat-val">832 KB</div>
-          <div class="stat-label">Minimal Win32 GDI binary</div>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand-row">
+          <a href="#" class="brand">sagui</a>
+          <span class="brand-ver">v0.1.1</span>
         </div>
-        <div class="stat-card">
-          <div class="stat-val">8.8 MB</div>
-          <div class="stat-label">Idle RAM (GDI+ backend)</div>
+        <div class="sidebar-links">
+          <a href="#components" id="nav-full-demo-link">Full App Demo</a>
+          <a href="#components">Component Reference</a>
+          <a href="#quickstart">Quick Start</a>
+          <a href="#benchmarks">Benchmarks</a>
+          <a href="https://github.com/Levyks/sagui" target="_blank" rel="noopener">GitHub ↗</a>
         </div>
-        <div class="stat-card">
-          <div class="stat-val">4 Backends</div>
-          <div class="stat-label">Software, GDI+, Direct2D, wgpu</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-val">32 Controls</div>
-          <div class="stat-label">All live in WASM below</div>
-        </div>
-      </div>
-    </section>
-
-    <section id="catalog">
-      <div class="section-header">
-        <h2>Interactive Component Catalog</h2>
-        <p>Every component below is rendered live by <strong>sagui</strong> compiled to WebAssembly. Click, type, drag, toggle variants, and copy the Rust snippet.</p>
+        <input id="catalog-search" class="search-input" type="search" placeholder="Filter components..." />
       </div>
 
-      <div class="catalog-shell">
-        <aside class="catalog-sidebar">
-          <input id="catalog-search" class="search-box" type="search" placeholder="Search 32 components..." />
-          <div id="catalog-nav"></div>
-        </aside>
+      <nav id="catalog-nav" class="sidebar-scroll" aria-label="Component reference"></nav>
 
-        <div class="catalog-stage">
-          <div class="stage-header">
+      <div class="sidebar-foot">
+        <span>MIT License</span>
+        <button id="docs-theme-btn" class="subtle-btn" type="button">Light</button>
+      </div>
+    </aside>
+
+    <main class="content">
+      <header class="doc-intro">
+        <h1>sagui</h1>
+        <p>
+          Code-first, cross-platform Rust GUI framework inspired by
+          <a href="https://mewui.aprillz.net/" target="_blank" rel="noopener">MewUI</a>.
+          Built around fine-grained <code>RwSignal</code> reactivity, retained per-node paint caching,
+          and swappable Software, Win32 GDI+, Direct2D, wgpu, and WebAssembly backends.
+        </p>
+        <div class="meta-line">
+          <span><strong>832 KB</strong> minimal Win32 GDI binary</span>
+          <span><strong>8.8 MB</strong> idle RAM (GDI+)</span>
+          <span><strong>32</strong> controls &amp; layouts</span>
+          <span><strong>Zero</strong> macros</span>
+        </div>
+      </header>
+
+      <section id="components" class="section-block">
+        <h2>Component Reference</h2>
+        <p class="section-lead">
+          Select any control in the sidebar to inspect it live in the WebAssembly canvas below.
+        </p>
+
+        <div class="workbench">
+          <div class="wb-head">
             <div>
-              <div class="stage-title-row">
+              <div class="wb-title">
                 <h3 id="stage-name">Button</h3>
-                <span id="stage-cat" class="badge">Buttons &amp; Actions</span>
+                <span id="stage-cat" class="wb-cat">Buttons &amp; Actions</span>
               </div>
-              <p id="stage-desc" class="stage-desc"></p>
-            </div>
-            <div class="variant-pills">
-              <span class="pill-label">Canvas:</span>
-              <button id="canvas-light-btn" class="pill active" type="button">Light</button>
-              <button id="canvas-dark-btn" class="pill" type="button">Dark</button>
+              <p id="stage-desc" class="wb-desc"></p>
             </div>
           </div>
 
-          <div id="variant-bar" class="stage-controls">
-            <div id="variant-pills" class="variant-pills"></div>
+          <div class="wb-toolbar">
+            <div id="variant-pills" class="tab-strip"></div>
+            <div class="tab-strip">
+              <span class="tab-label">theme</span>
+              <button id="canvas-light-btn" class="seg-btn" type="button">Light</button>
+              <button id="canvas-dark-btn" class="seg-btn active" type="button">Dark</button>
+            </div>
           </div>
 
-          <div class="canvas-wrap">
+          <div class="canvas-stage">
             <div id="sagui-root"></div>
-            <div id="wasm-status" class="wasm-status">Loading sagui WebAssembly runtime...</div>
+            <div id="wasm-status" class="canvas-note">loading wasm32 runtime...</div>
           </div>
 
-          <div class="code-panel">
-            <div class="code-bar">
-              <span>Rust — Usage Example</span>
-              <button id="copy-snippet-btn" class="copy-btn" type="button">Copy Snippet</button>
+          <div class="code-box">
+            <div class="code-head">
+              <span>rust</span>
+              <button id="copy-snippet-btn" class="copy-btn" type="button">Copy</button>
             </div>
             <pre><code id="stage-code"></code></pre>
           </div>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <section id="quickstart">
-      <div class="section-header">
+      <section id="quickstart" class="section-block">
         <h2>Quick Start</h2>
-        <p>Pure Rust builder syntax — no XML, no DSL macros, and fine-grained <code>RwSignal</code> reactivity.</p>
-      </div>
-      <div class="two-col">
-        <div class="doc-card">
-          <div class="doc-card-head">Cargo.toml</div>
-          <div class="code-panel">
-            <pre><code id="qs-cargo"></code></pre>
-          </div>
-        </div>
-        <div class="doc-card">
-          <div class="doc-card-head">src/main.rs</div>
-          <div class="code-panel">
-            <pre><code id="qs-main"></code></pre>
-          </div>
-        </div>
-      </div>
-    </section>
+        <p class="section-lead">
+          Add <code>sagui</code> to <code>Cargo.toml</code> and compose views with plain Rust functions and tuples.
+        </p>
 
-    <section id="benchmarks">
-      <div class="section-header">
-        <h2>Backends &amp; Head-to-Head Benchmarks</h2>
-        <p>Measured on Windows 11 with identical reactive UIs (release builds with <code>lto = "thin"</code> and <code>strip = true</code>).</p>
-      </div>
-      <div class="doc-card">
-        <table>
-          <thead>
-            <tr>
-              <th>Framework / Backend</th>
-              <th>Binary Size</th>
-              <th>First Frame</th>
-              <th>Idle RAM</th>
-              <th>Notes</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td><strong>sagui</strong> (GDI+, minimal)</td>
-              <td><strong>832.5 KB</strong></td>
-              <td>~80 ms</td>
-              <td><strong>8.8 MB</strong></td>
-              <td><code>--no-default-features --features winit,gdi</code></td>
-            </tr>
-            <tr>
-              <td><strong>sagui</strong> (GDI+, full default)</td>
-              <td><strong>1.16 MB</strong></td>
-              <td><strong>80.4 ms</strong></td>
-              <td><strong>8.8 MB</strong></td>
-              <td>Includes UIA Accessibility + Native Dialogs</td>
-            </tr>
-            <tr>
-              <td><strong>sagui</strong> (Direct2D)</td>
-              <td><strong>1.16 MB</strong></td>
-              <td>164.6 ms</td>
-              <td>44.7 MB</td>
-              <td>Hardware GPU + DirectWrite ClearType</td>
-            </tr>
-            <tr>
-              <td>MewUI (.NET 10 NativeAOT, GDI)</td>
-              <td>6.25 MB</td>
-              <td>137.6 ms</td>
-              <td>17.1 MB</td>
-              <td>Original C# inspiration</td>
-            </tr>
-            <tr>
-              <td>MewUI (.NET 10 NativeAOT, Direct2D)</td>
-              <td>6.32 MB</td>
-              <td>167.6 ms</td>
-              <td>94.0 MB</td>
-              <td>Original C# inspiration</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-  </main>
+        <div class="code-standalone">
+          <div class="code-head"><span>Cargo.toml</span></div>
+          <pre><code id="qs-cargo"></code></pre>
+        </div>
 
-  <footer>
-    <div class="container">
-      <strong>sagui</strong> — MIT Licensed • Inspired by
-      <a href="https://github.com/Levyks/MewUI" target="_blank" rel="noopener">MewUI</a> •
-      <a href="https://github.com/Levyks/sagui" target="_blank" rel="noopener">github.com/Levyks/sagui</a>
-    </div>
-  </footer>
+        <div class="code-standalone">
+          <div class="code-head"><span>src/main.rs</span></div>
+          <pre><code id="qs-main"></code></pre>
+        </div>
+      </section>
+
+      <section id="benchmarks" class="section-block">
+        <h2>Backends &amp; Benchmarks</h2>
+        <p class="section-lead">
+          Measured on Windows 11 with identical reactive UIs (<code>lto = "thin"</code>, <code>strip = true</code>).
+        </p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Runtime / Backend</th>
+                <th>Binary</th>
+                <th>First Frame</th>
+                <th>Idle RAM</th>
+                <th>Configuration</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>sagui — GDI+ (minimal)</td>
+                <td class="num">832.5 KB</td>
+                <td class="num">~80 ms</td>
+                <td class="num">8.8 MB</td>
+                <td><code>--no-default-features --features winit,gdi</code></td>
+              </tr>
+              <tr>
+                <td>sagui — GDI+ (default)</td>
+                <td class="num">1.16 MB</td>
+                <td class="num">80.4 ms</td>
+                <td class="num">8.8 MB</td>
+                <td>Includes UIA Accessibility + Native Dialogs</td>
+              </tr>
+              <tr>
+                <td>sagui — Direct2D</td>
+                <td class="num">1.16 MB</td>
+                <td class="num">164.6 ms</td>
+                <td class="num">44.7 MB</td>
+                <td>Hardware Direct2D + DirectWrite ClearType</td>
+              </tr>
+              <tr>
+                <td>MewUI — .NET 10 NativeAOT (GDI)</td>
+                <td class="num">6.25 MB</td>
+                <td class="num">137.6 ms</td>
+                <td class="num">17.1 MB</td>
+                <td>Reference C# implementation</td>
+              </tr>
+              <tr>
+                <td>MewUI — .NET 10 NativeAOT (D2D)</td>
+                <td class="num">6.32 MB</td>
+                <td class="num">167.6 ms</td>
+                <td class="num">94.0 MB</td>
+                <td>Reference C# implementation</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <footer>
+        sagui • <a href="https://github.com/Levyks/sagui" target="_blank" rel="noopener">github.com/Levyks/sagui</a> • MIT License
+      </footer>
+    </main>
+  </div>
 
   <script type="module" src="./app.js"></script>
 </body>

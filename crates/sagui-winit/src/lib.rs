@@ -10,6 +10,13 @@ pub mod dialogs;
     feature = "wgpu"
 ))]
 mod input;
+#[cfg(any(
+    feature = "sw",
+    all(feature = "gdi", windows),
+    all(feature = "d2d", windows),
+    feature = "wgpu"
+))]
+mod secondary;
 #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
 pub mod tray;
 #[cfg(all(
@@ -64,7 +71,14 @@ use sagui_core::platform::{AppConfig, PlatformHost, RootBuilder, TrayIconConfig,
 use sagui_core::reactive::RwSignal;
 use sagui_core::render::RenderList;
 use sagui_core::style::WindowBackdrop;
-use sagui_core::tree::{ExternalPopupRequest, NewWindowRequest, UiTree, WindowCommand};
+use sagui_core::tree::{ExternalPopupRequest, UiTree, WindowCommand};
+#[cfg(any(
+    feature = "sw",
+    all(feature = "gdi", windows),
+    all(feature = "d2d", windows),
+    feature = "wgpu"
+))]
+use secondary::SecondaryWindow;
 use std::path::PathBuf;
 use std::sync::Arc;
 use web_time::{Duration, Instant};
@@ -240,31 +254,16 @@ struct TrayPopupWindow {
     all(feature = "d2d", windows),
     feature = "wgpu"
 ))]
-struct SecondaryWindow {
-    window: Arc<Window>,
-    renderer: WindowRenderer,
-    tree: UiTree,
-    render_list: RenderList,
-    cursor_pos: Point,
-    animating: bool,
-}
-
-#[cfg(any(
-    feature = "sw",
-    all(feature = "gdi", windows),
-    all(feature = "d2d", windows),
-    feature = "wgpu"
-))]
-struct WinitAppHandler {
-    backend: RenderBackend,
-    font_family: Option<String>,
-    font_bytes: Option<Arc<[u8]>>,
+pub(crate) struct WinitAppHandler {
+    pub(crate) backend: RenderBackend,
+    pub(crate) font_family: Option<String>,
+    pub(crate) font_bytes: Option<Arc<[u8]>>,
     title: String,
     initial_size: Size,
     decorations: bool,
     resizable: bool,
     background: Option<Color>,
-    icon_rgba: Option<(Vec<u8>, u32, u32)>,
+    pub(crate) icon_rgba: Option<(Vec<u8>, u32, u32)>,
     #[cfg_attr(not(windows), allow(dead_code))]
     backdrop: WindowBackdrop,
     on_file_drop: Option<Box<dyn FnMut(PathBuf)>>,
@@ -277,15 +276,15 @@ struct WinitAppHandler {
     #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
     live_tray: Option<LiveTray>,
     tray_popups: Vec<TrayPopupWindow>,
-    secondary_windows: Vec<SecondaryWindow>,
+    pub(crate) secondary_windows: Vec<SecondaryWindow>,
     pending_popup_focus_check: bool,
-    tree: UiTree,
+    pub(crate) tree: UiTree,
     render_list: RenderList,
-    window: Option<Arc<Window>>,
+    pub(crate) window: Option<Arc<Window>>,
     renderer: Option<WindowRenderer>,
     #[cfg(feature = "a11y")]
     a11y_adapter: Option<accesskit_winit::Adapter>,
-    start_time: Instant,
+    pub(crate) start_time: Instant,
     animating: bool,
     bench_out: Option<String>,
     bench_stress: bool,
@@ -295,7 +294,7 @@ struct WinitAppHandler {
     bench_done: bool,
     cursor_pos: Point,
     last_click: Option<(Instant, Point, MouseButton)>,
-    modifiers: Modifiers,
+    pub(crate) modifiers: Modifiers,
 }
 
 #[cfg(any(
@@ -939,6 +938,14 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             WindowEvent::CloseRequested => {
                 event_loop.exit();
             }
+            WindowEvent::Focused(false) => {
+                if self.tree.has_open_popups() {
+                    self.tree.close_popups();
+                    if let Some(w) = &self.window {
+                        w.request_redraw();
+                    }
+                }
+            }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 if let (Some(sig), Some(w)) = (self.maximized_signal, &self.window) {
                     let is_max = w.is_maximized();
@@ -1149,222 +1156,6 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
     feature = "wgpu"
 ))]
 impl WinitAppHandler {
-    fn spawn_secondary_window(&mut self, event_loop: &ActiveEventLoop, req: NewWindowRequest) {
-        let mut tree = UiTree::new();
-        tree.set_text_measurer(
-            self.backend
-                .create_text_measurer(self.font_family.as_deref(), self.font_bytes.clone()),
-        );
-        tree.set_theme(self.tree.theme());
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Ok(clip) = arboard::Clipboard::new() {
-            tree.set_clipboard(OsClipboard(clip));
-        }
-        let root_id = (req.builder)(&mut tree);
-        tree.set_root(root_id);
-
-        let mut attrs = Window::default_attributes()
-            .with_title(req.title)
-            .with_visible(false)
-            .with_inner_size(LogicalSize::new(req.size.width, req.size.height));
-        if let Some((rgba, w, h)) = self.icon_rgba.as_ref() {
-            if let Ok(icon) = Icon::from_rgba(rgba.clone(), *w, *h) {
-                attrs = attrs.with_window_icon(Some(icon));
-            }
-        }
-        let Ok(window) = event_loop.create_window(attrs) else {
-            return;
-        };
-        let window = Arc::new(window);
-        window.set_ime_allowed(true);
-        let phys = window.inner_size();
-        let Some(renderer) = WindowRenderer::create(
-            self.backend,
-            window.clone(),
-            phys.width.max(1),
-            phys.height.max(1),
-            self.font_family.clone(),
-            self.font_bytes.clone(),
-        ) else {
-            return;
-        };
-        window.set_visible(true);
-        window.request_redraw();
-        self.secondary_windows.push(SecondaryWindow {
-            window,
-            renderer,
-            tree,
-            render_list: RenderList::new(),
-            cursor_pos: Point::ORIGIN,
-            animating: false,
-        });
-    }
-
-    fn redraw_secondary_window(&mut self, idx: usize) {
-        let theme = self.tree.theme();
-        let elapsed = self.start_time.elapsed();
-        let Some(sec) = self.secondary_windows.get_mut(idx) else {
-            return;
-        };
-        let phys = sec.window.inner_size();
-        if phys.width == 0 || phys.height == 0 {
-            return;
-        }
-        let scale = sec.window.scale_factor();
-        let logical = Size::new(phys.width as f64 / scale, phys.height as f64 / scale);
-        sec.animating = sec.tree.tick_animations(elapsed);
-        sec.tree.set_dpi_scale(scale);
-        sec.tree.set_theme(theme);
-        sec.tree.layout(logical);
-        sec.tree.paint(&mut sec.render_list);
-        let dirty = sec.tree.take_dirty_region();
-        let clear = sec.tree.theme().window_bg;
-        sec.renderer.render_frame(
-            phys.width,
-            phys.height,
-            scale,
-            clear,
-            dirty,
-            &sec.render_list,
-        );
-    }
-
-    fn handle_secondary_window_event(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        idx: usize,
-        event: WindowEvent,
-    ) {
-        let modifiers = self.modifiers;
-        let mut close_this = false;
-        let mut new_windows = Vec::new();
-        match event {
-            WindowEvent::CloseRequested => {
-                close_this = true;
-            }
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                if let Some(sec) = self.secondary_windows.get(idx) {
-                    sec.window.request_redraw();
-                }
-            }
-            WindowEvent::RedrawRequested => {
-                self.redraw_secondary_window(idx);
-            }
-            WindowEvent::CursorMoved { position, .. } => {
-                if let Some(sec) = self.secondary_windows.get_mut(idx) {
-                    let scale = sec.window.scale_factor();
-                    sec.cursor_pos = Point::new(position.x / scale, position.y / scale);
-                    sec.tree.dispatch_event(&Event::PointerMove {
-                        pos: sec.cursor_pos,
-                        modifiers,
-                    });
-                    if sec.tree.needs_redraw() {
-                        sec.window.request_redraw();
-                    }
-                }
-            }
-            WindowEvent::MouseInput { state, button, .. } => {
-                if let Some(btn) = map_mouse_button(button) {
-                    if let Some(sec) = self.secondary_windows.get_mut(idx) {
-                        let ev = match state {
-                            ElementState::Pressed => Event::PointerDown {
-                                pos: sec.cursor_pos,
-                                button: btn,
-                                click_count: 1,
-                                modifiers,
-                            },
-                            ElementState::Released => Event::PointerUp {
-                                pos: sec.cursor_pos,
-                                button: btn,
-                                modifiers,
-                            },
-                        };
-                        sec.tree.dispatch_event(&ev);
-                        if sec.tree.close_requested()
-                            || sec
-                                .tree
-                                .take_window_commands()
-                                .into_iter()
-                                .any(|c| c == WindowCommand::Close)
-                        {
-                            close_this = true;
-                        } else {
-                            new_windows = sec.tree.take_new_window_requests();
-                            if sec.tree.needs_redraw() {
-                                sec.window.request_redraw();
-                            }
-                        }
-                    }
-                }
-            }
-            WindowEvent::MouseWheel { delta, .. } => {
-                let (dx, dy) = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => (x as f64, y as f64),
-                    MouseScrollDelta::PixelDelta(p) => (p.x / 36.0, p.y / 36.0),
-                };
-                if let Some(sec) = self.secondary_windows.get_mut(idx) {
-                    sec.tree.dispatch_event(&Event::PointerWheel {
-                        pos: sec.cursor_pos,
-                        delta_x: dx,
-                        delta_y: dy,
-                        modifiers,
-                    });
-                    if sec.tree.needs_redraw() {
-                        sec.window.request_redraw();
-                    }
-                }
-            }
-            WindowEvent::KeyboardInput { event, .. } => {
-                if let Some(sec) = self.secondary_windows.get_mut(idx) {
-                    if let Some(key) = map_key(&event.logical_key) {
-                        let ev = match event.state {
-                            ElementState::Pressed => Event::KeyDown { key, modifiers },
-                            ElementState::Released => Event::KeyUp { key, modifiers },
-                        };
-                        sec.tree.dispatch_event(&ev);
-                    }
-                    if event.state == ElementState::Pressed
-                        && !modifiers.intersects(Modifiers::CTRL | Modifiers::ALT | Modifiers::META)
-                    {
-                        if let Some(text) = &event.text {
-                            let s = text.as_str();
-                            if !s.is_empty() && !s.chars().all(char::is_control) {
-                                sec.tree.dispatch_event(&Event::TextInput(s.to_owned()));
-                            }
-                        }
-                    }
-                    if sec.tree.close_requested() {
-                        close_this = true;
-                    } else if sec.tree.needs_redraw() {
-                        sec.window.request_redraw();
-                    }
-                }
-            }
-            WindowEvent::DroppedFile(path) => {
-                if let Some(sec) = self.secondary_windows.get_mut(idx) {
-                    sec.tree.dispatch_event(&Event::FileDropped(path));
-                    if sec.tree.needs_redraw() {
-                        sec.window.request_redraw();
-                    }
-                }
-            }
-            _ => {}
-        }
-
-        if close_this {
-            self.secondary_windows.remove(idx);
-        }
-        for req in new_windows {
-            self.spawn_secondary_window(event_loop, req);
-        }
-        // Propagate reactive signal updates back to the main window too.
-        if self.tree.needs_redraw() {
-            if let Some(w) = &self.window {
-                w.request_redraw();
-            }
-        }
-    }
-
     fn process_window_commands(&mut self, event_loop: &ActiveEventLoop) -> bool {
         let new_windows = self.tree.take_new_window_requests();
         for req in new_windows {

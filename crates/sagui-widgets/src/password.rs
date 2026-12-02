@@ -1,11 +1,11 @@
 //! Masked password input control (`PasswordBox`) with clickable Show/Hide toggle.
 
+use crate::text_edit::SingleLineEditor;
 use rustc_hash::FxHashSet;
-use sagui_core::color::Color;
-use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
-use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
+use sagui_core::event::{Event, MouseButton, Propagation};
+use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, RwSignal};
+use sagui_core::reactive::RwSignal;
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
@@ -56,38 +56,23 @@ impl PasswordBox {
 }
 
 struct PasswordBoxWidget {
-    text: RwSignal<String>,
-    cached_text: String,
+    editor: SingleLineEditor,
     placeholder: String,
-    font_size: f64,
     width: f64,
-    padding: Insets,
     mask_char: char,
     revealed: bool,
-    caret: usize,
-    anchor: usize,
-    char_x: Vec<f64>,
-    line_height: f64,
     toggle_width: f64,
 }
 
 impl View for PasswordBox {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let initial_len = self.text.with(|s| s.chars().count());
         let id = tree.insert_widget(
             PasswordBoxWidget {
-                text: self.text,
-                cached_text: String::new(),
+                editor: SingleLineEditor::new(self.text, self.font_size, self.padding),
                 placeholder: self.placeholder,
-                font_size: self.font_size,
                 width: self.width,
-                padding: self.padding,
                 mask_char: self.mask_char,
                 revealed: false,
-                caret: initial_len,
-                anchor: initial_len,
-                char_x: vec![0.0],
-                line_height: self.font_size * 1.25,
                 toggle_width: 44.0,
             },
             SmallVec::new(),
@@ -102,51 +87,12 @@ impl View for PasswordBox {
 impl PasswordBoxWidget {
     fn display_text(&self) -> String {
         if self.revealed {
-            self.cached_text.clone()
+            self.editor.cached_text().to_owned()
         } else {
             self.mask_char
                 .to_string()
-                .repeat(self.cached_text.chars().count())
+                .repeat(self.editor.cached_text().chars().count())
         }
-    }
-
-    fn char_len(&self) -> usize {
-        self.cached_text.chars().count()
-    }
-
-    fn clamp_indices(&mut self) {
-        let len = self.char_len();
-        self.caret = self.caret.min(len);
-        self.anchor = self.anchor.min(len);
-    }
-
-    fn selection_chars(&self) -> Option<(usize, usize)> {
-        if self.caret == self.anchor {
-            None
-        } else {
-            Some((self.caret.min(self.anchor), self.caret.max(self.anchor)))
-        }
-    }
-
-    fn char_to_byte(s: &str, char_idx: usize) -> usize {
-        s.char_indices()
-            .nth(char_idx)
-            .map(|(b, _)| b)
-            .unwrap_or(s.len())
-    }
-
-    fn replace_selection(&mut self, replacement: &str) {
-        self.clamp_indices();
-        let (start, end) = (self.caret.min(self.anchor), self.caret.max(self.anchor));
-        let mut next = self.cached_text.clone();
-        let b0 = Self::char_to_byte(&next, start);
-        let b1 = Self::char_to_byte(&next, end);
-        next.replace_range(b0..b1, replacement);
-        let new_caret = start + replacement.chars().count();
-        self.caret = new_caret;
-        self.anchor = new_caret;
-        self.cached_text = next.clone();
-        self.text.set(next);
     }
 
     fn toggle_rect(&self, bounds: Rect) -> Rect {
@@ -157,31 +103,6 @@ impl PasswordBoxWidget {
             bounds.y1 - 2.0,
         )
     }
-
-    fn recompute_char_offsets(&mut self, measure: impl Fn(&str) -> Size) {
-        let disp = self.display_text();
-        self.char_x.clear();
-        self.char_x.push(0.0);
-        let mut prefix = String::with_capacity(disp.len());
-        for ch in disp.chars() {
-            prefix.push(ch);
-            self.char_x.push(measure(&prefix).width);
-        }
-        self.line_height = measure("Ag").height;
-    }
-
-    fn hit_char_index(&self, local_x: f64) -> usize {
-        if self.char_x.len() <= 1 || local_x <= 0.0 {
-            return 0;
-        }
-        for i in 0..self.char_x.len() - 1 {
-            let mid = (self.char_x[i] + self.char_x[i + 1]) * 0.5;
-            if local_x < mid {
-                return i;
-            }
-        }
-        self.char_x.len() - 1
-    }
 }
 
 impl Widget for PasswordBoxWidget {
@@ -190,13 +111,7 @@ impl Widget for PasswordBoxWidget {
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let (next, deps) = reactive::track_reads(|| self.text.get());
-        let changed = next != self.cached_text;
-        if changed {
-            self.cached_text = next;
-            self.clamp_indices();
-        }
-        (changed, deps)
+        self.editor.update_reactive()
     }
 
     fn measure(
@@ -205,83 +120,36 @@ impl Widget for PasswordBoxWidget {
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        let font_size = self.font_size;
-        self.recompute_char_offsets(|s| cx.measure_text(s, font_size));
+        let font_size = self.editor.font_size;
+        let display = self.display_text();
+        self.editor
+            .recompute_char_offsets(&display, |s| cx.measure_text(s, font_size));
         let w = self.width.min(constraints.max.width);
-        let h = self.line_height + self.padding.y_value();
+        let h = self.editor.line_height + self.editor.padding.y_value();
         Size::new(w, h)
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
-        let theme = *cx.theme();
-        let rr = RoundedRect::from_rect(bounds, 5.0);
-        cx.fill_rounded_rect(rr, theme.surface_bg);
-        let (border_color, border_w) = if state.contains(NodeFlags::FOCUSED) {
-            (theme.accent, 2.0)
-        } else if state.contains(NodeFlags::HOVERED) {
-            (theme.muted_text, 1.25)
-        } else {
-            (theme.border, 1.0)
-        };
-        cx.stroke_rounded_rect(rr, border_color, border_w);
-
-        let toggle = self.toggle_rect(bounds);
-        let text_x = bounds.x0 + self.padding.x0;
-        let text_y = bounds.y0 + (bounds.height() - self.line_height) * 0.5;
-        let inner_clip = Rect::new(
-            bounds.x0 + 2.0,
-            bounds.y0 + 2.0,
-            (toggle.x0 - 2.0).max(bounds.x0 + 2.0),
-            (bounds.y1 - 2.0).max(bounds.y0 + 2.0),
+        let display = self.display_text();
+        self.editor.paint(
+            cx,
+            bounds,
+            state,
+            &display,
+            &self.placeholder,
+            self.toggle_width,
         );
 
-        cx.with_clip(inner_clip, |cx| {
-            if let Some((s, e)) = self.selection_chars() {
-                if state.contains(NodeFlags::FOCUSED) {
-                    let sx0 = text_x + self.char_x.get(s).copied().unwrap_or(0.0);
-                    let sx1 = text_x + self.char_x.get(e).copied().unwrap_or(0.0);
-                    cx.fill_rect(
-                        Rect::new(sx0, text_y, sx1, text_y + self.line_height),
-                        Color::rgba(59, 130, 246, 90),
-                    );
-                }
-            }
-
-            if self.cached_text.is_empty() && !self.placeholder.is_empty() {
-                cx.draw_text(
-                    self.placeholder.clone(),
-                    Point::new(text_x, text_y),
-                    self.font_size,
-                    theme.muted_text,
-                );
-            } else {
-                cx.draw_text(
-                    self.display_text(),
-                    Point::new(text_x, text_y),
-                    self.font_size,
-                    theme.text,
-                );
-            }
-
-            if state.contains(NodeFlags::FOCUSED) {
-                let cx_pos = text_x + self.char_x.get(self.caret).copied().unwrap_or(0.0);
-                cx.fill_rect(
-                    Rect::new(
-                        cx_pos,
-                        text_y + 1.0,
-                        cx_pos + 1.5,
-                        text_y + self.line_height - 1.0,
-                    ),
-                    theme.text,
-                );
-            }
-        });
-
-        // Show / Hide toggle label
+        let toggle = self.toggle_rect(bounds);
         let lbl = if self.revealed { "Hide" } else { "Show" };
         let lbl_size = 11.5;
         let ly = bounds.y0 + (bounds.height() - lbl_size * 1.2) * 0.5;
-        cx.draw_text(lbl, Point::new(toggle.x0 + 6.0, ly), lbl_size, theme.accent);
+        cx.draw_text(
+            lbl,
+            Point::new(toggle.x0 + 6.0, ly),
+            lbl_size,
+            cx.theme().accent,
+        );
     }
 
     fn event(
@@ -291,111 +159,30 @@ impl Widget for PasswordBoxWidget {
         bounds: Rect,
         state: NodeFlags,
     ) -> Propagation {
-        match event {
-            Event::PointerDown {
-                pos,
-                button: MouseButton::Left,
-                ..
-            } => {
-                if self.toggle_rect(bounds).contains(*pos) {
-                    self.revealed = !self.revealed;
-                    let font_size = self.font_size;
-                    self.recompute_char_offsets(|s| cx.measure_text(s, font_size));
-                    cx.request_paint();
-                    return Propagation::Stop;
-                }
-                let font_size = self.font_size;
-                self.recompute_char_offsets(|s| cx.measure_text(s, font_size));
-                let idx = self.hit_char_index(pos.x - (bounds.x0 + self.padding.x0));
-                self.caret = idx;
-                self.anchor = idx;
+        if let Event::PointerDown {
+            pos,
+            button: MouseButton::Left,
+            ..
+        } = event
+        {
+            if self.toggle_rect(bounds).contains(*pos) {
+                self.revealed = !self.revealed;
+                let font_size = self.editor.font_size;
+                let display = self.display_text();
+                self.editor
+                    .recompute_char_offsets(&display, |s| cx.measure_text(s, font_size));
                 cx.request_paint();
-                Propagation::Stop
+                return Propagation::Stop;
             }
-            Event::TextInput(s) if state.contains(NodeFlags::FOCUSED) => {
-                let filtered: String = s.chars().filter(|c| !c.is_control()).collect();
-                if !filtered.is_empty() {
-                    self.replace_selection(&filtered);
-                    cx.request_layout();
-                }
-                Propagation::Stop
-            }
-            Event::KeyDown { key, modifiers } if state.contains(NodeFlags::FOCUSED) => {
-                let shift = modifiers.contains(Modifiers::SHIFT);
-                let ctrl =
-                    modifiers.contains(Modifiers::CTRL) || modifiers.contains(Modifiers::META);
-
-                if ctrl {
-                    match key {
-                        Key::Char('a') | Key::Char('A') => {
-                            self.anchor = 0;
-                            self.caret = self.char_len();
-                            cx.request_paint();
-                            return Propagation::Stop;
-                        }
-                        Key::Char('v') | Key::Char('V') => {
-                            if let Some(clip) = cx.clipboard_get() {
-                                let clean: String =
-                                    clip.chars().filter(|c| !c.is_control()).collect();
-                                if !clean.is_empty() {
-                                    self.replace_selection(&clean);
-                                    cx.request_layout();
-                                }
-                            }
-                            return Propagation::Stop;
-                        }
-                        _ => {}
-                    }
-                }
-
-                match key {
-                    Key::Left => {
-                        if self.caret > 0 {
-                            self.caret -= 1;
-                            if !shift {
-                                self.anchor = self.caret;
-                            }
-                        }
-                        cx.request_paint();
-                        Propagation::Stop
-                    }
-                    Key::Right => {
-                        if self.caret < self.char_len() {
-                            self.caret += 1;
-                            if !shift {
-                                self.anchor = self.caret;
-                            }
-                        }
-                        cx.request_paint();
-                        Propagation::Stop
-                    }
-                    Key::Backspace => {
-                        if self.selection_chars().is_some() {
-                            self.replace_selection("");
-                            cx.request_layout();
-                        } else if self.caret > 0 {
-                            self.anchor = self.caret - 1;
-                            self.replace_selection("");
-                            cx.request_layout();
-                        }
-                        Propagation::Stop
-                    }
-                    Key::Delete => {
-                        if self.selection_chars().is_some() {
-                            self.replace_selection("");
-                            cx.request_layout();
-                        } else if self.caret < self.char_len() {
-                            self.anchor = self.caret + 1;
-                            self.replace_selection("");
-                            cx.request_layout();
-                        }
-                        Propagation::Stop
-                    }
-                    _ => Propagation::Continue,
-                }
-            }
-            _ => Propagation::Continue,
         }
+        if let Event::PointerMove { pos, .. } = event {
+            if state.contains(NodeFlags::PRESSED) && self.toggle_rect(bounds).contains(*pos) {
+                return Propagation::Stop;
+            }
+        }
+        let display = self.display_text();
+        self.editor
+            .handle_event(cx, event, bounds, state, &display, self.revealed)
     }
 
     #[cfg(feature = "a11y")]
@@ -422,10 +209,7 @@ impl Widget for PasswordBoxWidget {
         }
         if req.action == sagui_core::accesskit::Action::SetValue {
             if let Some(sagui_core::accesskit::ActionData::Value(val)) = &req.data {
-                let s = val.to_string();
-                self.caret = s.chars().count();
-                self.anchor = self.caret;
-                self.text.set(s);
+                self.editor.set_full_text(val.to_string());
                 cx.request_layout();
             }
         }

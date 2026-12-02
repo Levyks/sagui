@@ -177,10 +177,9 @@ impl Widget for DatePickerWidget {
             13.5,
             theme.text,
         );
-        cx.draw_text(
-            "v",
-            Point::new(bounds.x1 - 18.0, bounds.y0 + (bounds.height() - 15.0) * 0.5),
-            12.0,
+        crate::icons::draw_chevron_down(
+            cx,
+            Point::new(bounds.x1 - 14.0, bounds.y0 + bounds.height() * 0.5),
             theme.muted_text,
         );
     }

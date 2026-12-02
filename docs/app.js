@@ -1,7 +1,6 @@
 import init, { start, start_with_font, select_view, set_dark_theme } from "./pkg/sagui_wasm_demo.js";
 import { CATALOG } from "./catalog-data.js";
 
-// Lightweight Rust syntax highlighter (zero external CDN dependencies)
 const RUST_KEYWORDS = new Set([
   "let", "mut", "fn", "pub", "use", "struct", "enum", "impl", "trait", "for",
   "in", "if", "else", "match", "move", "return", "true", "false", "const", "mod"
@@ -41,18 +40,16 @@ function highlightRust(code) {
   return out;
 }
 
-// State
 let wasmReady = false;
 let currentComp = CATALOG[0];
 let currentVariantIdx = 0;
-let canvasDark = false;
+let canvasDark = true;
 
 const navEl = document.getElementById("catalog-nav");
 const searchEl = document.getElementById("catalog-search");
 const stageNameEl = document.getElementById("stage-name");
 const stageCatEl = document.getElementById("stage-cat");
 const stageDescEl = document.getElementById("stage-desc");
-const variantBarEl = document.getElementById("variant-bar");
 const variantPillsEl = document.getElementById("variant-pills");
 const stageCodeEl = document.getElementById("stage-code");
 const copyBtnEl = document.getElementById("copy-snippet-btn");
@@ -60,6 +57,15 @@ const wasmStatusEl = document.getElementById("wasm-status");
 const canvasLightBtn = document.getElementById("canvas-light-btn");
 const canvasDarkBtn = document.getElementById("canvas-dark-btn");
 const docsThemeBtn = document.getElementById("docs-theme-btn");
+const saguiRootEl = document.getElementById("sagui-root");
+const navFullDemoLink = document.getElementById("nav-full-demo-link");
+
+if (navFullDemoLink) {
+  navFullDemoLink.addEventListener("click", () => {
+    const demo = CATALOG.find((c) => c.id === "full-app-demo");
+    if (demo) selectComponent(demo, 0);
+  });
+}
 
 function renderSidebar(filter = "") {
   const q = filter.trim().toLowerCase();
@@ -80,19 +86,22 @@ function renderSidebar(filter = "") {
   navEl.innerHTML = "";
   for (const [cat, items] of grouped) {
     const group = document.createElement("div");
-    group.className = "cat-group";
+    group.className = "nav-section";
     const title = document.createElement("div");
-    title.className = "cat-title";
-    title.textContent = `${cat} (${items.length})`;
+    title.className = "nav-heading";
+    title.textContent = cat;
     group.appendChild(title);
 
     for (const item of items) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "cat-item" + (item.id === currentComp.id ? " active" : "");
+      btn.className = "nav-btn" + (item.id === currentComp.id ? " active" : "");
       btn.innerHTML = `<span>${escapeHtml(item.name)}</span>` +
-        (item.variants.length > 1 ? `<span class="var-count">${item.variants.length}</span>` : "");
-      btn.addEventListener("click", () => selectComponent(item, 0));
+        (item.variants.length > 1 ? `<span class="nav-count">${item.variants.length}</span>` : "");
+      btn.addEventListener("click", () => {
+        selectComponent(item, 0);
+        document.getElementById("components").scrollIntoView({ behavior: "smooth", block: "start" });
+      });
       group.appendChild(btn);
     }
     navEl.appendChild(group);
@@ -109,45 +118,52 @@ function selectComponent(comp, variantIdx = 0) {
   stageDescEl.textContent = comp.description;
   stageCodeEl.innerHTML = highlightRust(variant.code);
 
-  // Render variant pills if there are multiple variants
+  variantPillsEl.innerHTML = "";
   if (comp.variants.length > 1) {
-    variantBarEl.style.display = "flex";
-    variantPillsEl.innerHTML = `<span class="pill-label">Variant:</span>`;
+    const lbl = document.createElement("span");
+    lbl.className = "tab-label";
+    lbl.textContent = "variant";
+    variantPillsEl.appendChild(lbl);
+
     comp.variants.forEach((v, idx) => {
-      const pill = document.createElement("button");
-      pill.type = "button";
-      pill.className = "pill" + (idx === currentVariantIdx ? " active" : "");
-      pill.textContent = v.label;
-      pill.addEventListener("click", () => selectComponent(comp, idx));
-      variantPillsEl.appendChild(pill);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "seg-btn" + (idx === currentVariantIdx ? " active" : "");
+      btn.textContent = v.label;
+      btn.addEventListener("click", () => selectComponent(comp, idx));
+      variantPillsEl.appendChild(btn);
     });
   } else {
-    variantBarEl.style.display = "none";
+    const lbl = document.createElement("span");
+    lbl.className = "tab-label";
+    lbl.textContent = "interactive preview";
+    variantPillsEl.appendChild(lbl);
   }
 
   renderSidebar(searchEl.value);
+
+  if (saguiRootEl) {
+    saguiRootEl.classList.toggle("expanded", Boolean(comp.expanded));
+  }
 
   if (wasmReady) {
     select_view(variant.slot);
   }
 }
 
-// Copy snippet button
 copyBtnEl.addEventListener("click", async () => {
   const code = currentComp.variants[currentVariantIdx].code;
   try {
     await navigator.clipboard.writeText(code);
-    copyBtnEl.textContent = "Copied!";
-    setTimeout(() => (copyBtnEl.textContent = "Copy Snippet"), 1400);
+    copyBtnEl.textContent = "Copied";
+    setTimeout(() => (copyBtnEl.textContent = "Copy"), 1200);
   } catch {
-    copyBtnEl.textContent = "Copy failed";
+    copyBtnEl.textContent = "Failed";
   }
 });
 
-// Search
 searchEl.addEventListener("input", () => renderSidebar(searchEl.value));
 
-// Canvas Light / Dark toggle
 function setCanvasTheme(dark) {
   canvasDark = dark;
   canvasLightBtn.classList.toggle("active", !dark);
@@ -159,18 +175,17 @@ function setCanvasTheme(dark) {
 canvasLightBtn.addEventListener("click", () => setCanvasTheme(false));
 canvasDarkBtn.addEventListener("click", () => setCanvasTheme(true));
 
-// Docs page Light / Dark toggle
 docsThemeBtn.addEventListener("click", () => {
   const root = document.documentElement;
   const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
   root.setAttribute("data-theme", next);
-  docsThemeBtn.textContent = next === "dark" ? "Light Docs" : "Dark Docs";
+  docsThemeBtn.textContent = next === "dark" ? "Light" : "Dark";
+  setCanvasTheme(next === "dark");
 });
 
-// Quick Start highlighted snippets
 document.getElementById("qs-cargo").innerHTML = highlightRust(`[dependencies]
 sagui = { git = "https://github.com/Levyks/sagui", features = ["gdi"] }
-# Or disable a11y & dialogs for an 832 KB Windows binary:
+# Minimal Windows binary (832 KB, without UIA a11y / OS dialogs):
 # sagui = { git = "https://github.com/Levyks/sagui", default-features = false, features = ["winit", "gdi"] }`);
 
 document.getElementById("qs-main").innerHTML = highlightRust(`use sagui::prelude::*;
@@ -195,7 +210,6 @@ fn main() {
         });
 }`);
 
-// Boot live WASM canvas
 async function bootWasm() {
   try {
     await init();
@@ -213,9 +227,9 @@ async function bootWasm() {
     wasmReady = true;
     select_view(currentComp.variants[currentVariantIdx].slot);
     set_dark_theme(canvasDark);
-    wasmStatusEl.textContent = "Live sagui WebAssembly canvas • Interactive (click, type, drag, scroll)";
+    wasmStatusEl.textContent = "wasm32 • sagui-sw (tiny-skia + swash) • interactive";
   } catch (err) {
-    wasmStatusEl.textContent = `Failed to load WASM: ${err}`;
+    wasmStatusEl.textContent = `wasm failed: ${err}`;
     console.error(err);
   }
 }

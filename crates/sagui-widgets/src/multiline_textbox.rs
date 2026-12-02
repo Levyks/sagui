@@ -1,10 +1,10 @@
-﻿use crate::menu::{MenuItem, popup_menu};
+﻿use crate::text_edit::TextBuffer;
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, RwSignal};
+use sagui_core::reactive::RwSignal;
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
@@ -20,7 +20,7 @@ pub struct MultiLineTextBox {
 }
 
 /// Creates a multi-line editable `MultiLineTextBox` with newline support, arrow navigation,
-/// mouse-wheel scrolling, selection, and clipboard (`Ctrl+A/C/X/V`).
+/// mouse-wheel scrolling, selection, undo/redo, and clipboard (`Ctrl+A/C/X/V/Z/Y`).
 pub fn multi_line_text_box(text: RwSignal<String>) -> MultiLineTextBox {
     MultiLineTextBox {
         text,
@@ -52,42 +52,31 @@ impl MultiLineTextBox {
 }
 
 struct MultiLineTextBoxWidget {
-    text: RwSignal<String>,
-    cached_text: String,
+    buf: TextBuffer,
     placeholder: String,
     font_size: f64,
     width: f64,
     height: f64,
     padding: Insets,
-    caret: usize,
-    anchor: usize,
     scroll_y: f64,
     line_height: f64,
     /// Per-line `(start_char_idx, text, x_offsets)`
     lines: Vec<(usize, String, Vec<f64>)>,
-    undo_stack: Vec<(String, usize)>,
-    redo_stack: Vec<(String, usize)>,
 }
 
 impl View for MultiLineTextBox {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let initial_len = self.text.with(|s| s.chars().count());
         let id = tree.insert_widget(
             MultiLineTextBoxWidget {
-                text: self.text,
-                cached_text: String::new(),
+                buf: TextBuffer::new(self.text),
                 placeholder: self.placeholder,
                 font_size: self.font_size,
                 width: self.width,
                 height: self.height,
                 padding: self.padding,
-                caret: initial_len,
-                anchor: initial_len,
                 scroll_y: 0.0,
                 line_height: self.font_size * 1.35,
                 lines: Vec::new(),
-                undo_stack: Vec::new(),
-                redo_stack: Vec::new(),
             },
             SmallVec::new(),
         );
@@ -99,88 +88,11 @@ impl View for MultiLineTextBox {
 }
 
 impl MultiLineTextBoxWidget {
-    fn char_len(&self) -> usize {
-        self.cached_text.chars().count()
-    }
-
-    fn clamp_indices(&mut self) {
-        let len = self.char_len();
-        self.caret = self.caret.min(len);
-        self.anchor = self.anchor.min(len);
-    }
-
-    fn selection_chars(&self) -> Option<(usize, usize)> {
-        if self.caret == self.anchor {
-            None
-        } else {
-            Some((self.caret.min(self.anchor), self.caret.max(self.anchor)))
-        }
-    }
-
-    fn char_to_byte(s: &str, char_idx: usize) -> usize {
-        s.char_indices()
-            .nth(char_idx)
-            .map(|(b, _)| b)
-            .unwrap_or(s.len())
-    }
-
-    fn selected_slice(&self) -> Option<String> {
-        let (start, end) = self.selection_chars()?;
-        let b0 = Self::char_to_byte(&self.cached_text, start);
-        let b1 = Self::char_to_byte(&self.cached_text, end);
-        Some(self.cached_text[b0..b1].to_owned())
-    }
-
-    fn replace_selection(&mut self, replacement: &str) {
-        self.clamp_indices();
-        if self.undo_stack.len() >= 100 {
-            self.undo_stack.remove(0);
-        }
-        self.undo_stack.push((self.cached_text.clone(), self.caret));
-        self.redo_stack.clear();
-        let (start, end) = (self.caret.min(self.anchor), self.caret.max(self.anchor));
-        let mut next = self.cached_text.clone();
-        let b0 = Self::char_to_byte(&next, start);
-        let b1 = Self::char_to_byte(&next, end);
-        next.replace_range(b0..b1, replacement);
-        let new_caret = start + replacement.chars().count();
-        self.caret = new_caret;
-        self.anchor = new_caret;
-        self.cached_text = next.clone();
-        self.text.set(next);
-    }
-
-    fn undo(&mut self) -> bool {
-        if let Some((prev_text, prev_caret)) = self.undo_stack.pop() {
-            self.redo_stack.push((self.cached_text.clone(), self.caret));
-            self.cached_text = prev_text.clone();
-            self.caret = prev_caret.min(self.char_len());
-            self.anchor = self.caret;
-            self.text.set(prev_text);
-            true
-        } else {
-            false
-        }
-    }
-
-    fn redo(&mut self) -> bool {
-        if let Some((next_text, next_caret)) = self.redo_stack.pop() {
-            self.undo_stack.push((self.cached_text.clone(), self.caret));
-            self.cached_text = next_text.clone();
-            self.caret = next_caret.min(self.char_len());
-            self.anchor = self.caret;
-            self.text.set(next_text);
-            true
-        } else {
-            false
-        }
-    }
-
     fn rebuild_lines(&mut self, measure: impl Fn(&str) -> Size) {
         self.lines.clear();
         self.line_height = (measure("Ag").height * 1.1).max(self.font_size * 1.3);
         let mut char_pos = 0usize;
-        for part in self.cached_text.split('\n') {
+        for part in self.buf.cached_text.split('\n') {
             let mut xs = vec![0.0];
             let mut prefix = String::with_capacity(part.len());
             for ch in part.chars() {
@@ -196,7 +108,6 @@ impl MultiLineTextBoxWidget {
         }
     }
 
-    /// Returns `(line_idx, col_in_line)` for a global char index.
     fn line_and_col(&self, char_idx: usize) -> (usize, usize) {
         for (i, (start, line, _)) in self.lines.iter().enumerate() {
             let end = start + line.chars().count();
@@ -205,7 +116,11 @@ impl MultiLineTextBoxWidget {
             }
         }
         let last = self.lines.len().saturating_sub(1);
-        let col = self.lines.get(last).map(|(_, l, _)| l.chars().count()).unwrap_or(0);
+        let col = self
+            .lines
+            .get(last)
+            .map(|(_, l, _)| l.chars().count())
+            .unwrap_or(0);
         (last, col)
     }
 
@@ -235,13 +150,7 @@ impl Widget for MultiLineTextBoxWidget {
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let (next, deps) = reactive::track_reads(|| self.text.get());
-        let changed = next != self.cached_text;
-        if changed {
-            self.cached_text = next;
-            self.clamp_indices();
-        }
-        (changed, deps)
+        self.buf.update_reactive()
     }
 
     fn measure(
@@ -281,7 +190,7 @@ impl Widget for MultiLineTextBoxWidget {
         let base_y = bounds.y0 + self.padding.y0 - self.scroll_y;
 
         cx.with_clip(inner_clip, |cx| {
-            if self.cached_text.is_empty() && !self.placeholder.is_empty() {
+            if self.buf.cached_text.is_empty() && !self.placeholder.is_empty() {
                 cx.draw_text(
                     self.placeholder.clone(),
                     Point::new(text_x, base_y),
@@ -289,7 +198,7 @@ impl Widget for MultiLineTextBoxWidget {
                     theme.muted_text,
                 );
             } else {
-                let sel = self.selection_chars();
+                let sel = self.buf.selection_chars();
                 for (i, (start, line, xs)) in self.lines.iter().enumerate() {
                     let y = base_y + i as f64 * self.line_height;
                     let line_len = line.chars().count();
@@ -308,12 +217,17 @@ impl Widget for MultiLineTextBoxWidget {
                             }
                         }
                     }
-                    cx.draw_text(line.clone(), Point::new(text_x, y), self.font_size, theme.text);
+                    cx.draw_text(
+                        line.clone(),
+                        Point::new(text_x, y),
+                        self.font_size,
+                        theme.text,
+                    );
                 }
             }
 
             if state.contains(NodeFlags::FOCUSED) {
-                let (row, col) = self.line_and_col(self.caret);
+                let (row, col) = self.line_and_col(self.buf.caret);
                 let cx_pos = text_x
                     + self
                         .lines
@@ -322,7 +236,12 @@ impl Widget for MultiLineTextBoxWidget {
                         .unwrap_or(0.0);
                 let cy_pos = base_y + row as f64 * self.line_height;
                 cx.fill_rect(
-                    Rect::new(cx_pos, cy_pos + 1.0, cx_pos + 1.5, cy_pos + self.line_height - 2.0),
+                    Rect::new(
+                        cx_pos,
+                        cy_pos + 1.0,
+                        cx_pos + 1.5,
+                        cy_pos + self.line_height - 2.0,
+                    ),
                     theme.text,
                 );
             }
@@ -342,50 +261,7 @@ impl Widget for MultiLineTextBoxWidget {
                 button: MouseButton::Right,
                 ..
             } => {
-                let text_sig = self.text;
-                let selected = self.selected_slice();
-                let sel_range = self.selection_chars();
-                let caret = self.caret;
-                let mut items = Vec::new();
-
-                if let Some(sel) = selected.clone() {
-                    let (a, b) = sel_range.unwrap();
-                    let sel_cut = sel.clone();
-                    items.push(MenuItem::action("Cut", move |cx| {
-                        cx.clipboard_set(&sel_cut);
-                        text_sig.update(|s| {
-                            let ba = s.char_indices().nth(a).map(|(i, _)| i).unwrap_or(s.len());
-                            let bb = s.char_indices().nth(b).map(|(i, _)| i).unwrap_or(s.len());
-                            s.replace_range(ba..bb, "");
-                        });
-                    }));
-                    items.push(MenuItem::action("Copy", move |cx| {
-                        cx.clipboard_set(&sel);
-                    }));
-                } else {
-                    items.push(MenuItem::disabled("Cut"));
-                    items.push(MenuItem::disabled("Copy"));
-                }
-
-                items.push(MenuItem::action("Paste", move |cx| {
-                    if let Some(clip) = cx.clipboard_get() {
-                        let clean: String = clip
-                            .replace("\r\n", "\n")
-                            .chars()
-                            .filter(|&c| !c.is_control() || c == '\n')
-                            .collect();
-                        if !clean.is_empty() {
-                            let (a, b) = sel_range.unwrap_or((caret, caret));
-                            text_sig.update(|s| {
-                                let ba = s.char_indices().nth(a).map(|(i, _)| i).unwrap_or(s.len());
-                                let bb = s.char_indices().nth(b).map(|(i, _)| i).unwrap_or(s.len());
-                                s.replace_range(ba..bb, &clean);
-                            });
-                        }
-                    }
-                }));
-
-                cx.open_popup(*pos, popup_menu(items).min_width(130.0));
+                self.buf.open_context_menu(cx, *pos, true, true);
                 Propagation::Stop
             }
             Event::PointerDown {
@@ -399,8 +275,8 @@ impl Widget for MultiLineTextBoxWidget {
                     pos.x - (bounds.x0 + self.padding.x0),
                     pos.y - (bounds.y0 + self.padding.y0),
                 );
-                self.caret = idx;
-                self.anchor = idx;
+                self.buf.caret = idx;
+                self.buf.anchor = idx;
                 cx.request_paint();
                 Propagation::Stop
             }
@@ -409,8 +285,8 @@ impl Widget for MultiLineTextBoxWidget {
                     pos.x - (bounds.x0 + self.padding.x0),
                     pos.y - (bounds.y0 + self.padding.y0),
                 );
-                if idx != self.caret {
-                    self.caret = idx;
+                if idx != self.buf.caret {
+                    self.buf.caret = idx;
                     cx.request_paint();
                 }
                 Propagation::Stop
@@ -419,7 +295,8 @@ impl Widget for MultiLineTextBoxWidget {
                 let content_h = self.lines.len() as f64 * self.line_height + self.padding.y_value();
                 let max_scroll = (content_h - bounds.height()).max(0.0);
                 if max_scroll > 0.0 {
-                    self.scroll_y = (self.scroll_y - delta_y * self.line_height * 2.0).clamp(0.0, max_scroll);
+                    self.scroll_y =
+                        (self.scroll_y - delta_y * self.line_height * 2.0).clamp(0.0, max_scroll);
                     cx.request_paint();
                     return Propagation::Stop;
                 }
@@ -431,154 +308,110 @@ impl Widget for MultiLineTextBoxWidget {
                     .filter(|&c| !c.is_control() || c == '\n')
                     .collect();
                 if !filtered.is_empty() {
-                    self.replace_selection(&filtered);
+                    self.buf.replace_selection(&filtered);
                     cx.request_layout();
                 }
                 Propagation::Stop
             }
             Event::KeyDown { key, modifiers } if state.contains(NodeFlags::FOCUSED) => {
                 let shift = modifiers.contains(Modifiers::SHIFT);
-                let ctrl = modifiers.contains(Modifiers::CTRL) || modifiers.contains(Modifiers::META);
+                let ctrl =
+                    modifiers.contains(Modifiers::CTRL) || modifiers.contains(Modifiers::META);
 
-                if ctrl {
-                    match key {
-                        Key::Char('a') | Key::Char('A') => {
-                            self.anchor = 0;
-                            self.caret = self.char_len();
-                            cx.request_paint();
-                            return Propagation::Stop;
-                        }
-                        Key::Char('c') | Key::Char('C') => {
-                            if let Some(sel) = self.selected_slice() {
-                                cx.clipboard_set(&sel);
-                            }
-                            return Propagation::Stop;
-                        }
-                        Key::Char('x') | Key::Char('X') => {
-                            if let Some(sel) = self.selected_slice() {
-                                cx.clipboard_set(&sel);
-                                self.replace_selection("");
-                                cx.request_layout();
-                            }
-                            return Propagation::Stop;
-                        }
-                        Key::Char('v') | Key::Char('V') => {
-                            if let Some(clip) = cx.clipboard_get() {
-                                let clean = clip.replace("\r\n", "\n");
-                                if !clean.is_empty() {
-                                    self.replace_selection(&clean);
-                                    cx.request_layout();
-                                }
-                            }
-                            return Propagation::Stop;
-                        }
-                        Key::Char('z') | Key::Char('Z') => {
-                            let changed = if shift { self.redo() } else { self.undo() };
-                            if changed {
-                                cx.request_layout();
-                            }
-                            return Propagation::Stop;
-                        }
-                        Key::Char('y') | Key::Char('Y') => {
-                            if self.redo() {
-                                cx.request_layout();
-                            }
-                            return Propagation::Stop;
-                        }
-                        _ => {}
-                    }
+                if ctrl && self.buf.handle_ctrl_shortcut(cx, *key, shift, true, true) {
+                    return Propagation::Stop;
                 }
 
                 match key {
                     Key::Enter => {
-                        self.replace_selection("\n");
+                        self.buf.replace_selection("\n");
                         cx.request_layout();
                         Propagation::Stop
                     }
                     Key::Left => {
-                        if self.caret > 0 {
-                            self.caret -= 1;
+                        if self.buf.caret > 0 {
+                            self.buf.caret -= 1;
                             if !shift {
-                                self.anchor = self.caret;
+                                self.buf.anchor = self.buf.caret;
                             }
                         }
                         cx.request_paint();
                         Propagation::Stop
                     }
                     Key::Right => {
-                        if self.caret < self.char_len() {
-                            self.caret += 1;
+                        if self.buf.caret < self.buf.char_len() {
+                            self.buf.caret += 1;
                             if !shift {
-                                self.anchor = self.caret;
+                                self.buf.anchor = self.buf.caret;
                             }
                         }
                         cx.request_paint();
                         Propagation::Stop
                     }
                     Key::Up => {
-                        let (row, col) = self.line_and_col(self.caret);
+                        let (row, col) = self.line_and_col(self.buf.caret);
                         if row > 0 {
                             let (start, prev_line, _) = &self.lines[row - 1];
-                            self.caret = start + col.min(prev_line.chars().count());
+                            self.buf.caret = start + col.min(prev_line.chars().count());
                             if !shift {
-                                self.anchor = self.caret;
+                                self.buf.anchor = self.buf.caret;
                             }
                             cx.request_paint();
                         }
                         Propagation::Stop
                     }
                     Key::Down => {
-                        let (row, col) = self.line_and_col(self.caret);
+                        let (row, col) = self.line_and_col(self.buf.caret);
                         if row + 1 < self.lines.len() {
                             let (start, next_line, _) = &self.lines[row + 1];
-                            self.caret = start + col.min(next_line.chars().count());
+                            self.buf.caret = start + col.min(next_line.chars().count());
                             if !shift {
-                                self.anchor = self.caret;
+                                self.buf.anchor = self.buf.caret;
                             }
                             cx.request_paint();
                         }
                         Propagation::Stop
                     }
                     Key::Home => {
-                        let (row, _) = self.line_and_col(self.caret);
+                        let (row, _) = self.line_and_col(self.buf.caret);
                         if let Some((start, _, _)) = self.lines.get(row) {
-                            self.caret = *start;
+                            self.buf.caret = *start;
                             if !shift {
-                                self.anchor = self.caret;
+                                self.buf.anchor = self.buf.caret;
                             }
                             cx.request_paint();
                         }
                         Propagation::Stop
                     }
                     Key::End => {
-                        let (row, _) = self.line_and_col(self.caret);
+                        let (row, _) = self.line_and_col(self.buf.caret);
                         if let Some((start, line, _)) = self.lines.get(row) {
-                            self.caret = start + line.chars().count();
+                            self.buf.caret = start + line.chars().count();
                             if !shift {
-                                self.anchor = self.caret;
+                                self.buf.anchor = self.buf.caret;
                             }
                             cx.request_paint();
                         }
                         Propagation::Stop
                     }
                     Key::Backspace => {
-                        if self.selection_chars().is_some() {
-                            self.replace_selection("");
+                        if self.buf.selection_chars().is_some() {
+                            self.buf.replace_selection("");
                             cx.request_layout();
-                        } else if self.caret > 0 {
-                            self.anchor = self.caret - 1;
-                            self.replace_selection("");
+                        } else if self.buf.caret > 0 {
+                            self.buf.anchor = self.buf.caret - 1;
+                            self.buf.replace_selection("");
                             cx.request_layout();
                         }
                         Propagation::Stop
                     }
                     Key::Delete => {
-                        if self.selection_chars().is_some() {
-                            self.replace_selection("");
+                        if self.buf.selection_chars().is_some() {
+                            self.buf.replace_selection("");
                             cx.request_layout();
-                        } else if self.caret < self.char_len() {
-                            self.anchor = self.caret + 1;
-                            self.replace_selection("");
+                        } else if self.buf.caret < self.buf.char_len() {
+                            self.buf.anchor = self.buf.caret + 1;
+                            self.buf.replace_selection("");
                             cx.request_layout();
                         }
                         Propagation::Stop
@@ -597,7 +430,7 @@ impl Widget for MultiLineTextBoxWidget {
         if !self.placeholder.is_empty() {
             node.set_placeholder(self.placeholder.clone());
         }
-        node.set_value(self.cached_text.clone());
+        node.set_value(self.buf.cached_text.clone());
         node.add_action(sagui_core::accesskit::Action::SetValue);
         Some(node)
     }
@@ -615,10 +448,7 @@ impl Widget for MultiLineTextBoxWidget {
         }
         if req.action == sagui_core::accesskit::Action::SetValue {
             if let Some(sagui_core::accesskit::ActionData::Value(val)) = &req.data {
-                let s = val.to_string();
-                self.caret = s.chars().count();
-                self.anchor = self.caret;
-                self.text.set(s);
+                self.buf.set_full_text(val.to_string());
                 cx.request_layout();
             }
         }

@@ -851,5 +851,25 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
         .padding(Insets::uniform(0.0)),
     ));
 
+    // 55: ProgressBar — Indeterminate
+    let ind_val = RwSignal::new(0.0);
+    let ind_active = RwSignal::new(true);
+    sw.push(stage(
+        "ProgressBar — Indeterminate",
+        vstack((
+            progress_bar(ind_val)
+                .width(340.0)
+                .indeterminate_signal(ind_active),
+            toggle_switch("Indeterminate sweep", ind_active),
+        ))
+        .spacing(12.0),
+    ));
+
+    // 56: Animations Showcase
+    sw.push(crate::demo_app::build_animations_showcase());
+
+    // 57: Full Production App Demo
+    sw.push(crate::demo_app::build_full_app_demo());
+
     sw
 }

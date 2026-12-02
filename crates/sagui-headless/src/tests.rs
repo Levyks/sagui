@@ -1570,3 +1570,37 @@ fn file_dropped_event_and_open_window_request() {
             std::path::PathBuf::from("demo.txt"),
         ));
 }
+
+#[test]
+fn progress_bar_indeterminate_animates_sweep_with_virtual_clock() {
+    let val = RwSignal::new(0.0);
+    let mut app = TestHarness::new(progress_bar(val).width(200.0).indeterminate(true))
+        .with_size(240.0, 40.0);
+
+    app.advance_time(Duration::from_millis(200));
+    let x_t1 = app
+        .commands()
+        .iter()
+        .filter_map(|c| match c {
+            RenderCommand::FillRoundedRect { rect, .. } => Some(rect.rect().x0),
+            _ => None,
+        })
+        .last()
+        .expect("marquee rect at t1");
+
+    app.advance_time(Duration::from_millis(400));
+    let x_t2 = app
+        .commands()
+        .iter()
+        .filter_map(|c| match c {
+            RenderCommand::FillRoundedRect { rect, .. } => Some(rect.rect().x0),
+            _ => None,
+        })
+        .last()
+        .expect("marquee rect at t2");
+
+    assert!(
+        (x_t2 - x_t1).abs() > 5.0,
+        "indeterminate bar should slide across the track (t1={x_t1}, t2={x_t2})"
+    );
+}

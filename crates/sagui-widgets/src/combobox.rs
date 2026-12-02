@@ -129,10 +129,9 @@ impl Widget for ComboBoxWidget {
             14.0,
             theme.text,
         );
-        cx.draw_text(
-            "v".to_owned(),
-            Point::new(bounds.x1 - 20.0, bounds.y0 + 7.0),
-            13.0,
+        crate::icons::draw_chevron_down(
+            cx,
+            Point::new(bounds.x1 - 14.0, bounds.y0 + bounds.height() * 0.5),
             theme.muted_text,
         );
     }

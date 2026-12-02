@@ -224,17 +224,13 @@ impl Widget for NavigationViewWidget {
         if self.hover_toggle {
             cx.fill_rounded_rect(RoundedRect::from_rect(toggle, 5.0), theme.surface_alt_bg);
         }
-        let hx0 = toggle.x0 + 10.0;
-        let hx1 = hx0 + 14.0;
-        let hy = toggle.y0 + toggle.height() * 0.5;
-        for dy in [-4.5, 0.0, 4.5] {
-            cx.draw_line(
-                Point::new(hx0, hy + dy),
-                Point::new(hx1, hy + dy),
-                theme.text,
-                1.6,
-            );
-        }
+        crate::icons::draw_hamburger(
+            cx,
+            toggle.x0 + 10.0,
+            toggle.y0 + toggle.height() * 0.5,
+            14.0,
+            theme.text,
+        );
 
         for (i, title) in self.titles.iter().enumerate() {
             let rect = self.item_rect(bounds, i);
