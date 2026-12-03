@@ -85,7 +85,9 @@ pub fn select_view(slot: usize) {
 pub fn set_dark_theme(is_dark: bool) {
     BRIDGE.with(|cell| {
         if let Some(bridge) = cell.borrow().as_ref() {
-            bridge.theme.set(if is_dark { Theme::DARK } else { Theme::LIGHT });
+            bridge
+                .theme
+                .set(if is_dark { Theme::DARK } else { Theme::LIGHT });
             if let Some(disp) = &bridge.dispatcher {
                 disp.post(|| {});
             }

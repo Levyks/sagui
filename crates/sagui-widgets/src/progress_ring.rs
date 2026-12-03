@@ -14,7 +14,6 @@ use std::time::Duration;
 pub struct ProgressRing {
     diameter: f64,
     active: Option<RwSignal<bool>>,
-    out_id: Option<*mut NodeId>,
 }
 
 /// Indeterminate clock-animated circular loading spinner.
@@ -22,7 +21,6 @@ pub fn progress_ring() -> ProgressRing {
     ProgressRing {
         diameter: 28.0,
         active: None,
-        out_id: None,
     }
 }
 
@@ -34,11 +32,6 @@ impl ProgressRing {
 
     pub fn active(mut self, active: RwSignal<bool>) -> Self {
         self.active = Some(active);
-        self
-    }
-
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
         self
     }
 }
@@ -62,14 +55,15 @@ impl View for ProgressRing {
             },
             SmallVec::new(),
         );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
-        }
         id
     }
 }
 
 impl Widget for ProgressRingWidget {
+    fn reactive_invalidation(&self) -> sagui_core::tree::ReactiveInvalidation {
+        sagui_core::tree::ReactiveInvalidation::PaintOnly
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         if let Some(sig) = self.active {
             let (next, deps) = reactive::track_reads(|| sig.get());
@@ -127,7 +121,11 @@ impl Widget for ProgressRingWidget {
     }
 
     #[cfg(feature = "a11y")]
-    fn accessibility(&self, _bounds: Rect, _state: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
         Some(sagui_core::accesskit::Node::new(
             sagui_core::accesskit::Role::ProgressIndicator,
         ))

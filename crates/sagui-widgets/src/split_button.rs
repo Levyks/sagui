@@ -1,11 +1,14 @@
 //! `DropDownButton` and `SplitButton` controls with attached `PopupMenu` overlays.
 
+use crate::label::{IntoTextSource, TextSource};
 use crate::menu::{MenuItem, popup_menu};
+use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
-use sagui_core::id::NodeId;
+use sagui_core::id::{NodeId, SignalId};
+use sagui_core::reactive;
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
 // ---------------------------------------------------------------------------
@@ -13,28 +16,22 @@ use smallvec::SmallVec;
 // ---------------------------------------------------------------------------
 
 pub struct DropDownButton {
-    label: String,
+    label: TextSource,
     items: Vec<MenuItem>,
-    out_id: Option<*mut NodeId>,
 }
 
 /// Button with a trailing chevron that opens a `PopupMenu` below it on click.
-pub fn drop_down_button(label: impl Into<String>, items: Vec<MenuItem>) -> DropDownButton {
+pub fn drop_down_button(label: impl IntoTextSource, items: Vec<MenuItem>) -> DropDownButton {
     DropDownButton {
-        label: label.into(),
+        label: label.into_text_source(),
         items,
-        out_id: None,
     }
 }
 
-impl DropDownButton {
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
-        self
-    }
-}
+impl DropDownButton {}
 
 struct DropDownButtonWidget {
+    label_source: TextSource,
     label: String,
     items: Vec<MenuItem>,
     text_size: Size,
@@ -42,24 +39,34 @@ struct DropDownButtonWidget {
 
 impl View for DropDownButton {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let id = tree.insert_widget(
+        tree.insert_widget(
             DropDownButtonWidget {
-                label: self.label,
+                label_source: self.label,
+                label: String::new(),
                 items: self.items,
                 text_size: Size::ZERO,
             },
             SmallVec::new(),
-        );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
-        }
-        id
+        )
     }
 }
 
 impl Widget for DropDownButtonWidget {
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
+    }
+
+    fn reactive_invalidation(&self) -> ReactiveInvalidation {
+        ReactiveInvalidation::Layout
+    }
+
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        reactive::track_reads(|| {
+            let next = self.label_source.eval();
+            let changed = next != self.label;
+            self.label = next;
+            changed
+        })
     }
 
     fn measure(
@@ -130,6 +137,18 @@ impl Widget for DropDownButtonWidget {
             _ => Propagation::Continue,
         }
     }
+
+    #[cfg(feature = "a11y")]
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
+        let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Button);
+        node.set_label(self.label.clone());
+        node.add_action(sagui_core::accesskit::Action::Click);
+        Some(node)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -137,34 +156,28 @@ impl Widget for DropDownButtonWidget {
 // ---------------------------------------------------------------------------
 
 pub struct SplitButton {
-    label: String,
+    label: TextSource,
     on_click: Option<Box<dyn FnMut(&mut Cx<'_>)>>,
     items: Vec<MenuItem>,
-    out_id: Option<*mut NodeId>,
 }
 
 /// Primary action button paired with a separate dropdown chevron segment.
 pub fn split_button(
-    label: impl Into<String>,
+    label: impl IntoTextSource,
     on_click: impl FnMut(&mut Cx<'_>) + 'static,
     items: Vec<MenuItem>,
 ) -> SplitButton {
     SplitButton {
-        label: label.into(),
+        label: label.into_text_source(),
         on_click: Some(Box::new(on_click)),
         items,
-        out_id: None,
     }
 }
 
-impl SplitButton {
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
-        self
-    }
-}
+impl SplitButton {}
 
 struct SplitButtonWidget {
+    label_source: TextSource,
     label: String,
     on_click: Option<Box<dyn FnMut(&mut Cx<'_>)>>,
     items: Vec<MenuItem>,
@@ -174,20 +187,17 @@ struct SplitButtonWidget {
 
 impl View for SplitButton {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let id = tree.insert_widget(
+        tree.insert_widget(
             SplitButtonWidget {
-                label: self.label,
+                label_source: self.label,
+                label: String::new(),
                 on_click: self.on_click,
                 items: self.items,
                 text_size: Size::ZERO,
                 hover_arrow: false,
             },
             SmallVec::new(),
-        );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
-        }
-        id
+        )
     }
 }
 
@@ -202,6 +212,19 @@ impl SplitButtonWidget {
 impl Widget for SplitButtonWidget {
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
+    }
+
+    fn reactive_invalidation(&self) -> ReactiveInvalidation {
+        ReactiveInvalidation::Layout
+    }
+
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        reactive::track_reads(|| {
+            let next = self.label_source.eval();
+            let changed = next != self.label;
+            self.label = next;
+            changed
+        })
     }
 
     fn measure(
@@ -250,7 +273,10 @@ impl Widget for SplitButtonWidget {
         };
         crate::icons::draw_chevron_down(
             cx,
-            Point::new(div_x + Self::ARROW_W * 0.5, bounds.y0 + bounds.height() * 0.5),
+            Point::new(
+                div_x + Self::ARROW_W * 0.5,
+                bounds.y0 + bounds.height() * 0.5,
+            ),
             arrow_col,
         );
     }

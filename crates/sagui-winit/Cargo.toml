@@ -6,12 +6,22 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [lints]
 workspace = true
 
 [features]
-default = ["sw"]
+default = ["sw", "locale-en"]
+locale-en = ["sagui-core/locale-en"]
+locale-pt-br = ["sagui-core/locale-pt-br"]
+locale-de-de = ["sagui-core/locale-de-de"]
+locale-es-es = ["sagui-core/locale-es-es"]
+locale-fr-fr = ["sagui-core/locale-fr-fr"]
+locale-ja-jp = ["sagui-core/locale-ja-jp"]
+locale-zh-cn = ["sagui-core/locale-zh-cn"]
 sw = ["dep:sagui-sw"]
 gdi = ["dep:sagui-gdi"]
 d2d = ["dep:sagui-d2d"]

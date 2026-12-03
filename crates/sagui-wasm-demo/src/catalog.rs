@@ -21,13 +21,9 @@ fn sample_image_data() -> ImageData {
 }
 
 fn stage<V: View + 'static>(title: &'static str, content: V) -> impl View {
-    vstack((
-        label(title).font_size(12.5).muted(),
-        hseparator(),
-        content,
-    ))
-    .spacing(12.0)
-    .padding(Insets::uniform(22.0))
+    vstack((label(title).font_size(12.5).muted(), hseparator(), content))
+        .spacing(12.0)
+        .padding(Insets::uniform(22.0))
 }
 
 pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
@@ -64,7 +60,9 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
         "Button — Disabled",
         hstack((
             button("Disabled").disabled(true),
-            button("Rounded Disabled").corner_radius(20.0).disabled(true),
+            button("Rounded Disabled")
+                .corner_radius(20.0)
+                .disabled(true),
         ))
         .spacing(12.0),
     ));
@@ -198,7 +196,9 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
     sw.push(stage(
         "TextBox (supports Ctrl+Z/Y & right-click Cut/Copy/Paste)",
         vstack((
-            text_box(tb_text).placeholder("Type something...").width(300.0),
+            text_box(tb_text)
+                .placeholder("Type something...")
+                .width(300.0),
             label(move || format!("Value: \"{}\"", tb_text.get())).muted(),
         ))
         .spacing(10.0),
@@ -209,7 +209,9 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
     sw.push(stage(
         "PasswordBox — Default (•)",
         vstack((
-            password_box(pw_1).placeholder("Enter password").width(280.0),
+            password_box(pw_1)
+                .placeholder("Enter password")
+                .width(280.0),
             label(move || format!("Length: {} chars", pw_1.get().chars().count())).muted(),
         ))
         .spacing(10.0),
@@ -456,7 +458,7 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
     // 32: Canvas
     sw.push(stage(
         "Canvas — Custom 2D PaintCx Primitives",
-        canvas(420.0, 140.0, |cx, bounds| {
+        custom_paint(420.0, 140.0, |cx, bounds| {
             let theme = *cx.theme();
             cx.fill_rounded_rect(
                 sagui_core::geometry::RoundedRect::from_rect(bounds, 8.0),
@@ -495,12 +497,7 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
     // 33: Separator — Horizontal
     sw.push(stage(
         "Separator — Horizontal (hseparator)",
-        vstack((
-            label("Section Above"),
-            hseparator(),
-            label("Section Below"),
-        ))
-        .spacing(8.0),
+        vstack((label("Section Above"), hseparator(), label("Section Below"))).spacing(8.0),
     ));
 
     // 34: Separator — Vertical
@@ -518,7 +515,8 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
     ));
 
     // 35: ToastHost
-    let toast_sig: RwSignal<Option<String>> = RwSignal::new(Some("File saved successfully!".into()));
+    let toast_sig: RwSignal<Option<String>> =
+        RwSignal::new(Some("File saved successfully!".into()));
     sw.push(toast_host(
         toast_sig,
         stage(
@@ -540,7 +538,11 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
 
     // 37: ListBox
     let list_sel = RwSignal::new(Some(2usize));
-    let list_items = RwSignal::new((0..10_000).map(|i| format!("Virtualized Row #{i}")).collect());
+    let list_items = RwSignal::new(
+        (0..10_000)
+            .map(|i| format!("Virtualized Row #{i}"))
+            .collect(),
+    );
     sw.push(stage(
         "ListBox (10,000 virtualized items + draggable scrollbar)",
         vstack((
@@ -679,7 +681,8 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
         ]),
         vstack((
             context_menu(
-                card(label("Right-click anywhere inside this card!")).padding(Insets::uniform(20.0)),
+                card(label("Right-click anywhere inside this card!"))
+                    .padding(Insets::uniform(20.0)),
                 vec![
                     MenuItem::action("Copy", move |_| menu_msg.set("Context → Copy".into())),
                     MenuItem::action("Paste", move |_| menu_msg.set("Context → Paste".into())),
@@ -732,9 +735,15 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
     sw.push(stage(
         "Grid (Px + Star tracks + col_span)",
         grid((
-            card(label("Px(100)")).padding(Insets::uniform(8.0)).grid_cell(0, 0),
-            card(label("Star(1)")).padding(Insets::uniform(8.0)).grid_cell(0, 1),
-            card(label("Star(2)")).padding(Insets::uniform(8.0)).grid_cell(0, 2),
+            card(label("Px(100)"))
+                .padding(Insets::uniform(8.0))
+                .grid_cell(0, 0),
+            card(label("Star(1)"))
+                .padding(Insets::uniform(8.0))
+                .grid_cell(0, 1),
+            card(label("Star(2)"))
+                .padding(Insets::uniform(8.0))
+                .grid_cell(0, 2),
             card(label("Full-width col_span(3)"))
                 .padding(Insets::uniform(8.0))
                 .grid_cell(1, 0)
@@ -750,20 +759,18 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
     ));
 
     // 48: DockPanel
-    sw.push(
-        dock_panel((
-            card(label("Top Dock"))
-                .padding(Insets::uniform(10.0))
-                .dock_top(),
-            card(label("Left"))
-                .padding(Insets::uniform(12.0))
-                .dock_left(),
-            card(label("Bottom Status"))
-                .padding(Insets::uniform(8.0))
-                .dock_bottom(),
-            card(label("Fill Center Content")).padding(Insets::uniform(16.0)),
-        )),
-    );
+    sw.push(dock_panel((
+        card(label("Top Dock"))
+            .padding(Insets::uniform(10.0))
+            .dock_top(),
+        card(label("Left"))
+            .padding(Insets::uniform(12.0))
+            .dock_left(),
+        card(label("Bottom Status"))
+            .padding(Insets::uniform(8.0))
+            .dock_bottom(),
+        card(label("Fill Center Content")).padding(Insets::uniform(16.0)),
+    )));
 
     // 49: WrapPanel
     sw.push(stage(
@@ -816,11 +823,7 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
         "GroupBox",
         group_box(
             "Connection Settings",
-            vstack((
-                label("Host: localhost:5432"),
-                label("TLS: Enabled").muted(),
-            ))
-            .spacing(6.0),
+            vstack((label("Host: localhost:5432"), label("TLS: Enabled").muted())).spacing(6.0),
         ),
     ));
 

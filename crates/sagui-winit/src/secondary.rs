@@ -10,6 +10,7 @@ use sagui_core::geometry::{Point, Size};
 use sagui_core::render::RenderList;
 use sagui_core::tree::{NewWindowRequest, UiTree, WindowCommand};
 use std::sync::Arc;
+use web_time::Instant;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
@@ -22,6 +23,10 @@ pub(crate) struct SecondaryWindow {
     pub(crate) render_list: RenderList,
     pub(crate) cursor_pos: Point,
     pub(crate) animating: bool,
+    #[cfg(feature = "a11y")]
+    pub(crate) title: String,
+    #[cfg(feature = "a11y")]
+    pub(crate) a11y_adapter: accesskit_winit::Adapter,
 }
 
 impl WinitAppHandler {
@@ -30,7 +35,7 @@ impl WinitAppHandler {
         event_loop: &ActiveEventLoop,
         req: NewWindowRequest,
     ) {
-        let mut tree = UiTree::new();
+        let mut tree = self.tree.new_child_tree();
         tree.set_text_measurer(
             self.backend
                 .create_text_measurer(self.font_family.as_deref(), self.font_bytes.clone()),
@@ -44,7 +49,7 @@ impl WinitAppHandler {
         tree.set_root(root_id);
 
         let mut attrs = Window::default_attributes()
-            .with_title(req.title)
+            .with_title(&req.title)
             .with_visible(false)
             .with_inner_size(LogicalSize::new(req.size.width, req.size.height));
         if let Some((rgba, w, h)) = self.icon_rgba.as_ref() {
@@ -56,6 +61,12 @@ impl WinitAppHandler {
             return;
         };
         let window = Arc::new(window);
+        #[cfg(feature = "a11y")]
+        let a11y_adapter = accesskit_winit::Adapter::with_event_loop_proxy(
+            event_loop,
+            &window,
+            self.proxy.clone(),
+        );
         window.set_ime_allowed(true);
         let phys = window.inner_size();
         let Some(renderer) = WindowRenderer::create(
@@ -65,6 +76,7 @@ impl WinitAppHandler {
             phys.height.max(1),
             self.font_family.clone(),
             self.font_bytes.clone(),
+            tree.language_tag(),
         ) else {
             return;
         };
@@ -77,6 +89,10 @@ impl WinitAppHandler {
             render_list: RenderList::new(),
             cursor_pos: Point::ORIGIN,
             animating: false,
+            #[cfg(feature = "a11y")]
+            title: req.title,
+            #[cfg(feature = "a11y")]
+            a11y_adapter,
         });
     }
 
@@ -98,7 +114,13 @@ impl WinitAppHandler {
         sec.tree.layout(logical);
         sec.tree.paint(&mut sec.render_list);
         let dirty = sec.tree.take_dirty_region();
+        #[cfg(feature = "a11y")]
+        sec.a11y_adapter
+            .update_if_active(|| sec.tree.build_accessibility_update(&sec.title));
+
         let clear = sec.tree.theme().window_bg;
+        sec.renderer.set_language_tag(sec.tree.language_tag());
+        let render_start = Instant::now();
         sec.renderer.render_frame(
             phys.width,
             phys.height,
@@ -106,7 +128,12 @@ impl WinitAppHandler {
             clear,
             dirty,
             &sec.render_list,
+            None,
         );
+        sec.tree.finish_frame(sagui_core::diagnostics::HostFrameTimings {
+            render_ms: render_start.elapsed().as_secs_f64() * 1000.0,
+            ..Default::default()
+        });
     }
 
     pub(crate) fn handle_secondary_window_event(
@@ -115,6 +142,12 @@ impl WinitAppHandler {
         idx: usize,
         event: WindowEvent,
     ) {
+        #[cfg(feature = "a11y")]
+        if let Some(secondary) = self.secondary_windows.get_mut(idx) {
+            secondary
+                .a11y_adapter
+                .process_event(&secondary.window, &event);
+        }
         let modifiers = self.modifiers;
         let mut close_this = false;
         let mut new_windows = Vec::new();

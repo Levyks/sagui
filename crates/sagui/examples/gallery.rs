@@ -28,7 +28,8 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
     let quantity = RwSignal::new(12.0);
     let picked_date = RwSignal::new(SimpleDate::new(2026, 12, 1));
     let picked_color = RwSignal::new(Color::rgb(37, 99, 235));
-    let status = RwSignal::new("Ready — try Dark Mode, MenuBar, Tabs, ToolTip, or Data & Split!".to_owned());
+    let status =
+        RwSignal::new("Ready — try Dark Mode, MenuBar, Tabs, ToolTip, or Data & Split!".to_owned());
 
     // Slice 4 data signals
     let split_ratio = RwSignal::new(0.36);
@@ -136,7 +137,9 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
             .spacing(16.0),
             hstack((
                 label("Name:").font_size(14.0),
-                text_box(name).placeholder("Enter your name...").width(210.0),
+                text_box(name)
+                    .placeholder("Enter your name...")
+                    .width(210.0),
                 checkbox("Enabled", agree),
                 toggle_switch("Alerts", notifications),
             ))
@@ -209,7 +212,10 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
             label("Pickers & Numeric Input").font_size(15.0),
             hstack((
                 label("Qty:").font_size(13.5),
-                numeric_up_down(quantity).range(0.0, 999.0).step(1.0).width(110.0),
+                numeric_up_down(quantity)
+                    .range(0.0, 999.0)
+                    .step(1.0)
+                    .width(110.0),
                 label("Date:").font_size(13.5),
                 date_picker(picked_date).width(140.0),
                 label("Color:").font_size(13.5),
@@ -244,8 +250,12 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
         vstack((
             label("Grid (Px + 1* + 2* + ColSpan)").font_size(15.0),
             grid((
-                card(label("100px")).padding(Insets::uniform(8.0)).grid_cell(0, 0),
-                card(label("1* column")).padding(Insets::uniform(8.0)).grid_cell(0, 1),
+                card(label("100px"))
+                    .padding(Insets::uniform(8.0))
+                    .grid_cell(0, 0),
+                card(label("1* column"))
+                    .padding(Insets::uniform(8.0))
+                    .grid_cell(0, 1),
                 card(label("2* column (wider)"))
                     .padding(Insets::uniform(8.0))
                     .grid_cell(0, 2),
@@ -290,7 +300,9 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
     let data_page = hsplitter(
         split_ratio,
         vstack((
-            label("TreeView (click > or arrows)").font_size(13.5).muted(),
+            label("TreeView (click > or arrows)")
+                .font_size(13.5)
+                .muted(),
             tree_view(tree_selected, tree_roots).size(260.0, 210.0),
             expander(
                 "Virtualized ListBox (10,000 items)",
@@ -327,7 +339,11 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
         ))
         .spacing(10.0)
         .padding(Insets::uniform(12.0)),
-    );
+    )
+    // Absolute pane minimums in DIPs: at narrow widths the divider now stops at a
+    // usable size instead of producing degenerate tiny panes (MewUI MinFirst/MinSecond).
+    .min_first(180.0)
+    .min_second(280.0);
 
     let password_sig = RwSignal::new("s3cr3t!".to_owned());
     let bold_toggle = RwSignal::new(true);
@@ -384,15 +400,18 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
                 "Auth & Indicators",
                 vstack((
                     hstack((
-                        password_box(password_sig).placeholder("Password").width(200.0),
+                        password_box(password_sig)
+                            .placeholder("Password")
+                            .width(200.0),
                         segmented_control(seg_idx, ["Day", "Week", "Month"]),
                         progress_ring().size(28.0).active(spinner_on),
                     ))
                     .spacing(12.0),
                     hseparator(),
                     hstack((
-                        button("Show Toast")
-                            .on_click(move |_| toast_msg.set(Some("Hello from sagui Toast!".into()))),
+                        button("Show Toast").on_click(move |_| {
+                            toast_msg.set(Some("Hello from sagui Toast!".into()))
+                        }),
                         button("Open Window").on_click(|cx| {
                             cx.open_window(
                                 "Secondary Window",
@@ -416,7 +435,7 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
                 "2D Canvas & Image",
                 hstack((
                     image_view(sample_img).size(64.0, 64.0).bordered(),
-                    canvas(220.0, 64.0, |cx, bounds| {
+                    custom_paint(220.0, 64.0, |cx, bounds| {
                         let accent = cx.theme().accent;
                         cx.draw_line(
                             Point::new(bounds.x0 + 8.0, bounds.y1 - 12.0),
@@ -485,9 +504,7 @@ fn parse_backend(args: &[String]) -> RenderBackend {
         #[cfg(feature = "wgpu")]
         Some("wgpu" | "gpu") => RenderBackend::Wgpu,
         Some(other) => {
-            eprintln!(
-                "Backend '{other}' is not enabled in this build; using default backend."
-            );
+            eprintln!("Backend '{other}' is not enabled in this build; using default backend.");
             RenderBackend::default_backend().expect("no render backend enabled")
         }
         None => RenderBackend::default_backend().expect("no render backend enabled"),

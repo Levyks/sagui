@@ -62,6 +62,9 @@ fn build_bench_app() -> impl View {
 }
 
 fn main() {
+    // One binary = one backend: benchmark rows are built with exactly one
+    // backend feature enabled, so the default backend IS the measured one.
+    // No runtime switching — what you ship is what you measure.
     App::new()
         .title("sagui — Benchmark")
         .size(780.0, 560.0)

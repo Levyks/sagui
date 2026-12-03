@@ -1,110 +1,127 @@
-﻿use rustc_hash::FxHashSet;
+use crate::label::{IntoTextSource, TextSource};
+use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, RwSignal};
+use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{
+    Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, ViewExt, Widget,
+};
 use smallvec::SmallVec;
 
 pub struct RadioButton<T: PartialEq + Clone + 'static> {
-    text: String,
+    text: TextSource,
     value: T,
     selected: RwSignal<T>,
-    font_size: f64,
-    disabled: bool,
-    out_id: Option<*mut NodeId>,
+    font_size: ReactiveProp<f64>,
+    disabled: Option<ReactiveProp<bool>>,
 }
 
 /// Creates a `RadioButton` bound to a shared `RwSignal<T>` (no string group names needed).
 pub fn radio_button<T: PartialEq + Clone + 'static>(
-    text: impl Into<String>,
+    text: impl IntoTextSource,
     value: T,
     selected: RwSignal<T>,
 ) -> RadioButton<T> {
     RadioButton {
-        text: text.into(),
+        text: text.into_text_source(),
         value,
         selected,
-        font_size: 14.0,
-        disabled: false,
-        out_id: None,
+        font_size: 14.0.into_reactive(),
+        disabled: None,
     }
 }
 
 impl<T: PartialEq + Clone + 'static> RadioButton<T> {
-    pub fn font_size(mut self, size: f64) -> Self {
-        self.font_size = size;
+    pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
+        self.font_size = size.into_reactive();
         self
     }
 
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
+    pub fn disabled(mut self, disabled: impl IntoReactive<bool>) -> Self {
+        self.disabled = Some(disabled.into_reactive());
         self
     }
 }
 
 struct RadioButtonWidget<T: PartialEq + Clone + 'static> {
+    text_source: TextSource,
     text: String,
     value: T,
     selected: RwSignal<T>,
     is_selected: bool,
+    font_size_prop: ReactiveProp<f64>,
     font_size: f64,
-    disabled: bool,
+    layout_changed: bool,
     text_size: Size,
 }
 
 impl<T: PartialEq + Clone + 'static> View for RadioButton<T> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let id = tree.insert_widget(
-            RadioButtonWidget {
-                text: self.text,
-                value: self.value,
-                selected: self.selected,
-                is_selected: false,
-                font_size: self.font_size,
-                disabled: self.disabled,
-                text_size: Size::ZERO,
-            },
-            SmallVec::new(),
-        );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let disabled = self.disabled.take();
+        let view = RadioButtonWidget {
+            text_source: self.text,
+            text: String::new(),
+            value: self.value,
+            selected: self.selected,
+            is_selected: false,
+            font_size_prop: self.font_size,
+            font_size: 14.0,
+            layout_changed: false,
+            text_size: Size::ZERO,
+        };
+        match disabled {
+            Some(disabled) => view.disabled_when(disabled).build(tree),
+            None => view.build(tree),
         }
-        id
+    }
+}
+
+impl<T: PartialEq + Clone + 'static> View for RadioButtonWidget<T> {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        tree.insert_widget(self, SmallVec::new())
     }
 }
 
 impl<T: PartialEq + Clone + 'static> Widget for RadioButtonWidget<T> {
     fn initial_flags(&self) -> NodeFlags {
-        if self.disabled {
-            NodeFlags::FOCUSABLE | NodeFlags::DISABLED
+        NodeFlags::FOCUSABLE
+    }
+
+    fn reactive_invalidation(&self) -> ReactiveInvalidation {
+        if self.layout_changed {
+            ReactiveInvalidation::Layout
         } else {
-            NodeFlags::FOCUSABLE
+            ReactiveInvalidation::PaintOnly
         }
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let (next, deps) = reactive::track_reads(|| self.selected.with(|v| *v == self.value));
-        let changed = next != self.is_selected;
-        self.is_selected = next;
-        (changed, deps)
+        reactive::track_reads(|| {
+            let next_text = self.text_source.eval();
+            let text_changed = next_text != self.text;
+            self.text = next_text;
+            let font_changed = self.font_size_prop.update(&mut self.font_size);
+            self.layout_changed = text_changed || font_changed;
+            let next = self.selected.with(|v| *v == self.value);
+            let sel_changed = next != self.is_selected;
+            self.is_selected = next;
+            self.layout_changed || sel_changed
+        })
     }
 
     fn measure(
         &mut self,
         cx: &mut TreeLayoutCx<'_>,
         _children: &[NodeId],
-        _constraints: BoxConstraints,
+        constraints: BoxConstraints,
     ) -> Size {
         let d = 18.0;
         self.text_size = cx.measure_text(&self.text, self.font_size);
-        Size::new(d + 8.0 + self.text_size.width, self.text_size.height.max(d))
+        // Leaf-control contract: clamp desired size to the offered constraints;
+        // paint clips text overflow to the arranged bounds.
+        constraints.constrain(Size::new(d + 8.0 + self.text_size.width, self.text_size.height.max(d)))
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
@@ -127,10 +144,7 @@ impl<T: PartialEq + Clone + 'static> Widget for RadioButtonWidget<T> {
                 Point::new(outer.x0 + 4.5, outer.y0 + 4.5),
                 Size::new(d - 9.0, d - 9.0),
             );
-            cx.fill_rounded_rect(
-                RoundedRect::from_rect(inner, (d - 9.0) * 0.5),
-                theme.accent,
-            );
+            cx.fill_rounded_rect(RoundedRect::from_rect(inner, (d - 9.0) * 0.5), theme.accent);
         }
 
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
@@ -142,12 +156,21 @@ impl<T: PartialEq + Clone + 'static> Widget for RadioButtonWidget<T> {
         }
 
         let text_y = bounds.y0 + (bounds.height() - self.text_size.height) * 0.5;
-        cx.draw_text(
-            self.text.clone(),
-            Point::new(bounds.x0 + d + 8.0, text_y),
-            self.font_size,
-            theme.text,
-        );
+        let text_x = bounds.x0 + d + 8.0;
+        let paint_text = |cx: &mut PaintCx<'_>| {
+            cx.draw_text(
+                self.text.clone(),
+                Point::new(text_x, text_y),
+                self.font_size,
+                theme.text,
+            );
+        };
+        let avail_text_w = (bounds.x1 - text_x).max(0.0);
+        if self.text_size.width > avail_text_w + 0.5 {
+            cx.with_clip(bounds, paint_text);
+        } else {
+            paint_text(cx);
+        }
     }
 
     fn event(
@@ -183,7 +206,11 @@ impl<T: PartialEq + Clone + 'static> Widget for RadioButtonWidget<T> {
     }
 
     #[cfg(feature = "a11y")]
-    fn accessibility(&self, _bounds: Rect, _state: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::RadioButton);
         node.set_label(self.text.clone());
         node.set_toggled(if self.is_selected {

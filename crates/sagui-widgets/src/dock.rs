@@ -1,6 +1,8 @@
+use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
-use sagui_core::id::NodeId;
+use sagui_core::id::{NodeId, SignalId};
+use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
 use sagui_core::style::Dock;
 use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
@@ -95,47 +97,51 @@ impl_dock_tuple!(0: D0, 1: D1, 2: D2, 3: D3, 4: D4, 5: D5, 6: D6, 7: D7);
 
 pub struct DockPanel<C> {
     children: C,
-    last_child_fill: bool,
-    spacing: f64,
-    padding: Insets,
-    background: Option<Color>,
+    last_child_fill: ReactiveProp<bool>,
+    spacing: ReactiveProp<f64>,
+    padding: ReactiveProp<Insets>,
+    background: ReactiveProp<Option<Color>>,
 }
 
 /// Creates a WPF/MewUI-style `DockPanel` (`last_child_fill` defaults to `true`).
 pub fn dock_panel<C: DockTuple>(children: C) -> DockPanel<C> {
     DockPanel {
         children,
-        last_child_fill: true,
-        spacing: 0.0,
-        padding: Insets::ZERO,
-        background: None,
+        last_child_fill: ReactiveProp::Static(true),
+        spacing: ReactiveProp::Static(0.0),
+        padding: ReactiveProp::Static(Insets::ZERO),
+        background: ReactiveProp::Static(None),
     }
 }
 
 impl<C> DockPanel<C> {
-    pub fn last_child_fill(mut self, fill: bool) -> Self {
-        self.last_child_fill = fill;
+    pub fn last_child_fill(mut self, fill: impl IntoReactive<bool>) -> Self {
+        self.last_child_fill = fill.into_reactive();
         self
     }
 
-    pub fn spacing(mut self, spacing: f64) -> Self {
-        self.spacing = spacing;
+    pub fn spacing(mut self, spacing: impl IntoReactive<f64>) -> Self {
+        self.spacing = spacing.into_reactive();
         self
     }
 
-    pub fn padding(mut self, padding: impl Into<Insets>) -> Self {
-        self.padding = padding.into();
+    pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
+        self.padding = padding.into_reactive();
         self
     }
 
-    pub fn background(mut self, color: Color) -> Self {
-        self.background = Some(color);
+    pub fn background(mut self, color: impl IntoReactive<Color>) -> Self {
+        self.background = color.into_reactive().map(Some);
         self
     }
 }
 
 struct DockPanelWidget {
     docks: SmallVec<[Dock; 8]>,
+    source_last_child_fill: ReactiveProp<bool>,
+    source_spacing: ReactiveProp<f64>,
+    source_padding: ReactiveProp<Insets>,
+    source_background: ReactiveProp<Option<Color>>,
     last_child_fill: bool,
     spacing: f64,
     padding: Insets,
@@ -149,10 +155,14 @@ impl<C: DockTuple> View for DockPanel<C> {
         tree.insert_widget(
             DockPanelWidget {
                 docks,
-                last_child_fill: self.last_child_fill,
-                spacing: self.spacing,
-                padding: self.padding,
-                background: self.background,
+                source_last_child_fill: self.last_child_fill,
+                source_spacing: self.spacing,
+                source_padding: self.padding,
+                source_background: self.background,
+                last_child_fill: true,
+                spacing: 0.0,
+                padding: Insets::ZERO,
+                background: None,
                 child_sizes: Vec::new(),
             },
             ids,
@@ -161,6 +171,16 @@ impl<C: DockTuple> View for DockPanel<C> {
 }
 
 impl Widget for DockPanelWidget {
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        reactive::track_reads(|| {
+            self.source_last_child_fill
+                .update(&mut self.last_child_fill)
+                | self.source_spacing.update(&mut self.spacing)
+                | self.source_padding.update(&mut self.padding)
+                | self.source_background.update(&mut self.background)
+        })
+    }
+
     fn measure(
         &mut self,
         cx: &mut TreeLayoutCx<'_>,
@@ -238,10 +258,8 @@ impl Widget for DockPanelWidget {
                     }
                     Dock::Right => {
                         let w = desired.width.min(rem_w);
-                        let r = Rect::from_origin_size(
-                            Point::new(right - w, top),
-                            Size::new(w, rem_h),
-                        );
+                        let r =
+                            Rect::from_origin_size(Point::new(right - w, top), Size::new(w, rem_h));
                         right = (right - w - gap).max(left);
                         r
                     }

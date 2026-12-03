@@ -1,121 +1,110 @@
-﻿use rustc_hash::FxHashSet;
+use rustc_hash::FxHashSet;
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, RwSignal};
+use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 use std::time::Duration;
 
 pub struct ProgressBar {
-    value: RwSignal<f64>,
-    max: f64,
-    width: f64,
-    height: f64,
-    indeterminate: bool,
-    indeterminate_signal: Option<RwSignal<bool>>,
-    out_id: Option<*mut NodeId>,
+    value: ReactiveProp<f64>,
+    max: ReactiveProp<f64>,
+    width: ReactiveProp<f64>,
+    height: ReactiveProp<f64>,
+    indeterminate: ReactiveProp<bool>,
 }
 
-/// Creates a reactive `ProgressBar` visualizing `value` out of `max` (defaults to `100.0`).
-pub fn progress_bar(value: RwSignal<f64>) -> ProgressBar {
+/// Creates a ProgressBar visualizing value out of max (defaults to 100).
+pub fn progress_bar(value: impl IntoReactive<f64>) -> ProgressBar {
     ProgressBar {
-        value,
-        max: 100.0,
-        width: 200.0,
-        height: 10.0,
-        indeterminate: false,
-        indeterminate_signal: None,
-        out_id: None,
+        value: value.into_reactive(),
+        max: ReactiveProp::Static(100.0),
+        width: ReactiveProp::Static(200.0),
+        height: ReactiveProp::Static(10.0),
+        indeterminate: ReactiveProp::Static(false),
     }
 }
 
 impl ProgressBar {
-    pub fn max(mut self, max: f64) -> Self {
-        self.max = max.max(0.0001);
+    pub fn max(mut self, max: impl IntoReactive<f64>) -> Self {
+        self.max = max.into_reactive().map(|max| max.max(0.0001));
         self
     }
 
-    pub fn width(mut self, width: f64) -> Self {
-        self.width = width;
+    pub fn width(mut self, width: impl IntoReactive<f64>) -> Self {
+        self.width = width.into_reactive().map(|width| width.max(0.0));
         self
     }
 
-    pub fn height(mut self, height: f64) -> Self {
-        self.height = height;
+    pub fn height(mut self, height: impl IntoReactive<f64>) -> Self {
+        self.height = height.into_reactive().map(|height| height.max(0.0));
         self
     }
 
     /// Enables or disables the animated indeterminate marquee state.
-    pub fn indeterminate(mut self, indeterminate: bool) -> Self {
-        self.indeterminate = indeterminate;
+    pub fn indeterminate(mut self, indeterminate: impl IntoReactive<bool>) -> Self {
+        self.indeterminate = indeterminate.into_reactive();
         self
     }
 
-    /// Binds indeterminate mode to a reactive `RwSignal<bool>`.
-    pub fn indeterminate_signal(mut self, signal: RwSignal<bool>) -> Self {
-        self.indeterminate_signal = Some(signal);
-        self
-    }
-
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
-        self
+    /// Binds indeterminate mode to a reactive signal.
+    pub fn indeterminate_signal(self, signal: RwSignal<bool>) -> Self {
+        self.indeterminate(signal)
     }
 }
 
 struct ProgressBarWidget {
-    value: RwSignal<f64>,
+    source: ProgressBar,
     cached_value: f64,
     max: f64,
     width: f64,
     height: f64,
-    indeterminate_signal: Option<RwSignal<bool>>,
     cached_indeterminate: bool,
+    layout_changed: bool,
     phase: f64,
 }
 
 impl View for ProgressBar {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let cached_indeterminate = self
-            .indeterminate_signal
-            .map(|s| s.get())
-            .unwrap_or(self.indeterminate);
-        let id = tree.insert_widget(
+        tree.insert_widget(
             ProgressBarWidget {
-                value: self.value,
+                source: self,
                 cached_value: 0.0,
-                max: self.max,
-                width: self.width,
-                height: self.height,
-                indeterminate_signal: self.indeterminate_signal,
-                cached_indeterminate,
+                max: 100.0,
+                width: 200.0,
+                height: 10.0,
+                cached_indeterminate: false,
+                layout_changed: false,
                 phase: 0.0,
             },
             SmallVec::new(),
-        );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
-        }
-        id
+        )
     }
 }
 
 impl Widget for ProgressBarWidget {
+    fn reactive_invalidation(&self) -> sagui_core::tree::ReactiveInvalidation {
+        if self.layout_changed {
+            sagui_core::tree::ReactiveInvalidation::Layout
+        } else {
+            sagui_core::tree::ReactiveInvalidation::PaintOnly
+        }
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let ((next_val, next_ind), deps) = reactive::track_reads(|| {
-            let v = self.value.get();
-            let ind = self
-                .indeterminate_signal
-                .map(|s| s.get())
-                .unwrap_or(self.cached_indeterminate);
-            (v, ind)
-        });
-        let changed = (next_val - self.cached_value).abs() > f64::EPSILON
-            || next_ind != self.cached_indeterminate;
-        self.cached_value = next_val;
-        self.cached_indeterminate = next_ind;
-        (changed, deps)
+        reactive::track_reads(|| {
+            let source = &self.source;
+            self.layout_changed =
+                source.width.update(&mut self.width) | source.height.update(&mut self.height);
+            let max_changed = source.max.update(&mut self.max);
+            let value = source.value.eval().clamp(0.0, self.max);
+            let value = if value.is_nan() { 0.0 } else { value };
+            let value_changed = value != self.cached_value;
+            self.cached_value = value;
+            let mode_changed = source.indeterminate.update(&mut self.cached_indeterminate);
+            self.layout_changed || max_changed || value_changed || mode_changed
+        })
     }
 
     fn tick(&mut self, now: Duration) -> (bool, bool) {
@@ -178,7 +167,11 @@ impl Widget for ProgressBarWidget {
     }
 
     #[cfg(feature = "a11y")]
-    fn accessibility(&self, _bounds: Rect, _state: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
         let mut node =
             sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::ProgressIndicator);
         if !self.cached_indeterminate {

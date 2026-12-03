@@ -1,31 +1,144 @@
-//! Thread-local arena-backed `Copy` reactive signals (`RwSignal<T>`).
+//! Thread-local arena-backed `Copy` reactive signals (`RwSignal<T>`, `ReadSignal<T>`,
+//! `WriteSignal<T>`, `Memo<T>`, `Effect`, `SignalSlice<S, T>`, and `ValidatedSignal<T>`).
 
 use crate::id::SignalId;
+use rustc_hash::FxHashMap;
 pub use rustc_hash::FxHashSet;
-use slotmap::SlotMap;
+use slotmap::{SlotMap, new_key_type};
 use std::any::Any;
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::marker::PhantomData;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::rc::{Rc, Weak};
+
+new_key_type! {
+    /// Arena key for a registered reactive [`Effect`].
+    pub struct EffectId;
+}
+
+const MAX_DIRTY_LOG: usize = 4096;
+const MAX_EFFECT_ROUNDS: usize = 100;
+
+#[derive(Default)]
+struct Pending<K> {
+    queue: VecDeque<K>,
+    live: FxHashSet<K>,
+}
+
+impl<K: Copy + Eq + std::hash::Hash> Pending<K> {
+    fn push(&mut self, key: K) {
+        if self.live.insert(key) {
+            self.queue.push_back(key);
+        }
+    }
+
+    fn pop(&mut self) -> Option<K> {
+        self.queue.pop_front().inspect(|key| {
+            self.live.remove(key);
+        })
+    }
+
+    fn remove(&mut self, key: K) {
+        if self.live.remove(&key) {
+            self.queue.retain(|&pending| pending != key);
+        }
+    }
+}
+
+fn replace_edges<K: Copy + Eq + std::hash::Hash>(
+    index: &mut FxHashMap<SignalId, FxHashSet<K>>,
+    dependent: K,
+    previous: &FxHashSet<SignalId>,
+    next: &FxHashSet<SignalId>,
+) {
+    for source in previous.difference(next) {
+        if let Some(edges) = index.get_mut(source) {
+            edges.remove(&dependent);
+            if edges.is_empty() {
+                index.remove(source);
+            }
+        }
+    }
+    for source in next.difference(previous) {
+        index.entry(*source).or_default().insert(dependent);
+    }
+}
+
+type SignalValue = Rc<RefCell<dyn Any>>;
+type MemoCompute = Box<dyn FnMut(&mut dyn Any) -> bool>;
+
+enum SignalKind {
+    State,
+    Memo {
+        compute: Option<MemoCompute>,
+        deps: FxHashSet<SignalId>,
+        last_checked_epoch: u64,
+    },
+}
 
 struct SignalEntry {
-    value: Box<dyn Any>,
+    value: SignalValue,
+    kind: SignalKind,
     version: u64,
+}
+
+struct EffectEntry {
+    callback: Box<dyn FnMut()>,
+    deps: FxHashSet<SignalId>,
 }
 
 #[derive(Default)]
 struct ReactiveRuntime {
     signals: SlotMap<SignalId, SignalEntry>,
+    effects: SlotMap<EffectId, EffectEntry>,
+    observers: FxHashMap<SignalId, Vec<Weak<dyn Fn()>>>,
+    write_observers: Vec<Weak<dyn Fn()>>,
+    memo_dependents: FxHashMap<SignalId, FxHashSet<SignalId>>,
+    effect_dependents: FxHashMap<SignalId, FxHashSet<EffectId>>,
+    pending_memos: Pending<SignalId>,
+    pending_effects: Pending<EffectId>,
+    refreshing_memos: FxHashSet<SignalId>,
+    flushing_effects: bool,
     /// Stack of currently-recording dependency sets (for reactive reads).
     tracking_stack: Vec<FxHashSet<SignalId>>,
     /// Monotonic counter incremented on every signal mutation (multi-window safe).
     global_epoch: u64,
+    /// Bounded `(epoch, SignalId)` mutation ring for `O(changed)` dirty queries.
+    dirty_log: VecDeque<(u64, SignalId)>,
+    /// Minimum epoch retained in `dirty_log`. Queries older than this fall back to scanning.
+    dirty_log_floor: u64,
+}
+
+impl ReactiveRuntime {
+    fn record_mutation(&mut self, id: SignalId) -> u64 {
+        let next_epoch = self.global_epoch + 1;
+        self.global_epoch = next_epoch;
+        if self.dirty_log.len() >= MAX_DIRTY_LOG {
+            if let Some((evicted_epoch, _)) = self.dirty_log.pop_front() {
+                self.dirty_log_floor = evicted_epoch;
+            }
+        }
+        self.dirty_log.push_back((next_epoch, id));
+        if let Some(dependents) = self.memo_dependents.get(&id) {
+            for &dependent in dependents {
+                self.pending_memos.push(dependent);
+            }
+        }
+        if let Some(dependents) = self.effect_dependents.get(&id) {
+            for &dependent in dependents {
+                self.pending_effects.push(dependent);
+            }
+        }
+        next_epoch
+    }
 }
 
 thread_local! {
     static RUNTIME: RefCell<ReactiveRuntime> = RefCell::new(ReactiveRuntime::default());
 }
 
-/// A lightweight `Copy` handle to a reactive value stored in the thread-local runtime.
+/// A lightweight `Copy` read/write handle to a reactive value stored in the thread-local runtime.
 pub struct RwSignal<T: 'static> {
     id: SignalId,
     _marker: PhantomData<fn() -> T>,
@@ -54,12 +167,209 @@ impl<T: 'static> std::fmt::Debug for RwSignal<T> {
     }
 }
 
+/// A lightweight `Copy` read-only handle to a reactive value.
+pub struct ReadSignal<T: 'static> {
+    id: SignalId,
+    _marker: PhantomData<fn() -> T>,
+}
+
+impl<T: 'static> Clone for ReadSignal<T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: 'static> Copy for ReadSignal<T> {}
+
+impl<T: 'static> PartialEq for ReadSignal<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl<T: 'static> Eq for ReadSignal<T> {}
+
+impl<T: 'static> std::fmt::Debug for ReadSignal<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("ReadSignal").field(&self.id).finish()
+    }
+}
+
+/// A lightweight `Copy` write-only handle to a reactive value.
+pub struct WriteSignal<T: 'static> {
+    id: SignalId,
+    _marker: PhantomData<fn(T)>,
+}
+
+impl<T: 'static> Clone for WriteSignal<T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: 'static> Copy for WriteSignal<T> {}
+
+impl<T: 'static> PartialEq for WriteSignal<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl<T: 'static> Eq for WriteSignal<T> {}
+
+impl<T: 'static> std::fmt::Debug for WriteSignal<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("WriteSignal").field(&self.id).finish()
+    }
+}
+
+/// A cached, derived reactive value that recomputes lazily only when its upstream dependencies change.
+pub struct Memo<T: 'static> {
+    id: SignalId,
+    _marker: PhantomData<fn() -> T>,
+}
+
+impl<T: 'static> Clone for Memo<T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: 'static> Copy for Memo<T> {}
+
+impl<T: 'static> PartialEq for Memo<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl<T: 'static> Eq for Memo<T> {}
+
+impl<T: 'static> std::fmt::Debug for Memo<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Memo").field(&self.id).finish()
+    }
+}
+
+/// Handle to a reactive side-effect registered in the runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Effect {
+    id: EffectId,
+}
+
+impl Effect {
+    /// Creates and immediately runs a reactive effect, tracking all signals read inside `f`.
+    /// Whenever any tracked signal mutates, `flush_effects()` re-runs `f`.
+    pub fn new(mut f: impl FnMut() + 'static) -> Self {
+        let (_, deps) = track_reads(&mut f);
+        let id = RUNTIME.with(|rt| {
+            let mut runtime = rt.borrow_mut();
+            let id = runtime.effects.insert(EffectEntry {
+                callback: Box::new(f),
+                deps: deps.clone(),
+            });
+            replace_edges(
+                &mut runtime.effect_dependents,
+                id,
+                &FxHashSet::default(),
+                &deps,
+            );
+            id
+        });
+        Self { id }
+    }
+
+    /// Disposes the effect so it will no longer run on future signal updates.
+    pub fn dispose(self) {
+        let removed = RUNTIME.with(|rt| {
+            let mut runtime = rt.borrow_mut();
+            let removed = runtime.effects.remove(self.id)?;
+            runtime.pending_effects.remove(self.id);
+            replace_edges(
+                &mut runtime.effect_dependents,
+                self.id,
+                &removed.deps,
+                &FxHashSet::default(),
+            );
+            Some(removed)
+        });
+        drop(removed);
+    }
+}
+
+struct EffectFlush;
+
+impl Drop for EffectFlush {
+    fn drop(&mut self) {
+        RUNTIME.with(|rt| rt.borrow_mut().flushing_effects = false);
+    }
+}
+
+/// Refreshes derived values and runs pending effects until they stabilize.
+///
+/// Writes within one batch coalesce per effect. Effects that write signals can enqueue
+/// another round. A feedback loop that exceeds the round limit panics with a diagnostic.
+pub fn flush_effects() {
+    let already_flushing =
+        RUNTIME.with(|rt| std::mem::replace(&mut rt.borrow_mut().flushing_effects, true));
+    if already_flushing {
+        return;
+    }
+    let _flush = EffectFlush;
+    for _ in 0..MAX_EFFECT_ROUNDS {
+        settle_memos();
+        let count = RUNTIME.with(|rt| rt.borrow().pending_effects.queue.len());
+        if count == 0 {
+            return;
+        }
+
+        for _ in 0..count {
+            settle_memos();
+            let next = RUNTIME.with(|rt| {
+                let mut runtime = rt.borrow_mut();
+                let id = runtime.pending_effects.pop()?;
+                let effect = runtime.effects.get_mut(id)?;
+                let callback = std::mem::replace(&mut effect.callback, Box::new(|| {}));
+                Some((id, callback))
+            });
+            let Some((id, mut callback)) = next else {
+                continue;
+            };
+            let result = catch_unwind(AssertUnwindSafe(|| track_reads(&mut *callback)));
+            RUNTIME.with(|rt| {
+                let mut runtime = rt.borrow_mut();
+                let Some(entry) = runtime.effects.get_mut(id) else {
+                    return;
+                };
+                entry.callback = callback;
+                if let Ok(((), deps)) = &result {
+                    let previous = std::mem::replace(&mut entry.deps, deps.clone());
+                    replace_edges(&mut runtime.effect_dependents, id, &previous, deps);
+                }
+            });
+            if let Err(panic) = result {
+                resume_unwind(panic);
+            }
+        }
+    }
+
+    settle_memos();
+    assert!(
+        RUNTIME.with(|rt| rt.borrow().pending_effects.queue.is_empty()),
+        "Sagui reactive effects did not stabilize after {MAX_EFFECT_ROUNDS} rounds",
+    );
+}
+
 impl<T: 'static> RwSignal<T> {
     /// Creates a new reactive signal initialized with `value`.
     pub fn new(value: T) -> Self {
         let id = RUNTIME.with(|rt| {
             rt.borrow_mut().signals.insert(SignalEntry {
-                value: Box::new(value),
+                value: Rc::new(RefCell::new(value)),
+                kind: SignalKind::State,
                 version: 0,
             })
         });
@@ -74,23 +384,33 @@ impl<T: 'static> RwSignal<T> {
         self.id
     }
 
+    /// Splits this signal into `(ReadSignal<T>, WriteSignal<T>)`.
+    #[inline]
+    pub fn split(self) -> (ReadSignal<T>, WriteSignal<T>) {
+        (self.read_only(), self.write_only())
+    }
+
+    /// Returns a read-only handle to this signal.
+    #[inline]
+    pub fn read_only(self) -> ReadSignal<T> {
+        ReadSignal {
+            id: self.id,
+            _marker: PhantomData,
+        }
+    }
+
+    /// Returns a write-only handle to this signal.
+    #[inline]
+    pub fn write_only(self) -> WriteSignal<T> {
+        WriteSignal {
+            id: self.id,
+            _marker: PhantomData,
+        }
+    }
+
     /// Reads the value by reference and registers a reactive dependency if tracking is active.
     pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
-        RUNTIME.with(|rt| {
-            let mut rt = rt.borrow_mut();
-            if let Some(deps) = rt.tracking_stack.last_mut() {
-                deps.insert(self.id);
-            }
-            let entry = rt
-                .signals
-                .get(self.id)
-                .expect("RwSignal accessed after disposal");
-            let val = entry
-                .value
-                .downcast_ref::<T>()
-                .expect("RwSignal type mismatch");
-            f(val)
-        })
+        read_signal_with(self.id, f)
     }
 
     /// Clones and returns the current value, registering a reactive dependency if tracking is active.
@@ -101,6 +421,14 @@ impl<T: 'static> RwSignal<T> {
         self.with(Clone::clone)
     }
 
+    /// Reads the value without registering a reactive dependency.
+    pub fn get_untracked(self) -> T
+    where
+        T: Clone,
+    {
+        untracked(|| self.get())
+    }
+
     /// Replaces the signal's value and marks it dirty.
     pub fn set(self, value: T) {
         self.update(|slot| *slot = value);
@@ -108,28 +436,791 @@ impl<T: 'static> RwSignal<T> {
 
     /// Mutates the signal's value in place and bumps the global reactive epoch.
     pub fn update(self, f: impl FnOnce(&mut T)) {
-        RUNTIME.with(|rt| {
-            let mut rt = rt.borrow_mut();
-            let next_epoch = rt.global_epoch + 1;
-            if let Some(entry) = rt.signals.get_mut(self.id) {
-                let val = entry
-                    .value
-                    .downcast_mut::<T>()
-                    .expect("RwSignal type mismatch");
-                f(val);
-                entry.version = next_epoch;
-                rt.global_epoch = next_epoch;
+        write_signal_update(self.id, f);
+    }
+
+    /// Creates a two-way reactive lens (`SignalSlice`) into a nested field of `T`.
+    pub fn slice<F: 'static>(
+        self,
+        get: fn(&T) -> &F,
+        get_mut: fn(&mut T) -> &mut F,
+    ) -> SignalSlice<T, F> {
+        SignalSlice {
+            source: self,
+            get,
+            get_mut,
+        }
+    }
+}
+
+/// Owns signals, memos, and effects whose lifetime is shorter than the UI thread.
+///
+/// Keep the scope alive while its handles are in use. Dropping it disposes effects
+/// and releases values and dependencies. Accessing a released handle panics.
+#[derive(Default)]
+pub struct ReactiveScope {
+    signals: Vec<SignalId>,
+    effects: Vec<Effect>,
+    _thread: PhantomData<Rc<()>>,
+}
+
+impl ReactiveScope {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn signal<T: 'static>(&mut self, value: T) -> RwSignal<T> {
+        let signal = RwSignal::new(value);
+        self.signals.push(signal.id);
+        signal
+    }
+
+    pub fn memo<T: PartialEq + 'static>(
+        &mut self,
+        compute: impl FnMut() -> T + 'static,
+    ) -> Memo<T> {
+        let memo = Memo::new(compute);
+        self.signals.push(memo.id);
+        memo
+    }
+
+    pub fn effect(&mut self, callback: impl FnMut() + 'static) -> Effect {
+        let effect = Effect::new(callback);
+        self.effects.push(effect);
+        effect
+    }
+}
+
+impl Drop for ReactiveScope {
+    fn drop(&mut self) {
+        let _ = RUNTIME.try_with(|_| {
+            for effect in self.effects.drain(..).rev() {
+                effect.dispose();
+            }
+            for signal in self.signals.drain(..).rev() {
+                dispose_signal(signal);
             }
         });
     }
 }
 
-/// Runs `f` while recording every `SignalId` read during its execution.
+fn dispose_signal(id: SignalId) {
+    let removed = RUNTIME.with(|rt| {
+        let mut runtime = rt.borrow_mut();
+        let removed = runtime.signals.remove(id)?;
+        if let SignalKind::Memo { deps, .. } = &removed.kind {
+            replace_edges(
+                &mut runtime.memo_dependents,
+                id,
+                deps,
+                &FxHashSet::default(),
+            );
+        }
+        if let Some(memos) = runtime.memo_dependents.remove(&id) {
+            for memo in memos {
+                if let Some(SignalEntry {
+                    kind: SignalKind::Memo { deps, .. },
+                    ..
+                }) = runtime.signals.get_mut(memo)
+                {
+                    deps.remove(&id);
+                }
+            }
+        }
+        if let Some(effects) = runtime.effect_dependents.remove(&id) {
+            for effect in effects {
+                if let Some(effect) = runtime.effects.get_mut(effect) {
+                    effect.deps.remove(&id);
+                }
+            }
+        }
+        runtime.observers.remove(&id);
+        runtime.pending_memos.remove(id);
+        Some(removed)
+    });
+    drop(removed);
+}
+
+/// Keeps an immediate signal observer registered until dropped.
+pub struct SignalObserver {
+    signal: Option<SignalId>,
+    callback: Rc<dyn Fn()>,
+}
+
+impl Drop for SignalObserver {
+    fn drop(&mut self) {
+        let observer = Rc::downgrade(&self.callback);
+        let _ = RUNTIME.try_with(|rt| {
+            let Ok(mut runtime) = rt.try_borrow_mut() else {
+                return;
+            };
+            let retain =
+                |other: &Weak<dyn Fn()>| !observer.ptr_eq(other) && other.strong_count() != 0;
+            if let Some(signal) = self.signal {
+                if let Some(observers) = runtime.observers.get_mut(&signal) {
+                    observers.retain(retain);
+                    if observers.is_empty() {
+                        runtime.observers.remove(&signal);
+                    }
+                }
+            } else {
+                runtime.write_observers.retain(retain);
+            }
+        });
+    }
+}
+
+/// Observes committed state writes on this thread. Platform hosts can use this to
+/// enqueue a coalesced wake while their event loop is idle. The observer is scoped
+/// to the returned guard.
+pub fn observe_writes(callback: impl Fn() + 'static) -> SignalObserver {
+    let callback: Rc<dyn Fn()> = Rc::new(callback);
+    RUNTIME.with(|rt| {
+        let mut runtime = rt.borrow_mut();
+        runtime
+            .write_observers
+            .retain(|observer| observer.strong_count() != 0);
+        runtime.write_observers.push(Rc::downgrade(&callback));
+    });
+    SignalObserver {
+        signal: None,
+        callback,
+    }
+}
+
+impl<T: 'static> ReadSignal<T> {
+    /// Registers a callback for writes to this state signal. The callback runs synchronously
+    /// after releasing the runtime borrow, so it can wake a waiting event loop. The returned
+    /// guard must be retained to keep observing the signal.
+    pub fn observe(self, callback: impl Fn() + 'static) -> SignalObserver {
+        let callback: Rc<dyn Fn()> = Rc::new(callback);
+        RUNTIME.with(|rt| {
+            let mut runtime = rt.borrow_mut();
+            let observers = runtime.observers.entry(self.id).or_default();
+            observers.retain(|observer| observer.strong_count() != 0);
+            observers.push(Rc::downgrade(&callback));
+        });
+        SignalObserver {
+            signal: Some(self.id),
+            callback,
+        }
+    }
+
+    #[inline]
+    pub fn id(self) -> SignalId {
+        self.id
+    }
+
+    pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
+        read_signal_with(self.id, f)
+    }
+
+    pub fn get(self) -> T
+    where
+        T: Clone,
+    {
+        self.with(Clone::clone)
+    }
+
+    /// Reads the value without registering a reactive dependency.
+    pub fn get_untracked(self) -> T
+    where
+        T: Clone,
+    {
+        untracked(|| self.get())
+    }
+}
+
+impl<T: 'static> WriteSignal<T> {
+    #[inline]
+    pub fn id(self) -> SignalId {
+        self.id
+    }
+
+    pub fn set(self, value: T) {
+        self.update(|slot| *slot = value);
+    }
+
+    pub fn update(self, f: impl FnOnce(&mut T)) {
+        write_signal_update(self.id, f);
+    }
+}
+
+impl<T: PartialEq + 'static> Memo<T> {
+    /// Creates a cached derived signal that recomputes only when its read dependencies change.
+    pub fn new(mut compute: impl FnMut() -> T + 'static) -> Self {
+        let (initial, deps) = track_reads(&mut compute);
+        let epoch = current_epoch();
+        let boxed_compute: MemoCompute = Box::new(move |slot| {
+            let next = compute();
+            let current = slot.downcast_mut::<T>().expect("Memo type mismatch");
+            if *current != next {
+                *current = next;
+                true
+            } else {
+                false
+            }
+        });
+        let id = RUNTIME.with(|rt| {
+            let mut runtime = rt.borrow_mut();
+            let id = runtime.signals.insert(SignalEntry {
+                value: Rc::new(RefCell::new(initial)),
+                kind: SignalKind::Memo {
+                    compute: Some(boxed_compute),
+                    deps: deps.clone(),
+                    last_checked_epoch: epoch,
+                },
+                version: epoch,
+            });
+            replace_edges(
+                &mut runtime.memo_dependents,
+                id,
+                &FxHashSet::default(),
+                &deps,
+            );
+            id
+        });
+        Self {
+            id,
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<T: 'static> Memo<T> {
+    #[inline]
+    pub fn id(self) -> SignalId {
+        self.id
+    }
+
+    /// Reads the memoized value (recomputing lazily if any upstream signal changed).
+    pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
+        refresh_memo_if_needed(self.id);
+        read_signal_with(self.id, f)
+    }
+
+    /// Clones and returns the memoized value.
+    pub fn get(self) -> T
+    where
+        T: Clone,
+    {
+        self.with(Clone::clone)
+    }
+}
+
+/// A two-way reactive lens into a field `F` of a struct stored in `RwSignal<S>`.
+/// Equivalent to MewUI's `BindingPath<TRoot, TValue>`.
+pub struct SignalSlice<S: 'static, F: 'static> {
+    source: RwSignal<S>,
+    get: fn(&S) -> &F,
+    get_mut: fn(&mut S) -> &mut F,
+}
+
+impl<S: 'static, F: 'static> Clone for SignalSlice<S, F> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<S: 'static, F: 'static> Copy for SignalSlice<S, F> {}
+
+impl<S: 'static, F: 'static> SignalSlice<S, F> {
+    pub fn with<R>(self, f: impl FnOnce(&F) -> R) -> R {
+        self.source.with(|root| f((self.get)(root)))
+    }
+
+    pub fn get(self) -> F
+    where
+        F: Clone,
+    {
+        self.with(Clone::clone)
+    }
+
+    pub fn set(self, value: F) {
+        self.source.update(|root| *(self.get_mut)(root) = value);
+    }
+
+    pub fn update(self, f: impl FnOnce(&mut F)) {
+        self.source.update(|root| f((self.get_mut)(root)));
+    }
+}
+
+/// Validation error associated with a form input or [`ValidatedSignal`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidationError {
+    pub message: String,
+}
+
+impl ValidationError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+/// A reactive value paired with a live validator and derived `Option<ValidationError>`.
+#[derive(Clone)]
+pub struct ValidatedSignal<T: Clone + 'static> {
+    value: RwSignal<T>,
+    error: Memo<Option<ValidationError>>,
+    validator: Rc<dyn Fn(&T) -> Result<(), String>>,
+}
+
+impl<T: Clone + 'static> ValidatedSignal<T> {
+    pub fn new(initial: T, validator: impl Fn(&T) -> Result<(), String> + 'static) -> Self {
+        let value = RwSignal::new(initial);
+        let validator: Rc<dyn Fn(&T) -> Result<(), String>> = Rc::new(validator);
+        let error = {
+            let validator = validator.clone();
+            Memo::new(move || {
+                let current = value.get();
+                validator(&current).err().map(ValidationError::new)
+            })
+        };
+        Self {
+            value,
+            error,
+            validator,
+        }
+    }
+
+    pub fn signal(&self) -> RwSignal<T> {
+        self.value
+    }
+
+    pub fn error_signal(&self) -> Memo<Option<ValidationError>> {
+        self.error.clone()
+    }
+
+    pub fn get(&self) -> T {
+        self.value.get()
+    }
+
+    /// Writes a new model value. Validation is derived from the same write automatically.
+    pub fn set(&self, next: T) {
+        self.value.set(next);
+    }
+
+    pub fn validate(&self) -> bool {
+        let current = self.value.get();
+        (self.validator)(&current).is_ok()
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.error.with(|e| e.is_none())
+    }
+}
+
+/// Either a static value or a reactive closure producing `T`.
+pub enum ReactiveProp<T: 'static> {
+    Static(T),
+    Dynamic(std::rc::Rc<dyn Fn() -> T>),
+}
+
+impl<T: Clone + 'static> Clone for ReactiveProp<T> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Static(value) => Self::Static(value.clone()),
+            Self::Dynamic(read) => Self::Dynamic(read.clone()),
+        }
+    }
+}
+
+impl<T: Clone + 'static> ReactiveProp<T> {
+    pub fn eval(&self) -> T {
+        match self {
+            Self::Static(v) => v.clone(),
+            Self::Dynamic(f) => f(),
+        }
+    }
+
+    /// Maps both constant and reactive inputs without subscribing to constant values.
+    pub fn map<U: 'static>(self, map: impl Fn(T) -> U + 'static) -> ReactiveProp<U> {
+        match self {
+            Self::Static(value) => ReactiveProp::Static(map(value)),
+            Self::Dynamic(read) => ReactiveProp::Dynamic(std::rc::Rc::new(move || map(read()))),
+        }
+    }
+
+    /// Updates an effective value and returns whether it changed. Call during a tracked read.
+    pub fn update(&self, cached: &mut T) -> bool
+    where
+        T: PartialEq,
+    {
+        let value = self.eval();
+        if *cached == value {
+            return false;
+        }
+        *cached = value;
+        true
+    }
+
+    pub fn is_dynamic(&self) -> bool {
+        matches!(self, Self::Dynamic(_))
+    }
+}
+
+/// Cloneable shared reactive input used when the same source must be observed by
+/// multiple mounted surfaces (for example a combo box and its open dropdown).
+/// UI values are single-threaded, so dynamic reads are shared with `Rc`.
+pub enum SharedReactive<T> {
+    Static(T),
+    Dynamic(std::rc::Rc<dyn Fn() -> T + 'static>),
+}
+
+impl<T: Clone> Clone for SharedReactive<T> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Static(value) => Self::Static(value.clone()),
+            Self::Dynamic(f) => Self::Dynamic(f.clone()),
+        }
+    }
+}
+
+impl<T> SharedReactive<T> {
+    pub fn eval(&self) -> T
+    where
+        T: Clone,
+    {
+        match self {
+            Self::Static(value) => value.clone(),
+            Self::Dynamic(read) => read(),
+        }
+    }
+
+    pub fn dynamic(read: impl Fn() -> T + 'static) -> Self {
+        Self::Dynamic(std::rc::Rc::new(read))
+    }
+}
+
+/// Ergonomic conversion into a [`ReactiveProp<T>`] from static values, signals, memos, or closures.
+pub trait IntoReactive<T: 'static> {
+    fn into_reactive(self) -> ReactiveProp<T>;
+}
+
+macro_rules! impl_static_reactive {
+    ($($t:ty),+ $(,)?) => {
+        $(
+            impl IntoReactive<$t> for $t {
+                fn into_reactive(self) -> ReactiveProp<$t> {
+                    ReactiveProp::Static(self)
+                }
+            }
+        )+
+    };
+}
+
+impl_static_reactive!(
+    bool,
+    char,
+    f32,
+    f64,
+    i32,
+    i64,
+    usize,
+    String,
+    crate::geometry::Insets,
+    crate::style::Alignment,
+    crate::tree::CursorType,
+    crate::color::Color,
+    crate::style::FontFamily,
+    crate::style::FontWeight,
+    crate::render::ImageData,
+);
+
+impl<T: 'static> IntoReactive<Option<T>> for Option<T> {
+    fn into_reactive(self) -> ReactiveProp<Option<T>> {
+        ReactiveProp::Static(self)
+    }
+}
+
+impl<T: 'static> IntoReactive<Vec<T>> for Vec<T> {
+    fn into_reactive(self) -> ReactiveProp<Vec<T>> {
+        ReactiveProp::Static(self)
+    }
+}
+
+macro_rules! impl_insets_reactive {
+    ($($t:ty),+ $(,)?) => {$(
+        impl IntoReactive<crate::geometry::Insets> for $t {
+            fn into_reactive(self) -> ReactiveProp<crate::geometry::Insets> {
+                ReactiveProp::Static(self.into())
+            }
+        }
+    )+};
+}
+
+impl_insets_reactive!(f64, (f64, f64), (f64, f64, f64, f64));
+
+impl<T: 'static> IntoReactive<T> for ReactiveProp<T> {
+    fn into_reactive(self) -> ReactiveProp<T> {
+        self
+    }
+}
+
+impl IntoReactive<String> for &str {
+    fn into_reactive(self) -> ReactiveProp<String> {
+        ReactiveProp::Static(self.to_string())
+    }
+}
+
+impl<T: Clone + 'static> IntoReactive<T> for RwSignal<T> {
+    fn into_reactive(self) -> ReactiveProp<T> {
+        ReactiveProp::Dynamic(std::rc::Rc::new(move || self.get()))
+    }
+}
+
+impl<T: Clone + 'static> IntoReactive<T> for ReadSignal<T> {
+    fn into_reactive(self) -> ReactiveProp<T> {
+        ReactiveProp::Dynamic(std::rc::Rc::new(move || self.get()))
+    }
+}
+
+impl<T: Clone + 'static> IntoReactive<T> for Memo<T> {
+    fn into_reactive(self) -> ReactiveProp<T> {
+        ReactiveProp::Dynamic(std::rc::Rc::new(move || self.get()))
+    }
+}
+
+impl<T: 'static, F: Fn() -> T + 'static> IntoReactive<T> for F {
+    fn into_reactive(self) -> ReactiveProp<T> {
+        ReactiveProp::Dynamic(std::rc::Rc::new(self))
+    }
+}
+
+fn read_signal_with<T: 'static, R>(id: SignalId, f: impl FnOnce(&T) -> R) -> R {
+    let value = RUNTIME.with(|rt| {
+        let mut runtime = rt.borrow_mut();
+        if let Some(deps) = runtime.tracking_stack.last_mut() {
+            deps.insert(id);
+        }
+        runtime
+            .signals
+            .get(id)
+            .expect("Signal accessed after disposal")
+            .value
+            .clone()
+    });
+    let value = value.borrow();
+    f(value.downcast_ref::<T>().expect("Signal type mismatch"))
+}
+
+fn write_signal_update<T: 'static>(id: SignalId, f: impl FnOnce(&mut T)) {
+    let value = RUNTIME.with(|rt| {
+        let runtime = rt.borrow();
+        assert!(
+            runtime.refreshing_memos.is_empty(),
+            "Sagui memo computations cannot write signals"
+        );
+        let entry = runtime
+            .signals
+            .get(id)
+            .expect("Signal accessed after disposal");
+        assert!(
+            matches!(entry.kind, SignalKind::State),
+            "Cannot write a memo"
+        );
+        entry.value.clone()
+    });
+    let result = {
+        let mut value = value.borrow_mut();
+        let value = value.downcast_mut::<T>().expect("RwSignal type mismatch");
+        catch_unwind(AssertUnwindSafe(|| f(value)))
+    };
+    let callbacks: Vec<_> = RUNTIME.with(|rt| {
+        let mut runtime = rt.borrow_mut();
+        let next_epoch = runtime.record_mutation(id);
+        if let Some(entry) = runtime.signals.get_mut(id) {
+            entry.version = next_epoch;
+        }
+        runtime
+            .write_observers
+            .retain(|observer| observer.strong_count() != 0);
+        let mut callbacks = runtime.write_observers.clone();
+        if let Some(observers) = runtime.observers.get_mut(&id) {
+            observers.retain(|observer| observer.strong_count() != 0);
+            callbacks.extend_from_slice(observers);
+        }
+        callbacks
+    });
+    if let Err(panic) = result {
+        resume_unwind(panic);
+    }
+    for observer in callbacks {
+        if let Some(callback) = observer.upgrade() {
+            callback();
+        }
+    }
+}
+
+struct MemoRefresh(SignalId);
+
+impl Drop for MemoRefresh {
+    fn drop(&mut self) {
+        RUNTIME.with(|rt| rt.borrow_mut().refreshing_memos.remove(&self.0));
+    }
+}
+
+fn settle_memos() {
+    while let Some(id) = RUNTIME.with(|rt| rt.borrow_mut().pending_memos.pop()) {
+        refresh_memo_if_needed(id);
+    }
+}
+
+fn refresh_memo_if_needed(id: SignalId) {
+    // Check whether any upstream dependency changed since `last_checked_epoch`.
+    let (deps_to_check, last_checked) = RUNTIME.with(|rt| {
+        let rt = rt.borrow();
+        let Some(entry) = rt.signals.get(id) else {
+            return (Vec::new(), 0);
+        };
+        match &entry.kind {
+            SignalKind::Memo {
+                deps,
+                last_checked_epoch,
+                ..
+            } => {
+                if rt.global_epoch <= *last_checked_epoch {
+                    return (Vec::new(), *last_checked_epoch);
+                }
+                (deps.iter().copied().collect(), *last_checked_epoch)
+            }
+            SignalKind::State => (Vec::new(), 0),
+        }
+    });
+    if deps_to_check.is_empty() {
+        return;
+    }
+
+    assert!(
+        RUNTIME.with(|rt| rt.borrow_mut().refreshing_memos.insert(id)),
+        "Cycle in Sagui memo dependencies",
+    );
+    let _refresh = MemoRefresh(id);
+
+    // Recursively refresh any upstream memos first.
+    for dep in &deps_to_check {
+        let is_memo = RUNTIME.with(|rt| {
+            rt.borrow()
+                .signals
+                .get(*dep)
+                .is_some_and(|e| matches!(e.kind, SignalKind::Memo { .. }))
+        });
+        if is_memo {
+            refresh_memo_if_needed(*dep);
+        }
+    }
+
+    let any_dirty = RUNTIME.with(|rt| {
+        let rt = rt.borrow();
+        deps_to_check.iter().any(|dep| {
+            rt.signals
+                .get(*dep)
+                .is_some_and(|e| e.version > last_checked)
+        })
+    });
+    if !any_dirty {
+        RUNTIME.with(|rt| {
+            let mut rt = rt.borrow_mut();
+            let epoch = rt.global_epoch;
+            if let Some(entry) = rt.signals.get_mut(id) {
+                if let SignalKind::Memo {
+                    last_checked_epoch, ..
+                } = &mut entry.kind
+                {
+                    *last_checked_epoch = epoch;
+                }
+            }
+        });
+        return;
+    }
+
+    // Invoke the computation outside the arena borrow so it may read other signals.
+    let taken = RUNTIME.with(|rt| {
+        let mut runtime = rt.borrow_mut();
+        let entry = runtime.signals.get_mut(id)?;
+        let SignalKind::Memo { compute, .. } = &mut entry.kind else {
+            return None;
+        };
+        Some((
+            entry.value.clone(),
+            compute.take().expect("Memo is already computing"),
+        ))
+    });
+    let Some((value, mut compute)) = taken else {
+        return;
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        track_reads(|| compute(&mut *value.borrow_mut()))
+    }));
+
+    RUNTIME.with(|rt| {
+        let mut runtime = rt.borrow_mut();
+        let changed = matches!(&result, Ok((true, _)));
+        let epoch = if changed {
+            runtime.record_mutation(id)
+        } else {
+            runtime.global_epoch
+        };
+        if let Some(entry) = runtime.signals.get_mut(id) {
+            if changed {
+                entry.version = epoch;
+            }
+            if let SignalKind::Memo {
+                compute: slot_compute,
+                deps: slot_deps,
+                last_checked_epoch,
+            } = &mut entry.kind
+            {
+                *slot_compute = Some(compute);
+                if let Ok((_, new_deps)) = &result {
+                    *last_checked_epoch = epoch;
+                    let previous = std::mem::replace(slot_deps, new_deps.clone());
+                    replace_edges(&mut runtime.memo_dependents, id, &previous, new_deps);
+                }
+            }
+        }
+    });
+    if let Err(panic) = result {
+        RUNTIME.with(|rt| rt.borrow_mut().pending_memos.push(id));
+        resume_unwind(panic);
+    }
+}
+
+struct ReadTracking(bool);
+
+impl ReadTracking {
+    fn start() -> Self {
+        RUNTIME.with(|rt| rt.borrow_mut().tracking_stack.push(FxHashSet::default()));
+        Self(true)
+    }
+
+    fn finish(mut self) -> FxHashSet<SignalId> {
+        self.0 = false;
+        RUNTIME.with(|rt| rt.borrow_mut().tracking_stack.pop().unwrap_or_default())
+    }
+}
+
+impl Drop for ReadTracking {
+    fn drop(&mut self) {
+        if self.0 {
+            RUNTIME.with(|rt| rt.borrow_mut().tracking_stack.pop());
+        }
+    }
+}
+
+/// Runs f while recording every SignalId read during its execution.
 pub fn track_reads<R>(f: impl FnOnce() -> R) -> (R, FxHashSet<SignalId>) {
-    RUNTIME.with(|rt| rt.borrow_mut().tracking_stack.push(FxHashSet::default()));
+    let tracking = ReadTracking::start();
     let result = f();
-    let deps = RUNTIME.with(|rt| rt.borrow_mut().tracking_stack.pop().unwrap_or_default());
-    (result, deps)
+    (result, tracking.finish())
+}
+
+/// Runs f without recording any reactive dependencies on the enclosing evaluation.
+pub fn untracked<R>(f: impl FnOnce() -> R) -> R {
+    let _tracking = ReadTracking::start();
+    f()
 }
 
 /// Returns the current global mutation epoch (monotonically increasing).
@@ -137,26 +1228,107 @@ pub fn current_epoch() -> u64 {
     RUNTIME.with(|rt| rt.borrow().global_epoch)
 }
 
-/// Returns all signals whose version is strictly greater than `since_epoch` (non-destructive,
-/// so multiple `UiTree` windows each see every update independently).
-pub fn dirty_signals_since(since_epoch: u64) -> (u64, Vec<SignalId>) {
+/// Checks whether a previously tracked dependency changed after the supplied epoch.
+pub fn dependencies_changed_since(dependencies: &FxHashSet<SignalId>, epoch: u64) -> bool {
     RUNTIME.with(|rt| {
-        let rt = rt.borrow();
-        if rt.global_epoch <= since_epoch {
-            return (rt.global_epoch, Vec::new());
+        let runtime = rt.borrow();
+        dependencies.iter().any(|id| {
+            runtime
+                .signals
+                .get(*id)
+                .is_none_or(|entry| entry.version > epoch)
+        })
+    })
+}
+
+/// Refreshes affected memos and returns all signals that changed after the supplied epoch.
+///
+/// The change log is shared by every tree. A tree that falls behind the retained log
+/// reads current signal versions once to catch up.
+pub fn dirty_signals_since(since_epoch: u64) -> (u64, Vec<SignalId>) {
+    settle_memos();
+    RUNTIME.with(|rt| {
+        let runtime = rt.borrow();
+        let epoch = runtime.global_epoch;
+        if epoch <= since_epoch {
+            return (epoch, Vec::new());
         }
-        let dirty = rt
-            .signals
-            .iter()
-            .filter_map(|(id, entry)| (entry.version > since_epoch).then_some(id))
-            .collect();
-        (rt.global_epoch, dirty)
+
+        let dirty = if since_epoch >= runtime.dirty_log_floor {
+            let start = runtime
+                .dirty_log
+                .partition_point(|(epoch, _)| *epoch <= since_epoch);
+            runtime
+                .dirty_log
+                .iter()
+                .skip(start)
+                .map(|(_, id)| *id)
+                .collect::<FxHashSet<_>>()
+                .into_iter()
+                .collect()
+        } else {
+            runtime
+                .signals
+                .iter()
+                .filter_map(|(id, entry)| (entry.version > since_epoch).then_some(id))
+                .collect()
+        };
+        (epoch, dirty)
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropping_scopes_removes_pending_work_and_runtime_edges() {
+        let source = RwSignal::new(0);
+        let baseline = RUNTIME.with(|rt| {
+            let runtime = rt.borrow();
+            (runtime.signals.len(), runtime.effects.len())
+        });
+        let runs = Rc::new(Cell::new(0));
+        for value in 1..30 {
+            let mut scope = ReactiveScope::new();
+            let local = scope.signal(value);
+            let memo = scope.memo(move || source.get() + local.get());
+            let runs = runs.clone();
+            scope.effect(move || {
+                memo.get();
+                runs.set(runs.get() + 1);
+            });
+            source.set(value);
+            drop(scope);
+
+            RUNTIME.with(|rt| {
+                let runtime = rt.borrow();
+                assert_eq!((runtime.signals.len(), runtime.effects.len()), baseline);
+                assert!(runtime.memo_dependents.is_empty());
+                assert!(runtime.effect_dependents.is_empty());
+                assert!(runtime.pending_memos.queue.is_empty());
+                assert!(runtime.pending_effects.queue.is_empty());
+            });
+        }
+        flush_effects();
+        assert_eq!(runs.get(), 29);
+    }
+
+    #[test]
+    fn observer_reads_committed_signal_immediately_until_dropped() {
+        let signal = RwSignal::new(1);
+        let seen = Rc::new(std::cell::Cell::new(0));
+        let observer = signal.read_only().observe({
+            let seen = seen.clone();
+            move || seen.set(signal.get())
+        });
+        signal.write_only().set(2);
+        assert_eq!(seen.get(), 2);
+        drop(observer);
+        signal.set(3);
+        assert_eq!(seen.get(), 2);
+    }
+    use std::cell::Cell;
 
     #[test]
     fn signal_copy_get_set_and_track() {
@@ -171,5 +1343,180 @@ mod tests {
         let (after, dirty) = dirty_signals_since(before);
         assert!(after > before);
         assert!(dirty.contains(&count.id()));
+    }
+
+    #[test]
+    fn read_write_split_and_memo() {
+        let base = RwSignal::new(3);
+        let (read, write) = base.split();
+        let doubled = Memo::new(move || read.get() * 2);
+        assert_eq!(doubled.get(), 6);
+
+        let before = current_epoch();
+        write.set(10);
+        assert_eq!(doubled.get(), 20);
+        let (_, dirty) = dirty_signals_since(before);
+        assert!(dirty.contains(&base.id()));
+        assert!(dirty.contains(&doubled.id()));
+    }
+
+    #[test]
+    fn effect_reruns_on_dependency_change() {
+        let sig = RwSignal::new(1);
+        let observed = Rc::new(Cell::new(0));
+        let obs2 = observed.clone();
+        let eff = Effect::new(move || {
+            obs2.set(sig.get() * 10);
+        });
+        assert_eq!(observed.get(), 10);
+        sig.set(4);
+        flush_effects();
+        assert_eq!(observed.get(), 40);
+        eff.dispose();
+        sig.set(9);
+        flush_effects();
+        assert_eq!(observed.get(), 40);
+    }
+
+    #[test]
+    fn derived_graph_settles_diamonds_and_effect_writes_in_one_flush() {
+        let source = RwSignal::new(0);
+        let derived_left = Memo::new(move || source.get() * 3);
+        let derived_right = Memo::new(move || source.get() * 7);
+        let final_value = Memo::new(move || derived_left.get() + derived_right.get());
+        let unchanged = Memo::new(move || final_value.get() % 10);
+        let output = RwSignal::new(0);
+        let effect_values = Rc::new(RefCell::new(Vec::new()));
+        let producer = Effect::new(move || output.set(final_value.get()));
+        let observer = Effect::new({
+            let effect_values = effect_values.clone();
+            move || effect_values.borrow_mut().push(output.get())
+        });
+        let epoch = current_epoch();
+        source.set(1);
+        source.set(2);
+        flush_effects();
+
+        let (settled_epoch, dirty) = dirty_signals_since(epoch);
+        assert!(dirty.contains(&final_value.id()));
+        assert!(!dirty.contains(&unchanged.id()));
+        assert_eq!(effect_values.borrow().as_slice(), &[0, 20]);
+        let (second_tree_epoch, second_tree_dirty) = dirty_signals_since(epoch);
+        assert_eq!(settled_epoch, second_tree_epoch);
+        assert!(second_tree_dirty.contains(&final_value.id()));
+        producer.dispose();
+        observer.dispose();
+    }
+
+    #[test]
+    fn memo_dependencies_follow_active_branch() {
+        let branch = RwSignal::new(true);
+        let old = RwSignal::new(5);
+        let new = RwSignal::new(8);
+        let evaluations = Rc::new(Cell::new(0));
+        let memo = Memo::new({
+            let evaluations = evaluations.clone();
+            move || {
+                evaluations.set(evaluations.get() + 1);
+                if branch.get() { old.get() } else { new.get() }
+            }
+        });
+        branch.set(false);
+        flush_effects();
+        assert_eq!(memo.get(), 8);
+        old.set(6);
+        flush_effects();
+        assert_eq!(evaluations.get(), 2);
+        new.set(9);
+        flush_effects();
+        assert_eq!(memo.get(), 9);
+        assert_eq!(evaluations.get(), 3);
+    }
+
+    #[test]
+    fn tracked_evaluation_recovers_after_memo_panics() {
+        let source = RwSignal::new(0);
+        let memo = Memo::new(move || match source.get() {
+            1 => panic!("memo failure"),
+            value => value,
+        });
+        source.set(1);
+        assert!(catch_unwind(AssertUnwindSafe(flush_effects)).is_err());
+        let other = RwSignal::new(7);
+        let (_, dependencies) = track_reads(|| other.get());
+        assert_eq!(dependencies, FxHashSet::from_iter([other.id()]));
+        source.set(2);
+        flush_effects();
+        assert_eq!(memo.get(), 2);
+    }
+
+    #[test]
+    fn signal_value_callbacks_can_read_and_write_other_signals() {
+        let a = RwSignal::new(2);
+        let b = RwSignal::new(3);
+        let c = Memo::new(move || a.with(|a| b.with(|b| a + b)));
+        assert_eq!(c.get(), 5);
+        a.update(|a| {
+            *a += b.get();
+            b.update(|b| *b *= 2);
+        });
+        assert_eq!(c.get(), 11);
+    }
+
+    #[test]
+    fn observer_removed_by_an_earlier_callback_does_not_fire() {
+        let source = RwSignal::new(0);
+        let other = Rc::new(RefCell::new(None));
+        let called = Rc::new(Cell::new(false));
+        let _first = source.read_only().observe({
+            let other = other.clone();
+            move || drop(other.borrow_mut().take())
+        });
+        *other.borrow_mut() = Some(source.read_only().observe({
+            let called = called.clone();
+            move || called.set(true)
+        }));
+        source.set(1);
+        assert!(!called.get());
+    }
+
+    #[test]
+    fn host_write_observer_receives_updates_from_any_signal() {
+        let first = RwSignal::new(0);
+        let second = RwSignal::new(0);
+        let observations = Rc::new(RefCell::new(Vec::new()));
+        let guard = observe_writes({
+            let observations = observations.clone();
+            move || observations.borrow_mut().push((first.get(), second.get()))
+        });
+        first.set(1);
+        second.set(2);
+        drop(guard);
+        first.set(3);
+        assert_eq!(observations.borrow().as_slice(), &[(1, 0), (1, 2)]);
+    }
+
+    #[test]
+    fn slice_and_validated_signal() {
+        #[derive(Clone)]
+        struct Form {
+            name: String,
+        }
+        let form = RwSignal::new(Form { name: "Ada".into() });
+        let name = form.slice(|f| &f.name, |f| &mut f.name);
+        assert_eq!(name.get(), "Ada");
+        name.set("Grace".into());
+        assert_eq!(form.get().name, "Grace");
+
+        let email = ValidatedSignal::new(String::new(), |s| {
+            if s.contains('@') {
+                Ok(())
+            } else {
+                Err("Must contain @".into())
+            }
+        });
+        assert!(!email.is_valid());
+        email.set("ada@example.com".into());
+        assert!(email.is_valid());
     }
 }

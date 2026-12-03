@@ -1,58 +1,69 @@
 //! Latched `ToggleButton` control bound to an `RwSignal<bool>`.
 
+use crate::label::{IntoTextSource, TextSource};
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, RwSignal};
+use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{
+    Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, ViewExt, Widget,
+};
 use smallvec::SmallVec;
 
 pub struct ToggleButton {
-    label: String,
+    label: TextSource,
     checked: RwSignal<bool>,
-    out_id: Option<*mut NodeId>,
+    disabled: Option<ReactiveProp<bool>>,
 }
 
 /// Push button that latches between pressed (checked) and unpressed states.
-pub fn toggle_button(label: impl Into<String>, checked: RwSignal<bool>) -> ToggleButton {
+pub fn toggle_button(label: impl IntoTextSource, checked: RwSignal<bool>) -> ToggleButton {
     ToggleButton {
-        label: label.into(),
+        label: label.into_text_source(),
         checked,
-        out_id: None,
+        disabled: None,
     }
 }
 
 impl ToggleButton {
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
+    pub fn disabled(mut self, disabled: impl IntoReactive<bool>) -> Self {
+        self.disabled = Some(disabled.into_reactive());
         self
     }
 }
 
 struct ToggleButtonWidget {
+    label_source: TextSource,
     label: String,
     checked: RwSignal<bool>,
     cached_checked: bool,
+    layout_changed: bool,
     text_size: Size,
 }
 
 impl View for ToggleButton {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let id = tree.insert_widget(
-            ToggleButtonWidget {
-                label: self.label,
-                checked: self.checked,
-                cached_checked: self.checked.get(),
-                text_size: Size::ZERO,
-            },
-            SmallVec::new(),
-        );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let disabled = self.disabled.take();
+        let view = ToggleButtonWidget {
+            label_source: self.label,
+            label: String::new(),
+            checked: self.checked,
+            cached_checked: self.checked.get_untracked(),
+            layout_changed: false,
+            text_size: Size::ZERO,
+        };
+        match disabled {
+            Some(disabled) => view.disabled_when(disabled).build(tree),
+            None => view.build(tree),
         }
-        id
+    }
+}
+
+impl View for ToggleButtonWidget {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        tree.insert_widget(self, SmallVec::new())
     }
 }
 
@@ -61,11 +72,25 @@ impl Widget for ToggleButtonWidget {
         NodeFlags::FOCUSABLE
     }
 
+    fn reactive_invalidation(&self) -> ReactiveInvalidation {
+        if self.layout_changed {
+            ReactiveInvalidation::Layout
+        } else {
+            ReactiveInvalidation::PaintOnly
+        }
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let (next, deps) = reactive::track_reads(|| self.checked.get());
-        let changed = next != self.cached_checked;
-        self.cached_checked = next;
-        (changed, deps)
+        reactive::track_reads(|| {
+            let next_label = self.label_source.eval();
+            let text_changed = next_label != self.label;
+            self.label = next_label;
+            self.layout_changed = text_changed;
+            let next = self.checked.get();
+            let state_changed = next != self.cached_checked;
+            self.cached_checked = next;
+            self.layout_changed || state_changed
+        })
     }
 
     fn measure(
@@ -124,7 +149,11 @@ impl Widget for ToggleButtonWidget {
     }
 
     #[cfg(feature = "a11y")]
-    fn accessibility(&self, _bounds: Rect, _state: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Button);
         node.set_label(self.label.clone());
         node.set_toggled(if self.cached_checked {

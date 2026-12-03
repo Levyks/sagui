@@ -75,7 +75,11 @@ impl Widget for ToolBarWidget {
             self.child_sizes.push(sz);
         }
         let w = if constraints.max.width.is_finite() {
-            constraints.max.width.max(total_w).min(constraints.max.width)
+            constraints
+                .max
+                .width
+                .max(total_w)
+                .min(constraints.max.width)
         } else {
             total_w
         };
@@ -101,5 +105,32 @@ impl Widget for ToolBarWidget {
             theme.border,
             1.0,
         );
+        let total_w: f64 = self.child_sizes.iter().map(|s| s.width).sum::<f64>()
+            + self.spacing * (self.child_sizes.len().saturating_sub(1) as f64)
+            + self.padding.x_value();
+        if total_w > bounds.width() + 1.0 {
+            cx.draw_text(
+                ">>",
+                Point::new(bounds.x1 - 20.0, bounds.y0 + (bounds.height() - 14.0) * 0.5),
+                12.0,
+                theme.muted_text,
+            );
+        }
     }
+
+    #[cfg(feature = "a11y")]
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
+        Some(sagui_core::accesskit::Node::new(
+            sagui_core::accesskit::Role::Toolbar,
+        ))
+    }
+}
+
+/// Multi-band `ToolBarHost` stacking multiple `ToolBar` bands vertically (equivalent to MewUI's `ToolBarHost`).
+pub fn tool_bar_host<T: ViewTuple>(bands: T) -> crate::stack::StackPanel<T> {
+    crate::stack::vstack(bands).spacing(0.0)
 }

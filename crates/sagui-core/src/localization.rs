@@ -1,0 +1,701 @@
+//! Language packs and formatting for Sagui's built-in controls.
+
+use std::sync::Arc;
+
+/// Stable keys for strings owned by Sagui.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Message {
+    Cut,
+    Copy,
+    Paste,
+    PasswordShow,
+    PasswordHide,
+    FileHome,
+    FileDesktop,
+    FileDocuments,
+    FileDownloads,
+    FilePath,
+    FileCancel,
+    FileOpen,
+}
+
+impl Message {
+    pub const ALL: [Self; 12] = [
+        Self::Cut,
+        Self::Copy,
+        Self::Paste,
+        Self::PasswordShow,
+        Self::PasswordHide,
+        Self::FileHome,
+        Self::FileDesktop,
+        Self::FileDocuments,
+        Self::FileDownloads,
+        Self::FilePath,
+        Self::FileCancel,
+        Self::FileOpen,
+    ];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DateOrder {
+    MonthDayYear,
+    DayMonthYear,
+    YearMonthDay,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weekday {
+    Sunday,
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+}
+
+/// Formatting rules and calendar names for a built-in or custom locale.
+#[derive(Clone, Debug)]
+pub struct LocaleFormats {
+    /// BCP 47 language tag, also used by backends that accept a text locale.
+    pub language_tag: String,
+    pub months: [String; 12],
+    pub abbreviated_months: [String; 12],
+    /// Names in Sunday-first order, independent of `first_weekday`.
+    pub weekdays: [String; 7],
+    pub first_weekday: Weekday,
+    pub date_order: DateOrder,
+    pub date_separator: char,
+    /// Header template with `{month}` and `{year}` placeholders.
+    pub month_year: String,
+    pub decimal_separator: char,
+}
+
+impl LocaleFormats {
+    pub fn month_name(&self, month: u8, abbreviated: bool) -> &str {
+        let names = if abbreviated {
+            &self.abbreviated_months
+        } else {
+            &self.months
+        };
+        names
+            .get(month.wrapping_sub(1) as usize)
+            .map_or("", String::as_str)
+    }
+
+    /// Returns the label for a calendar grid column.
+    pub fn weekday_label(&self, column: usize) -> &str {
+        &self.weekdays[(column % 7 + self.first_weekday as usize) % 7]
+    }
+
+    /// Converts a Sunday-based weekday into its grid column.
+    pub fn weekday_column(&self, sunday_based: usize) -> usize {
+        (sunday_based % 7 + 7 - self.first_weekday as usize) % 7
+    }
+
+    pub fn format_month_year(&self, year: i32, month: u8, abbreviated: bool) -> String {
+        self.month_year
+            .replace("{year}", &year.to_string())
+            .replace("{month}", self.month_name(month, abbreviated))
+    }
+
+    pub fn format_date(&self, year: i32, month: u8, day: u8) -> String {
+        let sep = self.date_separator;
+        match self.date_order {
+            DateOrder::MonthDayYear => format!("{month:02}{sep}{day:02}{sep}{year:04}"),
+            DateOrder::DayMonthYear => format!("{day:02}{sep}{month:02}{sep}{year:04}"),
+            DateOrder::YearMonthDay => format!("{year:04}{sep}{month:02}{sep}{day:02}"),
+        }
+    }
+
+    pub fn format_decimal(&self, value: f64, decimals: usize) -> String {
+        let mut formatted = format!("{value:.decimals$}");
+        if self.decimal_separator != '.'
+            && let Some(point) = formatted.find('.')
+        {
+            formatted.replace_range(
+                point..point + 1,
+                self.decimal_separator.encode_utf8(&mut [0; 4]),
+            );
+        }
+        formatted
+    }
+}
+
+/// The first required key missing from a custom catalog and its optional fallback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MissingMessage(pub Message);
+
+impl std::fmt::Display for MissingMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "missing Sagui localization message: {:?}", self.0)
+    }
+}
+
+impl std::error::Error for MissingMessage {}
+
+#[derive(Clone, Debug)]
+struct Catalog {
+    formats: LocaleFormats,
+    messages: [String; Message::ALL.len()],
+}
+
+/// A complete locale for Sagui controls. Clones share the catalog.
+#[derive(Clone, Debug)]
+pub struct Localization(Arc<Catalog>);
+
+impl Localization {
+    /// Builds a custom catalog. Later entries override earlier entries for the same key.
+    /// Missing keys use the supplied fallback, if any. Formatting always comes from `formats`.
+    pub fn new(
+        formats: LocaleFormats,
+        messages: impl IntoIterator<Item = (Message, impl Into<String>)>,
+        fallback: Option<&Self>,
+    ) -> Result<Self, MissingMessage> {
+        let mut catalog = std::array::from_fn(|_| String::new());
+        for (key, text) in messages {
+            catalog[key as usize] = text.into();
+        }
+        for key in Message::ALL {
+            let entry = &mut catalog[key as usize];
+            if entry.is_empty() {
+                *entry = fallback.ok_or(MissingMessage(key))?.message(key).to_owned();
+            }
+        }
+        Ok(Self(Arc::new(Catalog {
+            formats,
+            messages: catalog,
+        })))
+    }
+
+    pub fn with_override(mut self, key: Message, text: impl Into<String>) -> Self {
+        Arc::make_mut(&mut self.0).messages[key as usize] = text.into();
+        self
+    }
+
+    /// Changes formatting rules while keeping the current message catalog.
+    pub fn with_formats(mut self, formats: LocaleFormats) -> Self {
+        Arc::make_mut(&mut self.0).formats = formats;
+        self
+    }
+
+    pub fn message(&self, key: Message) -> &str {
+        &self.0.messages[key as usize]
+    }
+
+    pub(crate) fn same_catalog(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    pub fn formats(&self) -> &LocaleFormats {
+        &self.0.formats
+    }
+
+    /// The highest-priority bundled locale, preferring English when available.
+    pub fn bundled() -> Option<Self> {
+        let locale = None;
+        #[cfg(feature = "locale-en")]
+        let locale = locale.or_else(|| Some(packs::english()));
+        #[cfg(feature = "locale-pt-br")]
+        let locale = locale.or_else(|| Some(packs::brazilian_portuguese()));
+        #[cfg(feature = "locale-es-es")]
+        let locale = locale.or_else(|| Some(packs::spanish()));
+        #[cfg(feature = "locale-zh-cn")]
+        let locale = locale.or_else(|| Some(packs::simplified_chinese()));
+        #[cfg(feature = "locale-de-de")]
+        let locale = locale.or_else(|| Some(packs::german()));
+        #[cfg(feature = "locale-fr-fr")]
+        let locale = locale.or_else(|| Some(packs::french()));
+        #[cfg(feature = "locale-ja-jp")]
+        let locale = locale.or_else(|| Some(packs::japanese()));
+        locale
+    }
+}
+
+/// Locale packs available through the corresponding Cargo features.
+pub mod packs {
+    #[cfg(any(
+        feature = "locale-en",
+        feature = "locale-pt-br",
+        feature = "locale-de-de",
+        feature = "locale-es-es",
+        feature = "locale-fr-fr",
+        feature = "locale-ja-jp",
+        feature = "locale-zh-cn"
+    ))]
+    use super::{DateOrder, LocaleFormats, Localization, Message, Weekday};
+
+    #[cfg(feature = "locale-en")]
+    #[doc(hidden)]
+    pub const ENGLISH_MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+
+    /// US English widget text, calendar names, and formatting.
+    #[cfg(feature = "locale-en")]
+    pub fn english() -> Localization {
+        use Message::*;
+        Localization::new(
+            LocaleFormats {
+                language_tag: "en-US".into(),
+                months: ENGLISH_MONTHS.map(str::to_owned),
+                abbreviated_months: [
+                    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
+                    "Dec",
+                ]
+                .map(str::to_owned),
+                weekdays: ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map(str::to_owned),
+                first_weekday: Weekday::Sunday,
+                date_order: DateOrder::MonthDayYear,
+                date_separator: '/',
+                month_year: "{month} {year}".into(),
+                decimal_separator: '.',
+            },
+            [
+                (Cut, "Cut"),
+                (Copy, "Copy"),
+                (Paste, "Paste"),
+                (PasswordShow, "Show"),
+                (PasswordHide, "Hide"),
+                (FileHome, "Home"),
+                (FileDesktop, "Desktop"),
+                (FileDocuments, "Documents"),
+                (FileDownloads, "Downloads"),
+                (FilePath, "Path..."),
+                (FileCancel, "Cancel"),
+                (FileOpen, "Open"),
+            ],
+            None,
+        )
+        .expect("complete English catalog")
+    }
+
+    /// Brazilian Portuguese widget text, calendar names, and formatting.
+    #[cfg(feature = "locale-pt-br")]
+    pub fn brazilian_portuguese() -> Localization {
+        use Message::*;
+        Localization::new(
+            LocaleFormats {
+                language_tag: "pt-BR".into(),
+                months: [
+                    "janeiro",
+                    "fevereiro",
+                    "março",
+                    "abril",
+                    "maio",
+                    "junho",
+                    "julho",
+                    "agosto",
+                    "setembro",
+                    "outubro",
+                    "novembro",
+                    "dezembro",
+                ]
+                .map(str::to_owned),
+                abbreviated_months: [
+                    "jan.", "fev.", "mar.", "abr.", "mai.", "jun.", "jul.", "ago.", "set.", "out.",
+                    "nov.", "dez.",
+                ]
+                .map(str::to_owned),
+                weekdays: ["dom.", "seg.", "ter.", "qua.", "qui.", "sex.", "sáb."]
+                    .map(str::to_owned),
+                first_weekday: Weekday::Sunday,
+                date_order: DateOrder::DayMonthYear,
+                date_separator: '/',
+                month_year: "{month} de {year}".into(),
+                decimal_separator: ',',
+            },
+            [
+                (Cut, "Recortar"),
+                (Copy, "Copiar"),
+                (Paste, "Colar"),
+                (PasswordShow, "Mostrar"),
+                (PasswordHide, "Ocultar"),
+                (FileHome, "Início"),
+                (FileDesktop, "Área de Trabalho"),
+                (FileDocuments, "Documentos"),
+                (FileDownloads, "Downloads"),
+                (FilePath, "Caminho..."),
+                (FileCancel, "Cancelar"),
+                (FileOpen, "Abrir"),
+            ],
+            None,
+        )
+        .expect("catálogo pt-BR completo")
+    }
+
+    /// Spanish (Spain) widget text, calendar names, and formatting.
+    #[cfg(feature = "locale-es-es")]
+    pub fn spanish() -> Localization {
+        use Message::*;
+        Localization::new(
+            LocaleFormats {
+                language_tag: "es-ES".into(),
+                months: [
+                    "enero",
+                    "febrero",
+                    "marzo",
+                    "abril",
+                    "mayo",
+                    "junio",
+                    "julio",
+                    "agosto",
+                    "septiembre",
+                    "octubre",
+                    "noviembre",
+                    "diciembre",
+                ]
+                .map(str::to_owned),
+                abbreviated_months: [
+                    "ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "sept.",
+                    "oct.", "nov.", "dic.",
+                ]
+                .map(str::to_owned),
+                weekdays: ["dom.", "lun.", "mar.", "mié.", "jue.", "vie.", "sáb."]
+                    .map(str::to_owned),
+                first_weekday: Weekday::Monday,
+                date_order: DateOrder::DayMonthYear,
+                date_separator: '/',
+                month_year: "{month} de {year}".into(),
+                decimal_separator: ',',
+            },
+            [
+                (Cut, "Cortar"),
+                (Copy, "Copiar"),
+                (Paste, "Pegar"),
+                (PasswordShow, "Mostrar"),
+                (PasswordHide, "Ocultar"),
+                (FileHome, "Inicio"),
+                (FileDesktop, "Escritorio"),
+                (FileDocuments, "Documentos"),
+                (FileDownloads, "Descargas"),
+                (FilePath, "Ruta..."),
+                (FileCancel, "Cancelar"),
+                (FileOpen, "Abrir"),
+            ],
+            None,
+        )
+        .expect("complete Spanish catalog")
+    }
+
+    /// Simplified Chinese (China) widget text, calendar names, and formatting.
+    #[cfg(feature = "locale-zh-cn")]
+    pub fn simplified_chinese() -> Localization {
+        use Message::*;
+        Localization::new(
+            LocaleFormats {
+                language_tag: "zh-CN".into(),
+                months: [
+                    "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月",
+                    "12月",
+                ]
+                .map(str::to_owned),
+                abbreviated_months: [
+                    "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月",
+                    "12月",
+                ]
+                .map(str::to_owned),
+                weekdays: ["日", "一", "二", "三", "四", "五", "六"].map(str::to_owned),
+                first_weekday: Weekday::Monday,
+                date_order: DateOrder::YearMonthDay,
+                date_separator: '/',
+                month_year: "{year}年{month}".into(),
+                decimal_separator: '.',
+            },
+            [
+                (Cut, "剪切"),
+                (Copy, "复制"),
+                (Paste, "粘贴"),
+                (PasswordShow, "显示"),
+                (PasswordHide, "隐藏"),
+                (FileHome, "主目录"),
+                (FileDesktop, "桌面"),
+                (FileDocuments, "文档"),
+                (FileDownloads, "下载"),
+                (FilePath, "路径..."),
+                (FileCancel, "取消"),
+                (FileOpen, "打开"),
+            ],
+            None,
+        )
+        .expect("complete Simplified Chinese catalog")
+    }
+
+    /// German (Germany) widget text, calendar names, and formatting.
+    #[cfg(feature = "locale-de-de")]
+    pub fn german() -> Localization {
+        use Message::*;
+        Localization::new(
+            LocaleFormats {
+                language_tag: "de-DE".into(),
+                months: [
+                    "Januar",
+                    "Februar",
+                    "März",
+                    "April",
+                    "Mai",
+                    "Juni",
+                    "Juli",
+                    "August",
+                    "September",
+                    "Oktober",
+                    "November",
+                    "Dezember",
+                ]
+                .map(str::to_owned),
+                abbreviated_months: [
+                    "Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.",
+                    "Nov.", "Dez.",
+                ]
+                .map(str::to_owned),
+                weekdays: ["So.", "Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa."].map(str::to_owned),
+                first_weekday: Weekday::Monday,
+                date_order: DateOrder::DayMonthYear,
+                date_separator: '.',
+                month_year: "{month} {year}".into(),
+                decimal_separator: ',',
+            },
+            [
+                (Cut, "Ausschneiden"),
+                (Copy, "Kopieren"),
+                (Paste, "Einfügen"),
+                (PasswordShow, "Anzeigen"),
+                (PasswordHide, "Ausblenden"),
+                (FileHome, "Persönlicher Ordner"),
+                (FileDesktop, "Schreibtisch"),
+                (FileDocuments, "Dokumente"),
+                (FileDownloads, "Downloads"),
+                (FilePath, "Pfad..."),
+                (FileCancel, "Abbrechen"),
+                (FileOpen, "Öffnen"),
+            ],
+            None,
+        )
+        .expect("complete German catalog")
+    }
+
+    /// French (France) widget text, calendar names, and formatting.
+    #[cfg(feature = "locale-fr-fr")]
+    pub fn french() -> Localization {
+        use Message::*;
+        Localization::new(
+            LocaleFormats {
+                language_tag: "fr-FR".into(),
+                months: [
+                    "janvier",
+                    "février",
+                    "mars",
+                    "avril",
+                    "mai",
+                    "juin",
+                    "juillet",
+                    "août",
+                    "septembre",
+                    "octobre",
+                    "novembre",
+                    "décembre",
+                ]
+                .map(str::to_owned),
+                abbreviated_months: [
+                    "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.",
+                    "oct.", "nov.", "déc.",
+                ]
+                .map(str::to_owned),
+                weekdays: ["Di", "Lu", "Ma", "Me", "Je", "Ve", "Sa"].map(str::to_owned),
+                first_weekday: Weekday::Monday,
+                date_order: DateOrder::DayMonthYear,
+                date_separator: '/',
+                month_year: "{month} {year}".into(),
+                decimal_separator: ',',
+            },
+            [
+                (Cut, "Couper"),
+                (Copy, "Copier"),
+                (Paste, "Coller"),
+                (PasswordShow, "Afficher"),
+                (PasswordHide, "Masquer"),
+                (FileHome, "Dossier personnel"),
+                (FileDesktop, "Bureau"),
+                (FileDocuments, "Documents"),
+                (FileDownloads, "Téléchargements"),
+                (FilePath, "Chemin d’accès..."),
+                (FileCancel, "Annuler"),
+                (FileOpen, "Ouvrir"),
+            ],
+            None,
+        )
+        .expect("complete French catalog")
+    }
+
+    /// Japanese (Japan) widget text, calendar names, and formatting.
+    #[cfg(feature = "locale-ja-jp")]
+    pub fn japanese() -> Localization {
+        use Message::*;
+        Localization::new(
+            LocaleFormats {
+                language_tag: "ja-JP".into(),
+                months: [
+                    "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月",
+                    "12月",
+                ]
+                .map(str::to_owned),
+                abbreviated_months: [
+                    "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月",
+                    "12月",
+                ]
+                .map(str::to_owned),
+                weekdays: ["日", "月", "火", "水", "木", "金", "土"].map(str::to_owned),
+                first_weekday: Weekday::Sunday,
+                date_order: DateOrder::YearMonthDay,
+                date_separator: '/',
+                month_year: "{year}年{month}".into(),
+                decimal_separator: '.',
+            },
+            [
+                (Cut, "切り取り"),
+                (Copy, "コピー"),
+                (Paste, "貼り付け"),
+                (PasswordShow, "表示"),
+                (PasswordHide, "非表示"),
+                (FileHome, "ホーム"),
+                (FileDesktop, "デスクトップ"),
+                (FileDocuments, "ドキュメント"),
+                (FileDownloads, "ダウンロード"),
+                (FilePath, "パス..."),
+                (FileCancel, "キャンセル"),
+                (FileOpen, "開く"),
+            ],
+            None,
+        )
+        .expect("complete Japanese catalog")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Localization, Message, Weekday, packs};
+
+    fn assert_complete(locale: &Localization) {
+        for key in Message::ALL {
+            assert!(!locale.message(key).is_empty(), "empty message: {key:?}");
+        }
+    }
+
+    macro_rules! pack_test {
+        (
+            $name:ident,
+            $feature:literal,
+            $pack:ident,
+            $tag:literal,
+            $date:literal,
+            $month_year:literal,
+            $decimal:literal,
+            $first_weekday:ident,
+            $first_weekday_label:literal
+        ) => {
+            #[cfg(feature = $feature)]
+            #[test]
+            fn $name() {
+                let locale = packs::$pack();
+                assert_complete(&locale);
+                let formats = locale.formats();
+                assert_eq!(formats.language_tag, $tag);
+                assert_eq!(formats.format_date(2026, 12, 31), $date);
+                assert_eq!(formats.format_month_year(2026, 12, true), $month_year);
+                assert_eq!(formats.format_decimal(12.5, 1), $decimal);
+                assert_eq!(formats.first_weekday, Weekday::$first_weekday);
+                assert_eq!(formats.weekday_label(0), $first_weekday_label);
+            }
+        };
+    }
+
+    pack_test!(
+        english_pack_formats,
+        "locale-en",
+        english,
+        "en-US",
+        "12/31/2026",
+        "Dec 2026",
+        "12.5",
+        Sunday,
+        "Su"
+    );
+    pack_test!(
+        brazilian_portuguese_pack_formats,
+        "locale-pt-br",
+        brazilian_portuguese,
+        "pt-BR",
+        "31/12/2026",
+        "dez. de 2026",
+        "12,5",
+        Sunday,
+        "dom."
+    );
+    pack_test!(
+        spanish_pack_formats,
+        "locale-es-es",
+        spanish,
+        "es-ES",
+        "31/12/2026",
+        "dic. de 2026",
+        "12,5",
+        Monday,
+        "lun."
+    );
+    pack_test!(
+        simplified_chinese_pack_formats,
+        "locale-zh-cn",
+        simplified_chinese,
+        "zh-CN",
+        "2026/12/31",
+        "2026年12月",
+        "12.5",
+        Monday,
+        "一"
+    );
+    pack_test!(
+        german_pack_formats,
+        "locale-de-de",
+        german,
+        "de-DE",
+        "31.12.2026",
+        "Dez. 2026",
+        "12,5",
+        Monday,
+        "Mo."
+    );
+    pack_test!(
+        french_pack_formats,
+        "locale-fr-fr",
+        french,
+        "fr-FR",
+        "31/12/2026",
+        "déc. 2026",
+        "12,5",
+        Monday,
+        "Lu"
+    );
+    pack_test!(
+        japanese_pack_formats,
+        "locale-ja-jp",
+        japanese,
+        "ja-JP",
+        "2026/12/31",
+        "2026年12月",
+        "12.5",
+        Sunday,
+        "日"
+    );
+}

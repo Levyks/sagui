@@ -9,7 +9,10 @@ static CTRL_C_PROXY: std::sync::OnceLock<std::sync::Mutex<Option<EventLoopProxy<
 
 unsafe extern "system" fn win32_ctrl_handler(ctrl_type: u32) -> i32 {
     use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT};
-    if matches!(ctrl_type, CTRL_C_EVENT | CTRL_BREAK_EVENT | CTRL_CLOSE_EVENT) {
+    if matches!(
+        ctrl_type,
+        CTRL_C_EVENT | CTRL_BREAK_EVENT | CTRL_CLOSE_EVENT
+    ) {
         if let Some(lock) = CTRL_C_PROXY.get() {
             if let Ok(guard) = lock.lock() {
                 if let Some(proxy) = guard.as_ref() {

@@ -7,7 +7,7 @@
 #[cfg(windows)]
 mod win32 {
     use rustc_hash::FxHashMap;
-    use sagui_core::color::{Brush, Color};
+    use sagui_core::color::Color;
     use sagui_core::geometry::{Rect, Size};
     use sagui_core::render::{RenderCommand, RenderList, Renderer, TextMeasurer};
     use sagui_core::style::{FontFamily, FontWeight};
@@ -20,10 +20,9 @@ mod win32 {
     };
     use windows::Win32::Graphics::Direct2D::{
         D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES,
-        D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
-        D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_IMMEDIATELY,
-        D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES,
+        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+        D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES,
+        D2D1_PRESENT_OPTIONS_IMMEDIATELY, D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES,
         D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE,
         D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1SolidColorBrush,
     };
@@ -62,9 +61,10 @@ mod win32 {
         family_name: &str,
         font_size: f32,
         bold: bool,
+        language_tag: &str,
     ) -> Option<IDWriteTextFormat> {
         let family = HSTRING::from(family_name);
-        let locale = HSTRING::from("en-us");
+        let locale = HSTRING::from(language_tag);
         let weight = if bold {
             DWRITE_FONT_WEIGHT_BOLD
         } else {
@@ -93,6 +93,7 @@ mod win32 {
     pub struct D2dTextMeasurer {
         dwrite: Option<IDWriteFactory>,
         default_family: String,
+        language_tag: String,
         formats: RefCell<FxHashMap<u32, IDWriteTextFormat>>,
     }
 
@@ -108,32 +109,52 @@ mod win32 {
         }
 
         pub fn with_family(family: Option<&str>) -> Self {
+            Self::with_family_and_locale(family, "en-US")
+        }
+
+        pub fn with_family_and_locale(family: Option<&str>, language_tag: &str) -> Self {
             let dwrite: Option<IDWriteFactory> =
                 unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok() };
             Self {
                 dwrite,
                 default_family: family.unwrap_or("Segoe UI").to_owned(),
+                language_tag: language_tag.to_owned(),
                 formats: RefCell::new(FxHashMap::default()),
             }
         }
     }
 
     impl TextMeasurer for D2dTextMeasurer {
+        fn set_language_tag(&mut self, language_tag: Option<&str>) {
+            let language_tag = language_tag.unwrap_or("en-US");
+            if language_tag != self.language_tag {
+                self.language_tag = language_tag.to_owned();
+                self.formats.get_mut().clear();
+            }
+        }
+
         fn measure_text(&self, text: &str, font_size: f64) -> Size {
             if text.is_empty() {
                 return Size::new(0.0, font_size * 1.3);
             }
             let Some(dwrite) = &self.dwrite else {
-                return Size::new(text.chars().count() as f64 * font_size * 0.56, font_size * 1.25);
+                return Size::new(
+                    text.chars().count() as f64 * font_size * 0.56,
+                    font_size * 1.25,
+                );
             };
             let key = (font_size * 10.0).round().max(10.0) as u32;
             let fmt = {
                 let mut cache = self.formats.borrow_mut();
                 if let Some(existing) = cache.get(&key) {
                     existing.clone()
-                } else if let Some(created) =
-                    create_text_format(dwrite, &self.default_family, font_size as f32, false)
-                {
+                } else if let Some(created) = create_text_format(
+                    dwrite,
+                    &self.default_family,
+                    font_size as f32,
+                    false,
+                    &self.language_tag,
+                ) {
                     cache.insert(key, created.clone());
                     created
                 } else {
@@ -154,7 +175,10 @@ mod win32 {
                     );
                 }
             }
-            Size::new(text.chars().count() as f64 * font_size * 0.56, font_size * 1.25)
+            Size::new(
+                text.chars().count() as f64 * font_size * 0.56,
+                font_size * 1.25,
+            )
         }
     }
 
@@ -166,6 +190,7 @@ mod win32 {
         rt: Option<ID2D1HwndRenderTarget>,
         brush: Option<ID2D1SolidColorBrush>,
         default_family: String,
+        language_tag: String,
         formats: FxHashMap<(String, u32, bool), IDWriteTextFormat>,
         width: u32,
         height: u32,
@@ -185,12 +210,21 @@ mod win32 {
             height: u32,
             family: Option<String>,
         ) -> Result<Self, String> {
+            Self::with_default_family_and_locale(hwnd, width, height, family, "en-US")
+        }
+
+        pub fn with_default_family_and_locale(
+            hwnd: isize,
+            width: u32,
+            height: u32,
+            family: Option<String>,
+            language_tag: &str,
+        ) -> Result<Self, String> {
             let factory: ID2D1Factory =
                 unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) }
                     .map_err(|e| format!("D2D1CreateFactory failed: {e}"))?;
-            let dwrite: IDWriteFactory =
-                unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }
-                    .map_err(|e| format!("DWriteCreateFactory failed: {e}"))?;
+            let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }
+                .map_err(|e| format!("DWriteCreateFactory failed: {e}"))?;
             let no_vsync = std::env::var_os("BENCH_STRESS").as_deref() == Some("1".as_ref());
 
             let mut renderer = Self {
@@ -200,6 +234,7 @@ mod win32 {
                 rt: None,
                 brush: None,
                 default_family: family.unwrap_or_else(|| "Segoe UI".to_owned()),
+                language_tag: language_tag.to_owned(),
                 formats: FxHashMap::default(),
                 width: width.max(1),
                 height: height.max(1),
@@ -209,6 +244,13 @@ mod win32 {
             };
             renderer.ensure_target()?;
             Ok(renderer)
+        }
+
+        pub fn set_language_tag(&mut self, language_tag: &str) {
+            if language_tag != self.language_tag {
+                self.language_tag = language_tag.to_owned();
+                self.formats.clear();
+            }
         }
 
         fn ensure_target(&mut self) -> Result<(), String> {
@@ -256,11 +298,16 @@ mod win32 {
             font_size: f32,
             bold: bool,
         ) -> Option<IDWriteTextFormat> {
-            let key = (family.to_owned(), (font_size * 10.0).round().max(10.0) as u32, bold);
+            let key = (
+                family.to_owned(),
+                (font_size * 10.0).round().max(10.0) as u32,
+                bold,
+            );
             if let Some(fmt) = self.formats.get(&key) {
                 return Some(fmt.clone());
             }
-            let created = create_text_format(&self.dwrite, family, font_size, bold)?;
+            let created =
+                create_text_format(&self.dwrite, family, font_size, bold, &self.language_tag)?;
             self.formats.insert(key, created.clone());
             Some(created)
         }
@@ -295,7 +342,12 @@ mod win32 {
             if self.width != w || self.height != h {
                 self.width = w;
                 self.height = h;
-                let _ = unsafe { rt.Resize(&D2D_SIZE_U { width: w, height: h }) };
+                let _ = unsafe {
+                    rt.Resize(&D2D_SIZE_U {
+                        width: w,
+                        height: h,
+                    })
+                };
             }
             let dpi = 96.0 * self.dpi_scale as f32;
             unsafe {
@@ -324,7 +376,7 @@ mod win32 {
                         rt.PopAxisAlignedClip();
                     },
                     RenderCommand::FillRect { rect, brush: b } => {
-                        let Brush::Solid(color) = *b;
+                        let color = b.primary_color();
                         if color.a == 0 {
                             continue;
                         }
@@ -334,7 +386,7 @@ mod win32 {
                         }
                     }
                     RenderCommand::FillRoundedRect { rect, brush: b } => {
-                        let Brush::Solid(color) = *b;
+                        let color = b.primary_color();
                         if color.a == 0 {
                             continue;
                         }
@@ -349,8 +401,12 @@ mod win32 {
                             rt.FillRoundedRectangle(&rr, &brush);
                         }
                     }
-                    RenderCommand::StrokeRect { rect, brush: b, width } => {
-                        let Brush::Solid(color) = *b;
+                    RenderCommand::StrokeRect {
+                        rect,
+                        brush: b,
+                        width,
+                    } => {
+                        let color = b.primary_color();
                         if color.a == 0 || *width <= 0.0 {
                             continue;
                         }
@@ -361,8 +417,12 @@ mod win32 {
                             rt.DrawRectangle(&to_d2d_rect(inset), &brush, *width as f32, None);
                         }
                     }
-                    RenderCommand::StrokeRoundedRect { rect, brush: b, width } => {
-                        let Brush::Solid(color) = *b;
+                    RenderCommand::StrokeRoundedRect {
+                        rect,
+                        brush: b,
+                        width,
+                    } => {
+                        let color = b.primary_color();
                         if color.a == 0 || *width <= 0.0 {
                             continue;
                         }
@@ -448,6 +508,44 @@ mod win32 {
                             rt.DrawEllipse(&ellipse, &brush, *width as f32, None);
                         }
                     }
+                    RenderCommand::FillPath { path, brush: b } => {
+                        let color = b.primary_color();
+                        let bounds = path.bounds();
+                        if color.a > 0 && bounds.width() > 0.0 && bounds.height() > 0.0 {
+                            unsafe {
+                                brush.SetColor(&to_d2d_color(color));
+                                rt.FillRectangle(&to_d2d_rect(bounds), &brush);
+                            }
+                        }
+                    }
+                    RenderCommand::StrokePath {
+                        path,
+                        brush: b,
+                        style,
+                    } => {
+                        let color = b.primary_color();
+                        if color.a > 0 && style.width > 0.0 {
+                            let pts = path.flatten_points();
+                            unsafe {
+                                brush.SetColor(&to_d2d_color(color));
+                                for seg in pts.windows(2) {
+                                    rt.DrawLine(
+                                        D2D_POINT_2F {
+                                            x: seg[0].x as f32,
+                                            y: seg[0].y as f32,
+                                        },
+                                        D2D_POINT_2F {
+                                            x: seg[1].x as f32,
+                                            y: seg[1].y as f32,
+                                        },
+                                        &brush,
+                                        style.width as f32,
+                                        None,
+                                    );
+                                }
+                            }
+                        }
+                    }
                     RenderCommand::DrawImage { rect, image } => {
                         if image.width == 0 || image.height == 0 {
                             continue;
@@ -457,8 +555,9 @@ mod win32 {
                             continue;
                         }
                         let mut premul = vec![0u8; expected];
-                        for (dst, src) in
-                            premul.chunks_exact_mut(4).zip(image.rgba[..expected].chunks_exact(4))
+                        for (dst, src) in premul
+                            .chunks_exact_mut(4)
+                            .zip(image.rgba[..expected].chunks_exact(4))
                         {
                             let a = src[3] as u32;
                             dst[0] = ((src[0] as u32 * a) / 255) as u8;
@@ -577,7 +676,10 @@ mod stub {
     }
     impl TextMeasurer for D2dTextMeasurer {
         fn measure_text(&self, text: &str, font_size: f64) -> Size {
-            Size::new(text.chars().count() as f64 * font_size * 0.56, font_size * 1.25)
+            Size::new(
+                text.chars().count() as f64 * font_size * 0.56,
+                font_size * 1.25,
+            )
         }
     }
 
@@ -601,6 +703,15 @@ pub use stub::{D2dRenderer, D2dTextMeasurer};
 mod tests {
     use super::*;
     use sagui_core::render::TextMeasurer;
+
+    #[test]
+    fn directwrite_text_measurer_accepts_a_language_change() {
+        let mut measurer = D2dTextMeasurer::with_family_and_locale(None, "en-US");
+        assert!(measurer.measure_text("December", 14.0).width > 0.0);
+        measurer.set_language_tag(Some("pt-BR"));
+        assert!(measurer.measure_text("março", 14.0).width > 0.0);
+        assert!(measurer.measure_text("março", 14.0).height >= 14.0);
+    }
 
     #[test]
     fn directwrite_text_measurer_measures_proportional_widths() {

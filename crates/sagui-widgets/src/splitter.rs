@@ -1,3 +1,4 @@
+use crate::grid::GridLength;
 use crate::stack::Orientation;
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, MouseButton, Propagation};
@@ -8,28 +9,47 @@ use sagui_core::render::PaintCx;
 use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
 
+/// How the two panes of a splitter size themselves along the split axis.
+///
+/// `Ratio` is the compatibility mode: a reactive 0..1 proportion mapping to
+/// equivalent star sizing. `Lengths` is the full MewUI `SplitPanel` model —
+/// each pane is a reactive [`GridLength`] (pixel/auto/star).
+enum SplitterSizing {
+    Ratio(RwSignal<f64>),
+    Lengths {
+        first: RwSignal<GridLength>,
+        second: RwSignal<GridLength>,
+    },
+}
+
 pub struct Splitter<A, B> {
     orientation: Orientation,
-    ratio: RwSignal<f64>,
+    sizing: SplitterSizing,
     min_ratio: f64,
     max_ratio: f64,
+    min_first: f64,
+    min_second: f64,
+    max_first: f64,
+    max_second: f64,
     bar_thickness: f64,
     first: A,
     second: B,
-    out_id: Option<*mut NodeId>,
 }
 
 /// Creates a horizontally split container (`first` on left, `second` on right) with a draggable divider.
 pub fn hsplitter<A: View, B: View>(ratio: RwSignal<f64>, first: A, second: B) -> Splitter<A, B> {
     Splitter {
         orientation: Orientation::Horizontal,
-        ratio,
+        sizing: SplitterSizing::Ratio(ratio),
         min_ratio: 0.15,
         max_ratio: 0.85,
+        min_first: 0.0,
+        min_second: 0.0,
+        max_first: f64::INFINITY,
+        max_second: f64::INFINITY,
         bar_thickness: 6.0,
         first,
         second,
-        out_id: None,
     }
 }
 
@@ -37,13 +57,73 @@ pub fn hsplitter<A: View, B: View>(ratio: RwSignal<f64>, first: A, second: B) ->
 pub fn vsplitter<A: View, B: View>(ratio: RwSignal<f64>, first: A, second: B) -> Splitter<A, B> {
     Splitter {
         orientation: Orientation::Vertical,
-        ratio,
+        sizing: SplitterSizing::Ratio(ratio),
         min_ratio: 0.15,
         max_ratio: 0.85,
+        min_first: 0.0,
+        min_second: 0.0,
+        max_first: f64::INFINITY,
+        max_second: f64::INFINITY,
         bar_thickness: 6.0,
         first,
         second,
-        out_id: None,
+    }
+}
+
+/// Creates a horizontally split container with full MewUI `SplitPanel` pane sizing:
+/// each pane is a reactive [`GridLength`] — `Px` (fixed DIPs), `Auto` (sizes to the
+/// child's desired size), or `Star(w)` (proportional share of the remaining space).
+///
+/// Dragging writes back into the signals: the first pane becomes `Px` at the drag
+/// position and an `Auto` second pane converts to `Star(1)` so the pair always fills
+/// the container (see the module-level contract notes in `SplitterWidget`).
+pub fn hsplitter_lengths<A: View, B: View>(
+    first_length: RwSignal<GridLength>,
+    second_length: RwSignal<GridLength>,
+    first: A,
+    second: B,
+) -> Splitter<A, B> {
+    Splitter {
+        orientation: Orientation::Horizontal,
+        sizing: SplitterSizing::Lengths {
+            first: first_length,
+            second: second_length,
+        },
+        min_ratio: 0.15,
+        max_ratio: 0.85,
+        min_first: 0.0,
+        min_second: 0.0,
+        max_first: f64::INFINITY,
+        max_second: f64::INFINITY,
+        bar_thickness: 6.0,
+        first,
+        second,
+    }
+}
+
+/// Creates a vertically split container with full [`GridLength`] pane sizing;
+/// see [`hsplitter_lengths`].
+pub fn vsplitter_lengths<A: View, B: View>(
+    first_length: RwSignal<GridLength>,
+    second_length: RwSignal<GridLength>,
+    first: A,
+    second: B,
+) -> Splitter<A, B> {
+    Splitter {
+        orientation: Orientation::Vertical,
+        sizing: SplitterSizing::Lengths {
+            first: first_length,
+            second: second_length,
+        },
+        min_ratio: 0.15,
+        max_ratio: 0.85,
+        min_first: 0.0,
+        min_second: 0.0,
+        max_first: f64::INFINITY,
+        max_second: f64::INFINITY,
+        bar_thickness: 6.0,
+        first,
+        second,
     }
 }
 
@@ -59,18 +139,49 @@ impl<A, B> Splitter<A, B> {
         self
     }
 
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
+    /// Minimum size of the first pane in DIPs (MewUI `MinFirst`). When the container
+    /// is too small to satisfy both minimums, the first pane's minimum wins and the
+    /// second pane is honestly over-constrained — same clamping policy as MewUI.
+    pub fn min_first(mut self, dips: f64) -> Self {
+        self.min_first = dips.max(0.0);
+        self
+    }
+
+    /// Minimum size of the second pane in DIPs (MewUI `MinSecond`).
+    pub fn min_second(mut self, dips: f64) -> Self {
+        self.min_second = dips.max(0.0);
+        self
+    }
+
+    /// Maximum size of the first pane in DIPs (MewUI `MaxFirst`).
+    pub fn max_first(mut self, dips: f64) -> Self {
+        self.max_first = dips.max(0.0);
+        self
+    }
+
+    /// Maximum size of the second pane in DIPs (MewUI `MaxSecond`).
+    pub fn max_second(mut self, dips: f64) -> Self {
+        self.max_second = dips.max(0.0);
         self
     }
 }
 
 struct SplitterWidget {
     orientation: Orientation,
-    ratio: RwSignal<f64>,
-    cached_ratio: f64,
+    sizing: SplitterSizing,
+    /// Effective lengths resolved from the sizing mode each reactive pass. Ratio mode
+    /// maps to `Star(t)`/`Star(1 - t)` so all downstream logic is uniform.
+    cached_first: GridLength,
+    cached_second: GridLength,
+    /// Desired sizes of the two children from the last measure pass (loose measure).
+    desired_first: Size,
+    desired_second: Size,
     min_ratio: f64,
     max_ratio: f64,
+    min_first: f64,
+    min_second: f64,
+    max_first: f64,
+    max_second: f64,
     bar_thickness: f64,
     dragging: bool,
     hovered_bar: bool,
@@ -80,86 +191,233 @@ impl<A: View, B: View> View for Splitter<A, B> {
     fn build(self, tree: &mut UiTree) -> NodeId {
         let a = self.first.build(tree);
         let b = self.second.build(tree);
-        let id = tree.insert_widget(
+        tree.insert_widget(
             SplitterWidget {
                 orientation: self.orientation,
-                ratio: self.ratio,
-                cached_ratio: 0.5,
+                sizing: self.sizing,
+                cached_first: GridLength::Star(0.5),
+                cached_second: GridLength::Star(0.5),
+                desired_first: Size::ZERO,
+                desired_second: Size::ZERO,
                 min_ratio: self.min_ratio,
                 max_ratio: self.max_ratio,
+                min_first: self.min_first,
+                min_second: self.min_second,
+                max_first: self.max_first,
+                max_second: self.max_second,
                 bar_thickness: self.bar_thickness,
                 dragging: false,
                 hovered_bar: false,
             },
             smallvec![a, b],
-        );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
-        }
-        id
+        )
     }
 }
 
 impl SplitterWidget {
+    /// Desired size of a fixed/`Auto` pane along the split axis. `Auto` uses the
+    /// child's measured desired size (MewUI `SplitPanel` auto behavior).
+    fn fixed_size(&self, len: GridLength, desired: Size, horizontal: bool) -> Option<f64> {
+        match len {
+            GridLength::Px(px) => Some(px.max(0.0)),
+            GridLength::Auto => Some(if horizontal {
+                desired.width.max(0.0)
+            } else {
+                desired.height.max(0.0)
+            }),
+            GridLength::Star(_) => None,
+        }
+    }
+
+    /// Raw (pre-clamp) pane sizes along the split axis, port of the distribution half
+    /// of MewUI `SplitPanel.ResolvePaneSizes`: fixed (`Px`/`Auto`) panes take their
+    /// sizes first, star panes share what remains. With no star panes the layout is
+    /// honestly under- or over-constrained — leftover space stays empty, overflow is
+    /// clipped per pane.
+    fn resolve_raw(&self, avail: f64, horizontal: bool) -> (f64, f64) {
+        let f1 = self.fixed_size(self.cached_first, self.desired_first, horizontal);
+        let f2 = self.fixed_size(self.cached_second, self.desired_second, horizontal);
+        match (f1, f2) {
+            (None, None) => {
+                let w1 = match self.cached_first {
+                    GridLength::Star(w) => w.max(0.0),
+                    _ => 1.0,
+                };
+                let w2 = match self.cached_second {
+                    GridLength::Star(w) => w.max(0.0),
+                    _ => 1.0,
+                };
+                let total = (w1 + w2).max(f64::EPSILON);
+                let s1 = avail.max(0.0) * (w1 / total);
+                (s1, (avail - s1).max(0.0))
+            }
+            (None, Some(d2)) => ((avail - d2).max(0.0), d2),
+            (Some(d1), None) => (d1, (avail - d1).max(0.0)),
+            (Some(d1), Some(d2)) => (d1, d2),
+        }
+    }
+
+    /// Feasible size range for the first pane along the split axis, given the DIP
+    /// min/max constraints of both panes.
+    fn size_range(&self, avail: f64) -> (f64, f64) {
+        let lo = self.min_first.min(avail);
+        let hi = self
+            .max_first
+            .min(avail)
+            .min((avail - self.min_second).max(lo))
+            .max(lo);
+        (lo, hi)
+    }
+
+    /// Resolves final pane sizes along the split axis: raw distribution, then the
+    /// clamping half of MewUI `ResolvePaneSizes`. Over-constrained containers resolve
+    /// in the first pane's favor (priority: min_first > min_second > max_first >
+    /// max_second); single-pass redistribution, documented approximation of MewUI's
+    /// iterative clamping.
+    fn resolve_sizes(&self, avail: f64, horizontal: bool) -> (f64, f64) {
+        let (raw1, raw2) = self.resolve_raw(avail, horizontal);
+        let flexible = matches!(self.cached_first, GridLength::Star(_))
+            || matches!(self.cached_second, GridLength::Star(_));
+        if !flexible {
+            // Fixed/fixed (or auto/auto) pair: clamp each pane independently, never
+            // stretch either — leftover space stays empty, excess honestly overflows.
+            let s1 = raw1.clamp(
+                self.min_first.min(avail),
+                self.max_first.max(0.0).min(avail).max(self.min_first.min(avail)),
+            );
+            let s2 = raw2.clamp(
+                self.min_second.min(avail),
+                self.max_second
+                    .max(0.0)
+                    .min(avail)
+                    .max(self.min_second.min(avail)),
+            );
+            return (s1, s2);
+        }
+        let (lo, hi) = self.size_range(avail);
+        let mut s1 = raw1.clamp(lo, hi);
+        let mut s2 = (avail - s1).max(0.0);
+        // The second pane's maximum translates into a lower bound on the first pane;
+        // honored only within the feasible range.
+        if self.max_second.is_finite() && s2 > self.max_second {
+            s1 = (avail - self.max_second).clamp(lo, hi);
+            s2 = (avail - s1).max(0.0);
+        }
+        (s1, s2)
+    }
+
     fn split_rects(&self, bounds: Rect) -> (Rect, Rect, Rect) {
-        let t = self.cached_ratio.clamp(self.min_ratio, self.max_ratio);
         match self.orientation {
             Orientation::Horizontal => {
                 let avail = (bounds.width() - self.bar_thickness).max(0.0);
-                let first_w = avail * t;
-                let second_w = avail - first_w;
-                let r1 = Rect::from_origin_size(bounds.origin(), Size::new(first_w, bounds.height()));
+                let (first_w, _) = self.resolve_sizes(avail, true);
                 let bar = Rect::from_origin_size(
                     Point::new(bounds.x0 + first_w, bounds.y0),
                     Size::new(self.bar_thickness, bounds.height()),
                 );
+                let r1 =
+                    Rect::from_origin_size(bounds.origin(), Size::new(first_w, bounds.height()));
                 let r2 = Rect::from_origin_size(
                     Point::new(bar.x1, bounds.y0),
-                    Size::new(second_w, bounds.height()),
+                    Size::new((bounds.x1 - bar.x1).max(0.0), bounds.height()),
                 );
                 (r1, bar, r2)
             }
             Orientation::Vertical => {
                 let avail = (bounds.height() - self.bar_thickness).max(0.0);
-                let first_h = avail * t;
-                let second_h = avail - first_h;
-                let r1 = Rect::from_origin_size(bounds.origin(), Size::new(bounds.width(), first_h));
+                let (first_h, _) = self.resolve_sizes(avail, false);
                 let bar = Rect::from_origin_size(
                     Point::new(bounds.x0, bounds.y0 + first_h),
                     Size::new(bounds.width(), self.bar_thickness),
                 );
+                let r1 =
+                    Rect::from_origin_size(bounds.origin(), Size::new(bounds.width(), first_h));
                 let r2 = Rect::from_origin_size(
                     Point::new(bounds.x0, bar.y1),
-                    Size::new(bounds.width(), second_h),
+                    Size::new(bounds.width(), (bounds.y1 - bar.y1).max(0.0)),
                 );
                 (r1, bar, r2)
             }
         }
     }
 
+    /// Writes a user-driven resize (drag or keyboard step) back into the sizing
+    /// signals. Ratio mode updates the ratio clamped into the DIP-feasible range.
+    /// Lengths mode follows MewUI's drag conversion: the first pane becomes `Px` at
+    /// the target position, and an `Auto` second pane converts to `Star(1)` because a
+    /// content-sized pane cannot absorb container resizes. Star/px second panes are
+    /// preserved as configured — a documented deviation from MewUI, which always
+    /// rewrites both lengths, so user configuration is not silently destroyed.
+    fn write_resize(&mut self, first_px: f64, avail: f64) {
+        let (lo, hi) = self.size_range(avail);
+        let clamped_px = first_px.clamp(lo, hi);
+        match &self.sizing {
+            SplitterSizing::Ratio(ratio) => {
+                let ratio_lo = (lo / avail).min(self.max_ratio);
+                let ratio_hi = (hi / avail).max(ratio_lo);
+                let next = (clamped_px / avail)
+                    .clamp(self.min_ratio, self.max_ratio)
+                    .clamp(ratio_lo, ratio_hi);
+                ratio.set(next);
+            }
+            SplitterSizing::Lengths { first, second } => {
+                first.set(GridLength::Px(clamped_px));
+                let second_len = second.get();
+                if matches!(second_len, GridLength::Auto) {
+                    second.set(GridLength::Star(1.0));
+                }
+            }
+        }
+    }
+
     fn update_ratio_from_pos(&mut self, pos: Point, bounds: Rect) {
-        let next = match self.orientation {
+        let (px, avail) = match self.orientation {
             Orientation::Horizontal => {
                 let avail = (bounds.width() - self.bar_thickness).max(1.0);
-                (pos.x - bounds.x0 - self.bar_thickness * 0.5) / avail
+                (pos.x - bounds.x0 - self.bar_thickness * 0.5, avail)
             }
             Orientation::Vertical => {
                 let avail = (bounds.height() - self.bar_thickness).max(1.0);
-                (pos.y - bounds.y0 - self.bar_thickness * 0.5) / avail
+                (pos.y - bounds.y0 - self.bar_thickness * 0.5, avail)
             }
         };
-        let clamped = next.clamp(self.min_ratio, self.max_ratio);
-        self.ratio.set(clamped);
+        self.write_resize(px, avail);
     }
 }
 
 impl Widget for SplitterWidget {
+    fn initial_flags(&self) -> NodeFlags {
+        NodeFlags::FOCUSABLE
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let (next, deps) =
-            reactive::track_reads(|| self.ratio.get().clamp(self.min_ratio, self.max_ratio));
-        let changed = (next - self.cached_ratio).abs() > f64::EPSILON;
-        self.cached_ratio = next;
+        let ((first, second), deps) = reactive::track_reads(|| match &self.sizing {
+            SplitterSizing::Ratio(ratio) => {
+                let t = ratio.get().clamp(self.min_ratio, self.max_ratio);
+                (GridLength::Star(t), GridLength::Star((1.0 - t).max(0.0)))
+            }
+            SplitterSizing::Lengths { first, second } => (first.get(), second.get()),
+        });
+        let changed = first != self.cached_first || second != self.cached_second;
+        self.cached_first = first;
+        self.cached_second = second;
         (changed, deps)
+    }
+
+    /// Each pane is clipped to its own rectangle: pane content must never paint or
+    /// hit-test across the divider, no matter how small the pane becomes.
+    fn child_clip(
+        &self,
+        bounds: Rect,
+        child_index: usize,
+    ) -> Option<sagui_core::tree::ChildClip> {
+        let (r1, _bar, r2) = self.split_rects(bounds);
+        let rect = match child_index {
+            0 => r1,
+            1 => r2,
+            _ => return None,
+        };
+        Some(sagui_core::tree::ChildClip::rect(rect))
     }
 
     fn measure(
@@ -168,24 +426,87 @@ impl Widget for SplitterWidget {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        let w = if constraints.max.width.is_finite() {
-            constraints.max.width
+        let horizontal = self.orientation == Orientation::Horizontal;
+        let (main_max, cross_max) = if horizontal {
+            (constraints.max.width, constraints.max.height)
         } else {
-            400.0
+            (constraints.max.height, constraints.max.width)
         };
-        let h = if constraints.max.height.is_finite() {
-            constraints.max.height
+
+        // Pass 1 — loose measure both children to capture their desired sizes. `Auto`
+        // panes need these; star panes size to content when the axis is unbounded
+        // (MewUI unconstrained-measure star behavior).
+        let loose = BoxConstraints::loose(if horizontal {
+            Size::new(f64::INFINITY, cross_max)
         } else {
-            240.0
-        };
-        let (r1, _, r2) = self.split_rects(Rect::from_origin_size(Point::ORIGIN, Size::new(w, h)));
+            Size::new(cross_max, f64::INFINITY)
+        });
         if let Some(&a) = children.first() {
-            let _ = cx.measure_child(a, BoxConstraints::tight(r1.size()));
+            self.desired_first = cx.measure_child(a, loose);
         }
         if let Some(&b) = children.get(1) {
-            let _ = cx.measure_child(b, BoxConstraints::tight(r2.size()));
+            self.desired_second = cx.measure_child(b, loose);
         }
-        Size::new(w, h)
+
+        // Resolve pane sizes along the axis when bounded, then pass 2 — measure the
+        // non-auto panes tightly to their resolved size so constraint-respecting
+        // children (text trimming, wrapping) see their real width.
+        if main_max.is_finite() {
+            let avail = (main_max - self.bar_thickness).max(0.0);
+            let (s1, s2) = self.resolve_sizes(avail, horizontal);
+            let tight = |main: f64| {
+                if horizontal {
+                    BoxConstraints::tight(Size::new(main, cross_max))
+                } else {
+                    BoxConstraints::tight(Size::new(cross_max, main))
+                }
+            };
+            if let Some(&a) = children.first() {
+                if !matches!(self.cached_first, GridLength::Auto) {
+                    self.desired_first = cx.measure_child(a, tight(s1));
+                }
+            }
+            if let Some(&b) = children.get(1) {
+                if !matches!(self.cached_second, GridLength::Auto) {
+                    self.desired_second = cx.measure_child(b, tight(s2));
+                }
+            }
+        }
+
+        // Own desired size: fill bounded axes; when the split axis is unbounded the
+        // splitter is content-sized — sum of pane desires plus the bar (star panes
+        // size to content here, per MewUI).
+        let main = if main_max.is_finite() {
+            main_max
+        } else {
+            let d1 = if horizontal {
+                self.desired_first.width
+            } else {
+                self.desired_first.height
+            };
+            let d2 = if horizontal {
+                self.desired_second.width
+            } else {
+                self.desired_second.height
+            };
+            d1 + d2 + self.bar_thickness
+        };
+        let cross_desired = if horizontal {
+            self.desired_first.height.max(self.desired_second.height)
+        } else {
+            self.desired_first.width.max(self.desired_second.width)
+        };
+        let cross = if cross_max.is_finite() {
+            cross_max
+        } else {
+            cross_desired
+        };
+        let size = if horizontal {
+            Size::new(main, cross)
+        } else {
+            Size::new(cross, main)
+        };
+        constraints.constrain(size)
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
@@ -220,6 +541,44 @@ impl Widget for SplitterWidget {
     ) -> Propagation {
         let (_, bar, _) = self.split_rects(bounds);
         match *event {
+            // Capture-loss must end the drag (MewUI: losing IsMouseCaptured ends the
+            // thumb drag) — otherwise the divider would keep following the pointer.
+            Event::PointerCancel if self.dragging => {
+                self.dragging = false;
+                cx.request_paint();
+                Propagation::Stop
+            }
+            // Keyboard resize on the focused splitter (MewUI thumb arrow keys):
+            // 16 DIPs per press, clamped into the same DIP-feasible range as drags.
+            Event::KeyDown { key, .. } if state.contains(NodeFlags::FOCUSED) => {
+                use sagui_core::event::Key;
+                let dir = match (self.orientation, key) {
+                    (Orientation::Horizontal, Key::Left) => Some(-1.0),
+                    (Orientation::Horizontal, Key::Right) => Some(1.0),
+                    (Orientation::Vertical, Key::Up) => Some(-1.0),
+                    (Orientation::Vertical, Key::Down) => Some(1.0),
+                    _ => None,
+                };
+                if let Some(dir) = dir {
+                    let avail = match self.orientation {
+                        Orientation::Horizontal => {
+                            (bounds.width() - self.bar_thickness).max(1.0)
+                        }
+                        Orientation::Vertical => {
+                            (bounds.height() - self.bar_thickness).max(1.0)
+                        }
+                    };
+                    let (r1, _, _) = self.split_rects(bounds);
+                    let current = match self.orientation {
+                        Orientation::Horizontal => r1.width(),
+                        Orientation::Vertical => r1.height(),
+                    };
+                    self.write_resize(current + dir * 16.0, avail);
+                    cx.request_layout();
+                    return Propagation::Stop;
+                }
+                Propagation::Continue
+            }
             Event::PointerLeave => {
                 if self.hovered_bar {
                     self.hovered_bar = false;

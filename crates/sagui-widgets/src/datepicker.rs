@@ -1,7 +1,8 @@
-﻿use rustc_hash::FxHashSet;
+use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
+use sagui_core::localization::{LocaleFormats, Localization};
 use sagui_core::reactive::{self, RwSignal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
@@ -42,30 +43,30 @@ impl SimpleDate {
     /// Day of week (`0` = Sunday .. `6` = Saturday) via Tomohiko Sakamoto's algorithm.
     pub fn weekday(year: i32, month: u8, day: u8) -> usize {
         const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
-        let mut y = year;
-        if month < 3 {
-            y -= 1;
-        }
+        let y = i64::from(year) - i64::from(month < 3);
         let m = (month.clamp(1, 12) - 1) as usize;
-        ((y + y / 4 - y / 100 + y / 400 + T[m] + day as i32).rem_euclid(7)) as usize
+        (y + y.div_euclid(4) - y.div_euclid(100)
+            + y.div_euclid(400)
+            + i64::from(T[m])
+            + i64::from(day))
+        .rem_euclid(7) as usize
     }
 
+    /// Returns the English month name when the English pack is enabled.
+    #[cfg(feature = "locale-en")]
     pub fn month_name(month: u8) -> &'static str {
-        match month {
-            1 => "January",
-            2 => "February",
-            3 => "March",
-            4 => "April",
-            5 => "May",
-            6 => "June",
-            7 => "July",
-            8 => "August",
-            9 => "September",
-            10 => "October",
-            11 => "November",
-            12 => "December",
-            _ => "",
-        }
+        sagui_core::localization::packs::ENGLISH_MONTHS
+            .get(month.wrapping_sub(1) as usize)
+            .copied()
+            .unwrap_or("")
+    }
+
+    pub fn format_localized(self, formats: &LocaleFormats) -> String {
+        formats.format_date(self.year, self.month, self.day)
+    }
+
+    pub(crate) fn first_day_column(year: i32, month: u8, formats: &LocaleFormats) -> usize {
+        formats.weekday_column(Self::weekday(year, month, 1))
     }
 
     pub fn format_iso(self) -> String {
@@ -76,16 +77,11 @@ impl SimpleDate {
 pub struct DatePicker {
     date: RwSignal<SimpleDate>,
     width: f64,
-    out_id: Option<*mut NodeId>,
 }
 
 /// Date selector input with a floating calendar month-grid popup.
 pub fn date_picker(date: RwSignal<SimpleDate>) -> DatePicker {
-    DatePicker {
-        date,
-        width: 150.0,
-        out_id: None,
-    }
+    DatePicker { date, width: 150.0 }
 }
 
 impl DatePicker {
@@ -93,14 +89,10 @@ impl DatePicker {
         self.width = w.max(110.0);
         self
     }
-
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
-        self
-    }
 }
 
 struct DatePickerWidget {
+    locale: Localization,
     date: RwSignal<SimpleDate>,
     cached: SimpleDate,
     width: f64,
@@ -111,15 +103,13 @@ impl View for DatePicker {
         let initial = self.date.get();
         let id = tree.insert_widget(
             DatePickerWidget {
+                locale: tree.localization().clone(),
                 date: self.date,
                 cached: initial,
                 width: self.width,
             },
             SmallVec::new(),
         );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
-        }
         id
     }
 }
@@ -130,6 +120,7 @@ impl DatePickerWidget {
         cx.open_popup(
             Point::new(bounds.x0, bounds.y1 + 4.0),
             CalendarPopupWidget {
+                locale: self.locale.clone(),
                 date: self.date,
                 view_year: current.year,
                 view_month: current.month,
@@ -140,8 +131,16 @@ impl DatePickerWidget {
 }
 
 impl Widget for DatePickerWidget {
+    fn localization_changed(&mut self, localization: &Localization) {
+        self.locale = localization.clone();
+    }
+
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
+    }
+
+    fn reactive_invalidation(&self) -> sagui_core::tree::ReactiveInvalidation {
+        sagui_core::tree::ReactiveInvalidation::PaintOnly
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
@@ -164,15 +163,16 @@ impl Widget for DatePickerWidget {
         let theme = *cx.theme();
         let rr = RoundedRect::from_rect(bounds, 6.0);
         cx.fill_rounded_rect(rr, theme.surface_bg);
-        let border = if state.contains(NodeFlags::FOCUS_VISIBLE) || state.contains(NodeFlags::HOVERED) {
-            theme.accent
-        } else {
-            theme.border
-        };
+        let border =
+            if state.contains(NodeFlags::FOCUS_VISIBLE) || state.contains(NodeFlags::HOVERED) {
+                theme.accent
+            } else {
+                theme.border
+            };
         cx.stroke_rounded_rect(rr, border, 1.0);
 
         cx.draw_text(
-            self.cached.format_iso(),
+            self.cached.format_localized(self.locale.formats()),
             Point::new(bounds.x0 + 10.0, bounds.y0 + (bounds.height() - 16.0) * 0.5),
             13.5,
             theme.text,
@@ -212,9 +212,13 @@ impl Widget for DatePickerWidget {
     }
 
     #[cfg(feature = "a11y")]
-    fn accessibility(&self, _bounds: Rect, _state: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::DateInput);
-        node.set_value(self.cached.format_iso());
+        node.set_value(self.cached.format_localized(self.locale.formats()));
         node.add_action(sagui_core::accesskit::Action::Click);
         Some(node)
     }
@@ -234,6 +238,7 @@ impl Widget for DatePickerWidget {
 }
 
 struct CalendarPopupWidget {
+    locale: Localization,
     date: RwSignal<SimpleDate>,
     view_year: i32,
     view_month: u8,
@@ -281,7 +286,8 @@ impl CalendarPopupWidget {
         if col >= 7 || row >= 6 {
             return None;
         }
-        let first_wd = SimpleDate::weekday(self.view_year, self.view_month, 1);
+        let first_wd =
+            SimpleDate::first_day_column(self.view_year, self.view_month, self.locale.formats());
         let slot = row * 7 + col;
         if slot < first_wd {
             return None;
@@ -296,6 +302,13 @@ impl CalendarPopupWidget {
 }
 
 impl Widget for CalendarPopupWidget {
+    fn localization_changed(&mut self, localization: &Localization) {
+        if self.locale.formats().first_weekday != localization.formats().first_weekday {
+            self.hovered_day = None;
+        }
+        self.locale = localization.clone();
+    }
+
     fn measure(
         &mut self,
         _cx: &mut TreeLayoutCx<'_>,
@@ -319,15 +332,21 @@ impl Widget for CalendarPopupWidget {
 
         // Month navigation header: <  Month YYYY  >
         cx.draw_text("<", Point::new(x0 + 6.0, y0 + 5.0), 13.0, theme.text);
-        let title = format!("{} {}", SimpleDate::month_name(self.view_month), self.view_year);
+        let formats = self.locale.formats();
+        let title = formats.format_month_year(self.view_year, self.view_month, false);
         cx.draw_text(title, Point::new(x0 + 44.0, y0 + 5.0), 13.5, theme.text);
-        cx.draw_text(">", Point::new(bounds.x1 - Self::PAD - 16.0, y0 + 5.0), 13.0, theme.text);
+        cx.draw_text(
+            ">",
+            Point::new(bounds.x1 - Self::PAD - 16.0, y0 + 5.0),
+            13.0,
+            theme.text,
+        );
 
         // Weekday labels
         let wd_y = y0 + Self::HEADER_H;
-        for (i, wd) in ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].iter().enumerate() {
+        for i in 0..7 {
             cx.draw_text(
-                (*wd).to_owned(),
+                formats.weekday_label(i),
                 Point::new(x0 + i as f64 * Self::CELL + 5.0, wd_y + 2.0),
                 11.5,
                 theme.muted_text,
@@ -336,7 +355,7 @@ impl Widget for CalendarPopupWidget {
 
         // Day grid
         let selected = self.date.get();
-        let first_wd = SimpleDate::weekday(self.view_year, self.view_month, 1);
+        let first_wd = SimpleDate::first_day_column(self.view_year, self.view_month, formats);
         let days = SimpleDate::days_in_month(self.view_year, self.view_month);
         let grid_y0 = wd_y + Self::WEEKDAY_H;
 
@@ -345,7 +364,10 @@ impl Widget for CalendarPopupWidget {
             let col = slot % 7;
             let row = slot / 7;
             let cell = Rect::from_origin_size(
-                Point::new(x0 + col as f64 * Self::CELL, grid_y0 + row as f64 * Self::CELL),
+                Point::new(
+                    x0 + col as f64 * Self::CELL,
+                    grid_y0 + row as f64 * Self::CELL,
+                ),
                 Size::new(Self::CELL, Self::CELL),
             );
             let is_sel = selected.year == self.view_year
@@ -362,7 +384,11 @@ impl Widget for CalendarPopupWidget {
                 );
             }
 
-            let color = if is_sel { theme.accent_text } else { theme.text };
+            let color = if is_sel {
+                theme.accent_text
+            } else {
+                theme.text
+            };
             cx.draw_text(
                 format!("{day:2}"),
                 Point::new(cell.x0 + 6.0, cell.y0 + 6.0),

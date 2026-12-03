@@ -1,0 +1,349 @@
+//! Additional button controls: [`RepeatButton`] and [`ButtonGroup`].
+
+use crate::label::{IntoTextSource, TextSource};
+use rustc_hash::FxHashSet;
+use sagui_core::event::{Event, Key, MouseButton, Propagation};
+use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
+use sagui_core::id::{NodeId, SignalId};
+use sagui_core::reactive;
+use sagui_core::render::PaintCx;
+use sagui_core::tree::{CursorType, Cx, NodeFlags, TreeLayoutCx, UiTree, View, ViewTuple, Widget};
+use smallvec::SmallVec;
+use std::time::Duration;
+
+// ---------------------------------------------------------------------------
+// RepeatButton — fires repeatedly while held down
+// ---------------------------------------------------------------------------
+
+pub struct RepeatButton {
+    text_source: TextSource,
+    on_click: Option<Box<dyn FnMut(&mut Cx<'_>)>>,
+    delay: Duration,
+    interval: Duration,
+    padding: Insets,
+}
+
+/// Creates a `RepeatButton` that fires once on press, then repeatedly every `interval` after `delay`.
+pub fn repeat_button(text: impl IntoTextSource) -> RepeatButton {
+    RepeatButton {
+        text_source: text.into_text_source(),
+        on_click: None,
+        delay: Duration::from_millis(350),
+        interval: Duration::from_millis(75),
+        padding: Insets::new(14.0, 8.0, 14.0, 8.0),
+    }
+}
+
+impl RepeatButton {
+    pub fn on_click(mut self, f: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
+        self.on_click = Some(Box::new(f));
+        self
+    }
+
+    pub fn delay(mut self, delay: Duration) -> Self {
+        self.delay = delay;
+        self
+    }
+
+    pub fn interval(mut self, interval: Duration) -> Self {
+        self.interval = interval.max(Duration::from_millis(16));
+        self
+    }
+}
+
+struct RepeatButtonWidget {
+    text_source: TextSource,
+    cached_text: String,
+    on_click: Option<Box<dyn FnMut(&mut Cx<'_>)>>,
+    delay: Duration,
+    interval: Duration,
+    padding: Insets,
+    held: bool,
+    hold_started: Option<Duration>,
+    last_fire: Option<Duration>,
+    last_now: Duration,
+}
+
+impl View for RepeatButton {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        tree.insert_widget(
+            RepeatButtonWidget {
+                text_source: self.text_source,
+                cached_text: String::new(),
+                on_click: self.on_click,
+                delay: self.delay,
+                interval: self.interval,
+                padding: self.padding,
+                held: false,
+                hold_started: None,
+                last_fire: None,
+                last_now: Duration::ZERO,
+            },
+            SmallVec::new(),
+        )
+    }
+}
+
+impl Widget for RepeatButtonWidget {
+    fn initial_flags(&self) -> NodeFlags {
+        NodeFlags::FOCUSABLE
+    }
+
+    fn cursor(&self) -> Option<CursorType> {
+        Some(CursorType::Pointer)
+    }
+
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        let (next, deps) = reactive::track_reads(|| self.text_source.eval());
+        let changed = next != self.cached_text;
+        self.cached_text = next;
+        (changed, deps)
+    }
+
+    fn tick(&mut self, now: Duration) -> (bool, bool) {
+        self.last_now = now;
+        if !self.held {
+            return (false, false);
+        }
+        let start = *self.hold_started.get_or_insert(now);
+        if now.saturating_sub(start) >= self.delay {
+            let should_fire = self
+                .last_fire
+                .is_none_or(|prev| now.saturating_sub(prev) >= self.interval);
+            if should_fire {
+                self.last_fire = Some(now);
+                // Fire repeat callback with a lightweight no-op Cx when triggered from timer tick.
+                if let Some(cb) = self.on_click.as_mut() {
+                    let mut nl = false;
+                    let mut np = false;
+                    let mut cr = false;
+                    let mut pa = Vec::new();
+                    let mut clip = sagui_core::platform::MemoryClipboard::new();
+                    let meas = sagui_core::render::ApproximateTextMeasurer;
+                    let mut cx =
+                        Cx::synthetic(&mut nl, &mut np, &mut cr, &mut pa, &mut clip, &meas);
+                    cb(&mut cx);
+                    return (true, true);
+                }
+            }
+        }
+        (false, true)
+    }
+
+    fn measure(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        _children: &[NodeId],
+        constraints: BoxConstraints,
+    ) -> Size {
+        let text_sz = cx.measure_text(&self.cached_text, 14.0);
+        constraints.constrain(Size::new(
+            text_sz.width + self.padding.x_value(),
+            (text_sz.height + self.padding.y_value()).max(32.0),
+        ))
+    }
+
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
+        let theme = *cx.theme();
+        let bg = if state.contains(NodeFlags::DISABLED) {
+            theme.surface_alt_bg
+        } else if state.contains(NodeFlags::PRESSED) || self.held {
+            theme.accent_pressed
+        } else if state.contains(NodeFlags::HOVERED) {
+            theme.accent_hover
+        } else {
+            theme.accent
+        };
+        let rr = RoundedRect::from_rect(bounds, 6.0);
+        cx.fill_rounded_rect(rr, bg);
+        if state.contains(NodeFlags::FOCUS_VISIBLE) {
+            cx.stroke_rounded_rect(
+                RoundedRect::from_rect(bounds.inflate(2.0, 2.0), 8.0),
+                theme.focus_ring,
+                2.0,
+            );
+        }
+        let text_col = if state.contains(NodeFlags::DISABLED) {
+            theme.muted_text
+        } else {
+            theme.accent_text
+        };
+        cx.draw_text(
+            self.cached_text.clone(),
+            Point::new(
+                bounds.x0 + self.padding.x0,
+                bounds.y0 + (bounds.height() - 16.0) * 0.5,
+            ),
+            14.0,
+            text_col,
+        );
+    }
+
+    fn event(
+        &mut self,
+        cx: &mut Cx<'_>,
+        event: &Event,
+        _bounds: Rect,
+        state: NodeFlags,
+    ) -> Propagation {
+        if state.contains(NodeFlags::DISABLED) {
+            return Propagation::Continue;
+        }
+        match *event {
+            Event::PointerDown {
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.held = true;
+                self.hold_started = Some(self.last_now);
+                self.last_fire = Some(self.last_now);
+                if let Some(cb) = self.on_click.as_mut() {
+                    cb(cx);
+                }
+                cx.request_paint();
+                Propagation::Stop
+            }
+            Event::PointerUp {
+                button: MouseButton::Left,
+                ..
+            }
+            | Event::PointerLeave
+            | Event::PointerCancel => {
+                if self.held {
+                    self.held = false;
+                    self.hold_started = None;
+                    self.last_fire = None;
+                    cx.request_paint();
+                }
+                Propagation::Continue
+            }
+            Event::KeyDown {
+                key: Key::Enter | Key::Space,
+                ..
+            } if state.contains(NodeFlags::FOCUSED) => {
+                if let Some(cb) = self.on_click.as_mut() {
+                    cb(cx);
+                }
+                cx.request_paint();
+                Propagation::Stop
+            }
+            _ => Propagation::Continue,
+        }
+    }
+
+    #[cfg(feature = "a11y")]
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
+        let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Button);
+        node.set_label(self.cached_text.clone());
+        node.add_action(sagui_core::accesskit::Action::Click);
+        Some(node)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ButtonGroup — visually joined strip of buttons/controls
+// ---------------------------------------------------------------------------
+
+pub struct ButtonGroup<C> {
+    children: C,
+    vertical: bool,
+}
+
+pub fn button_group<C: ViewTuple>(children: C) -> ButtonGroup<C> {
+    ButtonGroup {
+        children,
+        vertical: false,
+    }
+}
+
+impl<C> ButtonGroup<C> {
+    pub fn vertical(mut self) -> Self {
+        self.vertical = true;
+        self
+    }
+}
+
+struct ButtonGroupWidget {
+    vertical: bool,
+    child_sizes: SmallVec<[Size; 8]>,
+}
+
+impl<C: ViewTuple> View for ButtonGroup<C> {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        let children = self.children.build_all(tree);
+        tree.insert_widget(
+            ButtonGroupWidget {
+                vertical: self.vertical,
+                child_sizes: SmallVec::new(),
+            },
+            children,
+        )
+    }
+}
+
+impl Widget for ButtonGroupWidget {
+    fn measure(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        children: &[NodeId],
+        constraints: BoxConstraints,
+    ) -> Size {
+        self.child_sizes.clear();
+        let loose = BoxConstraints::loose(constraints.max);
+        let mut total_w = 0.0_f64;
+        let mut total_h = 0.0_f64;
+        for &c in children {
+            let sz = cx.measure_child(c, loose);
+            self.child_sizes.push(sz);
+            if self.vertical {
+                total_w = total_w.max(sz.width);
+                total_h += sz.height;
+            } else {
+                total_w += sz.width;
+                total_h = total_h.max(sz.height);
+            }
+        }
+        constraints.constrain(Size::new(total_w + 4.0, total_h + 4.0))
+    }
+
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        let mut cursor = if self.vertical {
+            bounds.y0 + 2.0
+        } else {
+            bounds.x0 + 2.0
+        };
+        for (i, &c) in children.iter().enumerate() {
+            let sz = self.child_sizes.get(i).copied().unwrap_or(Size::ZERO);
+            if self.vertical {
+                cx.arrange_child(
+                    c,
+                    Rect::from_origin_size(
+                        Point::new(bounds.x0 + 2.0, cursor),
+                        Size::new((bounds.width() - 4.0).max(0.0), sz.height),
+                    ),
+                );
+                cursor += sz.height;
+            } else {
+                cx.arrange_child(
+                    c,
+                    Rect::from_origin_size(
+                        Point::new(cursor, bounds.y0 + 2.0),
+                        Size::new(sz.width, (bounds.height() - 4.0).max(0.0)),
+                    ),
+                );
+                cursor += sz.width;
+            }
+        }
+    }
+
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
+        let theme = *cx.theme();
+        let rr = RoundedRect::from_rect(bounds, 7.0);
+        cx.fill_rounded_rect(rr, theme.surface_alt_bg);
+        cx.stroke_rounded_rect(rr, theme.border, 1.0);
+    }
+}

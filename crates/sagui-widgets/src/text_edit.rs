@@ -1,12 +1,13 @@
 //! Shared text editing core (`TextBuffer` + `SingleLineEditor`) used by `TextBox`,
 //! `PasswordBox`, and `MultiLineTextBox`.
 
-use crate::menu::{MenuItem, popup_menu};
+use crate::menu::{MenuItem, localized_popup_menu};
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
-use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
+use sagui_core::event::{Event, ImeEvent, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{Insets, Point, Rect, RoundedRect, Size};
 use sagui_core::id::SignalId;
+use sagui_core::localization::Message;
 use sagui_core::reactive::{self, RwSignal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{Cx, NodeFlags};
@@ -85,7 +86,6 @@ impl TextBuffer {
         self.text.set(next);
     }
 
-    #[cfg(feature = "a11y")]
     pub fn set_full_text(&mut self, next: String) {
         self.caret = next.chars().count();
         self.anchor = self.caret;
@@ -149,41 +149,50 @@ impl TextBuffer {
         if let Some(sel) = selected {
             let (a, b) = sel_range.unwrap();
             let sel_cut = sel.clone();
-            items.push(MenuItem::action("Cut", move |cx| {
-                cx.clipboard_set(&sel_cut);
-                text_sig.update(|s| {
-                    let ba = Self::char_to_byte(s, a);
-                    let bb = Self::char_to_byte(s, b);
-                    s.replace_range(ba..bb, "");
-                });
-            }));
-            items.push(MenuItem::action("Copy", move |cx| {
-                cx.clipboard_set(&sel);
-            }));
-        } else {
-            items.push(MenuItem::disabled("Cut"));
-            items.push(MenuItem::disabled("Copy"));
-        }
-
-        items.push(MenuItem::action("Paste", move |cx| {
-            if let Some(clip) = cx.clipboard_get() {
-                let clean: String = if allow_newlines {
-                    clip.replace("\r\n", "\n")
-                } else {
-                    clip.chars().filter(|c| !c.is_control()).collect()
-                };
-                if !clean.is_empty() {
-                    let (a, b) = sel_range.unwrap_or((caret, caret));
+            items.push((
+                Message::Cut,
+                MenuItem::action("", move |cx| {
+                    cx.clipboard_set(&sel_cut);
                     text_sig.update(|s| {
                         let ba = Self::char_to_byte(s, a);
                         let bb = Self::char_to_byte(s, b);
-                        s.replace_range(ba..bb, &clean);
+                        s.replace_range(ba..bb, "");
                     });
-                }
-            }
-        }));
+                }),
+            ));
+            items.push((
+                Message::Copy,
+                MenuItem::action("", move |cx| {
+                    cx.clipboard_set(&sel);
+                }),
+            ));
+        } else {
+            items.push((Message::Cut, MenuItem::disabled("")));
+            items.push((Message::Copy, MenuItem::disabled("")));
+        }
 
-        cx.open_popup(pos, popup_menu(items).min_width(130.0));
+        items.push((
+            Message::Paste,
+            MenuItem::action("", move |cx| {
+                if let Some(clip) = cx.clipboard_get() {
+                    let clean: String = if allow_newlines {
+                        clip.replace("\r\n", "\n")
+                    } else {
+                        clip.chars().filter(|c| !c.is_control()).collect()
+                    };
+                    if !clean.is_empty() {
+                        let (a, b) = sel_range.unwrap_or((caret, caret));
+                        text_sig.update(|s| {
+                            let ba = Self::char_to_byte(s, a);
+                            let bb = Self::char_to_byte(s, b);
+                            s.replace_range(ba..bb, &clean);
+                        });
+                    }
+                }
+            }),
+        ));
+
+        cx.open_popup(pos, localized_popup_menu(items).min_width(130.0));
     }
 
     /// Handles shared Ctrl/Meta shortcuts (`A`, `C`, `X`, `V`, `Z`, `Y`).
@@ -272,7 +281,6 @@ impl SingleLineEditor {
         &self.buf.cached_text
     }
 
-    #[cfg(feature = "a11y")]
     pub fn set_full_text(&mut self, next: String) {
         self.buf.set_full_text(next);
     }
@@ -507,6 +515,14 @@ impl SingleLineEditor {
                     }
                     _ => Propagation::Continue,
                 }
+            }
+            Event::Ime(ImeEvent::Commit(s)) if state.contains(NodeFlags::FOCUSED) => {
+                if !s.is_empty() {
+                    self.buf.replace_selection(s);
+                    cx.request_layout();
+                    return Propagation::Stop;
+                }
+                Propagation::Continue
             }
             _ => Propagation::Continue,
         }

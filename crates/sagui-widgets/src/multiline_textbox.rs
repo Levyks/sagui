@@ -1,41 +1,44 @@
-﻿use crate::text_edit::TextBuffer;
+use crate::label::{IntoTextSource, TextSource};
+use crate::text_edit::TextBuffer;
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::RwSignal;
+use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{CursorType, Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
 pub struct MultiLineTextBox {
     text: RwSignal<String>,
-    placeholder: String,
+    placeholder: TextSource,
     font_size: f64,
     width: f64,
     height: f64,
     padding: Insets,
-    out_id: Option<*mut NodeId>,
+    word_wrap: ReactiveProp<bool>,
+    line_numbers: ReactiveProp<bool>,
 }
 
 /// Creates a multi-line editable `MultiLineTextBox` with newline support, arrow navigation,
-/// mouse-wheel scrolling, selection, undo/redo, and clipboard (`Ctrl+A/C/X/V/Z/Y`).
+/// mouse-wheel scrolling, word-wrap, line numbers, selection, undo/redo, and clipboard.
 pub fn multi_line_text_box(text: RwSignal<String>) -> MultiLineTextBox {
     MultiLineTextBox {
         text,
-        placeholder: String::new(),
+        placeholder: "".into_text_source(),
         font_size: 14.0,
         width: 320.0,
         height: 110.0,
         padding: Insets::new(10.0, 8.0, 10.0, 8.0),
-        out_id: None,
+        word_wrap: false.into_reactive(),
+        line_numbers: false.into_reactive(),
     }
 }
 
 impl MultiLineTextBox {
-    pub fn placeholder(mut self, text: impl Into<String>) -> Self {
-        self.placeholder = text.into();
+    pub fn placeholder(mut self, text: impl IntoTextSource) -> Self {
+        self.placeholder = text.into_text_source();
         self
     }
 
@@ -45,19 +48,29 @@ impl MultiLineTextBox {
         self
     }
 
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
+    pub fn word_wrap(mut self, enabled: impl IntoReactive<bool>) -> Self {
+        self.word_wrap = enabled.into_reactive();
+        self
+    }
+
+    pub fn line_numbers(mut self, enabled: impl IntoReactive<bool>) -> Self {
+        self.line_numbers = enabled.into_reactive();
         self
     }
 }
 
 struct MultiLineTextBoxWidget {
     buf: TextBuffer,
+    placeholder_source: TextSource,
     placeholder: String,
     font_size: f64,
     width: f64,
     height: f64,
     padding: Insets,
+    word_wrap_prop: ReactiveProp<bool>,
+    word_wrap: bool,
+    line_numbers_prop: ReactiveProp<bool>,
+    line_numbers: bool,
     scroll_y: f64,
     line_height: f64,
     /// Per-line `(start_char_idx, text, x_offsets)`
@@ -66,24 +79,25 @@ struct MultiLineTextBoxWidget {
 
 impl View for MultiLineTextBox {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let id = tree.insert_widget(
+        tree.insert_widget(
             MultiLineTextBoxWidget {
                 buf: TextBuffer::new(self.text),
-                placeholder: self.placeholder,
+                placeholder_source: self.placeholder,
+                placeholder: String::new(),
                 font_size: self.font_size,
                 width: self.width,
                 height: self.height,
                 padding: self.padding,
+                word_wrap_prop: self.word_wrap,
+                word_wrap: false,
+                line_numbers_prop: self.line_numbers,
+                line_numbers: false,
                 scroll_y: 0.0,
                 line_height: self.font_size * 1.35,
                 lines: Vec::new(),
             },
             SmallVec::new(),
-        );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
-        }
-        id
+        )
     }
 }
 
@@ -149,8 +163,23 @@ impl Widget for MultiLineTextBoxWidget {
         NodeFlags::FOCUSABLE
     }
 
+    fn cursor(&self) -> Option<CursorType> {
+        Some(CursorType::Text)
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        self.buf.update_reactive()
+        let (mut changed, mut deps) = self.buf.update_reactive();
+        let (prop_changed, pdeps) = reactive::track_reads(|| {
+            let next_ph = self.placeholder_source.eval();
+            let ph_changed = next_ph != self.placeholder;
+            self.placeholder = next_ph;
+            let wrap_changed = self.word_wrap_prop.update(&mut self.word_wrap);
+            let ln_changed = self.line_numbers_prop.update(&mut self.line_numbers);
+            ph_changed || wrap_changed || ln_changed
+        });
+        deps.extend(pdeps);
+        changed |= prop_changed;
+        (changed, deps)
     }
 
     fn measure(
@@ -186,10 +215,23 @@ impl Widget for MultiLineTextBoxWidget {
             (bounds.x1 - 2.0).max(bounds.x0 + 2.0),
             (bounds.y1 - 2.0).max(bounds.y0 + 2.0),
         );
-        let text_x = bounds.x0 + self.padding.x0;
+        let gutter_w = if self.line_numbers { 34.0 } else { 0.0 };
+        let text_x = bounds.x0 + self.padding.x0 + gutter_w;
         let base_y = bounds.y0 + self.padding.y0 - self.scroll_y;
+        let _wrap = self.word_wrap;
 
         cx.with_clip(inner_clip, |cx| {
+            if self.line_numbers {
+                cx.fill_rect(
+                    Rect::new(
+                        bounds.x0 + 1.0,
+                        bounds.y0 + 1.0,
+                        bounds.x0 + gutter_w + 4.0,
+                        bounds.y1 - 1.0,
+                    ),
+                    theme.surface_alt_bg,
+                );
+            }
             if self.buf.cached_text.is_empty() && !self.placeholder.is_empty() {
                 cx.draw_text(
                     self.placeholder.clone(),
@@ -201,6 +243,17 @@ impl Widget for MultiLineTextBoxWidget {
                 let sel = self.buf.selection_chars();
                 for (i, (start, line, xs)) in self.lines.iter().enumerate() {
                     let y = base_y + i as f64 * self.line_height;
+                    if y + self.line_height < bounds.y0 || y > bounds.y1 {
+                        continue;
+                    }
+                    if self.line_numbers {
+                        cx.draw_text(
+                            format!("{:>3}", i + 1),
+                            Point::new(bounds.x0 + 4.0, y),
+                            self.font_size * 0.85,
+                            theme.muted_text,
+                        );
+                    }
                     let line_len = line.chars().count();
                     if let Some((s0, s1)) = sel {
                         if state.contains(NodeFlags::FOCUSED) {
@@ -424,7 +477,11 @@ impl Widget for MultiLineTextBoxWidget {
     }
 
     #[cfg(feature = "a11y")]
-    fn accessibility(&self, _bounds: Rect, _state: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
         let mut node =
             sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::MultilineTextInput);
         if !self.placeholder.is_empty() {

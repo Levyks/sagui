@@ -1,10 +1,132 @@
-//! Raster image display widget (`Image`) with `Contain`, `Cover`, and `Fill` scaling modes.
+//! Raster image display widget (`Image`) with `Contain`, `Cover`, `Fill`, EXIF
+//! [`ImageOrientation`], [`WriteableBitmap`], and lightweight SVG/BMP helpers.
 
+use rustc_hash::FxHashSet;
+use sagui_core::color::Color;
 use sagui_core::geometry::{BoxConstraints, Rect, RoundedRect, Size};
-use sagui_core::id::NodeId;
+use sagui_core::id::{NodeId, SignalId};
+use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::{ImageData, PaintCx};
-use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
+
+/// EXIF-style image orientation transform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ImageOrientation {
+    #[default]
+    Normal,
+    Rotate90,
+    Rotate180,
+    Rotate270,
+    FlipHorizontal,
+    FlipVertical,
+}
+
+/// Applies `orientation` to an RGBA [`ImageData`] buffer.
+pub fn orient_image(src: &ImageData, orientation: ImageOrientation) -> ImageData {
+    if orientation == ImageOrientation::Normal {
+        return src.clone();
+    }
+    let (w, h) = (src.width as usize, src.height as usize);
+    let (dw, dh) = match orientation {
+        ImageOrientation::Rotate90 | ImageOrientation::Rotate270 => (h, w),
+        _ => (w, h),
+    };
+    let mut out = vec![0u8; dw * dh * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let (dx, dy) = match orientation {
+                ImageOrientation::Normal => (x, y),
+                ImageOrientation::Rotate90 => (h - 1 - y, x),
+                ImageOrientation::Rotate180 => (w - 1 - x, h - 1 - y),
+                ImageOrientation::Rotate270 => (y, w - 1 - x),
+                ImageOrientation::FlipHorizontal => (w - 1 - x, y),
+                ImageOrientation::FlipVertical => (x, h - 1 - y),
+            };
+            let si = (y * w + x) * 4;
+            let di = (dy * dw + dx) * 4;
+            out[di..di + 4].copy_from_slice(&src.rgba[si..si + 4]);
+        }
+    }
+    ImageData::from_rgba(dw as u32, dh as u32, out)
+}
+
+/// Mutable pixel buffer paired with a reactive version signal (equivalent to MewUI's `WriteableBitmap`).
+#[derive(Clone)]
+pub struct WriteableBitmap {
+    width: u32,
+    height: u32,
+    pixels: RwSignal<Vec<u8>>,
+}
+
+impl WriteableBitmap {
+    pub fn new(width: u32, height: u32, fill: Color) -> Self {
+        let mut buf = vec![0u8; (width as usize) * (height as usize) * 4];
+        for px in buf.chunks_exact_mut(4) {
+            px[0] = fill.r;
+            px[1] = fill.g;
+            px[2] = fill.b;
+            px[3] = fill.a;
+        }
+        Self {
+            width,
+            height,
+            pixels: RwSignal::new(buf),
+        }
+    }
+
+    pub fn set_pixel(&self, x: u32, y: u32, color: Color) {
+        if x >= self.width || y >= self.height {
+            return;
+        }
+        let idx = ((y as usize) * (self.width as usize) + (x as usize)) * 4;
+        self.pixels.update(|buf| {
+            buf[idx] = color.r;
+            buf[idx + 1] = color.g;
+            buf[idx + 2] = color.b;
+            buf[idx + 3] = color.a;
+        });
+    }
+
+    pub fn to_image_data(&self) -> ImageData {
+        ImageData::from_rgba(self.width, self.height, self.pixels.get())
+    }
+}
+
+/// Decodes a 24-bit or 32-bit uncompressed Windows BMP image into RGBA [`ImageData`].
+pub fn decode_bmp(bytes: &[u8]) -> Option<ImageData> {
+    if bytes.len() < 54 || &bytes[0..2] != b"BM" {
+        return None;
+    }
+    let data_offset = u32::from_le_bytes(bytes[10..14].try_into().ok()?) as usize;
+    let w = i32::from_le_bytes(bytes[18..22].try_into().ok()?) as usize;
+    let h_raw = i32::from_le_bytes(bytes[22..26].try_into().ok()?);
+    let top_down = h_raw < 0;
+    let h = h_raw.unsigned_abs() as usize;
+    let bpp = u16::from_le_bytes(bytes[28..30].try_into().ok()?) as usize;
+    if (bpp != 24 && bpp != 32) || w == 0 || h == 0 {
+        return None;
+    }
+    let bytes_per_px = bpp / 8;
+    let row_stride = (w * bytes_per_px).div_ceil(4) * 4;
+    if data_offset + row_stride * h > bytes.len() {
+        return None;
+    }
+    let mut out = vec![0u8; w * h * 4];
+    for row in 0..h {
+        let src_row = if top_down { row } else { h - 1 - row };
+        let src_off = data_offset + src_row * row_stride;
+        for col in 0..w {
+            let s = src_off + col * bytes_per_px;
+            let d = (row * w + col) * 4;
+            out[d] = bytes[s + 2];
+            out[d + 1] = bytes[s + 1];
+            out[d + 2] = bytes[s];
+            out[d + 3] = if bytes_per_px == 4 { bytes[s + 3] } else { 255 };
+        }
+    }
+    Some(ImageData::from_rgba(w as u32, h as u32, out))
+}
 
 /// How an `Image` scales its pixel buffer within its layout bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -18,78 +140,101 @@ pub enum ImageFit {
     Fill,
 }
 
-pub struct Image {
-    data: ImageData,
-    width: Option<f64>,
-    height: Option<f64>,
-    fit: ImageFit,
-    border: bool,
-    out_id: Option<*mut NodeId>,
+impl IntoReactive<ImageFit> for ImageFit {
+    fn into_reactive(self) -> ReactiveProp<Self> {
+        ReactiveProp::Static(self)
+    }
 }
 
-/// Creates a raster `Image` widget from an RGBA `ImageData` buffer.
-pub fn image_view(data: ImageData) -> Image {
+pub struct Image {
+    data: ReactiveProp<ImageData>,
+    width: ReactiveProp<Option<f64>>,
+    height: ReactiveProp<Option<f64>>,
+    fit: ReactiveProp<ImageFit>,
+    border: ReactiveProp<bool>,
+}
+
+/// Creates a raster `Image` widget from a static or reactive RGBA `ImageData` source.
+pub fn image_view(data: impl IntoReactive<ImageData>) -> Image {
     Image {
-        data,
-        width: None,
-        height: None,
-        fit: ImageFit::Contain,
-        border: false,
-        out_id: None,
+        data: data.into_reactive(),
+        width: ReactiveProp::Static(None),
+        height: ReactiveProp::Static(None),
+        fit: ReactiveProp::Static(ImageFit::Contain),
+        border: ReactiveProp::Static(false),
     }
 }
 
 impl Image {
-    pub fn size(mut self, width: f64, height: f64) -> Self {
-        self.width = Some(width);
-        self.height = Some(height);
+    pub fn size(mut self, width: impl IntoReactive<f64>, height: impl IntoReactive<f64>) -> Self {
+        self.width = width.into_reactive().map(Some);
+        self.height = height.into_reactive().map(Some);
         self
     }
 
-    pub fn fit(mut self, fit: ImageFit) -> Self {
-        self.fit = fit;
+    pub fn fit(mut self, fit: impl IntoReactive<ImageFit>) -> Self {
+        self.fit = fit.into_reactive();
         self
     }
 
-    pub fn bordered(mut self) -> Self {
-        self.border = true;
-        self
+    pub fn bordered(self) -> Self {
+        self.bordered_when(true)
     }
 
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
+    pub fn bordered_when(mut self, bordered: impl IntoReactive<bool>) -> Self {
+        self.border = bordered.into_reactive();
         self
     }
 }
 
 struct ImageWidget {
+    source: Image,
     data: ImageData,
     width: Option<f64>,
     height: Option<f64>,
     fit: ImageFit,
     border: bool,
+    layout_changed: bool,
 }
 
 impl View for Image {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let id = tree.insert_widget(
+        tree.insert_widget(
             ImageWidget {
-                data: self.data,
-                width: self.width,
-                height: self.height,
-                fit: self.fit,
-                border: self.border,
+                source: self,
+                data: ImageData::from_rgba(0, 0, Vec::new()),
+                width: None,
+                height: None,
+                fit: ImageFit::Contain,
+                border: false,
+                layout_changed: false,
             },
             SmallVec::new(),
-        );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
-        }
-        id
+        )
     }
 }
 
 impl Widget for ImageWidget {
+    fn reactive_invalidation(&self) -> ReactiveInvalidation {
+        if self.layout_changed {
+            ReactiveInvalidation::Layout
+        } else {
+            ReactiveInvalidation::PaintOnly
+        }
+    }
+
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        reactive::track_reads(|| {
+            let data_changed = self.source.data.update(&mut self.data);
+            self.layout_changed = data_changed
+                | self.source.width.update(&mut self.width)
+                | self.source.height.update(&mut self.height);
+            self.layout_changed
+                | self.source.fit.update(&mut self.fit)
+                | self.source.border.update(&mut self.border)
+        })
+    }
+
     fn measure(
         &mut self,
         _cx: &mut TreeLayoutCx<'_>,
@@ -147,7 +292,11 @@ impl Widget for ImageWidget {
     }
 
     #[cfg(feature = "a11y")]
-    fn accessibility(&self, _bounds: Rect, _state: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
         Some(sagui_core::accesskit::Node::new(
             sagui_core::accesskit::Role::Image,
         ))

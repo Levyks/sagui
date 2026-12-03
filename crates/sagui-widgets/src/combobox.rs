@@ -1,38 +1,52 @@
-﻿use crate::menu::{MenuItem, popup_menu};
+use crate::menu::{MenuItem, popup_menu};
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, RwSignal};
+use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{
+    CursorType, Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget,
+};
 use smallvec::SmallVec;
+use std::rc::Rc;
+
+type ItemFormatFn = Rc<dyn Fn(usize, &str) -> String>;
 
 pub struct ComboBox {
     selected: RwSignal<usize>,
-    items: Vec<String>,
-    width: f64,
-    out_id: Option<*mut NodeId>,
+    items: ReactiveProp<Vec<String>>,
+    width: ReactiveProp<f64>,
+    editable: ReactiveProp<bool>,
+    item_formatter: Option<ItemFormatFn>,
 }
 
 /// Creates a dropdown `ComboBox` bound to a reactive `selected` index.
-pub fn combo_box(selected: RwSignal<usize>, items: Vec<String>) -> ComboBox {
+pub fn combo_box(selected: RwSignal<usize>, items: impl IntoReactive<Vec<String>>) -> ComboBox {
     ComboBox {
         selected,
-        items,
-        width: 180.0,
-        out_id: None,
+        items: items.into_reactive(),
+        width: ReactiveProp::Static(180.0),
+        editable: ReactiveProp::Static(false),
+        item_formatter: None,
     }
 }
 
 impl ComboBox {
-    pub fn width(mut self, width: f64) -> Self {
-        self.width = width;
+    pub fn width(mut self, width: impl IntoReactive<f64>) -> Self {
+        self.width = width.into_reactive();
         self
     }
 
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
+    /// Enables inline search/filter typing when focused.
+    pub fn editable(mut self, editable: impl IntoReactive<bool>) -> Self {
+        self.editable = editable.into_reactive();
+        self
+    }
+
+    /// Custom display template formatter for each item.
+    pub fn item_formatter(mut self, f: impl Fn(usize, &str) -> String + 'static) -> Self {
+        self.item_formatter = Some(Rc::new(f));
         self
     }
 }
@@ -40,41 +54,87 @@ impl ComboBox {
 struct ComboBoxWidget {
     selected: RwSignal<usize>,
     cached_selected: usize,
+    cached_selected_key: Option<String>,
+    items_initialized: bool,
+    source_items: ReactiveProp<Vec<String>>,
+    source_width: ReactiveProp<f64>,
+    source_editable: ReactiveProp<bool>,
     items: Vec<String>,
     width: f64,
+    editable: bool,
+    layout_changed: bool,
+    filter_query: RwSignal<String>,
+    item_formatter: Option<ItemFormatFn>,
 }
 
 impl View for ComboBox {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let id = tree.insert_widget(
+        tree.insert_widget(
             ComboBoxWidget {
                 selected: self.selected,
                 cached_selected: 0,
-                items: self.items,
-                width: self.width,
+                cached_selected_key: None,
+                items_initialized: false,
+                source_items: self.items,
+                source_width: self.width,
+                source_editable: self.editable,
+                items: Vec::new(),
+                width: 180.0,
+                editable: false,
+                layout_changed: false,
+                filter_query: RwSignal::new(String::new()),
+                item_formatter: self.item_formatter,
             },
             SmallVec::new(),
-        );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
-        }
-        id
+        )
     }
 }
 
 impl ComboBoxWidget {
-    fn open_dropdown(&self, cx: &mut Cx<'_>, bounds: Rect) {
-        let selected = self.selected;
-        let menu_items: Vec<MenuItem> = self
+    fn unique_item_index(&self, key: &str) -> Option<usize> {
+        let mut matches = self
             .items
             .iter()
             .enumerate()
-            .map(|(i, label)| {
-                MenuItem::action(label.clone(), move |_| {
-                    selected.set(i);
+            .filter(|(_, item)| item.as_str() == key);
+        let (first, _) = matches.next()?;
+        if matches.next().is_none() {
+            Some(first)
+        } else {
+            None
+        }
+    }
+
+    fn format_item(&self, idx: usize, raw: &str) -> String {
+        if let Some(ref fmt) = self.item_formatter {
+            fmt(idx, raw)
+        } else {
+            raw.to_string()
+        }
+    }
+
+    fn open_dropdown(&self, cx: &mut Cx<'_>, bounds: Rect) {
+        let selected = self.selected;
+        let items_source = self.source_items.clone();
+        let query_source = self.filter_query;
+        let formatter = self.item_formatter.clone();
+        let menu_items = move || {
+            let query = query_source.get().to_lowercase();
+            items_source
+                .eval()
+                .iter()
+                .enumerate()
+                .filter(|(_, label)| query.is_empty() || label.to_lowercase().contains(&query))
+                .map(|(i, label)| {
+                    let display = formatter
+                        .as_ref()
+                        .map_or_else(|| label.clone(), |fmt| fmt(i, label));
+                    MenuItem::action(display, move |_| {
+                        selected.set(i);
+                    })
                 })
-            })
-            .collect();
+                .collect::<Vec<MenuItem>>()
+        };
         cx.open_popup(
             Point::new(bounds.x0, bounds.y1 + 2.0),
             popup_menu(menu_items).min_width(bounds.width()),
@@ -87,12 +147,49 @@ impl Widget for ComboBoxWidget {
         NodeFlags::FOCUSABLE
     }
 
+    fn reactive_invalidation(&self) -> ReactiveInvalidation {
+        if self.layout_changed {
+            ReactiveInvalidation::Layout
+        } else {
+            ReactiveInvalidation::PaintOnly
+        }
+    }
+
+    fn cursor(&self) -> Option<CursorType> {
+        Some(if self.editable {
+            CursorType::Text
+        } else {
+            CursorType::Pointer
+        })
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let max_idx = self.items.len().saturating_sub(1);
-        let (next, deps) = reactive::track_reads(|| self.selected.get().min(max_idx));
-        let changed = next != self.cached_selected;
-        self.cached_selected = next;
-        (changed, deps)
+        reactive::track_reads(|| {
+            let old_selected_key = self.cached_selected_key.clone();
+            let items_changed = self.source_items.update(&mut self.items);
+            self.layout_changed = self.source_width.update(&mut self.width);
+            let editable_changed = self.source_editable.update(&mut self.editable);
+            let max_idx = self.items.len().saturating_sub(1);
+            let positional = self.selected.get().min(max_idx);
+            let mut next = positional;
+            if items_changed && self.items_initialized {
+                if let Some(key) = old_selected_key {
+                    if let Some(index) = self.unique_item_index(&key) {
+                        next = index;
+                    }
+                }
+            }
+            if next != self.selected.get() {
+                self.selected.set(next);
+            }
+            let selection_changed = next != self.cached_selected;
+            if selection_changed {
+                self.cached_selected = next;
+            }
+            self.cached_selected_key = self.items.get(self.cached_selected).cloned();
+            self.items_initialized = true;
+            items_changed | self.layout_changed | editable_changed | selection_changed
+        })
     }
 
     fn measure(
@@ -118,17 +215,25 @@ impl Widget for ComboBoxWidget {
         };
         cx.stroke_rounded_rect(rr, border_color, border_w);
 
-        let text = self
-            .items
-            .get(self.cached_selected)
-            .map(String::as_str)
-            .unwrap_or("");
-        cx.draw_text(
-            text.to_owned(),
-            Point::new(bounds.x0 + 10.0, bounds.y0 + 7.0),
-            14.0,
-            theme.text,
-        );
+        let display_text = if self.editable && !self.filter_query.get().is_empty() {
+            self.filter_query.get()
+        } else {
+            self.items
+                .get(self.cached_selected)
+                .map(|s| self.format_item(self.cached_selected, s))
+                .unwrap_or_default()
+        };
+        // The display text must never paint over the chevron or outside the
+        // control — combo box text is always interior-clipped like MewUI's.
+        let text_clip = Rect::new(bounds.x0 + 2.0, bounds.y0, (bounds.x1 - 22.0).max(bounds.x0 + 2.0), bounds.y1);
+        cx.with_clip(text_clip, |cx| {
+            cx.draw_text(
+                display_text,
+                Point::new(bounds.x0 + 10.0, bounds.y0 + 7.0),
+                14.0,
+                theme.text,
+            );
+        });
         crate::icons::draw_chevron_down(
             cx,
             Point::new(bounds.x1 - 14.0, bounds.y0 + bounds.height() * 0.5),
@@ -143,13 +248,28 @@ impl Widget for ComboBoxWidget {
         bounds: Rect,
         state: NodeFlags,
     ) -> Propagation {
-        match *event {
+        match event {
             Event::PointerDown {
                 pos,
                 button: MouseButton::Left,
                 ..
-            } if bounds.contains(pos) => {
+            } if bounds.contains(*pos) => {
                 self.open_dropdown(cx, bounds);
+                Propagation::Stop
+            }
+            Event::TextInput(ch) if self.editable && state.contains(NodeFlags::FOCUSED) => {
+                self.filter_query.update(|query| query.push_str(ch));
+                cx.request_paint();
+                Propagation::Stop
+            }
+            Event::KeyDown {
+                key: Key::Backspace,
+                ..
+            } if self.editable && state.contains(NodeFlags::FOCUSED) => {
+                self.filter_query.update(|query| {
+                    query.pop();
+                });
+                cx.request_paint();
                 Propagation::Stop
             }
             Event::KeyDown {
@@ -164,7 +284,11 @@ impl Widget for ComboBoxWidget {
     }
 
     #[cfg(feature = "a11y")]
-    fn accessibility(&self, _bounds: Rect, _state: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::ComboBox);
         if let Some(current) = self.items.get(self.cached_selected) {
             node.set_value(current.clone());

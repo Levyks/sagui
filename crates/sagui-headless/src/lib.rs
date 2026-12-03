@@ -1,4 +1,4 @@
-﻿//! Headless test harness, deterministic virtual clock, and command-stream recorder for `sagui`.
+//! Headless test harness, deterministic virtual clock, and command-stream recorder for `sagui`.
 
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, Modifiers, MouseButton};
@@ -76,7 +76,29 @@ pub struct TestHarness {
 
 impl TestHarness {
     pub fn new(root: impl View) -> Self {
-        let mut tree = UiTree::new();
+        Self::with_tree(root, UiTree::new())
+    }
+
+    /// Builds and renders a view using an explicit locale.
+    pub fn with_localization(
+        root: impl View,
+        localization: sagui_core::localization::Localization,
+    ) -> Self {
+        Self::with_tree(root, UiTree::with_localization(localization))
+    }
+
+    /// Builds a view whose existing controls follow the locale signal.
+    pub fn with_localization_signal(
+        root: impl View,
+        localization: sagui_core::reactive::RwSignal<sagui_core::localization::Localization>,
+    ) -> Self {
+        Self::with_tree(
+            root,
+            UiTree::with_localization_signal(localization.read_only()),
+        )
+    }
+
+    fn with_tree(root: impl View, mut tree: UiTree) -> Self {
         let root_id = root.build(&mut tree);
         tree.set_root(root_id);
 
@@ -111,7 +133,10 @@ impl TestHarness {
         self.renderer.end_frame();
     }
 
-    pub fn bind_theme(mut self, theme: sagui_core::reactive::RwSignal<sagui_core::style::Theme>) -> Self {
+    pub fn bind_theme(
+        mut self,
+        theme: sagui_core::reactive::RwSignal<sagui_core::style::Theme>,
+    ) -> Self {
         self.tree.bind_theme(theme);
         self.pump_frame();
         self
@@ -177,6 +202,23 @@ impl TestHarness {
             pos,
             button: MouseButton::Left,
             modifiers: Modifiers::empty(),
+        });
+        self.pump_frame();
+    }
+
+    pub fn click_at_with_modifiers(&mut self, pos: Point, modifiers: Modifiers) {
+        self.tree
+            .dispatch_event(&Event::PointerMove { pos, modifiers });
+        self.tree.dispatch_event(&Event::PointerDown {
+            pos,
+            button: MouseButton::Left,
+            click_count: 1,
+            modifiers,
+        });
+        self.tree.dispatch_event(&Event::PointerUp {
+            pos,
+            button: MouseButton::Left,
+            modifiers,
         });
         self.pump_frame();
     }
@@ -294,6 +336,8 @@ impl TestHarness {
         );
         self.renderer.replay(&self.render_list);
         self.renderer.end_frame();
+        self.tree
+            .finish_frame(sagui_core::diagnostics::HostFrameTimings::default());
     }
 
     pub fn commands(&self) -> &[RenderCommand] {
@@ -314,8 +358,43 @@ impl TestHarness {
     pub fn frames_rendered(&self) -> u64 {
         self.renderer.frames_rendered
     }
+
+    /// Last fully committed frame's diagnostics snapshot (layout/paint timings, node
+    /// count, primitive stats) as published by the tree's out-of-band profiler.
+    pub fn performance_stats(&self) -> &sagui_core::diagnostics::FramePerformanceStats {
+        self.tree.performance_stats()
+    }
+
+    /// Captures a deterministic [`SmokeSnapshot`] of the current rendered frame for automated
+    /// visual regression testing (equivalent to MewUI's `SmokeCapture`).
+    pub fn smoke_capture(&self) -> SmokeSnapshot {
+        SmokeSnapshot {
+            viewport: self.viewport,
+            node_count: self.tree.node_count(),
+            stats: self.render_list.stats(),
+            commands: self.renderer.commands.clone(),
+        }
+    }
 }
 
+/// Captured headless frame snapshot for automated regression tests (`SmokeCapture`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SmokeSnapshot {
+    pub viewport: Size,
+    pub node_count: usize,
+    pub stats: sagui_core::render::RenderPrimitiveStats,
+    pub commands: Vec<RenderCommand>,
+}
+
+impl SmokeSnapshot {
+    /// Compares two RGBA pixel buffers with per-channel tolerance; returns count of differing pixels.
+    pub fn diff_rgba(a: &[u8], b: &[u8], tolerance: u8) -> usize {
+        a.chunks_exact(4)
+            .zip(b.chunks_exact(4))
+            .filter(|(pa, pb)| (0..4).any(|c| pa[c].abs_diff(pb[c]) > tolerance))
+            .count()
+    }
+}
 
 #[cfg(test)]
 mod tests;

@@ -101,9 +101,15 @@ fn main() {
     let clear = tree.theme().window_bg;
     let dirty_btn = Rect::new(220.0, 12.0, 340.0, 48.0);
 
+    let stats = list.stats();
     println!(
-        "sagui Render Benchmark — {PHYS_W}x{PHYS_H} ({SCALE}x DPI), {} commands, {ITERS} frames/test\n",
-        list.len()
+        "sagui Render Benchmark — {PHYS_W}x{PHYS_H} ({SCALE}x DPI), {} commands ({} fills, {} strokes, {} texts, {} circles, {} clips), {ITERS} frames/test\n",
+        list.len(),
+        stats.fill_rects,
+        stats.stroke_rects,
+        stats.texts,
+        stats.circles,
+        stats.clips
     );
 
     // 1. Retained paint cache check (0 dirty nodes -> pure cache replay)

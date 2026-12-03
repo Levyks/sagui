@@ -1,13 +1,18 @@
-﻿use crate::scroll::{ScrollbarOutcome, VScrollbar};
-use rustc_hash::FxHashSet;
-use sagui_core::event::{Event, Key, MouseButton, Propagation};
+use crate::items::{ItemsSelectionMode, SelectionSet};
+use crate::label::{IntoTextSource, TextSource};
+use crate::scroll::{ScrollbarOutcome, VScrollbar};
+use rustc_hash::{FxHashMap, FxHashSet};
+use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, RwSignal};
+use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 use std::cmp::Ordering;
+
+type CellPaintFn = Box<dyn Fn(&mut PaintCx<'_>, usize, usize, &str, Rect, bool)>;
+type RowKeyFn = std::rc::Rc<dyn Fn(&[String]) -> String>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortDirection {
@@ -16,48 +21,88 @@ pub enum SortDirection {
 }
 
 /// Column definition for `GridView`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct GridColumn {
-    pub title: String,
+    key: String,
+    data_index: Option<usize>,
+    pub title: TextSource,
     pub width: f64,
     pub min_width: f64,
+    pub enabled: ReactiveProp<bool>,
 }
 
 impl GridColumn {
-    pub fn new(title: impl Into<String>, width: f64) -> Self {
+    pub fn new(title: impl IntoTextSource, width: f64) -> Self {
+        static NEXT_COLUMN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         Self {
-            title: title.into(),
+            key: format!(
+                "grid-column-{}",
+                NEXT_COLUMN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ),
+            data_index: None,
+            title: title.into_text_source(),
             width: width.max(40.0),
             min_width: 48.0,
+            enabled: true.into_reactive(),
         }
+    }
+
+    /// Sets the stable identity used to preserve sort, width, and reorder state.
+    pub fn key(mut self, key: impl Into<String>) -> Self {
+        self.key = key.into();
+        self
+    }
+
+    pub fn stable_key(&self) -> &str {
+        &self.key
+    }
+
+    /// Overrides which zero-based row field this visual column displays.
+    pub fn data_index(mut self, index: usize) -> Self {
+        self.data_index = Some(index);
+        self
+    }
+
+    /// Controls whether this column can be sorted, resized, or reordered interactively.
+    pub fn enabled(mut self, enabled: impl IntoReactive<bool>) -> Self {
+        self.enabled = enabled.into_reactive();
+        self
     }
 }
 
 pub struct GridView {
-    columns: Vec<GridColumn>,
+    columns: ReactiveProp<Vec<GridColumn>>,
     rows: RwSignal<Vec<Vec<String>>>,
     selected: RwSignal<Option<usize>>,
+    multi_selection: Option<RwSignal<SelectionSet>>,
+    selection_mode: ItemsSelectionMode,
+    reorderable_columns: bool,
+    cell_painter: Option<CellPaintFn>,
+    row_key: Option<RowKeyFn>,
     row_height: f64,
     width: f64,
     height: f64,
-    out_id: Option<*mut NodeId>,
 }
 
 /// Creates a virtualized `GridView` with clickable sortable headers, draggable column resizing,
-/// mouse-wheel scrolling, and keyboard navigation.
+/// column reordering, multi-select, custom cell painters, and keyboard navigation.
 pub fn grid_view(
-    columns: Vec<GridColumn>,
+    columns: impl IntoReactive<Vec<GridColumn>>,
     rows: RwSignal<Vec<Vec<String>>>,
     selected: RwSignal<Option<usize>>,
 ) -> GridView {
     GridView {
-        columns,
+        columns: columns.into_reactive(),
         rows,
         selected,
+        multi_selection: None,
+        selection_mode: ItemsSelectionMode::Single,
+        reorderable_columns: false,
+        cell_painter: None,
+        row_key: None,
         row_height: 26.0,
         width: 440.0,
         height: 200.0,
-        out_id: None,
     }
 }
 
@@ -68,18 +113,57 @@ impl GridView {
         self
     }
 
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
+    pub fn selection_mode(mut self, mode: ItemsSelectionMode) -> Self {
+        self.selection_mode = mode;
+        self
+    }
+
+    pub fn multi_selection(mut self, sel: RwSignal<SelectionSet>) -> Self {
+        self.multi_selection = Some(sel);
+        if self.selection_mode == ItemsSelectionMode::Single {
+            self.selection_mode = ItemsSelectionMode::Multiple;
+        }
+        self
+    }
+
+    pub fn reorderable_columns(mut self, enabled: bool) -> Self {
+        self.reorderable_columns = enabled;
+        self
+    }
+
+    pub fn cell_painter(
+        mut self,
+        f: impl Fn(&mut PaintCx<'_>, usize, usize, &str, Rect, bool) + 'static,
+    ) -> Self {
+        self.cell_painter = Some(Box::new(f));
+        self
+    }
+
+    /// Overrides the stable row identity used when rows are inserted, removed, sorted, or reordered.
+    /// By default the first cell is treated as the row key when it is unique.
+    pub fn row_key(mut self, f: impl Fn(&[String]) -> String + 'static) -> Self {
+        self.row_key = Some(std::rc::Rc::new(f));
         self
     }
 }
 
 struct GridViewWidget {
+    columns_source: ReactiveProp<Vec<GridColumn>>,
     columns: Vec<GridColumn>,
+    user_column_order: Option<Vec<String>>,
+    column_data_indices: FxHashMap<String, usize>,
     rows: RwSignal<Vec<Vec<String>>>,
     selected: RwSignal<Option<usize>>,
+    multi_selection: Option<RwSignal<SelectionSet>>,
+    selection_mode: ItemsSelectionMode,
+    reorderable_columns: bool,
+    cell_painter: Option<CellPaintFn>,
+    row_key: Option<RowKeyFn>,
     cached_rows: Vec<Vec<String>>,
+    cached_selected_key: Option<String>,
+    rows_initialized: bool,
     cached_selected: Option<usize>,
+    cached_multi: SelectionSet,
     /// Display order (indices into `cached_rows`), updated on sort or data change.
     sorted_order: Vec<usize>,
     sort: Option<(usize, SortDirection)>,
@@ -96,13 +180,25 @@ struct GridViewWidget {
 
 impl View for GridView {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let id = tree.insert_widget(
+        let initial_columns = self.columns.eval();
+        tree.insert_widget(
             GridViewWidget {
-                columns: self.columns,
+                columns_source: self.columns,
+                columns: initial_columns,
+                user_column_order: None,
+                column_data_indices: FxHashMap::default(),
                 rows: self.rows,
                 selected: self.selected,
+                multi_selection: self.multi_selection,
+                selection_mode: self.selection_mode,
+                reorderable_columns: self.reorderable_columns,
+                cell_painter: self.cell_painter,
+                row_key: self.row_key,
                 cached_rows: Vec::new(),
+                cached_selected_key: None,
+                rows_initialized: false,
                 cached_selected: None,
+                cached_multi: SelectionSet::default(),
                 sorted_order: Vec::new(),
                 sort: None,
                 header_height: 30.0,
@@ -116,11 +212,7 @@ impl View for GridView {
                 scrollbar: VScrollbar::default(),
             },
             SmallVec::new(),
-        );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
-        }
-        id
+        )
     }
 }
 
@@ -134,13 +226,103 @@ fn compare_cells(a: &str, b: &str) -> Ordering {
 }
 
 impl GridViewWidget {
+    fn key_for_row(&self, row: &[String]) -> String {
+        self.row_key
+            .as_ref()
+            .map(|key| key(row))
+            .unwrap_or_else(|| row.first().cloned().unwrap_or_default())
+    }
+
+    fn unique_row_index(&self, key: &str) -> Option<usize> {
+        let mut matches = self
+            .cached_rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| self.key_for_row(row) == key);
+        let (first, _) = matches.next()?;
+        if matches.next().is_none() {
+            Some(first)
+        } else {
+            None
+        }
+    }
+
+    fn reconcile_columns(&mut self, source: Vec<GridColumn>) -> bool {
+        let unique: FxHashSet<&str> = source.iter().map(|column| column.key.as_str()).collect();
+        assert_eq!(
+            unique.len(),
+            source.len(),
+            "Sagui grid column keys must be unique"
+        );
+        let source_key_order: Vec<String> =
+            source.iter().map(|column| column.key.clone()).collect();
+
+        let old_widths: FxHashMap<String, f64> = self
+            .columns
+            .iter()
+            .map(|column| (column.key.clone(), column.width))
+            .collect();
+        self.column_data_indices
+            .retain(|key, _| unique.contains(key.as_str()));
+        let mut by_key = FxHashMap::default();
+        for (source_index, mut column) in source.into_iter().enumerate() {
+            if let Some(width) = old_widths.get(&column.key) {
+                column.width = (*width).max(column.min_width);
+            }
+            let data_index = column.data_index.unwrap_or(source_index);
+            let data_index = *self
+                .column_data_indices
+                .entry(column.key.clone())
+                .or_insert(data_index);
+            column.data_index = Some(data_index);
+            by_key.insert(column.key.clone(), column);
+        }
+
+        let ordered_keys: Vec<String> = if let Some(user_order) = &self.user_column_order {
+            let mut keys: Vec<String> = user_order
+                .iter()
+                .filter(|key| by_key.contains_key(*key))
+                .cloned()
+                .collect();
+            for key in &source_key_order {
+                if !keys.iter().any(|existing| existing == key) {
+                    keys.push(key.clone());
+                }
+            }
+            keys
+        } else {
+            source_key_order
+        };
+
+        let mut ordered = Vec::with_capacity(by_key.len());
+        for key in ordered_keys {
+            if let Some(column) = by_key.remove(&key) {
+                ordered.push(column);
+            }
+        }
+        let changed = ordered.len() != self.columns.len()
+            || ordered.iter().zip(&self.columns).any(|(next, old)| {
+                next.key != old.key
+                    || next.width != old.width
+                    || next.min_width != old.min_width
+                    || next.enabled.eval() != old.enabled.eval()
+            });
+        self.columns = ordered;
+        changed
+    }
+
     fn rebuild_order(&mut self) {
         self.sorted_order = (0..self.cached_rows.len()).collect();
         if let Some((col, dir)) = self.sort {
+            let data_col = self
+                .columns
+                .get(col)
+                .and_then(|column| column.data_index)
+                .unwrap_or(col);
             let rows = &self.cached_rows;
             self.sorted_order.sort_by(|&ia, &ib| {
-                let a = rows[ia].get(col).map(String::as_str).unwrap_or("");
-                let b = rows[ib].get(col).map(String::as_str).unwrap_or("");
+                let a = rows[ia].get(data_col).map(String::as_str).unwrap_or("");
+                let b = rows[ib].get(data_col).map(String::as_str).unwrap_or("");
                 let ord = compare_cells(a, b);
                 match dir {
                     SortDirection::Ascending => ord,
@@ -216,18 +398,68 @@ impl Widget for GridViewWidget {
         NodeFlags::FOCUSABLE
     }
 
+    fn reactive_invalidation(&self) -> sagui_core::tree::ReactiveInvalidation {
+        sagui_core::tree::ReactiveInvalidation::PaintOnly
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let ((rows, sel), deps) =
-            reactive::track_reads(|| (self.rows.get(), self.selected.get()));
+        let ((rows, sel, columns), deps) = reactive::track_reads(|| {
+            let columns = self.columns_source.eval();
+            for column in &columns {
+                let _ = column.enabled.eval();
+            }
+            (self.rows.get(), self.selected.get(), columns)
+        });
         let rows_changed = rows != self.cached_rows;
+        let old_selected_key = if rows_changed && self.rows_initialized {
+            self.cached_selected
+                .and_then(|index| self.cached_rows.get(index))
+                .map(|row| self.key_for_row(row))
+        } else {
+            None
+        };
+        let mut sel = sel;
         let sel_changed = sel != self.cached_selected;
+        let old_sort = self.sort.and_then(|(column, direction)| {
+            self.columns
+                .get(column)
+                .map(|descriptor| (descriptor.key.clone(), direction))
+        });
+        let columns_changed = self.reconcile_columns(columns);
+        if columns_changed {
+            self.sort = old_sort.and_then(|(key, direction)| {
+                self.columns
+                    .iter()
+                    .position(|column| column.key == key)
+                    .map(|index| (index, direction))
+            });
+            self.resizing_col = None;
+            self.rebuild_order();
+        }
         if rows_changed {
             self.cached_rows = rows;
+            if self.rows_initialized {
+                if let Some(key) = old_selected_key {
+                    if let Some(index) = self.unique_row_index(&key) {
+                        if sel != Some(index) {
+                            self.selected.set(Some(index));
+                            sel = Some(index);
+                        }
+                    } else if sel.is_some() {
+                        self.selected.set(None);
+                        sel = None;
+                    }
+                }
+            }
+            self.rows_initialized = true;
             self.rebuild_order();
             self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll_y());
         }
         self.cached_selected = sel;
-        (rows_changed || sel_changed, deps)
+        self.cached_selected_key = sel
+            .and_then(|index| self.cached_rows.get(index))
+            .map(|row| self.key_for_row(row));
+        (rows_changed || sel_changed || columns_changed, deps)
     }
 
     fn measure(
@@ -282,7 +514,7 @@ impl Widget for GridViewWidget {
                         _ => "",
                     };
                     cx.draw_text(
-                        format!("{}{}", col.title, indicator),
+                        format!("{}{}", col.title.eval(), indicator),
                         Point::new(x + 8.0, header_rect.y0 + 7.0),
                         13.0,
                         theme.text,
@@ -295,7 +527,12 @@ impl Widget for GridViewWidget {
                 );
             }
             cx.fill_rect(
-                Rect::new(header_rect.x0, header_rect.y1 - 1.0, header_rect.x1, header_rect.y1),
+                Rect::new(
+                    header_rect.x0,
+                    header_rect.y1 - 1.0,
+                    header_rect.x1,
+                    header_rect.y1,
+                ),
                 theme.border,
             );
         });
@@ -323,7 +560,11 @@ impl Widget for GridViewWidget {
                     Point::new(body_rect.x0, y),
                     Size::new(body_rect.width(), self.row_height),
                 );
-                let is_sel = self.cached_selected == Some(data_idx);
+                let is_sel = if self.multi_selection.is_some() {
+                    self.cached_multi.is_selected(data_idx)
+                } else {
+                    self.cached_selected == Some(data_idx)
+                };
                 let is_hov = self.hovered_row == Some(display_idx);
 
                 if is_sel {
@@ -342,15 +583,24 @@ impl Widget for GridViewWidget {
                 let row = &self.cached_rows[data_idx];
                 let mut x = bounds.x0;
                 for (col_idx, col) in self.columns.iter().enumerate() {
-                    let cell_text = row.get(col_idx).map(String::as_str).unwrap_or("");
+                    let data_col = self
+                        .columns
+                        .get(col_idx)
+                        .and_then(|column| column.data_index)
+                        .unwrap_or(col_idx);
+                    let cell_text = row.get(data_col).map(String::as_str).unwrap_or("");
                     let cell_clip = Rect::new(x, y, x + col.width, y + self.row_height);
                     cx.with_clip(cell_clip, |cx| {
-                        cx.draw_text(
-                            cell_text.to_owned(),
-                            Point::new(x + 8.0, y + (self.row_height - 15.0) * 0.5),
-                            13.0,
-                            text_color,
-                        );
+                        if let Some(ref painter) = self.cell_painter {
+                            painter(cx, data_idx, col_idx, cell_text, cell_clip, is_sel);
+                        } else {
+                            cx.draw_text(
+                                cell_text.to_owned(),
+                                Point::new(x + 8.0, y + (self.row_height - 15.0) * 0.5),
+                                13.0,
+                                text_color,
+                            );
+                        }
                     });
                     x += col.width;
                 }
@@ -416,10 +666,12 @@ impl Widget for GridViewWidget {
                         return Propagation::Stop;
                     }
                 }
-                let next = if self
-                    .scrollbar
-                    .hit_track(body_rect, pos, self.scroll_y, self.content_height())
-                {
+                let next = if self.scrollbar.hit_track(
+                    body_rect,
+                    pos,
+                    self.scroll_y,
+                    self.content_height(),
+                ) {
                     None
                 } else {
                     self.display_row_at_y(bounds, pos.y)
@@ -433,13 +685,43 @@ impl Widget for GridViewWidget {
             Event::PointerDown {
                 pos,
                 button: MouseButton::Left,
+                modifiers,
                 ..
             } => {
                 if let Some(col_idx) = self.divider_at(bounds, pos) {
-                    self.resizing_col = Some((col_idx, pos.x, self.columns[col_idx].width));
-                    return Propagation::Stop;
+                    if self.columns[col_idx].enabled.eval() {
+                        self.resizing_col = Some((col_idx, pos.x, self.columns[col_idx].width));
+                        return Propagation::Stop;
+                    }
                 }
                 if let Some(col_idx) = self.header_col_at(bounds, pos) {
+                    if !self.columns[col_idx].enabled.eval() {
+                        return Propagation::Stop;
+                    }
+                    if self.reorderable_columns
+                        && modifiers.contains(Modifiers::SHIFT)
+                        && col_idx + 1 < self.columns.len()
+                        && self.columns[col_idx + 1].enabled.eval()
+                    {
+                        self.columns.swap(col_idx, col_idx + 1);
+                        self.user_column_order = Some(
+                            self.columns
+                                .iter()
+                                .map(|column| column.key.clone())
+                                .collect(),
+                        );
+                        self.sort = self.sort.map(|(column, direction)| {
+                            if column == col_idx {
+                                (col_idx + 1, direction)
+                            } else if column == col_idx + 1 {
+                                (col_idx, direction)
+                            } else {
+                                (column, direction)
+                            }
+                        });
+                        cx.request_paint();
+                        return Propagation::Stop;
+                    }
                     self.sort = match self.sort {
                         Some((c, SortDirection::Ascending)) if c == col_idx => {
                             Some((col_idx, SortDirection::Descending))
@@ -453,7 +735,21 @@ impl Widget for GridViewWidget {
                 }
                 if let Some(display_idx) = self.display_row_at_y(bounds, pos.y) {
                     let data_idx = self.sorted_order[display_idx];
-                    self.selected.set(Some(data_idx));
+                    if self.selection_mode != ItemsSelectionMode::None {
+                        self.selected.set(Some(data_idx));
+                        if let Some(m) = self.multi_selection {
+                            m.update(|s| {
+                                if self.selection_mode == ItemsSelectionMode::Multiple
+                                    || modifiers.contains(Modifiers::CTRL)
+                                {
+                                    s.toggle(data_idx);
+                                } else {
+                                    s.select_only(data_idx);
+                                }
+                            });
+                            self.cached_multi = m.get();
+                        }
+                    }
                     self.ensure_display_row_visible(display_idx);
                     cx.request_paint();
                     return Propagation::Stop;
@@ -508,7 +804,11 @@ impl Widget for GridViewWidget {
     }
 
     #[cfg(feature = "a11y")]
-    fn accessibility(&self, _bounds: Rect, _state: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
         let node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Grid);
         Some(node)
     }

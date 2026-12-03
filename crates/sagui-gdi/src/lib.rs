@@ -4,7 +4,7 @@
 //! (`DrawTextW` / `GetTextExtentPoint32W`) for text — zero software font rasterizer
 //! overhead and ultra-low RAM usage on Windows.
 
-use sagui_core::color::{Brush, Color};
+use sagui_core::color::Color;
 use sagui_core::geometry::{Rect, Size};
 use sagui_core::render::{RenderCommand, RenderList, Renderer, TextMeasurer};
 use sagui_core::style::{FontFamily, FontWeight};
@@ -170,20 +170,20 @@ impl Renderer for GdiRenderer {
         for cmd in list.commands() {
             match cmd {
                 RenderCommand::FillRect { rect, brush } => {
-                    let Brush::Solid(color) = *brush;
+                    let color = brush.primary_color();
                     canvas.fill_rect(to_rect_f(*rect), to_rgba(color));
                 }
                 RenderCommand::FillRoundedRect { rect, brush } => {
-                    let Brush::Solid(color) = *brush;
+                    let color = brush.primary_color();
                     let radius = rect.radii().top_left as f32;
                     canvas.fill_rounded_rect(to_rect_f(rect.rect()), radius, to_rgba(color));
                 }
                 RenderCommand::StrokeRect { rect, brush, width } => {
-                    let Brush::Solid(color) = *brush;
+                    let color = brush.primary_color();
                     canvas.stroke_rect(to_rect_f(*rect), to_rgba(color), *width as f32);
                 }
                 RenderCommand::StrokeRoundedRect { rect, brush, width } => {
-                    let Brush::Solid(color) = *brush;
+                    let color = brush.primary_color();
                     let radius = rect.radii().top_left as f32;
                     canvas.stroke_rounded_rect(
                         to_rect_f(rect.rect()),
@@ -233,8 +233,34 @@ impl Renderer for GdiRenderer {
                         *width as f32,
                     );
                 }
+                RenderCommand::FillPath { path, brush } => {
+                    let color = brush.primary_color();
+                    let b = path.bounds();
+                    if b.width() > 0.0 && b.height() > 0.0 {
+                        canvas.fill_rect(to_rect_f(b), to_rgba(color));
+                    }
+                }
+                RenderCommand::StrokePath { path, brush, style } => {
+                    let color = brush.primary_color();
+                    let pts = path.flatten_points();
+                    for seg in pts.windows(2) {
+                        canvas.draw_line(
+                            seg[0].x as f32,
+                            seg[0].y as f32,
+                            seg[1].x as f32,
+                            seg[1].y as f32,
+                            to_rgba(color),
+                            style.width as f32,
+                        );
+                    }
+                }
                 RenderCommand::DrawImage { rect, image } => {
-                    canvas.draw_image_rgba(to_rect_f(*rect), image.width, image.height, &image.rgba);
+                    canvas.draw_image_rgba(
+                        to_rect_f(*rect),
+                        image.width,
+                        image.height,
+                        &image.rgba,
+                    );
                 }
                 RenderCommand::DrawText {
                     text,
@@ -289,7 +315,7 @@ mod tests {
         let mut list = RenderList::new();
         list.push(RenderCommand::FillRoundedRect {
             rect: RoundedRect::from_rect(Rect::new(10.0, 10.0, 70.0, 40.0), 6.0),
-            brush: Brush::Solid(Color::rgb(30, 120, 230)),
+            brush: sagui_core::color::Brush::Solid(Color::rgb(30, 120, 230)),
         });
         list.push(RenderCommand::DrawText {
             text: "GDI".to_string(),

@@ -1,59 +1,115 @@
 //! WinUI-style collapsible `NavigationView` with sidebar items and an active content pane.
 
-use rustc_hash::FxHashSet;
+use crate::label::{IntoTextSource, TextSource};
+use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::event::{Event, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, RwSignal};
+use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
-/// A single destination page in a `NavigationView`.
+type NavBuilder = dyn Fn(&mut UiTree) -> NodeId;
+
+/// A keyed destination page in a `NavigationView`.
 pub struct NavItem {
-    title: String,
-    badge: String,
-    builder: Box<dyn FnOnce(&mut UiTree) -> NodeId>,
+    key: String,
+    title: TextSource,
+    badge: Option<TextSource>,
+    enabled: ReactiveProp<bool>,
+    builder: std::rc::Rc<NavBuilder>,
 }
 
-/// Creates a `NavigationView` destination item with a short badge/icon string and content view.
-pub fn nav_item<V: View + 'static>(
-    title: impl Into<String>,
-    content: V,
+impl Clone for NavItem {
+    fn clone(&self) -> Self {
+        Self {
+            key: self.key.clone(),
+            title: self.title.clone(),
+            badge: self.badge.clone(),
+            enabled: self.enabled.clone(),
+            builder: self.builder.clone(),
+        }
+    }
+}
+
+/// Creates a `NavigationView` destination item with a reactive title and content view.
+pub fn nav_item<V: View + 'static>(title: impl IntoTextSource, content: V) -> NavItem {
+    static NEXT_STATIC_NAV: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let key = format!(
+        "static-nav-{}",
+        NEXT_STATIC_NAV.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
+    let builder = std::rc::Rc::new(std::cell::RefCell::new(Some(Box::new(
+        move |tree: &mut UiTree| content.build(tree),
+    )
+        as Box<dyn FnOnce(&mut UiTree) -> NodeId>)));
+    let builder_fn = move |tree: &mut UiTree| {
+        builder.borrow_mut().take().expect(
+            "a mounted navigation page cannot be re-created after removal; use nav_factory_item",
+        )(tree)
+    };
+    nav_factory_item(key, title, builder_fn)
+}
+
+/// Creates a keyed navigation destination whose content factory can rebuild it after removal.
+pub fn nav_factory_item(
+    key: impl Into<String>,
+    title: impl IntoTextSource,
+    builder: impl Fn(&mut UiTree) -> NodeId + 'static,
 ) -> NavItem {
-    let title = title.into();
-    let badge = title.chars().next().map(|c| c.to_string()).unwrap_or_default();
     NavItem {
-        title,
-        badge,
-        builder: Box::new(move |tree| content.build(tree)),
+        key: key.into(),
+        title: title.into_text_source(),
+        badge: None,
+        enabled: true.into_reactive(),
+        builder: std::rc::Rc::new(builder),
     }
 }
 
 impl NavItem {
     /// Sets a custom 1–2 character icon/glyph shown when the sidebar is collapsed.
-    pub fn icon(mut self, icon: impl Into<String>) -> Self {
-        self.badge = icon.into();
+    pub fn icon(mut self, icon: impl IntoTextSource) -> Self {
+        self.badge = Some(icon.into_text_source());
+        self
+    }
+
+    /// Controls whether this destination can be selected interactively.
+    pub fn enabled(mut self, enabled: impl IntoReactive<bool>) -> Self {
+        self.enabled = enabled.into_reactive();
         self
     }
 }
 
-pub struct NavigationView {
-    selected: RwSignal<usize>,
-    items: Vec<NavItem>,
-    pane_width: f64,
-    collapsed: bool,
-    out_id: Option<*mut NodeId>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PaneDisplayMode {
+    #[default]
+    Left,
+    LeftCompact,
+    LeftMinimal,
+    Top,
+    Auto,
 }
 
-/// Creates a collapsible left-sidebar `NavigationView` bound to `selected`.
-pub fn navigation_view(selected: RwSignal<usize>, items: Vec<NavItem>) -> NavigationView {
+pub struct NavigationView {
+    selected: RwSignal<usize>,
+    items: ReactiveProp<Vec<NavItem>>,
+    pane_width: f64,
+    collapsed: bool,
+    display_mode: PaneDisplayMode,
+}
+
+/// Creates a collapsible `NavigationView` bound to `selected`.
+pub fn navigation_view(
+    selected: RwSignal<usize>,
+    items: impl IntoReactive<Vec<NavItem>>,
+) -> NavigationView {
     NavigationView {
         selected,
-        items,
+        items: items.into_reactive(),
         pane_width: 170.0,
         collapsed: false,
-        out_id: None,
+        display_mode: PaneDisplayMode::Left,
     }
 }
 
@@ -68,8 +124,11 @@ impl NavigationView {
         self
     }
 
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
+    pub fn display_mode(mut self, mode: PaneDisplayMode) -> Self {
+        self.display_mode = mode;
+        if mode == PaneDisplayMode::LeftCompact || mode == PaneDisplayMode::LeftMinimal {
+            self.collapsed = true;
+        }
         self
     }
 }
@@ -77,41 +136,42 @@ impl NavigationView {
 struct NavigationViewWidget {
     selected: RwSignal<usize>,
     cached_selected: usize,
+    items_source: ReactiveProp<Vec<NavItem>>,
+    items: Vec<NavItem>,
+    mounted: FxHashMap<String, NodeId>,
+    pending_items: Option<Vec<NavItem>>,
     titles: Vec<String>,
     badges: Vec<String>,
+    enabled: Vec<bool>,
     pane_width: f64,
     collapsed: bool,
+    display_mode: PaneDisplayMode,
     hovered_item: Option<usize>,
     hover_toggle: bool,
 }
 
 impl View for NavigationView {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let mut children = SmallVec::new();
-        let mut titles = Vec::with_capacity(self.items.len());
-        let mut badges = Vec::with_capacity(self.items.len());
-        for item in self.items {
-            titles.push(item.title);
-            badges.push(item.badge);
-            children.push((item.builder)(tree));
-        }
-        let id = tree.insert_widget(
+        let initial_items = self.items.eval();
+        tree.insert_widget(
             NavigationViewWidget {
                 selected: self.selected,
-                cached_selected: self.selected.get(),
-                titles,
-                badges,
+                cached_selected: self.selected.get_untracked(),
+                items_source: self.items,
+                items: initial_items.clone(),
+                mounted: FxHashMap::default(),
+                pending_items: Some(initial_items),
+                titles: Vec::new(),
+                badges: Vec::new(),
+                enabled: Vec::new(),
                 pane_width: self.pane_width,
                 collapsed: self.collapsed,
+                display_mode: self.display_mode,
                 hovered_item: None,
                 hover_toggle: false,
             },
-            children,
-        );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
-        }
-        id
+            SmallVec::new(),
+        )
     }
 }
 
@@ -121,10 +181,11 @@ impl NavigationViewWidget {
     const TOGGLE_H: f64 = 34.0;
 
     fn current_pane_w(&self) -> f64 {
-        if self.collapsed {
-            Self::COLLAPSED_W
-        } else {
-            self.pane_width
+        match self.display_mode {
+            PaneDisplayMode::LeftMinimal if self.collapsed => 36.0,
+            PaneDisplayMode::LeftCompact => Self::COLLAPSED_W,
+            _ if self.collapsed => Self::COLLAPSED_W,
+            _ => self.pane_width,
         }
     }
 
@@ -154,15 +215,114 @@ impl Widget for NavigationViewWidget {
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let (next, deps) = reactive::track_reads(|| self.selected.get());
-        let clamped = if self.titles.is_empty() {
-            0
-        } else {
-            next.min(self.titles.len() - 1)
+        reactive::track_reads(|| {
+            let next_items = self.items_source.eval();
+            let old_selected_key = self
+                .items
+                .get(self.cached_selected)
+                .map(|item| item.key.clone());
+            let same_keys = self.items.len() == next_items.len()
+                && self
+                    .items
+                    .iter()
+                    .zip(&next_items)
+                    .all(|(old, new)| old.key == new.key);
+            let mut changed = false;
+            if !same_keys {
+                self.pending_items = Some(next_items.clone());
+                let next_selected = old_selected_key
+                    .and_then(|key| next_items.iter().position(|item| item.key == key))
+                    .unwrap_or(0)
+                    .min(next_items.len().saturating_sub(1));
+                if next_items.is_empty() {
+                    self.cached_selected = 0;
+                } else {
+                    if next_selected != self.cached_selected {
+                        self.selected.set(next_selected);
+                    }
+                    self.cached_selected = next_selected;
+                }
+                changed = true;
+            }
+            self.items = next_items;
+            self.titles.resize(self.items.len(), String::new());
+            self.badges.resize(self.items.len(), String::new());
+            self.enabled.resize(self.items.len(), true);
+            for i in 0..self.items.len() {
+                let next_title = self.items[i].title.eval();
+                if self.titles[i] != next_title {
+                    self.titles[i] = next_title;
+                    changed = true;
+                }
+                let next_badge = match &self.items[i].badge {
+                    Some(src) => src.eval(),
+                    None => self.titles[i]
+                        .chars()
+                        .next()
+                        .map(|c| c.to_string())
+                        .unwrap_or_default(),
+                };
+                if self.badges[i] != next_badge {
+                    self.badges[i] = next_badge;
+                    changed = true;
+                }
+                let next_enabled = self.items[i].enabled.eval();
+                if self.enabled[i] != next_enabled {
+                    self.enabled[i] = next_enabled;
+                    changed = true;
+                }
+            }
+            if !self.items.is_empty() {
+                let requested = self.selected.get().min(self.items.len() - 1);
+                let clamped = if self.enabled[requested] {
+                    requested
+                } else {
+                    self.enabled
+                        .iter()
+                        .position(|enabled| *enabled)
+                        .unwrap_or(0)
+                };
+                if clamped != self.selected.get() {
+                    self.selected.set(clamped);
+                }
+                if clamped != self.cached_selected {
+                    self.cached_selected = clamped;
+                    changed = true;
+                }
+            } else if self.cached_selected != 0 {
+                self.cached_selected = 0;
+                changed = true;
+            }
+            changed
+        })
+    }
+
+    fn update_dynamic_children(&mut self, tree: &mut UiTree, self_id: NodeId) -> bool {
+        let Some(items) = self.pending_items.take() else {
+            return false;
         };
-        let changed = clamped != self.cached_selected;
-        self.cached_selected = clamped;
-        (changed, deps)
+        let keys: FxHashSet<&str> = items.iter().map(|item| item.key.as_str()).collect();
+        assert_eq!(
+            keys.len(),
+            items.len(),
+            "Sagui navigation keys must be unique"
+        );
+        self.mounted.retain(|key, _| keys.contains(key.as_str()));
+        let mut children = SmallVec::with_capacity(items.len());
+        for item in items {
+            let node = match self.mounted.entry(item.key.clone()) {
+                std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    *entry.insert((item.builder)(tree))
+                }
+            };
+            children.push(node);
+        }
+        if tree.children_of(self_id) == children {
+            return false;
+        }
+        tree.replace_children(self_id, children);
+        true
     }
 
     fn measure(
@@ -256,7 +416,13 @@ impl Widget for NavigationViewWidget {
                 text,
                 Point::new(rect.x0 + 12.0, rect.y0 + 8.0),
                 13.5,
-                if is_sel { theme.accent } else { theme.text },
+                if !self.enabled.get(i).copied().unwrap_or(false) {
+                    theme.muted_text
+                } else if is_sel {
+                    theme.accent
+                } else {
+                    theme.text
+                },
             );
         }
     }
@@ -305,7 +471,9 @@ impl Widget for NavigationViewWidget {
                 }
                 for i in 0..self.titles.len() {
                     if self.item_rect(bounds, i).contains(*pos) {
-                        if i != self.cached_selected {
+                        if self.enabled.get(i).copied().unwrap_or(false)
+                            && i != self.cached_selected
+                        {
                             self.selected.set(i);
                             cx.request_layout();
                         }
@@ -316,5 +484,18 @@ impl Widget for NavigationViewWidget {
             }
             _ => Propagation::Continue,
         }
+    }
+
+    #[cfg(feature = "a11y")]
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
+        let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Navigation);
+        if let Some(title) = self.titles.get(self.cached_selected) {
+            node.set_value(title.clone());
+        }
+        Some(node)
     }
 }

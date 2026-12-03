@@ -1,53 +1,59 @@
+use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
-use sagui_core::id::NodeId;
+use sagui_core::id::{NodeId, SignalId};
+use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, ViewTuple, Widget};
 
 pub struct WrapPanel<C> {
-    h_spacing: f64,
-    v_spacing: f64,
-    padding: Insets,
-    background: Option<Color>,
+    h_spacing: ReactiveProp<f64>,
+    v_spacing: ReactiveProp<f64>,
+    padding: ReactiveProp<Insets>,
+    background: ReactiveProp<Option<Color>>,
     children: C,
 }
 
 /// Flows children left-to-right and wraps onto new rows when available width is exceeded.
 pub fn wrap_panel<C: ViewTuple>(children: C) -> WrapPanel<C> {
     WrapPanel {
-        h_spacing: 0.0,
-        v_spacing: 0.0,
-        padding: Insets::ZERO,
-        background: None,
+        h_spacing: ReactiveProp::Static(0.0),
+        v_spacing: ReactiveProp::Static(0.0),
+        padding: ReactiveProp::Static(Insets::ZERO),
+        background: ReactiveProp::Static(None),
         children,
     }
 }
 
 impl<C> WrapPanel<C> {
-    pub fn spacing(mut self, spacing: f64) -> Self {
-        self.h_spacing = spacing;
-        self.v_spacing = spacing;
+    pub fn spacing(mut self, spacing: impl IntoReactive<f64> + Clone) -> Self {
+        self.h_spacing = spacing.clone().into_reactive();
+        self.v_spacing = spacing.into_reactive();
         self
     }
 
-    pub fn spacing_xy(mut self, h: f64, v: f64) -> Self {
-        self.h_spacing = h;
-        self.v_spacing = v;
+    pub fn spacing_xy(mut self, h: impl IntoReactive<f64>, v: impl IntoReactive<f64>) -> Self {
+        self.h_spacing = h.into_reactive();
+        self.v_spacing = v.into_reactive();
         self
     }
 
-    pub fn padding(mut self, padding: impl Into<Insets>) -> Self {
-        self.padding = padding.into();
+    pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
+        self.padding = padding.into_reactive();
         self
     }
 
-    pub fn background(mut self, color: Color) -> Self {
-        self.background = Some(color);
+    pub fn background(mut self, color: impl IntoReactive<Color>) -> Self {
+        self.background = color.into_reactive().map(Some);
         self
     }
 }
 
 struct WrapPanelWidget {
+    source_h_spacing: ReactiveProp<f64>,
+    source_v_spacing: ReactiveProp<f64>,
+    source_padding: ReactiveProp<Insets>,
+    source_background: ReactiveProp<Option<Color>>,
     h_spacing: f64,
     v_spacing: f64,
     padding: Insets,
@@ -60,10 +66,14 @@ impl<C: ViewTuple> View for WrapPanel<C> {
         let ids = self.children.build_all(tree);
         tree.insert_widget(
             WrapPanelWidget {
-                h_spacing: self.h_spacing,
-                v_spacing: self.v_spacing,
-                padding: self.padding,
-                background: self.background,
+                source_h_spacing: self.h_spacing,
+                source_v_spacing: self.v_spacing,
+                source_padding: self.padding,
+                source_background: self.background,
+                h_spacing: 0.0,
+                v_spacing: 0.0,
+                padding: Insets::ZERO,
+                background: None,
                 child_sizes: Vec::new(),
             },
             ids,
@@ -72,6 +82,15 @@ impl<C: ViewTuple> View for WrapPanel<C> {
 }
 
 impl Widget for WrapPanelWidget {
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        reactive::track_reads(|| {
+            self.source_h_spacing.update(&mut self.h_spacing)
+                | self.source_v_spacing.update(&mut self.v_spacing)
+                | self.source_padding.update(&mut self.padding)
+                | self.source_background.update(&mut self.background)
+        })
+    }
+
     fn measure(
         &mut self,
         cx: &mut TreeLayoutCx<'_>,

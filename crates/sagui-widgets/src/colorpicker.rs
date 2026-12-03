@@ -1,4 +1,4 @@
-﻿use rustc_hash::FxHashSet;
+use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
@@ -11,7 +11,6 @@ use smallvec::SmallVec;
 pub struct ColorPicker {
     color: RwSignal<Color>,
     width: f64,
-    out_id: Option<*mut NodeId>,
 }
 
 /// Color swatch + hex readout with a floating HSV saturation/value + hue + preset popup.
@@ -19,18 +18,12 @@ pub fn color_picker(color: RwSignal<Color>) -> ColorPicker {
     ColorPicker {
         color,
         width: 140.0,
-        out_id: None,
     }
 }
 
 impl ColorPicker {
     pub fn width(mut self, w: f64) -> Self {
         self.width = w.max(100.0);
-        self
-    }
-
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
         self
     }
 }
@@ -103,9 +96,6 @@ impl View for ColorPicker {
             },
             SmallVec::new(),
         );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
-        }
         id
     }
 }
@@ -131,6 +121,10 @@ impl Widget for ColorPickerWidget {
         NodeFlags::FOCUSABLE
     }
 
+    fn reactive_invalidation(&self) -> sagui_core::tree::ReactiveInvalidation {
+        sagui_core::tree::ReactiveInvalidation::PaintOnly
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         let (next, deps) = reactive::track_reads(|| self.color.get());
         let changed = next != self.cached;
@@ -151,11 +145,12 @@ impl Widget for ColorPickerWidget {
         let theme = *cx.theme();
         let rr = RoundedRect::from_rect(bounds, 6.0);
         cx.fill_rounded_rect(rr, theme.surface_bg);
-        let border = if state.contains(NodeFlags::FOCUS_VISIBLE) || state.contains(NodeFlags::HOVERED) {
-            theme.accent
-        } else {
-            theme.border
-        };
+        let border =
+            if state.contains(NodeFlags::FOCUS_VISIBLE) || state.contains(NodeFlags::HOVERED) {
+                theme.accent
+            } else {
+                theme.border
+            };
         cx.stroke_rounded_rect(rr, border, 1.0);
 
         let swatch = Rect::from_origin_size(
@@ -201,7 +196,11 @@ impl Widget for ColorPickerWidget {
     }
 
     #[cfg(feature = "a11y")]
-    fn accessibility(&self, _bounds: Rect, _state: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::ColorWell);
         node.set_value(format_hex(self.cached));
         node.add_action(sagui_core::accesskit::Action::Click);
@@ -269,7 +268,10 @@ impl ColorPopupWidget {
 
     fn hue_rect(bounds: Rect) -> Rect {
         Rect::from_origin_size(
-            Point::new(bounds.x0 + Self::PAD, bounds.y0 + Self::PAD + Self::SV_SIZE + 8.0),
+            Point::new(
+                bounds.x0 + Self::PAD,
+                bounds.y0 + Self::PAD + Self::SV_SIZE + 8.0,
+            ),
             Size::new(Self::SV_SIZE, Self::HUE_H),
         )
     }
@@ -331,7 +333,8 @@ impl Widget for ColorPopupWidget {
         // Crosshair indicator
         let cx_x = sv.x0 + self.sat * sv.width();
         let cx_y = sv.y0 + (1.0 - self.val) * sv.height();
-        let knob = Rect::from_origin_size(Point::new(cx_x - 5.0, cx_y - 5.0), Size::new(10.0, 10.0));
+        let knob =
+            Rect::from_origin_size(Point::new(cx_x - 5.0, cx_y - 5.0), Size::new(10.0, 10.0));
         cx.stroke_rounded_rect(RoundedRect::from_rect(knob, 5.0), Color::WHITE, 2.0);
         cx.stroke_rounded_rect(
             RoundedRect::from_rect(knob.inflate(1.0, 1.0), 6.0),
@@ -353,8 +356,15 @@ impl Widget for ColorPopupWidget {
         }
         cx.stroke_rect(hue_r, theme.border, 1.0);
         let hx = hue_r.x0 + (self.hue / 360.0).clamp(0.0, 1.0) * hue_r.width();
-        cx.fill_rect(Rect::new(hx - 2.0, hue_r.y0 - 1.0, hx + 2.0, hue_r.y1 + 1.0), Color::WHITE);
-        cx.stroke_rect(Rect::new(hx - 2.0, hue_r.y0 - 1.0, hx + 2.0, hue_r.y1 + 1.0), Color::BLACK, 1.0);
+        cx.fill_rect(
+            Rect::new(hx - 2.0, hue_r.y0 - 1.0, hx + 2.0, hue_r.y1 + 1.0),
+            Color::WHITE,
+        );
+        cx.stroke_rect(
+            Rect::new(hx - 2.0, hue_r.y0 - 1.0, hx + 2.0, hue_r.y1 + 1.0),
+            Color::BLACK,
+            1.0,
+        );
 
         // Preset swatches
         let py = Self::presets_y(bounds);

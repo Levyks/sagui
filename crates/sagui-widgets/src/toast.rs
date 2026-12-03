@@ -13,25 +13,15 @@ use smallvec::smallvec;
 pub struct ToastHost<V: View> {
     message: RwSignal<Option<String>>,
     child: V,
-    out_id: Option<*mut NodeId>,
 }
 
 /// Wraps a root view and displays a dismissible floating toast notification in the bottom-right corner
 /// whenever `message` is `Some(text)`.
 pub fn toast_host<V: View>(message: RwSignal<Option<String>>, child: V) -> ToastHost<V> {
-    ToastHost {
-        message,
-        child,
-        out_id: None,
-    }
+    ToastHost { message, child }
 }
 
-impl<V: View> ToastHost<V> {
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
-        self
-    }
-}
+impl<V: View> ToastHost<V> {}
 
 struct ToastHostWidget {
     message: RwSignal<Option<String>>,
@@ -50,9 +40,6 @@ impl<V: View> View for ToastHost<V> {
             },
             smallvec![child_id],
         );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
-        }
         id
     }
 }
@@ -104,18 +91,38 @@ impl Widget for ToastHostWidget {
 
     fn paint(&self, _cx: &mut PaintCx<'_>, _bounds: Rect, _state: NodeFlags) {}
 
+    #[cfg(feature = "a11y")]
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
+        let msg = self.cached_message.as_ref()?;
+        let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Alert);
+        node.set_label(msg.clone());
+        Some(node)
+    }
+
     fn paint_overlay(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let (Some(msg), Some(rect)) = (&self.cached_message, self.toast_rect(bounds)) else {
             return;
         };
         let theme = *cx.theme();
         let shadow = Rect::new(rect.x0 + 2.0, rect.y0 + 3.0, rect.x1 + 2.0, rect.y1 + 4.0);
-        cx.fill_rounded_rect(RoundedRect::from_rect(shadow, 8.0), Color::rgba(0, 0, 0, 50));
+        cx.fill_rounded_rect(
+            RoundedRect::from_rect(shadow, 8.0),
+            Color::rgba(0, 0, 0, 50),
+        );
         cx.fill_rounded_rect(RoundedRect::from_rect(rect, 8.0), theme.surface_bg);
         cx.stroke_rounded_rect(RoundedRect::from_rect(rect, 8.0), theme.accent, 1.5);
 
         let ty = rect.y0 + (rect.height() - self.msg_size.height) * 0.5;
-        cx.draw_text(msg.clone(), Point::new(rect.x0 + 14.0, ty), 13.5, theme.text);
+        cx.draw_text(
+            msg.clone(),
+            Point::new(rect.x0 + 14.0, ty),
+            13.5,
+            theme.text,
+        );
         crate::icons::draw_close_x(
             cx,
             Point::new(rect.x1 - 18.0, rect.y0 + rect.height() * 0.5),

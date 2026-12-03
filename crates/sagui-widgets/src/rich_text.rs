@@ -1,0 +1,688 @@
+//! Rich text controls: [`TextBlock`] (wrapping, ellipsis trimming, alignment, mnemonic
+//! `AccessText`, selectable text) and [`MarkupTextBlock`] (inline styled/clickable [`Run`] spans).
+
+use crate::label::{IntoTextSource, TextSource};
+use rustc_hash::FxHashSet;
+use sagui_core::color::Color;
+use sagui_core::event::{Event, MouseButton, Propagation};
+use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::id::{NodeId, SignalId};
+use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
+use sagui_core::render::PaintCx;
+use sagui_core::style::{FontFamily, FontSpec, FontWeight};
+use sagui_core::tree::{
+    CursorType, Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget,
+};
+use smallvec::SmallVec;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextWrapping {
+    #[default]
+    NoWrap,
+    Wrap,
+    WrapWithOverflow,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextTrimming {
+    #[default]
+    None,
+    CharacterEllipsis,
+    WordEllipsis,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextAlignment {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+macro_rules! static_text_reactive {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl IntoReactive<$ty> for $ty {
+            fn into_reactive(self) -> ReactiveProp<Self> {
+                ReactiveProp::Static(self)
+            }
+        }
+    )+};
+}
+
+static_text_reactive!(TextWrapping, TextTrimming, TextAlignment);
+
+/// Multi-line capable text display with wrapping, ellipsis trimming, alignment, optional
+/// `_` mnemonic underlining (`AccessText`), and click-to-copy selection.
+pub struct TextBlock {
+    text: TextSource,
+    font_size: ReactiveProp<f64>,
+    font_family: ReactiveProp<FontFamily>,
+    font_weight: ReactiveProp<FontWeight>,
+    color: ReactiveProp<Option<Color>>,
+    wrapping: ReactiveProp<TextWrapping>,
+    trimming: ReactiveProp<TextTrimming>,
+    alignment: ReactiveProp<TextAlignment>,
+    mnemonic: ReactiveProp<bool>,
+    underline: ReactiveProp<bool>,
+    strikethrough: ReactiveProp<bool>,
+    selectable: ReactiveProp<bool>,
+}
+
+pub fn text_block(text: impl IntoTextSource) -> TextBlock {
+    TextBlock {
+        text: text.into_text_source(),
+        font_size: ReactiveProp::Static(14.0),
+        font_family: ReactiveProp::Static(FontFamily::System),
+        font_weight: ReactiveProp::Static(FontWeight::Normal),
+        color: ReactiveProp::Static(None),
+        wrapping: ReactiveProp::Static(TextWrapping::NoWrap),
+        trimming: ReactiveProp::Static(TextTrimming::None),
+        alignment: ReactiveProp::Static(TextAlignment::Left),
+        mnemonic: ReactiveProp::Static(false),
+        underline: ReactiveProp::Static(false),
+        strikethrough: ReactiveProp::Static(false),
+        selectable: ReactiveProp::Static(false),
+    }
+}
+
+/// Shorthand for a mnemonic-enabled `AccessText` (`"_File"` underlines `'F'`).
+pub fn access_text(text: impl IntoTextSource) -> TextBlock {
+    text_block(text).mnemonic(true)
+}
+
+impl TextBlock {
+    pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
+        self.font_size = size.into_reactive().map(|size| size.max(1.0));
+        self
+    }
+
+    pub fn bold(self) -> Self {
+        self.font_weight(FontWeight::Bold)
+    }
+
+    pub fn font_weight(mut self, weight: impl IntoReactive<FontWeight>) -> Self {
+        self.font_weight = weight.into_reactive();
+        self
+    }
+
+    pub fn monospace(self) -> Self {
+        self.family(FontFamily::Monospace)
+    }
+
+    pub fn family(mut self, family: impl IntoReactive<FontFamily>) -> Self {
+        self.font_family = family.into_reactive();
+        self
+    }
+
+    pub fn color(mut self, color: impl IntoReactive<Color>) -> Self {
+        self.color = color.into_reactive().map(Some);
+        self
+    }
+
+    pub fn wrapping(mut self, wrapping: impl IntoReactive<TextWrapping>) -> Self {
+        self.wrapping = wrapping.into_reactive();
+        self
+    }
+
+    pub fn trimming(mut self, trimming: impl IntoReactive<TextTrimming>) -> Self {
+        self.trimming = trimming.into_reactive();
+        self
+    }
+
+    pub fn alignment(mut self, alignment: impl IntoReactive<TextAlignment>) -> Self {
+        self.alignment = alignment.into_reactive();
+        self
+    }
+
+    pub fn mnemonic(mut self, enabled: impl IntoReactive<bool>) -> Self {
+        self.mnemonic = enabled.into_reactive();
+        self
+    }
+
+    pub fn underline(mut self, enabled: impl IntoReactive<bool>) -> Self {
+        self.underline = enabled.into_reactive();
+        self
+    }
+
+    pub fn strikethrough(mut self, enabled: impl IntoReactive<bool>) -> Self {
+        self.strikethrough = enabled.into_reactive();
+        self
+    }
+
+    pub fn selectable(mut self, enabled: impl IntoReactive<bool>) -> Self {
+        self.selectable = enabled.into_reactive();
+        self
+    }
+}
+
+fn parse_mnemonic(input: &str) -> (String, Option<usize>) {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    let mut underline_char_idx = None;
+    let mut idx = 0;
+    while let Some(ch) = chars.next() {
+        if ch == '_' {
+            if let Some(&next) = chars.peek() {
+                chars.next();
+                if next == '_' {
+                    out.push('_');
+                    idx += 1;
+                } else {
+                    if underline_char_idx.is_none() {
+                        underline_char_idx = Some(idx);
+                    }
+                    out.push(next);
+                    idx += 1;
+                }
+            }
+        } else {
+            out.push(ch);
+            idx += 1;
+        }
+    }
+    (out, underline_char_idx)
+}
+
+fn wrap_lines(text: &str, max_width: f64, char_w: f64, wrapping: TextWrapping) -> Vec<String> {
+    if wrapping == TextWrapping::NoWrap || !max_width.is_finite() || char_w <= 0.0 {
+        return text.lines().map(ToString::to_string).collect();
+    }
+    let max_chars = (max_width / char_w).floor().max(1.0) as usize;
+    let mut lines = Vec::new();
+    for para in text.split('\n') {
+        let mut current = String::new();
+        for word in para.split_whitespace() {
+            if current.is_empty() {
+                if word.chars().count() > max_chars && wrapping == TextWrapping::Wrap {
+                    for chunk in word.chars().collect::<Vec<_>>().chunks(max_chars) {
+                        lines.push(chunk.iter().collect());
+                    }
+                } else {
+                    current.push_str(word);
+                }
+            } else if current.chars().count() + 1 + word.chars().count() <= max_chars {
+                current.push(' ');
+                current.push_str(word);
+            } else {
+                lines.push(std::mem::take(&mut current));
+                current.push_str(word);
+            }
+        }
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
+pub(crate) fn trim_line(line: &str, max_width: f64, char_w: f64, trimming: TextTrimming) -> String {
+    if trimming == TextTrimming::None || !max_width.is_finite() || char_w <= 0.0 {
+        return line.to_string();
+    }
+    let max_chars = (max_width / char_w).floor().max(1.0) as usize;
+    let count = line.chars().count();
+    if count <= max_chars {
+        return line.to_string();
+    }
+    if max_chars <= 3 {
+        return "...".chars().take(max_chars).collect();
+    }
+    let keep = max_chars - 3;
+    let prefix: String = line.chars().take(keep).collect();
+    if trimming == TextTrimming::WordEllipsis {
+        if let Some(pos) = prefix.rfind(' ') {
+            return format!("{}...", &prefix[..pos]);
+        }
+    }
+    format!("{prefix}...")
+}
+
+struct TextBlockWidget {
+    source: TextBlock,
+    raw_text: String,
+    display_text: String,
+    mnemonic_idx: Option<usize>,
+    font_size: f64,
+    font: FontSpec,
+    color: Option<Color>,
+    wrapping: TextWrapping,
+    trimming: TextTrimming,
+    alignment: TextAlignment,
+    mnemonic: bool,
+    underline: bool,
+    strikethrough: bool,
+    selectable: bool,
+    selected_all: bool,
+    layout_changed: bool,
+    cached_lines: Vec<String>,
+    char_w: f64,
+}
+
+impl View for TextBlock {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        tree.insert_widget(
+            TextBlockWidget {
+                source: self,
+                raw_text: String::new(),
+                display_text: String::new(),
+                mnemonic_idx: None,
+                font_size: 14.0,
+                font: FontSpec::default(),
+                color: None,
+                wrapping: TextWrapping::NoWrap,
+                trimming: TextTrimming::None,
+                alignment: TextAlignment::Left,
+                mnemonic: false,
+                underline: false,
+                strikethrough: false,
+                selectable: false,
+                selected_all: false,
+                layout_changed: false,
+                cached_lines: Vec::new(),
+                char_w: 8.0,
+            },
+            SmallVec::new(),
+        )
+    }
+}
+
+impl Widget for TextBlockWidget {
+    fn reactive_invalidation(&self) -> ReactiveInvalidation {
+        if self.layout_changed {
+            ReactiveInvalidation::Layout
+        } else {
+            ReactiveInvalidation::PaintOnly
+        }
+    }
+
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        reactive::track_reads(|| {
+            let text = self.source.text.eval();
+            let mnemonic = self.source.mnemonic.eval();
+            let text_or_mnemonic_changed = text != self.raw_text || mnemonic != self.mnemonic;
+            if text_or_mnemonic_changed {
+                self.raw_text = text;
+                let (display, mnemonic_idx) = if mnemonic {
+                    parse_mnemonic(&self.raw_text)
+                } else {
+                    (self.raw_text.clone(), None)
+                };
+                self.display_text = display;
+                self.mnemonic_idx = mnemonic_idx;
+                self.mnemonic = mnemonic;
+            }
+            self.layout_changed = text_or_mnemonic_changed
+                | self.source.font_size.update(&mut self.font_size)
+                | self.source.font_family.update(&mut self.font.family)
+                | self.source.font_weight.update(&mut self.font.weight)
+                | self.source.wrapping.update(&mut self.wrapping)
+                | self.source.trimming.update(&mut self.trimming)
+                | self.source.alignment.update(&mut self.alignment);
+            self.layout_changed
+                | self.source.color.update(&mut self.color)
+                | self.source.underline.update(&mut self.underline)
+                | self.source.strikethrough.update(&mut self.strikethrough)
+                | self.source.selectable.update(&mut self.selectable)
+        })
+    }
+
+    fn cursor(&self) -> Option<CursorType> {
+        self.selectable.then_some(CursorType::Text)
+    }
+
+    fn measure(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        _children: &[NodeId],
+        constraints: BoxConstraints,
+    ) -> Size {
+        let sample = cx.measure_text("MMMMMMMMMM", self.font_size);
+        self.char_w = (sample.width / 10.0).max(self.font_size * 0.45);
+        let raw_lines = wrap_lines(
+            &self.display_text,
+            constraints.max.width,
+            self.char_w,
+            self.wrapping,
+        );
+        self.cached_lines = raw_lines
+            .into_iter()
+            .map(|l| trim_line(&l, constraints.max.width, self.char_w, self.trimming))
+            .collect();
+        let line_h = self.font_size * 1.38;
+        let max_w = self
+            .cached_lines
+            .iter()
+            .map(|l| cx.measure_text(l, self.font_size).width)
+            .fold(0.0_f64, f64::max);
+        let total_h = (self.cached_lines.len().max(1) as f64) * line_h;
+        constraints.constrain(Size::new(max_w, total_h))
+    }
+
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
+        let theme = *cx.theme();
+        let col = self.color.unwrap_or(theme.text);
+        let line_h = self.font_size * 1.38;
+
+        if self.selected_all {
+            let sel_bg = Color::rgba(theme.accent.r, theme.accent.g, theme.accent.b, 60);
+            cx.fill_rect(bounds, sel_bg);
+        }
+
+        for (i, line) in self.cached_lines.iter().enumerate() {
+            let est_w = (line.chars().count() as f64) * self.char_w;
+            let x = match self.alignment {
+                TextAlignment::Left => bounds.x0,
+                TextAlignment::Center => bounds.x0 + ((bounds.width() - est_w) * 0.5).max(0.0),
+                TextAlignment::Right => bounds.x0 + (bounds.width() - est_w).max(0.0),
+            };
+            let y = bounds.y0 + i as f64 * line_h;
+            cx.draw_text_styled(
+                line.clone(),
+                Point::new(x, y),
+                self.font_size,
+                self.font.clone(),
+                col,
+            );
+
+            if self.underline {
+                let uy = y + self.font_size + 1.5;
+                cx.draw_line(
+                    Point::new(x, uy),
+                    Point::new(x + est_w.min(bounds.width()), uy),
+                    col,
+                    1.0,
+                );
+            }
+            if self.strikethrough {
+                let sy = y + self.font_size * 0.55;
+                cx.draw_line(
+                    Point::new(x, sy),
+                    Point::new(x + est_w.min(bounds.width()), sy),
+                    col,
+                    1.0,
+                );
+            }
+            if i == 0 {
+                if let Some(m_idx) = self.mnemonic_idx {
+                    let mx0 = x + m_idx as f64 * self.char_w;
+                    let uy = y + self.font_size + 1.5;
+                    cx.draw_line(
+                        Point::new(mx0, uy),
+                        Point::new(mx0 + self.char_w, uy),
+                        col,
+                        1.2,
+                    );
+                }
+            }
+        }
+    }
+
+    fn event(
+        &mut self,
+        cx: &mut Cx<'_>,
+        event: &Event,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Propagation {
+        if !self.selectable {
+            return Propagation::Continue;
+        }
+        if let Event::PointerDown {
+            button: MouseButton::Left,
+            ..
+        } = *event
+        {
+            self.selected_all = !self.selected_all;
+            if self.selected_all {
+                cx.clipboard_set(&self.display_text);
+            }
+            cx.request_paint();
+            return Propagation::Stop;
+        }
+        Propagation::Continue
+    }
+
+    #[cfg(feature = "a11y")]
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
+        let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Label);
+        node.set_value(self.display_text.clone());
+        Some(node)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// MarkupTextBlock / Run — inline styled & clickable rich text spans
+// ---------------------------------------------------------------------------
+
+/// A single styled span inside a [`MarkupTextBlock`].
+pub struct Run {
+    pub text: String,
+    pub font: FontSpec,
+    pub color: Option<Color>,
+    pub underline: bool,
+    pub strikethrough: bool,
+    pub on_click: Option<Box<dyn FnMut(&mut Cx<'_>)>>,
+}
+
+impl Run {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            font: FontSpec::default(),
+            color: None,
+            underline: false,
+            strikethrough: false,
+            on_click: None,
+        }
+    }
+
+    pub fn bold(mut self) -> Self {
+        self.font.weight = FontWeight::Bold;
+        self
+    }
+
+    pub fn monospace(mut self) -> Self {
+        self.font.family = FontFamily::Monospace;
+        self
+    }
+
+    pub fn color(mut self, color: Color) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    pub fn underline(mut self) -> Self {
+        self.underline = true;
+        self
+    }
+
+    pub fn strikethrough(mut self) -> Self {
+        self.strikethrough = true;
+        self
+    }
+
+    pub fn link(mut self, on_click: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
+        self.underline = true;
+        self.on_click = Some(Box::new(on_click));
+        self
+    }
+}
+
+pub enum MarkupSource {
+    Static(Vec<Run>),
+    Dynamic(std::rc::Rc<dyn Fn() -> Vec<Run> + 'static>),
+}
+
+pub trait IntoMarkupSource {
+    fn into_markup_source(self) -> MarkupSource;
+}
+
+impl IntoMarkupSource for Vec<Run> {
+    fn into_markup_source(self) -> MarkupSource {
+        MarkupSource::Static(self)
+    }
+}
+
+impl<F: Fn() -> Vec<Run> + 'static> IntoMarkupSource for F {
+    fn into_markup_source(self) -> MarkupSource {
+        MarkupSource::Dynamic(std::rc::Rc::new(self))
+    }
+}
+
+pub struct MarkupTextBlock {
+    runs: MarkupSource,
+    font_size: ReactiveProp<f64>,
+}
+
+pub fn markup_text_block(runs: impl IntoMarkupSource) -> MarkupTextBlock {
+    MarkupTextBlock {
+        runs: runs.into_markup_source(),
+        font_size: ReactiveProp::Static(14.0),
+    }
+}
+
+impl MarkupTextBlock {
+    pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
+        self.font_size = size.into_reactive().map(|size| size.max(1.0));
+        self
+    }
+}
+
+struct MarkupTextBlockWidget {
+    source_runs: Option<std::rc::Rc<dyn Fn() -> Vec<Run> + 'static>>,
+    source_font_size: ReactiveProp<f64>,
+    runs: Vec<Run>,
+    font_size: f64,
+    layout_changed: bool,
+    run_rects: Vec<(usize, Rect)>,
+}
+
+impl View for MarkupTextBlock {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        let (source_runs, runs) = match self.runs {
+            MarkupSource::Static(runs) => (None, runs),
+            MarkupSource::Dynamic(read) => (Some(read), Vec::new()),
+        };
+        tree.insert_widget(
+            MarkupTextBlockWidget {
+                source_runs,
+                source_font_size: self.font_size,
+                runs,
+                font_size: 14.0,
+                layout_changed: false,
+                run_rects: Vec::new(),
+            },
+            SmallVec::new(),
+        )
+    }
+}
+
+impl Widget for MarkupTextBlockWidget {
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        reactive::track_reads(|| {
+            let runs_changed = if let Some(read) = &self.source_runs {
+                self.runs = read();
+                true
+            } else {
+                false
+            };
+            self.layout_changed = runs_changed | self.source_font_size.update(&mut self.font_size);
+            self.layout_changed
+        })
+    }
+
+    fn measure(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        _children: &[NodeId],
+        constraints: BoxConstraints,
+    ) -> Size {
+        let line_h = self.font_size * 1.4;
+        let max_w = constraints.max.width;
+        let mut x = 0.0_f64;
+        let mut y = 0.0_f64;
+        let mut used_w = 0.0_f64;
+        self.run_rects.clear();
+
+        for (idx, run) in self.runs.iter().enumerate() {
+            let sz = cx.measure_text(&run.text, self.font_size);
+            if x > 0.0 && x + sz.width > max_w {
+                x = 0.0;
+                y += line_h;
+            }
+            self.run_rects.push((
+                idx,
+                Rect::from_origin_size(Point::new(x, y), Size::new(sz.width, line_h)),
+            ));
+            x += sz.width;
+            used_w = used_w.max(x);
+        }
+        constraints.constrain(Size::new(used_w, y + line_h))
+    }
+
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
+        let theme = *cx.theme();
+        for &(idx, rel) in &self.run_rects {
+            let run = &self.runs[idx];
+            let pos = Point::new(bounds.x0 + rel.x0, bounds.y0 + rel.y0);
+            let col = run.color.unwrap_or_else(|| {
+                if run.on_click.is_some() {
+                    theme.accent
+                } else {
+                    theme.text
+                }
+            });
+            cx.draw_text_styled(run.text.clone(), pos, self.font_size, run.font.clone(), col);
+            if run.underline {
+                let uy = pos.y + self.font_size + 1.5;
+                cx.draw_line(
+                    Point::new(pos.x, uy),
+                    Point::new(pos.x + rel.width(), uy),
+                    col,
+                    1.0,
+                );
+            }
+            if run.strikethrough {
+                let sy = pos.y + self.font_size * 0.55;
+                cx.draw_line(
+                    Point::new(pos.x, sy),
+                    Point::new(pos.x + rel.width(), sy),
+                    col,
+                    1.0,
+                );
+            }
+        }
+    }
+
+    fn event(
+        &mut self,
+        cx: &mut Cx<'_>,
+        event: &Event,
+        bounds: Rect,
+        _state: NodeFlags,
+    ) -> Propagation {
+        if let Event::PointerDown {
+            pos,
+            button: MouseButton::Left,
+            ..
+        } = *event
+        {
+            let local = Point::new(pos.x - bounds.x0, pos.y - bounds.y0);
+            for &(idx, rel) in &self.run_rects {
+                if rel.contains(local) {
+                    if let Some(cb) = self.runs[idx].on_click.as_mut() {
+                        cb(cx);
+                        cx.request_paint();
+                        return Propagation::Stop;
+                    }
+                }
+            }
+        }
+        Propagation::Continue
+    }
+}

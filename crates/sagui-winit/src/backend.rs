@@ -4,9 +4,15 @@ use sagui_core::color::Color;
 use sagui_core::geometry::Rect;
 use sagui_core::render::{RenderList, TextMeasurer};
 use std::sync::Arc;
+#[cfg(feature = "sw")]
+use web_time::Instant;
 use winit::window::Window;
 
-#[cfg(any(feature = "sw", all(feature = "gdi", windows), all(feature = "d2d", windows)))]
+#[cfg(any(
+    feature = "sw",
+    all(feature = "gdi", windows),
+    all(feature = "d2d", windows)
+))]
 use sagui_core::render::Renderer as _;
 
 /// Selects which rendering backend `WinitPlatformHost` uses for windows.
@@ -105,13 +111,15 @@ pub(crate) enum WindowRenderer {
         hwnd: isize,
     },
     #[cfg(all(feature = "d2d", windows))]
-    Direct2D {
-        renderer: sagui_d2d::D2dRenderer,
-    },
+    Direct2D { renderer: sagui_d2d::D2dRenderer },
     #[cfg(feature = "wgpu")]
-    Wgpu {
-        renderer: sagui_wgpu::WgpuRenderer,
-    },
+    Wgpu { renderer: sagui_wgpu::WgpuRenderer },
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct RenderFrameTimings {
+    pub rasterize_us: f64,
+    pub present_us: f64,
 }
 
 impl WindowRenderer {
@@ -122,8 +130,16 @@ impl WindowRenderer {
         height: u32,
         font_family: Option<String>,
         font_bytes: Option<Arc<[u8]>>,
+        language_tag: Option<&str>,
     ) -> Option<Self> {
-        let _ = (&window, width, height, &font_family, &font_bytes);
+        let _ = (
+            &window,
+            width,
+            height,
+            &font_family,
+            &font_bytes,
+            language_tag,
+        );
         match backend {
             #[cfg(feature = "sw")]
             RenderBackend::Software => {
@@ -154,11 +170,12 @@ impl WindowRenderer {
                     RawWindowHandle::Win32(h) => h.hwnd.get(),
                     _ => return None,
                 };
-                let renderer = sagui_d2d::D2dRenderer::with_default_family(
+                let renderer = sagui_d2d::D2dRenderer::with_default_family_and_locale(
                     hwnd,
                     width.max(1),
                     height.max(1),
                     font_family,
+                    language_tag.unwrap_or("en-US"),
                 )
                 .ok()?;
                 Some(Self::Direct2D { renderer })
@@ -177,6 +194,14 @@ impl WindowRenderer {
         }
     }
 
+    pub(crate) fn set_language_tag(&mut self, language_tag: Option<&str>) {
+        #[cfg(all(feature = "d2d", windows))]
+        if let Self::Direct2D { renderer } = self {
+            renderer.set_language_tag(language_tag.unwrap_or("en-US"));
+        }
+        let _ = language_tag;
+    }
+
     pub(crate) fn render_frame(
         &mut self,
         width: u32,
@@ -185,8 +210,9 @@ impl WindowRenderer {
         clear: Color,
         dirty: Option<Rect>,
         list: &RenderList,
+        timings: Option<&mut RenderFrameTimings>,
     ) {
-        let _ = (width, height, scale, clear, dirty, list);
+        let _ = (width, height, scale, clear, dirty, list, &timings);
         match self {
             #[cfg(feature = "sw")]
             Self::Software {
@@ -194,9 +220,12 @@ impl WindowRenderer {
                 surface,
                 last_size,
             } => {
+                let phase_start = Instant::now();
                 renderer.begin_frame_dirty(width, height, scale, clear, dirty);
                 renderer.replay(list);
                 renderer.end_frame();
+                let rasterize_us = phase_start.elapsed().as_secs_f64() * 1e6;
+                let phase_start = Instant::now();
                 if let (Some(w), Some(h)) = (
                     std::num::NonZeroU32::new(width),
                     std::num::NonZeroU32::new(height),
@@ -206,9 +235,43 @@ impl WindowRenderer {
                         *last_size = (width, height);
                     }
                     if let Ok(mut buffer) = surface.buffer_mut() {
-                        renderer.copy_to_softbuffer(&mut buffer);
-                        let _ = buffer.present();
+                        let damage = dirty.and_then(|rect| {
+                            let x0 = (rect.x0 * scale).floor().clamp(0.0, width as f64) as u32;
+                            let y0 = (rect.y0 * scale).floor().clamp(0.0, height as f64) as u32;
+                            let x1 = (rect.x1 * scale).ceil().clamp(0.0, width as f64) as u32;
+                            let y1 = (rect.y1 * scale).ceil().clamp(0.0, height as f64) as u32;
+                            let w = x1.saturating_sub(x0);
+                            let h = y1.saturating_sub(y0);
+                            Some((
+                                sagui_sw::softbuffer::Rect {
+                                    x: x0,
+                                    y: y0,
+                                    width: std::num::NonZeroU32::new(w)?,
+                                    height: std::num::NonZeroU32::new(h)?,
+                                },
+                                w as usize,
+                                h as usize,
+                            ))
+                        });
+                        if let Some((damage, copy_w, copy_h)) = damage {
+                            renderer.copy_rect_to_softbuffer(
+                                &mut buffer,
+                                damage.x as usize,
+                                damage.y as usize,
+                                copy_w,
+                                copy_h,
+                                width as usize,
+                            );
+                            let _ = buffer.present_with_damage(&[damage]);
+                        } else if dirty.is_none() {
+                            renderer.copy_to_softbuffer(&mut buffer);
+                            let _ = buffer.present();
+                        }
                     }
+                }
+                if let Some(timings) = timings {
+                    timings.rasterize_us = rasterize_us;
+                    timings.present_us = phase_start.elapsed().as_secs_f64() * 1e6;
                 }
             }
             #[cfg(all(feature = "gdi", windows))]

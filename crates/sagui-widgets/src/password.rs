@@ -1,46 +1,46 @@
 //! Masked password input control (`PasswordBox`) with clickable Show/Hide toggle.
 
+use crate::label::{IntoTextSource, TextSource};
 use crate::text_edit::SingleLineEditor;
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::RwSignal;
+use sagui_core::localization::{Localization, Message};
+use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
 pub struct PasswordBox {
     text: RwSignal<String>,
-    placeholder: String,
+    placeholder: TextSource,
     font_size: f64,
-    width: f64,
+    width: ReactiveProp<f64>,
     padding: Insets,
     mask_char: char,
-    out_id: Option<*mut NodeId>,
 }
 
 /// Creates a masked single-line `PasswordBox` with a built-in Show/Hide toggle button.
 pub fn password_box(text: RwSignal<String>) -> PasswordBox {
     PasswordBox {
         text,
-        placeholder: String::new(),
+        placeholder: "".into_text_source(),
         font_size: 14.0,
-        width: 240.0,
+        width: 240.0.into_reactive(),
         padding: Insets::new(10.0, 7.0, 10.0, 7.0),
         mask_char: '•',
-        out_id: None,
     }
 }
 
 impl PasswordBox {
-    pub fn placeholder(mut self, text: impl Into<String>) -> Self {
-        self.placeholder = text.into();
+    pub fn placeholder(mut self, text: impl IntoTextSource) -> Self {
+        self.placeholder = text.into_text_source();
         self
     }
 
-    pub fn width(mut self, width: f64) -> Self {
-        self.width = width;
+    pub fn width(mut self, width: impl IntoReactive<f64>) -> Self {
+        self.width = width.into_reactive();
         self
     }
 
@@ -48,17 +48,16 @@ impl PasswordBox {
         self.mask_char = ch;
         self
     }
-
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
-        self
-    }
 }
 
 struct PasswordBoxWidget {
+    locale: Localization,
     editor: SingleLineEditor,
+    placeholder_source: TextSource,
     placeholder: String,
+    width_prop: ReactiveProp<f64>,
     width: f64,
+    layout_changed: bool,
     mask_char: char,
     revealed: bool,
     toggle_width: f64,
@@ -66,25 +65,27 @@ struct PasswordBoxWidget {
 
 impl View for PasswordBox {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let id = tree.insert_widget(
+        tree.insert_widget(
             PasswordBoxWidget {
+                locale: tree.localization().clone(),
                 editor: SingleLineEditor::new(self.text, self.font_size, self.padding),
-                placeholder: self.placeholder,
-                width: self.width,
+                placeholder_source: self.placeholder,
+                placeholder: String::new(),
+                width_prop: self.width,
+                width: 240.0,
+                layout_changed: false,
                 mask_char: self.mask_char,
                 revealed: false,
                 toggle_width: 44.0,
             },
             SmallVec::new(),
-        );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
-        }
-        id
+        )
     }
 }
 
 impl PasswordBoxWidget {
+    const TOGGLE_FONT_SIZE: f64 = 11.5;
+
     fn display_text(&self) -> String {
         if self.revealed {
             self.editor.cached_text().to_owned()
@@ -106,12 +107,35 @@ impl PasswordBoxWidget {
 }
 
 impl Widget for PasswordBoxWidget {
+    fn localization_changed(&mut self, localization: &Localization) {
+        self.locale = localization.clone();
+    }
+
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
     }
 
+    fn reactive_invalidation(&self) -> ReactiveInvalidation {
+        if self.layout_changed {
+            ReactiveInvalidation::Layout
+        } else {
+            ReactiveInvalidation::PaintOnly
+        }
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        self.editor.update_reactive()
+        let (mut changed, mut deps) = self.editor.update_reactive();
+        let (prop_changed, pdeps) = reactive::track_reads(|| {
+            let next_ph = self.placeholder_source.eval();
+            let ph_changed = next_ph != self.placeholder;
+            self.placeholder = next_ph;
+            let width_changed = self.width_prop.update(&mut self.width);
+            self.layout_changed = width_changed;
+            ph_changed || width_changed
+        });
+        deps.extend(pdeps);
+        changed |= prop_changed;
+        (changed, deps)
     }
 
     fn measure(
@@ -124,6 +148,14 @@ impl Widget for PasswordBoxWidget {
         let display = self.display_text();
         self.editor
             .recompute_char_offsets(&display, |s| cx.measure_text(s, font_size));
+        self.toggle_width = [Message::PasswordShow, Message::PasswordHide]
+            .into_iter()
+            .map(|key| {
+                cx.measure_text(self.locale.message(key), Self::TOGGLE_FONT_SIZE)
+                    .width
+                    + 12.0
+            })
+            .fold(44.0, f64::max);
         let w = self.width.min(constraints.max.width);
         let h = self.editor.line_height + self.editor.padding.y_value();
         Size::new(w, h)
@@ -141,8 +173,13 @@ impl Widget for PasswordBoxWidget {
         );
 
         let toggle = self.toggle_rect(bounds);
-        let lbl = if self.revealed { "Hide" } else { "Show" };
-        let lbl_size = 11.5;
+        let key = if self.revealed {
+            Message::PasswordHide
+        } else {
+            Message::PasswordShow
+        };
+        let lbl = self.locale.message(key);
+        let lbl_size = Self::TOGGLE_FONT_SIZE;
         let ly = bounds.y0 + (bounds.height() - lbl_size * 1.2) * 0.5;
         cx.draw_text(
             lbl,
@@ -186,9 +223,12 @@ impl Widget for PasswordBoxWidget {
     }
 
     #[cfg(feature = "a11y")]
-    fn accessibility(&self, _bounds: Rect, _state: NodeFlags) -> Option<sagui_core::accesskit::Node> {
-        let mut node =
-            sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::PasswordInput);
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
+        let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::PasswordInput);
         if !self.placeholder.is_empty() {
             node.set_placeholder(self.placeholder.clone());
         }

@@ -1,35 +1,40 @@
 //! Framed container (`GroupBox`) with an inline header label on its top border.
 
+use crate::label::{IntoTextSource, TextSource};
+use rustc_hash::FxHashSet;
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
-use sagui_core::id::NodeId;
+use sagui_core::id::{NodeId, SignalId};
+use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
 
 pub struct GroupBox<V: View> {
-    title: String,
+    title: TextSource,
     child: V,
-    padding: Insets,
+    padding: ReactiveProp<Insets>,
 }
 
 /// Framed container with an inline header label on its top border.
-pub fn group_box<V: View>(title: impl Into<String>, child: V) -> GroupBox<V> {
+pub fn group_box<V: View>(title: impl IntoTextSource, child: V) -> GroupBox<V> {
     GroupBox {
-        title: title.into(),
+        title: title.into_text_source(),
         child,
-        padding: Insets::uniform(12.0),
+        padding: Insets::uniform(12.0).into_reactive(),
     }
 }
 
 impl<V: View> GroupBox<V> {
-    pub fn padding(mut self, padding: Insets) -> Self {
-        self.padding = padding;
+    pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
+        self.padding = padding.into_reactive();
         self
     }
 }
 
 struct GroupBoxWidget {
+    title_source: TextSource,
     title: String,
+    padding_prop: ReactiveProp<Insets>,
     padding: Insets,
     title_size: Size,
 }
@@ -39,8 +44,10 @@ impl<V: View> View for GroupBox<V> {
         let child_id = self.child.build(tree);
         tree.insert_widget(
             GroupBoxWidget {
-                title: self.title,
-                padding: self.padding,
+                title_source: self.title,
+                title: String::new(),
+                padding_prop: self.padding,
+                padding: Insets::uniform(12.0),
                 title_size: Size::ZERO,
             },
             smallvec![child_id],
@@ -49,6 +56,19 @@ impl<V: View> View for GroupBox<V> {
 }
 
 impl Widget for GroupBoxWidget {
+    fn reactive_invalidation(&self) -> ReactiveInvalidation {
+        ReactiveInvalidation::Layout
+    }
+
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        reactive::track_reads(|| {
+            let next_title = self.title_source.eval();
+            let title_changed = next_title != self.title;
+            self.title = next_title;
+            let pad_changed = self.padding_prop.update(&mut self.padding);
+            title_changed || pad_changed
+        })
+    }
     fn measure(
         &mut self,
         cx: &mut TreeLayoutCx<'_>,
@@ -106,5 +126,16 @@ impl Widget for GroupBoxWidget {
             12.5,
             theme.muted_text,
         );
+    }
+
+    #[cfg(feature = "a11y")]
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
+        let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Group);
+        node.set_label(self.title.clone());
+        Some(node)
     }
 }

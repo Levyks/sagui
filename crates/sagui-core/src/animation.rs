@@ -3,7 +3,148 @@
 //! Powered by `web_time::Duration` so live desktop apps and headless `VirtualClock` tests
 //! drive identical deterministic interpolation with zero wall-clock sleeps.
 
+use crate::color::Color;
+use crate::geometry::{Point, Rect, Size};
 use web_time::Duration;
+
+/// Linear interpolation trait (equivalent to MewUI's `Lerp` / `TypeLerp`).
+pub trait Lerp: Sized {
+    fn lerp(&self, other: &Self, t: f64) -> Self;
+}
+
+impl Lerp for f64 {
+    #[inline]
+    fn lerp(&self, other: &Self, t: f64) -> Self {
+        self + (other - self) * t
+    }
+}
+
+impl Lerp for f32 {
+    #[inline]
+    fn lerp(&self, other: &Self, t: f64) -> Self {
+        self + (other - self) * (t as f32)
+    }
+}
+
+impl Lerp for Color {
+    #[inline]
+    fn lerp(&self, other: &Self, t: f64) -> Self {
+        let mix = |a: u8, b: u8| ((a as f64) + (b as f64 - a as f64) * t).clamp(0.0, 255.0) as u8;
+        Color::rgba(
+            mix(self.r, other.r),
+            mix(self.g, other.g),
+            mix(self.b, other.b),
+            mix(self.a, other.a),
+        )
+    }
+}
+
+impl Lerp for Point {
+    #[inline]
+    fn lerp(&self, other: &Self, t: f64) -> Self {
+        Point::new(self.x.lerp(&other.x, t), self.y.lerp(&other.y, t))
+    }
+}
+
+impl Lerp for Size {
+    #[inline]
+    fn lerp(&self, other: &Self, t: f64) -> Self {
+        Size::new(
+            self.width.lerp(&other.width, t),
+            self.height.lerp(&other.height, t),
+        )
+    }
+}
+
+impl Lerp for Rect {
+    #[inline]
+    fn lerp(&self, other: &Self, t: f64) -> Self {
+        Rect::new(
+            self.x0.lerp(&other.x0, t),
+            self.y0.lerp(&other.y0, t),
+            self.x1.lerp(&other.x1, t),
+            self.y1.lerp(&other.y1, t),
+        )
+    }
+}
+
+/// A single stop on a [`KeyframeTrack`] or [`DiscreteKeyframeTrack`].
+#[derive(Debug, Clone)]
+pub struct Keyframe<T> {
+    pub at: f64,
+    pub value: T,
+    pub easing: Easing,
+}
+
+impl<T> Keyframe<T> {
+    pub fn new(at: f64, value: T, easing: Easing) -> Self {
+        Self {
+            at: at.clamp(0.0, 1.0),
+            value,
+            easing,
+        }
+    }
+}
+
+/// Multi-stop smoothly interpolated keyframe track (equivalent to MewUI's `KeyframeTrack<T>`).
+#[derive(Debug, Clone)]
+pub struct KeyframeTrack<T> {
+    frames: Vec<Keyframe<T>>,
+}
+
+impl<T: Lerp + Clone> KeyframeTrack<T> {
+    pub fn new(mut frames: Vec<Keyframe<T>>) -> Self {
+        frames.sort_by(|a, b| a.at.total_cmp(&b.at));
+        Self { frames }
+    }
+
+    pub fn sample(&self, t: f64) -> Option<T> {
+        let t = t.clamp(0.0, 1.0);
+        let first = self.frames.first()?;
+        if t <= first.at || self.frames.len() == 1 {
+            return Some(first.value.clone());
+        }
+        let last = self.frames.last()?;
+        if t >= last.at {
+            return Some(last.value.clone());
+        }
+        for pair in self.frames.windows(2) {
+            let (a, b) = (&pair[0], &pair[1]);
+            if t >= a.at && t <= b.at {
+                let span = (b.at - a.at).max(1e-9);
+                let local_t = b.easing.apply((t - a.at) / span);
+                return Some(a.value.lerp(&b.value, local_t));
+            }
+        }
+        Some(last.value.clone())
+    }
+}
+
+/// Multi-stop stepped keyframe track for non-interpolable values (equivalent to MewUI's `DiscreteKeyframeTrack<T>`).
+#[derive(Debug, Clone)]
+pub struct DiscreteKeyframeTrack<T> {
+    frames: Vec<(f64, T)>,
+}
+
+impl<T: Clone> DiscreteKeyframeTrack<T> {
+    pub fn new(mut frames: Vec<(f64, T)>) -> Self {
+        frames.sort_by(|a, b| a.0.total_cmp(&b.0));
+        Self { frames }
+    }
+
+    pub fn sample(&self, t: f64) -> Option<T> {
+        let t = t.clamp(0.0, 1.0);
+        let mut chosen = &self.frames.first()?.1;
+        for (at, val) in &self.frames {
+            if t >= *at {
+                chosen = val;
+            } else {
+                break;
+            }
+        }
+        Some(chosen.clone())
+    }
+}
 
 /// Easing curve for interpolated transitions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -6,6 +6,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 readme = "README.md"
 keywords = ["windows", "gdi", "gdiplus", "2d", "graphics"]
 categories = ["graphics", "rendering::graphics-api", "os::windows-apis"]

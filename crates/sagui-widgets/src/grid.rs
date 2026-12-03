@@ -1,6 +1,8 @@
+use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
-use sagui_core::id::NodeId;
+use sagui_core::id::{NodeId, SignalId};
+use sagui_core::reactive::{self, IntoReactive, Memo, ReactiveProp, ReadSignal, RwSignal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
@@ -18,6 +20,47 @@ pub enum GridLength {
 
 impl GridLength {
     pub const STAR: Self = Self::Star(1.0);
+}
+
+/// Conversion accepted by reactive grid row/column definition setters.
+pub trait IntoGridTracks {
+    fn into_grid_tracks(self) -> ReactiveProp<Vec<GridLength>>;
+}
+
+impl IntoGridTracks for Vec<GridLength> {
+    fn into_grid_tracks(self) -> ReactiveProp<Vec<GridLength>> {
+        ReactiveProp::Static(self)
+    }
+}
+
+impl<const N: usize> IntoGridTracks for [GridLength; N] {
+    fn into_grid_tracks(self) -> ReactiveProp<Vec<GridLength>> {
+        ReactiveProp::Static(self.to_vec())
+    }
+}
+
+impl IntoGridTracks for RwSignal<Vec<GridLength>> {
+    fn into_grid_tracks(self) -> ReactiveProp<Vec<GridLength>> {
+        self.into_reactive()
+    }
+}
+
+impl IntoGridTracks for ReadSignal<Vec<GridLength>> {
+    fn into_grid_tracks(self) -> ReactiveProp<Vec<GridLength>> {
+        self.into_reactive()
+    }
+}
+
+impl IntoGridTracks for Memo<Vec<GridLength>> {
+    fn into_grid_tracks(self) -> ReactiveProp<Vec<GridLength>> {
+        self.into_reactive()
+    }
+}
+
+impl<F: Fn() -> Vec<GridLength> + 'static> IntoGridTracks for F {
+    fn into_grid_tracks(self) -> ReactiveProp<Vec<GridLength>> {
+        ReactiveProp::Dynamic(std::rc::Rc::new(self))
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -129,73 +172,80 @@ impl_grid_tuple!(0: G0, 1: G1, 2: G2, 3: G3, 4: G4, 5: G5, 6: G6);
 impl_grid_tuple!(0: G0, 1: G1, 2: G2, 3: G3, 4: G4, 5: G5, 6: G6, 7: G7);
 
 pub struct Grid<C> {
-    rows: Vec<GridLength>,
-    cols: Vec<GridLength>,
-    row_spacing: f64,
-    col_spacing: f64,
-    padding: Insets,
-    background: Option<Color>,
+    rows: ReactiveProp<Vec<GridLength>>,
+    cols: ReactiveProp<Vec<GridLength>>,
+    row_spacing: ReactiveProp<f64>,
+    col_spacing: ReactiveProp<f64>,
+    padding: ReactiveProp<Insets>,
+    background: ReactiveProp<Option<Color>>,
     children: C,
 }
 
 /// Creates a WPF/MewUI-style `Grid` supporting `Px`, `Auto`, and `Star` rows/columns.
 pub fn grid<C: GridTuple>(children: C) -> Grid<C> {
     Grid {
-        rows: vec![GridLength::STAR],
-        cols: vec![GridLength::STAR],
-        row_spacing: 0.0,
-        col_spacing: 0.0,
-        padding: Insets::ZERO,
-        background: None,
+        rows: ReactiveProp::Static(vec![GridLength::STAR]),
+        cols: ReactiveProp::Static(vec![GridLength::STAR]),
+        row_spacing: ReactiveProp::Static(0.0),
+        col_spacing: ReactiveProp::Static(0.0),
+        padding: ReactiveProp::Static(Insets::ZERO),
+        background: ReactiveProp::Static(None),
         children,
     }
 }
 
 impl<C> Grid<C> {
-    pub fn rows(mut self, rows: impl Into<Vec<GridLength>>) -> Self {
-        self.rows = rows.into();
-        if self.rows.is_empty() {
-            self.rows.push(GridLength::STAR);
-        }
+    pub fn rows(mut self, rows: impl IntoGridTracks) -> Self {
+        self.rows = rows.into_grid_tracks().map(|rows| nonempty_tracks(rows));
         self
     }
 
-    pub fn columns(mut self, cols: impl Into<Vec<GridLength>>) -> Self {
-        self.cols = cols.into();
-        if self.cols.is_empty() {
-            self.cols.push(GridLength::STAR);
-        }
+    pub fn columns(mut self, cols: impl IntoGridTracks) -> Self {
+        self.cols = cols.into_grid_tracks().map(|cols| nonempty_tracks(cols));
         self
     }
 
-    pub fn spacing(mut self, spacing: f64) -> Self {
-        self.row_spacing = spacing;
-        self.col_spacing = spacing;
+    pub fn spacing(mut self, spacing: impl IntoReactive<f64> + Clone) -> Self {
+        self.row_spacing = spacing.clone().into_reactive();
+        self.col_spacing = spacing.into_reactive();
         self
     }
 
-    pub fn row_spacing(mut self, spacing: f64) -> Self {
-        self.row_spacing = spacing;
+    pub fn row_spacing(mut self, spacing: impl IntoReactive<f64>) -> Self {
+        self.row_spacing = spacing.into_reactive();
         self
     }
 
-    pub fn col_spacing(mut self, spacing: f64) -> Self {
-        self.col_spacing = spacing;
+    pub fn col_spacing(mut self, spacing: impl IntoReactive<f64>) -> Self {
+        self.col_spacing = spacing.into_reactive();
         self
     }
 
-    pub fn padding(mut self, padding: impl Into<Insets>) -> Self {
-        self.padding = padding.into();
+    pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
+        self.padding = padding.into_reactive();
         self
     }
 
-    pub fn background(mut self, color: Color) -> Self {
-        self.background = Some(color);
+    pub fn background(mut self, color: impl IntoReactive<Color>) -> Self {
+        self.background = color.into_reactive().map(Some);
         self
     }
 }
 
+fn nonempty_tracks(mut tracks: Vec<GridLength>) -> Vec<GridLength> {
+    if tracks.is_empty() {
+        tracks.push(GridLength::STAR);
+    }
+    tracks
+}
+
 struct GridWidget {
+    source_rows: ReactiveProp<Vec<GridLength>>,
+    source_cols: ReactiveProp<Vec<GridLength>>,
+    source_row_spacing: ReactiveProp<f64>,
+    source_col_spacing: ReactiveProp<f64>,
+    source_padding: ReactiveProp<Insets>,
+    source_background: ReactiveProp<Option<Color>>,
     rows: Vec<GridLength>,
     cols: Vec<GridLength>,
     row_spacing: f64,
@@ -212,12 +262,18 @@ impl<C: GridTuple> View for Grid<C> {
         let (ids, placements) = self.children.build_grid(tree);
         tree.insert_widget(
             GridWidget {
-                rows: self.rows,
-                cols: self.cols,
-                row_spacing: self.row_spacing,
-                col_spacing: self.col_spacing,
-                padding: self.padding,
-                background: self.background,
+                source_rows: self.rows,
+                source_cols: self.cols,
+                source_row_spacing: self.row_spacing,
+                source_col_spacing: self.col_spacing,
+                source_padding: self.padding,
+                source_background: self.background,
+                rows: vec![GridLength::STAR],
+                cols: vec![GridLength::STAR],
+                row_spacing: 0.0,
+                col_spacing: 0.0,
+                padding: Insets::ZERO,
+                background: None,
                 placements,
                 measured_col_widths: Vec::new(),
                 measured_row_heights: Vec::new(),
@@ -227,7 +283,12 @@ impl<C: GridTuple> View for Grid<C> {
     }
 }
 
-fn resolve_tracks(defs: &[GridLength], auto_sizes: &[f64], available: f64, spacing: f64) -> Vec<f64> {
+fn resolve_tracks(
+    defs: &[GridLength],
+    auto_sizes: &[f64],
+    available: f64,
+    spacing: f64,
+) -> Vec<f64> {
     let n = defs.len();
     let total_gap = if n > 1 { spacing * (n - 1) as f64 } else { 0.0 };
     let mut sizes = vec![0.0; n];
@@ -271,6 +332,17 @@ fn resolve_tracks(defs: &[GridLength], auto_sizes: &[f64], available: f64, spaci
 }
 
 impl Widget for GridWidget {
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        reactive::track_reads(|| {
+            self.source_rows.update(&mut self.rows)
+                | self.source_cols.update(&mut self.cols)
+                | self.source_row_spacing.update(&mut self.row_spacing)
+                | self.source_col_spacing.update(&mut self.col_spacing)
+                | self.source_padding.update(&mut self.padding)
+                | self.source_background.update(&mut self.background)
+        })
+    }
+
     fn measure(
         &mut self,
         cx: &mut TreeLayoutCx<'_>,
@@ -314,7 +386,8 @@ impl Widget for GridWidget {
 
         let inner_w = (constraints.max.width - self.padding.x_value()).max(0.0);
         let inner_h = (constraints.max.height - self.padding.y_value()).max(0.0);
-        self.measured_col_widths = resolve_tracks(&self.cols, &auto_cols, inner_w, self.col_spacing);
+        self.measured_col_widths =
+            resolve_tracks(&self.cols, &auto_cols, inner_w, self.col_spacing);
         self.measured_row_heights =
             resolve_tracks(&self.rows, &auto_rows, inner_h, self.row_spacing);
 
@@ -369,7 +442,10 @@ impl Widget for GridWidget {
             let r = p.row.min(row_heights.len() - 1);
             let c = p.col.min(col_widths.len() - 1);
             let size = self.cell_size(p, &col_widths, &row_heights);
-            cx.arrange_child(child, Rect::from_origin_size(Point::new(col_x[c], row_y[r]), size));
+            cx.arrange_child(
+                child,
+                Rect::from_origin_size(Point::new(col_x[c], row_y[r]), size),
+            );
         }
     }
 

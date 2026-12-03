@@ -1,4 +1,4 @@
-﻿//! Hit-testing, event routing, bubbling, and pending action execution for `UiTree`.
+//! Hit-testing, event routing, bubbling, and pending action execution for `UiTree`.
 
 use super::{Cx, ExternalPopupRequest, NodeFlags, Overlay, PendingAction, UiTree, WindowCommand};
 use crate::event::{Event, Key, Modifiers, MouseButton, Propagation};
@@ -29,38 +29,64 @@ impl UiTree {
 
     fn hit_test_node(&self, id: NodeId, point: Point) -> Option<NodeId> {
         let node = self.nodes.get(id)?;
-        if !node.bounds.contains(point) {
+        if !node.props.cached_visible || node.flags.contains(NodeFlags::DISABLED) {
             return None;
         }
-        let children_allowed = node
-            .widget
-            .as_ref()
-            .and_then(|w| w.child_clip_rect(node.bounds))
-            .is_none_or(|clip| clip.contains(point));
-
-        if children_allowed {
-            for (idx, &child) in node.children.iter().enumerate().rev() {
-                if node
-                    .widget
-                    .as_ref()
-                    .is_none_or(|w| w.is_child_visible(idx))
-                {
-                    if let Some(hit) = self.hit_test_node(child, point) {
-                        return Some(hit);
-                    }
+        // Children are traversed regardless of whether the point is inside this node's
+        // own bounds: painting does not implicitly clip children, so hit-testing must
+        // not either — otherwise visible overflow content becomes impossible to click,
+        // and paint/hit-test disagree (MewUI has the same contract: elements overflow
+        // their parents unless explicitly clipped, and hit-testing follows the visual).
+        // The ONLY hit-test clipping is the explicit per-child clip below.
+        // Per-child clips must agree with painting: a point outside the child's clip
+        // cannot hit that child (MewUI enforces the same per control, e.g. ScrollViewer
+        // rejects points outside the viewport even when children extend beyond it).
+        for (idx, &child) in node.children.iter().enumerate().rev() {
+            if !node.widget.as_ref().is_none_or(|w| w.is_child_visible(idx)) {
+                continue;
+            }
+            let child_allowed = node
+                .widget
+                .as_ref()
+                .and_then(|w| w.child_clip(node.bounds, idx))
+                .map(|c| c.rect)
+                .or(if node.props.cached_clip_to_bounds {
+                    Some(node.bounds)
+                } else {
+                    None
+                })
+                .is_none_or(|clip| clip.contains(point));
+            if child_allowed {
+                if let Some(hit) = self.hit_test_node(child, point) {
+                    return Some(hit);
                 }
             }
+        }
+        // The node itself can only be the hit target when the point is inside its own
+        // bounds (children above may still be hit outside them).
+        if !node.bounds.contains(point)
+            || node.widget.as_ref().is_some_and(|w| !w.hit_test_visible())
+        {
+            return None;
         }
         Some(id)
     }
 
     /// Routes an input event through hit-testing, focus/hover/press tracking, and bubbling.
     pub fn dispatch_event(&mut self, event: &Event) {
+        self.process_reactive_updates();
+        if self.needs_layout && self.viewport != crate::geometry::Size::ZERO {
+            self.layout(self.viewport);
+        }
+
         match *event {
             Event::PointerMove { pos, .. } => {
                 let hit = self.hit_test(pos);
                 if hit != self.hovered {
-                    let old_path = self.hovered.map(|id| self.ancestor_path(id)).unwrap_or_default();
+                    let old_path = self
+                        .hovered
+                        .map(|id| self.ancestor_path(id))
+                        .unwrap_or_default();
                     let new_path = hit.map(|id| self.ancestor_path(id)).unwrap_or_default();
                     if let Some(old) = self.hovered {
                         if let Some(node) = self.nodes.get_mut(old) {
@@ -146,6 +172,21 @@ impl UiTree {
                     self.process_reactive_updates();
                     return;
                 }
+                if let crate::command::InputMapMatch::Matched(cmd_id) = self
+                    .input_map
+                    .feed(crate::command::KeyChord::new(key, modifiers))
+                {
+                    if self.command_router.execute(&cmd_id) {
+                        self.process_reactive_updates();
+                        return;
+                    }
+                }
+                if let Some(overlay) = self.overlays.last() {
+                    if self.bubble_event(overlay.node, event) == Propagation::Stop {
+                        self.process_reactive_updates();
+                        return;
+                    }
+                }
                 let start = self.focused.or(self.root);
                 let handled = start
                     .map(|id| self.bubble_event(id, event) == Propagation::Stop)
@@ -158,12 +199,20 @@ impl UiTree {
                     }
                 }
             }
-            Event::KeyUp { .. } | Event::TextInput(_) => {
+            Event::KeyUp { .. } | Event::TextInput(_) | Event::Ime(_) => {
                 if let Some(start) = self.focused.or(self.root) {
                     self.bubble_event(start, event);
                 }
             }
-            Event::FocusGained | Event::FocusLost | Event::PointerLeave => {}
+            Event::PointerCancel => self.cancel_pointer_capture(),
+            Event::FocusGained | Event::FocusLost | Event::PointerLeave | Event::DragLeave => {}
+            Event::DragStart { pos, .. }
+            | Event::DragOver { pos, .. }
+            | Event::Drop { pos, .. } => {
+                if let Some(target) = self.hit_test(pos) {
+                    self.bubble_event(target, event);
+                }
+            }
             Event::FileDropped(_) => {
                 if let Some(root) = self.root {
                     self.dispatch_direct(root, event);
@@ -188,7 +237,8 @@ impl UiTree {
         let mut cur = Some(start);
         while let Some(id) = cur {
             let node = self.nodes.get(id)?;
-            if node.flags.contains(NodeFlags::FOCUSABLE) && !node.flags.contains(NodeFlags::DISABLED)
+            if node.flags.contains(NodeFlags::FOCUSABLE)
+                && !node.flags.contains(NodeFlags::DISABLED)
             {
                 return Some(id);
             }
@@ -241,17 +291,19 @@ impl UiTree {
                     keep_depth,
                 } => {
                     if self.external_popups {
-                        self.external_popup_requests.push(ExternalPopupRequest::Open {
-                            keep_depth,
-                            origin,
-                            builder,
-                        });
+                        self.external_popup_requests
+                            .push(ExternalPopupRequest::Open {
+                                keep_depth,
+                                origin,
+                                builder,
+                            });
                     } else {
                         self.trim_popups(keep_depth);
                         let popup_id = builder(self);
                         self.overlays.push(Overlay {
                             node: popup_id,
                             origin,
+                            owner: Some(id),
                         });
                         self.needs_layout = true;
                         self.needs_paint = true;
@@ -296,7 +348,7 @@ impl UiTree {
         }
 
         for id in path {
-            if self.dispatch_direct(id, event) == Propagation::Stop {
+            if self.can_interact(id) && self.dispatch_direct(id, event) == Propagation::Stop {
                 return Propagation::Stop;
             }
         }

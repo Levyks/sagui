@@ -1,0 +1,117 @@
+# sagui Layout, Overflow & Diagnostics Contract
+
+This document is the authoritative statement of how sagui handles layout overflow,
+clipping, scrolling, and diagnostics. It follows MewUI's philosophy — explicit,
+predictable layout contracts instead of magical automatic behavior — with sagui's
+own additions where MewUI is silent (notably overflow diagnostics).
+
+## The five rules
+
+1. **Nothing scrolls automatically.** A plain `vstack`/`hstack` that outgrows its
+   parent overflows — by design. If content is document-style or unbounded, wrap it
+   in `scroll_viewer(...)` explicitly. Rationale: nested scroll-region ambiguity,
+   wheel-routing unpredictability, and the fact that application chrome should be
+   fixed/flexible rather than scrollable. This matches MewUI and WPF exactly.
+
+2. **Nothing clips implicitly — but hit-testing agrees with painting.** Children may
+   paint outside their parent's bounds when not clipped (badges, shadows, decorative
+   overflow are legitimate). Because painting does not clip, hit-testing does not
+   either: visible overflow content remains clickable. What you see is what you can
+   click. The *only* clipping — for both paint and hit-test — is explicit:
+
+   | container | clips children? | mechanism |
+   |---|---|---|
+   | plain panels (h/vstack, grid, dock, wrap, uniform) | no by default | opt-in `.clip_to_bounds(..)` (reactive) |
+   | border/card | no by default | same opt-in |
+   | scroll viewer | yes — viewport bounds | semantic, always |
+   | splitter panes | yes — per-pane rect | semantic, always: content never crosses the divider |
+   | canvas / viewbox / dynamic containers | yes — bounds | semantic, always |
+   | tab/nav content hosts, toolbars, grid cells, dock regions | no | overflow there is a design error — see rule 5 |
+
+   Widget semantic clips take precedence over `clip_to_bounds` when both apply.
+   The window root is effectively clipped by the presentation surface itself.
+
+3. **Leaf controls respect their constraints.** `measure` never reports a desired
+   size larger than the offered constraints, and painting never inks outside the
+   arranged bounds. Implemented for: button, label, checkbox, radio, toggle switch,
+   segmented control, menu, combo box, tab headers, text inputs (via the shared
+   editor), image. Text that doesn't fit is hard-clipped by default; labels can opt
+   into `CharacterEllipsis`/`WordEllipsis` via `.trimming(...)`, which ellipsizes
+   using the measured average char width of the actual string.
+
+4. **Sizing is honest, constraints are first-class.** Every node supports reactive
+   `width/height/min_width/min_height/max_width/max_height` (`.size`, `.frame_size`,
+   `.min_size`, `.max_size`). Stacks measure children with the panel's cross-axis
+   constraint but an unbounded main axis — so stacks overflow in the scroll direction
+   by design, while children know their real cross-axis width (this is what engages
+   trimming/clipping correctly). Stacks report their true desired size even beyond
+   `constraints.max` — a deliberate deviation from strict MewUI clamping, because
+   scrolling and overflow diagnostics both depend on honest desired sizes.
+
+5. **Overflow is visible in development, not silent.** The DevTools HUD shows an
+   `overflow: N` line (red when nonzero): a count of visible arranged children whose
+   bounds escape their parent's bounds in containers that don't clip them. Clipped
+   overflow (scroll viewers, splitter panes) is containerized by contract and never
+   counts. Popups/overlays are excluded. Use it as a lint: nonzero means either a
+   missing `scroll_viewer`/`wrap_panel`, or a missing min-size constraint.
+
+## The splitter contract
+
+`hsplitter`/`vsplitter(ratio, ...)` keep the ratio compatibility API. The primary
+model is `hsplitter_lengths`/`vsplitter_lengths` with reactive `GridLength` panes:
+
+- `Px(n)` — fixed DIPs
+- `Auto` — sizes to the child's measured desired size
+- `Star(w)` — proportional share of remaining space
+
+Resolution: fixed panes take their sizes first, stars share the remainder. Then
+DIP constraints clamp: `min_first/min_second/max_first/max_second` with priority
+`min_first > min_second > max_first > max_second` when over-constrained — the first
+pane's minimum wins and the second shrinks honestly, never below zero. With no star
+panes the pair is fixed: leftover space stays empty, excess is clipped per pane.
+
+Dragging or arrow-key resizing (16 DIPs/press when focused) writes back: ratio mode
+updates the ratio clamped into the feasible range; lengths mode writes `Px` into the
+first pane and converts an `Auto` second pane to `Star(1)` — configured star/pixel
+second panes are *preserved*, a deliberate deviation from MewUI (which rewrites
+both). Capture loss (`PointerCancel`) ends drags. Each pane is clip-painted to its
+own rect, so content never bleeds across the divider.
+
+## The diagnostics contract (DevTools)
+
+DevTools are pull-based and compile-time gated (`devtools` Cargo feature, on by
+default; exclude with `--no-default-features` for minimal builds — zero cost):
+
+- The tree times its own layout/paint; hosts commit tick/rasterize/present phases
+  via `finish_frame`. Publishing happens once per completed frame, so paint-time
+  readers always see one coherent snapshot.
+- `FPS` is wall-clock presentation rate (correctly trends to 0 when idle — this is
+  a retained GUI); `cost`/`p95` are per-produced-frame times.
+- The HUD never writes to the reactive graph — no feedback loops. While visible it
+  drives continuous small-rect repaints through the animation tick; while hidden it
+  costs nothing. It is hit-test-invisible: clicks pass through to content beneath.
+- `overflow: N` is the sagui-only addition described in rule 5.
+
+## What sagui deliberately does NOT do
+
+- No automatic scrolling, shrinking, wrapping, or ellipsis — adaptivity is the
+  app author's explicit choice (`scroll_viewer`, `wrap_panel`, `.trimming()`).
+- No universal clipping — it would break legitimate overflow (shadows, badges) and
+  cost rasterization performance.
+- No toolbar overflow-button control (yet) — `wrap_panel` is the interim answer.
+- `WrapPanel` lacks MewUI's `ItemWidth`/`ItemHeight` uniform-item sizing — niche,
+  not yet justified.
+
+## The scroll-viewer-in-a-stack anti-pattern
+
+A `scroll_viewer` nested directly inside a `vstack` (without a size constraint) does
+NOT scroll: stacks measure children with unbounded main-axis space, so the viewer
+happily grows to fit all its content and overflows the window instead. This is the
+classic WPF anti-pattern, faithfully inherited. Correct structures:
+
+- make the scroll viewer the root content (it gets the tight viewport), or
+- give it an explicit size (`.frame_size`/`.height`), or
+- use a dock/grid layout where the viewer fills a bounded region.
+
+The overflow diagnostic flags this mistake immediately — the viewer's own bounds
+escape the stack, so `overflow: N` goes red.

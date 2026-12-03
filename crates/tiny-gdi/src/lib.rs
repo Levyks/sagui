@@ -144,7 +144,10 @@ mod tests {
         let px = canvas.pixels_bgra();
         assert_eq!(px.len(), 100 * 60 * 4);
         let bg_idx = (2 * 100 + 2) * 4;
-        assert_eq!((px[bg_idx], px[bg_idx + 1], px[bg_idx + 2]), (255, 255, 255));
+        assert_eq!(
+            (px[bg_idx], px[bg_idx + 1], px[bg_idx + 2]),
+            (255, 255, 255)
+        );
         let fg_idx = (25 * 100 + 12) * 4;
         assert!(
             px[fg_idx] > 180 && px[fg_idx + 2] < 60,

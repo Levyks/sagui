@@ -1,6 +1,6 @@
-﻿use crate::scroll::{ScrollbarOutcome, VScrollbar};
-use rustc_hash::FxHashSet;
-use sagui_core::event::{Event, Key, MouseButton, Propagation};
+use crate::scroll::{ScrollbarOutcome, VScrollbar};
+use rustc_hash::{FxHashMap, FxHashSet};
+use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, RwSignal};
@@ -14,6 +14,8 @@ pub struct TreeNode {
     pub id: String,
     pub label: String,
     pub expanded: bool,
+    /// Marks a branch whose children are intentionally deferred to an expand callback.
+    pub lazy: bool,
     pub children: Vec<TreeNode>,
 }
 
@@ -23,6 +25,19 @@ impl TreeNode {
             id: id.into(),
             label: label.into(),
             expanded: false,
+            lazy: false,
+            children: Vec::new(),
+        }
+    }
+
+    /// Creates a collapsed node whose children will be loaded by `TreeView::on_expand` or
+    /// `TreeView::on_expand_async`.
+    pub fn lazy(id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            expanded: false,
+            lazy: true,
             children: Vec::new(),
         }
     }
@@ -37,31 +52,106 @@ impl TreeNode {
             id: id.into(),
             label: label.into(),
             expanded,
+            lazy: false,
             children,
         }
     }
 }
 
+fn attach_children(
+    nodes: &mut [TreeNode],
+    target_id: &str,
+    children: &mut Option<Vec<TreeNode>>,
+) -> bool {
+    for node in nodes {
+        if node.id == target_id {
+            if let Some(children) = children.take() {
+                node.children = children;
+                node.lazy = false;
+                node.expanded = true;
+            }
+            return true;
+        }
+        if attach_children(&mut node.children, target_id, children) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Completion handle passed to `TreeView::on_expand_async`.
+///
+/// The handle is generation-checked on the UI thread. If the node is removed, replaced,
+/// collapsed, or expanded again before `complete` runs, the write is rejected and `false`
+/// is returned.
+pub struct TreeLoadCompletion {
+    roots: RwSignal<Vec<TreeNode>>,
+    generations: std::rc::Rc<std::cell::RefCell<FxHashMap<String, u64>>>,
+    node_id: String,
+    generation: u64,
+}
+
+impl TreeLoadCompletion {
+    pub fn node_id(&self) -> &str {
+        &self.node_id
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn is_current(&self) -> bool {
+        self.generations.borrow().get(&self.node_id) == Some(&self.generation)
+    }
+
+    /// Publishes loaded children when this completion is still current.
+    pub fn complete(self, children: Vec<TreeNode>) -> bool {
+        if !self.is_current() {
+            return false;
+        }
+        let mut children = Some(children);
+        let target = self.node_id.as_str();
+        let mut attached = false;
+        self.roots.update(|roots| {
+            attached = attach_children(roots, target, &mut children);
+        });
+        attached
+    }
+}
+
+type LazyExpandFn = Box<dyn FnMut(&str) -> Option<Vec<TreeNode>>>;
+type AsyncExpandFn = Box<dyn FnMut(&str, TreeLoadCompletion)>;
+type NodePaintFn = Box<dyn Fn(&mut PaintCx<'_>, &str, &str, usize, Rect, bool)>;
+
 pub struct TreeView {
     selected: RwSignal<Option<String>>,
+    multi_selection: Option<RwSignal<FxHashSet<String>>>,
     roots: RwSignal<Vec<TreeNode>>,
+    on_expand: Option<LazyExpandFn>,
+    on_expand_async: Option<AsyncExpandFn>,
+    load_generations: std::rc::Rc<std::cell::RefCell<FxHashMap<String, u64>>>,
+    node_painter: Option<NodePaintFn>,
     row_height: f64,
     indent: f64,
     width: f64,
     height: f64,
-    out_id: Option<*mut NodeId>,
 }
 
-/// Creates a virtualized hierarchical `TreeView` with expand/collapse and keyboard navigation.
+/// Creates a virtualized hierarchical `TreeView` with expand/collapse, lazy-load expansion,
+/// multi-select, custom node painters, and keyboard navigation.
 pub fn tree_view(selected: RwSignal<Option<String>>, roots: RwSignal<Vec<TreeNode>>) -> TreeView {
     TreeView {
         selected,
+        multi_selection: None,
         roots,
+        on_expand: None,
+        on_expand_async: None,
+        load_generations: std::rc::Rc::new(std::cell::RefCell::new(FxHashMap::default())),
+        node_painter: None,
         row_height: 26.0,
         indent: 18.0,
         width: 260.0,
         height: 200.0,
-        out_id: None,
     }
 }
 
@@ -72,8 +162,29 @@ impl TreeView {
         self
     }
 
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
+    pub fn multi_selection(mut self, sel: RwSignal<FxHashSet<String>>) -> Self {
+        self.multi_selection = Some(sel);
+        self
+    }
+
+    /// Lazy-load callback invoked when a node is expanded; returning `Some(children)` populates its children.
+    pub fn on_expand(mut self, f: impl FnMut(&str) -> Option<Vec<TreeNode>> + 'static) -> Self {
+        self.on_expand = Some(Box::new(f));
+        self
+    }
+
+    /// Starts an asynchronous child load. Call `TreeLoadCompletion::complete` on the UI thread;
+    /// stale completions are rejected if the node is removed, replaced, collapsed, or re-expanded.
+    pub fn on_expand_async(mut self, f: impl FnMut(&str, TreeLoadCompletion) + 'static) -> Self {
+        self.on_expand_async = Some(Box::new(f));
+        self
+    }
+
+    pub fn node_painter(
+        mut self,
+        f: impl Fn(&mut PaintCx<'_>, &str, &str, usize, Rect, bool) + 'static,
+    ) -> Self {
+        self.node_painter = Some(Box::new(f));
         self
     }
 }
@@ -84,14 +195,22 @@ struct FlatRow {
     label: String,
     depth: usize,
     has_children: bool,
+    lazy: bool,
     expanded: bool,
 }
 
 struct TreeViewWidget {
     selected: RwSignal<Option<String>>,
+    multi_selection: Option<RwSignal<FxHashSet<String>>>,
     roots: RwSignal<Vec<TreeNode>>,
+    on_expand: Option<LazyExpandFn>,
+    on_expand_async: Option<AsyncExpandFn>,
+    load_generations: std::rc::Rc<std::cell::RefCell<FxHashMap<String, u64>>>,
+    node_painter: Option<NodePaintFn>,
     cached_selected: Option<String>,
+    cached_multi: FxHashSet<String>,
     cached_roots: Vec<TreeNode>,
+    expansion_overrides: FxHashMap<String, bool>,
     flat: Vec<FlatRow>,
     row_height: f64,
     indent: f64,
@@ -105,12 +224,19 @@ struct TreeViewWidget {
 
 impl View for TreeView {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let id = tree.insert_widget(
+        tree.insert_widget(
             TreeViewWidget {
                 selected: self.selected,
+                multi_selection: self.multi_selection,
                 roots: self.roots,
+                on_expand: self.on_expand,
+                on_expand_async: self.on_expand_async,
+                load_generations: self.load_generations,
+                node_painter: self.node_painter,
                 cached_selected: None,
+                cached_multi: FxHashSet::default(),
                 cached_roots: Vec::new(),
+                expansion_overrides: FxHashMap::default(),
                 flat: Vec::new(),
                 row_height: self.row_height,
                 indent: self.indent,
@@ -122,33 +248,55 @@ impl View for TreeView {
                 scrollbar: VScrollbar::default(),
             },
             SmallVec::new(),
-        );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
-        }
-        id
+        )
     }
 }
 
-fn flatten_nodes(nodes: &[TreeNode], depth: usize, out: &mut Vec<FlatRow>) {
+fn flatten_nodes(
+    nodes: &[TreeNode],
+    depth: usize,
+    expansion_overrides: &FxHashMap<String, bool>,
+    out: &mut Vec<FlatRow>,
+) {
     for n in nodes {
+        let expanded = expansion_overrides
+            .get(&n.id)
+            .copied()
+            .unwrap_or(n.expanded);
         out.push(FlatRow {
             id: n.id.clone(),
             label: n.label.clone(),
             depth,
-            has_children: !n.children.is_empty(),
-            expanded: n.expanded,
+            has_children: !n.children.is_empty() || n.lazy,
+            lazy: n.lazy,
+            expanded,
         });
-        if n.expanded && !n.children.is_empty() {
-            flatten_nodes(&n.children, depth + 1, out);
+        if expanded && !n.children.is_empty() {
+            flatten_nodes(&n.children, depth + 1, expansion_overrides, out);
         }
     }
+}
+
+fn collect_tree_nodes(nodes: &[TreeNode], out: &mut FxHashMap<String, TreeNode>) {
+    for node in nodes {
+        out.insert(node.id.clone(), node.clone());
+        collect_tree_nodes(&node.children, out);
+    }
+}
+
+fn invalidate_tree_load(
+    generations: &std::rc::Rc<std::cell::RefCell<FxHashMap<String, u64>>>,
+    id: &str,
+) {
+    let mut generations = generations.borrow_mut();
+    let generation = generations.entry(id.to_owned()).or_insert(0);
+    *generation += 1;
 }
 
 fn toggle_node_expanded(nodes: &mut [TreeNode], target_id: &str, force: Option<bool>) -> bool {
     for n in nodes {
         if n.id == target_id {
-            if !n.children.is_empty() {
+            if !n.children.is_empty() || n.lazy {
                 n.expanded = force.unwrap_or(!n.expanded);
                 return true;
             }
@@ -197,6 +345,37 @@ impl TreeViewWidget {
         let sel = self.cached_selected.as_deref()?;
         self.flat.iter().position(|r| r.id == sel)
     }
+
+    fn expand_node(&mut self, id: &str) -> bool {
+        if let Some(cb) = self.on_expand.as_mut() {
+            if let Some(children) = cb(id) {
+                self.expansion_overrides.insert(id.to_owned(), true);
+                let mut children = Some(children);
+                self.roots.update(|roots| {
+                    attach_children(roots, id, &mut children);
+                });
+                return true;
+            }
+        }
+        if let Some(cb) = self.on_expand_async.as_mut() {
+            let generation = {
+                let mut generations = self.load_generations.borrow_mut();
+                let generation = generations.entry(id.to_owned()).or_insert(0);
+                *generation += 1;
+                *generation
+            };
+            let completion = TreeLoadCompletion {
+                roots: self.roots,
+                generations: self.load_generations.clone(),
+                node_id: id.to_owned(),
+                generation,
+            };
+            cb(id, completion);
+            self.expansion_overrides.insert(id.to_owned(), true);
+            return true;
+        }
+        false
+    }
 }
 
 impl Widget for TreeViewWidget {
@@ -205,15 +384,47 @@ impl Widget for TreeViewWidget {
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let ((sel, roots), deps) =
-            reactive::track_reads(|| (self.selected.get(), self.roots.get()));
-        let changed = sel != self.cached_selected || roots != self.cached_roots;
+        let ((sel, multi, roots), deps) = reactive::track_reads(|| {
+            (
+                self.selected.get(),
+                self.multi_selection.map(|m| m.get()).unwrap_or_default(),
+                self.roots.get(),
+            )
+        });
+        let changed =
+            sel != self.cached_selected || multi != self.cached_multi || roots != self.cached_roots;
         if changed {
+            if roots != self.cached_roots && !self.cached_roots.is_empty() {
+                let mut old_nodes = FxHashMap::default();
+                let mut new_nodes = FxHashMap::default();
+                collect_tree_nodes(&self.cached_roots, &mut old_nodes);
+                collect_tree_nodes(&roots, &mut new_nodes);
+                for (id, old_node) in &old_nodes {
+                    if new_nodes.get(id) != Some(old_node) {
+                        invalidate_tree_load(&self.load_generations, id);
+                    }
+                }
+            }
             self.cached_selected = sel;
+            self.cached_multi = multi;
             self.cached_roots = roots;
             self.flat.clear();
-            flatten_nodes(&self.cached_roots, 0, &mut self.flat);
+            flatten_nodes(
+                &self.cached_roots,
+                0,
+                &self.expansion_overrides,
+                &mut self.flat,
+            );
             self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll_y());
+            let pending_loads: Vec<String> = self
+                .flat
+                .iter()
+                .filter(|row| row.expanded && row.lazy)
+                .map(|row| row.id.clone())
+                .collect();
+            for id in pending_loads {
+                self.expand_node(&id);
+            }
         }
         (changed, deps)
     }
@@ -263,13 +474,22 @@ impl Widget for TreeViewWidget {
                     Point::new(bounds.x0 + 2.0, y),
                     Size::new((bounds.width() - 4.0).max(0.0), self.row_height),
                 );
-                let is_sel = self.cached_selected.as_deref() == Some(row.id.as_str());
+                let is_sel = self.cached_selected.as_deref() == Some(row.id.as_str())
+                    || self.cached_multi.contains(&row.id);
                 let is_hov = self.hovered_row == Some(idx);
+
+                if let Some(ref painter) = self.node_painter {
+                    painter(cx, &row.id, &row.label, row.depth, row_rect, is_sel);
+                    continue;
+                }
 
                 if is_sel {
                     cx.fill_rounded_rect(RoundedRect::from_rect(row_rect, 4.0), theme.accent);
                 } else if is_hov {
-                    cx.fill_rounded_rect(RoundedRect::from_rect(row_rect, 4.0), theme.surface_alt_bg);
+                    cx.fill_rounded_rect(
+                        RoundedRect::from_rect(row_rect, 4.0),
+                        theme.surface_alt_bg,
+                    );
                 }
 
                 let x_base = bounds.x0 + 8.0 + row.depth as f64 * self.indent;
@@ -339,14 +559,15 @@ impl Widget for TreeViewWidget {
                 Propagation::Continue
             }
             Event::PointerMove { pos, .. } => {
-                let next = if self
-                    .scrollbar
-                    .hit_track(bounds, pos, self.scroll_y, self.content_height())
-                {
-                    None
-                } else {
-                    self.row_at_y(bounds, pos.y)
-                };
+                let next =
+                    if self
+                        .scrollbar
+                        .hit_track(bounds, pos, self.scroll_y, self.content_height())
+                    {
+                        None
+                    } else {
+                        self.row_at_y(bounds, pos.y)
+                    };
                 if next != self.hovered_row {
                     self.hovered_row = next;
                     cx.request_paint();
@@ -356,15 +577,39 @@ impl Widget for TreeViewWidget {
             Event::PointerDown {
                 pos,
                 button: MouseButton::Left,
+                modifiers,
                 ..
             } => {
                 if let Some(idx) = self.row_at_y(bounds, pos.y) {
                     let row = self.flat[idx].clone();
                     let chevron_x0 = bounds.x0 + 4.0 + row.depth as f64 * self.indent;
                     let chevron_x1 = chevron_x0 + 20.0;
-                    if row.has_children && pos.x >= chevron_x0 && pos.x <= chevron_x1 {
-                        self.roots.update(|roots| {
-                            toggle_node_expanded(roots, &row.id, None);
+                    if pos.x >= chevron_x0 && pos.x <= chevron_x1 {
+                        if !row.expanded {
+                            if !self.expand_node(&row.id) && row.has_children {
+                                self.expansion_overrides.insert(row.id.clone(), true);
+                                self.roots.update(|roots| {
+                                    toggle_node_expanded(roots, &row.id, Some(true));
+                                });
+                            }
+                        } else if row.has_children {
+                            self.expansion_overrides.insert(row.id.clone(), false);
+                            invalidate_tree_load(&self.load_generations, &row.id);
+                            self.roots.update(|roots| {
+                                toggle_node_expanded(roots, &row.id, Some(false));
+                            });
+                        }
+                    }
+                    if let Some(m) = self.multi_selection {
+                        m.update(|set| {
+                            if modifiers.contains(Modifiers::CTRL) {
+                                if !set.remove(&row.id) {
+                                    set.insert(row.id.clone());
+                                }
+                            } else {
+                                set.clear();
+                                set.insert(row.id.clone());
+                            }
                         });
                     }
                     self.selected.set(Some(row.id));
@@ -413,9 +658,12 @@ impl Widget for TreeViewWidget {
                             let row = &self.flat[idx];
                             if row.has_children && !row.expanded {
                                 let id = row.id.clone();
-                                self.roots.update(|roots| {
-                                    toggle_node_expanded(roots, &id, Some(true));
-                                });
+                                if !self.expand_node(&id) {
+                                    self.expansion_overrides.insert(id.clone(), true);
+                                    self.roots.update(|roots| {
+                                        toggle_node_expanded(roots, &id, Some(true));
+                                    });
+                                }
                                 cx.request_paint();
                             }
                         }
@@ -426,6 +674,8 @@ impl Widget for TreeViewWidget {
                             let row = &self.flat[idx];
                             if row.has_children && row.expanded {
                                 let id = row.id.clone();
+                                self.expansion_overrides.insert(id.clone(), false);
+                                invalidate_tree_load(&self.load_generations, &id);
                                 self.roots.update(|roots| {
                                     toggle_node_expanded(roots, &id, Some(false));
                                 });
@@ -442,7 +692,11 @@ impl Widget for TreeViewWidget {
     }
 
     #[cfg(feature = "a11y")]
-    fn accessibility(&self, _bounds: Rect, _state: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Tree);
         if let Some(sel) = &self.cached_selected {
             node.set_value(sel.clone());

@@ -1,0 +1,89 @@
+//! Custom 2D drawing `CustomPaint` widget that exposes `PaintCx` directly to user code.
+
+use rustc_hash::FxHashSet;
+use sagui_core::geometry::{BoxConstraints, Rect, Size};
+use sagui_core::id::{NodeId, SignalId};
+use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
+use sagui_core::render::PaintCx;
+use sagui_core::tree::{NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
+use smallvec::SmallVec;
+
+pub struct CustomPaint {
+    width: ReactiveProp<f64>,
+    height: ReactiveProp<f64>,
+    paint_fn: Box<dyn Fn(&mut PaintCx<'_>, Rect)>,
+}
+
+/// Creates a custom 2D drawing surface of `(width, height)` that invokes `paint_fn` during paint.
+pub fn custom_paint(
+    width: impl IntoReactive<f64>,
+    height: impl IntoReactive<f64>,
+    paint_fn: impl Fn(&mut PaintCx<'_>, Rect) + 'static,
+) -> CustomPaint {
+    CustomPaint {
+        width: width.into_reactive(),
+        height: height.into_reactive(),
+        paint_fn: Box::new(paint_fn),
+    }
+}
+
+struct CustomPaintWidget {
+    source_width: ReactiveProp<f64>,
+    source_height: ReactiveProp<f64>,
+    width: f64,
+    height: f64,
+    layout_changed: bool,
+    paint_fn: Box<dyn Fn(&mut PaintCx<'_>, Rect)>,
+}
+
+impl View for CustomPaint {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        tree.insert_widget(
+            CustomPaintWidget {
+                source_width: self.width,
+                source_height: self.height,
+                width: 0.0,
+                height: 0.0,
+                layout_changed: false,
+                paint_fn: self.paint_fn,
+            },
+            SmallVec::new(),
+        )
+    }
+}
+
+impl Widget for CustomPaintWidget {
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        reactive::track_reads(|| {
+            self.layout_changed = self.source_width.update(&mut self.width)
+                | self.source_height.update(&mut self.height);
+            self.layout_changed
+        })
+    }
+
+    fn reactive_invalidation(&self) -> ReactiveInvalidation {
+        if self.layout_changed {
+            ReactiveInvalidation::Layout
+        } else {
+            ReactiveInvalidation::PaintOnly
+        }
+    }
+
+    fn measure(
+        &mut self,
+        _cx: &mut TreeLayoutCx<'_>,
+        _children: &[NodeId],
+        constraints: BoxConstraints,
+    ) -> Size {
+        Size::new(
+            self.width.min(constraints.max.width),
+            self.height.min(constraints.max.height),
+        )
+    }
+
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
+        cx.with_clip(bounds, |cx| {
+            (self.paint_fn)(cx, bounds);
+        });
+    }
+}

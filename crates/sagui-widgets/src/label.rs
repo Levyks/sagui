@@ -1,8 +1,8 @@
-﻿use rustc_hash::FxHashSet;
+use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive;
+use sagui_core::reactive::{self, IntoReactive, Memo, ReactiveProp, ReadSignal, RwSignal};
 use sagui_core::render::PaintCx;
 use sagui_core::style::{FontFamily, FontSpec, FontWeight};
 use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
@@ -13,9 +13,28 @@ pub trait IntoTextSource {
     fn into_text_source(self) -> TextSource;
 }
 
+#[derive(Clone)]
 pub enum TextSource {
     Static(String),
-    Dynamic(Box<dyn Fn() -> String + 'static>),
+    Dynamic(std::rc::Rc<dyn Fn() -> String + 'static>),
+}
+
+impl std::fmt::Debug for TextSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Static(text) => f.debug_tuple("Static").field(text).finish(),
+            Self::Dynamic(_) => f.write_str("Dynamic(..)"),
+        }
+    }
+}
+
+impl TextSource {
+    pub fn eval(&self) -> String {
+        match self {
+            Self::Static(s) => s.clone(),
+            Self::Dynamic(f) => f(),
+        }
+    }
 }
 
 impl IntoTextSource for &str {
@@ -30,127 +49,232 @@ impl IntoTextSource for String {
     }
 }
 
-impl<F: Fn() -> String + 'static> IntoTextSource for F {
+impl IntoTextSource for &String {
     fn into_text_source(self) -> TextSource {
-        TextSource::Dynamic(Box::new(self))
+        self.as_str().into_text_source()
     }
 }
 
+impl IntoTextSource for Box<str> {
+    fn into_text_source(self) -> TextSource {
+        TextSource::Static(self.into())
+    }
+}
+
+impl IntoTextSource for std::borrow::Cow<'_, str> {
+    fn into_text_source(self) -> TextSource {
+        TextSource::Static(self.into_owned())
+    }
+}
+
+impl<F: Fn() -> String + 'static> IntoTextSource for F {
+    fn into_text_source(self) -> TextSource {
+        TextSource::Dynamic(std::rc::Rc::new(self))
+    }
+}
+
+impl IntoTextSource for TextSource {
+    fn into_text_source(self) -> TextSource {
+        self
+    }
+}
+
+impl IntoTextSource for ReactiveProp<String> {
+    fn into_text_source(self) -> TextSource {
+        match self {
+            ReactiveProp::Static(value) => TextSource::Static(value),
+            ReactiveProp::Dynamic(read) => TextSource::Dynamic(std::rc::Rc::new(move || read())),
+        }
+    }
+}
+
+macro_rules! signal_text_sources {
+    ($($signal:ident),+ $(,)?) => {$(
+        impl IntoTextSource for $signal<String> {
+            fn into_text_source(self) -> TextSource {
+                self.into_reactive().into_text_source()
+            }
+        }
+    )+};
+}
+
+signal_text_sources!(RwSignal, ReadSignal, Memo);
+
 pub struct Label {
     source: TextSource,
-    font_size: f64,
-    font: FontSpec,
-    color: Option<Color>,
-    muted: bool,
-    out_id: Option<*mut NodeId>,
+    font_size: ReactiveProp<f64>,
+    font_family: ReactiveProp<FontFamily>,
+    font_weight: ReactiveProp<FontWeight>,
+    color: ReactiveProp<Option<Color>>,
+    muted: ReactiveProp<bool>,
+    trimming: ReactiveProp<crate::rich_text::TextTrimming>,
 }
 
 /// Creates a `Label` from static text or a reactive closure (`move || format!(...)`).
 pub fn label(text: impl IntoTextSource) -> Label {
     Label {
         source: text.into_text_source(),
-        font_size: 16.0,
-        font: FontSpec::default(),
-        color: None,
-        muted: false,
-        out_id: None,
+        font_size: ReactiveProp::Static(16.0),
+        font_family: ReactiveProp::Static(FontFamily::System),
+        font_weight: ReactiveProp::Static(FontWeight::Normal),
+        color: ReactiveProp::Static(None),
+        muted: ReactiveProp::Static(false),
+        trimming: ReactiveProp::Static(crate::rich_text::TextTrimming::None),
     }
 }
 
 impl Label {
-    pub fn font_size(mut self, size: f64) -> Self {
-        self.font_size = size;
+    pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
+        self.font_size = size.into_reactive().map(|size| size.max(0.0));
         self
     }
 
-    pub fn bold(mut self) -> Self {
-        self.font.weight = FontWeight::Bold;
+    pub fn bold(self) -> Self {
+        self.font_weight(FontWeight::Bold)
+    }
+
+    pub fn font_weight(mut self, weight: impl IntoReactive<FontWeight>) -> Self {
+        self.font_weight = weight.into_reactive();
         self
     }
 
-    pub fn monospace(mut self) -> Self {
-        self.font.family = FontFamily::Monospace;
+    pub fn monospace(self) -> Self {
+        self.family(FontFamily::Monospace)
+    }
+
+    pub fn font_family(self, family: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+        self.family(FontFamily::named(family))
+    }
+
+    pub fn family(mut self, family: impl IntoReactive<FontFamily>) -> Self {
+        self.font_family = family.into_reactive();
         self
     }
 
-    pub fn font_family(mut self, family: impl Into<std::borrow::Cow<'static, str>>) -> Self {
-        self.font.family = FontFamily::named(family);
+    pub fn color(mut self, color: impl IntoReactive<Color>) -> Self {
+        self.color = color.into_reactive().map(Some);
         self
     }
 
-    pub fn color(mut self, color: Color) -> Self {
-        self.color = Some(color);
+    pub fn muted(self) -> Self {
+        self.muted_when(true)
+    }
+
+    pub fn muted_when(mut self, muted: impl IntoReactive<bool>) -> Self {
+        self.muted = muted.into_reactive();
         self
     }
 
-    pub fn muted(mut self) -> Self {
-        self.muted = true;
-        self
-    }
-
-    /// Captures the created `NodeId` when built (handy for tests or imperative focus).
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
+    /// Text trimming when the label is arranged narrower than its desired width
+    /// (MewUI `TextBlock.TextTrimming`). `CharacterEllipsis` ends overflowed text
+    /// with an ellipsis instead of a hard clip. Default `None` — clipping only.
+    pub fn trimming(mut self, trimming: impl IntoReactive<crate::rich_text::TextTrimming>) -> Self {
+        self.trimming = trimming.into_reactive();
         self
     }
 }
 
 struct LabelWidget {
-    source: TextSource,
+    source: Label,
     cached_text: String,
     font_size: f64,
     font: FontSpec,
     color: Option<Color>,
     muted: bool,
+    layout_changed: bool,
+    text_size: Size,
+    trimming: crate::rich_text::TextTrimming,
 }
 
 impl View for Label {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let initial = match &self.source {
-            TextSource::Static(s) => s.clone(),
-            TextSource::Dynamic(_) => String::new(),
-        };
-        let id = tree.insert_widget(
+        tree.insert_widget(
             LabelWidget {
-                source: self.source,
-                cached_text: initial,
-                font_size: self.font_size,
-                font: self.font,
-                color: self.color,
-                muted: self.muted,
+                source: self,
+                cached_text: String::new(),
+                font_size: 16.0,
+                font: FontSpec::default(),
+                color: None,
+                muted: false,
+                layout_changed: false,
+                text_size: Size::ZERO,
+                trimming: crate::rich_text::TextTrimming::None,
             },
             SmallVec::new(),
-        );
-        if let Some(slot) = self.out_id {
-            // SAFETY: `capture_id` borrows `&mut NodeId` only for the synchronous `build` call.
-            unsafe { *slot = id };
+        )
+    }
+}
+
+impl LabelWidget {
+    /// Text to paint: when arranged narrower than the natural width and trimming
+    /// is enabled, the overflow is ellipsized using the measured average char
+    /// width of this exact string (accurate for proportional fonts, unlike a
+    /// font-size guess). Otherwise the full text — clipping handles the rest.
+    fn display_text(&self, bounds: Rect) -> String {
+        if self.trimming == crate::rich_text::TextTrimming::None
+            || self.text_size.width <= bounds.width() + 0.5
+        {
+            return self.cached_text.clone();
         }
-        id
+        let chars = self.cached_text.chars().count();
+        if chars == 0 {
+            return self.cached_text.clone();
+        }
+        let char_w = self.text_size.width / chars as f64;
+        crate::rich_text::trim_line(&self.cached_text, bounds.width(), char_w, self.trimming)
     }
 }
 
 impl Widget for LabelWidget {
-    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        match &self.source {
-            TextSource::Static(_) => (false, FxHashSet::default()),
-            TextSource::Dynamic(f) => {
-                let (next, deps) = reactive::track_reads(|| f());
-                let changed = next != self.cached_text;
-                if changed {
-                    self.cached_text = next;
-                }
-                (changed, deps)
-            }
+    fn reactive_invalidation(&self) -> sagui_core::tree::ReactiveInvalidation {
+        if self.layout_changed {
+            sagui_core::tree::ReactiveInvalidation::Layout
+        } else {
+            sagui_core::tree::ReactiveInvalidation::PaintOnly
         }
+    }
+
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        reactive::track_reads(|| {
+            let source = &self.source;
+            let text_changed = match &source.source {
+                TextSource::Static(text) => {
+                    if *text != self.cached_text {
+                        text.clone_into(&mut self.cached_text);
+                        true
+                    } else {
+                        false
+                    }
+                }
+                TextSource::Dynamic(read) => {
+                    let text = read();
+                    let changed = text != self.cached_text;
+                    self.cached_text = text;
+                    changed
+                }
+            };
+            self.layout_changed = text_changed
+                | source.font_size.update(&mut self.font_size)
+                | source.font_family.update(&mut self.font.family)
+                | source.font_weight.update(&mut self.font.weight);
+            self.layout_changed
+                | source.color.update(&mut self.color)
+                | source.muted.update(&mut self.muted)
+                | source.trimming.update(&mut self.trimming)
+        })
     }
 
     fn measure(
         &mut self,
         cx: &mut TreeLayoutCx<'_>,
         _children: &[NodeId],
-        _constraints: BoxConstraints,
+        constraints: BoxConstraints,
     ) -> Size {
-        cx.measure_text(&self.cached_text, self.font_size)
+        self.text_size = cx.measure_text(&self.cached_text, self.font_size);
+        // MewUI contract: never report a desired size larger than the offered
+        // constraints; painting clips overflow so the label never inks outside its
+        // arranged bounds.
+        constraints.constrain(self.text_size)
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
@@ -161,17 +285,32 @@ impl Widget for LabelWidget {
                 cx.theme().text
             }
         });
-        cx.draw_text_styled(
-            self.cached_text.clone(),
-            Point::new(bounds.x0, bounds.y0),
-            self.font_size,
-            self.font.clone(),
-            color,
-        );
+        let paint_text = |cx: &mut PaintCx<'_>| {
+            cx.draw_text_styled(
+                self.display_text(bounds),
+                Point::new(bounds.x0, bounds.y0),
+                self.font_size,
+                self.font.clone(),
+                color,
+            );
+        };
+        // Clip only when actually overflowing — avoids clip-command bloat in the
+        // common case where the label fits its arranged bounds.
+        if self.text_size.width > bounds.width() + 0.5
+            || self.text_size.height > bounds.height() + 0.5
+        {
+            cx.with_clip(bounds, paint_text);
+        } else {
+            paint_text(cx);
+        }
     }
 
     #[cfg(feature = "a11y")]
-    fn accessibility(&self, _bounds: Rect, _state: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Label);
         node.set_value(self.cached_text.clone());
         Some(node)

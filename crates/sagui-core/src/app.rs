@@ -20,6 +20,14 @@ impl App {
 
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.config.title = title.into();
+        self.config.title_signal = None;
+        self
+    }
+
+    /// Binds the native window title to a reactive string signal.
+    pub fn title_signal(mut self, title: RwSignal<String>) -> Self {
+        self.config.title = title.get_untracked();
+        self.config.title_signal = Some(title.read_only());
         self
     }
 
@@ -58,6 +66,23 @@ impl App {
     /// Binds the application window and widget tree to a reactive `RwSignal<Theme>`.
     pub fn theme(mut self, theme: RwSignal<Theme>) -> Self {
         self.config.theme = Some(theme);
+        self
+    }
+
+    /// Selects the locale for built-in controls when the application starts.
+    pub fn localization(mut self, localization: crate::localization::Localization) -> Self {
+        self.config.localization = Some(localization);
+        self.config.localization_signal = None;
+        self
+    }
+
+    /// Binds all application windows to a locale that can change while they are open.
+    pub fn localization_signal(
+        mut self,
+        localization: RwSignal<crate::localization::Localization>,
+    ) -> Self {
+        self.config.localization_signal = Some(localization.read_only());
+        self.config.localization = None;
         self
     }
 
@@ -101,6 +126,37 @@ impl App {
     /// allowing background threads and timers to post updates onto the UI thread.
     pub fn on_dispatcher_ready(mut self, f: impl FnOnce(UiDispatcher) + 'static) -> Self {
         self.config.on_dispatcher_ready = Some(Box::new(f));
+        self
+    }
+
+    pub fn min_size(mut self, width: f64, height: f64) -> Self {
+        self.config.min_size = Some(Size::new(width.max(1.0), height.max(1.0)));
+        self
+    }
+
+    pub fn max_size(mut self, width: f64, height: f64) -> Self {
+        self.config.max_size = Some(Size::new(width.max(1.0), height.max(1.0)));
+        self
+    }
+
+    pub fn startup_location(mut self, loc: crate::platform::WindowStartupLocation) -> Self {
+        self.config.startup_location = loc;
+        self
+    }
+
+    pub fn fullscreen(mut self, fullscreen: bool) -> Self {
+        self.config.fullscreen = fullscreen;
+        self
+    }
+
+    pub fn always_on_top(mut self, on_top: bool) -> Self {
+        self.config.always_on_top = on_top;
+        self
+    }
+
+    /// Close veto callback (equivalent to MewUI's `ClosingDeferral`): return `false` to prevent closing.
+    pub fn on_closing(mut self, f: impl FnMut() -> bool + 'static) -> Self {
+        self.config.on_closing = Some(Box::new(f));
         self
     }
 

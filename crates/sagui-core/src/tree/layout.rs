@@ -1,8 +1,9 @@
-﻿//! Two-pass measure and arrange layout engine for `UiTree`.
+//! Two-pass measure and arrange layout engine for `UiTree`.
 
 use super::{NodeFlags, TreeLayoutCx, UiTree};
 use crate::geometry::{BoxConstraints, Point, Rect, Size};
 use crate::id::NodeId;
+use crate::reactive;
 
 impl UiTree {
     /// Measures the root node's natural desired size under loose `max` constraints.
@@ -16,15 +17,63 @@ impl UiTree {
 
     /// Runs two-pass measure & arrange from the root and any open popup overlays.
     pub fn layout(&mut self, viewport: Size) {
+        let layout_start = web_time::Instant::now();
         if self.viewport != viewport {
             self.viewport = viewport;
+            self.needs_layout = true;
             self.full_repaint = true;
         }
         self.process_reactive_updates();
+        // Writes after this point belong to the next frame so measure, arrange,
+        // paint, hit testing, and accessibility all use one coherent snapshot.
+        self.frozen_reactive_epoch = Some(reactive::current_epoch());
+        if !self.needs_layout {
+            self.diagnostics.record_layout(
+                layout_start.elapsed().as_secs_f64() * 1000.0,
+                false,
+            );
+            return;
+        }
         if let Some(root) = self.root {
             let constraints = BoxConstraints::tight(viewport);
             let _ = self.measure_node(root, constraints);
             self.arrange_node(root, Rect::from_origin_size(Point::ORIGIN, viewport));
+
+            // Overflow diagnostics (sagui addition — MewUI has no equivalent): count
+            // visible arranged children whose bounds escape their parent's bounds in
+            // containers that do not clip them. Clipped overflow is containerized by
+            // contract and does not count. Cheap O(nodes) arithmetic, layout-time only.
+            let mut overflow = 0u32;
+            let mut stack = vec![root];
+            while let Some(id) = stack.pop() {
+                let Some(node) = self.nodes.get(id) else { continue };
+                let parent_bounds = node.bounds;
+                for (idx, &child) in node.children.iter().enumerate() {
+                    stack.push(child);
+                    let Some(cn) = self.nodes.get(child) else { continue };
+                    if !cn.props.cached_visible {
+                        continue;
+                    }
+                    let clipped = node
+                        .widget
+                        .as_ref()
+                        .and_then(|w| w.child_clip(parent_bounds, idx))
+                        .is_some()
+                        || node.props.cached_clip_to_bounds;
+                    if clipped {
+                        continue;
+                    }
+                    let b = cn.bounds;
+                    let escaping = b.x0 < parent_bounds.x0 - 0.5
+                        || b.y0 < parent_bounds.y0 - 0.5
+                        || b.x1 > parent_bounds.x1 + 0.5
+                        || b.y1 > parent_bounds.y1 + 0.5;
+                    if escaping {
+                        overflow += 1;
+                    }
+                }
+            }
+            self.diagnostics.record_overflow(overflow);
         }
 
         let overlay_count = self.overlays.len();
@@ -50,53 +99,174 @@ impl UiTree {
             self.arrange_node(node, Rect::from_origin_size(Point::new(x, y), desired));
         }
         self.needs_layout = false;
+        self.diagnostics
+            .record_layout(layout_start.elapsed().as_secs_f64() * 1000.0, true);
     }
 
     pub(super) fn measure_node(&mut self, id: NodeId, constraints: BoxConstraints) -> Size {
-        let (mut widget, children) = {
+        let (mut widget, children, visible, margin, width, height, min_w, min_h, max_w, max_h) = {
             let Some(node) = self.nodes.get_mut(id) else {
                 return Size::ZERO;
             };
+            if !node.props.cached_visible {
+                node.last_constraints = Some(constraints);
+                node.last_measured = Size::ZERO;
+                return Size::ZERO;
+            }
+            if !node.flags.contains(NodeFlags::NEEDS_LAYOUT)
+                && node.last_constraints == Some(constraints)
+            {
+                return node.last_measured;
+            }
             let Some(widget) = node.widget.take() else {
                 return Size::ZERO;
             };
-            (widget, node.children.clone())
+            (
+                widget,
+                node.children.clone(),
+                node.props.cached_visible,
+                node.props.margin,
+                node.props.width,
+                node.props.height,
+                node.props.min_width,
+                node.props.min_height,
+                node.props.max_width,
+                node.props.max_height,
+            )
         };
+        if !visible {
+            return Size::ZERO;
+        }
+
+        let mh = margin.x_value();
+        let mv = margin.y_value();
+        let mut inner_min_w = (constraints.min.width - mh).max(0.0);
+        let mut inner_min_h = (constraints.min.height - mv).max(0.0);
+        let mut inner_max_w = (constraints.max.width - mh).max(0.0);
+        let mut inner_max_h = (constraints.max.height - mv).max(0.0);
+
+        if let Some(mw) = min_w {
+            inner_min_w = inner_min_w.max(mw);
+        }
+        if let Some(mh_v) = min_h {
+            inner_min_h = inner_min_h.max(mh_v);
+        }
+        if let Some(xw) = max_w {
+            inner_max_w = inner_max_w.min(xw);
+        }
+        if let Some(xh) = max_h {
+            inner_max_h = inner_max_h.min(xh);
+        }
+        if let Some(fw) = width {
+            let clamped = fw.clamp(inner_min_w.min(inner_max_w), inner_max_w.max(fw));
+            inner_min_w = clamped;
+            inner_max_w = clamped;
+        }
+        if let Some(fh) = height {
+            let clamped = fh.clamp(inner_min_h.min(inner_max_h), inner_max_h.max(fh));
+            inner_min_h = clamped;
+            inner_max_h = clamped;
+        }
+        if inner_min_w > inner_max_w {
+            inner_max_w = inner_min_w;
+        }
+        if inner_min_h > inner_max_h {
+            inner_max_h = inner_min_h;
+        }
+
+        let inner_constraints = BoxConstraints::new(
+            Size::new(inner_min_w, inner_min_h),
+            Size::new(inner_max_w, inner_max_h),
+        );
 
         let size = {
             let mut cx = TreeLayoutCx { tree: self };
-            widget.measure(&mut cx, &children, constraints)
+            widget.measure(&mut cx, &children, inner_constraints)
         };
 
+        let measured = inner_constraints.constrain(size);
+        let total = constraints.constrain(Size::new(measured.width + mh, measured.height + mv));
         if let Some(node) = self.nodes.get_mut(id) {
             node.widget = Some(widget);
+            node.last_constraints = Some(constraints);
+            node.last_measured = total;
         }
-        constraints.constrain(size)
+        total
     }
 
     pub(super) fn arrange_node(&mut self, id: NodeId, bounds: Rect) {
-        let (mut widget, children, moved_rects) = {
+        let (mut widget, children, moved_rects, inner_bounds) = {
             let Some(node) = self.nodes.get_mut(id) else {
                 return;
             };
+            if !node.props.cached_visible {
+                let prev = node.bounds;
+                node.prev_bounds = prev;
+                node.bounds = Rect::ZERO;
+                node.flags.remove(NodeFlags::NEEDS_LAYOUT);
+                if prev.width() > 0.0 && prev.height() > 0.0 {
+                    let r = prev.inflate(4.0, 4.0);
+                    self.add_dirty_rect(r);
+                }
+                return;
+            }
+
+            let m = node.props.margin;
+            let avail = Rect::new(
+                bounds.x0 + m.x0,
+                bounds.y0 + m.y0,
+                (bounds.x1 - m.x1).max(bounds.x0 + m.x0),
+                (bounds.y1 - m.y1).max(bounds.y0 + m.y0),
+            );
+            let mut target_w = node.props.width.unwrap_or(avail.width()).min(avail.width());
+            let mut target_h = node
+                .props
+                .height
+                .unwrap_or(avail.height())
+                .min(avail.height());
+            if let Some(xw) = node.props.max_width {
+                target_w = target_w.min(xw);
+            }
+            if let Some(xh) = node.props.max_height {
+                target_h = target_h.min(xh);
+            }
+            if let Some(mw) = node.props.min_width {
+                target_w = target_w.max(mw).min(avail.width());
+            }
+            if let Some(mh_v) = node.props.min_height {
+                target_h = target_h.max(mh_v).min(avail.height());
+            }
+
+            let x0 = match node.props.h_align {
+                crate::style::Alignment::Start | crate::style::Alignment::Stretch => avail.x0,
+                crate::style::Alignment::Center => avail.x0 + (avail.width() - target_w) * 0.5,
+                crate::style::Alignment::End => avail.x1 - target_w,
+            };
+            let y0 = match node.props.v_align {
+                crate::style::Alignment::Start | crate::style::Alignment::Stretch => avail.y0,
+                crate::style::Alignment::Center => avail.y0 + (avail.height() - target_h) * 0.5,
+                crate::style::Alignment::End => avail.y1 - target_h,
+            };
+            let inner = Rect::from_origin_size(Point::new(x0, y0), Size::new(target_w, target_h));
+
             let prev = node.bounds;
-            let moved = (prev.x0 - bounds.x0).abs() > 0.01
-                || (prev.y0 - bounds.y0).abs() > 0.01
-                || (prev.x1 - bounds.x1).abs() > 0.01
-                || (prev.y1 - bounds.y1).abs() > 0.01;
+            let moved = (prev.x0 - inner.x0).abs() > 0.01
+                || (prev.y0 - inner.y0).abs() > 0.01
+                || (prev.x1 - inner.x1).abs() > 0.01
+                || (prev.y1 - inner.y1).abs() > 0.01;
             node.prev_bounds = prev;
-            node.bounds = bounds;
+            node.bounds = inner;
             node.flags.remove(NodeFlags::NEEDS_LAYOUT);
             let moved_rects = if moved {
                 node.flags.insert(NodeFlags::NEEDS_PAINT);
-                Some((prev.inflate(4.0, 4.0), bounds.inflate(4.0, 4.0)))
+                Some((prev.inflate(4.0, 4.0), inner.inflate(4.0, 4.0)))
             } else {
                 None
             };
             let Some(widget) = node.widget.take() else {
                 return;
             };
-            (widget, node.children.clone(), moved_rects)
+            (widget, node.children.clone(), moved_rects, inner)
         };
 
         if let Some((old_r, new_r)) = moved_rects {
@@ -110,7 +280,7 @@ impl UiTree {
 
         {
             let mut cx = TreeLayoutCx { tree: self };
-            widget.arrange(&mut cx, &children, bounds);
+            widget.arrange(&mut cx, &children, inner_bounds);
         }
 
         if let Some(node) = self.nodes.get_mut(id) {

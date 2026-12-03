@@ -6,11 +6,22 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [lints]
 workspace = true
 
 [features]
+default = ["locale-en"]
+locale-en = []
+locale-pt-br = []
+locale-de-de = []
+locale-es-es = []
+locale-fr-fr = []
+locale-ja-jp = []
+locale-zh-cn = []
 a11y = ["dep:accesskit"]
 
 [dependencies]

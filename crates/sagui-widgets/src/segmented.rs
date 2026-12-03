@@ -1,35 +1,41 @@
 //! Horizontal multi-option pill selector (`SegmentedControl`).
 
+use crate::label::{IntoTextSource, TextSource};
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, RwSignal};
+use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
 pub struct SegmentedControl {
     selected: RwSignal<usize>,
-    options: Vec<String>,
-    out_id: Option<*mut NodeId>,
+    option_sources: Vec<TextSource>,
+    options_list: Option<ReactiveProp<Vec<String>>>,
 }
 
 /// Horizontal multi-option pill selector (e.g. `["Day", "Week", "Month"]`).
+/// Accepts static strings, signals, or closures for each option label.
 pub fn segmented_control(
     selected: RwSignal<usize>,
-    options: impl IntoIterator<Item = impl Into<String>>,
+    options: impl IntoIterator<Item = impl IntoTextSource>,
 ) -> SegmentedControl {
     SegmentedControl {
         selected,
-        options: options.into_iter().map(Into::into).collect(),
-        out_id: None,
+        option_sources: options
+            .into_iter()
+            .map(IntoTextSource::into_text_source)
+            .collect(),
+        options_list: None,
     }
 }
 
 impl SegmentedControl {
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
+    /// Replaces the segment list with a reactive `Vec<String>` source (e.g. `RwSignal<Vec<String>>`).
+    pub fn options_source(mut self, options: impl IntoReactive<Vec<String>>) -> Self {
+        self.options_list = Some(options.into_reactive());
         self
     }
 }
@@ -37,7 +43,12 @@ impl SegmentedControl {
 struct SegmentedControlWidget {
     selected: RwSignal<usize>,
     cached_selected: usize,
+    cached_selected_key: Option<String>,
+    options_initialized: bool,
+    option_sources: Vec<TextSource>,
+    options_list: Option<ReactiveProp<Vec<String>>>,
     options: Vec<String>,
+    layout_changed: bool,
     seg_widths: Vec<f64>,
     line_height: f64,
     hovered_idx: Option<usize>,
@@ -45,21 +56,22 @@ struct SegmentedControlWidget {
 
 impl View for SegmentedControl {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let id = tree.insert_widget(
+        tree.insert_widget(
             SegmentedControlWidget {
                 selected: self.selected,
-                cached_selected: self.selected.get(),
-                options: self.options,
+                cached_selected: self.selected.get_untracked(),
+                cached_selected_key: None,
+                options_initialized: false,
+                option_sources: self.option_sources,
+                options_list: self.options_list,
+                options: Vec::new(),
+                layout_changed: false,
                 seg_widths: Vec::new(),
                 line_height: 18.0,
                 hovered_idx: None,
             },
             SmallVec::new(),
-        );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
-        }
-        id
+        )
     }
 }
 
@@ -81,18 +93,70 @@ impl Widget for SegmentedControlWidget {
         NodeFlags::FOCUSABLE
     }
 
+    fn reactive_invalidation(&self) -> ReactiveInvalidation {
+        if self.layout_changed {
+            ReactiveInvalidation::Layout
+        } else {
+            ReactiveInvalidation::PaintOnly
+        }
+    }
+
+    #[cfg(feature = "a11y")]
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
+        let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::RadioGroup);
+        if let Some(opt) = self.options.get(self.cached_selected) {
+            node.set_value(opt.clone());
+        }
+        Some(node)
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let (next, deps) = reactive::track_reads(|| self.selected.get());
-        let changed = next != self.cached_selected;
-        self.cached_selected = next;
-        (changed, deps)
+        reactive::track_reads(|| {
+            let old_selected_key = self.cached_selected_key.clone();
+            let next_options: Vec<String> = if let Some(ref list) = self.options_list {
+                list.eval()
+            } else {
+                self.option_sources.iter().map(TextSource::eval).collect()
+            };
+            let opts_changed = next_options != self.options;
+            self.options = next_options;
+            self.layout_changed = opts_changed;
+            let max_idx = self.options.len().saturating_sub(1);
+            let mut next = self.selected.get().min(max_idx);
+            if opts_changed && self.options_initialized {
+                if let Some(key) = old_selected_key {
+                    let mut matches = self
+                        .options
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, item)| item.as_str() == key);
+                    if let Some((first, _)) = matches.next() {
+                        if matches.next().is_none() {
+                            next = first;
+                        }
+                    }
+                }
+            }
+            if next != self.selected.get() {
+                self.selected.set(next);
+            }
+            let sel_changed = next != self.cached_selected;
+            self.cached_selected = next;
+            self.cached_selected_key = self.options.get(next).cloned();
+            self.options_initialized = true;
+            opts_changed || sel_changed
+        })
     }
 
     fn measure(
         &mut self,
         cx: &mut TreeLayoutCx<'_>,
         _children: &[NodeId],
-        _constraints: BoxConstraints,
+        constraints: BoxConstraints,
     ) -> Size {
         self.seg_widths.clear();
         self.line_height = cx.measure_text("Ag", 13.5).height;
@@ -102,7 +166,7 @@ impl Widget for SegmentedControlWidget {
             self.seg_widths.push(w);
             total_w += w;
         }
-        Size::new(total_w, self.line_height + 16.0)
+        constraints.constrain(Size::new(total_w, self.line_height + 16.0))
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {

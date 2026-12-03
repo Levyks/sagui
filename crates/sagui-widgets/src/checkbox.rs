@@ -1,115 +1,163 @@
-﻿use rustc_hash::FxHashSet;
+use crate::label::{IntoTextSource, TextSource};
+use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, RwSignal};
+use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{
+    CursorType, Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, ViewExt, Widget,
+};
 use smallvec::SmallVec;
 
 pub struct CheckBox {
-    text: String,
+    text: TextSource,
     checked: RwSignal<bool>,
-    font_size: f64,
-    disabled: bool,
-    out_id: Option<*mut NodeId>,
+    indeterminate: Option<RwSignal<bool>>,
+    font_size: ReactiveProp<f64>,
+    disabled: Option<ReactiveProp<bool>>,
 }
 
 /// Creates a two-way reactive `CheckBox` bound to `checked`.
-pub fn checkbox(text: impl Into<String>, checked: RwSignal<bool>) -> CheckBox {
+pub fn checkbox(text: impl IntoTextSource, checked: RwSignal<bool>) -> CheckBox {
     CheckBox {
-        text: text.into(),
+        text: text.into_text_source(),
         checked,
-        font_size: 14.0,
-        disabled: false,
-        out_id: None,
+        indeterminate: None,
+        font_size: 14.0.into_reactive(),
+        disabled: None,
     }
 }
 
 impl CheckBox {
-    pub fn font_size(mut self, size: f64) -> Self {
-        self.font_size = size;
+    pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
+        self.font_size = size.into_reactive();
         self
     }
 
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
+    pub fn disabled(mut self, disabled: impl IntoReactive<bool>) -> Self {
+        self.disabled = Some(disabled.into_reactive());
         self
     }
 
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
+    /// Enables tri-state indeterminate mode (displays a horizontal dash while `indeterminate` is `true`).
+    pub fn indeterminate(mut self, indeterminate: RwSignal<bool>) -> Self {
+        self.indeterminate = Some(indeterminate);
         self
     }
 }
 
 struct CheckBoxWidget {
+    text_source: TextSource,
     text: String,
     checked: RwSignal<bool>,
+    indeterminate: Option<RwSignal<bool>>,
     cached_checked: bool,
+    cached_indeterminate: bool,
+    font_size_prop: ReactiveProp<f64>,
     font_size: f64,
-    disabled: bool,
+    layout_changed: bool,
     text_size: Size,
 }
 
 impl View for CheckBox {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let id = tree.insert_widget(
-            CheckBoxWidget {
-                text: self.text,
-                checked: self.checked,
-                cached_checked: false,
-                font_size: self.font_size,
-                disabled: self.disabled,
-                text_size: Size::ZERO,
-            },
-            SmallVec::new(),
-        );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let disabled = self.disabled.take();
+        let view = CheckBoxWidget {
+            text_source: self.text,
+            text: String::new(),
+            checked: self.checked,
+            indeterminate: self.indeterminate,
+            cached_checked: false,
+            cached_indeterminate: false,
+            font_size_prop: self.font_size,
+            font_size: 14.0,
+            layout_changed: false,
+            text_size: Size::ZERO,
+        };
+        match disabled {
+            Some(disabled) => view.disabled_when(disabled).build(tree),
+            None => view.build(tree),
         }
-        id
+    }
+}
+
+impl View for CheckBoxWidget {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        tree.insert_widget(self, SmallVec::new())
     }
 }
 
 impl Widget for CheckBoxWidget {
     fn initial_flags(&self) -> NodeFlags {
-        if self.disabled {
-            NodeFlags::FOCUSABLE | NodeFlags::DISABLED
+        NodeFlags::FOCUSABLE
+    }
+
+    fn reactive_invalidation(&self) -> ReactiveInvalidation {
+        if self.layout_changed {
+            ReactiveInvalidation::Layout
         } else {
-            NodeFlags::FOCUSABLE
+            ReactiveInvalidation::PaintOnly
         }
     }
 
+    fn cursor(&self) -> Option<CursorType> {
+        Some(CursorType::Pointer)
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let (next, deps) = reactive::track_reads(|| self.checked.get());
-        let changed = next != self.cached_checked;
-        self.cached_checked = next;
-        (changed, deps)
+        reactive::track_reads(|| {
+            let next_text = self.text_source.eval();
+            let text_changed = next_text != self.text;
+            self.text = next_text;
+            let font_changed = self.font_size_prop.update(&mut self.font_size);
+            self.layout_changed = text_changed || font_changed;
+            let next = self.checked.get();
+            let ind = self.indeterminate.map(|s| s.get()).unwrap_or(false);
+            let state_changed = next != self.cached_checked || ind != self.cached_indeterminate;
+            self.cached_checked = next;
+            self.cached_indeterminate = ind;
+            self.layout_changed || state_changed
+        })
     }
 
     fn measure(
         &mut self,
         cx: &mut TreeLayoutCx<'_>,
         _children: &[NodeId],
-        _constraints: BoxConstraints,
+        constraints: BoxConstraints,
     ) -> Size {
         let box_size = 18.0;
         let gap = 8.0;
         self.text_size = cx.measure_text(&self.text, self.font_size);
         let h = self.text_size.height.max(box_size);
-        Size::new(box_size + gap + self.text_size.width, h)
+        // Leaf-control contract: never report desired size beyond the offered
+        // constraints; paint clips text overflow to the arranged bounds.
+        constraints.constrain(Size::new(box_size + gap + self.text_size.width, h))
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
         let box_size = 18.0;
         let box_y = bounds.y0 + (bounds.height() - box_size) * 0.5;
-        let box_rect = Rect::from_origin_size(Point::new(bounds.x0, box_y), Size::new(box_size, box_size));
+        let box_rect =
+            Rect::from_origin_size(Point::new(bounds.x0, box_y), Size::new(box_size, box_size));
         let rr = RoundedRect::from_rect(box_rect, 4.0);
 
-        if self.cached_checked {
+        if self.cached_indeterminate {
+            let fill = if state.contains(NodeFlags::HOVERED) {
+                theme.accent_hover
+            } else {
+                theme.accent
+            };
+            cx.fill_rounded_rect(rr, fill);
+            let dash = Rect::from_origin_size(
+                Point::new(box_rect.x0 + 4.0, box_rect.y0 + box_size * 0.5 - 1.25),
+                Size::new(box_size - 8.0, 2.5),
+            );
+            cx.fill_rounded_rect(RoundedRect::from_rect(dash, 1.0), Color::WHITE);
+        } else if self.cached_checked {
             let fill = if state.contains(NodeFlags::HOVERED) {
                 theme.accent_hover
             } else {
@@ -145,12 +193,23 @@ impl Widget for CheckBoxWidget {
         } else {
             theme.text
         };
-        cx.draw_text(
-            self.text.clone(),
-            Point::new(bounds.x0 + box_size + 8.0, text_y),
-            self.font_size,
-            text_color,
-        );
+        let text_x = bounds.x0 + box_size + 8.0;
+        let paint_text = |cx: &mut PaintCx<'_>| {
+            cx.draw_text(
+                self.text.clone(),
+                Point::new(text_x, text_y),
+                self.font_size,
+                text_color,
+            );
+        };
+        // Clip only when the text actually overflows the arranged bounds — the box
+        // glyph itself always fits inside them.
+        let avail_text_w = (bounds.x1 - text_x).max(0.0);
+        if self.text_size.width > avail_text_w + 0.5 {
+            cx.with_clip(bounds, paint_text);
+        } else {
+            paint_text(cx);
+        }
     }
 
     fn event(
@@ -186,7 +245,11 @@ impl Widget for CheckBoxWidget {
     }
 
     #[cfg(feature = "a11y")]
-    fn accessibility(&self, _bounds: Rect, _state: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::CheckBox);
         node.set_label(self.text.clone());
         node.set_toggled(if self.cached_checked {

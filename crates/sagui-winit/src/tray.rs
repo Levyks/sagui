@@ -2,7 +2,9 @@
 //! `TrayMenuMode::Native` (OS-native menu) and `TrayMenuMode::Rendered` (`sagui`'s own themed popup).
 
 use muda::{Menu, MenuEvent, MenuId, MenuItem as MudaItem, PredefinedMenuItem, Submenu};
-use sagui_core::platform::{TrayClickDisambiguator, TrayIconConfig, TrayMenuItem, TrayMenuMode};
+use sagui_core::platform::{
+    TrayClickDisambiguator, TrayIconConfig, TrayMenuBuilder, TrayMenuItem, TrayMenuMode,
+};
 use std::collections::HashMap;
 use std::rc::Rc;
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -15,6 +17,7 @@ pub enum TrayUserEvent {
     #[cfg(feature = "a11y")]
     AccessKit(accesskit_winit::Event),
     Dispatch(Box<dyn FnOnce() + Send>),
+    ReactiveWake,
     Shutdown,
 }
 
@@ -26,6 +29,7 @@ impl std::fmt::Debug for TrayUserEvent {
             #[cfg(feature = "a11y")]
             Self::AccessKit(ev) => f.debug_tuple("AccessKit").field(ev).finish(),
             Self::Dispatch(_) => f.write_str("Dispatch(<fn>)"),
+            Self::ReactiveWake => f.write_str("ReactiveWake"),
             Self::Shutdown => f.write_str("Shutdown"),
         }
     }
@@ -40,9 +44,12 @@ impl From<accesskit_winit::Event> for TrayUserEvent {
 
 /// Owns the OS `TrayIcon`, native `muda` menu callbacks, and click disambiguator.
 pub struct LiveTray {
-    _tray: TrayIcon,
+    tray: TrayIcon,
     menu_mode: TrayMenuMode,
     menu_items: Vec<TrayMenuItem>,
+    menu_builder: Option<TrayMenuBuilder>,
+    tooltip_signal: Option<sagui_core::reactive::RwSignal<String>>,
+    cached_tooltip: String,
     native_callbacks: HashMap<MenuId, Rc<dyn Fn()>>,
     disambiguator: TrayClickDisambiguator,
     on_click: Option<Box<dyn FnMut()>>,
@@ -57,6 +64,7 @@ pub enum TrayHostAction {
         screen_x: f64,
         screen_y: f64,
         items: Vec<TrayMenuItem>,
+        live_items: Option<TrayMenuBuilder>,
     },
 }
 
@@ -89,10 +97,23 @@ impl LiveTray {
 
         let tray = builder.build().ok()?;
 
+        let initial_items = config
+            .menu_builder
+            .as_ref()
+            .map(|builder| builder())
+            .unwrap_or_else(|| config.menu_items.clone());
+        let cached_tooltip = config
+            .tooltip_signal
+            .map(|signal| signal.get_untracked())
+            .unwrap_or_else(|| config.tooltip.clone());
+        let _ = tray.set_tooltip(Some(&cached_tooltip));
         Some(Self {
-            _tray: tray,
+            tray,
             menu_mode: config.menu_mode,
-            menu_items: config.menu_items,
+            menu_items: initial_items,
+            menu_builder: config.menu_builder,
+            tooltip_signal: config.tooltip_signal,
+            cached_tooltip,
             native_callbacks,
             disambiguator: TrayClickDisambiguator::new(),
             on_click: config.on_click,
@@ -101,9 +122,26 @@ impl LiveTray {
         })
     }
 
+    /// Applies the explicit live tray model after the host is woken by reactive writes.
+    /// Rendered menus use the latest snapshot; native OS menus remain creation-time structures.
+    pub fn sync_live_model(&mut self) {
+        if let Some(signal) = self.tooltip_signal {
+            let next = signal.get_untracked();
+            if next != self.cached_tooltip {
+                self.cached_tooltip = next;
+                let _ = self.tray.set_tooltip(Some(&self.cached_tooltip));
+            }
+        }
+        if let Some(builder) = &self.menu_builder {
+            self.menu_items = builder();
+        }
+    }
+
     pub fn handle_event(&mut self, event: TrayUserEvent) -> TrayHostAction {
         match event {
-            TrayUserEvent::Shutdown | TrayUserEvent::Dispatch(_) => TrayHostAction::None,
+            TrayUserEvent::Shutdown | TrayUserEvent::Dispatch(_) | TrayUserEvent::ReactiveWake => {
+                TrayHostAction::None
+            }
             #[cfg(feature = "a11y")]
             TrayUserEvent::AccessKit(_) => TrayHostAction::None,
             TrayUserEvent::Menu(menu_ev) => {
@@ -120,16 +158,13 @@ impl LiveTray {
                     ..
                 } => {
                     if self.menu_mode == TrayMenuMode::Rendered && !self.menu_items.is_empty() {
-                        let allow = self
-                            .on_menu_opening
-                            .as_mut()
-                            .map(|f| f())
-                            .unwrap_or(true);
+                        let allow = self.on_menu_opening.as_mut().map(|f| f()).unwrap_or(true);
                         if allow {
                             return TrayHostAction::OpenRenderedMenu {
                                 screen_x: position.x,
                                 screen_y: position.y,
                                 items: self.menu_items.clone(),
+                                live_items: self.menu_builder.clone(),
                             };
                         }
                     }

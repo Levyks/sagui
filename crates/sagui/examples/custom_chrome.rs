@@ -17,33 +17,33 @@ fn main() {
         .run(move || {
             // Build your own title bar out of ordinary sagui widgets, wrapped in `window_drag_area`:
             let my_title_bar = window_drag_area(
-                card(
-                    dock_panel((
-                        // Right side: user-designed Minimize / Maximize / Close buttons
-                        hstack((
-                            button("_")
-                                .padding(Insets::new(11.0, 5.0, 11.0, 5.0))
-                                .on_click(|cx| cx.minimize_window()),
-                            button("[]")
-                                .padding(Insets::new(10.0, 5.0, 10.0, 5.0))
-                                .on_click(|cx| cx.toggle_maximize_window()),
-                            button("X")
-                                .padding(Insets::new(11.0, 5.0, 11.0, 5.0))
-                                .on_click(|cx| cx.close_window()),
-                        ))
-                        .spacing(6.0)
-                        .align(Alignment::Center)
-                        .dock_right(),
-                        // Left/center: app title + interactive search box (still works inside drag area!)
-                        hstack((
-                            label("sagui").font_size(15.0),
-                            label("Custom Chrome").font_size(13.0).muted(),
-                            text_box(search).placeholder("Search inside title bar...").width(220.0),
-                        ))
-                        .spacing(12.0)
-                        .align(Alignment::Center),
-                    )),
-                )
+                card(dock_panel((
+                    // Right side: user-designed Minimize / Maximize / Close buttons
+                    hstack((
+                        button("_")
+                            .padding(Insets::new(11.0, 5.0, 11.0, 5.0))
+                            .on_click(|cx| cx.minimize_window()),
+                        button("[]")
+                            .padding(Insets::new(10.0, 5.0, 10.0, 5.0))
+                            .on_click(|cx| cx.toggle_maximize_window()),
+                        button("X")
+                            .padding(Insets::new(11.0, 5.0, 11.0, 5.0))
+                            .on_click(|cx| cx.close_window()),
+                    ))
+                    .spacing(6.0)
+                    .align(Alignment::Center)
+                    .dock_right(),
+                    // Left/center: app title + interactive search box (still works inside drag area!)
+                    hstack((
+                        label("sagui").font_size(15.0),
+                        label("Custom Chrome").font_size(13.0).muted(),
+                        text_box(search)
+                            .placeholder("Search inside title bar...")
+                            .width(220.0),
+                    ))
+                    .spacing(12.0)
+                    .align(Alignment::Center),
+                )))
                 .corner_radius(0.0)
                 .padding(Insets::new(12.0, 8.0, 10.0, 8.0)),
             );

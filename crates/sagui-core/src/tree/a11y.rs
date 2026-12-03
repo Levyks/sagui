@@ -46,6 +46,9 @@ impl UiTree {
         if !window_title.is_empty() {
             win_node.set_label(window_title.to_owned());
         }
+        if let Some(language) = self.language_tag() {
+            win_node.set_language(language);
+        }
         win_node.set_bounds(A11yRect::new(
             0.0,
             0.0,
@@ -83,13 +86,13 @@ impl UiTree {
         let Some(node) = self.nodes.get(id) else {
             return;
         };
+        if !node.props.cached_visible {
+            return;
+        }
 
         let mut child_ids: Vec<A11yId> = Vec::new();
         for (idx, &child) in node.children.iter().enumerate() {
-            let visible = node
-                .widget
-                .as_ref()
-                .is_none_or(|w| w.is_child_visible(idx));
+            let visible = node.widget.as_ref().is_none_or(|w| w.is_child_visible(idx));
             if visible {
                 self.collect_a11y_node(child, out_nodes, &mut child_ids);
             }
@@ -108,7 +111,8 @@ impl UiTree {
                 node.bounds.x1 * scale,
                 node.bounds.y1 * scale,
             ));
-            if node.flags.contains(NodeFlags::FOCUSABLE) && !node.flags.contains(NodeFlags::DISABLED)
+            if node.flags.contains(NodeFlags::FOCUSABLE)
+                && !node.flags.contains(NodeFlags::DISABLED)
             {
                 a11y.add_action(Action::Focus);
             }
@@ -133,8 +137,9 @@ impl UiTree {
         if req.target_node == WINDOW_ROOT_ID {
             return;
         }
+        self.process_reactive_updates();
         let id = a11y_to_node_id(req.target_node);
-        if !self.nodes.contains_key(id) {
+        if !self.can_interact(id) {
             return;
         }
         if req.action == Action::Focus {
@@ -187,17 +192,19 @@ impl UiTree {
                     keep_depth,
                 } => {
                     if self.external_popups {
-                        self.external_popup_requests.push(ExternalPopupRequest::Open {
-                            keep_depth,
-                            origin,
-                            builder,
-                        });
+                        self.external_popup_requests
+                            .push(ExternalPopupRequest::Open {
+                                keep_depth,
+                                origin,
+                                builder,
+                            });
                     } else {
                         self.trim_popups(keep_depth);
                         let popup_id = builder(self);
                         self.overlays.push(Overlay {
                             node: popup_id,
                             origin,
+                            owner: Some(id),
                         });
                         self.needs_layout = true;
                         self.needs_paint = true;

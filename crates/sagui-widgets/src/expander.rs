@@ -1,52 +1,48 @@
-﻿use rustc_hash::FxHashSet;
+use crate::label::{IntoTextSource, TextSource};
+use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, RwSignal};
+use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
 
 pub struct Expander<C> {
-    header: String,
+    header: TextSource,
     expanded: RwSignal<bool>,
     content: C,
-    padding: Insets,
-    out_id: Option<*mut NodeId>,
+    padding: ReactiveProp<Insets>,
 }
 
 /// Creates a collapsible `Expander` panel bound to a reactive `expanded` signal.
 pub fn expander<C: View>(
-    header: impl Into<String>,
+    header: impl IntoTextSource,
     expanded: RwSignal<bool>,
     content: C,
 ) -> Expander<C> {
     Expander {
-        header: header.into(),
+        header: header.into_text_source(),
         expanded,
         content,
-        padding: Insets::uniform(12.0),
-        out_id: None,
+        padding: Insets::uniform(12.0).into_reactive(),
     }
 }
 
 impl<C> Expander<C> {
-    pub fn padding(mut self, padding: impl Into<Insets>) -> Self {
-        self.padding = padding.into();
-        self
-    }
-
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
+    pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
+        self.padding = padding.into_reactive();
         self
     }
 }
 
 struct ExpanderWidget {
+    header_source: TextSource,
     header: String,
     expanded: RwSignal<bool>,
     cached_expanded: bool,
     header_height: f64,
+    padding_prop: ReactiveProp<Insets>,
     padding: Insets,
     hovered_header: bool,
 }
@@ -54,21 +50,19 @@ struct ExpanderWidget {
 impl<C: View> View for Expander<C> {
     fn build(self, tree: &mut UiTree) -> NodeId {
         let child_id = self.content.build(tree);
-        let id = tree.insert_widget(
+        tree.insert_widget(
             ExpanderWidget {
-                header: self.header,
+                header_source: self.header,
+                header: String::new(),
                 expanded: self.expanded,
                 cached_expanded: false,
                 header_height: 34.0,
-                padding: self.padding,
+                padding_prop: self.padding,
+                padding: Insets::uniform(12.0),
                 hovered_header: false,
             },
             smallvec![child_id],
-        );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
-        }
-        id
+        )
     }
 }
 
@@ -82,10 +76,16 @@ impl Widget for ExpanderWidget {
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let (next, deps) = reactive::track_reads(|| self.expanded.get());
-        let changed = next != self.cached_expanded;
-        self.cached_expanded = next;
-        (changed, deps)
+        reactive::track_reads(|| {
+            let next_header = self.header_source.eval();
+            let header_changed = next_header != self.header;
+            self.header = next_header;
+            let pad_changed = self.padding_prop.update(&mut self.padding);
+            let next = self.expanded.get();
+            let exp_changed = next != self.cached_expanded;
+            self.cached_expanded = next;
+            header_changed || pad_changed || exp_changed
+        })
     }
 
     fn measure(
@@ -113,7 +113,10 @@ impl Widget for ExpanderWidget {
             .map(|&c| cx.measure_child(c, inner_constraints))
             .unwrap_or(Size::ZERO);
         let w = (child_size.width + self.padding.x_value()).max(header_w);
-        Size::new(w, self.header_height + child_size.height + self.padding.y_value())
+        Size::new(
+            w,
+            self.header_height + child_size.height + self.padding.y_value(),
+        )
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
@@ -153,7 +156,10 @@ impl Widget for ExpanderWidget {
             (bounds.y0 + self.header_height).min(bounds.y1),
         );
         if self.hovered_header {
-            cx.fill_rounded_rect(RoundedRect::from_rect(header_rect, 5.0), theme.surface_alt_bg);
+            cx.fill_rounded_rect(
+                RoundedRect::from_rect(header_rect, 5.0),
+                theme.surface_alt_bg,
+            );
         }
         if self.cached_expanded {
             cx.fill_rect(
@@ -189,7 +195,12 @@ impl Widget for ExpanderWidget {
         bounds: Rect,
         state: NodeFlags,
     ) -> Propagation {
-        let header_rect = Rect::new(bounds.x0, bounds.y0, bounds.x1, bounds.y0 + self.header_height);
+        let header_rect = Rect::new(
+            bounds.x0,
+            bounds.y0,
+            bounds.x1,
+            bounds.y0 + self.header_height,
+        );
         match *event {
             Event::PointerLeave => {
                 if self.hovered_header {
@@ -228,7 +239,11 @@ impl Widget for ExpanderWidget {
     }
 
     #[cfg(feature = "a11y")]
-    fn accessibility(&self, _bounds: Rect, _state: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Button);
         node.set_label(self.header.clone());
         node.set_expanded(self.cached_expanded);

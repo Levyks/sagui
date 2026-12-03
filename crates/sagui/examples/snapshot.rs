@@ -16,12 +16,7 @@ fn main() {
     let root = vstack((
         label("Hello, sagui!").font_size(24.0),
         label(move || format!("Count: {}", count.get())).font_size(20.0),
-        hstack((
-            button("Increment"),
-            button("Decrement"),
-            button("Reset"),
-        ))
-        .spacing(10.0),
+        hstack((button("Increment"), button("Decrement"), button("Reset"))).spacing(10.0),
         button("Exit"),
     ))
     .spacing(16.0)

@@ -15,11 +15,14 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"
 repository = "https://github.com/Levyks/sagui"
+homepage = "https://github.com/Levyks/sagui"
+keywords = ["gui", "ui", "reactive", "desktop", "windows"]
+categories = ["gui"]
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
@@ -29,15 +32,15 @@ all = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
 # Internal crates
-sagui-core = { path = "crates/sagui-core", version = "0.1.1" }
-sagui-widgets = { path = "crates/sagui-widgets", version = "0.1.1" }
-sagui-headless = { path = "crates/sagui-headless", version = "0.1.1" }
-sagui-winit = { path = "crates/sagui-winit", version = "0.1.1", default-features = false }
-sagui-wgpu = { path = "crates/sagui-wgpu", version = "0.1.1" }
-sagui-sw = { path = "crates/sagui-sw", version = "0.1.1" }
-sagui-gdi = { path = "crates/sagui-gdi", version = "0.1.1" }
-sagui-d2d = { path = "crates/sagui-d2d", version = "0.1.1" }
-tiny-gdi = { path = "crates/tiny-gdi", version = "0.1.1" }
+sagui-core = { path = "crates/sagui-core", version = "0.2.0", default-features = false }
+sagui-widgets = { path = "crates/sagui-widgets", version = "0.2.0", default-features = false }
+sagui-headless = { path = "crates/sagui-headless", version = "0.2.0", default-features = false }
+sagui-winit = { path = "crates/sagui-winit", version = "0.2.0", default-features = false }
+sagui-wgpu = { path = "crates/sagui-wgpu", version = "0.2.0" }
+sagui-sw = { path = "crates/sagui-sw", version = "0.2.0" }
+sagui-gdi = { path = "crates/sagui-gdi", version = "0.2.0" }
+sagui-d2d = { path = "crates/sagui-d2d", version = "0.2.0" }
+tiny-gdi = { path = "crates/tiny-gdi", version = "0.2.0" }
 
 # Core data structures & geometry
 bitflags = "2"
@@ -72,5 +75,6 @@ windows-sys = { version = "0.101", features = [
 ] }
 
 [profile.release]
-lto = "thin"
+lto = "fat"
+codegen-units = 1
 strip = true

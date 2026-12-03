@@ -1,49 +1,148 @@
+use crate::label::{IntoTextSource, TextSource};
+use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
-use sagui_core::event::{Event, MouseButton, Propagation};
+use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
-use sagui_core::id::NodeId;
+use sagui_core::id::{NodeId, SignalId};
+use sagui_core::localization::{Localization, Message};
+use sagui_core::reactive::{self, IntoReactive, Memo, ReactiveProp, ReadSignal, RwSignal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::{SmallVec, smallvec};
 use std::rc::Rc;
 
+/// Cloneable boolean input used by menu entries. Dynamic closures are shared with cloned
+/// submenu popups, so an already-open menu continues observing the original source.
+#[derive(Clone)]
+pub enum BoolSource {
+    Static(bool),
+    Dynamic(Rc<dyn Fn() -> bool + 'static>),
+}
+
+impl BoolSource {
+    pub fn eval(&self) -> bool {
+        match self {
+            Self::Static(v) => *v,
+            Self::Dynamic(f) => f(),
+        }
+    }
+}
+
+pub trait IntoBoolSource {
+    fn into_bool_source(self) -> BoolSource;
+}
+
+impl IntoBoolSource for bool {
+    fn into_bool_source(self) -> BoolSource {
+        BoolSource::Static(self)
+    }
+}
+
+impl IntoBoolSource for RwSignal<bool> {
+    fn into_bool_source(self) -> BoolSource {
+        BoolSource::Dynamic(Rc::new(move || self.get()))
+    }
+}
+
+impl IntoBoolSource for ReadSignal<bool> {
+    fn into_bool_source(self) -> BoolSource {
+        BoolSource::Dynamic(Rc::new(move || self.get()))
+    }
+}
+
+impl IntoBoolSource for Memo<bool> {
+    fn into_bool_source(self) -> BoolSource {
+        BoolSource::Dynamic(Rc::new(move || self.get()))
+    }
+}
+
+impl<F: Fn() -> bool + 'static> IntoBoolSource for F {
+    fn into_bool_source(self) -> BoolSource {
+        BoolSource::Dynamic(Rc::new(self))
+    }
+}
+
 /// Recursive menu entry model used by `MenuBar`, `ContextMenu`, `PopupMenu`, and `TrayIcon`.
 #[derive(Clone)]
 pub enum MenuItem {
     Action {
-        label: String,
-        enabled: bool,
+        label: TextSource,
+        shortcut: Option<TextSource>,
+        icon: Option<TextSource>,
+        checked: Option<RwSignal<bool>>,
+        enabled: BoolSource,
         on_click: Rc<dyn Fn(&mut Cx<'_>)>,
     },
     Submenu {
-        label: String,
-        enabled: bool,
+        label: TextSource,
+        enabled: BoolSource,
         items: Vec<MenuItem>,
     },
     Separator,
 }
 
 impl MenuItem {
-    pub fn action(label: impl Into<String>, on_click: impl Fn(&mut Cx<'_>) + 'static) -> Self {
+    pub fn action(label: impl IntoTextSource, on_click: impl Fn(&mut Cx<'_>) + 'static) -> Self {
         Self::Action {
-            label: label.into(),
-            enabled: true,
+            label: label.into_text_source(),
+            shortcut: None,
+            icon: None,
+            checked: None,
+            enabled: BoolSource::Static(true),
             on_click: Rc::new(on_click),
         }
     }
 
-    pub fn submenu(label: impl Into<String>, items: Vec<MenuItem>) -> Self {
+    pub fn checkable(label: impl IntoTextSource, checked: RwSignal<bool>) -> Self {
+        Self::Action {
+            label: label.into_text_source(),
+            shortcut: None,
+            icon: None,
+            checked: Some(checked),
+            enabled: BoolSource::Static(true),
+            on_click: Rc::new(move |_| checked.update(|v| *v = !*v)),
+        }
+    }
+
+    pub fn shortcut(mut self, shortcut: impl IntoTextSource) -> Self {
+        if let Self::Action { shortcut: s, .. } = &mut self {
+            *s = Some(shortcut.into_text_source());
+        }
+        self
+    }
+
+    pub fn icon(mut self, icon: impl IntoTextSource) -> Self {
+        if let Self::Action { icon: i, .. } = &mut self {
+            *i = Some(icon.into_text_source());
+        }
+        self
+    }
+
+    pub fn enabled(mut self, enabled: impl IntoBoolSource) -> Self {
+        match &mut self {
+            Self::Action { enabled: e, .. } | Self::Submenu { enabled: e, .. } => {
+                *e = enabled.into_bool_source();
+            }
+            Self::Separator => {}
+        }
+        self
+    }
+
+    pub fn submenu(label: impl IntoTextSource, items: Vec<MenuItem>) -> Self {
         Self::Submenu {
-            label: label.into(),
-            enabled: true,
+            label: label.into_text_source(),
+            enabled: BoolSource::Static(true),
             items,
         }
     }
 
-    pub fn disabled(label: impl Into<String>) -> Self {
+    pub fn disabled(label: impl IntoTextSource) -> Self {
         Self::Action {
-            label: label.into(),
-            enabled: false,
+            label: label.into_text_source(),
+            shortcut: None,
+            icon: None,
+            checked: None,
+            enabled: BoolSource::Static(false),
             on_click: Rc::new(|_| {}),
         }
     }
@@ -53,19 +152,59 @@ impl MenuItem {
     }
 }
 
+fn menu_signature(items: &[MenuItem], out: &mut Vec<String>) {
+    for item in items {
+        match item {
+            MenuItem::Action {
+                label,
+                shortcut,
+                icon,
+                enabled,
+                ..
+            } => {
+                out.push(format!(
+                    "a\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}",
+                    label.eval(),
+                    shortcut.as_ref().map(TextSource::eval).unwrap_or_default(),
+                    icon.as_ref().map(TextSource::eval).unwrap_or_default(),
+                    enabled.eval()
+                ));
+            }
+            MenuItem::Submenu {
+                label,
+                enabled,
+                items,
+            } => {
+                out.push(format!("s\u{1f}{}\u{1f}{}", label.eval(), enabled.eval()));
+                menu_signature(items, out);
+            }
+            MenuItem::Separator => out.push("-".to_string()),
+        }
+    }
+}
+
 /// Floating popup menu view rendered in `UiTree`'s overlay layer (supports nested submenus).
 pub struct PopupMenu {
-    items: Vec<MenuItem>,
+    items: ReactiveProp<Vec<MenuItem>>,
+    localized_labels: Vec<Message>,
     min_width: f64,
     depth: usize,
 }
 
-pub fn popup_menu(items: Vec<MenuItem>) -> PopupMenu {
+pub fn popup_menu(items: impl IntoReactive<Vec<MenuItem>>) -> PopupMenu {
     PopupMenu {
-        items,
+        items: items.into_reactive(),
+        localized_labels: Vec::new(),
         min_width: 150.0,
         depth: 1,
     }
+}
+
+pub(crate) fn localized_popup_menu(items: Vec<(Message, MenuItem)>) -> PopupMenu {
+    let (localized_labels, items): (Vec<Message>, Vec<MenuItem>) = items.into_iter().unzip();
+    let mut menu = popup_menu(items);
+    menu.localized_labels = localized_labels;
+    menu
 }
 
 impl PopupMenu {
@@ -83,11 +222,15 @@ impl PopupMenu {
 }
 
 struct PopupMenuWidget {
+    source_items: ReactiveProp<Vec<MenuItem>>,
     items: Vec<MenuItem>,
+    localized_labels: Vec<Message>,
     min_width: f64,
     depth: usize,
     item_rects: Vec<Rect>,
+    signature: Vec<String>,
     hovered: Option<usize>,
+    keyboard_highlight: Option<usize>,
     open_submenu: Option<usize>,
     /// Safe-triangle ("menu aim") state: last cursor position on the active submenu row
     /// and the estimated near-edge `(top, bottom)` of the open child submenu.
@@ -97,13 +240,21 @@ struct PopupMenuWidget {
 
 impl View for PopupMenu {
     fn build(self, tree: &mut UiTree) -> NodeId {
+        if !self.localized_labels.is_empty() {
+            let _ = tree.localization();
+        }
+        let initial_items = self.items.eval();
         tree.insert_widget(
             PopupMenuWidget {
-                items: self.items,
+                source_items: self.items,
+                items: initial_items,
+                localized_labels: self.localized_labels,
                 min_width: self.min_width,
                 depth: self.depth,
                 item_rects: Vec::new(),
+                signature: Vec::new(),
                 hovered: None,
+                keyboard_highlight: None,
                 open_submenu: None,
                 aim_origin: None,
                 aim_edge: None,
@@ -115,7 +266,8 @@ impl View for PopupMenu {
 
 /// Returns `true` if `p` lies inside (or on the edge of) triangle `(a, b, c)`.
 fn point_in_triangle(p: Point, a: Point, b: Point, c: Point) -> bool {
-    let cross = |u: Point, v: Point, w: Point| (v.x - u.x) * (w.y - u.y) - (v.y - u.y) * (w.x - u.x);
+    let cross =
+        |u: Point, v: Point, w: Point| (v.x - u.x) * (w.y - u.y) - (v.y - u.y) * (w.x - u.x);
     let d1 = cross(p, a, b);
     let d2 = cross(p, b, c);
     let d3 = cross(p, c, a);
@@ -135,31 +287,130 @@ fn estimated_submenu_height(items: &[MenuItem]) -> f64 {
     h
 }
 
+fn step_menu_highlight(items: &[MenuItem], current: Option<usize>, forward: bool) -> Option<usize> {
+    let len = items.len();
+    if len == 0 {
+        return None;
+    }
+    for step in 1..=len {
+        let idx = if forward {
+            (current.map_or(len - 1, |i| i) + step) % len
+        } else {
+            (current.unwrap_or(0) + len - (step % len)) % len
+        };
+        match items.get(idx) {
+            Some(MenuItem::Action { enabled, .. }) | Some(MenuItem::Submenu { enabled, .. })
+                if enabled.eval() =>
+            {
+                return Some(idx);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+impl PopupMenuWidget {
+    fn activate_item(&mut self, cx: &mut Cx<'_>, idx: usize, bounds: Rect) -> bool {
+        enum HitAction {
+            Action(Rc<dyn Fn(&mut Cx<'_>)>),
+            Submenu(Vec<MenuItem>),
+            None,
+        }
+        let hit = match self.items.get(idx) {
+            Some(MenuItem::Action {
+                enabled, on_click, ..
+            }) if enabled.eval() => HitAction::Action(on_click.clone()),
+            Some(MenuItem::Submenu { enabled, items, .. }) if enabled.eval() => {
+                HitAction::Submenu(items.clone())
+            }
+            _ => HitAction::None,
+        };
+        match hit {
+            HitAction::Action(cb) => {
+                cb(cx);
+                cx.close_popups();
+                true
+            }
+            HitAction::Submenu(items) => {
+                self.open_submenu = Some(idx);
+                let rect = self.item_rects.get(idx).copied().unwrap_or(bounds);
+                cx.open_child_popup(
+                    self.depth,
+                    Point::new(bounds.x1 - 2.0, rect.y0 - 4.0),
+                    popup_menu(items).overlay_depth(self.depth + 1),
+                );
+                true
+            }
+            HitAction::None => false,
+        }
+    }
+}
+
 impl Widget for PopupMenuWidget {
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        if !self.source_items.is_dynamic() {
+            return (false, FxHashSet::default());
+        }
+        reactive::track_reads(|| {
+            let items = self.source_items.eval();
+            let mut next = Vec::new();
+            menu_signature(&items, &mut next);
+            if next == self.signature && items.len() == self.items.len() {
+                false
+            } else {
+                self.items = items;
+                self.signature = next;
+                true
+            }
+        })
+    }
+
+    fn localization_changed(&mut self, localization: &Localization) {
+        for (item, &key) in self.items.iter_mut().zip(&self.localized_labels) {
+            if let MenuItem::Action { label, .. } | MenuItem::Submenu { label, .. } = item {
+                *label = TextSource::Static(localization.message(key).to_string());
+            }
+        }
+    }
+
+    #[cfg(feature = "a11y")]
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
+        Some(sagui_core::accesskit::Node::new(
+            sagui_core::accesskit::Role::Menu,
+        ))
+    }
+
     fn measure(
         &mut self,
         cx: &mut TreeLayoutCx<'_>,
         _children: &[NodeId],
-        _constraints: BoxConstraints,
+        constraints: BoxConstraints,
     ) -> Size {
         let mut w = self.min_width;
         let mut h = 8.0_f64;
         for item in &self.items {
             match item {
                 MenuItem::Action { label, .. } => {
-                    let tw = cx.measure_text(label, 13.5).width + 28.0;
+                    let text = label.eval();
+                    let tw = cx.measure_text(&text, 13.5).width + 28.0;
                     w = w.max(tw);
                     h += 28.0;
                 }
                 MenuItem::Submenu { label, .. } => {
-                    let tw = cx.measure_text(label, 13.5).width + 44.0;
+                    let text = label.eval();
+                    let tw = cx.measure_text(&text, 13.5).width + 44.0;
                     w = w.max(tw);
                     h += 28.0;
                 }
                 MenuItem::Separator => h += 9.0,
             }
         }
-        Size::new(w, h)
+        constraints.constrain(Size::new(w, h))
     }
 
     fn arrange(&mut self, _cx: &mut TreeLayoutCx<'_>, _children: &[NodeId], bounds: Rect) {
@@ -180,7 +431,10 @@ impl Widget for PopupMenuWidget {
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = *cx.theme();
-        let shadow = RoundedRect::from_rect(bounds.inflate(1.0, 1.0) + sagui_core::geometry::Vec2::new(0.0, 2.0), 7.0);
+        let shadow = RoundedRect::from_rect(
+            bounds.inflate(1.0, 1.0) + sagui_core::geometry::Vec2::new(0.0, 2.0),
+            7.0,
+        );
         cx.fill_rounded_rect(shadow, Color::rgba(0, 0, 0, 40));
 
         let rr = RoundedRect::from_rect(bounds, 6.0);
@@ -197,11 +451,13 @@ impl Widget for PopupMenuWidget {
                     );
                 }
                 MenuItem::Action { label, enabled, .. } => {
-                    let hovered = *enabled && self.hovered == Some(i);
+                    let is_enabled = enabled.eval();
+                    let hovered = is_enabled
+                        && (self.hovered == Some(i) || self.keyboard_highlight == Some(i));
                     if hovered {
                         cx.fill_rounded_rect(RoundedRect::from_rect(rect, 4.0), theme.accent);
                     }
-                    let color = if !enabled {
+                    let color = if !is_enabled {
                         theme.muted_text
                     } else if hovered {
                         theme.accent_text
@@ -209,18 +465,22 @@ impl Widget for PopupMenuWidget {
                         theme.text
                     };
                     cx.draw_text(
-                        label.clone(),
+                        label.eval(),
                         Point::new(rect.x0 + 10.0, rect.y0 + 5.0),
                         13.5,
                         color,
                     );
                 }
                 MenuItem::Submenu { label, enabled, .. } => {
-                    let highlighted = *enabled && (self.hovered == Some(i) || self.open_submenu == Some(i));
+                    let is_enabled = enabled.eval();
+                    let highlighted = is_enabled
+                        && (self.hovered == Some(i)
+                            || self.keyboard_highlight == Some(i)
+                            || self.open_submenu == Some(i));
                     if highlighted {
                         cx.fill_rounded_rect(RoundedRect::from_rect(rect, 4.0), theme.accent);
                     }
-                    let color = if !enabled {
+                    let color = if !is_enabled {
                         theme.muted_text
                     } else if highlighted {
                         theme.accent_text
@@ -228,7 +488,7 @@ impl Widget for PopupMenuWidget {
                         theme.text
                     };
                     cx.draw_text(
-                        label.clone(),
+                        label.eval(),
                         Point::new(rect.x0 + 10.0, rect.y0 + 5.0),
                         13.5,
                         color,
@@ -252,6 +512,48 @@ impl Widget for PopupMenuWidget {
         _state: NodeFlags,
     ) -> Propagation {
         match *event {
+            Event::KeyDown { key, .. } => {
+                match key {
+                    Key::Down | Key::Up => {
+                        self.keyboard_highlight = step_menu_highlight(
+                            &self.items,
+                            self.keyboard_highlight,
+                            key == Key::Down,
+                        );
+                        self.hovered = self.keyboard_highlight;
+                        cx.request_paint();
+                        return Propagation::Stop;
+                    }
+                    Key::Home => {
+                        self.keyboard_highlight = step_menu_highlight(&self.items, None, true);
+                        self.hovered = self.keyboard_highlight;
+                        cx.request_paint();
+                        return Propagation::Stop;
+                    }
+                    Key::End => {
+                        self.keyboard_highlight = step_menu_highlight(&self.items, None, false);
+                        self.hovered = self.keyboard_highlight;
+                        cx.request_paint();
+                        return Propagation::Stop;
+                    }
+                    Key::Enter | Key::Space | Key::Right => {
+                        if let Some(idx) = self.keyboard_highlight.or(self.hovered) {
+                            if self.activate_item(cx, idx, bounds) {
+                                cx.request_paint();
+                                return Propagation::Stop;
+                            }
+                        }
+                    }
+                    Key::Left => {
+                        if self.depth > 0 {
+                            cx.trim_popups(self.depth.saturating_sub(1));
+                            return Propagation::Stop;
+                        }
+                    }
+                    _ => {}
+                }
+                Propagation::Continue
+            }
             Event::PointerLeave => {
                 if self.hovered.is_some() {
                     self.hovered = None;
@@ -290,16 +592,17 @@ impl Widget for PopupMenuWidget {
                 if next != self.hovered {
                     self.hovered = next;
                     if let Some(idx) = next {
-                        if let Some(MenuItem::Submenu {
-                            enabled: true,
-                            items,
-                            ..
-                        }) = self.items.get(idx)
-                        {
+                        let enabled_submenu = match self.items.get(idx) {
+                            Some(MenuItem::Submenu { enabled, items, .. }) if enabled.eval() => {
+                                Some(items.clone())
+                            }
+                            _ => None,
+                        };
+                        if let Some(items) = enabled_submenu {
                             if self.open_submenu != Some(idx) {
                                 self.open_submenu = Some(idx);
                                 let rect = self.item_rects[idx];
-                                let sub_h = estimated_submenu_height(items);
+                                let sub_h = estimated_submenu_height(&items);
                                 let top_y = rect.y0 - 4.0;
                                 self.aim_origin = Some(pos);
                                 self.aim_edge = Some((
@@ -331,32 +634,37 @@ impl Widget for PopupMenuWidget {
                 ..
             } => {
                 if let Some(idx) = self.item_rects.iter().position(|r| r.contains(pos)) {
-                    match self.items.get(idx) {
+                    enum HitAction {
+                        Action(Rc<dyn Fn(&mut Cx<'_>)>),
+                        Submenu(Vec<MenuItem>),
+                        None,
+                    }
+                    let hit = match self.items.get(idx) {
                         Some(MenuItem::Action {
-                            enabled: true,
-                            on_click,
-                            ..
-                        }) => {
-                            let cb = on_click.clone();
+                            enabled, on_click, ..
+                        }) if enabled.eval() => HitAction::Action(on_click.clone()),
+                        Some(MenuItem::Submenu { enabled, items, .. }) if enabled.eval() => {
+                            HitAction::Submenu(items.clone())
+                        }
+                        _ => HitAction::None,
+                    };
+                    match hit {
+                        HitAction::Action(cb) => {
                             cb(cx);
                             cx.close_popups();
                             return Propagation::Stop;
                         }
-                        Some(MenuItem::Submenu {
-                            enabled: true,
-                            items,
-                            ..
-                        }) => {
+                        HitAction::Submenu(items) => {
                             self.open_submenu = Some(idx);
                             let rect = self.item_rects[idx];
                             cx.open_child_popup(
                                 self.depth,
                                 Point::new(bounds.x1 - 2.0, rect.y0 - 4.0),
-                                popup_menu(items.clone()).overlay_depth(self.depth + 1),
+                                popup_menu(items).overlay_depth(self.depth + 1),
                             );
                             return Propagation::Stop;
                         }
-                        _ => {}
+                        HitAction::None => {}
                     }
                 }
                 Propagation::Stop
@@ -368,27 +676,24 @@ impl Widget for PopupMenuWidget {
 
 /// Top-level `MenuBar` strip whose items open floating `PopupMenu` dropdowns.
 pub struct MenuBar {
-    menus: Vec<(String, Vec<MenuItem>)>,
-    out_id: Option<*mut NodeId>,
+    menus: Vec<(TextSource, Vec<MenuItem>)>,
 }
 
-pub fn menu_bar(menus: Vec<(impl Into<String>, Vec<MenuItem>)>) -> MenuBar {
+pub fn menu_bar(menus: Vec<(impl IntoTextSource, Vec<MenuItem>)>) -> MenuBar {
     MenuBar {
-        menus: menus.into_iter().map(|(k, v)| (k.into(), v)).collect(),
-        out_id: None,
+        menus: menus
+            .into_iter()
+            .map(|(k, v)| (k.into_text_source(), v))
+            .collect(),
     }
 }
 
-impl MenuBar {
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
-        self
-    }
-}
+impl MenuBar {}
 
 struct MenuBarWidget {
-    menus: Vec<(String, Vec<MenuItem>)>,
+    menus: Vec<(TextSource, Vec<MenuItem>)>,
     item_rects: Vec<Rect>,
+    signature: Vec<String>,
     hovered: Option<usize>,
 }
 
@@ -398,18 +703,43 @@ impl View for MenuBar {
             MenuBarWidget {
                 menus: self.menus,
                 item_rects: Vec::new(),
+                signature: Vec::new(),
                 hovered: None,
             },
             SmallVec::new(),
         );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
-        }
         id
     }
 }
 
 impl Widget for MenuBarWidget {
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        reactive::track_reads(|| {
+            let mut next = Vec::new();
+            for (title, items) in &self.menus {
+                next.push(title.eval());
+                menu_signature(items, &mut next);
+            }
+            if next == self.signature {
+                false
+            } else {
+                self.signature = next;
+                true
+            }
+        })
+    }
+
+    #[cfg(feature = "a11y")]
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
+        Some(sagui_core::accesskit::Node::new(
+            sagui_core::accesskit::Role::MenuBar,
+        ))
+    }
+
     fn measure(
         &mut self,
         cx: &mut TreeLayoutCx<'_>,
@@ -418,7 +748,7 @@ impl Widget for MenuBarWidget {
     ) -> Size {
         let mut w = 8.0;
         for (title, _) in &self.menus {
-            w += cx.measure_text(title, 13.5).width + 20.0;
+            w += cx.measure_text(&title.eval(), 13.5).width + 20.0;
         }
         let width = if constraints.max.width.is_finite() {
             constraints.max.width
@@ -432,7 +762,7 @@ impl Widget for MenuBarWidget {
         self.item_rects.clear();
         let mut x = bounds.x0 + 6.0;
         for (title, _) in &self.menus {
-            let tw = cx.measure_text(title, 13.5).width + 18.0;
+            let tw = cx.measure_text(&title.eval(), 13.5).width + 18.0;
             self.item_rects.push(Rect::from_origin_size(
                 Point::new(x, bounds.y0 + 2.0),
                 Size::new(tw, bounds.height() - 4.0),
@@ -454,7 +784,7 @@ impl Widget for MenuBarWidget {
                 cx.fill_rounded_rect(RoundedRect::from_rect(rect, 4.0), theme.surface_alt_bg);
             }
             cx.draw_text(
-                title.clone(),
+                title.eval(),
                 Point::new(rect.x0 + 9.0, rect.y0 + 3.0),
                 13.5,
                 theme.text,

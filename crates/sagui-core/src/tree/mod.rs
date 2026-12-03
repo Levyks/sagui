@@ -1,26 +1,31 @@
-﻿//! Arena-based UI tree, two-pass layout, retained paint, focus/Tab navigation, and event dispatch.
-
+//! Arena-based UI tree, two-pass layout, retained paint, focus/Tab navigation, and event dispatch.
 
 #[cfg(feature = "a11y")]
 mod a11y;
 mod input;
 mod layout;
 mod paint;
+pub mod props;
 
 #[cfg(feature = "a11y")]
 pub use a11y::{WINDOW_ROOT_ID, a11y_to_node_id, node_id_to_a11y};
+pub use props::{
+    CaptureIdView, CursorType, NodeProps, NodeRef, ReactiveInvalidation, StyledView, ViewExt,
+};
 
 use crate::event::{Event, Propagation};
 use crate::geometry::{BoxConstraints, Point, Rect, Size};
 use crate::id::{NodeId, SignalId};
+use crate::localization::Localization;
 use crate::platform::{Clipboard, MemoryClipboard};
-use crate::reactive::{self, RwSignal};
+use crate::reactive::{self, ReactiveScope, ReadSignal, RwSignal};
 use crate::render::{ApproximateTextMeasurer, PaintCx, RenderList, TextMeasurer};
 use crate::style::Theme;
 use bitflags::bitflags;
 use rustc_hash::{FxHashMap, FxHashSet};
 use slotmap::SlotMap;
 use smallvec::SmallVec;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 bitflags! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -79,6 +84,25 @@ pub struct Cx<'a> {
 }
 
 impl<'a> Cx<'a> {
+    /// Creates a temporary `Cx` for timer-driven callbacks (such as `RepeatButton` ticks).
+    pub fn synthetic(
+        needs_layout: &'a mut bool,
+        needs_paint: &'a mut bool,
+        close_requested: &'a mut bool,
+        pending_actions: &'a mut Vec<PendingAction>,
+        clipboard: &'a mut dyn Clipboard,
+        text_measurer: &'a dyn TextMeasurer,
+    ) -> Self {
+        Self {
+            needs_layout,
+            needs_paint,
+            close_requested,
+            pending_actions,
+            clipboard,
+            text_measurer,
+        }
+    }
+
     pub fn request_layout(&mut self) {
         *self.needs_layout = true;
         *self.needs_paint = true;
@@ -111,7 +135,12 @@ impl<'a> Cx<'a> {
     }
 
     /// Requests the platform host to spawn a new secondary top-level window.
-    pub fn open_window<V: View + 'static>(&mut self, title: impl Into<String>, size: Size, view: V) {
+    pub fn open_window<V: View + 'static>(
+        &mut self,
+        title: impl Into<String>,
+        size: Size,
+        view: V,
+    ) {
         self.pending_actions
             .push(PendingAction::OpenWindow(NewWindowRequest {
                 title: title.into(),
@@ -138,7 +167,12 @@ impl<'a> Cx<'a> {
     }
 
     /// Opens a nested child popup overlay at `origin`, keeping parent overlays `0..keep_depth` open.
-    pub fn open_child_popup<V: View + 'static>(&mut self, keep_depth: usize, origin: Point, view: V) {
+    pub fn open_child_popup<V: View + 'static>(
+        &mut self,
+        keep_depth: usize,
+        origin: Point,
+        view: V,
+    ) {
         self.pending_actions.push(PendingAction::OpenPopup {
             origin,
             builder: Box::new(move |tree| view.build(tree)),
@@ -193,16 +227,64 @@ impl<'a> TreeLayoutCx<'a> {
     }
 }
 
+/// Clip applied to a widget's children during painting and hit-testing.
+///
+/// Mirrors MewUI's `ChildClip`: clipping is opt-in and semantic, never universal.
+/// Backends that cannot do rounded clipping fall back to the rectangular bounds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChildClip {
+    /// Clip rectangle in window coordinates.
+    pub rect: Rect,
+    /// Uniform corner radius in DIPs; `0.0` is a plain rectangular clip.
+    pub corner_radius: f64,
+}
+
+impl ChildClip {
+    /// Plain rectangular clip.
+    pub fn rect(rect: Rect) -> Self {
+        Self {
+            rect,
+            corner_radius: 0.0,
+        }
+    }
+
+    /// Rounded-corner clip (backends may fall back to the rectangle).
+    pub fn rounded(rect: Rect, corner_radius: f64) -> Self {
+        Self {
+            rect,
+            corner_radius,
+        }
+    }
+
+    /// Whether the clip admits a point (hit-testing ignores corner rounding).
+    pub fn contains(&self, point: Point) -> bool {
+        self.rect.contains(point)
+    }
+}
+
 /// Core retained widget trait implemented by panels and controls.
 pub trait Widget: 'static {
+    /// Refreshes widget-owned text and locale-sensitive state. Called on insertion and on
+    /// locale changes, before the next layout, paint, or accessibility update.
+    fn localization_changed(&mut self, _localization: &Localization) {}
+
     /// Initial flags for this widget (e.g. `NodeFlags::FOCUSABLE`).
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::empty()
     }
 
-    /// Optional clip rectangle applied to children during painting and hit-testing.
-    fn child_clip_rect(&self, _bounds: Rect) -> Option<Rect> {
+    /// Optional clip applied to the child at `child_index` during painting and
+    /// hit-testing. Per-child because containers like splitters clip each pane to a
+    /// different rectangle (MewUI: per-child `GetChildClip`).
+    fn child_clip(&self, _bounds: Rect, _child_index: usize) -> Option<ChildClip> {
         None
+    }
+
+    /// Whether this node can itself be the target of hit-testing (children are still
+    /// traversed). Diagnostic overlays return `false` so they never intercept input
+    /// meant for content beneath them (equivalent to MewUI's `IsHitTestVisible`).
+    fn hit_test_visible(&self) -> bool {
+        true
     }
 
     /// Returns whether child at `index` is visible for painting, hit-testing, and Tab focus.
@@ -213,6 +295,22 @@ pub trait Widget: 'static {
     /// Re-evaluates any reactive signal dependencies; returns `(changed, deps)`.
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         (false, FxHashSet::default())
+    }
+
+    /// Hint indicating whether reactive changes on this widget require relayout or only repaint.
+    fn reactive_invalidation(&self) -> ReactiveInvalidation {
+        ReactiveInvalidation::Layout
+    }
+
+    /// Optional hook for structural dynamic widgets (`dyn_view`, `for_each`, etc.) to mount or
+    /// unmount child subtrees in `tree` after `update_reactive()` reports a change.
+    fn update_dynamic_children(&mut self, _tree: &mut UiTree, _self_id: NodeId) -> bool {
+        false
+    }
+
+    /// Optional OS cursor requested when this widget is hovered.
+    fn cursor(&self) -> Option<CursorType> {
+        None
     }
 
     fn measure(
@@ -273,6 +371,20 @@ pub trait View {
     fn build(self, tree: &mut UiTree) -> NodeId;
 }
 
+/// Builds a view with reactive state released when its mounted subtree is removed.
+pub fn scoped_view<V: View>(build: impl FnOnce(&mut ReactiveScope) -> V) -> impl View {
+    struct ScopedView<F>(F);
+    impl<V: View, F: FnOnce(&mut ReactiveScope) -> V> View for ScopedView<F> {
+        fn build(self, tree: &mut UiTree) -> NodeId {
+            let mut scope = ReactiveScope::new();
+            let id = (self.0)(&mut scope).build(tree);
+            tree.attach_reactive_scope(id, scope);
+            id
+        }
+    }
+    ScopedView(build)
+}
+
 /// Tuple helper so `.children((a, b, c))` or `vstack((a, b))` works without boxing.
 pub trait ViewTuple {
     fn build_all(self, tree: &mut UiTree) -> SmallVec<[NodeId; 8]>;
@@ -309,16 +421,35 @@ impl_view_tuple!(0: V0, 1: V1, 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8, 
 impl_view_tuple!(0: V0, 1: V1, 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8, 9: V9, 10: V10);
 impl_view_tuple!(0: V0, 1: V1, 2: V2, 3: V3, 4: V4, 5: V5, 6: V6, 7: V7, 8: V8, 9: V9, 10: V10, 11: V11);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReactivePhase {
+    Props,
+    Widget,
+    Paint,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SignalSubscriber {
+    node: NodeId,
+    phase: ReactivePhase,
+}
+
 struct Node {
     widget: Option<Box<dyn Widget>>,
     parent: Option<NodeId>,
     children: SmallVec<[NodeId; 8]>,
     bounds: Rect,
     prev_bounds: Rect,
+    last_constraints: Option<BoxConstraints>,
+    last_measured: Size,
     flags: NodeFlags,
+    local_disabled: bool,
+    props: NodeProps,
+    dependencies: [FxHashSet<SignalId>; 3],
     /// Per-node retained draw commands (regenerated only when `NEEDS_PAINT` is set).
     cached_paint: RenderList,
     cached_overlay: RenderList,
+    scopes: Vec<ReactiveScope>,
 }
 
 /// External OS-level popup request emitted when `UiTree::set_external_popups(true)` is enabled.
@@ -335,6 +466,7 @@ pub enum ExternalPopupRequest {
 struct Overlay {
     node: NodeId,
     origin: Point,
+    owner: Option<NodeId>,
 }
 
 /// Arena-backed widget tree that owns all nodes, bounds, focus, overlays, signal subscriptions, and input state.
@@ -345,16 +477,27 @@ pub struct UiTree {
     external_popups: bool,
     external_popup_requests: Vec<ExternalPopupRequest>,
     viewport: Size,
-    signal_subs: FxHashMap<SignalId, SmallVec<[NodeId; 4]>>,
+    signal_subs: FxHashMap<SignalId, SmallVec<[SignalSubscriber; 4]>>,
     hovered: Option<NodeId>,
     pressed: Option<NodeId>,
     focused: Option<NodeId>,
+    /// Stack of `(scope_root, previous_focus)` for modal/toolbar focus scopes.
+    focus_scopes: Vec<(NodeId, Option<NodeId>)>,
+    /// Optional keyboard shortcut map + command router wired into `dispatch_event`.
+    input_map: crate::command::InputMap,
+    command_router: crate::command::CommandRouter,
     dpi_scale: f64,
     theme: Theme,
     theme_signal: Option<RwSignal<Theme>>,
+    stylesheet: crate::style::StyleSheet,
+    stylesheet_signal: Option<RwSignal<crate::style::StyleSheet>>,
+    localization: Option<Localization>,
+    localization_signal: Option<ReadSignal<Localization>>,
     last_reactive_epoch: u64,
+    frozen_reactive_epoch: Option<u64>,
     needs_layout: bool,
     needs_paint: bool,
+    needs_a11y: bool,
     full_repaint: bool,
     dirty_rect: Option<Rect>,
     close_requested: bool,
@@ -362,6 +505,7 @@ pub struct UiTree {
     new_window_requests: Vec<NewWindowRequest>,
     text_measurer: Box<dyn TextMeasurer>,
     clipboard: Box<dyn Clipboard>,
+    diagnostics: crate::diagnostics::FrameDiagnostics,
 }
 
 impl Default for UiTree {
@@ -372,6 +516,82 @@ impl Default for UiTree {
 
 impl UiTree {
     pub fn new() -> Self {
+        Self::new_with_locale(Localization::bundled())
+    }
+
+    /// Creates a tree with an explicit locale before any view is built.
+    pub fn with_localization(localization: Localization) -> Self {
+        Self::new_with_locale(Some(localization))
+    }
+
+    /// Creates an empty secondary tree with the same locale or live locale binding.
+    pub fn new_child_tree(&self) -> Self {
+        if let Some(signal) = self.localization_signal {
+            Self::with_localization_signal(signal)
+        } else {
+            Self::new_with_locale(self.localization.clone())
+        }
+    }
+
+    /// Creates a tree with a live locale before any view is built.
+    pub fn with_localization_signal(signal: ReadSignal<Localization>) -> Self {
+        let mut tree = Self::with_localization(signal.get_untracked());
+        tree.localization_signal = Some(signal);
+        tree
+    }
+
+    /// Changes this tree's locale in place and replaces any previous binding.
+    pub fn set_localization(&mut self, localization: Localization) {
+        self.localization_signal = None;
+        self.apply_localization(localization);
+    }
+
+    /// Binds this tree to a live locale and immediately applies its current value.
+    pub fn bind_localization(&mut self, signal: ReadSignal<Localization>) {
+        self.localization_signal = Some(signal);
+        self.apply_localization(signal.get_untracked());
+    }
+
+    fn apply_localization(&mut self, localization: Localization) {
+        if self
+            .localization
+            .as_ref()
+            .is_some_and(|current| current.same_catalog(&localization))
+        {
+            return;
+        }
+        self.text_measurer
+            .set_language_tag(Some(&localization.formats().language_tag));
+        for node in self.nodes.values_mut() {
+            if let Some(widget) = &mut node.widget {
+                widget.localization_changed(&localization);
+            }
+            node.flags.insert(NodeFlags::NEEDS_LAYOUT);
+            node.last_constraints = None;
+        }
+        self.localization = Some(localization);
+        self.needs_layout = true;
+        self.needs_a11y = true;
+        self.invalidate_all_paint();
+    }
+
+    /// Returns the configured locale.
+    ///
+    /// Panics if no built-in pack is enabled and no custom locale was supplied.
+    pub fn localization(&self) -> &Localization {
+        self.localization
+            .as_ref()
+            .expect("Sagui localization requires a locale feature or an explicit Localization")
+    }
+
+    /// BCP 47 language tag for text engines, when a locale is configured.
+    pub fn language_tag(&self) -> Option<&str> {
+        self.localization
+            .as_ref()
+            .map(|locale| locale.formats().language_tag.as_str())
+    }
+
+    fn new_with_locale(localization: Option<Localization>) -> Self {
         Self {
             nodes: SlotMap::with_key(),
             root: None,
@@ -383,12 +603,21 @@ impl UiTree {
             hovered: None,
             pressed: None,
             focused: None,
+            focus_scopes: Vec::new(),
+            input_map: crate::command::InputMap::new(),
+            command_router: crate::command::CommandRouter::new(),
             dpi_scale: 1.0,
             theme: Theme::LIGHT,
             theme_signal: None,
+            stylesheet: crate::style::StyleSheet::new(),
+            stylesheet_signal: None,
+            localization,
+            localization_signal: None,
             last_reactive_epoch: reactive::current_epoch(),
+            frozen_reactive_epoch: None,
             needs_layout: true,
             needs_paint: true,
+            needs_a11y: true,
             full_repaint: true,
             dirty_rect: None,
             close_requested: false,
@@ -396,6 +625,7 @@ impl UiTree {
             new_window_requests: Vec::new(),
             text_measurer: Box::new(ApproximateTextMeasurer),
             clipboard: Box::new(MemoryClipboard::new()),
+            diagnostics: crate::diagnostics::FrameDiagnostics::new(),
         }
     }
 
@@ -474,6 +704,86 @@ impl UiTree {
         self.trim_popups(0);
     }
 
+    /// Opens a popup overlay directly at `origin` (used by declarative `Popup` widgets).
+    pub fn open_popup_at<V: View>(&mut self, origin: Point, view: V) {
+        self.open_popup_for(None, origin, view);
+    }
+
+    /// Opens a popup overlay owned by `owner` (auto-dismissed if `owner` hides, disables, or detaches).
+    pub fn open_popup_for<V: View>(&mut self, owner: Option<NodeId>, origin: Point, view: V) {
+        self.trim_popups(0);
+        let node = view.build(self);
+        self.overlays.push(Overlay {
+            node,
+            origin,
+            owner,
+        });
+        self.needs_layout = true;
+        self.needs_paint = true;
+        self.needs_a11y = true;
+    }
+
+    /// Attaches a static [`crate::style::StyleSheet`] to this tree.
+    pub fn set_stylesheet(&mut self, sheet: crate::style::StyleSheet) {
+        self.stylesheet_signal = None;
+        self.stylesheet = sheet;
+        self.invalidate_all_paint();
+    }
+
+    /// Binds a live reactive [`crate::style::StyleSheet`] to this tree.
+    pub fn bind_stylesheet(&mut self, signal: RwSignal<crate::style::StyleSheet>) {
+        self.stylesheet = signal.get_untracked();
+        self.stylesheet_signal = Some(signal);
+        self.invalidate_all_paint();
+    }
+
+    /// Resolves the effective [`crate::style::StyleRule`] for `id` based on its `style_class` and live `NodeFlags`.
+    pub fn resolve_node_style(&self, id: NodeId) -> crate::style::StyleRule {
+        let Some(node) = self.nodes.get(id) else {
+            return crate::style::StyleRule::default();
+        };
+        let Some(ref class) = node.props.style_class else {
+            return crate::style::StyleRule::default();
+        };
+        let state = if node.flags.contains(NodeFlags::DISABLED) {
+            crate::style::VisualState::Disabled
+        } else if node.flags.contains(NodeFlags::PRESSED) {
+            crate::style::VisualState::Pressed
+        } else if node.flags.contains(NodeFlags::HOVERED) {
+            crate::style::VisualState::Hovered
+        } else if node.flags.contains(NodeFlags::FOCUSED) {
+            crate::style::VisualState::Focused
+        } else {
+            crate::style::VisualState::Normal
+        };
+        self.stylesheet.resolve(class, state)
+    }
+
+    /// Marks `id` and all of its ancestors layout-dirty so incremental layout re-measures the dirty path
+    /// while clean sibling subtrees reuse their cached measurement.
+    pub fn mark_layout_dirty(&mut self, id: NodeId) {
+        let mut cur = Some(id);
+        while let Some(nid) = cur {
+            if let Some(node) = self.nodes.get_mut(nid) {
+                node.flags.insert(NodeFlags::NEEDS_LAYOUT);
+                node.last_constraints = None;
+                cur = node.parent;
+            } else {
+                break;
+            }
+        }
+        self.needs_layout = true;
+    }
+
+    /// Returns `true` if the accessibility tree needs to be re-published to the OS adapter.
+    pub fn needs_a11y(&self) -> bool {
+        self.needs_a11y
+    }
+
+    pub fn clear_a11y_dirty(&mut self) {
+        self.needs_a11y = false;
+    }
+
     pub fn trim_popups(&mut self, keep_depth: usize) {
         if self.overlays.len() <= keep_depth {
             return;
@@ -486,23 +796,29 @@ impl UiTree {
     }
 
     fn remove_subtree(&mut self, id: NodeId) {
+        if self.focused == Some(id) {
+            self.set_focus(None);
+        }
+        if self.pressed == Some(id) {
+            self.cancel_pointer_capture();
+        }
+        if self.hovered == Some(id) {
+            self.hovered = None;
+            self.dispatch_direct(id, &Event::PointerLeave);
+        }
         let Some(node) = self.nodes.remove(id) else {
             return;
         };
+        for deps in &node.dependencies {
+            for &signal in deps {
+                self.remove_signal_subscription(signal, |subscriber| subscriber.node == id);
+            }
+        }
         if node.bounds.width() > 0.0 && node.bounds.height() > 0.0 {
             self.add_dirty_rect(node.bounds.inflate(4.0, 4.0));
         }
         if node.prev_bounds.width() > 0.0 && node.prev_bounds.height() > 0.0 {
             self.add_dirty_rect(node.prev_bounds.inflate(4.0, 4.0));
-        }
-        if self.hovered == Some(id) {
-            self.hovered = None;
-        }
-        if self.pressed == Some(id) {
-            self.pressed = None;
-        }
-        if self.focused == Some(id) {
-            self.focused = None;
         }
         for child in node.children {
             self.remove_subtree(child);
@@ -517,18 +833,28 @@ impl UiTree {
         self.clipboard.as_mut()
     }
 
-    pub fn set_text_measurer(&mut self, measurer: impl TextMeasurer + 'static) {
+    pub fn set_text_measurer(&mut self, mut measurer: impl TextMeasurer + 'static) {
+        measurer.set_language_tag(self.language_tag());
         self.text_measurer = Box::new(measurer);
-        self.needs_layout = true;
+        self.invalidate_all_layout();
         self.invalidate_all_paint();
     }
 
     pub fn set_dpi_scale(&mut self, dpi_scale: f64) {
         if (self.dpi_scale - dpi_scale).abs() > f64::EPSILON {
             self.dpi_scale = dpi_scale;
-            self.needs_layout = true;
+            self.invalidate_all_layout();
             self.invalidate_all_paint();
         }
+    }
+
+    /// Invalidates cached layout measurements across the entire tree (e.g., on DPI or font metric change).
+    pub fn invalidate_all_layout(&mut self) {
+        for (_, node) in self.nodes.iter_mut() {
+            node.flags.insert(NodeFlags::NEEDS_LAYOUT);
+            node.last_constraints = None;
+        }
+        self.needs_layout = true;
     }
 
     pub fn dpi_scale(&self) -> f64 {
@@ -536,7 +862,15 @@ impl UiTree {
     }
 
     pub fn set_root(&mut self, root: NodeId) {
-        self.root = Some(root);
+        assert!(
+            self.nodes
+                .get(root)
+                .is_some_and(|node| node.parent.is_none()),
+            "Sagui root must be a live unattached node"
+        );
+        if let Some(previous) = self.root.replace(root).filter(|&previous| previous != root) {
+            self.remove_subtree(previous);
+        }
         self.needs_layout = true;
         self.invalidate_all_paint();
     }
@@ -554,6 +888,9 @@ impl UiTree {
         mut widget: impl Widget,
         children: SmallVec<[NodeId; 8]>,
     ) -> NodeId {
+        if let Some(localization) = &self.localization {
+            widget.localization_changed(localization);
+        }
         let initial_flags = widget.initial_flags();
         let (_changed, deps) = widget.update_reactive();
         let id = self.nodes.insert(Node {
@@ -562,9 +899,15 @@ impl UiTree {
             children: children.clone(),
             bounds: Rect::ZERO,
             prev_bounds: Rect::ZERO,
+            last_constraints: None,
+            last_measured: Size::ZERO,
             flags: NodeFlags::NEEDS_LAYOUT | NodeFlags::NEEDS_PAINT | initial_flags,
+            local_disabled: initial_flags.contains(NodeFlags::DISABLED),
+            props: NodeProps::default(),
+            dependencies: Default::default(),
             cached_paint: RenderList::new(),
             cached_overlay: RenderList::new(),
+            scopes: Vec::new(),
         });
 
         for child in children {
@@ -573,13 +916,201 @@ impl UiTree {
             }
         }
 
-        for sig in deps {
-            self.signal_subs.entry(sig).or_default().push(id);
+        self.refresh_enabled_subtree(id);
+        self.replace_signal_dependencies(id, ReactivePhase::Widget, deps);
+
+        // Allow dynamic structural widgets to populate initial children immediately after insertion.
+        if let Some(mut w) = self.nodes.get_mut(id).and_then(|n| n.widget.take()) {
+            let _ = w.update_dynamic_children(self, id);
+            if let Some(node) = self.nodes.get_mut(id) {
+                node.widget = Some(w);
+            }
         }
 
         self.needs_layout = true;
         self.needs_paint = true;
         id
+    }
+
+    /// Applies universal [`NodeProps`] modifiers to an existing node and subscribes any reactive props.
+    pub fn modify_node_props(&mut self, id: NodeId, f: impl FnOnce(&mut NodeProps)) {
+        let deps = {
+            let Some(node) = self.nodes.get_mut(id) else {
+                return;
+            };
+            f(&mut node.props);
+            let (_, _, deps) = node.props.eval_reactive();
+            if node.props.enabled_prop.is_some() {
+                node.local_disabled = !node.props.cached_enabled;
+            }
+            node.flags
+                .insert(NodeFlags::NEEDS_LAYOUT | NodeFlags::NEEDS_PAINT);
+            deps
+        };
+        self.replace_signal_dependencies(id, ReactivePhase::Props, deps);
+        self.refresh_enabled_subtree(id);
+        self.reconcile_input_state();
+        self.needs_layout = true;
+        self.needs_paint = true;
+    }
+
+    fn remove_signal_subscription(
+        &mut self,
+        signal: SignalId,
+        remove: impl Fn(&SignalSubscriber) -> bool,
+    ) {
+        if let Some(subscribers) = self.signal_subs.get_mut(&signal) {
+            subscribers.retain(|subscriber| !remove(subscriber));
+            if subscribers.is_empty() {
+                self.signal_subs.remove(&signal);
+            }
+        }
+    }
+
+    fn replace_signal_dependencies(
+        &mut self,
+        id: NodeId,
+        phase: ReactivePhase,
+        next: FxHashSet<SignalId>,
+    ) {
+        let Some(node) = self.nodes.get_mut(id) else {
+            return;
+        };
+        let previous = std::mem::replace(&mut node.dependencies[phase as usize], next);
+        let next = &node.dependencies[phase as usize];
+        let subscriber = SignalSubscriber { node: id, phase };
+        for &signal in next.difference(&previous) {
+            self.signal_subs.entry(signal).or_default().push(subscriber);
+        }
+        let removed: SmallVec<[_; 4]> = previous.difference(next).copied().collect();
+        for signal in removed {
+            self.remove_signal_subscription(signal, |entry| *entry == subscriber);
+        }
+    }
+
+    /// Gives a mounted node ownership of a reactive scope.
+    pub fn attach_reactive_scope(&mut self, id: NodeId, scope: ReactiveScope) {
+        self.nodes
+            .get_mut(id)
+            .expect("Sagui scope owner must be live")
+            .scopes
+            .push(scope);
+    }
+
+    /// Sets child order, retaining existing children that also appear in the new list.
+    ///
+    /// New children must be live, unattached nodes. Each child ID may appear once.
+    pub fn replace_children(&mut self, parent: NodeId, new_children: SmallVec<[NodeId; 8]>) {
+        let Some(node) = self.nodes.get(parent) else {
+            return;
+        };
+        if node.children == new_children {
+            return;
+        }
+        let mut retained = FxHashSet::default();
+        for &child in &new_children {
+            assert!(retained.insert(child), "Sagui child IDs must be unique");
+            let child_node = self.nodes.get(child).expect("Sagui child must be live");
+            assert!(
+                child_node.parent.is_none_or(|owner| owner == parent),
+                "Sagui child already belongs to another parent"
+            );
+            assert!(
+                Some(child) != self.root
+                    && self.overlays.iter().all(|overlay| overlay.node != child),
+                "Sagui roots and overlays cannot become children"
+            );
+            let mut ancestor = Some(parent);
+            while let Some(id) = ancestor {
+                assert_ne!(id, child, "Sagui child cannot be its own ancestor");
+                ancestor = self.nodes.get(id).and_then(|node| node.parent);
+            }
+        }
+        let old_children = {
+            let Some(node) = self.nodes.get_mut(parent) else {
+                return;
+            };
+            std::mem::replace(&mut node.children, new_children.clone())
+        };
+        for old in old_children {
+            if !retained.contains(&old) {
+                self.remove_subtree(old);
+            }
+        }
+        for &child in &new_children {
+            if let Some(node) = self.nodes.get_mut(child) {
+                node.parent = Some(parent);
+            }
+        }
+        self.refresh_enabled_subtree(parent);
+        self.mark_node_paint_dirty(parent);
+        self.mark_layout_dirty(parent);
+        self.needs_paint = true;
+        self.needs_a11y = true;
+    }
+
+    /// Returns the number of live nodes currently in the arena.
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// Last fully completed frame's performance snapshot, for tests and host tooling.
+    /// DevTools-style widgets read the same snapshot through `PaintCx::diagnostics`.
+    pub fn performance_stats(&self) -> &crate::diagnostics::FramePerformanceStats {
+        self.diagnostics.published()
+    }
+
+    /// Commits host-side phase timings for the frame just presented, publishing one
+    /// coherent snapshot. Hosts call this once per presented frame after rendering;
+    /// frames without a commit simply never appear in the published statistics.
+    pub fn finish_frame(&mut self, host: crate::diagnostics::HostFrameTimings) {
+        self.diagnostics.finish_frame(host);
+    }
+
+    /// Returns the OS cursor requested by the currently hovered node (or its nearest ancestor).
+    pub fn active_cursor(&self) -> CursorType {
+        let mut cur = self.hovered;
+        while let Some(id) = cur {
+            let Some(node) = self.nodes.get(id) else {
+                break;
+            };
+            if let Some(c) = node.props.cursor {
+                return c;
+            }
+            if let Some(c) = node.widget.as_ref().and_then(|w| w.cursor()) {
+                return c;
+            }
+            cur = node.parent;
+        }
+        CursorType::Default
+    }
+
+    /// Returns the tooltip text attached via `ViewExt::with_tooltip` on the currently hovered node.
+    pub fn hovered_tooltip(&self) -> Option<&str> {
+        let mut cur = self.hovered;
+        while let Some(id) = cur {
+            let node = self.nodes.get(id)?;
+            if let Some(ref text) = node.props.tooltip_text {
+                return Some(text.as_str());
+            }
+            cur = node.parent;
+        }
+        None
+    }
+
+    /// Returns the bounds and children of a node for diagnostics / DevTools inspection.
+    pub fn inspect_node(&self, id: NodeId) -> Option<(Rect, NodeFlags, bool, usize)> {
+        self.nodes
+            .get(id)
+            .map(|n| (n.bounds, n.flags, n.props.cached_visible, n.children.len()))
+    }
+
+    /// Returns the child `NodeId`s of `id`.
+    pub fn children_of(&self, id: NodeId) -> SmallVec<[NodeId; 8]> {
+        self.nodes
+            .get(id)
+            .map(|n| n.children.clone())
+            .unwrap_or_default()
     }
 
     pub fn bounds(&self, id: NodeId) -> Option<Rect> {
@@ -617,9 +1148,10 @@ impl UiTree {
 
     fn set_focus_inner(&mut self, target: Option<NodeId>, keyboard_visible: bool) {
         let target = target.filter(|&id| {
-            self.nodes.get(id).is_some_and(|n| {
-                n.flags.contains(NodeFlags::FOCUSABLE) && !n.flags.contains(NodeFlags::DISABLED)
-            })
+            self.nodes
+                .get(id)
+                .is_some_and(|n| n.flags.contains(NodeFlags::FOCUSABLE))
+                && self.can_interact(id)
         });
 
         if self.focused == target {
@@ -635,7 +1167,8 @@ impl UiTree {
         let prev = self.focused.take();
         if let Some(old) = prev {
             if let Some(node) = self.nodes.get_mut(old) {
-                node.flags.remove(NodeFlags::FOCUSED | NodeFlags::FOCUS_VISIBLE);
+                node.flags
+                    .remove(NodeFlags::FOCUSED | NodeFlags::FOCUS_VISIBLE);
             }
             self.mark_node_paint_dirty(old);
             self.dispatch_direct(old, &Event::FocusLost);
@@ -659,7 +1192,10 @@ impl UiTree {
         if order.is_empty() {
             return;
         }
-        let next = match self.focused.and_then(|f| order.iter().position(|&id| id == f)) {
+        let next = match self
+            .focused
+            .and_then(|f| order.iter().position(|&id| id == f))
+        {
             Some(idx) => order[(idx + 1) % order.len()],
             None => order[0],
         };
@@ -672,16 +1208,142 @@ impl UiTree {
         if order.is_empty() {
             return;
         }
-        let prev = match self.focused.and_then(|f| order.iter().position(|&id| id == f)) {
+        let prev = match self
+            .focused
+            .and_then(|f| order.iter().position(|&id| id == f))
+        {
             Some(idx) => order[(idx + order.len() - 1) % order.len()],
             None => *order.last().unwrap(),
         };
         self.set_focus_inner(Some(prev), true);
     }
 
+    /// Pushes a focus scope rooted at `scope_root` (traps Tab/Shift+Tab inside `scope_root`
+    /// and remembers the previous focus target for restoration on `pop_focus_scope`).
+    pub fn push_focus_scope(&mut self, scope_root: NodeId) {
+        let prev = self.focused;
+        self.focus_scopes.push((scope_root, prev));
+    }
+
+    /// Pops the current focus scope and restores the previously focused node if still alive.
+    pub fn pop_focus_scope(&mut self) {
+        if let Some((_, prev)) = self.focus_scopes.pop() {
+            self.set_focus(prev);
+        }
+    }
+
+    pub fn input_map_mut(&mut self) -> &mut crate::command::InputMap {
+        &mut self.input_map
+    }
+
+    pub fn command_router_mut(&mut self) -> &mut crate::command::CommandRouter {
+        &mut self.command_router
+    }
+
+    pub(super) fn can_interact(&self, id: NodeId) -> bool {
+        let Some(target) = self.nodes.get(id) else {
+            return false;
+        };
+        if target.flags.contains(NodeFlags::DISABLED) {
+            return false;
+        }
+
+        let mut id = id;
+        while let Some(node) = self.nodes.get(id) {
+            if !node.props.cached_visible {
+                return false;
+            }
+            let Some(parent_id) = node.parent else {
+                return self.root == Some(id)
+                    || self.overlays.iter().any(|overlay| overlay.node == id);
+            };
+            let Some(parent) = self.nodes.get(parent_id) else {
+                return false;
+            };
+            let Some(index) = parent.children.iter().position(|&child| child == id) else {
+                return false;
+            };
+            if parent
+                .widget
+                .as_ref()
+                .is_some_and(|widget| !widget.is_child_visible(index))
+            {
+                return false;
+            }
+            id = parent_id;
+        }
+        false
+    }
+
+    fn refresh_enabled_subtree(&mut self, id: NodeId) {
+        let ancestor_disabled = self
+            .nodes
+            .get(id)
+            .and_then(|node| node.parent)
+            .and_then(|parent| self.nodes.get(parent))
+            .is_some_and(|parent| parent.flags.contains(NodeFlags::DISABLED));
+        self.update_effective_enabled(id, ancestor_disabled);
+    }
+
+    fn update_effective_enabled(&mut self, id: NodeId, ancestor_disabled: bool) {
+        let Some(node) = self.nodes.get_mut(id) else {
+            return;
+        };
+        let disabled = ancestor_disabled || node.local_disabled;
+        let changed = node.flags.contains(NodeFlags::DISABLED) != disabled;
+        node.flags.set(NodeFlags::DISABLED, disabled);
+        let children = node.children.clone();
+        if changed {
+            self.mark_node_paint_dirty(id);
+        }
+        for child in children {
+            self.update_effective_enabled(child, disabled);
+        }
+    }
+
+    fn cancel_pointer_capture(&mut self) {
+        if let Some(id) = self.pressed.take() {
+            if let Some(node) = self.nodes.get_mut(id) {
+                node.flags.remove(NodeFlags::PRESSED);
+            }
+            self.mark_node_paint_dirty(id);
+            self.dispatch_direct(id, &Event::PointerCancel);
+        }
+    }
+
+    fn reconcile_input_state(&mut self) {
+        if self.pressed.is_some_and(|id| !self.can_interact(id)) {
+            self.cancel_pointer_capture();
+        }
+        if let Some(id) = self.hovered.filter(|&id| !self.can_interact(id)) {
+            self.hovered = None;
+            if let Some(node) = self.nodes.get_mut(id) {
+                node.flags.remove(NodeFlags::HOVERED);
+            }
+            self.mark_node_paint_dirty(id);
+            self.dispatch_direct(id, &Event::PointerLeave);
+        }
+        if self.focused.is_some_and(|id| !self.can_interact(id)) {
+            self.set_focus(None);
+        }
+        // Dismiss any overlay whose owner became detached, hidden, or disabled.
+        if let Some(first_invalid) = self
+            .overlays
+            .iter()
+            .position(|ov| ov.owner.is_some_and(|owner| !self.can_interact(owner)))
+        {
+            self.trim_popups(first_invalid);
+        }
+    }
+
     fn focusable_nodes(&self) -> Vec<NodeId> {
         let mut out = Vec::new();
-        if let Some(root) = self.root {
+        let start = self
+            .focus_scopes
+            .last()
+            .map(|(root, _)| *root)
+            .or(self.root);
+        if let Some(root) = start {
             self.collect_focusable(root, &mut out);
         }
         out
@@ -691,15 +1353,14 @@ impl UiTree {
         let Some(node) = self.nodes.get(id) else {
             return;
         };
-        if node.flags.contains(NodeFlags::FOCUSABLE) && !node.flags.contains(NodeFlags::DISABLED) {
+        if !self.can_interact(id) {
+            return;
+        }
+        if node.flags.contains(NodeFlags::FOCUSABLE) {
             out.push(id);
         }
         for (idx, &child) in node.children.iter().enumerate() {
-            if node
-                .widget
-                .as_ref()
-                .is_none_or(|w| w.is_child_visible(idx))
-            {
+            if node.widget.as_ref().is_none_or(|w| w.is_child_visible(idx)) {
                 self.collect_focusable(child, out);
             }
         }
@@ -707,6 +1368,21 @@ impl UiTree {
 
     /// Re-evaluates any widget whose subscribed signals changed since this tree's last seen epoch.
     pub fn process_reactive_updates(&mut self) {
+        for _ in 0..100 {
+            self.process_reactive_pass();
+            if self.last_reactive_epoch == reactive::current_epoch() {
+                return;
+            }
+        }
+        panic!("Sagui tree updates did not stabilize after 100 rounds");
+    }
+
+    fn process_reactive_pass(&mut self) {
+        reactive::flush_effects();
+
+        if let Some(signal) = self.localization_signal {
+            self.apply_localization(signal.get_untracked());
+        }
         if let Some(sig) = self.theme_signal {
             let next = sig.get();
             if next != self.theme {
@@ -714,46 +1390,120 @@ impl UiTree {
                 self.invalidate_all_paint();
             }
         }
+        if let Some(sig) = self.stylesheet_signal {
+            let next = sig.get();
+            if next != self.stylesheet {
+                self.stylesheet = next;
+                self.invalidate_all_paint();
+            }
+        }
         let (epoch, dirty) = reactive::dirty_signals_since(self.last_reactive_epoch);
         self.last_reactive_epoch = epoch;
         if dirty.is_empty() {
+            self.reconcile_input_state();
             return;
         }
 
-        let mut affected: FxHashSet<NodeId> = FxHashSet::default();
-        for sig in dirty {
-            if let Some(subs) = self.signal_subs.get(&sig) {
-                for &node_id in subs {
-                    affected.insert(node_id);
+        let mut affected: FxHashMap<NodeId, [bool; 3]> = FxHashMap::default();
+        for signal in dirty {
+            if let Some(subscribers) = self.signal_subs.get(&signal) {
+                for subscriber in subscribers {
+                    affected.entry(subscriber.node).or_default()[subscriber.phase as usize] = true;
                 }
             }
         }
 
-        for node_id in affected {
+        for (node_id, [props, widget, paint]) in affected {
+            if paint {
+                self.mark_node_paint_dirty(node_id);
+            }
+            if props {
+                // 1. Update universal reactive NodeProps (visible, enabled, layout, style).
+                let (prop_deps, prop_layout_dirty) = {
+                    let Some(node) = self.nodes.get_mut(node_id) else {
+                        continue;
+                    };
+                    let (layout_changed, paint_changed, pdeps) = node.props.eval_reactive();
+                    if node.props.enabled_prop.is_some() {
+                        node.local_disabled = !node.props.cached_enabled;
+                    }
+                    if layout_changed {
+                        node.flags
+                            .insert(NodeFlags::NEEDS_LAYOUT | NodeFlags::NEEDS_PAINT);
+                        let rect = node.bounds.inflate(4.0, 4.0);
+                        self.needs_layout = true;
+                        self.needs_paint = true;
+                        self.needs_a11y = true;
+                        if rect.width() > 0.0 && rect.height() > 0.0 {
+                            self.add_dirty_rect(rect);
+                        }
+                    } else if paint_changed {
+                        node.flags.insert(NodeFlags::NEEDS_PAINT);
+                        let rect = node.bounds.inflate(4.0, 4.0);
+                        self.needs_paint = true;
+                        self.needs_a11y = true;
+                        if rect.width() > 0.0 && rect.height() > 0.0 {
+                            self.add_dirty_rect(rect);
+                        }
+                    }
+                    (pdeps, layout_changed)
+                };
+                if prop_layout_dirty {
+                    self.mark_layout_dirty(node_id);
+                }
+                self.replace_signal_dependencies(node_id, ReactivePhase::Props, prop_deps);
+                if let Some(node) = self.nodes.get(node_id)
+                    && (node.local_disabled || node.flags.contains(NodeFlags::DISABLED))
+                {
+                    self.refresh_enabled_subtree(node_id);
+                }
+            }
+
+            if !widget {
+                continue;
+            }
+            // 2. Update widget-local reactive state & dynamic children.
             let Some(mut widget) = self.nodes.get_mut(node_id).and_then(|n| n.widget.take()) else {
                 continue;
             };
-            let (changed, new_deps) = widget.update_reactive();
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                let (changed, new_deps) = widget.update_reactive();
+                let invalidation = widget.reactive_invalidation();
+                let dynamic_changed = changed && widget.update_dynamic_children(self, node_id);
+                (changed, new_deps, invalidation, dynamic_changed)
+            }));
             if let Some(node) = self.nodes.get_mut(node_id) {
                 node.widget = Some(widget);
-                if changed {
-                    node.flags
-                        .insert(NodeFlags::NEEDS_LAYOUT | NodeFlags::NEEDS_PAINT);
-                    let rect = node.bounds.inflate(4.0, 4.0);
-                    self.needs_layout = true;
+            }
+            let (changed, new_deps, invalidation, dynamic_changed) =
+                result.unwrap_or_else(|panic| resume_unwind(panic));
+            let mut widget_layout_dirty = false;
+            if let Some(node) = self.nodes.get_mut(node_id) {
+                if changed || dynamic_changed {
+                    let needs_layout =
+                        dynamic_changed || matches!(invalidation, ReactiveInvalidation::Layout);
+                    if needs_layout {
+                        node.flags
+                            .insert(NodeFlags::NEEDS_LAYOUT | NodeFlags::NEEDS_PAINT);
+                        self.needs_layout = true;
+                        widget_layout_dirty = true;
+                    } else {
+                        node.flags.insert(NodeFlags::NEEDS_PAINT);
+                    }
                     self.needs_paint = true;
+                    self.needs_a11y = true;
+                    let rect = node.bounds.inflate(4.0, 4.0);
                     if rect.width() > 0.0 && rect.height() > 0.0 {
                         self.add_dirty_rect(rect);
                     }
                 }
             }
-            for sig in new_deps {
-                let entry = self.signal_subs.entry(sig).or_default();
-                if !entry.contains(&node_id) {
-                    entry.push(node_id);
-                }
+            if widget_layout_dirty {
+                self.mark_layout_dirty(node_id);
             }
+            self.replace_signal_dependencies(node_id, ReactivePhase::Widget, new_deps);
         }
+        self.reconcile_input_state();
     }
 
     /// Advances all widget animations to `now`. Returns `true` if any animation is still active.

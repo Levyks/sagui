@@ -20,12 +20,18 @@ impl BoxConstraints {
 
     #[inline]
     pub const fn tight(size: Size) -> Self {
-        Self { min: size, max: size }
+        Self {
+            min: size,
+            max: size,
+        }
     }
 
     #[inline]
     pub const fn loose(max: Size) -> Self {
-        Self { min: Size::ZERO, max }
+        Self {
+            min: Size::ZERO,
+            max,
+        }
     }
 
     #[inline]

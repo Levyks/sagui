@@ -42,8 +42,8 @@
           and swappable Software, Win32 GDI+, Direct2D, wgpu, and WebAssembly backends.
         </p>
         <div class="meta-line">
-          <span><strong>832 KB</strong> minimal Win32 GDI binary</span>
-          <span><strong>8.8 MB</strong> idle RAM (GDI+)</span>
+          <span><strong>~1 MiB</strong> binaries — 0.78 MiB minimal, 1.0–1.5 MiB full-featured</span>
+          <span><strong>3.6–6 MiB</strong> idle Private RAM (GDI+)</span>
           <span><strong>32</strong> controls &amp; layouts</span>
           <span><strong>Zero</strong> macros</span>
         </div>
@@ -108,57 +108,90 @@
       </section>
 
       <section id="benchmarks" class="section-block">
-        <h2>Backends &amp; Benchmarks</h2>
+        <h2>Rust GUI Benchmarks</h2>
         <p class="section-lead">
-          Measured on Windows 11 with identical reactive UIs (<code>lto = "thin"</code>, <code>strip = true</code>).
+          Same 780&times;560 reactive app (top bar, form controls, 2,000-row virtualized list).
+          All rows measured 2026-12-03 in one session on the same quiet Windows 11 machine — 3-run median
+          after 3s idle settle. Every row is its own binary with exactly one backend compiled in
+          (no runtime backend selection). sagui uses its workspace release profile (<code>lto = "fat"</code>),
+          competitors their documented <code>lto = "thin"</code> + <code>strip</code>. Full methodology:
+          <code>docs/benchmarks.md</code>; competitor sources archived in <code>benchmarks/competitors/</code>.
         </p>
 
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Runtime / Backend</th>
+                <th>Framework / Backend</th>
+                <th>Renderer</th>
                 <th>Binary</th>
-                <th>First Frame</th>
-                <th>Idle RAM</th>
-                <th>Configuration</th>
+                <th>Private RAM</th>
+                <th>Working Set</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td>sagui — GDI+ (minimal)</td>
-                <td class="num">832.5 KB</td>
-                <td class="num">~80 ms</td>
-                <td class="num">8.8 MB</td>
-                <td><code>--no-default-features --features winit,gdi</code></td>
+                <td><strong>sagui</strong> — GDI+ (minimal)</td>
+                <td>Win32 GDI/GDI+</td>
+                <td class="num"><strong>1.01 MiB</strong></td>
+                <td class="num"><strong>5.7 MiB</strong></td>
+                <td class="num"><strong>19.4 MiB</strong></td>
               </tr>
               <tr>
-                <td>sagui — GDI+ (default)</td>
-                <td class="num">1.16 MB</td>
-                <td class="num">80.4 ms</td>
-                <td class="num">8.8 MB</td>
-                <td>Includes UIA Accessibility + Native Dialogs</td>
+                <td><strong>sagui</strong> — GDI+ (Windows: +a11y, dialogs)</td>
+                <td>Win32 GDI/GDI+</td>
+                <td class="num"><strong>1.48 MiB</strong></td>
+                <td class="num"><strong>6.0 MiB</strong></td>
+                <td class="num">21.0 MiB</td>
               </tr>
               <tr>
-                <td>sagui — Direct2D</td>
-                <td class="num">1.16 MB</td>
-                <td class="num">164.6 ms</td>
-                <td class="num">44.7 MB</td>
-                <td>Hardware Direct2D + DirectWrite ClearType</td>
+                <td><strong>sagui</strong> — Direct2D (default)</td>
+                <td>Win32 Direct2D</td>
+                <td class="num"><strong>1.48 MiB</strong></td>
+                <td class="num">43.6 MiB</td>
+                <td class="num">64.4 MiB</td>
               </tr>
               <tr>
-                <td>MewUI — .NET 10 NativeAOT (GDI)</td>
-                <td class="num">6.25 MB</td>
-                <td class="num">137.6 ms</td>
-                <td class="num">17.1 MB</td>
-                <td>Reference C# implementation</td>
+                <td><strong>sagui</strong> — Software (default)</td>
+                <td><code>tiny-skia</code> + <code>swash</code></td>
+                <td class="num"><strong>2.63 MiB</strong></td>
+                <td class="num"><strong>11.1 MiB</strong></td>
+                <td class="num">25.5 MiB</td>
               </tr>
               <tr>
-                <td>MewUI — .NET 10 NativeAOT (D2D)</td>
-                <td class="num">6.32 MB</td>
-                <td class="num">167.6 ms</td>
-                <td class="num">94.0 MB</td>
-                <td>Reference C# implementation</td>
+                <td><strong>sagui</strong> — wgpu (default)</td>
+                <td><code>wgpu 29</code> + <code>swash</code></td>
+                <td class="num">7.79 MiB</td>
+                <td class="num">82.8 MiB</td>
+                <td class="num">123.2 MiB</td>
+              </tr>
+              <tr>
+                <td>iced 0.14</td>
+                <td><code>wgpu</code> + <code>tiny-skia</code></td>
+                <td class="num">11.03 MiB</td>
+                <td class="num">102.8 MiB</td>
+                <td class="num">142.1 MiB</td>
+              </tr>
+              <tr>
+                <td>slint 1.19</td>
+                <td>FemtoVG (OpenGL)</td>
+                <td class="num">14.96 MiB</td>
+                <td class="num">45.0 MiB</td>
+                <td class="num">95.3 MiB</td>
+              </tr>
+              <tr>
+                <td>floem 0.2</td>
+                <td><code>wgpu</code> + <code>tiny-skia</code></td>
+                <td class="num">14.72 MiB</td>
+                <td class="num">243.3 MiB</td>
+                <td class="num">286.6 MiB</td>
+              </tr>
+              <tr>
+                <td>egui (eframe 0.38)</td>
+                <td><code>glow</code> (OpenGL)</td>
+                <td class="num">14.86 MiB</td>
+                <td class="num">283.1 MiB</td>
+                <td class="num">327.1 MiB</td>
               </tr>
             </tbody>
           </table>

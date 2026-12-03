@@ -1,6 +1,8 @@
+use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
-use sagui_core::id::NodeId;
+use sagui_core::id::{NodeId, SignalId};
+use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
 use sagui_core::style::Alignment;
 use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, ViewTuple, Widget};
@@ -11,23 +13,29 @@ pub enum Orientation {
     Horizontal,
 }
 
+impl IntoReactive<Orientation> for Orientation {
+    fn into_reactive(self) -> ReactiveProp<Self> {
+        ReactiveProp::Static(self)
+    }
+}
+
 pub struct StackPanel<C> {
-    orientation: Orientation,
-    spacing: f64,
-    padding: Insets,
-    align: Alignment,
-    background: Option<Color>,
+    orientation: ReactiveProp<Orientation>,
+    spacing: ReactiveProp<f64>,
+    padding: ReactiveProp<Insets>,
+    align: ReactiveProp<Alignment>,
+    background: ReactiveProp<Option<Color>>,
     children: C,
 }
 
 /// Creates a vertical `StackPanel` from a tuple or `Vec` of child views.
 pub fn vstack<C: ViewTuple>(children: C) -> StackPanel<C> {
     StackPanel {
-        orientation: Orientation::Vertical,
-        spacing: 0.0,
-        padding: Insets::ZERO,
-        align: Alignment::Start,
-        background: None,
+        orientation: ReactiveProp::Static(Orientation::Vertical),
+        spacing: ReactiveProp::Static(0.0),
+        padding: ReactiveProp::Static(Insets::ZERO),
+        align: ReactiveProp::Static(Alignment::Start),
+        background: ReactiveProp::Static(None),
         children,
     }
 }
@@ -35,39 +43,49 @@ pub fn vstack<C: ViewTuple>(children: C) -> StackPanel<C> {
 /// Creates a horizontal `StackPanel` from a tuple or `Vec` of child views.
 pub fn hstack<C: ViewTuple>(children: C) -> StackPanel<C> {
     StackPanel {
-        orientation: Orientation::Horizontal,
-        spacing: 0.0,
-        padding: Insets::ZERO,
-        align: Alignment::Start,
-        background: None,
+        orientation: ReactiveProp::Static(Orientation::Horizontal),
+        spacing: ReactiveProp::Static(0.0),
+        padding: ReactiveProp::Static(Insets::ZERO),
+        align: ReactiveProp::Static(Alignment::Start),
+        background: ReactiveProp::Static(None),
         children,
     }
 }
 
 impl<C> StackPanel<C> {
-    pub fn spacing(mut self, spacing: f64) -> Self {
-        self.spacing = spacing;
+    pub fn orientation(mut self, orientation: impl IntoReactive<Orientation>) -> Self {
+        self.orientation = orientation.into_reactive();
         self
     }
 
-    pub fn padding(mut self, padding: impl Into<Insets>) -> Self {
-        self.padding = padding.into();
+    pub fn spacing(mut self, spacing: impl IntoReactive<f64>) -> Self {
+        self.spacing = spacing.into_reactive();
+        self
+    }
+
+    pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
+        self.padding = padding.into_reactive();
         self
     }
 
     /// Sets cross-axis alignment (`Start`, `Center`, `End`, or `Stretch`).
-    pub fn align(mut self, align: Alignment) -> Self {
-        self.align = align;
+    pub fn align(mut self, align: impl IntoReactive<Alignment>) -> Self {
+        self.align = align.into_reactive();
         self
     }
 
-    pub fn background(mut self, color: Color) -> Self {
-        self.background = Some(color);
+    pub fn background(mut self, color: impl IntoReactive<Color>) -> Self {
+        self.background = color.into_reactive().map(Some);
         self
     }
 }
 
 struct StackPanelWidget {
+    source_orientation: ReactiveProp<Orientation>,
+    source_spacing: ReactiveProp<f64>,
+    source_padding: ReactiveProp<Insets>,
+    source_align: ReactiveProp<Alignment>,
+    source_background: ReactiveProp<Option<Color>>,
     orientation: Orientation,
     spacing: f64,
     padding: Insets,
@@ -81,11 +99,16 @@ impl<C: ViewTuple> View for StackPanel<C> {
         let child_ids = self.children.build_all(tree);
         tree.insert_widget(
             StackPanelWidget {
-                orientation: self.orientation,
-                spacing: self.spacing,
-                padding: self.padding,
-                align: self.align,
-                background: self.background,
+                source_orientation: self.orientation,
+                source_spacing: self.spacing,
+                source_padding: self.padding,
+                source_align: self.align,
+                source_background: self.background,
+                orientation: Orientation::Vertical,
+                spacing: 0.0,
+                padding: Insets::ZERO,
+                align: Alignment::Start,
+                background: None,
                 child_sizes: Vec::new(),
             },
             child_ids,
@@ -94,6 +117,16 @@ impl<C: ViewTuple> View for StackPanel<C> {
 }
 
 impl Widget for StackPanelWidget {
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        reactive::track_reads(|| {
+            self.source_orientation.update(&mut self.orientation)
+                | self.source_spacing.update(&mut self.spacing)
+                | self.source_padding.update(&mut self.padding)
+                | self.source_align.update(&mut self.align)
+                | self.source_background.update(&mut self.background)
+        })
+    }
+
     fn measure(
         &mut self,
         cx: &mut TreeLayoutCx<'_>,
@@ -157,7 +190,9 @@ impl Widget for StackPanelWidget {
                 Orientation::Vertical => {
                     let (cx0, cw) = match self.align {
                         Alignment::Start => (x, size.width),
-                        Alignment::Center => (x + (inner_w - size.width).max(0.0) * 0.5, size.width),
+                        Alignment::Center => {
+                            (x + (inner_w - size.width).max(0.0) * 0.5, size.width)
+                        }
                         Alignment::End => (x + (inner_w - size.width).max(0.0), size.width),
                         Alignment::Stretch => (x, inner_w),
                     };
@@ -168,7 +203,9 @@ impl Widget for StackPanelWidget {
                 Orientation::Horizontal => {
                     let (cy0, ch) = match self.align {
                         Alignment::Start => (y, size.height),
-                        Alignment::Center => (y + (inner_h - size.height).max(0.0) * 0.5, size.height),
+                        Alignment::Center => {
+                            (y + (inner_h - size.height).max(0.0) * 0.5, size.height)
+                        }
                         Alignment::End => (y + (inner_h - size.height).max(0.0), size.height),
                         Alignment::Stretch => (y, inner_h),
                     };

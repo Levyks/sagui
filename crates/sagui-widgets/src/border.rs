@@ -13,7 +13,6 @@ pub struct Border<C> {
     border_width: f64,
     corner_radius: f64,
     themed_surface: bool,
-    out_id: Option<*mut NodeId>,
 }
 
 /// Wraps a single child view with optional background, border stroke, corner radius, and padding.
@@ -26,7 +25,6 @@ pub fn border<C: View>(child: C) -> Border<C> {
         border_width: 1.0,
         corner_radius: 0.0,
         themed_surface: false,
-        out_id: None,
     }
 }
 
@@ -40,7 +38,6 @@ pub fn card<C: View>(child: C) -> Border<C> {
         border_width: 1.0,
         corner_radius: 8.0,
         themed_surface: true,
-        out_id: None,
     }
 }
 
@@ -69,11 +66,6 @@ impl<C> Border<C> {
         self.corner_radius = radius;
         self
     }
-
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
-        self
-    }
 }
 
 struct BorderWidget {
@@ -99,10 +91,6 @@ impl<C: View> View for Border<C> {
             },
             smallvec![child_id],
         );
-        if let Some(slot) = self.out_id {
-            // SAFETY: `capture_id` borrows `&mut NodeId` only for the synchronous `build` call.
-            unsafe { *slot = id };
-        }
         id
     }
 }
@@ -151,7 +139,10 @@ impl Widget for BorderWidget {
             0.0
         };
         let inner = Rect::from_origin_size(
-            Point::new(bounds.x0 + self.padding.x0 + bw, bounds.y0 + self.padding.y0 + bw),
+            Point::new(
+                bounds.x0 + self.padding.x0 + bw,
+                bounds.y0 + self.padding.y0 + bw,
+            ),
             Size::new(
                 (bounds.width() - self.padding.x_value() - bw * 2.0).max(0.0),
                 (bounds.height() - self.padding.y_value() - bw * 2.0).max(0.0),

@@ -1,8 +1,9 @@
-﻿//! Retained per-node paint caching and frame recording for `UiTree`.
+//! Retained per-node paint caching and frame recording for `UiTree`.
 
-use super::{NodeFlags, UiTree};
+use super::{NodeFlags, ReactivePhase, UiTree};
 use crate::geometry::Rect;
 use crate::id::NodeId;
+use crate::reactive;
 use crate::render::{PaintCx, RenderList};
 use crate::style::Theme;
 use smallvec::SmallVec;
@@ -10,18 +11,33 @@ use smallvec::SmallVec;
 impl UiTree {
     /// Records the full frame into `list`, reusing cached per-node `RenderList`s for unchanged widgets.
     pub fn paint(&mut self, list: &mut RenderList) {
-        self.process_reactive_updates();
+        let paint_start = web_time::Instant::now();
+        let deferred_snapshot_write = if let Some(epoch) = self.frozen_reactive_epoch {
+            epoch != reactive::current_epoch()
+        } else {
+            self.process_reactive_updates();
+            false
+        };
         list.clear();
         let dpi_scale = self.dpi_scale;
         let theme = self.theme;
+        let diagnostics = self.diagnostics.published().clone();
         if let Some(root) = self.root {
-            self.paint_node_cached(root, list, dpi_scale, theme);
+            self.paint_node_cached(root, list, dpi_scale, theme, &diagnostics);
         }
         let overlay_nodes: SmallVec<[NodeId; 4]> = self.overlays.iter().map(|o| o.node).collect();
         for node_id in overlay_nodes {
-            self.paint_node_cached(node_id, list, dpi_scale, theme);
+            self.paint_node_cached(node_id, list, dpi_scale, theme, &diagnostics);
         }
-        self.needs_paint = false;
+        self.needs_paint = deferred_snapshot_write;
+        self.frozen_reactive_epoch = None;
+        let node_count = self.nodes.len();
+        let primitives = list.stats();
+        self.diagnostics.record_paint(
+            paint_start.elapsed().as_secs_f64() * 1000.0,
+            node_count,
+            primitives,
+        );
     }
 
     fn paint_node_cached(
@@ -30,52 +46,82 @@ impl UiTree {
         out: &mut RenderList,
         dpi_scale: f64,
         theme: Theme,
+        diagnostics: &crate::diagnostics::FramePerformanceStats,
     ) {
-        let (children, clip, visible_mask): (SmallVec<[NodeId; 8]>, Option<Rect>, SmallVec<[bool; 8]>) = {
+        let (children, child_clips, visible_mask, paint_deps) = {
             let Some(node) = self.nodes.get_mut(id) else {
                 return;
             };
-            if node.flags.contains(NodeFlags::NEEDS_PAINT) {
-                node.cached_paint.clear();
-                node.cached_overlay.clear();
-                if let Some(widget) = &node.widget {
-                    {
-                        let mut pcx = PaintCx::with_theme(&mut node.cached_paint, dpi_scale, theme);
+            if !node.props.cached_visible {
+                return;
+            }
+            let paint_deps = if node.flags.contains(NodeFlags::NEEDS_PAINT) {
+                let ((), deps) = reactive::track_reads(|| {
+                    node.cached_paint.clear();
+                    node.cached_overlay.clear();
+                    if let Some(widget) = &node.widget {
+                        let mut pcx = PaintCx::with_theme(&mut node.cached_paint, dpi_scale, theme)
+                            .with_diagnostics(diagnostics);
                         widget.paint(&mut pcx, node.bounds, node.flags);
-                    }
-                    {
                         let mut ocx =
-                            PaintCx::with_theme(&mut node.cached_overlay, dpi_scale, theme);
+                            PaintCx::with_theme(&mut node.cached_overlay, dpi_scale, theme)
+                                .with_diagnostics(diagnostics);
                         widget.paint_overlay(&mut ocx, node.bounds, node.flags);
                     }
-                }
+                });
                 node.flags.remove(NodeFlags::NEEDS_PAINT);
-            }
+                Some(deps)
+            } else {
+                None
+            };
             out.extend_from(&node.cached_paint);
-            let clip = node
-                .widget
-                .as_ref()
-                .and_then(|w| w.child_clip_rect(node.bounds));
-            let visible_mask = (0..node.children.len())
+            // Per-child clips: the widget's semantic clip (e.g. scroll viewport,
+            // splitter pane) wins; otherwise an explicit `clip_to_bounds` property
+            // clips the child to this node's bounds. Rounded clips fall back to
+            // their rectangle because no current backend implements rounded clipping.
+            let child_clips: SmallVec<[Option<Rect>; 8]> = (0..node.children.len())
+                .map(|i| {
+                    node.widget
+                        .as_ref()
+                        .and_then(|w| w.child_clip(node.bounds, i))
+                        .map(|c| c.rect)
+                        .or(if node.props.cached_clip_to_bounds {
+                            Some(node.bounds)
+                        } else {
+                            None
+                        })
+                })
+                .collect();
+            let visible_mask: SmallVec<[bool; 8]> = (0..node.children.len())
                 .map(|i| node.widget.as_ref().is_none_or(|w| w.is_child_visible(i)))
                 .collect();
-            (node.children.clone(), clip, visible_mask)
+            (node.children.clone(), child_clips, visible_mask, paint_deps)
         };
 
-        if let Some(clip_rect) = clip {
-            out.push(crate::render::RenderCommand::PushClip(clip_rect));
-            for (idx, child) in children.into_iter().enumerate() {
-                if visible_mask[idx] {
-                    self.paint_node_cached(child, out, dpi_scale, theme);
-                }
+        if let Some(deps) = paint_deps {
+            self.replace_signal_dependencies(id, ReactivePhase::Paint, deps);
+        }
+        // Clip grouping: adjacent visible children that share the same clip rect are
+        // painted inside a single Push/Pop pair (MewUI: `UIElement.Composition.cs`).
+        let mut open_clip: Option<Rect> = None;
+        for (idx, child) in children.into_iter().enumerate() {
+            if !visible_mask[idx] {
+                continue;
             }
+            let want = child_clips.get(idx).copied().flatten();
+            if want != open_clip {
+                if open_clip.is_some() {
+                    out.push(crate::render::RenderCommand::PopClip);
+                }
+                if let Some(clip_rect) = want {
+                    out.push(crate::render::RenderCommand::PushClip(clip_rect));
+                }
+                open_clip = want;
+            }
+            self.paint_node_cached(child, out, dpi_scale, theme, diagnostics);
+        }
+        if open_clip.is_some() {
             out.push(crate::render::RenderCommand::PopClip);
-        } else {
-            for (idx, child) in children.into_iter().enumerate() {
-                if visible_mask[idx] {
-                    self.paint_node_cached(child, out, dpi_scale, theme);
-                }
-            }
         }
 
         if let Some(node) = self.nodes.get(id) {

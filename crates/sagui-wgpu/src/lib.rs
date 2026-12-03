@@ -5,13 +5,13 @@
 
 use bytemuck::{Pod, Zeroable};
 use rustc_hash::FxHashMap;
-use sagui_core::color::{Brush, Color};
+use sagui_core::color::Color;
 use sagui_core::geometry::{Rect, Size};
 use sagui_core::render::{RenderCommand, RenderList, TextMeasurer};
 use std::sync::Arc;
+use swash::FontRef;
 use swash::scale::{Render, ScaleContext, Source};
 use swash::zeno::Format;
-use swash::FontRef;
 
 pub use wgpu;
 
@@ -108,8 +108,7 @@ impl TextMeasurer for WgpuTextMeasurer {
             let gid = charmap.map(ch);
             width += gm.advance_width(gid);
         }
-        let line_h = (metrics.ascent + metrics.descent + metrics.leading)
-            .max(px * 1.25) as f64;
+        let line_h = (metrics.ascent + metrics.descent + metrics.leading).max(px * 1.25) as f64;
         Size::new(width as f64, line_h)
     }
 }
@@ -183,10 +182,7 @@ struct GlyphAtlas {
 }
 
 impl GlyphAtlas {
-    fn new(
-        device: &wgpu::Device,
-        layout: &wgpu::BindGroupLayout,
-    ) -> Self {
+    fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("sagui_glyph_atlas"),
             size: wgpu::Extent3d {
@@ -395,8 +391,8 @@ impl WgpuRenderer {
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("sagui_wgpu_device"),
             required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits::downlevel_webgl2_defaults()
-                .using_resolution(adapter.limits()),
+            required_limits:
+                wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
             memory_hints: wgpu::MemoryHints::MemoryUsage,
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
             trace: wgpu::Trace::Off,
@@ -461,8 +457,8 @@ impl WgpuRenderer {
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("sagui_wgpu_headless"),
             required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits::downlevel_webgl2_defaults()
-                .using_resolution(adapter.limits()),
+            required_limits:
+                wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
             memory_hints: wgpu::MemoryHints::MemoryUsage,
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
             trace: wgpu::Trace::Off,
@@ -646,8 +642,12 @@ impl WgpuRenderer {
         let clip = self.clip_stack.last().copied()?;
         let x0 = (clip.x0 as f32 * scale).floor().clamp(0.0, surf_w as f32) as u32;
         let y0 = (clip.y0 as f32 * scale).floor().clamp(0.0, surf_h as f32) as u32;
-        let x1 = (clip.x1 as f32 * scale).ceil().clamp(x0 as f32, surf_w as f32) as u32;
-        let y1 = (clip.y1 as f32 * scale).ceil().clamp(y0 as f32, surf_h as f32) as u32;
+        let x1 = (clip.x1 as f32 * scale)
+            .ceil()
+            .clamp(x0 as f32, surf_w as f32) as u32;
+        let y1 = (clip.y1 as f32 * scale)
+            .ceil()
+            .clamp(y0 as f32, surf_h as f32) as u32;
         Some([x0, y0, x1 - x0, y1 - y0])
     }
 
@@ -716,7 +716,7 @@ impl WgpuRenderer {
                     self.clip_stack.pop();
                 }
                 RenderCommand::FillRect { rect, brush } => {
-                    let Brush::Solid(color) = *brush;
+                    let color = brush.primary_color();
                     if color.a == 0 || rect.width() <= 0.0 || rect.height() <= 0.0 {
                         continue;
                     }
@@ -737,7 +737,7 @@ impl WgpuRenderer {
                     );
                 }
                 RenderCommand::FillRoundedRect { rect, brush } => {
-                    let Brush::Solid(color) = *brush;
+                    let color = brush.primary_color();
                     let r = rect.rect();
                     if color.a == 0 || r.width() <= 0.0 || r.height() <= 0.0 {
                         continue;
@@ -758,8 +758,12 @@ impl WgpuRenderer {
                         sc,
                     );
                 }
-                RenderCommand::StrokeRect { rect, brush, width: sw } => {
-                    let Brush::Solid(color) = *brush;
+                RenderCommand::StrokeRect {
+                    rect,
+                    brush,
+                    width: sw,
+                } => {
+                    let color = brush.primary_color();
                     if color.a == 0 || *sw <= 0.0 || rect.width() <= 0.0 || rect.height() <= 0.0 {
                         continue;
                     }
@@ -779,8 +783,12 @@ impl WgpuRenderer {
                         sc,
                     );
                 }
-                RenderCommand::StrokeRoundedRect { rect, brush, width: sw } => {
-                    let Brush::Solid(color) = *brush;
+                RenderCommand::StrokeRoundedRect {
+                    rect,
+                    brush,
+                    width: sw,
+                } => {
+                    let color = brush.primary_color();
                     let r = rect.rect();
                     if color.a == 0 || *sw <= 0.0 || r.width() <= 0.0 || r.height() <= 0.0 {
                         continue;
@@ -887,10 +895,61 @@ impl WgpuRenderer {
                         sc,
                     );
                 }
+                RenderCommand::FillPath { path, brush } => {
+                    let color = brush.primary_color();
+                    let b = path.bounds();
+                    if color.a > 0 && b.width() > 0.0 && b.height() > 0.0 {
+                        let sc = self.current_scissor(s, width, height);
+                        self.push_instance(
+                            QuadInstance {
+                                rect: [
+                                    b.x0 as f32 * s,
+                                    b.y0 as f32 * s,
+                                    b.width() as f32 * s,
+                                    b.height() as f32 * s,
+                                ],
+                                uv: [0.0; 4],
+                                color: Self::color_f32(color),
+                                params: [0.0, 0.0, 0.0, 0.0],
+                            },
+                            sc,
+                        );
+                    }
+                }
+                RenderCommand::StrokePath { path, brush, style } => {
+                    let color = brush.primary_color();
+                    if color.a > 0 && style.width > 0.0 {
+                        let pts = path.flatten_points();
+                        let px_w = (style.width as f32 * s).max(1.0);
+                        let sc = self.current_scissor(s, width, height);
+                        for seg in pts.windows(2) {
+                            let (x0, y0) = (seg[0].x as f32 * s, seg[0].y as f32 * s);
+                            let (x1, y1) = (seg[1].x as f32 * s, seg[1].y as f32 * s);
+                            let pad = px_w + 2.0;
+                            let min_x = x0.min(x1) - pad;
+                            let min_y = y0.min(y1) - pad;
+                            let max_x = x0.max(x1) + pad;
+                            let max_y = y0.max(y1) + pad;
+                            self.push_instance(
+                                QuadInstance {
+                                    rect: [min_x, min_y, max_x - min_x, max_y - min_y],
+                                    uv: [x0 - min_x, y0 - min_y, 0.0, 0.0],
+                                    color: Self::color_f32(color),
+                                    params: [x1 - min_x, y1 - min_y, 3.0, px_w],
+                                },
+                                sc,
+                            );
+                        }
+                    }
+                }
                 RenderCommand::DrawImage { rect, image } => {
                     // Render image pixels via coarse 1x1 or scaled quads for tiny icons, or solid placeholder
                     // if huge; keeps single-pipeline zero-texture-rebind overhead for now.
-                    if image.width > 0 && image.height > 0 && image.width <= 32 && image.height <= 32 {
+                    if image.width > 0
+                        && image.height > 0
+                        && image.width <= 32
+                        && image.height <= 32
+                    {
                         let cw = (rect.width() as f32 * s) / image.width as f32;
                         let ch = (rect.height() as f32 * s) / image.height as f32;
                         let sc = self.current_scissor(s, width, height);
@@ -1005,11 +1064,8 @@ impl WgpuRenderer {
             });
         }
         if !self.instances.is_empty() {
-            self.queue.write_buffer(
-                &self.instance_buf,
-                0,
-                bytemuck::cast_slice(&self.instances),
-            );
+            self.queue
+                .write_buffer(&self.instance_buf, 0, bytemuck::cast_slice(&self.instances));
         }
 
         let clear_color = self.clear_wgpu_color(clear);
@@ -1123,6 +1179,7 @@ impl WgpuRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sagui_core::color::Brush;
     use sagui_core::geometry::{Point, RoundedRect};
 
     #[test]
@@ -1150,7 +1207,13 @@ mod tests {
         list.push(RenderCommand::PopClip);
 
         renderer.render_and_present(200, 120, 1.0, Color::rgb(245, 245, 245), &list);
-        assert!(renderer.instances.len() >= 2, "expected shape + glyph instances");
-        assert!(renderer.batches.len() >= 2, "expected scissor-clipped batch split");
+        assert!(
+            renderer.instances.len() >= 2,
+            "expected shape + glyph instances"
+        );
+        assert!(
+            renderer.batches.len() >= 2,
+            "expected scissor-clipped batch split"
+        );
     }
 }

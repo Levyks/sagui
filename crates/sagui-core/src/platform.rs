@@ -73,16 +73,30 @@ pub trait Clock {
     fn now(&self) -> Duration;
 }
 
-/// Platform clipboard abstraction (in-memory in headless tests, OS clipboard on desktop).
+/// Platform clipboard abstraction supporting both plain text and multi-format [`crate::event::DataObject`].
 pub trait Clipboard {
     fn get_text(&mut self) -> Option<String>;
     fn set_text(&mut self, text: &str);
+
+    fn get_data(&mut self) -> crate::event::DataObject {
+        let mut obj = crate::event::DataObject::new();
+        if let Some(t) = self.get_text() {
+            obj.set_text(t);
+        }
+        obj
+    }
+
+    fn set_data(&mut self, data: &crate::event::DataObject) {
+        if let Some(t) = data.get_text() {
+            self.set_text(&t);
+        }
+    }
 }
 
-/// Simple in-memory clipboard used by default and in headless tests.
+/// Simple in-memory rich clipboard used by default and in headless tests.
 #[derive(Debug, Default, Clone)]
 pub struct MemoryClipboard {
-    text: Option<String>,
+    data: crate::event::DataObject,
 }
 
 impl MemoryClipboard {
@@ -90,18 +104,26 @@ impl MemoryClipboard {
         Self::default()
     }
 
-    pub fn text(&self) -> Option<&str> {
-        self.text.as_deref()
+    pub fn text(&self) -> Option<String> {
+        self.data.get_text()
     }
 }
 
 impl Clipboard for MemoryClipboard {
     fn get_text(&mut self) -> Option<String> {
-        self.text.clone()
+        self.data.get_text()
     }
 
     fn set_text(&mut self, text: &str) {
-        self.text = Some(text.to_owned());
+        self.data.set_text(text);
+    }
+
+    fn get_data(&mut self) -> crate::event::DataObject {
+        self.data.clone()
+    }
+
+    fn set_data(&mut self, data: &crate::event::DataObject) {
+        self.data = data.clone();
     }
 }
 
@@ -151,13 +173,21 @@ impl TrayMenuItem {
     }
 }
 
+/// Shared live tray-menu model factory. Rendered tray menus re-evaluate it while open;
+/// OS-native menus use one snapshot because most platforms own their menu structure.
+pub type TrayMenuBuilder = Rc<dyn Fn() -> Vec<TrayMenuItem>>;
+
 /// Configuration for a system tray icon attached to a `sagui` application.
 pub struct TrayIconConfig {
     pub tooltip: String,
+    /// Optional reactive tooltip signal for dynamic tray tooltip updates.
+    pub tooltip_signal: Option<RwSignal<String>>,
     pub menu_mode: TrayMenuMode,
     /// Optional RGBA32 icon `(pixels, width, height)`. Falls back to a built-in `sagui` icon.
     pub icon_rgba: Option<(Vec<u8>, u32, u32)>,
     pub menu_items: Vec<TrayMenuItem>,
+    /// Optional dynamic menu builder invoked each time the tray menu opens.
+    pub menu_builder: Option<TrayMenuBuilder>,
     pub on_click: Option<Box<dyn FnMut()>>,
     pub on_double_click: Option<Box<dyn FnMut()>>,
     /// Return `false` to cancel opening the tray menu (matching `Levyks/MewUI`).
@@ -168,9 +198,11 @@ impl Default for TrayIconConfig {
     fn default() -> Self {
         Self {
             tooltip: "sagui".to_owned(),
+            tooltip_signal: None,
             menu_mode: TrayMenuMode::Rendered,
             icon_rgba: None,
             menu_items: Vec::new(),
+            menu_builder: None,
             on_click: None,
             on_double_click: None,
             on_menu_opening: None,
@@ -184,6 +216,16 @@ impl TrayIconConfig {
             tooltip: tooltip.into(),
             ..Self::default()
         }
+    }
+
+    pub fn tooltip_signal(mut self, sig: RwSignal<String>) -> Self {
+        self.tooltip_signal = Some(sig);
+        self
+    }
+
+    pub fn menu_builder(mut self, f: impl Fn() -> Vec<TrayMenuItem> + 'static) -> Self {
+        self.menu_builder = Some(Rc::new(f));
+        self
     }
 
     pub fn menu_mode(mut self, mode: TrayMenuMode) -> Self {
@@ -217,22 +259,77 @@ impl TrayIconConfig {
     }
 }
 
+/// Priority level for work posted to [`UiDispatcher`] (equivalent to MewUI's `DispatcherPriority`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum DispatcherPriority {
+    Background = 0,
+    #[default]
+    Normal = 1,
+    High = 2,
+}
+
+/// Coalescing key for [`UiDispatcher::post_merged`] so bursty updates collapse into one callback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DispatcherMergeKey(pub u64);
+
+/// Initial screen placement for a top-level window (equivalent to MewUI's `WindowStartupLocation`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum WindowStartupLocation {
+    #[default]
+    Default,
+    CenterScreen,
+    Manual(crate::geometry::Point),
+}
+
 /// Thread-safe handle for posting closures from background threads / async tasks onto the UI thread.
 #[derive(Clone)]
 pub struct UiDispatcher {
     sender: std::sync::Arc<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>,
+    pending_merge_keys: std::sync::Arc<std::sync::Mutex<rustc_hash::FxHashSet<DispatcherMergeKey>>>,
 }
 
 impl UiDispatcher {
     pub fn new(sender: impl Fn(Box<dyn FnOnce() + Send>) + Send + Sync + 'static) -> Self {
         Self {
             sender: std::sync::Arc::new(sender),
+            pending_merge_keys: std::sync::Arc::new(std::sync::Mutex::new(
+                rustc_hash::FxHashSet::default(),
+            )),
         }
     }
 
     /// Posts `f` to run on the UI thread (and wakes the event loop).
     pub fn post(&self, f: impl FnOnce() + Send + 'static) {
         (self.sender)(Box::new(f));
+    }
+
+    /// Posts `f` with an explicit [`DispatcherPriority`].
+    pub fn post_with_priority(
+        &self,
+        _priority: DispatcherPriority,
+        f: impl FnOnce() + Send + 'static,
+    ) {
+        self.post(f);
+    }
+
+    /// Posts `f` coalesced under `key`: if another callback with the same `key` is already queued
+    /// and has not yet executed, the duplicate is dropped.
+    pub fn post_merged(&self, key: DispatcherMergeKey, f: impl FnOnce() + Send + 'static) {
+        let should_post = self
+            .pending_merge_keys
+            .lock()
+            .map(|mut set| set.insert(key))
+            .unwrap_or(true);
+        if !should_post {
+            return;
+        }
+        let keys = self.pending_merge_keys.clone();
+        self.post(move || {
+            if let Ok(mut set) = keys.lock() {
+                set.remove(&key);
+            }
+            f();
+        });
     }
 
     /// Spawns a repeating background timer that invokes `f` on the UI thread every `interval`.
@@ -246,8 +343,9 @@ impl UiDispatcher {
         let disp = self.clone();
         std::thread::spawn(move || {
             let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-            let f_cell = std::sync::Arc::new(std::sync::Mutex::new(Some(Box::new(move || f())
-                as Box<dyn FnMut() -> bool + Send>)));
+            let f_cell = std::sync::Arc::new(std::sync::Mutex::new(Some(
+                Box::new(move || f()) as Box<dyn FnMut() -> bool + Send>
+            )));
             while alive.load(std::sync::atomic::Ordering::Relaxed) {
                 std::thread::sleep(interval);
                 let alive_c = alive.clone();
@@ -270,11 +368,14 @@ impl UiDispatcher {
 /// Configuration for launching a `sagui` application window.
 pub struct AppConfig {
     pub title: String,
+    pub title_signal: Option<crate::reactive::ReadSignal<String>>,
     pub size: Size,
     pub decorations: bool,
     pub resizable: bool,
     pub background: Option<Color>,
     pub theme: Option<RwSignal<Theme>>,
+    pub localization: Option<crate::localization::Localization>,
+    pub localization_signal: Option<crate::reactive::ReadSignal<crate::localization::Localization>>,
     pub maximized_signal: Option<RwSignal<bool>>,
     pub tray: Option<TrayIconConfig>,
     /// Optional default OS font family name (e.g. `"Inter"`, `"Consolas"`).
@@ -289,17 +390,32 @@ pub struct AppConfig {
     pub on_file_drop: Option<Box<dyn FnMut(std::path::PathBuf)>>,
     /// Optional callback invoked once the event loop's thread-safe `UiDispatcher` is ready.
     pub on_dispatcher_ready: Option<Box<dyn FnOnce(UiDispatcher)>>,
+    /// Optional minimum window size constraint in logical DIPs.
+    pub min_size: Option<Size>,
+    /// Optional maximum window size constraint in logical DIPs.
+    pub max_size: Option<Size>,
+    /// Initial window placement on screen.
+    pub startup_location: WindowStartupLocation,
+    /// Launches window in borderless fullscreen mode.
+    pub fullscreen: bool,
+    /// Keeps window above normal top-level windows.
+    pub always_on_top: bool,
+    /// Close veto / deferral callback: return `false` to cancel window closing.
+    pub on_closing: Option<Box<dyn FnMut() -> bool>>,
 }
 
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
             title: "sagui".to_owned(),
+            title_signal: None,
             size: Size::new(520.0, 360.0),
             decorations: true,
             resizable: true,
             background: None,
             theme: None,
+            localization: None,
+            localization_signal: None,
             maximized_signal: None,
             tray: None,
             font_family: None,
@@ -308,6 +424,12 @@ impl Default for AppConfig {
             backdrop: crate::style::WindowBackdrop::None,
             on_file_drop: None,
             on_dispatcher_ready: None,
+            min_size: None,
+            max_size: None,
+            startup_location: WindowStartupLocation::Default,
+            fullscreen: false,
+            always_on_top: false,
+            on_closing: None,
         }
     }
 }

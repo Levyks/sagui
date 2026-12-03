@@ -11,8 +11,8 @@ use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
     CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateRectRgn, DIB_RGB_COLORS, DT_LEFT,
     DT_NOPREFIX, DT_SINGLELINE, DT_TOP, DeleteDC, DeleteObject, DrawTextW, FF_SWISS, FW_BOLD,
-    FW_NORMAL, GetDC, GetTextExtentPoint32W, HBITMAP, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, RGBQUAD,
-    ReleaseDC, SRCCOPY, SelectClipRgn, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    FW_NORMAL, GetDC, GetTextExtentPoint32W, HBITMAP, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS,
+    RGBQUAD, ReleaseDC, SRCCOPY, SelectClipRgn, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::Graphics::GdiPlus::{
     CombineModeReplace, CompositingModeSourceCopy, CompositingModeSourceOver, FillModeAlternate,
@@ -62,7 +62,11 @@ fn create_gdi_font(family: &str, pixel_height: i32, bold: bool) -> HFONT {
             0,
             0,
             0,
-            if bold { FW_BOLD as i32 } else { FW_NORMAL as i32 },
+            if bold {
+                FW_BOLD as i32
+            } else {
+                FW_NORMAL as i32
+            },
             0,
             0,
             0,
@@ -406,7 +410,12 @@ impl GdiCanvas {
     }
 
     pub fn stroke_rect(&mut self, rect: RectF, color: Rgba, width: f32) {
-        if color.a == 0 || width <= 0.0 || rect.width <= 0.0 || rect.height <= 0.0 || self.pen.is_null() {
+        if color.a == 0
+            || width <= 0.0
+            || rect.width <= 0.0
+            || rect.height <= 0.0
+            || self.pen.is_null()
+        {
             return;
         }
         let r = self.to_px_rect(rect);
@@ -427,7 +436,12 @@ impl GdiCanvas {
     }
 
     pub fn stroke_rounded_rect(&mut self, rect: RectF, radius: f32, color: Rgba, width: f32) {
-        if color.a == 0 || width <= 0.0 || rect.width <= 0.0 || rect.height <= 0.0 || self.pen.is_null() {
+        if color.a == 0
+            || width <= 0.0
+            || rect.width <= 0.0
+            || rect.height <= 0.0
+            || self.pen.is_null()
+        {
             return;
         }
         if radius <= 0.01 {
@@ -540,7 +554,14 @@ impl GdiCanvas {
             ) == 0
                 && !bmp.is_null()
             {
-                GdipDrawImageRect(self.graphics, bmp as *mut GpImage, r.x, r.y, r.width, r.height);
+                GdipDrawImageRect(
+                    self.graphics,
+                    bmp as *mut GpImage,
+                    r.x,
+                    r.y,
+                    r.width,
+                    r.height,
+                );
                 GdipDisposeImage(bmp as *mut GpImage);
             }
         }

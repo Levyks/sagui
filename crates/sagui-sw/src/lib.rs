@@ -8,9 +8,9 @@ use sagui_core::geometry::{Rect, RoundedRect, Size};
 use sagui_core::render::{RenderCommand, RenderList, Renderer, TextMeasurer};
 use sagui_core::style::{FontFamily, FontSpec, FontWeight};
 use std::sync::Arc;
+use swash::FontRef;
 use swash::scale::{Render, ScaleContext, Source};
 use swash::zeno::Format;
-use swash::FontRef;
 use tiny_skia::{
     Color as SkColor, FillRule, Mask, Paint, Path, PathBuilder, Pixmap, Stroke, Transform,
 };
@@ -89,9 +89,15 @@ pub fn load_default_system_font() -> Option<FontData> {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load_bold_system_font() -> Option<FontData> {
     #[cfg(target_os = "windows")]
-    let candidates = [r"C:\Windows\Fonts\segoeuib.ttf", r"C:\Windows\Fonts\arialbd.ttf"];
+    let candidates = [
+        r"C:\Windows\Fonts\segoeuib.ttf",
+        r"C:\Windows\Fonts\arialbd.ttf",
+    ];
     #[cfg(target_os = "macos")]
-    let candidates = ["/System/Library/Fonts/SFNS.ttf", "/Library/Fonts/Arial Bold.ttf"];
+    let candidates = [
+        "/System/Library/Fonts/SFNS.ttf",
+        "/Library/Fonts/Arial Bold.ttf",
+    ];
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let candidates = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
@@ -116,9 +122,15 @@ pub fn load_bold_system_font() -> Option<FontData> {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load_monospace_system_font() -> Option<FontData> {
     #[cfg(target_os = "windows")]
-    let candidates = [r"C:\Windows\Fonts\consola.ttf", r"C:\Windows\Fonts\cour.ttf"];
+    let candidates = [
+        r"C:\Windows\Fonts\consola.ttf",
+        r"C:\Windows\Fonts\cour.ttf",
+    ];
     #[cfg(target_os = "macos")]
-    let candidates = ["/System/Library/Fonts/Menlo.ttc", "/System/Library/Fonts/Monaco.ttf"];
+    let candidates = [
+        "/System/Library/Fonts/Menlo.ttc",
+        "/System/Library/Fonts/Monaco.ttf",
+    ];
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let candidates = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
@@ -186,6 +198,8 @@ struct CachedGlyph {
     data: Box<[u8]>,
 }
 
+type ClipMaskKey = (u32, u32, u64, u64, u64, u64, u64);
+
 /// Software 2D renderer using `tiny-skia` + `swash`.
 pub struct SoftwareRenderer {
     pixmap: Pixmap,
@@ -197,6 +211,7 @@ pub struct SoftwareRenderer {
     glyph_cache: FxHashMap<(u64, u16, u16), Option<CachedGlyph>>,
     clip_stack: Vec<Rect>,
     cached_clip_mask: Option<Mask>,
+    cached_clip_mask_key: Option<ClipMaskKey>,
     clip_mask_dirty: bool,
 }
 
@@ -218,6 +233,7 @@ impl SoftwareRenderer {
             glyph_cache: FxHashMap::default(),
             clip_stack: Vec::new(),
             cached_clip_mask: None,
+            cached_clip_mask_key: None,
             clip_mask_dirty: false,
         }
     }
@@ -239,12 +255,33 @@ impl SoftwareRenderer {
 
     /// Copies the rendered RGBA pixmap into a `softbuffer` `0x00RRGGBB` pixel buffer.
     pub fn copy_to_softbuffer(&self, dst: &mut [u32]) {
-        let src = self.pixmap.pixels();
-        for (out, px) in dst.iter_mut().zip(src.iter()) {
-            let r = px.red() as u32;
-            let g = px.green() as u32;
-            let b = px.blue() as u32;
-            *out = (r << 16) | (g << 8) | b;
+        let src: &[u32] = bytemuck::cast_slice(self.pixmap.pixels());
+        for (out, &px) in dst.iter_mut().zip(src.iter()) {
+            *out = pack_softbuffer_pixel(px);
+        }
+    }
+
+    /// Copies one physical-pixel rectangle into a `softbuffer` pixel buffer using `stride` pixels per row.
+    pub fn copy_rect_to_softbuffer(
+        &self,
+        dst: &mut [u32],
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+        stride: usize,
+    ) {
+        let src_width = self.pixmap.width() as usize;
+        let src: &[u32] = bytemuck::cast_slice(self.pixmap.pixels());
+        for row in 0..height {
+            let src_start = (y + row) * src_width + x;
+            let dst_start = (y + row) * stride + x;
+            for (out, &px) in dst[dst_start..dst_start + width]
+                .iter_mut()
+                .zip(src[src_start..src_start + width].iter())
+            {
+                *out = pack_softbuffer_pixel(px);
+            }
         }
     }
 
@@ -285,9 +322,20 @@ impl SoftwareRenderer {
         }
         self.clip_mask_dirty = false;
         let Some(clip) = self.active_clip_rect() else {
-            self.cached_clip_mask = None;
             return;
         };
+        let key: ClipMaskKey = (
+            self.pixmap.width(),
+            self.pixmap.height(),
+            self.dpi_scale.to_bits(),
+            clip.x0.to_bits(),
+            clip.y0.to_bits(),
+            clip.x1.to_bits(),
+            clip.y1.to_bits(),
+        );
+        if self.cached_clip_mask_key == Some(key) && self.cached_clip_mask.is_some() {
+            return;
+        }
         let mut mask = match Mask::new(self.pixmap.width(), self.pixmap.height()) {
             Some(m) => m,
             None => {
@@ -304,8 +352,10 @@ impl SoftwareRenderer {
         ) {
             mask.fill_path(&path, FillRule::Winding, false, Transform::identity());
             self.cached_clip_mask = Some(mask);
+            self.cached_clip_mask_key = Some(key);
         } else {
             self.cached_clip_mask = None;
+            self.cached_clip_mask_key = None;
         }
     }
 
@@ -465,7 +515,6 @@ impl Renderer for SoftwareRenderer {
         }
         self.dpi_scale = dpi_scale;
         self.clip_stack.clear();
-        self.cached_clip_mask = None;
         self.clip_mask_dirty = false;
 
         if resized || dirty.is_none() {
@@ -517,14 +566,18 @@ impl Renderer for SoftwareRenderer {
                         rect.width() as f32 * s,
                         rect.height() as f32 * s,
                     ) {
-                        let paint = brush_paint(*brush);
+                        let paint = brush_paint(brush, s);
                         self.ensure_clip_mask();
                         self.pixmap.fill_path(
                             &path,
                             &paint,
                             FillRule::Winding,
                             Transform::identity(),
-                            self.cached_clip_mask.as_ref(),
+                            if self.clip_stack.is_empty() {
+                                None
+                            } else {
+                                self.cached_clip_mask.as_ref()
+                            },
                         );
                     }
                 }
@@ -533,14 +586,18 @@ impl Renderer for SoftwareRenderer {
                         continue;
                     }
                     if let Some(path) = rounded_rect_path(*rect, s) {
-                        let paint = brush_paint(*brush);
+                        let paint = brush_paint(brush, s);
                         self.ensure_clip_mask();
                         self.pixmap.fill_path(
                             &path,
                             &paint,
                             FillRule::Winding,
                             Transform::identity(),
-                            self.cached_clip_mask.as_ref(),
+                            if self.clip_stack.is_empty() {
+                                None
+                            } else {
+                                self.cached_clip_mask.as_ref()
+                            },
                         );
                     }
                 }
@@ -554,7 +611,7 @@ impl Renderer for SoftwareRenderer {
                         rect.width() as f32 * s,
                         rect.height() as f32 * s,
                     ) {
-                        let paint = brush_paint(*brush);
+                        let paint = brush_paint(brush, s);
                         let stroke = Stroke {
                             width: (*width as f32 * s).max(1.0),
                             ..Stroke::default()
@@ -565,7 +622,11 @@ impl Renderer for SoftwareRenderer {
                             &paint,
                             &stroke,
                             Transform::identity(),
-                            self.cached_clip_mask.as_ref(),
+                            if self.clip_stack.is_empty() {
+                                None
+                            } else {
+                                self.cached_clip_mask.as_ref()
+                            },
                         );
                     }
                 }
@@ -574,7 +635,7 @@ impl Renderer for SoftwareRenderer {
                         continue;
                     }
                     if let Some(path) = rounded_rect_path(*rect, s) {
-                        let paint = brush_paint(*brush);
+                        let paint = brush_paint(brush, s);
                         let stroke = Stroke {
                             width: (*width as f32 * s).max(1.0),
                             ..Stroke::default()
@@ -585,7 +646,11 @@ impl Renderer for SoftwareRenderer {
                             &paint,
                             &stroke,
                             Transform::identity(),
-                            self.cached_clip_mask.as_ref(),
+                            if self.clip_stack.is_empty() {
+                                None
+                            } else {
+                                self.cached_clip_mask.as_ref()
+                            },
                         );
                     }
                 }
@@ -599,7 +664,7 @@ impl Renderer for SoftwareRenderer {
                     pb.move_to(p0.x as f32 * s, p0.y as f32 * s);
                     pb.line_to(p1.x as f32 * s, p1.y as f32 * s);
                     if let Some(path) = pb.finish() {
-                        let paint = brush_paint(Brush::Solid(*color));
+                        let paint = brush_paint(&Brush::Solid(*color), s);
                         let stroke = Stroke {
                             width: (*width as f32 * s).max(1.0),
                             line_cap: tiny_skia::LineCap::Round,
@@ -611,7 +676,11 @@ impl Renderer for SoftwareRenderer {
                             &paint,
                             &stroke,
                             Transform::identity(),
-                            self.cached_clip_mask.as_ref(),
+                            if self.clip_stack.is_empty() {
+                                None
+                            } else {
+                                self.cached_clip_mask.as_ref()
+                            },
                         );
                     }
                 }
@@ -634,14 +703,18 @@ impl Renderer for SoftwareRenderer {
                         center.y as f32 * s,
                         *radius as f32 * s,
                     ) {
-                        let paint = brush_paint(Brush::Solid(*color));
+                        let paint = brush_paint(&Brush::Solid(*color), s);
                         self.ensure_clip_mask();
                         self.pixmap.fill_path(
                             &path,
                             &paint,
                             FillRule::Winding,
                             Transform::identity(),
-                            self.cached_clip_mask.as_ref(),
+                            if self.clip_stack.is_empty() {
+                                None
+                            } else {
+                                self.cached_clip_mask.as_ref()
+                            },
                         );
                     }
                 }
@@ -661,7 +734,7 @@ impl Renderer for SoftwareRenderer {
                         center.y as f32 * s,
                         *radius as f32 * s,
                     ) {
-                        let paint = brush_paint(Brush::Solid(*color));
+                        let paint = brush_paint(&Brush::Solid(*color), s);
                         let stroke = Stroke {
                             width: (*width as f32 * s).max(1.0),
                             ..Stroke::default()
@@ -672,7 +745,81 @@ impl Renderer for SoftwareRenderer {
                             &paint,
                             &stroke,
                             Transform::identity(),
-                            self.cached_clip_mask.as_ref(),
+                            if self.clip_stack.is_empty() {
+                                None
+                            } else {
+                                self.cached_clip_mask.as_ref()
+                            },
+                        );
+                    }
+                }
+                RenderCommand::FillPath { path, brush } => {
+                    if let Some(sk_path) = build_sk_path(path, s) {
+                        let paint = brush_paint(brush, s);
+                        let rule = match path.fill_rule {
+                            sagui_core::render::FillRule::NonZero => FillRule::Winding,
+                            sagui_core::render::FillRule::EvenOdd => FillRule::EvenOdd,
+                        };
+                        self.ensure_clip_mask();
+                        self.pixmap.fill_path(
+                            &sk_path,
+                            &paint,
+                            rule,
+                            Transform::identity(),
+                            if self.clip_stack.is_empty() {
+                                None
+                            } else {
+                                self.cached_clip_mask.as_ref()
+                            },
+                        );
+                    }
+                }
+                RenderCommand::StrokePath { path, brush, style } => {
+                    if let Some(sk_path) = build_sk_path(path, s) {
+                        let paint = brush_paint(brush, s);
+                        let mut stroke = Stroke {
+                            width: (style.width as f32 * s).max(1.0),
+                            line_cap: match style.cap {
+                                sagui_core::color::StrokeLineCap::Flat => tiny_skia::LineCap::Butt,
+                                sagui_core::color::StrokeLineCap::Round => {
+                                    tiny_skia::LineCap::Round
+                                }
+                                sagui_core::color::StrokeLineCap::Square => {
+                                    tiny_skia::LineCap::Square
+                                }
+                            },
+                            line_join: match style.join {
+                                sagui_core::color::StrokeLineJoin::Miter => {
+                                    tiny_skia::LineJoin::Miter
+                                }
+                                sagui_core::color::StrokeLineJoin::Round => {
+                                    tiny_skia::LineJoin::Round
+                                }
+                                sagui_core::color::StrokeLineJoin::Bevel => {
+                                    tiny_skia::LineJoin::Bevel
+                                }
+                            },
+                            ..Stroke::default()
+                        };
+                        if !style.dash_pattern.is_empty() {
+                            let dashes: Vec<f32> = style
+                                .dash_pattern
+                                .iter()
+                                .map(|&d| (d as f32 * s).max(0.5))
+                                .collect();
+                            stroke.dash = tiny_skia::StrokeDash::new(dashes, 0.0);
+                        }
+                        self.ensure_clip_mask();
+                        self.pixmap.stroke_path(
+                            &sk_path,
+                            &paint,
+                            &stroke,
+                            Transform::identity(),
+                            if self.clip_stack.is_empty() {
+                                None
+                            } else {
+                                self.cached_clip_mask.as_ref()
+                            },
                         );
                     }
                 }
@@ -686,7 +833,10 @@ impl Renderer for SoftwareRenderer {
                     }
                     // Premultiply straight RGBA for tiny-skia Pixmap.
                     let mut premul = vec![0u8; expected];
-                    for (dst, src) in premul.chunks_exact_mut(4).zip(image.rgba[..expected].chunks_exact(4)) {
+                    for (dst, src) in premul
+                        .chunks_exact_mut(4)
+                        .zip(image.rgba[..expected].chunks_exact(4))
+                    {
                         let a = src[3] as u32;
                         dst[0] = ((src[0] as u32 * a) / 255) as u8;
                         dst[1] = ((src[1] as u32 * a) / 255) as u8;
@@ -711,7 +861,11 @@ impl Renderer for SoftwareRenderer {
                                 src_pm.as_ref(),
                                 &paint,
                                 xf,
-                                self.cached_clip_mask.as_ref(),
+                                if self.clip_stack.is_empty() {
+                                    None
+                                } else {
+                                    self.cached_clip_mask.as_ref()
+                                },
                             );
                         }
                     }
@@ -742,17 +896,97 @@ impl Renderer for SoftwareRenderer {
     fn end_frame(&mut self) {}
 }
 
+#[inline]
+fn pack_softbuffer_pixel(px: u32) -> u32 {
+    #[cfg(target_endian = "little")]
+    {
+        // tiny-skia stores bytes as RGBA, which is `0xAABBGGRR` in a little-endian u32.
+        // softbuffer expects `0x00RRGGBB`.
+        ((px & 0x0000_00ff) << 16) | (px & 0x0000_ff00) | ((px >> 16) & 0x0000_00ff)
+    }
+    #[cfg(target_endian = "big")]
+    {
+        // On big-endian the same RGBA bytes are `0xRRGGBBAA` in a u32.
+        (px >> 8) & 0x00ff_ffff
+    }
+}
+
 fn to_sk_color(c: Color) -> SkColor {
     SkColor::from_rgba8(c.r, c.g, c.b, c.a)
 }
 
-fn brush_paint(brush: Brush) -> Paint<'static> {
+fn brush_paint(brush: &Brush, s: f32) -> Paint<'static> {
     let mut paint = Paint::default();
     paint.anti_alias = true;
     match brush {
-        Brush::Solid(c) => paint.set_color(to_sk_color(c)),
+        Brush::Solid(c) => paint.set_color(to_sk_color(*c)),
+        Brush::LinearGradient(g) => {
+            let stops: Vec<tiny_skia::GradientStop> = g
+                .stops
+                .iter()
+                .map(|st| tiny_skia::GradientStop::new(st.offset, to_sk_color(st.color)))
+                .collect();
+            if let Some(shader) = tiny_skia::LinearGradient::new(
+                tiny_skia::Point::from_xy(g.start.x as f32 * s, g.start.y as f32 * s),
+                tiny_skia::Point::from_xy(g.end.x as f32 * s, g.end.y as f32 * s),
+                stops,
+                tiny_skia::SpreadMode::Pad,
+                Transform::identity(),
+            ) {
+                paint.shader = shader;
+            } else {
+                paint.set_color(to_sk_color(brush.primary_color()));
+            }
+        }
+        Brush::RadialGradient(g) => {
+            let stops: Vec<tiny_skia::GradientStop> = g
+                .stops
+                .iter()
+                .map(|st| tiny_skia::GradientStop::new(st.offset, to_sk_color(st.color)))
+                .collect();
+            let c = tiny_skia::Point::from_xy(g.center.x as f32 * s, g.center.y as f32 * s);
+            if let Some(shader) = tiny_skia::RadialGradient::new(
+                c,
+                0.0,
+                c,
+                (g.radius as f32 * s).max(1.0),
+                stops,
+                tiny_skia::SpreadMode::Pad,
+                Transform::identity(),
+            ) {
+                paint.shader = shader;
+            } else {
+                paint.set_color(to_sk_color(brush.primary_color()));
+            }
+        }
     }
     paint
+}
+
+fn build_sk_path(path: &sagui_core::render::PathGeometry, s: f32) -> Option<Path> {
+    let mut pb = PathBuilder::new();
+    for &op in &path.ops {
+        match op {
+            sagui_core::render::PathOp::MoveTo(p) => pb.move_to(p.x as f32 * s, p.y as f32 * s),
+            sagui_core::render::PathOp::LineTo(p) => pb.line_to(p.x as f32 * s, p.y as f32 * s),
+            sagui_core::render::PathOp::QuadTo(c, t) => pb.quad_to(
+                c.x as f32 * s,
+                c.y as f32 * s,
+                t.x as f32 * s,
+                t.y as f32 * s,
+            ),
+            sagui_core::render::PathOp::CubicTo(c1, c2, t) => pb.cubic_to(
+                c1.x as f32 * s,
+                c1.y as f32 * s,
+                c2.x as f32 * s,
+                c2.y as f32 * s,
+                t.x as f32 * s,
+                t.y as f32 * s,
+            ),
+            sagui_core::render::PathOp::Close => pb.close(),
+        }
+    }
+    pb.finish()
 }
 
 fn rect_path(x: f32, y: f32, w: f32, h: f32) -> Option<Path> {
@@ -789,4 +1023,57 @@ fn rounded_rect_path(rr: RoundedRect, s: f32) -> Option<Path> {
     pb.cubic_to(x0, y0 + r - c, x0 + r - c, y0, x0 + r, y0);
     pb.close();
     pb.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn softbuffer_copy_preserves_rgb_channel_order() {
+        let mut renderer = SoftwareRenderer::new(None);
+        renderer.begin_frame(2, 2, 1.0, Color::rgb(0x12, 0x34, 0x56));
+        renderer.end_frame();
+        let mut dst = [0_u32; 4];
+        renderer.copy_to_softbuffer(&mut dst);
+        assert_eq!(dst, [0x0012_3456; 4]);
+    }
+
+    #[test]
+    fn softbuffer_rect_copy_only_writes_requested_pixels() {
+        let mut renderer = SoftwareRenderer::new(None);
+        renderer.begin_frame(3, 2, 1.0, Color::rgb(0x12, 0x34, 0x56));
+        renderer.end_frame();
+        let mut full = [0_u32; 6];
+        let mut dirty = [0_u32; 6];
+        renderer.copy_to_softbuffer(&mut full);
+        renderer.copy_rect_to_softbuffer(&mut dirty, 1, 0, 2, 2, 3);
+        assert_eq!(dirty[0], 0);
+        assert_eq!(dirty[1], full[1]);
+        assert_eq!(dirty[2], full[2]);
+        assert_eq!(dirty[3], 0);
+        assert_eq!(dirty[4], full[4]);
+        assert_eq!(dirty[5], full[5]);
+    }
+
+    #[test]
+    fn axis_aligned_fill_is_clipped_without_leaking_outside_clip() {
+        let mut renderer = SoftwareRenderer::new(None);
+        let mut list = RenderList::new();
+        list.push(RenderCommand::PushClip(Rect::new(1.0, 1.0, 3.0, 3.0)));
+        list.push(RenderCommand::FillRect {
+            rect: Rect::new(0.0, 0.0, 4.0, 4.0),
+            brush: Brush::Solid(Color::rgb(255, 0, 0)),
+        });
+        list.push(RenderCommand::PopClip);
+
+        renderer.begin_frame(4, 4, 1.0, Color::rgb(0, 0, 255));
+        renderer.replay(&list);
+        renderer.end_frame();
+
+        let px = renderer.pixmap().pixels();
+        assert_eq!(px[0].blue(), 255);
+        assert_eq!(px[0].red(), 0);
+        assert!(px[2 + 2 * 4].red() > 200);
+    }
 }

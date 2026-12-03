@@ -6,12 +6,22 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [lints]
 workspace = true
 
 [features]
-default = ["winit", "sw", "a11y", "dialogs"]
+default = ["winit", "sw", "a11y", "dialogs", "locale-en", "devtools"]
+locale-en = ["sagui-widgets/locale-en"]
+locale-pt-br = ["sagui-widgets/locale-pt-br"]
+locale-de-de = ["sagui-widgets/locale-de-de"]
+locale-es-es = ["sagui-widgets/locale-es-es"]
+locale-fr-fr = ["sagui-widgets/locale-fr-fr"]
+locale-ja-jp = ["sagui-widgets/locale-ja-jp"]
+locale-zh-cn = ["sagui-widgets/locale-zh-cn"]
 winit = ["dep:sagui-winit"]
 wgpu = ["dep:sagui-wgpu", "sagui-winit?/wgpu"]
 sw = ["dep:sagui-sw", "sagui-winit?/sw"]
@@ -19,8 +29,9 @@ gdi = ["dep:sagui-gdi", "sagui-winit?/gdi"]
 d2d = ["dep:sagui-d2d", "sagui-winit?/d2d"]
 a11y = ["sagui-core/a11y", "sagui-widgets/a11y", "sagui-winit?/a11y"]
 dialogs = ["sagui-winit?/dialogs"]
-headless = ["dep:sagui-headless"]
+headless = ["dep:sagui-headless", "sagui-headless/a11y"]
 tray = ["winit", "sagui-winit/tray"]
+devtools = ["sagui-widgets/devtools"]
 
 [dependencies]
 sagui-core.workspace = true
@@ -31,3 +42,7 @@ sagui-sw = { workspace = true, optional = true }
 sagui-gdi = { workspace = true, optional = true }
 sagui-d2d = { workspace = true, optional = true }
 sagui-headless = { workspace = true, optional = true }
+
+[[example]]
+name = "localization"
+required-features = ["locale-pt-br"]

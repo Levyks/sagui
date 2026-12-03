@@ -1,94 +1,101 @@
-﻿use rustc_hash::FxHashSet;
+use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, RwSignal};
+use sagui_core::localization::Localization;
+use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
+
+pub(crate) fn finite_range(min: f64, max: f64) -> (f64, f64) {
+    let min = if min.is_finite() { min } else { 0.0 };
+    let max = if max.is_finite() { max.max(min) } else { min };
+    (min, max)
+}
+
+pub(crate) fn effective_value(value: f64, (min, max): (f64, f64)) -> f64 {
+    if value.is_nan() {
+        min
+    } else {
+        value.clamp(min, max)
+    }
+}
 
 pub struct NumericUpDown {
     value: RwSignal<f64>,
-    min: f64,
-    max: f64,
-    step: f64,
-    decimals: usize,
-    width: f64,
-    out_id: Option<*mut NodeId>,
+    min: ReactiveProp<f64>,
+    max: ReactiveProp<f64>,
+    step: ReactiveProp<f64>,
+    decimals: ReactiveProp<usize>,
+    width: ReactiveProp<f64>,
 }
 
-/// Numeric stepper input with `+`/`-` buttons, keyboard Up/Down, and mouse-wheel support.
+/// Numeric stepper input with plus/minus buttons, keyboard input, and mouse-wheel support.
 pub fn numeric_up_down(value: RwSignal<f64>) -> NumericUpDown {
     NumericUpDown {
         value,
-        min: 0.0,
-        max: 100.0,
-        step: 1.0,
-        decimals: 0,
-        width: 130.0,
-        out_id: None,
+        min: ReactiveProp::Static(0.0),
+        max: ReactiveProp::Static(100.0),
+        step: ReactiveProp::Static(1.0),
+        decimals: ReactiveProp::Static(0),
+        width: ReactiveProp::Static(130.0),
     }
 }
 
 impl NumericUpDown {
-    pub fn range(mut self, min: f64, max: f64) -> Self {
-        self.min = min;
-        self.max = max.max(min);
+    pub fn range(mut self, min: impl IntoReactive<f64>, max: impl IntoReactive<f64>) -> Self {
+        self.min = min.into_reactive();
+        self.max = max.into_reactive();
         self
     }
 
-    pub fn step(mut self, step: f64) -> Self {
-        self.step = step.max(1e-6);
+    pub fn step(mut self, step: impl IntoReactive<f64>) -> Self {
+        self.step = step.into_reactive().map(|step| step.max(1e-6));
         self
     }
 
-    pub fn decimals(mut self, decimals: usize) -> Self {
-        self.decimals = decimals.min(6);
+    pub fn decimals(mut self, decimals: impl IntoReactive<usize>) -> Self {
+        self.decimals = decimals.into_reactive().map(|decimals| decimals.min(6));
         self
     }
 
-    pub fn width(mut self, w: f64) -> Self {
-        self.width = w.max(64.0);
-        self
-    }
-
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
+    pub fn width(mut self, width: impl IntoReactive<f64>) -> Self {
+        self.width = width.into_reactive().map(|width| width.max(64.0));
         self
     }
 }
 
 struct NumericUpDownWidget {
-    value: RwSignal<f64>,
+    locale: Localization,
+    source: NumericUpDown,
     cached: f64,
     min: f64,
     max: f64,
     step: f64,
     decimals: usize,
     width: f64,
-    hover_btn: Option<bool>, // Some(true) = up, Some(false) = down
+    layout_changed: bool,
+    hover_btn: Option<bool>,
 }
 
 impl View for NumericUpDown {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let initial = self.value.get().clamp(self.min, self.max);
-        let id = tree.insert_widget(
+        tree.insert_widget(
             NumericUpDownWidget {
-                value: self.value,
-                cached: initial,
-                min: self.min,
-                max: self.max,
-                step: self.step,
-                decimals: self.decimals,
-                width: self.width,
+                locale: tree.localization().clone(),
+                source: self,
+                cached: 0.0,
+                min: 0.0,
+                max: 100.0,
+                step: 1.0,
+                decimals: 0,
+                width: 130.0,
+                layout_changed: false,
                 hover_btn: None,
             },
             SmallVec::new(),
-        );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
-        }
-        id
+        )
     }
 }
 
@@ -99,15 +106,21 @@ impl NumericUpDownWidget {
         let next = (self.cached + delta).clamp(self.min, self.max);
         let scale = 10f64.powi(self.decimals as i32);
         let rounded = (next * scale).round() / scale;
-        self.value.set(rounded);
+        self.source.value.set(rounded.clamp(self.min, self.max));
     }
 
     fn formatted(&self) -> String {
-        format!("{:.prec$}", self.cached, prec = self.decimals)
+        self.locale
+            .formats()
+            .format_decimal(self.cached, self.decimals)
     }
 
     fn hit_stepper(&self, bounds: Rect, pos: Point) -> Option<bool> {
-        if pos.x >= bounds.x1 - Self::BTN_W && pos.x <= bounds.x1 && pos.y >= bounds.y0 && pos.y <= bounds.y1 {
+        if pos.x >= bounds.x1 - Self::BTN_W
+            && pos.x <= bounds.x1
+            && pos.y >= bounds.y0
+            && pos.y <= bounds.y1
+        {
             let mid_y = (bounds.y0 + bounds.y1) * 0.5;
             Some(pos.y < mid_y)
         } else {
@@ -117,16 +130,36 @@ impl NumericUpDownWidget {
 }
 
 impl Widget for NumericUpDownWidget {
+    fn localization_changed(&mut self, localization: &Localization) {
+        self.locale = localization.clone();
+    }
+
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
     }
 
+    fn reactive_invalidation(&self) -> ReactiveInvalidation {
+        if self.layout_changed {
+            ReactiveInvalidation::Layout
+        } else {
+            ReactiveInvalidation::PaintOnly
+        }
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let (next, deps) = reactive::track_reads(|| self.value.get());
-        let clamped = next.clamp(self.min, self.max);
-        let changed = (clamped - self.cached).abs() > 1e-9;
-        self.cached = clamped;
-        (changed, deps)
+        reactive::track_reads(|| {
+            let source = &self.source;
+            let range = finite_range(source.min.eval(), source.max.eval());
+            let range_changed = range != (self.min, self.max);
+            (self.min, self.max) = range;
+            let value = effective_value(source.value.get(), range);
+            let value_changed = value != self.cached;
+            self.cached = value;
+            self.layout_changed = source.width.update(&mut self.width);
+            let format_changed = source.decimals.update(&mut self.decimals);
+            let step_changed = source.step.update(&mut self.step);
+            self.layout_changed || range_changed || value_changed || format_changed || step_changed
+        })
     }
 
     fn measure(
@@ -142,11 +175,12 @@ impl Widget for NumericUpDownWidget {
         let theme = *cx.theme();
         let rr = RoundedRect::from_rect(bounds, 6.0);
         cx.fill_rounded_rect(rr, theme.surface_bg);
-        let border = if state.contains(NodeFlags::FOCUS_VISIBLE) || state.contains(NodeFlags::FOCUSED) {
-            theme.accent
-        } else {
-            theme.border
-        };
+        let border =
+            if state.contains(NodeFlags::FOCUS_VISIBLE) || state.contains(NodeFlags::FOCUSED) {
+                theme.accent
+            } else {
+                theme.border
+            };
         cx.stroke_rounded_rect(rr, border, 1.0);
 
         // Value text
@@ -169,10 +203,21 @@ impl Widget for NumericUpDownWidget {
             cx.fill_rect(dn_rect, theme.surface_alt_bg);
         }
 
-        cx.fill_rect(Rect::new(div_x, bounds.y0 + 1.0, div_x + 1.0, bounds.y1 - 1.0), theme.border);
-        cx.fill_rect(Rect::new(div_x, mid_y, bounds.x1 - 1.0, mid_y + 1.0), theme.border);
+        cx.fill_rect(
+            Rect::new(div_x, bounds.y0 + 1.0, div_x + 1.0, bounds.y1 - 1.0),
+            theme.border,
+        );
+        cx.fill_rect(
+            Rect::new(div_x, mid_y, bounds.x1 - 1.0, mid_y + 1.0),
+            theme.border,
+        );
 
-        cx.draw_text("+", Point::new(div_x + 8.0, bounds.y0 + 1.0), 11.5, theme.text);
+        cx.draw_text(
+            "+",
+            Point::new(div_x + 8.0, bounds.y0 + 1.0),
+            11.5,
+            theme.text,
+        );
         cx.draw_text("-", Point::new(div_x + 9.0, mid_y + 0.0), 11.5, theme.text);
     }
 
@@ -242,12 +287,12 @@ impl Widget for NumericUpDownWidget {
                     Propagation::Stop
                 }
                 Key::Home => {
-                    self.value.set(self.min);
+                    self.source.value.set(self.min);
                     cx.request_paint();
                     Propagation::Stop
                 }
                 Key::End => {
-                    self.value.set(self.max);
+                    self.source.value.set(self.max);
                     cx.request_paint();
                     Propagation::Stop
                 }
@@ -258,7 +303,11 @@ impl Widget for NumericUpDownWidget {
     }
 
     #[cfg(feature = "a11y")]
-    fn accessibility(&self, _bounds: Rect, _state: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::SpinButton);
         node.set_numeric_value(self.cached);
         node.set_min_numeric_value(self.min);
@@ -289,7 +338,7 @@ impl Widget for NumericUpDownWidget {
             }
             sagui_core::accesskit::Action::SetValue => {
                 if let Some(sagui_core::accesskit::ActionData::NumericValue(v)) = &req.data {
-                    self.value.set(v.clamp(self.min, self.max));
+                    self.source.value.set(v.clamp(self.min, self.max));
                     cx.request_paint();
                 }
             }

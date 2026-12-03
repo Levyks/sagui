@@ -6,12 +6,16 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [lints]
 workspace = true
 
 [dependencies]
 sagui-core.workspace = true
+bytemuck.workspace = true
 rustc-hash.workspace = true
 softbuffer.workspace = true
 swash.workspace = true

@@ -39,7 +39,11 @@ impl View for EasingDemo {
                 target: self.target,
                 cached_target: init,
                 linear: AnimatedValue::new(init, Duration::from_millis(700), Easing::Linear),
-                ease_out: AnimatedValue::new(init, Duration::from_millis(700), Easing::EaseOutCubic),
+                ease_out: AnimatedValue::new(
+                    init,
+                    Duration::from_millis(700),
+                    Easing::EaseOutCubic,
+                ),
                 ease_in_out: AnimatedValue::new(
                     init,
                     Duration::from_millis(700),
@@ -68,7 +72,8 @@ impl Widget for EasingDemoWidget {
         let a = self.linear.tick(now);
         let b = self.ease_out.tick(now);
         let c = self.ease_in_out.tick(now);
-        let active = self.linear.is_active() || self.ease_out.is_active() || self.ease_in_out.is_active();
+        let active =
+            self.linear.is_active() || self.ease_out.is_active() || self.ease_in_out.is_active();
         (a || b || c, active)
     }
 
@@ -172,11 +177,36 @@ pub fn build_full_app_demo() -> impl View {
     // Services table signals
     let svc_sel = RwSignal::new(Some(0usize));
     let svc_rows = RwSignal::new(vec![
-        vec!["billing-api".into(), "Production".into(), "4/4".into(), "12 ms".into()],
-        vec!["auth-gateway".into(), "Production".into(), "6/6".into(), "8 ms".into()],
-        vec!["worker-events".into(), "Staging".into(), "2/2".into(), "24 ms".into()],
-        vec!["search-indexer".into(), "Production".into(), "3/3".into(), "19 ms".into()],
-        vec!["analytics-etl".into(), "Canary".into(), "1/1".into(), "41 ms".into()],
+        vec![
+            "billing-api".into(),
+            "Production".into(),
+            "4/4".into(),
+            "12 ms".into(),
+        ],
+        vec![
+            "auth-gateway".into(),
+            "Production".into(),
+            "6/6".into(),
+            "8 ms".into(),
+        ],
+        vec![
+            "worker-events".into(),
+            "Staging".into(),
+            "2/2".into(),
+            "24 ms".into(),
+        ],
+        vec![
+            "search-indexer".into(),
+            "Production".into(),
+            "3/3".into(),
+            "19 ms".into(),
+        ],
+        vec![
+            "analytics-etl".into(),
+            "Canary".into(),
+            "1/1".into(),
+            "41 ms".into(),
+        ],
     ]);
 
     let anim_target = RwSignal::new(0.25f64);
@@ -240,7 +270,9 @@ pub fn build_full_app_demo() -> impl View {
     // Page 1: Realistic Deployment Form
     let form_page = scroll_viewer(
         vstack((
-            label("Service Deployment Configuration").font_size(16.0).bold(),
+            label("Service Deployment Configuration")
+                .font_size(16.0)
+                .bold(),
             label("Configure runtime parameters, scaling limits, and rollout policy.")
                 .font_size(12.5)
                 .muted(),
@@ -250,7 +282,9 @@ pub fn build_full_app_demo() -> impl View {
                     hstack((
                         vstack((
                             label("Service Name").font_size(12.0).muted(),
-                            text_box(svc_name).placeholder("e.g. billing-api").width(210.0),
+                            text_box(svc_name)
+                                .placeholder("e.g. billing-api")
+                                .width(210.0),
                         ))
                         .spacing(4.0),
                         vstack((
@@ -296,7 +330,10 @@ pub fn build_full_app_demo() -> impl View {
                     hstack((
                         vstack((
                             label("Replicas").font_size(12.0).muted(),
-                            numeric_up_down(replicas).range(1.0, 32.0).step(1.0).width(110.0),
+                            numeric_up_down(replicas)
+                                .range(1.0, 32.0)
+                                .step(1.0)
+                                .width(110.0),
                         ))
                         .spacing(4.0),
                         vstack((
@@ -357,9 +394,11 @@ pub fn build_full_app_demo() -> impl View {
             .size(560.0, 170.0),
             group_box(
                 "Request Latency Trend (Custom 2D Canvas)",
-                canvas(530.0, 100.0, |cx, bounds| {
+                custom_paint(530.0, 100.0, |cx, bounds| {
                     let theme = *cx.theme();
-                    let samples = [0.42, 0.38, 0.55, 0.48, 0.30, 0.35, 0.62, 0.51, 0.28, 0.33, 0.25];
+                    let samples = [
+                        0.42, 0.38, 0.55, 0.48, 0.30, 0.35, 0.62, 0.51, 0.28, 0.33, 0.25,
+                    ];
                     let step_x = (bounds.width() - 24.0) / (samples.len() - 1) as f64;
                     // Grid lines
                     for i in 0..3 {
@@ -416,9 +455,6 @@ pub fn build_full_app_demo() -> impl View {
 
     toast_host(
         toast_msg,
-        dock_panel((
-            vstack((top_menu, top_toolbar)).dock_top(),
-            nav,
-        )),
+        dock_panel((vstack((top_menu, top_toolbar)).dock_top(), nav)),
     )
 }

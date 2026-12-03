@@ -1,7 +1,344 @@
-use crate::color::{Brush, Color};
+use crate::color::{Brush, Color, StrokeStyle};
 use crate::geometry::{Affine, Point, Rect, RoundedRect, Size};
 use crate::style::{FontSpec, Theme};
 use std::sync::Arc;
+
+/// Winding rule used when filling vector paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FillRule {
+    #[default]
+    NonZero,
+    EvenOdd,
+}
+
+/// Vector path segment operation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PathOp {
+    MoveTo(Point),
+    LineTo(Point),
+    QuadTo(Point, Point),
+    CubicTo(Point, Point, Point),
+    Close,
+}
+
+/// Vector path geometry with fluent builder, bounding box, and point-in-polygon hit testing.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PathGeometry {
+    pub ops: Vec<PathOp>,
+    pub fill_rule: FillRule,
+}
+
+impl PathGeometry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn fill_rule(mut self, rule: FillRule) -> Self {
+        self.fill_rule = rule;
+        self
+    }
+
+    pub fn move_to(mut self, p: Point) -> Self {
+        self.ops.push(PathOp::MoveTo(p));
+        self
+    }
+
+    pub fn line_to(mut self, p: Point) -> Self {
+        self.ops.push(PathOp::LineTo(p));
+        self
+    }
+
+    pub fn quad_to(mut self, ctrl: Point, to: Point) -> Self {
+        self.ops.push(PathOp::QuadTo(ctrl, to));
+        self
+    }
+
+    pub fn cubic_to(mut self, c1: Point, c2: Point, to: Point) -> Self {
+        self.ops.push(PathOp::CubicTo(c1, c2, to));
+        self
+    }
+
+    pub fn close(mut self) -> Self {
+        self.ops.push(PathOp::Close);
+        self
+    }
+
+    /// Flattens curves into polyline vertices for bounds, hit-testing, and simple backends.
+    pub fn flatten_points(&self) -> Vec<Point> {
+        let mut pts = Vec::new();
+        let mut cur = Point::ORIGIN;
+        let mut start = Point::ORIGIN;
+        for &op in &self.ops {
+            match op {
+                PathOp::MoveTo(p) => {
+                    cur = p;
+                    start = p;
+                    pts.push(p);
+                }
+                PathOp::LineTo(p) => {
+                    cur = p;
+                    pts.push(p);
+                }
+                PathOp::QuadTo(c, to) => {
+                    for i in 1..=8 {
+                        let t = i as f64 / 8.0;
+                        let u = 1.0 - t;
+                        let x = u * u * cur.x + 2.0 * u * t * c.x + t * t * to.x;
+                        let y = u * u * cur.y + 2.0 * u * t * c.y + t * t * to.y;
+                        pts.push(Point::new(x, y));
+                    }
+                    cur = to;
+                }
+                PathOp::CubicTo(c1, c2, to) => {
+                    for i in 1..=10 {
+                        let t = i as f64 / 10.0;
+                        let u = 1.0 - t;
+                        let x = u * u * u * cur.x
+                            + 3.0 * u * u * t * c1.x
+                            + 3.0 * u * t * t * c2.x
+                            + t * t * t * to.x;
+                        let y = u * u * u * cur.y
+                            + 3.0 * u * u * t * c1.y
+                            + 3.0 * u * t * t * c2.y
+                            + t * t * t * to.y;
+                        pts.push(Point::new(x, y));
+                    }
+                    cur = to;
+                }
+                PathOp::Close => {
+                    pts.push(start);
+                    cur = start;
+                }
+            }
+        }
+        pts
+    }
+
+    pub fn bounds(&self) -> Rect {
+        let pts = self.flatten_points();
+        let Some(first) = pts.first() else {
+            return Rect::ZERO;
+        };
+        let (mut x0, mut y0, mut x1, mut y1) = (first.x, first.y, first.x, first.y);
+        for p in pts.iter().skip(1) {
+            x0 = x0.min(p.x);
+            y0 = y0.min(p.y);
+            x1 = x1.max(p.x);
+            y1 = y1.max(p.y);
+        }
+        Rect::new(x0, y0, x1, y1)
+    }
+
+    /// Even-odd ray-casting point-in-path hit test.
+    pub fn contains(&self, p: Point) -> bool {
+        let pts = self.flatten_points();
+        if pts.len() < 3 {
+            return false;
+        }
+        let mut inside = false;
+        let mut j = pts.len() - 1;
+        for i in 0..pts.len() {
+            let (xi, yi) = (pts[i].x, pts[i].y);
+            let (xj, yj) = (pts[j].x, pts[j].y);
+            let intersect = ((yi > p.y) != (yj > p.y))
+                && (p.x < (xj - xi) * (p.y - yi) / (yj - yi + 1e-12) + xi);
+            if intersect {
+                inside = !inside;
+            }
+            j = i;
+        }
+        inside
+    }
+}
+
+/// CPU-portable image filter pipeline (equivalent to MewUI's `Rendering/Filters/`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ImageFilter {
+    Blur {
+        radius: usize,
+    },
+    DropShadow {
+        dx: i32,
+        dy: i32,
+        radius: usize,
+        color: Color,
+    },
+    ColorMatrix([f32; 20]),
+}
+
+/// Applies an [`ImageFilter`] to an RGBA [`ImageData`] buffer.
+pub fn apply_image_filter(src: &ImageData, filter: &ImageFilter) -> ImageData {
+    let (w, h) = (src.width as usize, src.height as usize);
+    if w == 0 || h == 0 {
+        return src.clone();
+    }
+    match filter {
+        ImageFilter::Blur { radius } => {
+            let r = (*radius).min(16);
+            if r == 0 {
+                return src.clone();
+            }
+            let mut tmp = vec![0u8; w * h * 4];
+            let mut out = vec![0u8; w * h * 4];
+            let win = (2 * r + 1) as u32;
+            // Horizontal box blur
+            for y in 0..h {
+                for x in 0..w {
+                    let mut sum = [0u32; 4];
+                    for dx in -(r as isize)..=(r as isize) {
+                        let sx = (x as isize + dx).clamp(0, w as isize - 1) as usize;
+                        let i = (y * w + sx) * 4;
+                        for c in 0..4 {
+                            sum[c] += src.rgba[i + c] as u32;
+                        }
+                    }
+                    let o = (y * w + x) * 4;
+                    for c in 0..4 {
+                        tmp[o + c] = (sum[c] / win) as u8;
+                    }
+                }
+            }
+            // Vertical box blur
+            for y in 0..h {
+                for x in 0..w {
+                    let mut sum = [0u32; 4];
+                    for dy in -(r as isize)..=(r as isize) {
+                        let sy = (y as isize + dy).clamp(0, h as isize - 1) as usize;
+                        let i = (sy * w + x) * 4;
+                        for c in 0..4 {
+                            sum[c] += tmp[i + c] as u32;
+                        }
+                    }
+                    let o = (y * w + x) * 4;
+                    for c in 0..4 {
+                        out[o + c] = (sum[c] / win) as u8;
+                    }
+                }
+            }
+            ImageData::from_rgba(src.width, src.height, out)
+        }
+        ImageFilter::ColorMatrix(m) => {
+            let mut out = vec![0u8; w * h * 4];
+            for i in (0..src.rgba.len()).step_by(4) {
+                let r = src.rgba[i] as f32 / 255.0;
+                let g = src.rgba[i + 1] as f32 / 255.0;
+                let b = src.rgba[i + 2] as f32 / 255.0;
+                let a = src.rgba[i + 3] as f32 / 255.0;
+                for c in 0..4 {
+                    let row = c * 5;
+                    let v =
+                        m[row] * r + m[row + 1] * g + m[row + 2] * b + m[row + 3] * a + m[row + 4];
+                    out[i + c] = (v.clamp(0.0, 1.0) * 255.0) as u8;
+                }
+            }
+            ImageData::from_rgba(src.width, src.height, out)
+        }
+        ImageFilter::DropShadow {
+            dx,
+            dy,
+            radius,
+            color,
+        } => {
+            let mut shadow = vec![0u8; w * h * 4];
+            for y in 0..h {
+                for x in 0..w {
+                    let sx = x as isize - *dx as isize;
+                    let sy = y as isize - *dy as isize;
+                    if sx >= 0 && sx < w as isize && sy >= 0 && sy < h as isize {
+                        let si = (sy as usize * w + sx as usize) * 4;
+                        let sa = (src.rgba[si + 3] as u32 * color.a as u32) / 255;
+                        let di = (y * w + x) * 4;
+                        shadow[di] = color.r;
+                        shadow[di + 1] = color.g;
+                        shadow[di + 2] = color.b;
+                        shadow[di + 3] = sa as u8;
+                    }
+                }
+            }
+            let blurred = apply_image_filter(
+                &ImageData::from_rgba(src.width, src.height, shadow),
+                &ImageFilter::Blur { radius: *radius },
+            );
+            let mut out = blurred.rgba.to_vec();
+            // Alpha-composite source over blurred shadow
+            for i in (0..out.len()).step_by(4) {
+                let sa = src.rgba[i + 3] as f32 / 255.0;
+                let inv = 1.0 - sa;
+                out[i] = (src.rgba[i] as f32 * sa + out[i] as f32 * inv).clamp(0.0, 255.0) as u8;
+                out[i + 1] =
+                    (src.rgba[i + 1] as f32 * sa + out[i + 1] as f32 * inv).clamp(0.0, 255.0) as u8;
+                out[i + 2] =
+                    (src.rgba[i + 2] as f32 * sa + out[i + 2] as f32 * inv).clamp(0.0, 255.0) as u8;
+                out[i + 3] =
+                    ((sa + (out[i + 3] as f32 / 255.0) * inv) * 255.0).clamp(0.0, 255.0) as u8;
+            }
+            ImageData::from_rgba(src.width, src.height, out)
+        }
+    }
+}
+
+/// Cached offscreen raster bitmap keyed by `(width, height, version)` (equivalent to MewUI's `BitmapCache`).
+#[derive(Debug, Default, Clone)]
+pub struct BitmapCache {
+    cached: Option<(u32, u32, u64, ImageData)>,
+}
+
+impl BitmapCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn get_or_render(
+        &mut self,
+        width: u32,
+        height: u32,
+        version: u64,
+        render: impl FnOnce(u32, u32) -> ImageData,
+    ) -> ImageData {
+        if let Some((w, h, v, ref img)) = self.cached {
+            if w == width && h == height && v == version {
+                return img.clone();
+            }
+        }
+        let img = render(width, height);
+        self.cached = Some((width, height, version, img.clone()));
+        img
+    }
+
+    pub fn invalidate(&mut self) {
+        self.cached = None;
+    }
+}
+
+/// Per-frame draw primitive statistics (equivalent to MewUI's `RenderPrimitiveStats`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct RenderPrimitiveStats {
+    pub total_commands: usize,
+    pub fill_rects: usize,
+    pub stroke_rects: usize,
+    pub lines: usize,
+    pub circles: usize,
+    pub paths: usize,
+    pub images: usize,
+    pub texts: usize,
+    pub clips: usize,
+}
+
+impl RenderPrimitiveStats {
+    pub(crate) const fn const_empty() -> Self {
+        Self {
+            total_commands: 0,
+            fill_rects: 0,
+            stroke_rects: 0,
+            lines: 0,
+            circles: 0,
+            paths: 0,
+            images: 0,
+            texts: 0,
+            clips: 0,
+        }
+    }
+}
 
 /// Straight-alpha RGBA8 bitmap image (`width * height * 4` bytes).
 #[derive(Debug, Clone)]
@@ -71,6 +408,15 @@ pub enum RenderCommand {
         color: Color,
         width: f64,
     },
+    FillPath {
+        path: PathGeometry,
+        brush: Brush,
+    },
+    StrokePath {
+        path: PathGeometry,
+        brush: Brush,
+        style: StrokeStyle,
+    },
     DrawImage {
         rect: Rect,
         image: ImageData,
@@ -118,14 +464,49 @@ impl RenderList {
     pub fn extend_from(&mut self, other: &RenderList) {
         self.commands.extend_from_slice(&other.commands);
     }
+
+    /// Computes [`RenderPrimitiveStats`] for diagnostics & DevTools overlays.
+    pub fn stats(&self) -> RenderPrimitiveStats {
+        let mut s = RenderPrimitiveStats {
+            total_commands: self.commands.len(),
+            ..Default::default()
+        };
+        for cmd in &self.commands {
+            match cmd {
+                RenderCommand::FillRect { .. } | RenderCommand::FillRoundedRect { .. } => {
+                    s.fill_rects += 1
+                }
+                RenderCommand::StrokeRect { .. } | RenderCommand::StrokeRoundedRect { .. } => {
+                    s.stroke_rects += 1
+                }
+                RenderCommand::DrawLine { .. } => s.lines += 1,
+                RenderCommand::FillCircle { .. } | RenderCommand::StrokeCircle { .. } => {
+                    s.circles += 1
+                }
+                RenderCommand::FillPath { .. } | RenderCommand::StrokePath { .. } => s.paths += 1,
+                RenderCommand::DrawImage { .. } => s.images += 1,
+                RenderCommand::DrawText { .. } => s.texts += 1,
+                RenderCommand::PushClip(_) => s.clips += 1,
+                _ => {}
+            }
+        }
+        s
+    }
 }
 
 /// Simple text measurement interface used during layout.
 pub trait TextMeasurer {
+    /// Updates the language used by text engines that support locale-specific measurement.
+    fn set_language_tag(&mut self, _language_tag: Option<&str>) {}
+
     fn measure_text(&self, text: &str, font_size: f64) -> Size;
 }
 
 impl TextMeasurer for Box<dyn TextMeasurer> {
+    fn set_language_tag(&mut self, language_tag: Option<&str>) {
+        (**self).set_language_tag(language_tag);
+    }
+
     fn measure_text(&self, text: &str, font_size: f64) -> Size {
         (**self).measure_text(text, font_size)
     }
@@ -142,11 +523,17 @@ impl TextMeasurer for ApproximateTextMeasurer {
     }
 }
 
+/// Shared empty diagnostics snapshot used when a `PaintCx` is built outside a tree
+/// paint pass (tests, custom tooling).
+static EMPTY_STATS: crate::diagnostics::FramePerformanceStats =
+    crate::diagnostics::FramePerformanceStats::const_empty();
+
 /// Context passed to widgets during `paint`; records commands into a `RenderList`.
 pub struct PaintCx<'a> {
     list: &'a mut RenderList,
     dpi_scale: f64,
     theme: Theme,
+    diagnostics: &'a crate::diagnostics::FramePerformanceStats,
 }
 
 impl<'a> PaintCx<'a> {
@@ -155,6 +542,7 @@ impl<'a> PaintCx<'a> {
             list,
             dpi_scale,
             theme: Theme::LIGHT,
+            diagnostics: &EMPTY_STATS,
         }
     }
 
@@ -163,7 +551,21 @@ impl<'a> PaintCx<'a> {
             list,
             dpi_scale,
             theme,
+            diagnostics: &EMPTY_STATS,
         }
+    }
+
+    /// Attaches the tree's published frame diagnostics snapshot. The tree sets this
+    /// during every paint pass so diagnostics widgets read one coherent completed
+    /// frame without touching the reactive graph.
+    pub fn with_diagnostics(mut self, diagnostics: &'a crate::diagnostics::FramePerformanceStats) -> Self {
+        self.diagnostics = diagnostics;
+        self
+    }
+
+    /// Last fully completed frame's performance snapshot (empty outside tree painting).
+    pub fn diagnostics(&self) -> &crate::diagnostics::FramePerformanceStats {
+        self.diagnostics
     }
 
     #[inline]
@@ -234,6 +636,27 @@ impl<'a> PaintCx<'a> {
 
     pub fn draw_image(&mut self, rect: Rect, image: ImageData) {
         self.list.push(RenderCommand::DrawImage { rect, image });
+    }
+
+    pub fn fill_path(&mut self, path: PathGeometry, brush: impl Into<Brush>) {
+        self.list.push(RenderCommand::FillPath {
+            path,
+            brush: brush.into(),
+        });
+    }
+
+    pub fn stroke_path(&mut self, path: PathGeometry, brush: impl Into<Brush>, style: StrokeStyle) {
+        self.list.push(RenderCommand::StrokePath {
+            path,
+            brush: brush.into(),
+            style,
+        });
+    }
+
+    pub fn with_transform(&mut self, transform: Affine, f: impl FnOnce(&mut Self)) {
+        self.list.push(RenderCommand::PushTransform(transform));
+        f(self);
+        self.list.push(RenderCommand::PopTransform);
     }
 
     pub fn draw_text(

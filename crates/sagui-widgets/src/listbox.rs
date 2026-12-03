@@ -1,38 +1,91 @@
-﻿use crate::scroll::{ScrollbarOutcome, VScrollbar};
-use rustc_hash::FxHashSet;
-use sagui_core::event::{Event, Key, MouseButton, Propagation};
+use crate::items::{ItemsSelectionMode, ItemsView, SelectionSet};
+use crate::scroll::{ScrollbarOutcome, VScrollbar};
+use rustc_hash::{FxHashMap, FxHashSet};
+use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
+use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, RwSignal};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
+
+type RowPaintFn = Box<dyn Fn(&mut PaintCx<'_>, usize, &str, Rect, bool, bool)>;
+type RowHeightFn = std::rc::Rc<dyn Fn(usize, &str) -> f64>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyLookup {
+    Unique(usize),
+    Missing,
+    Ambiguous,
+}
+
+fn lookup_item_key(items: ItemsView<String>, key: &str) -> KeyLookup {
+    items.with_slice(|slice| {
+        let mut matches = slice
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.as_str() == key);
+        let Some((first, _)) = matches.next() else {
+            return KeyLookup::Missing;
+        };
+        if matches.next().is_some() {
+            KeyLookup::Ambiguous
+        } else {
+            KeyLookup::Unique(first)
+        }
+    })
+}
 
 pub struct ListBox {
     selected: RwSignal<Option<usize>>,
-    items: RwSignal<Vec<String>>,
+    multi_selection: Option<RwSignal<SelectionSet>>,
+    selection_mode: ItemsSelectionMode,
+    items: ItemsView<String>,
+    localized_items: Vec<Message>,
     row_height: f64,
+    row_heights: Option<RowHeightFn>,
     width: f64,
     height: f64,
-    out_id: Option<*mut NodeId>,
+    row_painter: Option<RowPaintFn>,
 }
 
-/// Creates a virtualized `ListBox` â€” only rows inside the viewport are painted, so tens of
-/// thousands of items render in constant time.
+/// Creates a virtualized `ListBox` — only rows inside the viewport are painted, and items are
+/// read directly through [`ItemsView`] without cloning the backing `Vec`.
 pub fn list_box(selected: RwSignal<Option<usize>>, items: RwSignal<Vec<String>>) -> ListBox {
     ListBox {
         selected,
-        items,
+        multi_selection: None,
+        selection_mode: ItemsSelectionMode::Single,
+        items: ItemsView::new(items),
+        localized_items: Vec::new(),
         row_height: 28.0,
+        row_heights: None,
         width: 240.0,
         height: 180.0,
-        out_id: None,
+        row_painter: None,
     }
+}
+
+pub(crate) fn localized_list_box(
+    selected: RwSignal<Option<usize>>,
+    messages: Vec<Message>,
+) -> ListBox {
+    let mut view = list_box(selected, RwSignal::new(Vec::new()));
+    view.localized_items = messages;
+    view
 }
 
 impl ListBox {
     pub fn row_height(mut self, h: f64) -> Self {
         self.row_height = h.max(16.0);
+        self.row_heights = None;
+        self
+    }
+
+    /// Supplies per-row heights in logical pixels. Heights are recomputed when the item list changes.
+    pub fn row_heights(mut self, f: impl Fn(usize, &str) -> f64 + 'static) -> Self {
+        self.row_heights = Some(std::rc::Rc::new(f));
         self
     }
 
@@ -42,54 +95,163 @@ impl ListBox {
         self
     }
 
-    pub fn capture_id(mut self, slot: &mut NodeId) -> Self {
-        self.out_id = Some(slot as *mut NodeId);
+    pub fn selection_mode(mut self, mode: ItemsSelectionMode) -> Self {
+        self.selection_mode = mode;
+        self
+    }
+
+    pub fn multi_selection(mut self, selection: RwSignal<SelectionSet>) -> Self {
+        self.multi_selection = Some(selection);
+        if self.selection_mode == ItemsSelectionMode::Single {
+            self.selection_mode = ItemsSelectionMode::Multiple;
+        }
+        self
+    }
+
+    /// Custom row renderer `(cx, index, text, row_rect, is_selected, is_hovered)`.
+    pub fn row_painter(
+        mut self,
+        f: impl Fn(&mut PaintCx<'_>, usize, &str, Rect, bool, bool) + 'static,
+    ) -> Self {
+        self.row_painter = Some(Box::new(f));
         self
     }
 }
 
 struct ListBoxWidget {
     selected: RwSignal<Option<usize>>,
-    items: RwSignal<Vec<String>>,
+    multi_selection: Option<RwSignal<SelectionSet>>,
+    selection_mode: ItemsSelectionMode,
+    items: ItemsView<String>,
+    localized_items: Vec<Message>,
     cached_selected: Option<usize>,
-    cached_items: Vec<String>,
+    cached_multi: SelectionSet,
+    cached_selected_key: Option<String>,
+    cached_multi_keys: FxHashMap<usize, String>,
+    cached_len: usize,
+    item_dependencies: FxHashSet<SignalId>,
+    item_epoch: Option<u64>,
     row_height: f64,
+    row_heights: Option<RowHeightFn>,
+    row_prefix_heights: Vec<f64>,
+    anchor_key: Option<String>,
+    anchor_offset: f64,
     width: f64,
     height: f64,
     scroll_y: f64,
     viewport_h: f64,
     hovered_row: Option<usize>,
     scrollbar: VScrollbar,
+    row_painter: Option<RowPaintFn>,
 }
 
 impl View for ListBox {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let id = tree.insert_widget(
+        tree.insert_widget(
             ListBoxWidget {
                 selected: self.selected,
+                multi_selection: self.multi_selection,
+                selection_mode: self.selection_mode,
                 items: self.items,
+                localized_items: self.localized_items,
                 cached_selected: None,
-                cached_items: Vec::new(),
+                cached_multi: SelectionSet::default(),
+                cached_selected_key: None,
+                cached_multi_keys: FxHashMap::default(),
+                cached_len: 0,
+                item_dependencies: FxHashSet::default(),
+                item_epoch: None,
                 row_height: self.row_height,
+                row_heights: self.row_heights,
+                row_prefix_heights: Vec::new(),
+                anchor_key: None,
+                anchor_offset: 0.0,
                 width: self.width,
                 height: self.height,
                 scroll_y: 0.0,
                 viewport_h: self.height,
                 hovered_row: None,
                 scrollbar: VScrollbar::default(),
+                row_painter: self.row_painter,
             },
             SmallVec::new(),
-        );
-        if let Some(slot) = self.out_id {
-            unsafe { *slot = id };
-        }
-        id
+        )
     }
 }
 
 impl ListBoxWidget {
+    fn rebuild_row_metrics(&mut self) {
+        self.row_prefix_heights.clear();
+        let Some(heights) = &self.row_heights else {
+            return;
+        };
+        self.row_prefix_heights.push(0.0);
+        self.items.with_slice(|slice| {
+            for (index, item) in slice.iter().enumerate() {
+                let height = heights(index, item).max(4.0);
+                let next = self.row_prefix_heights.last().copied().unwrap_or(0.0) + height;
+                self.row_prefix_heights.push(next);
+            }
+        });
+    }
+
+    fn variable_metrics_active(&self) -> bool {
+        self.row_heights.is_some() && self.row_prefix_heights.len() == self.cached_len + 1
+    }
+
+    fn row_top(&self, row: usize) -> f64 {
+        if self.variable_metrics_active() {
+            self.row_prefix_heights[row.min(self.cached_len)]
+        } else {
+            row as f64 * self.row_height
+        }
+    }
+
+    fn row_bottom(&self, row: usize) -> f64 {
+        if self.variable_metrics_active() {
+            self.row_prefix_heights[(row + 1).min(self.cached_len)]
+        } else {
+            self.row_top(row) + self.row_height
+        }
+    }
+
     fn content_height(&self) -> f64 {
-        self.cached_items.len() as f64 * self.row_height
+        if self.variable_metrics_active() {
+            self.row_prefix_heights[self.cached_len]
+        } else {
+            self.cached_len as f64 * self.row_height
+        }
+    }
+
+    fn row_at_content_y(&self, content_y: f64) -> Option<usize> {
+        if content_y < 0.0 || content_y >= self.content_height() {
+            return None;
+        }
+        if self.variable_metrics_active() {
+            let idx = self
+                .row_prefix_heights
+                .partition_point(|top| *top <= content_y)
+                - 1;
+            (idx < self.cached_len).then_some(idx)
+        } else {
+            let idx = (content_y / self.row_height).floor() as usize;
+            (idx < self.cached_len).then_some(idx)
+        }
+    }
+
+    fn first_visible_row(&self) -> usize {
+        self.row_at_content_y(self.scroll_y).unwrap_or(0)
+    }
+
+    fn visible_end_row(&self) -> usize {
+        let bottom = self.scroll_y + self.viewport_h;
+        if self.variable_metrics_active() {
+            self.row_prefix_heights
+                .partition_point(|top| *top <= bottom)
+                .min(self.cached_len)
+        } else {
+            ((bottom / self.row_height).ceil() as usize + 1).min(self.cached_len)
+        }
     }
 
     fn max_scroll_y(&self) -> f64 {
@@ -97,8 +259,8 @@ impl ListBoxWidget {
     }
 
     fn ensure_row_visible(&mut self, row: usize) {
-        let top = row as f64 * self.row_height;
-        let bottom = top + self.row_height;
+        let top = self.row_top(row);
+        let bottom = self.row_bottom(row);
         if top < self.scroll_y {
             self.scroll_y = top;
         } else if bottom > self.scroll_y + self.viewport_h {
@@ -111,28 +273,198 @@ impl ListBoxWidget {
         if y < bounds.y0 || y > bounds.y1 {
             return None;
         }
-        let idx = ((y - bounds.y0 + self.scroll_y) / self.row_height).floor() as isize;
-        if idx >= 0 && (idx as usize) < self.cached_items.len() {
-            Some(idx as usize)
+        self.row_at_content_y(y - bounds.y0 + self.scroll_y)
+    }
+
+    fn is_row_selected(&self, idx: usize) -> bool {
+        if self.multi_selection.is_some() {
+            self.cached_multi.is_selected(idx)
         } else {
-            None
+            self.cached_selected == Some(idx)
         }
+    }
+
+    fn remap_keyed_index(&self, index: usize, key: &str, len: usize) -> Option<usize> {
+        match lookup_item_key(self.items, key) {
+            KeyLookup::Unique(new_index) => Some(new_index),
+            KeyLookup::Missing => None,
+            // Duplicate display values have no stable identity. Keep their documented positional
+            // behavior instead of selecting an arbitrary duplicate.
+            KeyLookup::Ambiguous => (index < len).then_some(index),
+        }
+    }
+
+    fn refresh_selection_key_cache(&mut self) {
+        self.cached_selected_key = self
+            .cached_selected
+            .and_then(|index| self.items.with_item(index, Clone::clone));
+        self.cached_multi_keys.clear();
+        if self.multi_selection.is_some() {
+            let mut indices: Vec<usize> = self.cached_multi.selected.iter().copied().collect();
+            if let Some(primary) = self.cached_multi.primary {
+                indices.push(primary);
+            }
+            indices.sort_unstable();
+            indices.dedup();
+            for index in indices {
+                if let Some(key) = self.items.with_item(index, Clone::clone) {
+                    self.cached_multi_keys.insert(index, key);
+                }
+            }
+        }
+    }
+
+    fn refresh_scroll_anchor(&mut self) {
+        let anchor_row = self.first_visible_row();
+        self.anchor_key = self.items.with_item(anchor_row, Clone::clone);
+        self.anchor_offset = if self.anchor_key.is_some() {
+            self.scroll_y - self.row_top(anchor_row)
+        } else {
+            0.0
+        };
+    }
+
+    fn apply_click_selection(&mut self, row: usize, ctrl: bool, shift: bool) {
+        match self.selection_mode {
+            ItemsSelectionMode::None => return,
+            ItemsSelectionMode::Single => {
+                self.selected.set(Some(row));
+                if let Some(m) = self.multi_selection {
+                    m.set(SelectionSet::single(row));
+                }
+            }
+            ItemsSelectionMode::Multiple => {
+                self.selected.set(Some(row));
+                if let Some(m) = self.multi_selection {
+                    m.update(|s| s.toggle(row));
+                }
+            }
+            ItemsSelectionMode::Extended => {
+                self.selected.set(Some(row));
+                if let Some(m) = self.multi_selection {
+                    m.update(|s| {
+                        if shift {
+                            let anchor = s.primary.unwrap_or(row);
+                            s.select_range(anchor, row);
+                        } else if ctrl {
+                            s.toggle(row);
+                        } else {
+                            s.select_only(row);
+                        }
+                    });
+                }
+            }
+        }
+        self.ensure_row_visible(row);
     }
 }
 
 impl Widget for ListBoxWidget {
+    fn localization_changed(&mut self, localization: &Localization) {
+        if !self.localized_items.is_empty() {
+            self.items.signal().set(
+                self.localized_items
+                    .iter()
+                    .map(|&key| localization.message(key).to_owned())
+                    .collect(),
+            );
+        }
+    }
+
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
     }
 
+    fn reactive_invalidation(&self) -> ReactiveInvalidation {
+        ReactiveInvalidation::PaintOnly
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let ((sel, items), deps) =
-            reactive::track_reads(|| (self.selected.get(), self.items.get()));
-        let changed = sel != self.cached_selected || items != self.cached_items;
-        self.cached_selected = sel;
-        self.cached_items = items;
+        let had_items = self.item_epoch.is_some();
+        let items_changed = self.item_epoch.is_none_or(|epoch| {
+            reactive::dependencies_changed_since(&self.item_dependencies, epoch)
+        });
+        let len = if items_changed {
+            let ((len,), item_deps) = reactive::track_reads(|| (self.items.len(),));
+            self.item_dependencies = item_deps;
+            self.item_epoch = Some(reactive::current_epoch());
+            len
+        } else {
+            self.cached_len
+        };
+        let ((mut sel, mut multi), mut deps) = reactive::track_reads(|| {
+            (
+                self.selected.get(),
+                self.multi_selection.map(|m| m.get()).unwrap_or_default(),
+            )
+        });
+        deps.extend(self.item_dependencies.iter().copied());
+
+        if items_changed {
+            self.cached_len = len;
+            self.rebuild_row_metrics();
+            if had_items {
+                if let Some(key) = self.anchor_key.clone() {
+                    if let KeyLookup::Unique(anchor_row) = lookup_item_key(self.items, &key) {
+                        self.scroll_y = self.row_top(anchor_row) + self.anchor_offset;
+                    }
+                }
+                self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll_y());
+            }
+        }
+
+        if items_changed && had_items {
+            if let Some(key) = self.cached_selected_key.clone() {
+                let old_index = self.cached_selected.unwrap_or(0);
+                match self.remap_keyed_index(old_index, &key, len) {
+                    Some(new_index) => {
+                        if sel != Some(new_index) {
+                            self.selected.set(Some(new_index));
+                            sel = Some(new_index);
+                        }
+                    }
+                    None => {
+                        if sel.is_some() {
+                            self.selected.set(None);
+                        }
+                        sel = None;
+                    }
+                }
+            } else if len == 0 && sel.is_some() {
+                self.selected.set(None);
+                sel = None;
+            }
+
+            if self.multi_selection.is_some() {
+                let old_keys = self.cached_multi_keys.clone();
+                let old_multi = self.cached_multi.clone();
+                let mut next_multi = SelectionSet::default();
+                for (old_index, key) in old_keys {
+                    if let Some(new_index) = self.remap_keyed_index(old_index, &key, len) {
+                        if old_multi.primary == Some(old_index) {
+                            next_multi.primary = Some(new_index);
+                        }
+                        if old_multi.selected.contains(&old_index) {
+                            next_multi.selected.insert(new_index);
+                        }
+                    }
+                }
+                if next_multi != multi {
+                    if let Some(signal) = self.multi_selection {
+                        signal.set(next_multi.clone());
+                    }
+                    multi = next_multi;
+                }
+            }
+        }
+
+        self.cached_selected = sel.filter(|index| *index < len);
+        self.cached_multi = multi;
+        self.cached_len = len;
+        self.refresh_selection_key_cache();
         self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll_y());
-        (changed, deps)
+        self.refresh_scroll_anchor();
+        (true, deps)
     }
 
     fn measure(
@@ -168,38 +500,51 @@ impl Widget for ListBoxWidget {
             return;
         }
 
-        let first = (self.scroll_y / self.row_height).floor().max(0.0) as usize;
-        let visible_count = (bounds.height() / self.row_height).ceil() as usize + 1;
-        let last = (first + visible_count).min(self.cached_items.len());
+        let first = self.first_visible_row();
+        let last = self.visible_end_row().min(self.cached_len);
 
         cx.with_clip(inner, |cx| {
-            for idx in first..last {
-                let y = bounds.y0 + idx as f64 * self.row_height - self.scroll_y;
-                let row_rect = Rect::from_origin_size(
-                    Point::new(bounds.x0 + 2.0, y),
-                    Size::new((bounds.width() - 4.0).max(0.0), self.row_height),
-                );
-                let is_sel = self.cached_selected == Some(idx);
-                let is_hov = self.hovered_row == Some(idx);
+            self.items.with_slice(|slice| {
+                let end = last.min(slice.len());
+                for (idx, text) in slice.iter().enumerate().take(end).skip(first) {
+                    let row_height = self.row_bottom(idx) - self.row_top(idx);
+                    let y = bounds.y0 + self.row_top(idx) - self.scroll_y;
+                    let row_rect = Rect::from_origin_size(
+                        Point::new(bounds.x0 + 2.0, y),
+                        Size::new((bounds.width() - 4.0).max(0.0), row_height),
+                    );
+                    let is_sel = self.is_row_selected(idx);
+                    let is_hov = self.hovered_row == Some(idx);
 
-                if is_sel {
-                    cx.fill_rounded_rect(RoundedRect::from_rect(row_rect, 4.0), theme.accent);
-                } else if is_hov {
-                    cx.fill_rounded_rect(RoundedRect::from_rect(row_rect, 4.0), theme.surface_alt_bg);
+                    if let Some(ref custom) = self.row_painter {
+                        custom(cx, idx, text.as_str(), row_rect, is_sel, is_hov);
+                    } else {
+                        if is_sel {
+                            cx.fill_rounded_rect(
+                                RoundedRect::from_rect(row_rect, 4.0),
+                                theme.accent,
+                            );
+                        } else if is_hov {
+                            cx.fill_rounded_rect(
+                                RoundedRect::from_rect(row_rect, 4.0),
+                                theme.surface_alt_bg,
+                            );
+                        }
+
+                        let text_color = if is_sel {
+                            theme.accent_text
+                        } else {
+                            theme.text
+                        };
+                        cx.draw_text(
+                            text.clone(),
+                            Point::new(row_rect.x0 + 10.0, row_rect.y0 + (row_height - 16.0) * 0.5),
+                            13.5,
+                            text_color,
+                        );
+                    }
                 }
-
-                let text_color = if is_sel {
-                    theme.accent_text
-                } else {
-                    theme.text
-                };
-                cx.draw_text(
-                    self.cached_items[idx].clone(),
-                    Point::new(row_rect.x0 + 10.0, row_rect.y0 + (self.row_height - 16.0) * 0.5),
-                    13.5,
-                    text_color,
-                );
-            }
+            });
         });
 
         self.scrollbar
@@ -219,6 +564,7 @@ impl Widget for ListBoxWidget {
         {
             ScrollbarOutcome::Consumed(Some(next)) => {
                 self.scroll_y = next;
+                self.refresh_scroll_anchor();
                 self.hovered_row = None;
                 cx.request_paint();
                 return Propagation::Stop;
@@ -243,14 +589,15 @@ impl Widget for ListBoxWidget {
                 Propagation::Continue
             }
             Event::PointerMove { pos, .. } => {
-                let next = if self
-                    .scrollbar
-                    .hit_track(bounds, pos, self.scroll_y, self.content_height())
-                {
-                    None
-                } else {
-                    self.row_at_y(bounds, pos.y)
-                };
+                let next =
+                    if self
+                        .scrollbar
+                        .hit_track(bounds, pos, self.scroll_y, self.content_height())
+                    {
+                        None
+                    } else {
+                        self.row_at_y(bounds, pos.y)
+                    };
                 if next != self.hovered_row {
                     self.hovered_row = next;
                     cx.request_paint();
@@ -260,11 +607,15 @@ impl Widget for ListBoxWidget {
             Event::PointerDown {
                 pos,
                 button: MouseButton::Left,
+                modifiers,
                 ..
             } => {
                 if let Some(row) = self.row_at_y(bounds, pos.y) {
-                    self.selected.set(Some(row));
-                    self.ensure_row_visible(row);
+                    self.apply_click_selection(
+                        row,
+                        modifiers.contains(Modifiers::CTRL),
+                        modifiers.contains(Modifiers::SHIFT),
+                    );
                     cx.request_paint();
                     return Propagation::Stop;
                 }
@@ -277,6 +628,7 @@ impl Widget for ListBoxWidget {
                         (self.scroll_y - delta_y * self.row_height * 2.0).clamp(0.0, max_scroll);
                     if (next - self.scroll_y).abs() > 0.01 {
                         self.scroll_y = next;
+                        self.refresh_scroll_anchor();
                         cx.request_paint();
                         return Propagation::Stop;
                     }
@@ -284,7 +636,7 @@ impl Widget for ListBoxWidget {
                 Propagation::Continue
             }
             Event::KeyDown { key, .. } if state.contains(NodeFlags::FOCUSED) => {
-                let len = self.cached_items.len();
+                let len = self.cached_len;
                 if len == 0 {
                     return Propagation::Continue;
                 }
@@ -301,8 +653,7 @@ impl Widget for ListBoxWidget {
                     _ => None,
                 };
                 if let Some(row) = next {
-                    self.selected.set(Some(row));
-                    self.ensure_row_visible(row);
+                    self.apply_click_selection(row, false, false);
                     cx.request_paint();
                     return Propagation::Stop;
                 }
@@ -313,10 +664,17 @@ impl Widget for ListBoxWidget {
     }
 
     #[cfg(feature = "a11y")]
-    fn accessibility(&self, _bounds: Rect, _state: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::ListBox);
-        if let Some(sel) = self.cached_selected.and_then(|i| self.cached_items.get(i)) {
-            node.set_value(sel.clone());
+        if let Some(sel) = self
+            .cached_selected
+            .and_then(|i| self.items.with_item(i, Clone::clone))
+        {
+            node.set_value(sel);
         }
         Some(node)
     }
