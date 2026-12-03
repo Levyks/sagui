@@ -5,7 +5,7 @@ Automation (UIA)**, implemented via [accesskit](https://accesskit.dev) and
 `accesskit-winit`. Enable it with the `a11y` feature (on by default):
 
 ```toml
-sagui = { version = "0.2.0", features = ["a11y"] }
+sagui = { version = "0.2.1", features = ["a11y"] }
 ```
 
 ## What works today

@@ -37,7 +37,7 @@ impl WinitAppHandler {
     ) {
         let mut tree = self.tree.new_child_tree();
         tree.set_text_measurer(
-            self.backend
+            self.active_backend()
                 .create_text_measurer(self.font_family.as_deref(), self.font_bytes.clone()),
         );
         tree.set_theme(self.tree.theme());
@@ -69,15 +69,9 @@ impl WinitAppHandler {
         );
         window.set_ime_allowed(true);
         let phys = window.inner_size();
-        let Some(renderer) = WindowRenderer::create(
-            self.backend,
-            window.clone(),
-            phys.width.max(1),
-            phys.height.max(1),
-            self.font_family.clone(),
-            self.font_bytes.clone(),
-            tree.language_tag(),
-        ) else {
+        let Some(renderer) =
+            self.create_renderer_resolved(window.clone(), phys.width.max(1), phys.height.max(1))
+        else {
             return;
         };
         window.set_visible(true);

@@ -33,13 +33,14 @@ pub enum RenderBackend {
 }
 
 impl RenderBackend {
-    /// Returns the default compiled backend (`Software` > `Direct2D` > `Gdi` > `Wgpu`).
+    /// Returns the default compiled backend.
+    ///
+    /// Native backends are preferred over the software fallback:
+    /// `Direct2D` > `Gdi` > `Wgpu` > `Software`. Software rendering is the
+    /// last resort — it is what makes the build portable, not what should
+    /// render when the OS offers something hardware-accelerated.
     #[allow(unreachable_code)]
     pub fn default_backend() -> Option<Self> {
-        #[cfg(feature = "sw")]
-        {
-            return Some(Self::Software);
-        }
         #[cfg(all(feature = "d2d", windows))]
         {
             return Some(Self::Direct2D);
@@ -52,7 +53,30 @@ impl RenderBackend {
         {
             return Some(Self::Wgpu);
         }
+        #[cfg(feature = "sw")]
+        {
+            return Some(Self::Software);
+        }
         None
+    }
+
+    /// All compiled backends in fallback-priority order
+    /// (`Direct2D` > `Gdi` > `Wgpu` > `Software`).
+    ///
+    /// Used when the app does not pick a backend explicitly: window creation
+    /// tries each in turn and sticks with the first that initializes.
+    #[allow(unused_mut)]
+    pub fn fallback_chain() -> Vec<Self> {
+        let mut chain = Vec::new();
+        #[cfg(all(feature = "d2d", windows))]
+        chain.push(Self::Direct2D);
+        #[cfg(all(feature = "gdi", windows))]
+        chain.push(Self::Gdi);
+        #[cfg(feature = "wgpu")]
+        chain.push(Self::Wgpu);
+        #[cfg(feature = "sw")]
+        chain.push(Self::Software);
+        chain
     }
 
     pub fn name(self) -> &'static str {
@@ -123,6 +147,35 @@ pub(crate) struct RenderFrameTimings {
 }
 
 impl WindowRenderer {
+    /// Tries each backend in `chain` until one creates successfully, returning
+    /// the winning backend alongside the renderer. Individual backend creation
+    /// is failure-soft by design (driver absence, unsupported OS surface,
+    /// remote-session edge cases), so iteration order is the degradation path.
+    pub(crate) fn create_with_fallback(
+        chain: &[RenderBackend],
+        window: Arc<Window>,
+        width: u32,
+        height: u32,
+        font_family: Option<String>,
+        font_bytes: Option<Arc<[u8]>>,
+        language_tag: Option<&str>,
+    ) -> Option<(RenderBackend, Self)> {
+        for &backend in chain {
+            if let Some(renderer) = Self::create(
+                backend,
+                window.clone(),
+                width,
+                height,
+                font_family.clone(),
+                font_bytes.clone(),
+                language_tag,
+            ) {
+                return Some((backend, renderer));
+            }
+        }
+        None
+    }
+
     pub(crate) fn create(
         backend: RenderBackend,
         window: Arc<Window>,

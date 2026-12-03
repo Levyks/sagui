@@ -159,10 +159,18 @@ impl WinitPlatformHost {
 ))]
 impl PlatformHost for WinitPlatformHost {
     fn run(self, config: AppConfig, build_root: Option<RootBuilder>) {
-        let backend = self
-            .backend
-            .or_else(RenderBackend::default_backend)
-            .expect("at least one sagui-winit render backend feature must be enabled");
+        let backend_chain = match self.backend {
+            // Explicit selection is strict: exactly this backend, no fallback.
+            Some(backend) => vec![backend],
+            None => {
+                let chain = RenderBackend::fallback_chain();
+                assert!(
+                    !chain.is_empty(),
+                    "at least one sagui-winit render backend feature must be enabled"
+                );
+                chain
+            }
+        };
 
         let event_loop = EventLoop::<TrayUserEvent>::with_user_event()
             .build()
@@ -191,7 +199,7 @@ impl PlatformHost for WinitPlatformHost {
             }
         });
         tree.set_text_measurer(
-            backend.create_text_measurer(config.font_family.as_deref(), config.font_bytes.clone()),
+            backend_chain[0].create_text_measurer(config.font_family.as_deref(), config.font_bytes.clone()),
         );
         if let Some(theme_sig) = config.theme {
             tree.bind_theme(theme_sig);
@@ -203,7 +211,8 @@ impl PlatformHost for WinitPlatformHost {
 
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut handler = WinitAppHandler {
-            backend,
+            backend_chain,
+            resolved_backend: None,
             font_family: config.font_family,
             font_bytes: config.font_bytes,
             title: config.title,
@@ -293,7 +302,8 @@ struct TrayPopupWindow {
     feature = "wgpu"
 ))]
 pub(crate) struct WinitAppHandler {
-    pub(crate) backend: RenderBackend,
+    pub(crate) backend_chain: Vec<RenderBackend>,
+    pub(crate) resolved_backend: Option<RenderBackend>,
     pub(crate) font_family: Option<String>,
     pub(crate) font_bytes: Option<Arc<[u8]>>,
     title: String,
@@ -572,6 +582,56 @@ impl WinitAppHandler {
         );
     }
 
+    /// The backend actually in use: the resolved fallback winner once the
+    /// first window has been created, otherwise the preferred chain head.
+    pub(crate) fn active_backend(&self) -> RenderBackend {
+        self.resolved_backend.unwrap_or(self.backend_chain[0])
+    }
+
+    /// Creates a window renderer, walking the fallback chain on first use.
+    ///
+    /// Backend failure is system-level (missing driver, unsupported surface),
+    /// not window-level, so the winner is cached and reused for every later
+    /// window. When a fallback occurs, a warning is printed to stderr and the
+    /// tree's text measurer is recreated to match the winning backend's font
+    /// engine — text metrics feed layout, so they must agree with whatever
+    /// actually renders.
+    pub(crate) fn create_renderer_resolved(
+        &mut self,
+        window: Arc<Window>,
+        width: u32,
+        height: u32,
+    ) -> Option<WindowRenderer> {
+        let font_family = self.font_family.clone();
+        let font_bytes = self.font_bytes.clone();
+        if let Some(backend) = self.resolved_backend {
+            return WindowRenderer::create(
+                backend, window, width, height, font_family, font_bytes, None,
+            );
+        }
+        let chain = self.backend_chain.clone();
+        let (backend, renderer) = WindowRenderer::create_with_fallback(
+            &chain, window, width, height, font_family.clone(), font_bytes.clone(), None,
+        )?;
+        if backend != chain[0] {
+            let failed: Vec<&str> = chain
+                .iter()
+                .take_while(|&&b| b != backend)
+                .map(|b| b.name())
+                .collect();
+            eprintln!(
+                "sagui: render backend(s) {} failed to initialize; falling back to '{}'",
+                failed.join(", "),
+                backend.name()
+            );
+            self.tree.set_text_measurer(
+                backend.create_text_measurer(self.font_family.as_deref(), font_bytes),
+            );
+        }
+        self.resolved_backend = Some(backend);
+        Some(renderer)
+    }
+
     fn spawn_popup_window(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -583,7 +643,7 @@ impl WinitAppHandler {
     ) {
         let mut tree = self.tree.new_child_tree();
         tree.set_text_measurer(
-            self.backend
+            self.active_backend()
                 .create_text_measurer(self.font_family.as_deref(), self.font_bytes.clone()),
         );
         tree.set_theme(self.tree.theme());
@@ -630,15 +690,9 @@ impl WinitAppHandler {
         };
         window.set_outer_position(PhysicalPosition::new(x, y));
 
-        let Some(renderer) = WindowRenderer::create(
-            self.backend,
-            window.clone(),
-            phys_w.max(1) as u32,
-            phys_h.max(1) as u32,
-            self.font_family.clone(),
-            self.font_bytes.clone(),
-            tree.language_tag(),
-        ) else {
+        let Some(renderer) =
+            self.create_renderer_resolved(window.clone(), phys_w.max(1) as u32, phys_h.max(1) as u32)
+        else {
             return;
         };
 
@@ -912,16 +966,9 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         }
 
         let phys = window.inner_size();
-        let renderer = WindowRenderer::create(
-            self.backend,
-            window.clone(),
-            phys.width.max(1),
-            phys.height.max(1),
-            self.font_family.clone(),
-            self.font_bytes.clone(),
-            self.tree.language_tag(),
-        )
-        .expect("create window renderer");
+        let renderer = self
+            .create_renderer_resolved(window.clone(), phys.width.max(1), phys.height.max(1))
+            .expect("create window renderer: no compiled backend could initialize");
 
         let root_id = build(&mut self.tree);
         self.tree.set_root(root_id);

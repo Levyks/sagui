@@ -73,7 +73,7 @@ cargo run
 Minimal footprint builds disable everything optional:
 
 ```toml
-sagui = { version = "0.2.0", default-features = false, features = ["winit", "gdi"] }
+sagui = { version = "0.2.1", default-features = false, features = ["winit", "gdi"] }
 ```
 
 ## Why sagui
