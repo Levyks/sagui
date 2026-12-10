@@ -136,6 +136,19 @@ impl TextBuffer {
         allow_copy_cut: bool,
         allow_newlines: bool,
     ) {
+        self.open_context_menu_with(cx, pos, allow_copy_cut, allow_newlines, true);
+    }
+
+    /// Like [`open_context_menu`](Self::open_context_menu); when `editable` is false, Cut
+    /// and Paste are shown disabled and only Copy is actionable.
+    pub fn open_context_menu_with(
+        &self,
+        cx: &mut Cx<'_>,
+        pos: Point,
+        allow_copy_cut: bool,
+        allow_newlines: bool,
+        editable: bool,
+    ) {
         let text_sig = self.text;
         let selected = if allow_copy_cut {
             self.selected_slice()
@@ -149,6 +162,18 @@ impl TextBuffer {
         if let Some(sel) = selected {
             let (a, b) = sel_range.unwrap();
             let sel_cut = sel.clone();
+            if !editable {
+                items.push((Message::Cut, MenuItem::disabled("")));
+                items.push((
+                    Message::Copy,
+                    MenuItem::action("", move |cx| {
+                        cx.clipboard_set(&sel);
+                    }),
+                ));
+                items.push((Message::Paste, MenuItem::disabled("")));
+                cx.open_popup(pos, localized_popup_menu(items).min_width(130.0));
+                return;
+            }
             items.push((
                 Message::Cut,
                 MenuItem::action("", move |cx| {
@@ -169,6 +194,12 @@ impl TextBuffer {
         } else {
             items.push((Message::Cut, MenuItem::disabled("")));
             items.push((Message::Copy, MenuItem::disabled("")));
+        }
+
+        if !editable {
+            items.push((Message::Paste, MenuItem::disabled("")));
+            cx.open_popup(pos, localized_popup_menu(items).min_width(130.0));
+            return;
         }
 
         items.push((

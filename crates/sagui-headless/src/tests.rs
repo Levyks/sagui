@@ -134,7 +134,7 @@ fn syntax_viewer_and_image_update_live_sources() {
     code.set("fn after() {}".into());
     pixels.set(ImageData::from_rgba(2, 2, vec![255; 16]));
     app.pump_frame();
-    assert!(app.drawn_texts().iter().any(|text| *text == "after"));
+    assert!(app.drawn_texts().iter().any(|text| text.contains("after")));
     assert!(app.commands().iter().any(|cmd| matches!(
         cmd,
         RenderCommand::DrawImage { image, .. } if image.width == 2

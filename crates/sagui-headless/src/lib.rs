@@ -120,6 +120,17 @@ impl TestHarness {
         self
     }
 
+    /// Replaces the tree's text measurer (e.g. a counting or fixed-advance measurer) and
+    /// re-renders.
+    pub fn with_text_measurer(
+        mut self,
+        measurer: impl sagui_core::render::TextMeasurer + 'static,
+    ) -> Self {
+        self.tree.set_text_measurer(measurer);
+        self.force_frame();
+        self
+    }
+
     fn force_frame(&mut self) {
         self.tree.layout(self.viewport);
         self.tree.paint(&mut self.render_list);
@@ -276,6 +287,22 @@ impl TestHarness {
             delta_x,
             delta_y,
             modifiers: Modifiers::empty(),
+        });
+        self.pump_frame();
+    }
+
+    pub fn wheel_at_with_modifiers(
+        &mut self,
+        pos: Point,
+        delta_x: f64,
+        delta_y: f64,
+        modifiers: Modifiers,
+    ) {
+        self.tree.dispatch_event(&Event::PointerWheel {
+            pos,
+            delta_x,
+            delta_y,
+            modifiers,
         });
         self.pump_frame();
     }

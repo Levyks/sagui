@@ -1,12 +1,19 @@
+//! Multi-line editable [`MultiLineTextBox`] with optional syntax highlighting
+//! ([`MultiLineTextBox::language`]), read-only mode, word wrap, line numbers, and
+//! horizontal + vertical scrolling.
+
 use crate::label::{IntoTextSource, TextSource};
+use crate::scroll::{Scrollbar, ScrollbarOutcome};
+use crate::syntax::{self, SyntaxLanguage, Token, token_color};
 use crate::text_edit::TextBuffer;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
+use sagui_core::style::{FontFamily, FontSpec, FontWeight};
 use sagui_core::tree::{CursorType, Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
@@ -19,6 +26,8 @@ pub struct MultiLineTextBox {
     padding: Insets,
     word_wrap: ReactiveProp<bool>,
     line_numbers: ReactiveProp<bool>,
+    language: ReactiveProp<Option<SyntaxLanguage>>,
+    read_only: ReactiveProp<bool>,
 }
 
 /// Creates a multi-line editable `MultiLineTextBox` with newline support, arrow navigation,
@@ -33,6 +42,8 @@ pub fn multi_line_text_box(text: RwSignal<String>) -> MultiLineTextBox {
         padding: Insets::new(10.0, 8.0, 10.0, 8.0),
         word_wrap: false.into_reactive(),
         line_numbers: false.into_reactive(),
+        language: ReactiveProp::Static(None),
+        read_only: false.into_reactive(),
     }
 }
 
@@ -48,6 +59,13 @@ impl MultiLineTextBox {
         self
     }
 
+    pub fn font_size(mut self, size: f64) -> Self {
+        self.font_size = size.max(1.0);
+        self
+    }
+
+    /// Wraps long logical lines into visual rows at the available width (breaking at
+    /// whitespace, falling back to a char break). Disables horizontal scrolling.
     pub fn word_wrap(mut self, enabled: impl IntoReactive<bool>) -> Self {
         self.word_wrap = enabled.into_reactive();
         self
@@ -57,6 +75,48 @@ impl MultiLineTextBox {
         self.line_numbers = enabled.into_reactive();
         self
     }
+
+    /// Enables syntax highlighting (see [`crate::syntax`]) and switches the box to the
+    /// monospace font. `{{placeholder}}` spans are highlighted in every language.
+    pub fn language(mut self, language: impl IntoReactive<SyntaxLanguage>) -> Self {
+        self.language = language.into_reactive().map(Some);
+        self
+    }
+
+    /// Read-only mode: no caret, typing, paste, cut, or undo — selection, Ctrl+A, Ctrl+C,
+    /// and the context menu's Copy keep working.
+    pub fn read_only(mut self, read_only: impl IntoReactive<bool>) -> Self {
+        self.read_only = read_only.into_reactive();
+        self
+    }
+}
+
+/// One logical (`'\n'`-separated) line.
+struct LineInfo {
+    /// Char index of the line's first char in the whole text.
+    start: usize,
+    chars: Vec<char>,
+    /// `xs[i]` = x offset of the caret before char `i` (`len + 1` entries).
+    xs: Vec<f64>,
+    tokens: Vec<Token>,
+}
+
+impl LineInfo {
+    fn len(&self) -> usize {
+        self.chars.len()
+    }
+
+    fn width(&self) -> f64 {
+        self.xs.last().copied().unwrap_or(0.0)
+    }
+}
+
+/// One visual row: chars `start..end` (columns within `line`).
+#[derive(Debug, Clone, Copy)]
+struct Row {
+    line: usize,
+    start: usize,
+    end: usize,
 }
 
 struct MultiLineTextBoxWidget {
@@ -71,10 +131,31 @@ struct MultiLineTextBoxWidget {
     word_wrap: bool,
     line_numbers_prop: ReactiveProp<bool>,
     line_numbers: bool,
+    language_prop: ReactiveProp<Option<SyntaxLanguage>>,
+    language: Option<SyntaxLanguage>,
+    read_only_prop: ReactiveProp<bool>,
+    read_only: bool,
+    scroll_x: f64,
     scroll_y: f64,
     line_height: f64,
-    /// Per-line `(start_char_idx, text, x_offsets)`
-    lines: Vec<(usize, String, Vec<f64>)>,
+    lines: Vec<LineInfo>,
+    rows: Vec<Row>,
+    /// `line_first_row[l]..line_first_row[l + 1]` are the rows of line `l`.
+    line_first_row: Vec<usize>,
+    /// `(text, language)` the current `lines` were built from (`None` = stale).
+    lines_key: Option<(String, Option<SyntaxLanguage>)>,
+    /// `(wrap width or -1, line count)` the current `rows` were built for.
+    rows_key: Option<(f64, usize)>,
+    char_widths: FxHashMap<char, f64>,
+    char_widths_mono: bool,
+    bounds: Rect,
+    /// Caret sits at the end of a wrapped row rather than the start of the next one.
+    upstream: bool,
+    /// Sticky x for consecutive Up/Down moves.
+    goal_x: Option<f64>,
+    reveal_caret: bool,
+    vbar: Scrollbar,
+    hbar: Scrollbar,
 }
 
 impl View for MultiLineTextBox {
@@ -92,9 +173,26 @@ impl View for MultiLineTextBox {
                 word_wrap: false,
                 line_numbers_prop: self.line_numbers,
                 line_numbers: false,
+                language_prop: self.language,
+                language: None,
+                read_only_prop: self.read_only,
+                read_only: false,
+                scroll_x: 0.0,
                 scroll_y: 0.0,
                 line_height: self.font_size * 1.35,
                 lines: Vec::new(),
+                rows: Vec::new(),
+                line_first_row: Vec::new(),
+                lines_key: None,
+                rows_key: None,
+                char_widths: FxHashMap::default(),
+                char_widths_mono: false,
+                bounds: Rect::ZERO,
+                upstream: false,
+                goal_x: None,
+                reveal_caret: false,
+                vbar: Scrollbar::default(),
+                hbar: Scrollbar::horizontal(),
             },
             SmallVec::new(),
         )
@@ -102,59 +200,460 @@ impl View for MultiLineTextBox {
 }
 
 impl MultiLineTextBoxWidget {
-    fn rebuild_lines(&mut self, measure: impl Fn(&str) -> Size) {
+    fn font(&self) -> FontSpec {
+        if self.language.is_some() {
+            FontSpec::new(FontFamily::Monospace, FontWeight::Normal)
+        } else {
+            FontSpec::default()
+        }
+    }
+
+    fn gutter_w(&self) -> f64 {
+        if !self.line_numbers {
+            return 0.0;
+        }
+        let digits = self.lines.len().max(1).to_string().len().max(3);
+        34.0 + (digits - 3) as f64 * self.font_size * 0.55
+    }
+
+    /// Left edge of column 0 (before horizontal scrolling).
+    fn text_left(&self, bounds: Rect) -> f64 {
+        bounds.x0 + self.padding.x0 + self.gutter_w()
+    }
+
+    /// Width available to text (wrap width / horizontal viewport).
+    fn view_w(&self, bounds: Rect) -> f64 {
+        (bounds.width() - self.padding.x0 - self.padding.x1 - self.gutter_w()).max(1.0)
+    }
+
+    fn max_line_w(&self) -> f64 {
+        self.lines.iter().map(LineInfo::width).fold(0.0, f64::max)
+    }
+
+    fn max_scroll_x(&self, bounds: Rect) -> f64 {
+        if self.word_wrap {
+            0.0
+        } else {
+            (self.max_line_w() + 2.0 - self.view_w(bounds)).max(0.0)
+        }
+    }
+
+    fn hbar_visible(&self, bounds: Rect) -> bool {
+        self.max_scroll_x(bounds) > 0.5
+    }
+
+    fn bottom_reserve(&self, bounds: Rect) -> f64 {
+        if self.hbar_visible(bounds) {
+            Scrollbar::HIT_WIDTH - 2.0
+        } else {
+            0.0
+        }
+    }
+
+    fn max_scroll_y(&self, bounds: Rect) -> f64 {
+        let content_h = self.rows.len() as f64 * self.line_height
+            + self.padding.y_value()
+            + self.bottom_reserve(bounds);
+        (content_h - bounds.height()).max(0.0)
+    }
+
+    fn vbar_track(&self, bounds: Rect) -> Rect {
+        let bottom = if self.hbar_visible(bounds) {
+            Scrollbar::HIT_WIDTH
+        } else {
+            0.0
+        };
+        Rect::new(bounds.x0, bounds.y0, bounds.x1 - 1.0, bounds.y1 - bottom)
+    }
+
+    fn hbar_track(&self, bounds: Rect) -> Rect {
+        let right = if self.max_scroll_y(bounds) > 0.5 {
+            Scrollbar::HIT_WIDTH
+        } else {
+            0.0
+        };
+        Rect::new(
+            bounds.x0 + self.gutter_w(),
+            bounds.y0,
+            (bounds.x1 - right).max(bounds.x0 + self.gutter_w() + 1.0),
+            bounds.y1 - 1.0,
+        )
+    }
+
+    /// Scrollbar "content" length: track length along the axis + max scroll.
+    fn vbar_content(&self, bounds: Rect) -> f64 {
+        self.vbar_track(bounds).height() + self.max_scroll_y(bounds)
+    }
+
+    fn hbar_content(&self, bounds: Rect) -> f64 {
+        self.hbar_track(bounds).width() + self.max_scroll_x(bounds)
+    }
+
+    fn clamp_scroll(&mut self, bounds: Rect) {
+        self.scroll_x = self.scroll_x.clamp(0.0, self.max_scroll_x(bounds));
+        self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll_y(bounds));
+    }
+
+    /// Rebuilds per-line char offsets and tokens when text or language changed.
+    ///
+    /// Offsets are `O(len)` per line: `i * advance` for the monospace (highlighted) font,
+    /// otherwise a running sum of cached per-char widths.
+    fn rebuild_lines(&mut self, measure: &dyn Fn(&str, &FontSpec) -> Size) {
+        if let Some((text, lang)) = &self.lines_key
+            && *lang == self.language
+            && *text == self.buf.cached_text
+        {
+            return;
+        }
+        let font = self.font();
+        let mono = self.language.is_some();
+        if mono != self.char_widths_mono {
+            self.char_widths.clear();
+            self.char_widths_mono = mono;
+        }
+        self.line_height = (measure("Ag", &font).height * 1.1).max(self.font_size * 1.3);
+        let advance = if mono {
+            measure("0000000000", &font).width / 10.0
+        } else {
+            0.0
+        };
+        let text = self.buf.cached_text.clone();
+        let mut tokens = match self.language {
+            Some(lang) => syntax::tokenize(lang, &text),
+            None => Vec::new(),
+        }
+        .into_iter();
         self.lines.clear();
-        self.line_height = (measure("Ag").height * 1.1).max(self.font_size * 1.3);
         let mut char_pos = 0usize;
-        for part in self.buf.cached_text.split('\n') {
-            let mut xs = vec![0.0];
-            let mut prefix = String::with_capacity(part.len());
-            for ch in part.chars() {
-                prefix.push(ch);
-                xs.push(measure(&prefix).width);
+        for part in text.split('\n') {
+            let chars: Vec<char> = part.chars().collect();
+            let mut xs = Vec::with_capacity(chars.len() + 1);
+            xs.push(0.0);
+            if mono {
+                xs.extend((1..=chars.len()).map(|i| i as f64 * advance));
+            } else {
+                let mut x = 0.0;
+                for &c in &chars {
+                    let w = *self.char_widths.entry(c).or_insert_with(|| {
+                        let mut tmp = [0u8; 4];
+                        measure(c.encode_utf8(&mut tmp), &font).width
+                    });
+                    x += w;
+                    xs.push(x);
+                }
             }
-            let len = part.chars().count();
-            self.lines.push((char_pos, part.to_owned(), xs));
+            let len = chars.len();
+            self.lines.push(LineInfo {
+                start: char_pos,
+                chars,
+                xs,
+                tokens: tokens.next().unwrap_or_default(),
+            });
             char_pos += len + 1;
         }
-        if self.lines.is_empty() {
-            self.lines.push((0, String::new(), vec![0.0]));
-        }
+        self.lines_key = Some((text, self.language));
+        self.rows_key = None;
     }
 
-    fn line_and_col(&self, char_idx: usize) -> (usize, usize) {
-        for (i, (start, line, _)) in self.lines.iter().enumerate() {
-            let end = start + line.chars().count();
-            if char_idx <= end {
-                return (i, char_idx.saturating_sub(*start));
+    /// Splits logical lines into visual rows (one row per line unless word-wrapping).
+    fn rebuild_rows(&mut self, wrap_w: f64) {
+        let key = (if self.word_wrap { wrap_w } else { -1.0 }, self.lines.len());
+        if self.rows_key == Some(key) {
+            return;
+        }
+        self.rows.clear();
+        self.line_first_row.clear();
+        for (li, line) in self.lines.iter().enumerate() {
+            self.line_first_row.push(self.rows.len());
+            let n = line.len();
+            if !self.word_wrap || line.width() <= wrap_w {
+                self.rows.push(Row {
+                    line: li,
+                    start: 0,
+                    end: n,
+                });
+                continue;
+            }
+            let mut s = 0;
+            while s < n {
+                let limit = line.xs[s] + wrap_w;
+                let fit = line.xs.partition_point(|&x| x <= limit).saturating_sub(1);
+                if fit >= n {
+                    self.rows.push(Row {
+                        line: li,
+                        start: s,
+                        end: n,
+                    });
+                    break;
+                }
+                let e = fit.max(s + 1);
+                let b = if line.chars[e].is_whitespace() {
+                    // The overflowing char is a space: let it hang at the row end.
+                    e + 1
+                } else {
+                    (s + 1..=e)
+                        .rev()
+                        .find(|&k| line.chars[k - 1].is_whitespace())
+                        .unwrap_or(e)
+                };
+                self.rows.push(Row {
+                    line: li,
+                    start: s,
+                    end: b,
+                });
+                s = b;
             }
         }
-        let last = self.lines.len().saturating_sub(1);
-        let col = self
-            .lines
-            .get(last)
-            .map(|(_, l, _)| l.chars().count())
-            .unwrap_or(0);
-        (last, col)
+        self.line_first_row.push(self.rows.len());
+        self.rows_key = Some(key);
     }
 
-    fn hit_char_index(&self, local_x: f64, local_y: f64) -> usize {
-        if self.lines.is_empty() {
+    fn ensure_layout(&mut self, measure: &dyn Fn(&str, &FontSpec) -> Size, bounds: Rect) {
+        self.rebuild_lines(measure);
+        self.rebuild_rows(self.view_w(bounds));
+    }
+
+    fn line_of(&self, idx: usize) -> usize {
+        self.lines
+            .partition_point(|l| l.start <= idx)
+            .saturating_sub(1)
+    }
+
+    fn is_last_row_of_line(&self, r: usize) -> bool {
+        let row = self.rows[r];
+        r + 1 == self.line_first_row[row.line + 1]
+    }
+
+    /// Visual row containing char `idx` (`upstream` prefers the end of a wrapped row).
+    fn row_of(&self, idx: usize, upstream: bool) -> usize {
+        if self.rows.is_empty() {
             return 0;
         }
-        let row = (((local_y + self.scroll_y) / self.line_height).floor() as isize)
-            .clamp(0, (self.lines.len() - 1) as isize) as usize;
-        let (start, _, xs) = &self.lines[row];
-        if xs.len() <= 1 || local_x <= 0.0 {
-            return *start;
-        }
-        for i in 0..xs.len() - 1 {
-            let mid = (xs[i] + xs[i + 1]) * 0.5;
-            if local_x < mid {
-                return start + i;
+        let li = self.line_of(idx);
+        let line = &self.lines[li];
+        let col = idx.saturating_sub(line.start).min(line.len());
+        let (r0, r1) = (self.line_first_row[li], self.line_first_row[li + 1]);
+        for r in r0..r1 {
+            let row = self.rows[r];
+            if col < row.end || (col == row.end && (upstream || r + 1 == r1)) {
+                return r;
             }
         }
-        start + xs.len() - 1
+        r0
+    }
+
+    fn caret_row(&self) -> usize {
+        self.row_of(self.buf.caret, self.upstream)
+    }
+
+    /// Caret x relative to the start of its visual row.
+    fn caret_x_in_row(&self) -> f64 {
+        let r = self.caret_row();
+        let Some(row) = self.rows.get(r) else {
+            return 0.0;
+        };
+        let line = &self.lines[row.line];
+        let col = self.buf.caret.saturating_sub(line.start).min(line.len());
+        line.xs[col] - line.xs[row.start]
+    }
+
+    /// Char index (and upstream affinity) nearest to `x` (relative to the row start) in row `r`.
+    fn col_in_row(&self, r: usize, x: f64) -> (usize, bool) {
+        let row = self.rows[r];
+        let line = &self.lines[row.line];
+        let x = x + line.xs[row.start];
+        let mut col = row.end;
+        for i in row.start..row.end {
+            if x < (line.xs[i] + line.xs[i + 1]) * 0.5 {
+                col = i;
+                break;
+            }
+        }
+        let upstream = col == row.end && row.end > row.start && !self.is_last_row_of_line(r);
+        (line.start + col, upstream)
+    }
+
+    fn hit(&self, pos: Point, bounds: Rect) -> (usize, bool) {
+        if self.rows.is_empty() {
+            return (0, false);
+        }
+        let y = pos.y - (bounds.y0 + self.padding.y0) + self.scroll_y;
+        let r = ((y / self.line_height).floor().max(0.0) as usize).min(self.rows.len() - 1);
+        self.col_in_row(r, pos.x - self.text_left(bounds) + self.scroll_x)
+    }
+
+    /// Scrolls so the caret is inside the viewport on both axes.
+    fn scroll_caret_into_view(&mut self, bounds: Rect) {
+        if self.rows.is_empty() {
+            return;
+        }
+        let r = self.caret_row();
+        let top = r as f64 * self.line_height;
+        let view_h = (bounds.height() - self.padding.y_value() - self.bottom_reserve(bounds))
+            .max(self.line_height);
+        if top < self.scroll_y {
+            self.scroll_y = top;
+        } else if top + self.line_height > self.scroll_y + view_h {
+            self.scroll_y = top + self.line_height - view_h;
+        }
+        if !self.word_wrap {
+            let x = self.caret_x_in_row();
+            let view_w = self.view_w(bounds);
+            if x < self.scroll_x {
+                self.scroll_x = x;
+            } else if x + 2.0 > self.scroll_x + view_w {
+                self.scroll_x = x + 2.0 - view_w;
+            }
+        }
+        self.clamp_scroll(bounds);
+    }
+
+    fn set_caret(&mut self, idx: usize, upstream: bool, shift: bool) {
+        self.buf.caret = idx;
+        self.upstream = upstream;
+        if !shift {
+            self.buf.anchor = idx;
+        }
+    }
+
+    /// Caret moved without editing: reveal it and repaint.
+    fn after_move(&mut self, cx: &mut Cx<'_>, bounds: Rect) {
+        self.scroll_caret_into_view(bounds);
+        cx.request_paint();
+    }
+
+    /// Text changed: reveal the caret once the next layout has rebuilt the rows.
+    fn after_edit(&mut self, cx: &mut Cx<'_>) {
+        self.upstream = false;
+        self.goal_x = None;
+        self.reveal_caret = true;
+        cx.request_layout();
+    }
+
+    fn handle_scrollbars(&mut self, cx: &mut Cx<'_>, event: &Event, bounds: Rect) -> bool {
+        let (vt, vc) = (self.vbar_track(bounds), self.vbar_content(bounds));
+        match self.vbar.handle_event(event, vt, self.scroll_y, vc) {
+            ScrollbarOutcome::Consumed(next) => {
+                if let Some(next) = next {
+                    self.scroll_y = next;
+                }
+                cx.request_paint();
+                return true;
+            }
+            ScrollbarOutcome::VisualChanged => cx.request_paint(),
+            ScrollbarOutcome::Ignored => {}
+        }
+        if self.word_wrap {
+            return false;
+        }
+        let (ht, hc) = (self.hbar_track(bounds), self.hbar_content(bounds));
+        match self.hbar.handle_event(event, ht, self.scroll_x, hc) {
+            ScrollbarOutcome::Consumed(next) => {
+                if let Some(next) = next {
+                    self.scroll_x = next;
+                }
+                cx.request_paint();
+                true
+            }
+            ScrollbarOutcome::VisualChanged => {
+                cx.request_paint();
+                false
+            }
+            ScrollbarOutcome::Ignored => false,
+        }
+    }
+
+    fn paint_rows(
+        &self,
+        cx: &mut PaintCx<'_>,
+        bounds: Rect,
+        text_clip: Rect,
+        focused: bool,
+        font: &FontSpec,
+    ) {
+        let theme = *cx.theme();
+        let base_y = bounds.y0 + self.padding.y0 - self.scroll_y;
+        let first = ((self.scroll_y - self.padding.y0) / self.line_height)
+            .floor()
+            .max(0.0) as usize;
+        let visible = (bounds.height() / self.line_height).ceil() as usize + 2;
+        let last = (first + visible).min(self.rows.len());
+        let sel = self.buf.selection_chars().filter(|_| focused);
+        for r in first..last {
+            let row = self.rows[r];
+            let line = &self.lines[row.line];
+            let y = base_y + r as f64 * self.line_height;
+            // x of column `c` of this row.
+            let ox = self.text_left(bounds) - self.scroll_x - line.xs[row.start];
+
+            if let Some((s0, s1)) = sel {
+                let hi0 = s0.max(line.start + row.start);
+                let hi1 = s1.min(line.start + row.end);
+                let newline_selected = self.is_last_row_of_line(r)
+                    && s0 <= line.start + line.len()
+                    && s1 > line.start + line.len();
+                if hi0 < hi1 || newline_selected {
+                    let x0 = ox + line.xs[hi0.max(line.start + row.start) - line.start];
+                    let mut x1 = ox + line.xs[hi1.max(hi0) - line.start];
+                    if newline_selected {
+                        x1 += self.font_size * 0.35;
+                    }
+                    cx.fill_rect(
+                        Rect::new(x0, y, x1, y + self.line_height),
+                        Color::rgba(59, 130, 246, 90),
+                    );
+                }
+            }
+
+            let x_min = text_clip.x0 - ox;
+            let x_max = text_clip.x1 - ox;
+            if self.language.is_some() {
+                for tok in &line.tokens {
+                    let a = tok.start.max(row.start);
+                    let b = tok.end().min(row.end);
+                    if a >= b || line.xs[b] < x_min || line.xs[a] > x_max {
+                        continue;
+                    }
+                    let run = &line.chars[a..b];
+                    if run.iter().all(|c| c.is_whitespace()) {
+                        continue;
+                    }
+                    cx.draw_text_styled(
+                        run.iter().collect::<String>(),
+                        Point::new(ox + line.xs[a], y),
+                        self.font_size,
+                        font.clone(),
+                        token_color(tok.kind, &theme),
+                    );
+                }
+            } else {
+                let a = line.xs[row.start..=row.end]
+                    .partition_point(|&x| x < x_min)
+                    .saturating_sub(1)
+                    + row.start;
+                let b = (line.xs[row.start..=row.end].partition_point(|&x| x <= x_max) + row.start)
+                    .min(row.end);
+                if a < b {
+                    cx.draw_text_styled(
+                        line.chars[a..b].iter().collect::<String>(),
+                        Point::new(ox + line.xs[a], y),
+                        self.font_size,
+                        font.clone(),
+                        theme.text,
+                    );
+                }
+            }
+        }
+
+        if focused && !self.read_only && !self.rows.is_empty() {
+            let r = self.caret_row();
+            let x = self.text_left(bounds) - self.scroll_x + self.caret_x_in_row();
+            let y = base_y + r as f64 * self.line_height;
+            cx.fill_rect(
+                Rect::new(x, y + 1.0, x + 1.5, y + self.line_height - 2.0),
+                theme.text,
+            );
+        }
     }
 }
 
@@ -175,8 +674,13 @@ impl Widget for MultiLineTextBoxWidget {
             self.placeholder = next_ph;
             let wrap_changed = self.word_wrap_prop.update(&mut self.word_wrap);
             let ln_changed = self.line_numbers_prop.update(&mut self.line_numbers);
-            ph_changed || wrap_changed || ln_changed
+            let lang_changed = self.language_prop.update(&mut self.language);
+            let ro_changed = self.read_only_prop.update(&mut self.read_only);
+            ph_changed || wrap_changed || ln_changed || lang_changed || ro_changed
         });
+        if self.word_wrap {
+            self.scroll_x = 0.0;
+        }
         deps.extend(pdeps);
         changed |= prop_changed;
         (changed, deps)
@@ -189,18 +693,29 @@ impl Widget for MultiLineTextBoxWidget {
         constraints: BoxConstraints,
     ) -> Size {
         let font_size = self.font_size;
-        self.rebuild_lines(|s| cx.measure_text(s, font_size));
+        self.rebuild_lines(&|s, f| cx.measure_text_styled(s, font_size, f));
         Size::new(
             self.width.min(constraints.max.width),
             self.height.min(constraints.max.height),
         )
     }
 
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, _children: &[NodeId], bounds: Rect) {
+        let font_size = self.font_size;
+        self.bounds = bounds;
+        self.ensure_layout(&|s, f| cx.measure_text_styled(s, font_size, f), bounds);
+        if std::mem::take(&mut self.reveal_caret) {
+            self.scroll_caret_into_view(bounds);
+        }
+        self.clamp_scroll(bounds);
+    }
+
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
+        let focused = state.contains(NodeFlags::FOCUSED);
         let rr = RoundedRect::from_rect(bounds, 6.0);
         cx.fill_rounded_rect(rr, theme.surface_bg);
-        let (border_color, border_w) = if state.contains(NodeFlags::FOCUSED) {
+        let (border_color, border_w) = if focused {
             (theme.accent, 2.0)
         } else if state.contains(NodeFlags::HOVERED) {
             (theme.muted_text, 1.25)
@@ -215,10 +730,19 @@ impl Widget for MultiLineTextBoxWidget {
             (bounds.x1 - 2.0).max(bounds.x0 + 2.0),
             (bounds.y1 - 2.0).max(bounds.y0 + 2.0),
         );
-        let gutter_w = if self.line_numbers { 34.0 } else { 0.0 };
-        let text_x = bounds.x0 + self.padding.x0 + gutter_w;
-        let base_y = bounds.y0 + self.padding.y0 - self.scroll_y;
-        let _wrap = self.word_wrap;
+        let gutter_w = self.gutter_w();
+        let font = self.font();
+        // Text scrolls horizontally underneath a fixed gutter.
+        let text_clip = if self.line_numbers {
+            Rect::new(
+                (bounds.x0 + gutter_w + 4.0).min(inner_clip.x1),
+                inner_clip.y0,
+                inner_clip.x1,
+                inner_clip.y1,
+            )
+        } else {
+            inner_clip
+        };
 
         cx.with_clip(inner_clip, |cx| {
             if self.line_numbers {
@@ -231,74 +755,59 @@ impl Widget for MultiLineTextBoxWidget {
                     ),
                     theme.surface_alt_bg,
                 );
-            }
-            if self.buf.cached_text.is_empty() && !self.placeholder.is_empty() {
-                cx.draw_text(
-                    self.placeholder.clone(),
-                    Point::new(text_x, base_y),
-                    self.font_size,
-                    theme.muted_text,
-                );
-            } else {
-                let sel = self.buf.selection_chars();
-                for (i, (start, line, xs)) in self.lines.iter().enumerate() {
-                    let y = base_y + i as f64 * self.line_height;
-                    if y + self.line_height < bounds.y0 || y > bounds.y1 {
+                let base_y = bounds.y0 + self.padding.y0 - self.scroll_y;
+                for (r, row) in self.rows.iter().enumerate() {
+                    let y = base_y + r as f64 * self.line_height;
+                    if row.start != 0 || y + self.line_height < bounds.y0 || y > bounds.y1 {
                         continue;
                     }
-                    if self.line_numbers {
-                        cx.draw_text(
-                            format!("{:>3}", i + 1),
-                            Point::new(bounds.x0 + 4.0, y),
-                            self.font_size * 0.85,
-                            theme.muted_text,
-                        );
-                    }
-                    let line_len = line.chars().count();
-                    if let Some((s0, s1)) = sel {
-                        if state.contains(NodeFlags::FOCUSED) {
-                            let end = start + line_len;
-                            let hi0 = s0.max(*start);
-                            let hi1 = s1.min(end);
-                            if hi0 < hi1 {
-                                let x0 = text_x + xs.get(hi0 - start).copied().unwrap_or(0.0);
-                                let x1 = text_x + xs.get(hi1 - start).copied().unwrap_or(0.0);
-                                cx.fill_rect(
-                                    Rect::new(x0, y, x1, y + self.line_height),
-                                    Color::rgba(59, 130, 246, 90),
-                                );
-                            }
-                        }
-                    }
-                    cx.draw_text(
-                        line.clone(),
-                        Point::new(text_x, y),
-                        self.font_size,
-                        theme.text,
+                    cx.draw_text_styled(
+                        format!("{:>3}", row.line + 1),
+                        Point::new(bounds.x0 + 4.0, y),
+                        self.font_size * 0.85,
+                        font.clone(),
+                        theme.muted_text,
                     );
                 }
             }
+        });
 
-            if state.contains(NodeFlags::FOCUSED) {
-                let (row, col) = self.line_and_col(self.buf.caret);
-                let cx_pos = text_x
-                    + self
-                        .lines
-                        .get(row)
-                        .and_then(|(_, _, xs)| xs.get(col).copied())
-                        .unwrap_or(0.0);
-                let cy_pos = base_y + row as f64 * self.line_height;
-                cx.fill_rect(
-                    Rect::new(
-                        cx_pos,
-                        cy_pos + 1.0,
-                        cx_pos + 1.5,
-                        cy_pos + self.line_height - 2.0,
-                    ),
-                    theme.text,
+        cx.with_clip(text_clip, |cx| {
+            if self.buf.cached_text.is_empty() && !self.placeholder.is_empty() {
+                cx.draw_text_styled(
+                    self.placeholder.clone(),
+                    Point::new(self.text_left(bounds), bounds.y0 + self.padding.y0),
+                    self.font_size,
+                    font.clone(),
+                    theme.muted_text,
                 );
+                if focused && !self.read_only {
+                    let x = self.text_left(bounds);
+                    let y = bounds.y0 + self.padding.y0;
+                    cx.fill_rect(
+                        Rect::new(x, y + 1.0, x + 1.5, y + self.line_height - 2.0),
+                        theme.text,
+                    );
+                }
+            } else {
+                self.paint_rows(cx, bounds, text_clip, focused, &font);
             }
         });
+
+        self.vbar.paint(
+            cx,
+            self.vbar_track(bounds),
+            self.scroll_y,
+            self.vbar_content(bounds),
+        );
+        if !self.word_wrap {
+            self.hbar.paint(
+                cx,
+                self.hbar_track(bounds),
+                self.scroll_x,
+                self.hbar_content(bounds),
+            );
+        }
     }
 
     fn event(
@@ -308,61 +817,72 @@ impl Widget for MultiLineTextBoxWidget {
         bounds: Rect,
         state: NodeFlags,
     ) -> Propagation {
+        let font_size = self.font_size;
+        self.ensure_layout(&|s, f| cx.measure_text_styled(s, font_size, f), bounds);
+        if self.handle_scrollbars(cx, event, bounds) {
+            return Propagation::Stop;
+        }
+        let editable = !self.read_only;
         match event {
             Event::PointerDown {
                 pos,
                 button: MouseButton::Right,
                 ..
             } => {
-                self.buf.open_context_menu(cx, *pos, true, true);
+                self.buf
+                    .open_context_menu_with(cx, *pos, true, true, editable);
                 Propagation::Stop
             }
             Event::PointerDown {
                 pos,
                 button: MouseButton::Left,
+                modifiers,
                 ..
             } => {
-                let font_size = self.font_size;
-                self.rebuild_lines(|s| cx.measure_text(s, font_size));
-                let idx = self.hit_char_index(
-                    pos.x - (bounds.x0 + self.padding.x0),
-                    pos.y - (bounds.y0 + self.padding.y0),
-                );
-                self.buf.caret = idx;
-                self.buf.anchor = idx;
+                let (idx, upstream) = self.hit(*pos, bounds);
+                self.set_caret(idx, upstream, modifiers.contains(Modifiers::SHIFT));
+                self.goal_x = None;
                 cx.request_paint();
                 Propagation::Stop
             }
             Event::PointerMove { pos, .. } if state.contains(NodeFlags::PRESSED) => {
-                let idx = self.hit_char_index(
-                    pos.x - (bounds.x0 + self.padding.x0),
-                    pos.y - (bounds.y0 + self.padding.y0),
-                );
-                if idx != self.buf.caret {
+                let (idx, upstream) = self.hit(*pos, bounds);
+                if idx != self.buf.caret || upstream != self.upstream {
                     self.buf.caret = idx;
-                    cx.request_paint();
+                    self.upstream = upstream;
+                    self.after_move(cx, bounds);
                 }
                 Propagation::Stop
             }
-            Event::PointerWheel { delta_y, .. } => {
-                let content_h = self.lines.len() as f64 * self.line_height + self.padding.y_value();
-                let max_scroll = (content_h - bounds.height()).max(0.0);
-                if max_scroll > 0.0 {
-                    self.scroll_y =
-                        (self.scroll_y - delta_y * self.line_height * 2.0).clamp(0.0, max_scroll);
+            Event::PointerWheel {
+                delta_x,
+                delta_y,
+                modifiers,
+                ..
+            } => {
+                let (mut dx, mut dy) = (*delta_x, *delta_y);
+                if modifiers.contains(Modifiers::SHIFT) && dx.abs() < 1e-6 {
+                    dx = dy;
+                    dy = 0.0;
+                }
+                let step = self.line_height * 2.0;
+                let (old_x, old_y) = (self.scroll_x, self.scroll_y);
+                self.scroll_y = (self.scroll_y - dy * step).clamp(0.0, self.max_scroll_y(bounds));
+                self.scroll_x = (self.scroll_x - dx * step).clamp(0.0, self.max_scroll_x(bounds));
+                if (self.scroll_x - old_x).abs() > 0.01 || (self.scroll_y - old_y).abs() > 0.01 {
                     cx.request_paint();
                     return Propagation::Stop;
                 }
                 Propagation::Continue
             }
-            Event::TextInput(s) if state.contains(NodeFlags::FOCUSED) => {
+            Event::TextInput(s) if state.contains(NodeFlags::FOCUSED) && editable => {
                 let filtered: String = s
                     .chars()
                     .filter(|&c| !c.is_control() || c == '\n')
                     .collect();
                 if !filtered.is_empty() {
                     self.buf.replace_selection(&filtered);
-                    cx.request_layout();
+                    self.after_edit(cx);
                 }
                 Propagation::Stop
             }
@@ -371,102 +891,85 @@ impl Widget for MultiLineTextBoxWidget {
                 let ctrl =
                     modifiers.contains(Modifiers::CTRL) || modifiers.contains(Modifiers::META);
 
-                if ctrl && self.buf.handle_ctrl_shortcut(cx, *key, shift, true, true) {
-                    return Propagation::Stop;
+                if ctrl {
+                    let mutating = matches!(
+                        key,
+                        Key::Char('x' | 'X' | 'v' | 'V' | 'z' | 'Z' | 'y' | 'Y')
+                    );
+                    if mutating && !editable {
+                        return Propagation::Stop;
+                    }
+                    if self.buf.handle_ctrl_shortcut(cx, *key, shift, true, true) {
+                        if mutating {
+                            self.after_edit(cx);
+                        }
+                        return Propagation::Stop;
+                    }
                 }
 
                 match key {
-                    Key::Enter => {
+                    Key::Enter if editable => {
                         self.buf.replace_selection("\n");
-                        cx.request_layout();
+                        self.after_edit(cx);
                         Propagation::Stop
                     }
                     Key::Left => {
-                        if self.buf.caret > 0 {
-                            self.buf.caret -= 1;
-                            if !shift {
-                                self.buf.anchor = self.buf.caret;
-                            }
-                        }
-                        cx.request_paint();
+                        let idx = self.buf.caret.saturating_sub(1);
+                        self.set_caret(idx, false, shift);
+                        self.goal_x = None;
+                        self.after_move(cx, bounds);
                         Propagation::Stop
                     }
                     Key::Right => {
-                        if self.buf.caret < self.buf.char_len() {
-                            self.buf.caret += 1;
-                            if !shift {
-                                self.buf.anchor = self.buf.caret;
+                        let idx = (self.buf.caret + 1).min(self.buf.char_len());
+                        self.set_caret(idx, false, shift);
+                        self.goal_x = None;
+                        self.after_move(cx, bounds);
+                        Propagation::Stop
+                    }
+                    Key::Up | Key::Down => {
+                        let r = self.caret_row();
+                        let target = if *key == Key::Up {
+                            r.checked_sub(1)
+                        } else {
+                            Some(r + 1).filter(|&n| n < self.rows.len())
+                        };
+                        if let Some(target) = target {
+                            let x = self.goal_x.unwrap_or_else(|| self.caret_x_in_row());
+                            let (idx, upstream) = self.col_in_row(target, x);
+                            self.set_caret(idx, upstream, shift);
+                            self.goal_x = Some(x);
+                            self.after_move(cx, bounds);
+                        }
+                        Propagation::Stop
+                    }
+                    Key::Home | Key::End => {
+                        if let Some(&row) = self.rows.get(self.caret_row()) {
+                            let start = self.lines[row.line].start;
+                            if *key == Key::Home {
+                                self.set_caret(start + row.start, false, shift);
+                            } else {
+                                let r = self.caret_row();
+                                let upstream = !self.is_last_row_of_line(r) && row.end > row.start;
+                                self.set_caret(start + row.end, upstream, shift);
+                            }
+                            self.goal_x = None;
+                            self.after_move(cx, bounds);
+                        }
+                        Propagation::Stop
+                    }
+                    Key::Backspace | Key::Delete if editable => {
+                        if self.buf.selection_chars().is_none() {
+                            if *key == Key::Backspace && self.buf.caret > 0 {
+                                self.buf.anchor = self.buf.caret - 1;
+                            } else if *key == Key::Delete && self.buf.caret < self.buf.char_len() {
+                                self.buf.anchor = self.buf.caret + 1;
+                            } else {
+                                return Propagation::Stop;
                             }
                         }
-                        cx.request_paint();
-                        Propagation::Stop
-                    }
-                    Key::Up => {
-                        let (row, col) = self.line_and_col(self.buf.caret);
-                        if row > 0 {
-                            let (start, prev_line, _) = &self.lines[row - 1];
-                            self.buf.caret = start + col.min(prev_line.chars().count());
-                            if !shift {
-                                self.buf.anchor = self.buf.caret;
-                            }
-                            cx.request_paint();
-                        }
-                        Propagation::Stop
-                    }
-                    Key::Down => {
-                        let (row, col) = self.line_and_col(self.buf.caret);
-                        if row + 1 < self.lines.len() {
-                            let (start, next_line, _) = &self.lines[row + 1];
-                            self.buf.caret = start + col.min(next_line.chars().count());
-                            if !shift {
-                                self.buf.anchor = self.buf.caret;
-                            }
-                            cx.request_paint();
-                        }
-                        Propagation::Stop
-                    }
-                    Key::Home => {
-                        let (row, _) = self.line_and_col(self.buf.caret);
-                        if let Some((start, _, _)) = self.lines.get(row) {
-                            self.buf.caret = *start;
-                            if !shift {
-                                self.buf.anchor = self.buf.caret;
-                            }
-                            cx.request_paint();
-                        }
-                        Propagation::Stop
-                    }
-                    Key::End => {
-                        let (row, _) = self.line_and_col(self.buf.caret);
-                        if let Some((start, line, _)) = self.lines.get(row) {
-                            self.buf.caret = start + line.chars().count();
-                            if !shift {
-                                self.buf.anchor = self.buf.caret;
-                            }
-                            cx.request_paint();
-                        }
-                        Propagation::Stop
-                    }
-                    Key::Backspace => {
-                        if self.buf.selection_chars().is_some() {
-                            self.buf.replace_selection("");
-                            cx.request_layout();
-                        } else if self.buf.caret > 0 {
-                            self.buf.anchor = self.buf.caret - 1;
-                            self.buf.replace_selection("");
-                            cx.request_layout();
-                        }
-                        Propagation::Stop
-                    }
-                    Key::Delete => {
-                        if self.buf.selection_chars().is_some() {
-                            self.buf.replace_selection("");
-                            cx.request_layout();
-                        } else if self.buf.caret < self.buf.char_len() {
-                            self.buf.anchor = self.buf.caret + 1;
-                            self.buf.replace_selection("");
-                            cx.request_layout();
-                        }
+                        self.buf.replace_selection("");
+                        self.after_edit(cx);
                         Propagation::Stop
                     }
                     _ => Propagation::Continue,
@@ -488,7 +991,11 @@ impl Widget for MultiLineTextBoxWidget {
             node.set_placeholder(self.placeholder.clone());
         }
         node.set_value(self.buf.cached_text.clone());
-        node.add_action(sagui_core::accesskit::Action::SetValue);
+        if self.read_only {
+            node.set_read_only();
+        } else {
+            node.add_action(sagui_core::accesskit::Action::SetValue);
+        }
         Some(node)
     }
 
@@ -500,14 +1007,14 @@ impl Widget for MultiLineTextBoxWidget {
         _bounds: Rect,
         state: NodeFlags,
     ) {
-        if state.contains(NodeFlags::DISABLED) {
+        if state.contains(NodeFlags::DISABLED) || self.read_only {
             return;
         }
-        if req.action == sagui_core::accesskit::Action::SetValue {
-            if let Some(sagui_core::accesskit::ActionData::Value(val)) = &req.data {
-                self.buf.set_full_text(val.to_string());
-                cx.request_layout();
-            }
+        if req.action == sagui_core::accesskit::Action::SetValue
+            && let Some(sagui_core::accesskit::ActionData::Value(val)) = &req.data
+        {
+            self.buf.set_full_text(val.to_string());
+            self.after_edit(cx);
         }
     }
 }

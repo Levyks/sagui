@@ -51,3 +51,440 @@ fn syntax_viewer_highlights_xml_across_lines_and_placeholders() {
     assert_ne!(ent.2, tag.2);
     assert_eq!(tag.3, FontFamily::Monospace);
 }
+
+// ---------------------------------------------------------------------------
+// MultiLineTextBox
+// ---------------------------------------------------------------------------
+
+use sagui_core::reactive::RwSignal;
+use sagui_core::render::{ApproximateTextMeasurer, TextMeasurer};
+use sagui_core::style::FontSpec;
+use sagui_core::tree::ViewExt;
+use sagui_widgets::multi_line_text_box;
+use std::cell::Cell;
+use std::rc::Rc;
+
+const CTRL: Modifiers = Modifiers::CTRL;
+const NONE: Modifiers = Modifiers::empty();
+
+/// `ApproximateTextMeasurer` metrics: proportional advance `0.56em`, monospace `0.6em`,
+/// line height `max(1.25em * 1.1, 1.3em)`.
+const FONT: f64 = 14.0;
+const PROP_W: f64 = FONT * 0.56;
+const MONO_W: f64 = FONT * 0.6;
+const LINE_H: f64 = FONT * 1.25 * 1.1;
+/// Text origin inside the box: padding (10, 8).
+const PAD_X: f64 = 10.0;
+const PAD_Y: f64 = 8.0;
+
+fn editor(
+    text: RwSignal<String>,
+    build: impl FnOnce(
+        sagui_widgets::multiline_textbox::MultiLineTextBox,
+    ) -> sagui_widgets::multiline_textbox::MultiLineTextBox,
+) -> (TestHarness, NodeId) {
+    let mut id = NodeId::default();
+    let app = TestHarness::new(
+        vstack((build(multi_line_text_box(text)).capture_id(&mut id),)).padding(10.0),
+    )
+    .with_size(600.0, 400.0);
+    (app, id)
+}
+
+fn focus(app: &mut TestHarness, id: NodeId) {
+    app.press_key(Key::Tab, NONE);
+    assert_eq!(app.focused(), Some(id));
+}
+
+/// Caret rectangles (1.5px wide fills) of the last frame.
+fn carets(app: &TestHarness) -> Vec<Rect> {
+    app.commands()
+        .iter()
+        .filter_map(|c| match c {
+            RenderCommand::FillRect { rect, .. } if (rect.width() - 1.5).abs() < 1e-6 => {
+                Some(*rect)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn textbox_language_paints_token_runs_in_monospace_at_char_offsets() {
+    let text = RwSignal::new("<a x=\"{{v}}\">t</a>".to_owned());
+    let (mut app, id) = editor(text, |b| b.language(SyntaxLanguage::Xml).size(400.0, 120.0));
+    let b = app.bounds_of(id);
+    let tag = find_text(&app, "<a");
+    let ph = find_text(&app, "{{v}}");
+    assert_eq!(tag.3, FontFamily::Monospace);
+    assert_eq!(ph.3, FontFamily::Monospace);
+    assert_ne!(tag.2, ph.2, "placeholder has its own color");
+    assert!((tag.1.x - (b.x0 + PAD_X)).abs() < 1e-6);
+    assert!(
+        (ph.1.x - tag.1.x - 6.0 * MONO_W).abs() < 1e-6,
+        "run at xs[6]"
+    );
+
+    // Clicking measures with the same monospace advance: land between '{' (col 6) and '{' (col 7).
+    focus(&mut app, id);
+    app.click_at(Point::new(ph.1.x + MONO_W * 0.9, b.y0 + PAD_Y + 4.0));
+    app.type_text("|");
+    assert_eq!(text.get(), "<a x=\"{|{v}}\">t</a>");
+}
+
+#[test]
+fn textbox_without_language_draws_whole_rows_in_system_font() {
+    let text = RwSignal::new("plain <a> {{v}}".to_owned());
+    let (app, _id) = editor(text, |b| b);
+    let row = find_text(&app, "plain <a> {{v}}");
+    assert_eq!(row.3, FontFamily::System);
+}
+
+#[test]
+fn textbox_language_is_reactive() {
+    let text = RwSignal::new("<a/>".to_owned());
+    let lang = RwSignal::new(SyntaxLanguage::Plain);
+    let (mut app, _id) = editor(text, |b| b.language(move || lang.get()));
+    let before = find_text(&app, "<a/>");
+    lang.set(SyntaxLanguage::Xml);
+    app.pump_frame();
+    let after = find_text(&app, "<a/>");
+    assert_ne!(before.2, after.2);
+}
+
+#[test]
+fn textbox_read_only_allows_selection_and_copy_but_no_edits() {
+    let text = RwSignal::new("alpha\nbeta".to_owned());
+    let (mut app, id) = editor(text, |b| b.read_only(true));
+    focus(&mut app, id);
+    assert!(carets(&app).is_empty(), "no caret in read-only mode");
+
+    app.type_text("x");
+    app.press_key(Key::Enter, NONE);
+    app.press_key(Key::Backspace, NONE);
+    app.press_key(Key::Delete, NONE);
+    assert_eq!(text.get(), "alpha\nbeta");
+
+    app.press_key(Key::Char('a'), CTRL);
+    app.press_key(Key::Char('c'), CTRL);
+    assert_eq!(app.clipboard_text().as_deref(), Some("alpha\nbeta"));
+
+    app.set_clipboard_text("PASTED");
+    app.press_key(Key::Char('v'), CTRL);
+    app.press_key(Key::Char('x'), CTRL);
+    app.press_key(Key::Char('z'), CTRL);
+    assert_eq!(text.get(), "alpha\nbeta");
+    assert_eq!(app.clipboard_text().as_deref(), Some("PASTED"));
+
+    // Keyboard selection still works: select "beta" with Down + Shift+End.
+    app.press_key(Key::Down, NONE);
+    app.press_key(Key::Home, NONE);
+    app.press_key(Key::End, Modifiers::SHIFT);
+    app.press_key(Key::Char('c'), CTRL);
+    assert_eq!(app.clipboard_text().as_deref(), Some("beta"));
+
+    // Context menu: Copy works, Paste is disabled.
+    let b = app.bounds_of(id);
+    app.right_click_at(Point::new(b.x0 + 30.0, b.y0 + 12.0));
+    assert!(app.has_open_popups());
+    let copy = find_text(&app, "Copy").1;
+    let paste = find_text(&app, "Paste").1;
+    app.set_clipboard_text("");
+    app.click_at(Point::new(copy.x + 2.0, copy.y + 4.0));
+    assert_eq!(app.clipboard_text().as_deref(), Some("beta"));
+    app.set_clipboard_text("PASTED");
+    app.right_click_at(Point::new(b.x0 + 30.0, b.y0 + 12.0));
+    app.click_at(Point::new(paste.x + 2.0, paste.y + 4.0));
+    assert_eq!(text.get(), "alpha\nbeta");
+}
+
+#[cfg(feature = "a11y")]
+#[test]
+fn textbox_read_only_is_reported_to_accessibility() {
+    use sagui_core::accesskit::{Action, Role};
+    let find = |ro: bool| {
+        let (app, _) = editor(RwSignal::new("x".to_owned()), |b| b.read_only(ro));
+        let tree = app.accessibility_tree();
+        let (_, node) = tree
+            .nodes
+            .into_iter()
+            .find(|(_, n)| n.role() == Role::MultilineTextInput)
+            .unwrap();
+        (node.is_read_only(), node.supports_action(Action::SetValue))
+    };
+    assert_eq!(find(true), (true, false));
+    assert_eq!(find(false), (false, true));
+}
+
+/// Wraps `ApproximateTextMeasurer`, counting how many chars are measured.
+#[derive(Clone)]
+struct CountingMeasurer(Rc<Cell<usize>>);
+
+impl TextMeasurer for CountingMeasurer {
+    fn measure_text(&self, text: &str, font_size: f64) -> Size {
+        self.0.set(self.0.get() + text.chars().count());
+        ApproximateTextMeasurer.measure_text(text, font_size)
+    }
+    fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
+        self.0.set(self.0.get() + text.chars().count());
+        ApproximateTextMeasurer.measure_text_styled(text, font_size, font)
+    }
+}
+
+#[test]
+fn textbox_long_line_measures_linearly_and_hit_tests_correctly() {
+    let line: String = (0..2000).map(|i| (b'a' + (i % 26) as u8) as char).collect();
+    let text = RwSignal::new(line.clone());
+    let measured = Rc::new(Cell::new(0));
+    let mut id = NodeId::default();
+    let mut app = TestHarness::new(
+        vstack((multi_line_text_box(text)
+            .size(400.0, 120.0)
+            .capture_id(&mut id),))
+        .padding(10.0),
+    )
+    .with_size(600.0, 400.0)
+    .with_text_measurer(CountingMeasurer(measured.clone()));
+    // O(n^2) prefix measuring would be ~2,000,000 chars.
+    assert!(measured.get() < 5_000, "measured {} chars", measured.get());
+
+    // Each edit re-measures at most a few chars (per-char widths are cached).
+    focus(&mut app, id);
+    let b = app.bounds_of(id);
+    measured.set(0);
+    app.click_at(Point::new(
+        b.x0 + PAD_X + 40.0 * PROP_W + 1.0,
+        b.y0 + PAD_Y + 4.0,
+    ));
+    app.type_text("|");
+    assert!(measured.get() < 200, "measured {} chars", measured.get());
+    let got = text.get();
+    assert_eq!(got.find('|'), Some(40), "caret hit-tested at col 40");
+
+    // End reveals the caret horizontally; typing lands at the very end.
+    app.press_key(Key::End, NONE);
+    app.type_text("Z");
+    assert!(text.get().ends_with('Z'));
+    let caret = carets(&app)[0];
+    assert!(
+        caret.x0 > b.x0 && caret.x1 < b.x1,
+        "caret {caret:?} visible in {b:?}"
+    );
+}
+
+#[test]
+fn textbox_word_wrap_rows_navigation_line_numbers_and_reflow() {
+    // Proportional advance 7.84px; view width = 200 - 20 padding - 34 gutter = 146px ≈ 18 chars.
+    let text = RwSignal::new("alpha beta gamma delta epsilon zeta eta theta\nshort".to_owned());
+    let (mut app, id) = editor(text, |b| {
+        b.word_wrap(true).line_numbers(true).size(200.0, 300.0)
+    });
+    let drawn: Vec<String> = app.drawn_texts().iter().map(|s| s.to_string()).collect();
+    assert!(drawn.contains(&"alpha beta gamma ".to_owned()), "{drawn:?}");
+    // The overflowing space hangs at the end of its row.
+    assert!(
+        drawn.contains(&"delta epsilon zeta ".to_owned()),
+        "{drawn:?}"
+    );
+    assert!(drawn.contains(&"eta theta".to_owned()), "{drawn:?}");
+    // Line numbers only on each logical line's first row.
+    assert_eq!(drawn.iter().filter(|t| t.trim() == "1").count(), 1);
+    assert_eq!(drawn.iter().filter(|t| t.trim() == "2").count(), 1);
+    let ln2 = find_text(&app, "  2").1;
+    let short = find_text(&app, "short").1;
+    assert!(
+        (ln2.y - short.y).abs() < 1e-6,
+        "number 2 on the row of `short`"
+    );
+
+    // Down moves by visual row; End stays on the visual row.
+    focus(&mut app, id);
+    app.press_key(Key::Char('a'), CTRL);
+    app.press_key(Key::Left, NONE);
+    for _ in 0..4 {
+        app.press_key(Key::Up, NONE);
+    }
+    app.press_key(Key::Home, NONE);
+    app.press_key(Key::Down, NONE);
+    app.type_text("^");
+    assert_eq!(
+        text.get(),
+        "alpha beta gamma ^delta epsilon zeta eta theta\nshort"
+    );
+    // Rewrapped: "^delta epsilon " / "zeta eta theta".
+    app.press_key(Key::End, NONE);
+    app.type_text("$");
+    assert!(
+        text.get()
+            .starts_with("alpha beta gamma ^delta epsilon $zeta"),
+        "{}",
+        text.get()
+    );
+
+    // Clicking the third row hit-tests into it.
+    let b = app.bounds_of(id);
+    let row3 = texts(&app)
+        .into_iter()
+        .find(|(t, ..)| t.starts_with("$zeta"))
+        .unwrap()
+        .1;
+    assert!(row3.y > b.y0 + PAD_Y + LINE_H * 1.5);
+    app.click_at(Point::new(row3.x + PROP_W * 1.2, row3.y + 4.0));
+    app.type_text("@");
+    assert!(text.get().contains("$@zeta"), "{}", text.get());
+
+    // Reflow on resize: a narrower box wraps into more rows.
+    let rows_before = app.drawn_texts().len();
+    let mut app = app.with_size(140.0, 400.0);
+    app.pump_frame();
+    assert!(
+        app.drawn_texts().len() > rows_before,
+        "{:?}",
+        app.drawn_texts()
+    );
+}
+
+#[test]
+fn textbox_char_breaks_words_longer_than_the_row() {
+    let text = RwSignal::new("x".repeat(60));
+    let (app, _id) = editor(text, |b| b.word_wrap(true).size(200.0, 300.0));
+    let rows: Vec<&str> = app.drawn_texts();
+    assert!(rows.len() >= 3, "{rows:?}");
+    assert_eq!(rows.iter().map(|r| r.len()).sum::<usize>(), 60);
+}
+
+#[test]
+fn textbox_horizontal_scroll_wheel_caret_and_fixed_gutter() {
+    let long = format!("start{}end", "-".repeat(150));
+    let text = RwSignal::new(format!("{long}\nline2"));
+    let (mut app, id) = editor(text, |b| b.line_numbers(true).size(300.0, 120.0));
+    let b = app.bounds_of(id);
+    let x0 = find_text(&app, "  1").1.x;
+    let start_x = texts(&app)
+        .into_iter()
+        .find(|(t, ..)| t.starts_with("start"))
+        .unwrap()
+        .1
+        .x;
+
+    // Shift+wheel scrolls horizontally; the gutter stays put.
+    app.wheel_at_with_modifiers(b.center(), 0.0, -2.0, Modifiers::SHIFT);
+    let scrolled = texts(&app)
+        .into_iter()
+        .find(|(t, ..)| t.contains("--"))
+        .unwrap();
+    assert!(scrolled.1.x < start_x, "{scrolled:?}");
+    assert_eq!(find_text(&app, "  1").1.x, x0);
+
+    // Native horizontal deltas scroll too (and back).
+    app.wheel_at(b.center(), 50.0, 0.0);
+    let back = texts(&app)
+        .into_iter()
+        .find(|(t, ..)| t.starts_with("start"))
+        .unwrap();
+    assert_eq!(back.1.x, start_x);
+
+    // Typing at the end keeps the caret visible horizontally.
+    focus(&mut app, id);
+    app.press_key(Key::Char('a'), CTRL);
+    app.press_key(Key::Up, NONE);
+    app.press_key(Key::End, NONE);
+    app.type_text("!");
+    let caret = carets(&app)[0];
+    assert!(
+        caret.x1 <= b.x1 && caret.x0 > b.x0 + 34.0,
+        "caret {caret:?} in {b:?}"
+    );
+    assert!(texts(&app).iter().any(|(t, ..)| t.ends_with("end!")));
+
+    // Home scrolls back to the start.
+    app.press_key(Key::Home, NONE);
+    assert!(
+        texts(&app)
+            .iter()
+            .any(|(t, p, ..)| t.starts_with("start") && p.x == start_x)
+    );
+}
+
+#[test]
+fn textbox_horizontal_scrollbar_drag_and_disabled_with_wrap() {
+    let text = RwSignal::new(format!("start{}", "y".repeat(200)));
+    let (mut app, id) = editor(text, |b| b.size(300.0, 120.0));
+    let b = app.bounds_of(id);
+    let x_of = |app: &TestHarness| texts(app)[0].1.x;
+    assert!(texts(&app)[0].0.starts_with("start"));
+    // Drag the thumb along the bottom track from the left to the right.
+    app.drag(
+        Point::new(b.x0 + 20.0, b.y1 - 5.0),
+        Point::new(b.x1 - 20.0, b.y1 - 5.0),
+    );
+    assert!(
+        !texts(&app)[0].0.contains("start"),
+        "{:?}",
+        app.drawn_texts()
+    );
+
+    let text = RwSignal::new("y ".repeat(100));
+    let (mut app, id) = editor(text, |b| b.word_wrap(true).size(300.0, 120.0));
+    let b = app.bounds_of(id);
+    let before = x_of(&app);
+    app.wheel_at_with_modifiers(b.center(), 0.0, -3.0, Modifiers::SHIFT);
+    app.wheel_at(b.center(), -3.0, 0.0);
+    assert_eq!(x_of(&app), before, "no horizontal scrolling while wrapping");
+}
+
+#[test]
+fn textbox_vertical_scroll_follows_caret() {
+    let text = RwSignal::new(
+        (1..=30)
+            .map(|i| format!("row{i}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    let (mut app, id) = editor(text, |b| b.size(300.0, 100.0));
+    focus(&mut app, id);
+    app.press_key(Key::Char('a'), CTRL);
+    app.press_key(Key::Right, NONE);
+    assert!(app.drawn_texts().contains(&"row30"));
+    app.press_key(Key::Enter, NONE);
+    app.type_text("new");
+    assert!(app.drawn_texts().contains(&"new"));
+    assert!(!app.drawn_texts().contains(&"row1"));
+}
+
+#[test]
+fn syntax_viewer_scrolls_horizontally_with_fixed_gutter() {
+    let code = format!("<root>{}</root>\n<b/>", "x".repeat(200));
+    let mut id = NodeId::default();
+    let mut app = TestHarness::new(
+        vstack((syntax_viewer(code)
+            .language(SyntaxLanguage::Xml)
+            .size(300.0, 120.0)
+            .capture_id(&mut id),))
+        .padding(4.0),
+    );
+    let b = app.bounds_of(id);
+    let gutter = find_text(&app, "  1").1;
+    let root = find_text(&app, "<root>").1;
+
+    app.wheel_at_with_modifiers(b.center(), 0.0, -3.0, Modifiers::SHIFT);
+    assert!(
+        !app.drawn_texts().contains(&"<root>"),
+        "scrolled past `<root>`"
+    );
+    assert_eq!(find_text(&app, "  1").1, gutter, "gutter does not scroll");
+
+    app.wheel_at(b.center(), 10.0, 0.0);
+    assert_eq!(find_text(&app, "<root>").1, root);
+
+    // Dragging the horizontal thumb to the far right reveals the closing tag.
+    app.drag(
+        Point::new(b.x0 + 60.0, b.y1 - 5.0),
+        Point::new(b.x1 + 50.0, b.y1 - 5.0),
+    );
+    assert!(
+        app.drawn_texts().contains(&"</root>"),
+        "{:?}",
+        app.drawn_texts()
+    );
+}
