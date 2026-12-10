@@ -337,7 +337,7 @@ impl Widget for TextBlockWidget {
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        let sample = cx.measure_text("MMMMMMMMMM", self.font_size);
+        let sample = cx.measure_text_styled("MMMMMMMMMM", self.font_size, &self.font);
         self.char_w = (sample.width / 10.0).max(self.font_size * 0.45);
         let raw_lines = wrap_lines(
             &self.display_text,
@@ -353,7 +353,7 @@ impl Widget for TextBlockWidget {
         let max_w = self
             .cached_lines
             .iter()
-            .map(|l| cx.measure_text(l, self.font_size).width)
+            .map(|l| cx.measure_text_styled(l, self.font_size, &self.font).width)
             .fold(0.0_f64, f64::max);
         let total_h = (self.cached_lines.len().max(1) as f64) * line_h;
         constraints.constrain(Size::new(max_w, total_h))
@@ -610,7 +610,7 @@ impl Widget for MarkupTextBlockWidget {
         self.run_rects.clear();
 
         for (idx, run) in self.runs.iter().enumerate() {
-            let sz = cx.measure_text(&run.text, self.font_size);
+            let sz = cx.measure_text_styled(&run.text, self.font_size, &run.font);
             if x > 0.0 && x + sz.width > max_w {
                 x = 0.0;
                 y += line_h;

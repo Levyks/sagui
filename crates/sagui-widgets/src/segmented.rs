@@ -18,6 +18,12 @@ pub struct SegmentedControl {
 
 /// Horizontal multi-option pill selector (e.g. `["Day", "Week", "Month"]`).
 /// Accepts static strings, signals, or closures for each option label.
+///
+/// The control measures to its content (each segment = label + padding). When the
+/// parent arranges it wider (stretching slot: dock fill, grid star cell, stretch
+/// alignment), the extra width is split evenly between the segments and labels are
+/// centered, so the pill background always ends at the last segment. Constrain it with
+/// `.width(..)` / a non-stretch alignment to keep the natural size.
 pub fn segmented_control(
     selected: RwSignal<usize>,
     options: impl IntoIterator<Item = impl IntoTextSource>,
@@ -77,14 +83,25 @@ impl View for SegmentedControl {
 
 impl SegmentedControlWidget {
     fn hit_segment(&self, bounds: Rect, x: f64) -> Option<usize> {
-        let mut cur = bounds.x0 + 3.0;
-        for (i, &w) in self.seg_widths.iter().enumerate() {
-            if x >= cur && x < cur + w {
-                return Some(i);
-            }
-            cur += w;
-        }
-        None
+        self.segment_rects(bounds)
+            .iter()
+            .position(|seg| x >= seg.x0 && x < seg.x1)
+    }
+
+    /// Segment rects, stretched evenly to fill `bounds` when it is wider than the content.
+    fn segment_rects(&self, bounds: Rect) -> Vec<Rect> {
+        let natural: f64 = self.seg_widths.iter().sum::<f64>() + 6.0;
+        let n = self.seg_widths.len().max(1) as f64;
+        let extra = ((bounds.width() - natural) / n).max(0.0);
+        let mut x = bounds.x0 + 3.0;
+        self.seg_widths
+            .iter()
+            .map(|&w| {
+                let seg = Rect::new(x, bounds.y0 + 3.0, x + w + extra, bounds.y1 - 3.0);
+                x = seg.x1;
+                seg
+            })
+            .collect()
     }
 }
 
@@ -174,9 +191,14 @@ impl Widget for SegmentedControlWidget {
         cx.fill_rounded_rect(RoundedRect::from_rect(bounds, 7.0), theme.surface_bg);
         cx.stroke_rounded_rect(RoundedRect::from_rect(bounds, 7.0), theme.border, 1.0);
 
-        let mut x = bounds.x0 + 3.0;
-        for (i, (opt, &w)) in self.options.iter().zip(self.seg_widths.iter()).enumerate() {
-            let seg = Rect::new(x, bounds.y0 + 3.0, x + w, bounds.y1 - 3.0);
+        let segs = self.segment_rects(bounds);
+        for (i, ((opt, &w), seg)) in self
+            .options
+            .iter()
+            .zip(self.seg_widths.iter())
+            .zip(segs)
+            .enumerate()
+        {
             let is_sel = i == self.cached_selected;
             if is_sel {
                 cx.fill_rounded_rect(RoundedRect::from_rect(seg, 5.0), theme.accent);
@@ -189,8 +211,9 @@ impl Widget for SegmentedControlWidget {
                 theme.text
             };
             let ty = seg.y0 + (seg.height() - self.line_height) * 0.5;
-            cx.draw_text(opt.clone(), Point::new(seg.x0 + 11.0, ty), 13.5, fg);
-            x += w;
+            // `w` is the label width + 22px padding; center it in the (stretched) segment.
+            let tx = seg.x0 + (seg.width() - (w - 22.0)) * 0.5;
+            cx.draw_text(opt.clone(), Point::new(tx, ty), 13.5, fg);
         }
     }
 

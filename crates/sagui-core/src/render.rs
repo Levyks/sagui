@@ -1,6 +1,6 @@
 use crate::color::{Brush, Color, StrokeStyle};
 use crate::geometry::{Affine, Point, Rect, RoundedRect, Size};
-use crate::style::{FontFamily, FontSpec, Theme};
+use crate::style::{FontFamily, FontSpec, FontWeight, Theme};
 use std::sync::Arc;
 
 /// Winding rule used when filling vector paths.
@@ -505,15 +505,21 @@ pub trait TextMeasurer {
     /// [`PaintCx::draw_text_styled`]).
     ///
     /// The default implementation delegates to [`measure_text`](Self::measure_text)
-    /// for proportional fonts and approximates [`FontFamily::Monospace`] as a fixed
-    /// `0.6em` advance per char; backends with a real font engine override it.
+    /// for proportional fonts, approximates [`FontFamily::Monospace`] as a fixed `0.6em`
+    /// advance per char, and widens [`FontWeight::Bold`] by 6%; backends with a real
+    /// font engine override it.
     fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
-        match font.family {
+        let size = match font.family {
             FontFamily::Monospace => Size::new(
                 text.chars().count() as f64 * font_size * 0.6,
                 self.measure_text("Ag", font_size).height,
             ),
             _ => self.measure_text(text, font_size),
+        };
+        if font.weight == FontWeight::Bold && font.family != FontFamily::Monospace {
+            Size::new(size.width * 1.06, size.height)
+        } else {
+            size
         }
     }
 }

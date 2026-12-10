@@ -270,7 +270,9 @@ impl Widget for LabelWidget {
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        self.text_size = cx.measure_text(&self.cached_text, self.font_size);
+        // Measure with the exact font (family + weight) used to paint, so bold or
+        // monospace labels don't overlap their siblings.
+        self.text_size = cx.measure_text_styled(&self.cached_text, self.font_size, &self.font);
         // MewUI contract: never report a desired size larger than the offered
         // constraints; painting clips overflow so the label never inks outside its
         // arranged bounds.

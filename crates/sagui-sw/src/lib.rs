@@ -158,6 +158,8 @@ pub struct SwashTextMeasurer {
     /// Lazily loaded system monospace font (same one `SoftwareRenderer` draws
     /// `FontFamily::Monospace` with); `Some(None)` = not available.
     mono: std::sync::Arc<std::sync::OnceLock<Option<FontData>>>,
+    /// Lazily loaded system bold font (same as `SoftwareRenderer` uses for bold).
+    bold: std::sync::Arc<std::sync::OnceLock<Option<FontData>>>,
 }
 
 impl SwashTextMeasurer {
@@ -165,6 +167,7 @@ impl SwashTextMeasurer {
         Self {
             font,
             mono: Default::default(),
+            bold: Default::default(),
         }
     }
 
@@ -204,6 +207,10 @@ impl TextMeasurer for SwashTextMeasurer {
             let mono = self.mono.get_or_init(load_monospace_system_font);
             // Same fallback as `SoftwareRenderer::resolve_font`.
             return Self::measure_with(mono.as_ref().or(self.font.as_ref()), text, font_size);
+        }
+        if font.weight == FontWeight::Bold {
+            let bold = self.bold.get_or_init(load_bold_system_font);
+            return Self::measure_with(bold.as_ref().or(self.font.as_ref()), text, font_size);
         }
         self.measure_text(text, font_size)
     }

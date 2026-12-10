@@ -111,6 +111,17 @@ impl TextMeasurer for WgpuTextMeasurer {
         let line_h = (metrics.ascent + metrics.descent + metrics.leading).max(px * 1.25) as f64;
         Size::new(width as f64, line_h)
     }
+
+    /// The wgpu renderer draws every family/weight with its single loaded font, so the
+    /// plain measurement is exact.
+    fn measure_text_styled(
+        &self,
+        text: &str,
+        font_size: f64,
+        _font: &sagui_core::style::FontSpec,
+    ) -> Size {
+        self.measure_text(text, font_size)
+    }
 }
 
 #[repr(C)]

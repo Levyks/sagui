@@ -488,3 +488,203 @@ fn syntax_viewer_scrolls_horizontally_with_fixed_gutter() {
         app.drawn_texts()
     );
 }
+
+// ---------------------------------------------------------------------------
+// Visual fixes reported by mdc-uap-requester
+// ---------------------------------------------------------------------------
+
+/// Each `DrawText` with the innermost clip active when it was recorded.
+fn texts_with_clip(app: &TestHarness) -> Vec<(String, Option<Rect>)> {
+    let mut stack: Vec<Rect> = Vec::new();
+    let mut out = Vec::new();
+    for c in app.commands() {
+        match c {
+            RenderCommand::PushClip(r) => stack.push(*r),
+            RenderCommand::PopClip => {
+                stack.pop();
+            }
+            RenderCommand::DrawText { text, .. } => out.push((text.clone(), stack.last().copied())),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Index of the gutter fill and of the outline stroke for the control at `b`.
+fn gutter_and_border(app: &TestHarness, b: Rect) -> (usize, usize) {
+    let cmds = app.commands();
+    let gutter = cmds
+        .iter()
+        .position(|c| {
+            matches!(c, RenderCommand::FillRoundedRect { rect, .. }
+                if (rect.rect().x0 - (b.x0 + 1.0)).abs() < 1e-6 && rect.rect().width() < 70.0)
+        })
+        .expect("gutter is a rounded fill");
+    assert!(
+        !cmds
+            .iter()
+            .any(|c| matches!(c, RenderCommand::FillRect { rect, .. }
+            if (rect.x0 - (b.x0 + 1.0)).abs() < 1e-6 && (rect.y0 - (b.y0 + 1.0)).abs() < 1e-6)),
+        "no square fill in the top-left corner"
+    );
+    let border = cmds
+        .iter()
+        .position(
+            |c| matches!(c, RenderCommand::StrokeRoundedRect { rect, .. } if rect.rect() == b),
+        )
+        .expect("outline stroke");
+    (gutter, border)
+}
+
+#[test]
+fn gutter_keeps_rounded_corners_and_border_paints_on_top() {
+    let text = RwSignal::new("a\nb".to_owned());
+    let (app, id) = editor(text, |b| b.line_numbers(true));
+    let (g, border) = gutter_and_border(&app, app.bounds_of(id));
+    assert!(g < border, "border stroked after the gutter");
+
+    let mut vid = NodeId::default();
+    let app = TestHarness::new(
+        vstack((syntax_viewer("x\ny")
+            .size(300.0, 100.0)
+            .capture_id(&mut vid),))
+        .padding(4.0),
+    );
+    let (g, border) = gutter_and_border(&app, app.bounds_of(vid));
+    assert!(g < border, "border stroked after the gutter");
+}
+
+#[test]
+fn scrolled_text_is_clipped_to_the_content_rect() {
+    let body = (0..40)
+        .map(|i| format!("line{i}-{}", "w".repeat(80)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let text = RwSignal::new(body.clone());
+    let (mut app, id) = editor(text, |b| b.line_numbers(true).size(300.0, 150.0));
+    let b = app.bounds_of(id);
+    app.wheel_at(b.center(), 0.0, -1.3);
+    app.wheel_at_with_modifiers(b.center(), 0.0, -1.0, Modifiers::SHIFT);
+    let rows: Vec<_> = texts_with_clip(&app)
+        .into_iter()
+        .filter(|(t, _)| t.contains('w'))
+        .collect();
+    assert!(!rows.is_empty());
+    for (t, clip) in rows {
+        let clip = clip.unwrap_or_else(|| panic!("{t:?} unclipped"));
+        assert!(clip.y0 >= b.y0 + PAD_Y - 1e-6, "{clip:?} vs {b:?}");
+        assert!(clip.y1 <= b.y1 - PAD_Y + 1e-6, "{clip:?} vs {b:?}");
+        assert!(clip.x1 <= b.x1 - PAD_X + 1e-6, "{clip:?} vs {b:?}");
+        assert!(
+            clip.x0 >= b.x0 + 34.0,
+            "text stays right of the gutter: {clip:?}"
+        );
+    }
+
+    let mut vid = NodeId::default();
+    let mut app = TestHarness::new(
+        vstack((syntax_viewer(body).size(300.0, 150.0).capture_id(&mut vid),)).padding(4.0),
+    );
+    let b = app.bounds_of(vid);
+    app.wheel_at(b.center(), 0.0, -1.3);
+    for (t, clip) in texts_with_clip(&app) {
+        let clip = clip.unwrap_or_else(|| panic!("{t:?} unclipped"));
+        assert!(clip.y0 >= b.y0 + 8.0 - 1e-6 && clip.y1 <= b.y1 - 8.0 + 1e-6);
+        if t.contains('w') {
+            assert!(clip.x1 <= b.x1 - 10.0 + 1e-6 && clip.x0 >= b.x0 + 42.0);
+        }
+    }
+}
+
+#[test]
+fn segmented_control_stretches_segments_across_its_bounds() {
+    use sagui_widgets::segmented_control;
+    let sel = RwSignal::new(0usize);
+    let mut id = NodeId::default();
+    let mut app = TestHarness::new(
+        vstack((segmented_control(sel, ["A", "B", "C"])
+            .frame_width(360.0)
+            .capture_id(&mut id),))
+        .padding(10.0),
+    )
+    .with_size(500.0, 200.0);
+    let b = app.bounds_of(id);
+    assert!((b.width() - 360.0).abs() < 1e-6);
+    // Far right of the pill is the last segment (not dead background).
+    app.click_at(Point::new(b.x1 - 6.0, b.center().y));
+    assert_eq!(sel.get(), 2);
+    let sel_rect = app
+        .commands()
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            RenderCommand::FillRoundedRect { rect, .. }
+                if rect.rect().y0 > b.y0 + 1.0 && rect.rect() != b =>
+            {
+                Some(rect.rect())
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!((sel_rect.x1 - (b.x1 - 3.0)).abs() < 1e-6, "{sel_rect:?}");
+    assert!(
+        (sel_rect.width() - 118.0).abs() < 1e-6,
+        "even thirds: {sel_rect:?}"
+    );
+    // Labels are centered in their segment.
+    let c = find_text(&app, "C").1;
+    assert!(c.x > sel_rect.x0 + 40.0 && c.x < sel_rect.x1 - 40.0);
+}
+
+#[test]
+fn button_and_text_inputs_share_default_height() {
+    use sagui_widgets::{button, combo_box, hstack, password_box, text_box};
+    let (mut a, mut b, mut c, mut d) = Default::default();
+    let app = TestHarness::new(
+        hstack((
+            button("Send").capture_id(&mut a),
+            text_box(RwSignal::new(String::new())).capture_id(&mut b),
+            combo_box(RwSignal::new(0), vec!["x".to_owned()]).capture_id(&mut c),
+            password_box(RwSignal::new(String::new())).capture_id(&mut d),
+        ))
+        .spacing(8.0),
+    )
+    .with_size(900.0, 200.0);
+    let h = app.bounds_of(a).height();
+    for id in [b, c, d] {
+        assert!(
+            (app.bounds_of(id).height() - h).abs() < 1e-6,
+            "{h} vs {:?}",
+            app.bounds_of(id)
+        );
+    }
+    let expected = ApproximateTextMeasurer
+        .measure_text("Ag", sagui_widgets::metrics::CONTROL_FONT_SIZE)
+        .height
+        + 2.0 * sagui_widgets::metrics::CONTROL_PADDING_Y;
+    assert!((h - expected).abs() < 1e-6);
+}
+
+#[test]
+fn bold_label_is_measured_with_the_bold_font() {
+    use sagui_widgets::{hstack, label};
+    let (mut regular, mut bold, mut next) = Default::default();
+    let app = TestHarness::new(vstack((
+        label("arg0 template")
+            .font_size(14.0)
+            .capture_id(&mut regular),
+        hstack((
+            label("arg0 template")
+                .bold()
+                .font_size(14.0)
+                .capture_id(&mut bold),
+            label("...").capture_id(&mut next),
+        ))
+        .spacing(8.0),
+    )));
+    let w_regular = app.bounds_of(regular).width();
+    let w_bold = app.bounds_of(bold).width();
+    assert!(w_bold > w_regular, "{w_bold} > {w_regular}");
+    let gap = app.bounds_of(next).x0 - app.bounds_of(bold).x1;
+    assert!((gap - 8.0).abs() < 1e-6);
+}

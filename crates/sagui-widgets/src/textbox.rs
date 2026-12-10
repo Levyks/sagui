@@ -1,4 +1,5 @@
 use crate::label::{IntoTextSource, TextSource};
+use crate::metrics::{CONTROL_FONT_SIZE, CONTROL_PADDING_Y};
 use crate::text_edit::SingleLineEditor;
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
@@ -31,9 +32,9 @@ pub fn text_box(text: RwSignal<String>) -> TextBox {
         text,
         placeholder: "".into_text_source(),
         placeholder_key: None,
-        font_size: 14.0,
+        font_size: CONTROL_FONT_SIZE,
         width: 240.0.into_reactive(),
-        padding: Insets::new(10.0, 7.0, 10.0, 7.0),
+        padding: Insets::new(10.0, CONTROL_PADDING_Y, 10.0, CONTROL_PADDING_Y),
         clearable: false.into_reactive(),
         validation_error: None,
     }

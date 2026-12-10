@@ -1,4 +1,5 @@
 use crate::label::{IntoTextSource, TextSource};
+use crate::metrics::{CONTROL_FONT_SIZE, CONTROL_PADDING_Y};
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
@@ -26,8 +27,8 @@ pub fn button(text: impl IntoTextSource) -> Button {
     Button {
         text: text.into_text_source(),
         text_key: None,
-        font_size: 15.0.into_reactive(),
-        padding: Insets::new(16.0, 9.0, 16.0, 9.0).into_reactive(),
+        font_size: CONTROL_FONT_SIZE.into_reactive(),
+        padding: Insets::new(16.0, CONTROL_PADDING_Y, 16.0, CONTROL_PADDING_Y).into_reactive(),
         corner_radius: 6.0.into_reactive(),
         disabled: None,
         on_click: None,
@@ -89,7 +90,7 @@ impl View for Button {
         let view = ButtonWidget {
             source: self,
             text,
-            font_size: 15.0,
+            font_size: CONTROL_FONT_SIZE,
             padding: Insets::ZERO,
             corner_radius: 6.0,
             layout_changed: false,
@@ -149,6 +150,9 @@ impl Widget for ButtonWidget {
         constraints: BoxConstraints,
     ) -> Size {
         self.text_size = cx.measure_text(&self.text, self.font_size);
+        // Height from the font's line box (not the label's glyphs) so every button with
+        // the same font has the same height as `text_box` / `combo_box`.
+        self.text_size.height = cx.measure_text("Ag", self.font_size).height;
         // MewUI contract: a leaf control never reports a desired size larger than the
         // constraints it was offered; painting clips the text to the arranged bounds
         // so the control can never ink outside them.

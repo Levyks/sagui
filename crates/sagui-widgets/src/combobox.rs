@@ -1,4 +1,5 @@
 use crate::menu::{MenuItem, popup_menu};
+use crate::metrics::{CONTROL_FONT_SIZE, CONTROL_PADDING_Y};
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
@@ -198,7 +199,7 @@ impl Widget for ComboBoxWidget {
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        let h = cx.measure_text("Ag", 14.0).height + 14.0;
+        let h = cx.measure_text("Ag", CONTROL_FONT_SIZE).height + 2.0 * CONTROL_PADDING_Y;
         Size::new(self.width.min(constraints.max.width), h)
     }
 

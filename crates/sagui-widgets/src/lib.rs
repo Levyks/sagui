@@ -27,6 +27,7 @@ pub mod label;
 pub mod listbox;
 pub mod managed_dialogs;
 pub mod menu;
+pub mod metrics;
 pub mod misc;
 pub mod multiline_textbox;
 pub mod nav_view;
