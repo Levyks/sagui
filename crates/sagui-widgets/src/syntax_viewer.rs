@@ -2,6 +2,7 @@
 //! (see [`crate::syntax`]), `{{placeholder}}` highlighting, line numbers, and scrolling
 //! (equivalent to MewUI's `Controls/SyntaxViewer`).
 
+use crate::multiline_textbox::paint_gutter;
 use crate::scroll::{Scrollbar, ScrollbarOutcome};
 pub use crate::syntax::SyntaxLanguage;
 use crate::syntax::{self, TokenKind, token_color};
@@ -271,46 +272,53 @@ impl Widget for SyntaxViewerWidget {
         let theme = *cx.theme();
         let rr = RoundedRect::from_rect(bounds, 6.0);
         cx.fill_rounded_rect(rr, theme.surface_bg);
-        cx.stroke_rounded_rect(rr, theme.border, 1.0);
 
         let gutter_w = self.gutter_w();
-        let inner = bounds.inset(-1.0);
+        if self.line_numbers {
+            paint_gutter(
+                cx,
+                bounds,
+                6.0,
+                bounds.x0 + gutter_w,
+                theme.surface_alt_bg,
+                theme.surface_bg,
+            );
+        }
+        // Border on top of the gutter so the rounded outline stays intact.
+        cx.stroke_rounded_rect(rr, theme.border, 1.0);
+
         let first = (self.scroll_y / self.line_height).floor().max(0.0) as usize;
         let visible = (bounds.height() / self.line_height).ceil() as usize + 2;
         let last = (first + visible).min(self.lines.len());
         let mono = FontSpec::new(FontFamily::Monospace, FontWeight::Normal);
-        // Code scrolls horizontally underneath the fixed gutter.
+        // Content rect (inside the 8px vertical / 10px horizontal padding). Code scrolls
+        // horizontally underneath the fixed gutter and never paints over the border.
+        let (top, bottom) = (bounds.y0 + 8.0, (bounds.y1 - 8.0).max(bounds.y0 + 8.0));
         let code_clip = Rect::new(
-            (bounds.x0 + gutter_w).min(inner.x1),
-            inner.y0,
-            inner.x1,
-            inner.y1,
+            (bounds.x0 + gutter_w + 8.0).min(bounds.x1),
+            top,
+            (bounds.x1 - 10.0).max(bounds.x0 + gutter_w + 8.0),
+            bottom,
         );
         let text_x = bounds.x0 + gutter_w + 10.0 - self.scroll_x;
 
-        cx.with_clip(inner, |cx| {
-            if self.line_numbers {
-                cx.fill_rect(
-                    Rect::new(
-                        bounds.x0 + 1.0,
-                        bounds.y0 + 1.0,
-                        bounds.x0 + gutter_w,
-                        bounds.y1 - 1.0,
-                    ),
-                    theme.surface_alt_bg,
-                );
-                for idx in first..last {
-                    let y = bounds.y0 + 8.0 + idx as f64 * self.line_height - self.scroll_y;
-                    cx.draw_text_styled(
-                        format!("{:>3}", idx + 1),
-                        Point::new(bounds.x0 + 6.0, y),
-                        self.font_size,
-                        mono.clone(),
-                        theme.muted_text,
-                    );
-                }
-            }
-        });
+        if self.line_numbers {
+            cx.with_clip(
+                Rect::new(bounds.x0 + 1.0, top, bounds.x0 + gutter_w, bottom),
+                |cx| {
+                    for idx in first..last {
+                        let y = bounds.y0 + 8.0 + idx as f64 * self.line_height - self.scroll_y;
+                        cx.draw_text_styled(
+                            format!("{:>3}", idx + 1),
+                            Point::new(bounds.x0 + 6.0, y),
+                            self.font_size,
+                            mono.clone(),
+                            theme.muted_text,
+                        );
+                    }
+                },
+            );
+        }
         cx.with_clip(code_clip, |cx| {
             for (idx, tokens) in self.lines.iter().enumerate().take(last).skip(first) {
                 let y = bounds.y0 + 8.0 + idx as f64 * self.line_height - self.scroll_y;

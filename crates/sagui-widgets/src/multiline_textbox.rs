@@ -657,6 +657,36 @@ impl MultiLineTextBoxWidget {
     }
 }
 
+/// Fills a line-number gutter from the left edge of a rounded box (radius `radius`) to
+/// `right_x`, keeping the box's left corners rounded and its right edge square.
+///
+/// Only uses rounded-rect/rect fills (supported exactly by every backend): the gutter is
+/// a fully rounded rect that overshoots `right_x` by the radius, and the overshoot is
+/// painted back with `bg`. Paint the border stroke afterwards.
+pub(crate) fn paint_gutter(
+    cx: &mut PaintCx<'_>,
+    bounds: Rect,
+    radius: f64,
+    right_x: f64,
+    gutter: Color,
+    bg: Color,
+) {
+    let inner = bounds.inset(-1.0);
+    let r = (radius - 1.0).max(0.0);
+    let right_x = right_x.min(inner.x1);
+    if right_x <= inner.x0 {
+        return;
+    }
+    let over = (right_x + r).min(inner.x1);
+    cx.fill_rounded_rect(
+        RoundedRect::from_rect(Rect::new(inner.x0, inner.y0, over, inner.y1), r),
+        gutter,
+    );
+    if over > right_x {
+        cx.fill_rect(Rect::new(right_x, inner.y0, over, inner.y1), bg);
+    }
+}
+
 impl Widget for MultiLineTextBoxWidget {
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
@@ -722,39 +752,41 @@ impl Widget for MultiLineTextBoxWidget {
         } else {
             (theme.border, 1.0)
         };
-        cx.stroke_rounded_rect(rr, border_color, border_w);
 
-        let inner_clip = Rect::new(
-            bounds.x0 + 2.0,
-            bounds.y0 + 2.0,
-            (bounds.x1 - 2.0).max(bounds.x0 + 2.0),
-            (bounds.y1 - 2.0).max(bounds.y0 + 2.0),
-        );
         let gutter_w = self.gutter_w();
         let font = self.font();
-        // Text scrolls horizontally underneath a fixed gutter.
-        let text_clip = if self.line_numbers {
-            Rect::new(
-                (bounds.x0 + gutter_w + 4.0).min(inner_clip.x1),
-                inner_clip.y0,
-                inner_clip.x1,
-                inner_clip.y1,
-            )
-        } else {
-            inner_clip
-        };
+        if self.line_numbers {
+            paint_gutter(
+                cx,
+                bounds,
+                6.0,
+                bounds.x0 + gutter_w + 4.0,
+                theme.surface_alt_bg,
+                theme.surface_bg,
+            );
+        }
+        // Border on top of the gutter so the rounded outline stays intact.
+        cx.stroke_rounded_rect(rr, border_color, border_w);
 
-        cx.with_clip(inner_clip, |cx| {
-            if self.line_numbers {
-                cx.fill_rect(
-                    Rect::new(
-                        bounds.x0 + 1.0,
-                        bounds.y0 + 1.0,
-                        bounds.x0 + gutter_w + 4.0,
-                        bounds.y1 - 1.0,
-                    ),
-                    theme.surface_alt_bg,
-                );
+        // Content rect: bounds minus padding (rows never paint over the border/padding).
+        let content = Rect::new(
+            bounds.x0 + self.padding.x0,
+            bounds.y0 + self.padding.y0,
+            (bounds.x1 - self.padding.x1).max(bounds.x0 + self.padding.x0),
+            (bounds.y1 - self.padding.y1).max(bounds.y0 + self.padding.y0),
+        );
+        // Text scrolls horizontally underneath the fixed gutter; 2px of slack on the
+        // left keeps a caret at column 0 fully visible.
+        let text_clip = Rect::new(
+            (self.text_left(bounds) - 2.0).min(content.x1),
+            content.y0,
+            content.x1,
+            content.y1,
+        );
+
+        if self.line_numbers {
+            let numbers_clip = Rect::new(bounds.x0 + 1.0, content.y0, text_clip.x0, content.y1);
+            cx.with_clip(numbers_clip, |cx| {
                 let base_y = bounds.y0 + self.padding.y0 - self.scroll_y;
                 for (r, row) in self.rows.iter().enumerate() {
                     let y = base_y + r as f64 * self.line_height;
@@ -769,8 +801,8 @@ impl Widget for MultiLineTextBoxWidget {
                         theme.muted_text,
                     );
                 }
-            }
-        });
+            });
+        }
 
         cx.with_clip(text_clip, |cx| {
             if self.buf.cached_text.is_empty() && !self.placeholder.is_empty() {
