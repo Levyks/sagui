@@ -689,7 +689,7 @@ impl Drop for GdiCanvas {
 pub struct GdiTextMeasurer {
     mem_dc: HDC,
     default_family: String,
-    font_cache: RefCell<HashMap<i32, HFONT>>,
+    font_cache: RefCell<HashMap<(String, i32, bool), HFONT>>,
 }
 
 impl GdiTextMeasurer {
@@ -710,6 +710,19 @@ impl GdiTextMeasurer {
     }
 
     pub fn measure_text(&self, text: &str, font_size: f32) -> SizeF {
+        let family = self.default_family.clone();
+        self.measure_text_styled(text, font_size, &family, false)
+    }
+
+    /// Measures `text` with an explicit font family and bold flag (same font
+    /// selection as [`GdiCanvas::draw_text_styled`]).
+    pub fn measure_text_styled(
+        &self,
+        text: &str,
+        font_size: f32,
+        family: &str,
+        bold: bool,
+    ) -> SizeF {
         if text.is_empty() {
             return SizeF::new(0.0, font_size * 1.3);
         }
@@ -718,8 +731,8 @@ impl GdiTextMeasurer {
         let font = {
             let mut cache = self.font_cache.borrow_mut();
             *cache
-                .entry(px)
-                .or_insert_with(|| create_gdi_font(&self.default_family, px, false))
+                .entry((family.to_owned(), px, bold))
+                .or_insert_with(|| create_gdi_font(family, px, bold))
         };
         let wide = encode_utf16(text);
         let mut sz = SIZE { cx: 0, cy: 0 };

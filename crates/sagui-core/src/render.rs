@@ -1,6 +1,6 @@
 use crate::color::{Brush, Color, StrokeStyle};
 use crate::geometry::{Affine, Point, Rect, RoundedRect, Size};
-use crate::style::{FontSpec, Theme};
+use crate::style::{FontFamily, FontSpec, Theme};
 use std::sync::Arc;
 
 /// Winding rule used when filling vector paths.
@@ -500,6 +500,22 @@ pub trait TextMeasurer {
     fn set_language_tag(&mut self, _language_tag: Option<&str>) {}
 
     fn measure_text(&self, text: &str, font_size: f64) -> Size;
+
+    /// Measures `text` drawn with an explicit [`FontSpec`] (matching
+    /// [`PaintCx::draw_text_styled`]).
+    ///
+    /// The default implementation delegates to [`measure_text`](Self::measure_text)
+    /// for proportional fonts and approximates [`FontFamily::Monospace`] as a fixed
+    /// `0.6em` advance per char; backends with a real font engine override it.
+    fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
+        match font.family {
+            FontFamily::Monospace => Size::new(
+                text.chars().count() as f64 * font_size * 0.6,
+                self.measure_text("Ag", font_size).height,
+            ),
+            _ => self.measure_text(text, font_size),
+        }
+    }
 }
 
 impl TextMeasurer for Box<dyn TextMeasurer> {
@@ -509,6 +525,10 @@ impl TextMeasurer for Box<dyn TextMeasurer> {
 
     fn measure_text(&self, text: &str, font_size: f64) -> Size {
         (**self).measure_text(text, font_size)
+    }
+
+    fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
+        (**self).measure_text_styled(text, font_size, font)
     }
 }
 
@@ -558,7 +578,10 @@ impl<'a> PaintCx<'a> {
     /// Attaches the tree's published frame diagnostics snapshot. The tree sets this
     /// during every paint pass so diagnostics widgets read one coherent completed
     /// frame without touching the reactive graph.
-    pub fn with_diagnostics(mut self, diagnostics: &'a crate::diagnostics::FramePerformanceStats) -> Self {
+    pub fn with_diagnostics(
+        mut self,
+        diagnostics: &'a crate::diagnostics::FramePerformanceStats,
+    ) -> Self {
         self.diagnostics = diagnostics;
         self
     }

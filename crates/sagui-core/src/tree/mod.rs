@@ -202,6 +202,17 @@ impl<'a> Cx<'a> {
     pub fn measure_text(&self, text: &str, font_size: f64) -> Size {
         self.text_measurer.measure_text(text, font_size)
     }
+
+    /// Measures `text` with an explicit font (see [`TextMeasurer::measure_text_styled`]).
+    pub fn measure_text_styled(
+        &self,
+        text: &str,
+        font_size: f64,
+        font: &crate::style::FontSpec,
+    ) -> Size {
+        self.text_measurer
+            .measure_text_styled(text, font_size, font)
+    }
 }
 
 /// Context passed into `Widget::measure` and `Widget::arrange`.
@@ -220,6 +231,18 @@ impl<'a> TreeLayoutCx<'a> {
 
     pub fn measure_text(&self, text: &str, font_size: f64) -> Size {
         self.tree.text_measurer.measure_text(text, font_size)
+    }
+
+    /// Measures `text` with an explicit font (see [`TextMeasurer::measure_text_styled`]).
+    pub fn measure_text_styled(
+        &self,
+        text: &str,
+        font_size: f64,
+        font: &crate::style::FontSpec,
+    ) -> Size {
+        self.tree
+            .text_measurer
+            .measure_text_styled(text, font_size, font)
     }
 
     pub fn dpi_scale(&self) -> f64 {

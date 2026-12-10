@@ -7,7 +7,7 @@
 use sagui_core::color::Color;
 use sagui_core::geometry::{Rect, Size};
 use sagui_core::render::{RenderCommand, RenderList, Renderer, TextMeasurer};
-use sagui_core::style::{FontFamily, FontWeight};
+use sagui_core::style::{FontFamily, FontSpec, FontWeight};
 use tiny_gdi::{GdiCanvas, GdiTextMeasurer as NativeTextMeasurer, RectF, Rgba};
 
 #[inline]
@@ -28,6 +28,7 @@ fn to_rect_f(r: Rect) -> RectF {
 /// `sagui_core::render::TextMeasurer` backed by Win32 `GetTextExtentPoint32W`.
 pub struct GdiTextMeasurer {
     inner: Option<NativeTextMeasurer>,
+    default_family: String,
 }
 
 impl Default for GdiTextMeasurer {
@@ -40,6 +41,7 @@ impl GdiTextMeasurer {
     pub fn new() -> Self {
         Self {
             inner: NativeTextMeasurer::new().ok(),
+            default_family: "Segoe UI".to_owned(),
         }
     }
 
@@ -49,6 +51,7 @@ impl GdiTextMeasurer {
                 Some(f) => NativeTextMeasurer::with_family(f).ok(),
                 None => NativeTextMeasurer::new().ok(),
             },
+            default_family: family.unwrap_or("Segoe UI").to_owned(),
         }
     }
 }
@@ -62,6 +65,32 @@ impl TextMeasurer for GdiTextMeasurer {
             let char_count = text.chars().count() as f64;
             Size::new(char_count * font_size * 0.56, font_size * 1.25)
         }
+    }
+
+    fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
+        let Some(m) = &self.inner else {
+            let per_char = if font.family == FontFamily::Monospace {
+                0.6
+            } else {
+                0.56
+            };
+            return Size::new(
+                text.chars().count() as f64 * font_size * per_char,
+                font_size * 1.25,
+            );
+        };
+        let family = match &font.family {
+            FontFamily::System => self.default_family.as_str(),
+            FontFamily::Monospace => "Consolas",
+            FontFamily::Named(n) => n.as_ref(),
+        };
+        let sz = m.measure_text_styled(
+            text,
+            font_size as f32,
+            family,
+            font.weight == FontWeight::Bold,
+        );
+        Size::new(sz.width as f64, sz.height as f64)
     }
 }
 

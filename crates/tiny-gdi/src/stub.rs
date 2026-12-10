@@ -73,4 +73,13 @@ impl GdiTextMeasurer {
             font_size * 1.25,
         )
     }
+    pub fn measure_text_styled(
+        &self,
+        text: &str,
+        font_size: f32,
+        _family: &str,
+        _bold: bool,
+    ) -> SizeF {
+        self.measure_text(text, font_size)
+    }
 }

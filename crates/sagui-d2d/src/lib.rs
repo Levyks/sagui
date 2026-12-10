@@ -10,7 +10,7 @@ mod win32 {
     use sagui_core::color::Color;
     use sagui_core::geometry::{Rect, Size};
     use sagui_core::render::{RenderCommand, RenderList, Renderer, TextMeasurer};
-    use sagui_core::style::{FontFamily, FontWeight};
+    use sagui_core::style::{FontFamily, FontSpec, FontWeight};
     use std::cell::RefCell;
     use windows::Foundation::Numerics::Vector2 as D2D_POINT_2F;
     use windows::Win32::Foundation::HWND;
@@ -94,7 +94,7 @@ mod win32 {
         dwrite: Option<IDWriteFactory>,
         default_family: String,
         language_tag: String,
-        formats: RefCell<FxHashMap<u32, IDWriteTextFormat>>,
+        formats: RefCell<FxHashMap<(String, u32, bool), IDWriteTextFormat>>,
     }
 
     impl Default for D2dTextMeasurer {
@@ -134,6 +134,21 @@ mod win32 {
         }
 
         fn measure_text(&self, text: &str, font_size: f64) -> Size {
+            self.measure_with(text, font_size, &self.default_family, false)
+        }
+
+        fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
+            let family = match &font.family {
+                FontFamily::System => self.default_family.as_str(),
+                FontFamily::Monospace => "Consolas",
+                FontFamily::Named(n) => n.as_ref(),
+            };
+            self.measure_with(text, font_size, family, font.weight == FontWeight::Bold)
+        }
+    }
+
+    impl D2dTextMeasurer {
+        fn measure_with(&self, text: &str, font_size: f64, family: &str, bold: bool) -> Size {
             if text.is_empty() {
                 return Size::new(0.0, font_size * 1.3);
             }
@@ -143,18 +158,18 @@ mod win32 {
                     font_size * 1.25,
                 );
             };
-            let key = (font_size * 10.0).round().max(10.0) as u32;
+            let key = (
+                family.to_owned(),
+                (font_size * 10.0).round().max(10.0) as u32,
+                bold,
+            );
             let fmt = {
                 let mut cache = self.formats.borrow_mut();
                 if let Some(existing) = cache.get(&key) {
                     existing.clone()
-                } else if let Some(created) = create_text_format(
-                    dwrite,
-                    &self.default_family,
-                    font_size as f32,
-                    false,
-                    &self.language_tag,
-                ) {
+                } else if let Some(created) =
+                    create_text_format(dwrite, family, font_size as f32, bold, &self.language_tag)
+                {
                     cache.insert(key, created.clone());
                     created
                 } else {
