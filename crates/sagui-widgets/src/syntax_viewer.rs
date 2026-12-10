@@ -2,11 +2,11 @@
 //! (see [`crate::syntax`]), `{{placeholder}}` highlighting, line numbers, and scrolling
 //! (equivalent to MewUI's `Controls/SyntaxViewer`).
 
-use crate::scroll::{ScrollbarOutcome, VScrollbar};
+use crate::scroll::{Scrollbar, ScrollbarOutcome};
 pub use crate::syntax::SyntaxLanguage;
 use crate::syntax::{self, TokenKind, token_color};
 use rustc_hash::FxHashSet;
-use sagui_core::event::{Event, Propagation};
+use sagui_core::event::{Event, Modifiers, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
@@ -64,15 +64,19 @@ struct SyntaxViewerWidget {
     language: SyntaxLanguage,
     lines: Vec<Vec<(String, TokenKind, usize)>>,
     char_w: f64,
+    /// Longest line, in chars.
+    max_cols: usize,
     line_numbers: bool,
     width: f64,
     height: f64,
     font_size: f64,
     layout_changed: bool,
     line_height: f64,
+    scroll_x: f64,
     scroll_y: f64,
-    viewport_h: f64,
-    scrollbar: VScrollbar,
+    viewport: Size,
+    scrollbar: Scrollbar,
+    hbar: Scrollbar,
 }
 
 /// Tokenizes `code` into per-line `(text, kind, start_col)` runs for painting.
@@ -105,15 +109,18 @@ impl View for SyntaxViewer {
                 language: SyntaxLanguage::Rust,
                 lines: Vec::new(),
                 char_w: 7.8,
+                max_cols: 0,
                 line_numbers: true,
                 width: 480.0,
                 height: 220.0,
                 font_size: 13.0,
                 layout_changed: false,
                 line_height: 19.5,
+                scroll_x: 0.0,
                 scroll_y: 0.0,
-                viewport_h: 220.0,
-                scrollbar: VScrollbar::default(),
+                viewport: Size::new(480.0, 220.0),
+                scrollbar: Scrollbar::default(),
+                hbar: Scrollbar::horizontal(),
             },
             SmallVec::new(),
         )
@@ -121,12 +128,73 @@ impl View for SyntaxViewer {
 }
 
 impl SyntaxViewerWidget {
+    fn gutter_w(&self) -> f64 {
+        if self.line_numbers { 42.0 } else { 8.0 }
+    }
+
+    /// Width available to code (right of the gutter, minus side padding).
+    fn text_view_w(&self) -> f64 {
+        (self.viewport.width - self.gutter_w() - 20.0).max(1.0)
+    }
+
+    fn compute_max_cols(&self) -> usize {
+        self.lines
+            .iter()
+            .map(|toks| toks.last().map_or(0, |(t, _, c)| c + t.chars().count()))
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn max_scroll_x(&self) -> f64 {
+        (self.max_cols as f64 * self.char_w - self.text_view_w()).max(0.0)
+    }
+
+    fn hbar_visible(&self) -> bool {
+        self.max_scroll_x() > 0.5
+    }
+
     fn content_height(&self) -> f64 {
-        self.lines.len() as f64 * self.line_height + 16.0
+        let reserve = if self.hbar_visible() {
+            Scrollbar::HIT_WIDTH
+        } else {
+            0.0
+        };
+        self.lines.len() as f64 * self.line_height + 16.0 + reserve
     }
 
     fn max_scroll_y(&self) -> f64 {
-        (self.content_height() - self.viewport_h).max(0.0)
+        (self.content_height() - self.viewport.height).max(0.0)
+    }
+
+    fn vbar_track(&self, bounds: Rect) -> Rect {
+        let bottom = if self.hbar_visible() {
+            Scrollbar::HIT_WIDTH
+        } else {
+            0.0
+        };
+        Rect::new(bounds.x0, bounds.y0, bounds.x1, bounds.y1 - bottom)
+    }
+
+    fn vbar_content(&self, bounds: Rect) -> f64 {
+        self.vbar_track(bounds).height() + self.max_scroll_y()
+    }
+
+    fn hbar_track(&self, bounds: Rect) -> Rect {
+        let right = if self.max_scroll_y() > 0.5 {
+            Scrollbar::HIT_WIDTH
+        } else {
+            0.0
+        };
+        Rect::new(
+            bounds.x0 + self.gutter_w(),
+            bounds.y0,
+            (bounds.x1 - right).max(bounds.x0 + self.gutter_w() + 1.0),
+            bounds.y1,
+        )
+    }
+
+    fn hbar_content(&self, bounds: Rect) -> f64 {
+        self.hbar_track(bounds).width() + self.max_scroll_x()
     }
 }
 
@@ -150,6 +218,7 @@ impl Widget for SyntaxViewerWidget {
                 self.code = next_code;
                 self.language = next_language;
                 self.lines = build_lines(self.language, &self.code);
+                self.max_cols = self.compute_max_cols();
                 self.layout_changed = self.lines.len() != old_line_count;
             } else {
                 self.layout_changed = false;
@@ -193,7 +262,8 @@ impl Widget for SyntaxViewerWidget {
     }
 
     fn arrange(&mut self, _cx: &mut TreeLayoutCx<'_>, _children: &[NodeId], bounds: Rect) {
-        self.viewport_h = bounds.height();
+        self.viewport = bounds.size();
+        self.scroll_x = self.scroll_x.clamp(0.0, self.max_scroll_x());
         self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll_y());
     }
 
@@ -203,12 +273,20 @@ impl Widget for SyntaxViewerWidget {
         cx.fill_rounded_rect(rr, theme.surface_bg);
         cx.stroke_rounded_rect(rr, theme.border, 1.0);
 
-        let gutter_w = if self.line_numbers { 42.0 } else { 8.0 };
+        let gutter_w = self.gutter_w();
         let inner = bounds.inset(-1.0);
         let first = (self.scroll_y / self.line_height).floor().max(0.0) as usize;
         let visible = (bounds.height() / self.line_height).ceil() as usize + 2;
         let last = (first + visible).min(self.lines.len());
         let mono = FontSpec::new(FontFamily::Monospace, FontWeight::Normal);
+        // Code scrolls horizontally underneath the fixed gutter.
+        let code_clip = Rect::new(
+            (bounds.x0 + gutter_w).min(inner.x1),
+            inner.y0,
+            inner.x1,
+            inner.y1,
+        );
+        let text_x = bounds.x0 + gutter_w + 10.0 - self.scroll_x;
 
         cx.with_clip(inner, |cx| {
             if self.line_numbers {
@@ -221,10 +299,8 @@ impl Widget for SyntaxViewerWidget {
                     ),
                     theme.surface_alt_bg,
                 );
-            }
-            for (idx, tokens) in self.lines.iter().enumerate().take(last).skip(first) {
-                let y = bounds.y0 + 8.0 + idx as f64 * self.line_height - self.scroll_y;
-                if self.line_numbers {
+                for idx in first..last {
+                    let y = bounds.y0 + 8.0 + idx as f64 * self.line_height - self.scroll_y;
                     cx.draw_text_styled(
                         format!("{:>3}", idx + 1),
                         Point::new(bounds.x0 + 6.0, y),
@@ -233,11 +309,20 @@ impl Widget for SyntaxViewerWidget {
                         theme.muted_text,
                     );
                 }
-                let text_x = bounds.x0 + gutter_w + 10.0;
+            }
+        });
+        cx.with_clip(code_clip, |cx| {
+            for (idx, tokens) in self.lines.iter().enumerate().take(last).skip(first) {
+                let y = bounds.y0 + 8.0 + idx as f64 * self.line_height - self.scroll_y;
                 for (tok, kind, col) in tokens {
+                    let x = text_x + *col as f64 * self.char_w;
+                    let w = tok.chars().count() as f64 * self.char_w;
+                    if x + w < code_clip.x0 || x > code_clip.x1 {
+                        continue;
+                    }
                     cx.draw_text_styled(
                         tok.clone(),
-                        Point::new(text_x + *col as f64 * self.char_w, y),
+                        Point::new(x, y),
                         self.font_size,
                         mono.clone(),
                         token_color(*kind, &theme),
@@ -246,8 +331,18 @@ impl Widget for SyntaxViewerWidget {
             }
         });
 
-        self.scrollbar
-            .paint(cx, bounds, self.scroll_y, self.content_height());
+        self.scrollbar.paint(
+            cx,
+            self.vbar_track(bounds),
+            self.scroll_y,
+            self.vbar_content(bounds),
+        );
+        self.hbar.paint(
+            cx,
+            self.hbar_track(bounds),
+            self.scroll_x,
+            self.hbar_content(bounds),
+        );
     }
 
     fn event(
@@ -257,32 +352,50 @@ impl Widget for SyntaxViewerWidget {
         bounds: Rect,
         _state: NodeFlags,
     ) -> Propagation {
-        match self
-            .scrollbar
-            .handle_event(event, bounds, self.scroll_y, self.content_height())
-        {
-            ScrollbarOutcome::Consumed(Some(next)) => {
-                self.scroll_y = next;
-                cx.request_paint();
-                return Propagation::Stop;
-            }
-            ScrollbarOutcome::Consumed(None) => {
+        let (vt, vc) = (self.vbar_track(bounds), self.vbar_content(bounds));
+        match self.scrollbar.handle_event(event, vt, self.scroll_y, vc) {
+            ScrollbarOutcome::Consumed(next) => {
+                if let Some(next) = next {
+                    self.scroll_y = next;
+                }
                 cx.request_paint();
                 return Propagation::Stop;
             }
             ScrollbarOutcome::VisualChanged => cx.request_paint(),
             ScrollbarOutcome::Ignored => {}
         }
-        if let Event::PointerWheel { delta_y, .. } = *event {
-            let max_scroll = self.max_scroll_y();
-            if max_scroll > 0.0 {
-                let next =
-                    (self.scroll_y - delta_y * self.line_height * 2.0).clamp(0.0, max_scroll);
-                if (next - self.scroll_y).abs() > 0.01 {
-                    self.scroll_y = next;
-                    cx.request_paint();
-                    return Propagation::Stop;
+        let (ht, hc) = (self.hbar_track(bounds), self.hbar_content(bounds));
+        match self.hbar.handle_event(event, ht, self.scroll_x, hc) {
+            ScrollbarOutcome::Consumed(next) => {
+                if let Some(next) = next {
+                    self.scroll_x = next;
                 }
+                cx.request_paint();
+                return Propagation::Stop;
+            }
+            ScrollbarOutcome::VisualChanged => cx.request_paint(),
+            ScrollbarOutcome::Ignored => {}
+        }
+        if let Event::PointerWheel {
+            delta_x,
+            delta_y,
+            modifiers,
+            ..
+        } = *event
+        {
+            let (mut dx, mut dy) = (delta_x, delta_y);
+            if modifiers.contains(Modifiers::SHIFT) && dx.abs() < 1e-6 {
+                dx = dy;
+                dy = 0.0;
+            }
+            let step = self.line_height * 2.0;
+            let next_y = (self.scroll_y - dy * step).clamp(0.0, self.max_scroll_y());
+            let next_x = (self.scroll_x - dx * step).clamp(0.0, self.max_scroll_x());
+            if (next_y - self.scroll_y).abs() > 0.01 || (next_x - self.scroll_x).abs() > 0.01 {
+                self.scroll_y = next_y;
+                self.scroll_x = next_x;
+                cx.request_paint();
+                return Propagation::Stop;
             }
         }
         Propagation::Continue

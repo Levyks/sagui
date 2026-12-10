@@ -6,73 +6,125 @@ use sagui_core::render::PaintCx;
 use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
 
-/// Reusable vertical scrollbar state + hit-testing + painting shared by `ScrollViewer`,
-/// `ListBox`, `TreeView`, and `GridView`.
+/// Axis a [`Scrollbar`] scrolls along.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ScrollAxis {
+    #[default]
+    Vertical,
+    Horizontal,
+}
+
+/// Reusable scrollbar state + hit-testing + painting shared by `ScrollViewer`,
+/// `ListBox`, `TreeView`, `GridView`, `SyntaxViewer`, and `MultiLineTextBox`.
+///
+/// The bar hugs the right edge (vertical) or bottom edge (horizontal) of the
+/// `track_bounds` passed to each call; the track length along the axis is also the
+/// viewport length used for the thumb ratio, and `scroll` / `content` are measured in
+/// the same units along that axis.
 #[derive(Debug, Default)]
-pub(crate) struct VScrollbar {
+pub(crate) struct Scrollbar {
+    axis: ScrollAxis,
     hovered: bool,
     dragging: bool,
     grab_offset: f64,
 }
+
+/// Vertical [`Scrollbar`] (the default axis).
+pub(crate) type VScrollbar = Scrollbar;
 
 pub(crate) enum ScrollbarOutcome {
     /// Event was not on the scrollbar; let the host widget handle it.
     Ignored,
     /// Visual state changed (hover/release) — repaint requested, event not consumed.
     VisualChanged,
-    /// Scrollbar consumed the event (with optional updated `scroll_y`).
+    /// Scrollbar consumed the event (with optional updated scroll offset).
     Consumed(Option<f64>),
 }
 
-impl VScrollbar {
-    const HIT_WIDTH: f64 = 12.0;
+impl Scrollbar {
+    pub(crate) const HIT_WIDTH: f64 = 12.0;
     const MARGIN: f64 = 3.0;
     const MIN_THUMB_H: f64 = 20.0;
 
+    pub(crate) fn horizontal() -> Self {
+        Self {
+            axis: ScrollAxis::Horizontal,
+            ..Self::default()
+        }
+    }
+
+    /// Coordinate of `p` along the scroll axis.
+    fn along(&self, p: Point) -> f64 {
+        match self.axis {
+            ScrollAxis::Vertical => p.y,
+            ScrollAxis::Horizontal => p.x,
+        }
+    }
+
+    /// `(start, end)` of `r` along the scroll axis.
+    fn span(&self, r: Rect) -> (f64, f64) {
+        match self.axis {
+            ScrollAxis::Vertical => (r.y0, r.y1),
+            ScrollAxis::Horizontal => (r.x0, r.x1),
+        }
+    }
+
     fn metrics(
+        &self,
         track_bounds: Rect,
-        scroll_y: f64,
-        content_h: f64,
+        scroll: f64,
+        content: f64,
     ) -> Option<(f64, f64, f64, f64, f64)> {
-        let viewport_h = track_bounds.height();
-        let max_scroll = (content_h - viewport_h).max(0.0);
-        if max_scroll <= 0.5 || viewport_h <= 16.0 {
+        let (start, end) = self.span(track_bounds);
+        let viewport = end - start;
+        let max_scroll = (content - viewport).max(0.0);
+        if max_scroll <= 0.5 || viewport <= 16.0 {
             return None;
         }
-        let track_top = track_bounds.y0 + Self::MARGIN;
-        let track_h = (viewport_h - Self::MARGIN * 2.0).max(1.0);
-        let ratio = (viewport_h / content_h).clamp(0.08, 1.0);
-        let thumb_h = (track_h * ratio).max(Self::MIN_THUMB_H).min(track_h);
-        let progress = (scroll_y / max_scroll).clamp(0.0, 1.0);
-        let thumb_y = track_top + (track_h - thumb_h) * progress;
-        Some((track_top, track_h, thumb_y, thumb_h, max_scroll))
+        let track_start = start + Self::MARGIN;
+        let track_len = (viewport - Self::MARGIN * 2.0).max(1.0);
+        let ratio = (viewport / content).clamp(0.08, 1.0);
+        let thumb_len = (track_len * ratio).max(Self::MIN_THUMB_H).min(track_len);
+        let progress = (scroll / max_scroll).clamp(0.0, 1.0);
+        let thumb_pos = track_start + (track_len - thumb_len) * progress;
+        Some((track_start, track_len, thumb_pos, thumb_len, max_scroll))
     }
 
     pub(crate) fn hit_track(
         &self,
         track_bounds: Rect,
         pos: Point,
-        scroll_y: f64,
-        content_h: f64,
+        scroll: f64,
+        content: f64,
     ) -> bool {
-        if Self::metrics(track_bounds, scroll_y, content_h).is_none() {
+        if self.metrics(track_bounds, scroll, content).is_none() {
             return false;
         }
-        pos.x >= track_bounds.x1 - Self::HIT_WIDTH
-            && pos.x <= track_bounds.x1
-            && pos.y >= track_bounds.y0
-            && pos.y <= track_bounds.y1
+        match self.axis {
+            ScrollAxis::Vertical => {
+                pos.x >= track_bounds.x1 - Self::HIT_WIDTH
+                    && pos.x <= track_bounds.x1
+                    && pos.y >= track_bounds.y0
+                    && pos.y <= track_bounds.y1
+            }
+            ScrollAxis::Horizontal => {
+                pos.y >= track_bounds.y1 - Self::HIT_WIDTH
+                    && pos.y <= track_bounds.y1
+                    && pos.x >= track_bounds.x0
+                    && pos.x <= track_bounds.x1
+            }
+        }
     }
 
     pub(crate) fn handle_event(
         &mut self,
         event: &Event,
         track_bounds: Rect,
-        scroll_y: f64,
-        content_h: f64,
+        scroll: f64,
+        content: f64,
     ) -> ScrollbarOutcome {
-        let Some((track_top, track_h, thumb_y, thumb_h, max_scroll)) =
-            Self::metrics(track_bounds, scroll_y, content_h)
+        let Some((track_start, track_len, thumb_pos, thumb_len, max_scroll)) =
+            self.metrics(track_bounds, scroll, content)
         else {
             if self.dragging || self.hovered {
                 self.dragging = false;
@@ -82,7 +134,7 @@ impl VScrollbar {
             return ScrollbarOutcome::Ignored;
         };
 
-        let travel = (track_h - thumb_h).max(1.0);
+        let travel = (track_len - thumb_len).max(1.0);
 
         match *event {
             Event::PointerLeave => {
@@ -97,32 +149,32 @@ impl VScrollbar {
                 button: MouseButton::Left,
                 ..
             } => {
-                if !self.hit_track(track_bounds, pos, scroll_y, content_h) {
+                if !self.hit_track(track_bounds, pos, scroll, content) {
                     return ScrollbarOutcome::Ignored;
                 }
                 self.dragging = true;
                 self.hovered = true;
-                if pos.y >= thumb_y && pos.y <= thumb_y + thumb_h {
+                let p = self.along(pos);
+                if p >= thumb_pos && p <= thumb_pos + thumb_len {
                     // Grabbed directly on the thumb: preserve grab offset so it doesn't jump.
-                    self.grab_offset = pos.y - thumb_y;
+                    self.grab_offset = p - thumb_pos;
                     ScrollbarOutcome::Consumed(None)
                 } else {
                     // Clicked on the track: jump thumb center to pointer and start dragging.
-                    self.grab_offset = thumb_h * 0.5;
-                    let target_thumb_y =
-                        (pos.y - self.grab_offset).clamp(track_top, track_top + travel);
-                    let next_scroll = ((target_thumb_y - track_top) / travel) * max_scroll;
+                    self.grab_offset = thumb_len * 0.5;
+                    let target = (p - self.grab_offset).clamp(track_start, track_start + travel);
+                    let next_scroll = ((target - track_start) / travel) * max_scroll;
                     ScrollbarOutcome::Consumed(Some(next_scroll.clamp(0.0, max_scroll)))
                 }
             }
             Event::PointerMove { pos, .. } => {
                 if self.dragging {
-                    let target_thumb_y =
-                        (pos.y - self.grab_offset).clamp(track_top, track_top + travel);
-                    let next_scroll = ((target_thumb_y - track_top) / travel) * max_scroll;
+                    let target = (self.along(pos) - self.grab_offset)
+                        .clamp(track_start, track_start + travel);
+                    let next_scroll = ((target - track_start) / travel) * max_scroll;
                     return ScrollbarOutcome::Consumed(Some(next_scroll.clamp(0.0, max_scroll)));
                 }
-                let next_hov = self.hit_track(track_bounds, pos, scroll_y, content_h);
+                let next_hov = self.hit_track(track_bounds, pos, scroll, content);
                 if next_hov != self.hovered {
                     self.hovered = next_hov;
                     return ScrollbarOutcome::VisualChanged;
@@ -150,20 +202,26 @@ impl VScrollbar {
         &self,
         cx: &mut PaintCx<'_>,
         track_bounds: Rect,
-        scroll_y: f64,
-        content_h: f64,
+        scroll: f64,
+        content: f64,
     ) {
-        let Some((_, _, thumb_y, thumb_h, _)) = Self::metrics(track_bounds, scroll_y, content_h)
+        let Some((_, _, thumb_pos, thumb_len, _)) = self.metrics(track_bounds, scroll, content)
         else {
             return;
         };
         let active = self.dragging || self.hovered;
         let bar_w = if active { 8.0 } else { 6.0 };
         let margin = if active { 2.0 } else { Self::MARGIN };
-        let thumb_rect = Rect::from_origin_size(
-            Point::new(track_bounds.x1 - bar_w - margin, thumb_y),
-            Size::new(bar_w, thumb_h),
-        );
+        let thumb_rect = match self.axis {
+            ScrollAxis::Vertical => Rect::from_origin_size(
+                Point::new(track_bounds.x1 - bar_w - margin, thumb_pos),
+                Size::new(bar_w, thumb_len),
+            ),
+            ScrollAxis::Horizontal => Rect::from_origin_size(
+                Point::new(thumb_pos, track_bounds.y1 - bar_w - margin),
+                Size::new(thumb_len, bar_w),
+            ),
+        };
         let color = if self.dragging {
             cx.theme().accent
         } else {
@@ -293,11 +351,7 @@ impl ScrollViewerWidget {
 }
 
 impl Widget for ScrollViewerWidget {
-    fn child_clip(
-        &self,
-        bounds: Rect,
-        _child_index: usize,
-    ) -> Option<sagui_core::tree::ChildClip> {
+    fn child_clip(&self, bounds: Rect, _child_index: usize) -> Option<sagui_core::tree::ChildClip> {
         Some(sagui_core::tree::ChildClip::rect(bounds))
     }
 
