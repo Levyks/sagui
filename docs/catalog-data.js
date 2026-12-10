@@ -237,7 +237,7 @@ password_box(pin)
     id: "multiline-textbox",
     name: "MultiLineTextBox",
     category: "Text & Inputs",
-    description: "Multi-line text editor with Enter newlines, Up/Down/Home/End navigation, scrolling, Undo/Redo, and context menu.",
+    description: "Multi-line text editor with Enter newlines, Up/Down/Home/End navigation, horizontal + vertical scrolling, word wrap, Undo/Redo, context menu, optional syntax highlighting (Rust/JSON/C#/XML + {{placeholders}}), and a read-only mode.",
     variants: [
       {
         label: "Default",
@@ -247,6 +247,27 @@ password_box(pin)
 multi_line_text_box(notes)
     .placeholder("Write notes...")
     .size(460.0, 140.0)`
+      },
+      {
+        label: "XML editor",
+        slot: 58,
+        code: `let xml = RwSignal::new(r#"<Request id="{{requestId}}">...</Request>"#.to_owned());
+
+multi_line_text_box(xml)
+    .language(SyntaxLanguage::Xml)
+    .line_numbers(true)
+    .size(460.0, 160.0)`
+      },
+      {
+        label: "Read-only",
+        slot: 59,
+        code: `let response = RwSignal::new(soap_response);
+
+multi_line_text_box(response)
+    .language(SyntaxLanguage::Xml)
+    .read_only(true)
+    .word_wrap(true)
+    .size(460.0, 120.0)`
       }
     ]
   },

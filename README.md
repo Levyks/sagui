@@ -85,7 +85,7 @@ sagui = { version = "0.2.1", default-features = false, features = ["winit", "gdi
 - **Real accessibility** — inspectable and drivable by Inspect.exe, FlaUI, pywinauto, and screen readers.
 - **Deterministic headless testing** — UI tests run as fast as unit tests: real layout, input routing, popups, and accessibility trees with a virtual clock. See [docs/headless-testing.md](docs/headless-testing.md).
 - **Layout you can reason about** — an explicit, documented [overflow/clipping contract](docs/layout-contract.md) instead of framework magic, plus a DevTools overlay whose overflow counter makes violations visible.
-- **40+ widgets** — `SyntaxViewer`, `Calendar`, `TextBlock`/`MarkupTextBlock`, `GridView` (sortable/resizable, virtualized), `TreeView`, `ListBox` (virtualized), `TabControl`, `NavigationView`, `ComboBox`, `ColorPicker`, `DatePicker`, `NumericUpDown`, `Popup`, `BusyIndicator`, `AdornerLayer`, `Splitter` (px/auto/star panes), `Canvas`, `Viewbox`, `UniformGrid`, and the full set of standard controls — plus vector `PathGeometry`, gradients, dashed strokes, image filters, `ThemeSeed` + `StyleSheet`, `CommandRouter` + multi-key `InputMap`, IME, and in-app drag-and-drop.
+- **40+ widgets** — `SyntaxViewer` and a highlighting `MultiLineTextBox` (Rust/JSON/C#/XML, `{{placeholder}}` spans, read-only, word wrap), `Calendar`, `TextBlock`/`MarkupTextBlock`, `GridView` (sortable/resizable, virtualized), `TreeView`, `ListBox` (virtualized), `TabControl`, `NavigationView`, `ComboBox`, `ColorPicker`, `DatePicker`, `NumericUpDown`, `Popup`, `BusyIndicator`, `AdornerLayer`, `Splitter` (px/auto/star panes), `Canvas`, `Viewbox`, `UniformGrid`, and the full set of standard controls — plus vector `PathGeometry`, gradients, dashed strokes, image filters, `ThemeSeed` + `StyleSheet`, `CommandRouter` + multi-key `InputMap`, IME, and in-app drag-and-drop.
 
 ## Workspace crates
 
@@ -141,6 +141,7 @@ Annotated, runnable references — `cargo run --example <name>`:
 | `theming` | live reactive dark/light theme switching |
 | `localization` | live language switching (needs `--features locale-pt-br`) |
 | `reactivity` | memos, validated signals, keyed collections |
+| `xml_editor` | `MultiLineTextBox` with XML + `{{placeholder}}` highlighting, word wrap, horizontal scrolling, and a read-only selectable view |
 | `gallery` | the full widget catalog, backend switching, snapshot mode |
 | `parity_showcase` | gradients, adorners, busy indicators, DevTools overlay |
 | `custom_chrome` | borderless windows, drag areas, window commands |

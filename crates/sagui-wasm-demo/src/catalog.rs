@@ -874,5 +874,32 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
     // 57: Full Production App Demo
     sw.push(crate::demo_app::build_full_app_demo());
 
+    // 58: MultiLineTextBox — XML editor
+    let xml_text = RwSignal::new(
+        "<?xml version=\"1.0\"?>\n<!-- SOAP template -->\n<Request id=\"{{requestId}}\">\n  <Meter>{{meterId}}</Meter>\n  <Note><![CDATA[ a < b ]]> &amp; more</Note>\n</Request>"
+            .to_owned(),
+    );
+    sw.push(stage(
+        "MultiLineTextBox — XML editor",
+        multi_line_text_box(xml_text)
+            .language(SyntaxLanguage::Xml)
+            .line_numbers(true)
+            .size(460.0, 160.0),
+    ));
+
+    // 59: MultiLineTextBox — Read-only wrapped view
+    let ro_text = RwSignal::new(
+        "<Response status=\"OK\">A long read-only response line that wraps at the box width; select it and press Ctrl+C.</Response>"
+            .to_owned(),
+    );
+    sw.push(stage(
+        "MultiLineTextBox — Read-only",
+        multi_line_text_box(ro_text)
+            .language(SyntaxLanguage::Xml)
+            .read_only(true)
+            .word_wrap(true)
+            .size(460.0, 120.0),
+    ));
+
     sw
 }
