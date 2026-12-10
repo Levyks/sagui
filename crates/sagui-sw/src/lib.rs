@@ -155,17 +155,21 @@ pub fn load_monospace_system_font() -> Option<FontData> {
 #[derive(Clone)]
 pub struct SwashTextMeasurer {
     font: Option<FontData>,
+    /// Lazily loaded system monospace font (same one `SoftwareRenderer` draws
+    /// `FontFamily::Monospace` with); `Some(None)` = not available.
+    mono: std::sync::Arc<std::sync::OnceLock<Option<FontData>>>,
 }
 
 impl SwashTextMeasurer {
     pub fn new(font: Option<FontData>) -> Self {
-        Self { font }
+        Self {
+            font,
+            mono: Default::default(),
+        }
     }
-}
 
-impl TextMeasurer for SwashTextMeasurer {
-    fn measure_text(&self, text: &str, font_size: f64) -> Size {
-        let Some(font_data) = &self.font else {
+    fn measure_with(font: Option<&FontData>, text: &str, font_size: f64) -> Size {
+        let Some(font_data) = font else {
             let char_count = text.chars().count() as f64;
             return Size::new(
                 char_count * fallback_font::char_advance(font_size),
@@ -187,6 +191,21 @@ impl TextMeasurer for SwashTextMeasurer {
 
         let line_height = (metrics.ascent + metrics.descent + metrics.leading).max(px * 1.2);
         Size::new(width as f64, line_height as f64)
+    }
+}
+
+impl TextMeasurer for SwashTextMeasurer {
+    fn measure_text(&self, text: &str, font_size: f64) -> Size {
+        Self::measure_with(self.font.as_ref(), text, font_size)
+    }
+
+    fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
+        if font.family == FontFamily::Monospace {
+            let mono = self.mono.get_or_init(load_monospace_system_font);
+            // Same fallback as `SoftwareRenderer::resolve_font`.
+            return Self::measure_with(mono.as_ref().or(self.font.as_ref()), text, font_size);
+        }
+        self.measure_text(text, font_size)
     }
 }
 
