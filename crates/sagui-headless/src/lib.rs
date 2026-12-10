@@ -398,3 +398,6 @@ impl SmokeSnapshot {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod editor_tests;

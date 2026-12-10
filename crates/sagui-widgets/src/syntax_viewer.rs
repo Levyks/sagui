@@ -1,9 +1,11 @@
-//! Virtualized [`SyntaxViewer`] code control with Rust/JSON/C#/Plain token highlighting,
-//! line numbers, and scrolling (equivalent to MewUI's `Controls/SyntaxViewer`).
+//! Virtualized [`SyntaxViewer`] code control with Rust/JSON/C#/XML/Plain token highlighting
+//! (see [`crate::syntax`]), `{{placeholder}}` highlighting, line numbers, and scrolling
+//! (equivalent to MewUI's `Controls/SyntaxViewer`).
 
 use crate::scroll::{ScrollbarOutcome, VScrollbar};
+pub use crate::syntax::SyntaxLanguage;
+use crate::syntax::{self, TokenKind, token_color};
 use rustc_hash::FxHashSet;
-use sagui_core::color::Color;
 use sagui_core::event::{Event, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
@@ -12,31 +14,6 @@ use sagui_core::render::PaintCx;
 use sagui_core::style::{FontFamily, FontSpec, FontWeight};
 use sagui_core::tree::{Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SyntaxLanguage {
-    #[default]
-    Rust,
-    Json,
-    CSharp,
-    Plain,
-}
-
-impl IntoReactive<SyntaxLanguage> for SyntaxLanguage {
-    fn into_reactive(self) -> ReactiveProp<Self> {
-        ReactiveProp::Static(self)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TokenKind {
-    Plain,
-    Keyword,
-    StringLit,
-    Comment,
-    Number,
-    TypeName,
-}
 
 pub struct SyntaxViewer {
     code: ReactiveProp<String>,
@@ -85,7 +62,8 @@ struct SyntaxViewerWidget {
     source: SyntaxViewer,
     code: String,
     language: SyntaxLanguage,
-    lines: Vec<Vec<(String, TokenKind)>>,
+    lines: Vec<Vec<(String, TokenKind, usize)>>,
+    char_w: f64,
     line_numbers: bool,
     width: f64,
     height: f64,
@@ -97,142 +75,25 @@ struct SyntaxViewerWidget {
     scrollbar: VScrollbar,
 }
 
-fn is_keyword(lang: SyntaxLanguage, word: &str) -> bool {
-    match lang {
-        SyntaxLanguage::Rust => matches!(
-            word,
-            "fn" | "let"
-                | "mut"
-                | "pub"
-                | "struct"
-                | "enum"
-                | "impl"
-                | "trait"
-                | "for"
-                | "in"
-                | "if"
-                | "else"
-                | "match"
-                | "return"
-                | "use"
-                | "mod"
-                | "move"
-                | "true"
-                | "false"
-                | "const"
-                | "static"
-                | "where"
-                | "as"
-                | "while"
-                | "loop"
-                | "break"
-                | "continue"
-                | "async"
-                | "await"
-                | "self"
-                | "Self"
-        ),
-        SyntaxLanguage::CSharp => matches!(
-            word,
-            "public"
-                | "private"
-                | "protected"
-                | "internal"
-                | "class"
-                | "struct"
-                | "record"
-                | "interface"
-                | "void"
-                | "var"
-                | "return"
-                | "new"
-                | "static"
-                | "readonly"
-                | "if"
-                | "else"
-                | "for"
-                | "foreach"
-                | "while"
-                | "switch"
-                | "case"
-                | "using"
-                | "namespace"
-                | "true"
-                | "false"
-                | "null"
-                | "async"
-                | "await"
-        ),
-        SyntaxLanguage::Json => matches!(word, "true" | "false" | "null"),
-        SyntaxLanguage::Plain => false,
+/// Tokenizes `code` into per-line `(text, kind, start_col)` runs for painting.
+fn build_lines(lang: SyntaxLanguage, code: &str) -> Vec<Vec<(String, TokenKind, usize)>> {
+    let code = code.replace("\r\n", "\n");
+    let mut lines: Vec<Vec<(String, TokenKind, usize)>> = syntax::tokenize(lang, &code)
+        .into_iter()
+        .zip(code.split('\n'))
+        .map(|(tokens, line)| {
+            let chars: Vec<char> = line.chars().collect();
+            tokens
+                .into_iter()
+                .map(|t| (chars[t.start..t.end()].iter().collect(), t.kind, t.start))
+                .collect()
+        })
+        .collect();
+    // Match `str::lines()`: a trailing newline does not start an extra line.
+    if code.ends_with('\n') {
+        lines.pop();
     }
-}
-
-fn tokenize_line(lang: SyntaxLanguage, line: &str) -> Vec<(String, TokenKind)> {
-    if lang == SyntaxLanguage::Plain {
-        return vec![(line.to_string(), TokenKind::Plain)];
-    }
-    let mut out = Vec::new();
-    let bytes = line.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        // Line comment
-        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
-            out.push((line[i..].to_string(), TokenKind::Comment));
-            break;
-        }
-        // String literal
-        if bytes[i] == b'"' {
-            let start = i;
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                    i += 2;
-                } else if bytes[i] == b'"' {
-                    i += 1;
-                    break;
-                } else {
-                    i += 1;
-                }
-            }
-            out.push((line[start..i].to_string(), TokenKind::StringLit));
-            continue;
-        }
-        // Number
-        if bytes[i].is_ascii_digit() {
-            let start = i;
-            while i < bytes.len()
-                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'_')
-            {
-                i += 1;
-            }
-            out.push((line[start..i].to_string(), TokenKind::Number));
-            continue;
-        }
-        // Identifier / keyword / type
-        if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
-            let start = i;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-                i += 1;
-            }
-            let word = &line[start..i];
-            let kind = if is_keyword(lang, word) {
-                TokenKind::Keyword
-            } else if word.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
-                TokenKind::TypeName
-            } else {
-                TokenKind::Plain
-            };
-            out.push((word.to_string(), kind));
-            continue;
-        }
-        // Other single UTF-8 char
-        let ch = line[i..].chars().next().unwrap();
-        let next = i + ch.len_utf8();
-        out.push((line[i..next].to_string(), TokenKind::Plain));
-        i = next;
-    }
-    out
+    lines
 }
 
 impl View for SyntaxViewer {
@@ -243,6 +104,7 @@ impl View for SyntaxViewer {
                 code: String::new(),
                 language: SyntaxLanguage::Rust,
                 lines: Vec::new(),
+                char_w: 7.8,
                 line_numbers: true,
                 width: 480.0,
                 height: 220.0,
@@ -287,11 +149,7 @@ impl Widget for SyntaxViewerWidget {
                 let old_line_count = self.lines.len();
                 self.code = next_code;
                 self.language = next_language;
-                self.lines = self
-                    .code
-                    .lines()
-                    .map(|line| tokenize_line(self.language, line))
-                    .collect();
+                self.lines = build_lines(self.language, &self.code);
                 self.layout_changed = self.lines.len() != old_line_count;
             } else {
                 self.layout_changed = false;
@@ -319,10 +177,15 @@ impl Widget for SyntaxViewerWidget {
 
     fn measure(
         &mut self,
-        _cx: &mut TreeLayoutCx<'_>,
+        cx: &mut TreeLayoutCx<'_>,
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
+        let mono = FontSpec::new(FontFamily::Monospace, FontWeight::Normal);
+        self.char_w = cx
+            .measure_text_styled("0000000000", self.font_size, &mono)
+            .width
+            / 10.0;
         Size::new(
             self.width.min(constraints.max.width),
             self.height.min(constraints.max.height),
@@ -336,7 +199,6 @@ impl Widget for SyntaxViewerWidget {
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = *cx.theme();
-        let is_dark = theme.window_bg.r < 128;
         let rr = RoundedRect::from_rect(bounds, 6.0);
         cx.fill_rounded_rect(rr, theme.surface_bg);
         cx.stroke_rounded_rect(rr, theme.border, 1.0);
@@ -346,7 +208,6 @@ impl Widget for SyntaxViewerWidget {
         let first = (self.scroll_y / self.line_height).floor().max(0.0) as usize;
         let visible = (bounds.height() / self.line_height).ceil() as usize + 2;
         let last = (first + visible).min(self.lines.len());
-        let char_w = self.font_size * 0.6;
         let mono = FontSpec::new(FontFamily::Monospace, FontWeight::Normal);
 
         cx.with_clip(inner, |cx| {
@@ -372,48 +233,15 @@ impl Widget for SyntaxViewerWidget {
                         theme.muted_text,
                     );
                 }
-                let mut x = bounds.x0 + gutter_w + 10.0;
-                for (tok, kind) in tokens {
-                    let col = match kind {
-                        TokenKind::Plain => theme.text,
-                        TokenKind::Keyword => {
-                            if is_dark {
-                                Color::from_hex(0xC084FC)
-                            } else {
-                                Color::from_hex(0x7C3AED)
-                            }
-                        }
-                        TokenKind::StringLit => {
-                            if is_dark {
-                                Color::from_hex(0x86EFAC)
-                            } else {
-                                Color::from_hex(0x15803D)
-                            }
-                        }
-                        TokenKind::Comment => theme.muted_text,
-                        TokenKind::Number => {
-                            if is_dark {
-                                Color::from_hex(0xFCA5A5)
-                            } else {
-                                Color::from_hex(0xDC2626)
-                            }
-                        }
-                        TokenKind::TypeName => {
-                            if is_dark {
-                                Color::from_hex(0x60A5FA)
-                            } else {
-                                Color::from_hex(0x2563EB)
-                            }
-                        }
-                    };
+                let text_x = bounds.x0 + gutter_w + 10.0;
+                for (tok, kind, col) in tokens {
                     cx.draw_text_styled(
                         tok.clone(),
-                        Point::new(x, y),
+                        Point::new(text_x + *col as f64 * self.char_w, y),
                         self.font_size,
                         mono.clone(),
-                        col,
+                        token_color(*kind, &theme),
                     );
-                    x += tok.chars().count() as f64 * char_w;
                 }
             }
         });
