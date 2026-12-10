@@ -522,10 +522,14 @@ impl MultiLineTextBoxWidget {
         cx.request_paint();
     }
 
-    /// Text changed: reveal the caret once the next layout has rebuilt the rows.
-    fn after_edit(&mut self, cx: &mut Cx<'_>) {
+    /// Text changed: rebuild lines/rows right away (so paint never sees stale lines,
+    /// even if the host skips re-measuring), reveal the caret, and request layout.
+    fn after_edit(&mut self, cx: &mut Cx<'_>, bounds: Rect) {
         self.upstream = false;
         self.goal_x = None;
+        let font_size = self.font_size;
+        self.ensure_layout(&|s, f| cx.measure_text_styled(s, font_size, f), bounds);
+        self.scroll_caret_into_view(bounds);
         self.reveal_caret = true;
         cx.request_layout();
     }
@@ -914,7 +918,7 @@ impl Widget for MultiLineTextBoxWidget {
                     .collect();
                 if !filtered.is_empty() {
                     self.buf.replace_selection(&filtered);
-                    self.after_edit(cx);
+                    self.after_edit(cx, bounds);
                 }
                 Propagation::Stop
             }
@@ -933,7 +937,7 @@ impl Widget for MultiLineTextBoxWidget {
                     }
                     if self.buf.handle_ctrl_shortcut(cx, *key, shift, true, true) {
                         if mutating {
-                            self.after_edit(cx);
+                            self.after_edit(cx, bounds);
                         }
                         return Propagation::Stop;
                     }
@@ -942,7 +946,7 @@ impl Widget for MultiLineTextBoxWidget {
                 match key {
                     Key::Enter if editable => {
                         self.buf.replace_selection("\n");
-                        self.after_edit(cx);
+                        self.after_edit(cx, bounds);
                         Propagation::Stop
                     }
                     Key::Left => {
@@ -1001,7 +1005,7 @@ impl Widget for MultiLineTextBoxWidget {
                             }
                         }
                         self.buf.replace_selection("");
-                        self.after_edit(cx);
+                        self.after_edit(cx, bounds);
                         Propagation::Stop
                     }
                     _ => Propagation::Continue,
@@ -1036,7 +1040,7 @@ impl Widget for MultiLineTextBoxWidget {
         &mut self,
         cx: &mut Cx<'_>,
         req: &sagui_core::accesskit::ActionRequest,
-        _bounds: Rect,
+        bounds: Rect,
         state: NodeFlags,
     ) {
         if state.contains(NodeFlags::DISABLED) || self.read_only {
@@ -1046,7 +1050,7 @@ impl Widget for MultiLineTextBoxWidget {
             && let Some(sagui_core::accesskit::ActionData::Value(val)) = &req.data
         {
             self.buf.set_full_text(val.to_string());
-            self.after_edit(cx);
+            self.after_edit(cx, bounds);
         }
     }
 }

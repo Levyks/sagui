@@ -688,3 +688,103 @@ fn bold_label_is_measured_with_the_bold_font() {
     let gap = app.bounds_of(next).x0 - app.bounds_of(bold).x1;
     assert!((gap - 8.0).abs() < 1e-6);
 }
+
+#[test]
+fn typed_text_is_painted_without_a_focus_change() {
+    let text = RwSignal::new("ab".to_owned());
+    let (mut app, id) = editor(text, |b| b.size(300.0, 120.0));
+    focus(&mut app, id);
+    app.press_key(Key::End, NONE);
+    app.type_text("Z");
+    assert_eq!(text.get(), "abZ");
+    assert!(
+        app.drawn_texts().contains(&"abZ"),
+        "{:?}",
+        app.drawn_texts()
+    );
+    app.type_text("\n");
+    app.type_text("q");
+    assert!(app.drawn_texts().contains(&"q"), "{:?}", app.drawn_texts());
+    app.set_clipboard_text("PASTE");
+    app.press_key(Key::Char('v'), CTRL);
+    assert!(
+        app.drawn_texts().contains(&"qPASTE"),
+        "{:?}",
+        app.drawn_texts()
+    );
+}
+
+/// A widget whose painted text only updates in `measure` (like the pre-fix textbox).
+#[test]
+fn request_layout_from_event_remeasures_the_node() {
+    use rustc_hash::FxHashSet;
+    use sagui_core::geometry::BoxConstraints;
+    use sagui_core::id::SignalId;
+    use sagui_core::render::PaintCx;
+    use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+
+    struct MeasureOnly {
+        pending: u32,
+        shown: u32,
+    }
+    impl Widget for MeasureOnly {
+        fn initial_flags(&self) -> NodeFlags {
+            NodeFlags::FOCUSABLE
+        }
+        fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+            (false, FxHashSet::default())
+        }
+        fn measure(
+            &mut self,
+            _cx: &mut TreeLayoutCx<'_>,
+            _children: &[NodeId],
+            _c: BoxConstraints,
+        ) -> Size {
+            self.shown = self.pending;
+            Size::new(100.0, 30.0)
+        }
+        fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
+            cx.draw_text(
+                format!("n={}", self.shown),
+                bounds.origin(),
+                12.0,
+                Color::BLACK,
+            );
+        }
+        fn event(
+            &mut self,
+            cx: &mut Cx<'_>,
+            event: &sagui_core::event::Event,
+            _bounds: Rect,
+            _state: NodeFlags,
+        ) -> sagui_core::event::Propagation {
+            if let sagui_core::event::Event::TextInput(_) = event {
+                self.pending += 1;
+                cx.request_layout();
+                return sagui_core::event::Propagation::Stop;
+            }
+            sagui_core::event::Propagation::Continue
+        }
+    }
+    struct MeasureOnlyView;
+    impl View for MeasureOnlyView {
+        fn build(self, tree: &mut UiTree) -> NodeId {
+            tree.insert_widget(
+                MeasureOnly {
+                    pending: 0,
+                    shown: 0,
+                },
+                smallvec::SmallVec::new(),
+            )
+        }
+    }
+
+    let mut app = TestHarness::new(vstack((MeasureOnlyView,)).padding(4.0));
+    app.press_key(Key::Tab, NONE);
+    app.type_text("x");
+    assert!(
+        app.drawn_texts().contains(&"n=1"),
+        "{:?}",
+        app.drawn_texts()
+    );
+}

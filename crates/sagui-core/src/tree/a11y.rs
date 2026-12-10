@@ -177,7 +177,9 @@ impl UiTree {
             node.widget = Some(widget);
         }
         if requested_layout {
-            self.needs_layout = true;
+            // Dirty the node and its ancestors so `measure_node` doesn't return the
+            // cached size: widgets that rebuild text metrics in `measure` must re-run.
+            self.mark_layout_dirty(id);
             self.mark_node_paint_dirty(id);
         } else if requested_paint {
             self.mark_node_paint_dirty(id);
