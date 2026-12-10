@@ -858,6 +858,7 @@ impl UiTree {
 
     pub fn set_text_measurer(&mut self, mut measurer: impl TextMeasurer + 'static) {
         measurer.set_language_tag(self.language_tag());
+        measurer.set_dpi_scale(self.dpi_scale);
         self.text_measurer = Box::new(measurer);
         self.invalidate_all_layout();
         self.invalidate_all_paint();
@@ -866,6 +867,7 @@ impl UiTree {
     pub fn set_dpi_scale(&mut self, dpi_scale: f64) {
         if (self.dpi_scale - dpi_scale).abs() > f64::EPSILON {
             self.dpi_scale = dpi_scale;
+            self.text_measurer.set_dpi_scale(dpi_scale);
             self.invalidate_all_layout();
             self.invalidate_all_paint();
         }

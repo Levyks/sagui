@@ -57,6 +57,12 @@ impl GdiTextMeasurer {
 }
 
 impl TextMeasurer for GdiTextMeasurer {
+    fn set_dpi_scale(&mut self, dpi_scale: f64) {
+        if let Some(m) = &self.inner {
+            m.set_dpi_scale(dpi_scale as f32);
+        }
+    }
+
     fn measure_text(&self, text: &str, font_size: f64) -> Size {
         if let Some(m) = &self.inner {
             let sz = m.measure_text(text, font_size as f32);
@@ -337,6 +343,71 @@ impl Renderer for GdiRenderer {
 mod tests {
     use super::*;
     use sagui_core::geometry::{Point, RoundedRect};
+
+    /// Rightmost device-pixel column with ink after painting `text` at `dpi`.
+    #[cfg(windows)]
+    fn ink_right(text: &str, size: f32, family: &str, bold: bool, dpi: f32) -> f64 {
+        let mut canvas = GdiCanvas::new(1600, 80, dpi).expect("canvas");
+        canvas.clear(Rgba::new(255, 255, 255, 255));
+        canvas.draw_text_styled(text, 0.0, 0.0, size, family, bold, Rgba::new(0, 0, 0, 255));
+        canvas.flush();
+        let (w, h) = (canvas.width() as usize, canvas.height() as usize);
+        let px = canvas.pixels_bgra();
+        let mut right = 0;
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) * 4;
+                if px[i] < 160 || px[i + 1] < 160 || px[i + 2] < 160 {
+                    right = right.max(x + 1);
+                }
+            }
+        }
+        right as f64
+    }
+
+    /// Measuring must use the same hinted pixel size GDI paints with: at 125% the
+    /// measured advance of a long mixed string lands on the painted ink (old fixed-2x
+    /// measuring drifted by several device pixels).
+    #[cfg(windows)]
+    #[test]
+    fn measured_width_matches_painted_ink_at_125_percent() {
+        let text = "afds AFDS Wiggly 0123 <soap:Body id='x'> afds afds afds afds afds";
+        let dpi = 1.25;
+        let mut m = GdiTextMeasurer::with_family(Some("Segoe UI"));
+        m.set_dpi_scale(dpi);
+        for (family, bold) in [
+            (FontFamily::System, false),
+            (FontFamily::System, true),
+            (FontFamily::Monospace, false),
+        ] {
+            let spec = FontSpec::new(
+                family.clone(),
+                if bold {
+                    FontWeight::Bold
+                } else {
+                    FontWeight::Normal
+                },
+            );
+            let measured = m.measure_text_styled(text, 13.0, &spec).width * dpi;
+            let name = if family == FontFamily::Monospace {
+                "Consolas"
+            } else {
+                "Segoe UI"
+            };
+            let ink = ink_right(text, 13.0, name, bold, dpi as f32);
+            assert!(
+                (ink - measured).abs() <= 2.0,
+                "{spec:?}: ink right {ink}px vs measured {measured}px"
+            );
+        }
+        // Per-char accumulation (MultiLineTextBox caret offsets) equals the run width.
+        let per_char: f64 = text
+            .chars()
+            .map(|c| m.measure_text(&c.to_string(), 13.0).width)
+            .sum();
+        let whole = m.measure_text(text, 13.0).width;
+        assert!((per_char - whole).abs() < 1e-3, "{per_char} vs {whole}");
+    }
 
     #[test]
     fn gdi_renderer_replays_render_list_and_dirty_rect() {

@@ -690,9 +690,21 @@ pub struct GdiTextMeasurer {
     mem_dc: HDC,
     default_family: String,
     font_cache: RefCell<HashMap<(String, i32, bool), HFONT>>,
+    dpi_scale: std::cell::Cell<f32>,
 }
 
 impl GdiTextMeasurer {
+    /// Sets the device scale text will be drawn at (see [`GdiCanvas::new`]). Measuring
+    /// then uses the exact hinted font [`GdiCanvas::draw_text_styled`] selects
+    /// (`round(font_size * dpi_scale)` px) and divides back to logical units.
+    pub fn set_dpi_scale(&self, dpi_scale: f32) {
+        self.dpi_scale.set(if dpi_scale > 0.0 { dpi_scale } else { 1.0 });
+    }
+
+    pub fn dpi_scale(&self) -> f32 {
+        self.dpi_scale.get()
+    }
+
     pub fn new() -> Result<Self, GdiError> {
         Self::with_family("Segoe UI")
     }
@@ -706,6 +718,7 @@ impl GdiTextMeasurer {
             mem_dc,
             default_family: family.into(),
             font_cache: RefCell::new(HashMap::new()),
+            dpi_scale: std::cell::Cell::new(1.0),
         })
     }
 
@@ -726,7 +739,9 @@ impl GdiTextMeasurer {
         if text.is_empty() {
             return SizeF::new(0.0, font_size * 1.3);
         }
-        let scale = 2.0f32;
+        // Same pixel size as `GdiCanvas::draw_text_styled` (hinted advances differ per
+        // pixel size, so measuring at any other size drifts from what is painted).
+        let scale = self.dpi_scale.get();
         let px = (font_size * scale).round().max(1.0) as i32;
         let font = {
             let mut cache = self.font_cache.borrow_mut();

@@ -73,6 +73,7 @@ impl GdiTextMeasurer {
             font_size * 1.25,
         )
     }
+    pub fn set_dpi_scale(&self, _dpi_scale: f32) {}
     pub fn measure_text_styled(
         &self,
         text: &str,

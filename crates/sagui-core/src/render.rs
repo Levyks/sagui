@@ -499,6 +499,12 @@ pub trait TextMeasurer {
     /// Updates the language used by text engines that support locale-specific measurement.
     fn set_language_tag(&mut self, _language_tag: Option<&str>) {}
 
+    /// Updates the device scale the text will be painted at. Engines with
+    /// per-pixel-size hinting (GDI) measure at `font_size * dpi_scale` device pixels
+    /// and divide back, so measurement matches what the renderer draws. `UiTree`
+    /// forwards its DPI scale here.
+    fn set_dpi_scale(&mut self, _dpi_scale: f64) {}
+
     fn measure_text(&self, text: &str, font_size: f64) -> Size;
 
     /// Measures `text` drawn with an explicit [`FontSpec`] (matching
@@ -527,6 +533,10 @@ pub trait TextMeasurer {
 impl TextMeasurer for Box<dyn TextMeasurer> {
     fn set_language_tag(&mut self, language_tag: Option<&str>) {
         (**self).set_language_tag(language_tag);
+    }
+
+    fn set_dpi_scale(&mut self, dpi_scale: f64) {
+        (**self).set_dpi_scale(dpi_scale);
     }
 
     fn measure_text(&self, text: &str, font_size: f64) -> Size {

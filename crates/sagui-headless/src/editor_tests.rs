@@ -788,3 +788,29 @@ fn request_layout_from_event_remeasures_the_node() {
         app.drawn_texts()
     );
 }
+
+#[test]
+fn tree_forwards_dpi_scale_to_the_text_measurer() {
+    use sagui_core::tree::UiTree;
+    #[derive(Clone)]
+    struct DpiProbe(Rc<Cell<f64>>);
+    impl TextMeasurer for DpiProbe {
+        fn set_dpi_scale(&mut self, dpi_scale: f64) {
+            self.0.set(dpi_scale);
+        }
+        fn measure_text(&self, text: &str, font_size: f64) -> Size {
+            ApproximateTextMeasurer.measure_text(text, font_size)
+        }
+    }
+    let seen = Rc::new(Cell::new(0.0));
+    let mut tree = UiTree::new();
+    tree.set_dpi_scale(1.5);
+    tree.set_text_measurer(DpiProbe(seen.clone()));
+    assert_eq!(
+        seen.get(),
+        1.5,
+        "set_text_measurer passes the current scale"
+    );
+    tree.set_dpi_scale(1.25);
+    assert_eq!(seen.get(), 1.25, "set_dpi_scale forwards to the measurer");
+}
