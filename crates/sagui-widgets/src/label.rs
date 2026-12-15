@@ -184,6 +184,8 @@ struct LabelWidget {
     layout_changed: bool,
     text_size: Size,
     trimming: crate::rich_text::TextTrimming,
+    /// Arranged width and the ellipsized text for it, when trimming applies.
+    trimmed: Option<(f64, String)>,
 }
 
 impl View for Label {
@@ -199,29 +201,10 @@ impl View for Label {
                 layout_changed: false,
                 text_size: Size::ZERO,
                 trimming: crate::rich_text::TextTrimming::None,
+                trimmed: None,
             },
             SmallVec::new(),
         )
-    }
-}
-
-impl LabelWidget {
-    /// Text to paint: when arranged narrower than the natural width and trimming
-    /// is enabled, the overflow is ellipsized using the measured average char
-    /// width of this exact string (accurate for proportional fonts, unlike a
-    /// font-size guess). Otherwise the full text — clipping handles the rest.
-    fn display_text(&self, bounds: Rect) -> String {
-        if self.trimming == crate::rich_text::TextTrimming::None
-            || self.text_size.width <= bounds.width() + 0.5
-        {
-            return self.cached_text.clone();
-        }
-        let chars = self.cached_text.chars().count();
-        if chars == 0 {
-            return self.cached_text.clone();
-        }
-        let char_w = self.text_size.width / chars as f64;
-        crate::rich_text::trim_line(&self.cached_text, bounds.width(), char_w, self.trimming)
     }
 }
 
@@ -256,11 +239,11 @@ impl Widget for LabelWidget {
             self.layout_changed = text_changed
                 | source.font_size.update(&mut self.font_size)
                 | source.font_family.update(&mut self.font.family)
-                | source.font_weight.update(&mut self.font.weight);
+                | source.font_weight.update(&mut self.font.weight)
+                | source.trimming.update(&mut self.trimming);
             self.layout_changed
                 | source.color.update(&mut self.color)
                 | source.muted.update(&mut self.muted)
-                | source.trimming.update(&mut self.trimming)
         })
     }
 
@@ -273,10 +256,27 @@ impl Widget for LabelWidget {
         // Measure with the exact font (family + weight) used to paint, so bold or
         // monospace labels don't overlap their siblings.
         self.text_size = cx.measure_text_styled(&self.cached_text, self.font_size, &self.font);
+        self.trimmed = None;
         // MewUI contract: never report a desired size larger than the offered
         // constraints; painting clips overflow so the label never inks outside its
         // arranged bounds.
         constraints.constrain(self.text_size)
+    }
+
+    /// When arranged narrower than the natural width and trimming is enabled, ellipsizes
+    /// the overflow. Otherwise the full text is painted and clipping handles the rest.
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, _children: &[NodeId], bounds: Rect) {
+        let width = bounds.width();
+        if self.trimming == crate::rich_text::TextTrimming::None
+            || self.text_size.width <= width + 0.5
+        {
+            self.trimmed = None;
+        } else if self.trimmed.as_ref().is_none_or(|(w, _)| *w != width) {
+            let measure = |s: &str| cx.measure_text_styled(s, self.font_size, &self.font).width;
+            let text =
+                crate::rich_text::trim_line(&self.cached_text, width, self.trimming, &measure);
+            self.trimmed = Some((width, text));
+        }
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
@@ -289,7 +289,10 @@ impl Widget for LabelWidget {
         });
         let paint_text = |cx: &mut PaintCx<'_>| {
             cx.draw_text_styled(
-                self.display_text(bounds),
+                match &self.trimmed {
+                    Some((_, text)) => text.clone(),
+                    None => self.cached_text.clone(),
+                },
                 Point::new(bounds.x0, bounds.y0),
                 self.font_size,
                 self.font.clone(),

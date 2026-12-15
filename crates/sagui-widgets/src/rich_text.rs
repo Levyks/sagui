@@ -183,59 +183,136 @@ fn parse_mnemonic(input: &str) -> (String, Option<usize>) {
     (out, underline_char_idx)
 }
 
-fn wrap_lines(text: &str, max_width: f64, char_w: f64, wrapping: TextWrapping) -> Vec<String> {
-    if wrapping == TextWrapping::NoWrap || !max_width.is_finite() || char_w <= 0.0 {
+/// Slack (DIPs) when comparing a measured width with the available one, so text arranged
+/// at exactly its own desired width is not wrapped or trimmed by rounding errors.
+const FIT_TOLERANCE: f64 = 0.01;
+
+/// Largest `n` in `0..=count` for which `fits(n)` holds (`fits` must be monotone).
+///
+/// Gallops outwards from `guess` instead of bisecting the whole range, so a probe is never
+/// much longer than the answer and breaking a long text stays linear overall.
+fn largest_fit(count: usize, guess: usize, fits: impl Fn(usize) -> bool) -> usize {
+    let (mut lo, mut hi) = (0, count + 1);
+    let mut probe = guess.max(1);
+    while lo + 1 < hi {
+        // Until something overflows, `hi` is only the end of the text: keep doubling.
+        let n = probe.clamp(lo + 1, hi - 1);
+        if fits(n) {
+            lo = n;
+        } else {
+            hi = n;
+        }
+        probe = if hi > count { lo * 2 } else { (lo + hi) / 2 };
+    }
+    lo
+}
+
+/// Byte offset of the end of every char of `text`.
+fn char_ends(text: &str) -> Vec<usize> {
+    text.char_indices().map(|(i, c)| i + c.len_utf8()).collect()
+}
+
+/// Splits `text` into lines no wider than `max_width` according to `measure`, which returns
+/// the width of a string in the font it is painted with.
+fn wrap_lines(
+    text: &str,
+    max_width: f64,
+    wrapping: TextWrapping,
+    measure: &dyn Fn(&str) -> f64,
+) -> Vec<String> {
+    if wrapping == TextWrapping::NoWrap || !max_width.is_finite() {
         return text.lines().map(ToString::to_string).collect();
     }
-    let max_chars = (max_width / char_w).floor().max(1.0) as usize;
+    let fits = |s: &str| measure(s) <= max_width + FIT_TOLERANCE;
     let mut lines = Vec::new();
+    // The previous line's length is a good first guess for the next one.
+    let (mut words_guess, mut chars_guess) = (8, 16);
     for para in text.split('\n') {
-        let mut current = String::new();
+        // Runs of whitespace collapse to one space; `words` are byte ranges of `joined`.
+        let mut joined = String::with_capacity(para.len());
+        let mut words = Vec::new();
         for word in para.split_whitespace() {
-            if current.is_empty() {
-                if word.chars().count() > max_chars && wrapping == TextWrapping::Wrap {
-                    for chunk in word.chars().collect::<Vec<_>>().chunks(max_chars) {
-                        lines.push(chunk.iter().collect());
-                    }
-                } else {
-                    current.push_str(word);
-                }
-            } else if current.chars().count() + 1 + word.chars().count() <= max_chars {
-                current.push(' ');
-                current.push_str(word);
-            } else {
-                lines.push(std::mem::take(&mut current));
-                current.push_str(word);
+            if !joined.is_empty() {
+                joined.push(' ');
             }
+            let start = joined.len();
+            joined.push_str(word);
+            words.push(start..joined.len());
         }
-        lines.push(current);
-    }
-    if lines.is_empty() {
-        lines.push(String::new());
+
+        let mut next = 0;
+        // Only a word opening the paragraph (or following a broken word) is broken up.
+        let mut can_break_word = true;
+        while next < words.len() {
+            let start = words[next].start;
+            let count = largest_fit(words.len() - next, words_guess, |n| {
+                fits(&joined[start..words[next + n - 1].end])
+            });
+            let word = &joined[words[next].clone()];
+            if count == 0
+                && can_break_word
+                && wrapping == TextWrapping::Wrap
+                && word.chars().nth(1).is_some()
+            {
+                let ends = char_ends(word);
+                let (mut done, mut from) = (0, 0);
+                while done < ends.len() {
+                    let n = largest_fit(ends.len() - done, chars_guess, |n| {
+                        fits(&word[from..ends[done + n - 1]])
+                    })
+                    .max(1);
+                    chars_guess = n;
+                    done += n;
+                    lines.push(word[from..ends[done - 1]].to_string());
+                    from = ends[done - 1];
+                }
+                next += 1;
+                continue;
+            }
+            let count = count.max(1);
+            words_guess = count;
+            lines.push(joined[start..words[next + count - 1].end].to_string());
+            next += count;
+            can_break_word = false;
+        }
+        if can_break_word {
+            lines.push(String::new());
+        }
     }
     lines
 }
 
-pub(crate) fn trim_line(line: &str, max_width: f64, char_w: f64, trimming: TextTrimming) -> String {
-    if trimming == TextTrimming::None || !max_width.is_finite() || char_w <= 0.0 {
+/// Ellipsizes `line` so that it is no wider than `max_width` according to `measure`.
+pub(crate) fn trim_line(
+    line: &str,
+    max_width: f64,
+    trimming: TextTrimming,
+    measure: &dyn Fn(&str) -> f64,
+) -> String {
+    let fits = |s: &str| measure(s) <= max_width + FIT_TOLERANCE;
+    if trimming == TextTrimming::None || !max_width.is_finite() || fits(line) {
         return line.to_string();
     }
-    let max_chars = (max_width / char_w).floor().max(1.0) as usize;
-    let count = line.chars().count();
-    if count <= max_chars {
-        return line.to_string();
+    if !fits("...") {
+        return if fits("..") { ".." } else { "." }.to_string();
     }
-    if max_chars <= 3 {
-        return "...".chars().take(max_chars).collect();
-    }
-    let keep = max_chars - 3;
-    let prefix: String = line.chars().take(keep).collect();
+    let ends = char_ends(line);
+    let keep = largest_fit(ends.len(), 16, |n| {
+        fits(&format!("{}...", &line[..ends[n - 1]]))
+    });
+    let mut prefix = &line[..keep.checked_sub(1).map_or(0, |last| ends[last])];
     if trimming == TextTrimming::WordEllipsis {
         if let Some(pos) = prefix.rfind(' ') {
-            return format!("{}...", &prefix[..pos]);
+            prefix = &prefix[..pos];
         }
     }
     format!("{prefix}...")
+}
+
+/// A laid out line and its measured width.
+struct TextLine {
+    text: String,
+    width: f64,
 }
 
 struct TextBlockWidget {
@@ -255,8 +332,9 @@ struct TextBlockWidget {
     selectable: bool,
     selected_all: bool,
     layout_changed: bool,
-    cached_lines: Vec<String>,
-    char_w: f64,
+    cached_lines: Vec<TextLine>,
+    /// Offset and width of the mnemonic underline within the first line.
+    mnemonic_span: Option<(f64, f64)>,
 }
 
 impl View for TextBlock {
@@ -280,7 +358,7 @@ impl View for TextBlock {
                 selected_all: false,
                 layout_changed: false,
                 cached_lines: Vec::new(),
-                char_w: 8.0,
+                mnemonic_span: None,
             },
             SmallVec::new(),
         )
@@ -337,23 +415,27 @@ impl Widget for TextBlockWidget {
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        let sample = cx.measure_text_styled("MMMMMMMMMM", self.font_size, &self.font);
-        self.char_w = (sample.width / 10.0).max(self.font_size * 0.45);
-        let raw_lines = wrap_lines(
-            &self.display_text,
-            constraints.max.width,
-            self.char_w,
-            self.wrapping,
-        );
-        self.cached_lines = raw_lines
+        let max_width = constraints.max.width;
+        let measure = |s: &str| cx.measure_text_styled(s, self.font_size, &self.font).width;
+        self.cached_lines = wrap_lines(&self.display_text, max_width, self.wrapping, &measure)
             .into_iter()
-            .map(|l| trim_line(&l, constraints.max.width, self.char_w, self.trimming))
+            .map(|line| {
+                let text = trim_line(&line, max_width, self.trimming, &measure);
+                let width = measure(&text);
+                TextLine { text, width }
+            })
             .collect();
+        self.mnemonic_span = self.mnemonic_idx.and_then(|idx| {
+            let text = &self.cached_lines.first()?.text;
+            let (start, ch) = text.char_indices().nth(idx)?;
+            let x0 = measure(&text[..start]);
+            Some((x0, measure(&text[..start + ch.len_utf8()]) - x0))
+        });
         let line_h = self.font_size * 1.38;
         let max_w = self
             .cached_lines
             .iter()
-            .map(|l| cx.measure_text_styled(l, self.font_size, &self.font).width)
+            .map(|line| line.width)
             .fold(0.0_f64, f64::max);
         let total_h = (self.cached_lines.len().max(1) as f64) * line_h;
         constraints.constrain(Size::new(max_w, total_h))
@@ -370,15 +452,15 @@ impl Widget for TextBlockWidget {
         }
 
         for (i, line) in self.cached_lines.iter().enumerate() {
-            let est_w = (line.chars().count() as f64) * self.char_w;
+            let free_w = (bounds.width() - line.width).max(0.0);
             let x = match self.alignment {
                 TextAlignment::Left => bounds.x0,
-                TextAlignment::Center => bounds.x0 + ((bounds.width() - est_w) * 0.5).max(0.0),
-                TextAlignment::Right => bounds.x0 + (bounds.width() - est_w).max(0.0),
+                TextAlignment::Center => bounds.x0 + free_w * 0.5,
+                TextAlignment::Right => bounds.x0 + free_w,
             };
             let y = bounds.y0 + i as f64 * line_h;
             cx.draw_text_styled(
-                line.clone(),
+                line.text.clone(),
                 Point::new(x, y),
                 self.font_size,
                 self.font.clone(),
@@ -389,7 +471,7 @@ impl Widget for TextBlockWidget {
                 let uy = y + self.font_size + 1.5;
                 cx.draw_line(
                     Point::new(x, uy),
-                    Point::new(x + est_w.min(bounds.width()), uy),
+                    Point::new(x + line.width.min(bounds.width()), uy),
                     col,
                     1.0,
                 );
@@ -398,21 +480,16 @@ impl Widget for TextBlockWidget {
                 let sy = y + self.font_size * 0.55;
                 cx.draw_line(
                     Point::new(x, sy),
-                    Point::new(x + est_w.min(bounds.width()), sy),
+                    Point::new(x + line.width.min(bounds.width()), sy),
                     col,
                     1.0,
                 );
             }
             if i == 0 {
-                if let Some(m_idx) = self.mnemonic_idx {
-                    let mx0 = x + m_idx as f64 * self.char_w;
+                if let Some((offset, width)) = self.mnemonic_span {
+                    let mx0 = x + offset;
                     let uy = y + self.font_size + 1.5;
-                    cx.draw_line(
-                        Point::new(mx0, uy),
-                        Point::new(mx0 + self.char_w, uy),
-                        col,
-                        1.2,
-                    );
+                    cx.draw_line(Point::new(mx0, uy), Point::new(mx0 + width, uy), col, 1.2);
                 }
             }
         }

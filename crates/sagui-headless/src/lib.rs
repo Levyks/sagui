@@ -428,3 +428,6 @@ mod tests;
 
 #[cfg(test)]
 mod editor_tests;
+
+#[cfg(test)]
+mod text_layout_tests;
