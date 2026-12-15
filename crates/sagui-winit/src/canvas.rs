@@ -1,0 +1,54 @@
+//! Shows software-rendered frames on the window's canvas.
+//!
+//! `softbuffer` would convert every pixel to `0RGB` and back, through copies of
+//! the whole frame. The renderer already has the bytes that a canvas takes.
+
+use sagui_core::geometry::Rect;
+use sagui_sw::tiny_skia::Pixmap;
+use wasm_bindgen::{Clamped, JsCast};
+use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, ImageData};
+use winit::platform::web::WindowExtWebSys;
+use winit::window::Window;
+
+pub(crate) struct CanvasSurface {
+    canvas: HtmlCanvasElement,
+    context: CanvasRenderingContext2d,
+}
+
+impl CanvasSurface {
+    pub(crate) fn new(window: &Window) -> Option<Self> {
+        let canvas = window.canvas()?;
+        let context = canvas.get_context("2d").ok()??.dyn_into().ok()?;
+        Some(Self { canvas, context })
+    }
+
+    pub(crate) fn resize(&self, width: u32, height: u32) {
+        self.canvas.set_width(width);
+        self.canvas.set_height(height);
+    }
+
+    /// Shows the frame, or only `damage`, which is in physical pixels.
+    pub(crate) fn present(&self, frame: &Pixmap, damage: Option<Rect>) {
+        // Borrows the frame straight from WebAssembly memory, without a copy.
+        let Ok(image) = ImageData::new_with_u8_clamped_array(Clamped(frame.data()), frame.width())
+        else {
+            return;
+        };
+        let full = Rect::new(0.0, 0.0, frame.width().into(), frame.height().into());
+        let area = damage.map_or(full, |damage| damage.expand().intersect(full));
+        if area.width() <= 0.0 || area.height() <= 0.0 {
+            return;
+        }
+        let _ = self
+            .context
+            .put_image_data_with_dirty_x_and_dirty_y_and_dirty_width_and_dirty_height(
+                &image,
+                0.0,
+                0.0,
+                area.x0,
+                area.y0,
+                area.width(),
+                area.height(),
+            );
+    }
+}

@@ -1,6 +1,8 @@
 //! Cross-platform desktop and WebAssembly platform host for `sagui` via `winit`.
 
 pub mod backend;
+#[cfg(all(feature = "sw", target_arch = "wasm32"))]
+mod canvas;
 #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
 pub mod dialogs;
 #[cfg(any(

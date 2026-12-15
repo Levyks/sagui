@@ -126,7 +126,10 @@ pub(crate) enum WindowRenderer {
     #[cfg(feature = "sw")]
     Software {
         renderer: Box<sagui_sw::SoftwareRenderer>,
+        #[cfg(not(target_arch = "wasm32"))]
         surface: sagui_sw::softbuffer::Surface<Arc<Window>, Arc<Window>>,
+        #[cfg(target_arch = "wasm32")]
+        surface: crate::canvas::CanvasSurface,
         last_size: (u32, u32),
     },
     #[cfg(all(feature = "gdi", windows))]
@@ -198,8 +201,13 @@ impl WindowRenderer {
         match backend {
             #[cfg(feature = "sw")]
             RenderBackend::Software => {
-                let context = sagui_sw::softbuffer::Context::new(window.clone()).ok()?;
-                let surface = sagui_sw::softbuffer::Surface::new(&context, window).ok()?;
+                #[cfg(not(target_arch = "wasm32"))]
+                let surface = {
+                    let context = sagui_sw::softbuffer::Context::new(window.clone()).ok()?;
+                    sagui_sw::softbuffer::Surface::new(&context, window).ok()?
+                };
+                #[cfg(target_arch = "wasm32")]
+                let surface = crate::canvas::CanvasSurface::new(&window)?;
                 Some(Self::Software {
                     renderer: Box::new(sagui_sw::SoftwareRenderer::with_font_bytes(font_bytes)),
                     surface,
@@ -288,6 +296,18 @@ impl WindowRenderer {
                 renderer.end_frame();
                 let rasterize_us = phase_start.elapsed().as_secs_f64() * 1e6;
                 let phase_start = Instant::now();
+                #[cfg(target_arch = "wasm32")]
+                {
+                    if *last_size != (width, height) {
+                        surface.resize(width, height);
+                        *last_size = (width, height);
+                    }
+                    surface.present(
+                        renderer.pixmap(),
+                        dirty.map(|rect| rect.scale_from_origin(scale)),
+                    );
+                }
+                #[cfg(not(target_arch = "wasm32"))]
                 if let (Some(w), Some(h)) = (
                     std::num::NonZeroU32::new(width),
                     std::num::NonZeroU32::new(height),
