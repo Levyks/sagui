@@ -330,11 +330,7 @@ impl<K: PartialEq + 'static, V: View + 'static> View for TransitionContent<K, V>
 }
 
 impl<K: PartialEq + 'static, V: View + 'static> Widget for TransitionContentWidget<K, V> {
-    fn child_clip(
-        &self,
-        bounds: Rect,
-        _child_index: usize,
-    ) -> Option<sagui_core::tree::ChildClip> {
+    fn child_clip(&self, bounds: Rect, _child_index: usize) -> Option<sagui_core::tree::ChildClip> {
         Some(sagui_core::tree::ChildClip::rect(bounds))
     }
 
@@ -455,9 +451,13 @@ impl IntoReactive<ItemsPresenterMode> for ItemsPresenterMode {
     }
 }
 
+type PositionalTemplate<T, V> = Box<dyn Fn(usize, &T) -> V>;
+/// Reconciles the children of a node with the items; returns whether anything changed.
+type KeyedReconciler<T> = Box<dyn FnMut(&mut UiTree, NodeId, Vec<T>) -> bool>;
+
 enum ItemsTemplate<T, V> {
-    Positional(Box<dyn Fn(usize, &T) -> V>),
-    Keyed(Box<dyn FnMut(&mut UiTree, NodeId, Vec<T>) -> bool>),
+    Positional(PositionalTemplate<T, V>),
+    Keyed(KeyedReconciler<T>),
 }
 
 /// Dynamic reactive widget host (equivalent to MewUI's `ItemsControl` + `IDataTemplate`).
@@ -828,7 +828,7 @@ impl<T: Clone + 'static, V: View + 'static> Widget for ItemsControlWidget<T, V> 
 /// drag indicators) on top of the content bounds.
 pub struct AdornerLayer<C> {
     content: C,
-    adorner_paint: Box<dyn Fn(&mut PaintCx<'_>, Rect)>,
+    adorner_paint: crate::custom_paint::PaintFn,
 }
 
 pub fn adorner_layer<C: View>(
@@ -842,7 +842,7 @@ pub fn adorner_layer<C: View>(
 }
 
 struct AdornerLayerWidget {
-    adorner_paint: Box<dyn Fn(&mut PaintCx<'_>, Rect)>,
+    adorner_paint: crate::custom_paint::PaintFn,
 }
 
 impl<C: View> View for AdornerLayer<C> {

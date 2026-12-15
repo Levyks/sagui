@@ -281,10 +281,13 @@ pub enum WindowStartupLocation {
     Manual(crate::geometry::Point),
 }
 
+/// A closure posted to the UI thread.
+type UiTask = Box<dyn FnOnce() + Send>;
+
 /// Thread-safe handle for posting closures from background threads / async tasks onto the UI thread.
 #[derive(Clone)]
 pub struct UiDispatcher {
-    sender: std::sync::Arc<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>,
+    sender: std::sync::Arc<dyn Fn(UiTask) + Send + Sync>,
     pending_merge_keys: std::sync::Arc<std::sync::Mutex<rustc_hash::FxHashSet<DispatcherMergeKey>>>,
 }
 
@@ -338,26 +341,25 @@ impl UiDispatcher {
     pub fn spawn_timer(
         &self,
         interval: web_time::Duration,
-        mut f: impl FnMut() -> bool + Send + 'static,
+        f: impl FnMut() -> bool + Send + 'static,
     ) {
         let disp = self.clone();
         std::thread::spawn(move || {
             let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
             let f_cell = std::sync::Arc::new(std::sync::Mutex::new(Some(
-                Box::new(move || f()) as Box<dyn FnMut() -> bool + Send>
+                Box::new(f) as Box<dyn FnMut() -> bool + Send>
             )));
             while alive.load(std::sync::atomic::Ordering::Relaxed) {
                 std::thread::sleep(interval);
                 let alive_c = alive.clone();
                 let f_c = f_cell.clone();
                 disp.post(move || {
-                    if let Ok(mut guard) = f_c.lock() {
-                        if let Some(cb) = guard.as_mut() {
-                            if !cb() {
-                                alive_c.store(false, std::sync::atomic::Ordering::Relaxed);
-                                *guard = None;
-                            }
-                        }
+                    if let Ok(mut guard) = f_c.lock()
+                        && let Some(cb) = guard.as_mut()
+                        && !cb()
+                    {
+                        alive_c.store(false, std::sync::atomic::Ordering::Relaxed);
+                        *guard = None;
                     }
                 });
             }

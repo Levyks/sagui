@@ -207,10 +207,12 @@ impl Widget for TransformDecoratorWidget {
     fn paint(&self, _cx: &mut PaintCx<'_>, _bounds: Rect, _state: NodeFlags) {}
 }
 
+type TemplateFn<T> = Box<dyn FnOnce(T) -> Box<dyn FnOnce(&mut UiTree) -> NodeId>>;
+
 /// Swappable visual control template (equivalent to MewUI's `ControlTemplate` / `DelegateControlTemplate`).
 pub struct ControlTemplate<T> {
     state: T,
-    template: Box<dyn FnOnce(T) -> Box<dyn FnOnce(&mut UiTree) -> NodeId>>,
+    template: TemplateFn<T>,
 }
 
 impl<T: 'static> ControlTemplate<T> {

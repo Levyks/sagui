@@ -347,15 +347,15 @@ impl TreeViewWidget {
     }
 
     fn expand_node(&mut self, id: &str) -> bool {
-        if let Some(cb) = self.on_expand.as_mut() {
-            if let Some(children) = cb(id) {
-                self.expansion_overrides.insert(id.to_owned(), true);
-                let mut children = Some(children);
-                self.roots.update(|roots| {
-                    attach_children(roots, id, &mut children);
-                });
-                return true;
-            }
+        if let Some(cb) = self.on_expand.as_mut()
+            && let Some(children) = cb(id)
+        {
+            self.expansion_overrides.insert(id.to_owned(), true);
+            let mut children = Some(children);
+            self.roots.update(|roots| {
+                attach_children(roots, id, &mut children);
+            });
+            return true;
         }
         if let Some(cb) = self.on_expand_async.as_mut() {
             let generation = {

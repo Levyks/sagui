@@ -181,17 +181,15 @@ impl Renderer for GdiRenderer {
         };
         canvas.reset_clip();
 
-        if !reallocated {
-            if let Some(dirty_rect) = dirty {
-                let x0 = (dirty_rect.x0 as f32 * scale).floor() as i32;
-                let y0 = (dirty_rect.y0 as f32 * scale).floor() as i32;
-                let x1 = (dirty_rect.x1 as f32 * scale).ceil() as i32;
-                let y1 = (dirty_rect.y1 as f32 * scale).ceil() as i32;
-                self.last_dirty_px = Some((x0, y0, (x1 - x0).max(0), (y1 - y0).max(0)));
-                canvas.push_clip(to_rect_f(dirty_rect));
-                canvas.clear(to_rgba(clear));
-                return;
-            }
+        if !reallocated && let Some(dirty_rect) = dirty {
+            let x0 = (dirty_rect.x0 as f32 * scale).floor() as i32;
+            let y0 = (dirty_rect.y0 as f32 * scale).floor() as i32;
+            let x1 = (dirty_rect.x1 as f32 * scale).ceil() as i32;
+            let y1 = (dirty_rect.y1 as f32 * scale).ceil() as i32;
+            self.last_dirty_px = Some((x0, y0, (x1 - x0).max(0), (y1 - y0).max(0)));
+            canvas.push_clip(to_rect_f(dirty_rect));
+            canvas.clear(to_rgba(clear));
+            return;
         }
 
         self.last_dirty_px = None;

@@ -12,6 +12,8 @@ use sagui_core::tree::{
 };
 use smallvec::SmallVec;
 
+pub(crate) type ClickHandler = Box<dyn FnMut(&mut Cx<'_>)>;
+
 pub struct Button {
     text: TextSource,
     text_key: Option<Message>,
@@ -19,7 +21,7 @@ pub struct Button {
     padding: ReactiveProp<Insets>,
     corner_radius: ReactiveProp<f64>,
     disabled: Option<ReactiveProp<bool>>,
-    on_click: Option<Box<dyn FnMut(&mut Cx<'_>) + 'static>>,
+    on_click: Option<ClickHandler>,
 }
 
 /// Creates a focusable, clickable `Button` (activates via left-click, Enter, or Space).
@@ -188,10 +190,8 @@ impl Widget for ButtonWidget {
         // inks outside its own rect (paint/hit-test agreement — only what is visible
         // is clickable). The clip is conditional to avoid command bloat when text fits.
         let paint_text = |cx: &mut PaintCx<'_>| {
-            let text_x =
-                bounds.x0 + (bounds.width() - self.text_size.width).max(0.0) * 0.5;
-            let text_y =
-                bounds.y0 + (bounds.height() - self.text_size.height).max(0.0) * 0.5;
+            let text_x = bounds.x0 + (bounds.width() - self.text_size.width).max(0.0) * 0.5;
+            let text_y = bounds.y0 + (bounds.height() - self.text_size.height).max(0.0) * 0.5;
             cx.draw_text(
                 self.text.clone(),
                 Point::new(text_x, text_y),

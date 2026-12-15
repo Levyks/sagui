@@ -29,7 +29,6 @@ fn main() {
                         )
                         .muted(),
                         checkbox("DevTools overlay", show_devtools),
-
                         // --- Rule: stacks are rigid by design -------------------
                         section(
                             "1. Stacks are rigid — they neither shrink nor wrap",
@@ -47,7 +46,6 @@ fn main() {
                              shrinking. That overflow is a design error the DevTools \
                              counter makes visible — not something the framework hides.",
                         ),
-
                         // --- Rule: wrap when you mean it ------------------------
                         section(
                             "2. wrap_panel is the adaptive answer",
@@ -64,7 +62,6 @@ fn main() {
                              narrow widths belong in a wrap_panel. Children flow to the \
                              next line instead of overflowing.",
                         ),
-
                         // --- Rule: scrolling is explicit ------------------------
                         section(
                             "3. Scrolling is explicit — this whole page is a scroll_viewer",
@@ -77,7 +74,6 @@ fn main() {
                             ),
                             "",
                         ),
-
                         // --- Rule: clipping is opt-in ----------------------------
                         section(
                             "4. clip_to_bounds is opt-in — toggle it and resize",
@@ -85,8 +81,10 @@ fn main() {
                                 checkbox("Clip the row below", clip_enabled),
                                 hstack((
                                     label("Clippable row:"),
-                                    label("This text is deliberately long so it overflows \
-                                           its container at narrow widths")
+                                    label(
+                                        "This text is deliberately long so it overflows \
+                                           its container at narrow widths",
+                                    )
                                     .font_size(14.0),
                                 ))
                                 .spacing(8.0)
@@ -98,19 +96,19 @@ fn main() {
                              hit-testing always agree. Turn clipping on and the overflowed \
                              text becomes both invisible and unclickable.",
                         ),
-
                         // --- Rule: text can ellipsize ----------------------------
                         section(
                             "5. Labels can opt into ellipsis trimming",
-                            label("A very long piece of text that will be cut off with an \
-                                   ellipsis instead of spilling over whatever comes next")
-                                .trimming(TextTrimming::CharacterEllipsis)
-                                .max_size(220.0, 60.0),
+                            label(
+                                "A very long piece of text that will be cut off with an \
+                                   ellipsis instead of spilling over whatever comes next",
+                            )
+                            .trimming(TextTrimming::CharacterEllipsis)
+                            .max_size(220.0, 60.0),
                             "`.trimming(TextTrimming::CharacterEllipsis)` ends overflowed \
                              text with … — the right choice for single-line labels in \
                              constrained layouts.",
                         ),
-
                         // --- Rule: splitters need DIP minimums -------------------
                         section(
                             "6. Splitters need absolute minimums, not just ratios",

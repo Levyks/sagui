@@ -41,20 +41,25 @@ fn main() {
             vstack((
                 label("New team member").font_size(20.0).bold(),
                 // A two-column grid keeps labels and inputs aligned.
-                form_row("Name", text_box(name.signal())
-                    .placeholder("Full name")
-                    .validation_error(name.error_signal())),
-                form_row("Email", text_box(email.signal())
-                    .placeholder("name@example.com")
-                    .validation_error(email.error_signal())),
-                form_row("Role", combo_box(
-                    role,
-                    vec![
-                        "Engineer".into(),
-                        "Designer".into(),
-                        "Manager".into(),
-                    ],
-                )),
+                form_row(
+                    "Name",
+                    text_box(name.signal())
+                        .placeholder("Full name")
+                        .validation_error(name.error_signal()),
+                ),
+                form_row(
+                    "Email",
+                    text_box(email.signal())
+                        .placeholder("name@example.com")
+                        .validation_error(email.error_signal()),
+                ),
+                form_row(
+                    "Role",
+                    combo_box(
+                        role,
+                        vec!["Engineer".into(), "Designer".into(), "Manager".into()],
+                    ),
+                ),
                 form_row("Team size", numeric_up_down(team_size).range(1.0, 50.0)),
                 form_row("Start date", date_picker(start_date)),
                 checkbox("Subscribe to the team newsletter", newsletter),

@@ -214,7 +214,7 @@ impl Widget for CalendarWidget {
                 let cell_w = (bounds.width() - 16.0) / 4.0;
                 let cell_h = 54.0;
                 for i in 0..12 {
-                    let yr = start - 1 + i as i32;
+                    let yr = start - 1 + i;
                     let col = i % 4;
                     let row = i / 4;
                     let cell = Rect::from_origin_size(

@@ -376,15 +376,15 @@ impl SingleLineEditor {
         );
 
         cx.with_clip(inner_clip, |cx| {
-            if let Some((s, e)) = self.buf.selection_chars() {
-                if state.contains(NodeFlags::FOCUSED) {
-                    let sx0 = text_x + self.char_x.get(s).copied().unwrap_or(0.0);
-                    let sx1 = text_x + self.char_x.get(e).copied().unwrap_or(0.0);
-                    cx.fill_rect(
-                        Rect::new(sx0, text_y, sx1, text_y + self.line_height),
-                        Color::rgba(59, 130, 246, 90),
-                    );
-                }
+            if let Some((s, e)) = self.buf.selection_chars()
+                && state.contains(NodeFlags::FOCUSED)
+            {
+                let sx0 = text_x + self.char_x.get(s).copied().unwrap_or(0.0);
+                let sx1 = text_x + self.char_x.get(e).copied().unwrap_or(0.0);
+                cx.fill_rect(
+                    Rect::new(sx0, text_y, sx1, text_y + self.line_height),
+                    Color::rgba(59, 130, 246, 90),
+                );
             }
 
             if self.buf.cached_text.is_empty() && !placeholder.is_empty() {

@@ -32,15 +32,15 @@ struct ToastHostWidget {
 impl<V: View> View for ToastHost<V> {
     fn build(self, tree: &mut UiTree) -> NodeId {
         let child_id = self.child.build(tree);
-        let id = tree.insert_widget(
+
+        tree.insert_widget(
             ToastHostWidget {
                 message: self.message,
                 cached_message: self.message.get(),
                 msg_size: Size::ZERO,
             },
             smallvec![child_id],
-        );
-        id
+        )
     }
 }
 
@@ -143,14 +143,12 @@ impl Widget for ToastHostWidget {
             button: MouseButton::Left,
             ..
         } = event
+            && let Some(rect) = self.toast_rect(bounds)
+            && rect.contains(*pos)
         {
-            if let Some(rect) = self.toast_rect(bounds) {
-                if rect.contains(*pos) {
-                    self.message.set(None);
-                    cx.request_paint();
-                    return Propagation::Stop;
-                }
-            }
+            self.message.set(None);
+            cx.request_paint();
+            return Propagation::Stop;
         }
         Propagation::Continue
     }

@@ -217,10 +217,10 @@ impl View for GridView {
 }
 
 fn compare_cells(a: &str, b: &str) -> Ordering {
-    if let (Ok(na), Ok(nb)) = (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
-        if let Some(ord) = na.partial_cmp(&nb) {
-            return ord;
-        }
+    if let (Ok(na), Ok(nb)) = (a.trim().parse::<f64>(), b.trim().parse::<f64>())
+        && let Some(ord) = na.partial_cmp(&nb)
+    {
+        return ord;
     }
     a.to_lowercase().cmp(&b.to_lowercase())
 }
@@ -448,17 +448,17 @@ impl Widget for GridViewWidget {
         }
         if rows_changed {
             self.cached_rows = rows;
-            if self.rows_initialized {
-                if let Some(key) = old_selected_key {
-                    if let Some(index) = self.unique_row_index(&key) {
-                        if sel != Some(index) {
-                            self.selected.set(Some(index));
-                            sel = Some(index);
-                        }
-                    } else if sel.is_some() {
-                        self.selected.set(None);
-                        sel = None;
+            if self.rows_initialized
+                && let Some(key) = old_selected_key
+            {
+                if let Some(index) = self.unique_row_index(&key) {
+                    if sel != Some(index) {
+                        self.selected.set(Some(index));
+                        sel = Some(index);
                     }
+                } else if sel.is_some() {
+                    self.selected.set(None);
+                    sel = None;
                 }
             }
             self.rows_initialized = true;
@@ -674,13 +674,13 @@ impl Widget for GridViewWidget {
                 Propagation::Continue
             }
             Event::PointerMove { pos, .. } => {
-                if let Some((col_idx, start_x, start_w)) = self.resizing_col {
-                    if state.contains(NodeFlags::PRESSED) {
-                        let col = &mut self.columns[col_idx];
-                        col.width = (start_w + (pos.x - start_x)).max(col.min_width);
-                        cx.request_paint();
-                        return Propagation::Stop;
-                    }
+                if let Some((col_idx, start_x, start_w)) = self.resizing_col
+                    && state.contains(NodeFlags::PRESSED)
+                {
+                    let col = &mut self.columns[col_idx];
+                    col.width = (start_w + (pos.x - start_x)).max(col.min_width);
+                    cx.request_paint();
+                    return Propagation::Stop;
                 }
                 let next = if self.scrollbar.hit_track(
                     body_rect,
@@ -704,11 +704,11 @@ impl Widget for GridViewWidget {
                 modifiers,
                 ..
             } => {
-                if let Some(col_idx) = self.divider_at(bounds, pos) {
-                    if self.columns[col_idx].enabled.eval() {
-                        self.resizing_col = Some((col_idx, pos.x, self.columns[col_idx].width));
-                        return Propagation::Stop;
-                    }
+                if let Some(col_idx) = self.divider_at(bounds, pos)
+                    && self.columns[col_idx].enabled.eval()
+                {
+                    self.resizing_col = Some((col_idx, pos.x, self.columns[col_idx].width));
+                    return Propagation::Stop;
                 }
                 if let Some(col_idx) = self.header_col_at(bounds, pos) {
                     if !self.columns[col_idx].enabled.eval() {

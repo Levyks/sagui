@@ -13,12 +13,11 @@ unsafe extern "system" fn win32_ctrl_handler(ctrl_type: u32) -> i32 {
         ctrl_type,
         CTRL_C_EVENT | CTRL_BREAK_EVENT | CTRL_CLOSE_EVENT
     ) {
-        if let Some(lock) = CTRL_C_PROXY.get() {
-            if let Ok(guard) = lock.lock() {
-                if let Some(proxy) = guard.as_ref() {
-                    let _ = proxy.send_event(TrayUserEvent::Shutdown);
-                }
-            }
+        if let Some(lock) = CTRL_C_PROXY.get()
+            && let Ok(guard) = lock.lock()
+            && let Some(proxy) = guard.as_ref()
+        {
+            let _ = proxy.send_event(TrayUserEvent::Shutdown);
         }
         // Give the UI thread a brief window to drop `LiveTray` cleanly, then force-exit if still alive.
         std::thread::spawn(|| {
@@ -52,16 +51,16 @@ pub(crate) fn apply_win11_rounded_corners(window: &Window) {
 
 pub(crate) fn apply_win11_corner_preference(window: &Window, pref: u32) {
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    if let Ok(handle) = window.window_handle() {
-        if let RawWindowHandle::Win32(win32) = handle.as_raw() {
-            unsafe {
-                windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(
-                    win32.hwnd.get() as _,
-                    windows_sys::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE as u32,
-                    (&pref as *const u32).cast(),
-                    std::mem::size_of::<u32>() as u32,
-                );
-            }
+    if let Ok(handle) = window.window_handle()
+        && let RawWindowHandle::Win32(win32) = handle.as_raw()
+    {
+        unsafe {
+            windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+                win32.hwnd.get() as _,
+                windows_sys::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                (&pref as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
         }
     }
 }
@@ -77,16 +76,16 @@ pub(crate) fn apply_win11_backdrop(window: &Window, backdrop: sagui_core::style:
         WindowBackdrop::Tabbed => 4,  // DWMSBT_TABBEDWINDOW
     };
     const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
-    if let Ok(handle) = window.window_handle() {
-        if let RawWindowHandle::Win32(win32) = handle.as_raw() {
-            unsafe {
-                windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(
-                    win32.hwnd.get() as _,
-                    DWMWA_SYSTEMBACKDROP_TYPE,
-                    (&backdrop_type as *const u32).cast(),
-                    std::mem::size_of::<u32>() as u32,
-                );
-            }
+    if let Ok(handle) = window.window_handle()
+        && let RawWindowHandle::Win32(win32) = handle.as_raw()
+    {
+        unsafe {
+            windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+                win32.hwnd.get() as _,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                (&backdrop_type as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
         }
     }
 }

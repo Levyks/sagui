@@ -191,10 +191,7 @@ impl FrameDiagnostics {
             .filter(|delta| *delta > 0.0);
         self.last_completion = Some(now);
 
-        let total = host.tick_ms
-            + self.pending_layout_ms
-            + self.pending_paint_ms
-            + host.render_ms;
+        let total = host.tick_ms + self.pending_layout_ms + self.pending_paint_ms + host.render_ms;
 
         let published = &mut self.published;
         published.frame_count += 1;

@@ -301,10 +301,10 @@ pub(crate) fn trim_line(
         fits(&format!("{}...", &line[..ends[n - 1]]))
     });
     let mut prefix = &line[..keep.checked_sub(1).map_or(0, |last| ends[last])];
-    if trimming == TextTrimming::WordEllipsis {
-        if let Some(pos) = prefix.rfind(' ') {
-            prefix = &prefix[..pos];
-        }
+    if trimming == TextTrimming::WordEllipsis
+        && let Some(pos) = prefix.rfind(' ')
+    {
+        prefix = &prefix[..pos];
     }
     format!("{prefix}...")
 }
@@ -485,12 +485,12 @@ impl Widget for TextBlockWidget {
                     1.0,
                 );
             }
-            if i == 0 {
-                if let Some((offset, width)) = self.mnemonic_span {
-                    let mx0 = x + offset;
-                    let uy = y + self.font_size + 1.5;
-                    cx.draw_line(Point::new(mx0, uy), Point::new(mx0 + width, uy), col, 1.2);
-                }
+            if i == 0
+                && let Some((offset, width)) = self.mnemonic_span
+            {
+                let mx0 = x + offset;
+                let uy = y + self.font_size + 1.5;
+                cx.draw_line(Point::new(mx0, uy), Point::new(mx0 + width, uy), col, 1.2);
             }
         }
     }
@@ -543,7 +543,7 @@ pub struct Run {
     pub color: Option<Color>,
     pub underline: bool,
     pub strikethrough: bool,
-    pub on_click: Option<Box<dyn FnMut(&mut Cx<'_>)>>,
+    pub on_click: Option<crate::button::ClickHandler>,
 }
 
 impl Run {
@@ -751,12 +751,12 @@ impl Widget for MarkupTextBlockWidget {
         {
             let local = Point::new(pos.x - bounds.x0, pos.y - bounds.y0);
             for &(idx, rel) in &self.run_rects {
-                if rel.contains(local) {
-                    if let Some(cb) = self.runs[idx].on_click.as_mut() {
-                        cb(cx);
-                        cx.request_paint();
-                        return Propagation::Stop;
-                    }
+                if rel.contains(local)
+                    && let Some(cb) = self.runs[idx].on_click.as_mut()
+                {
+                    cb(cx);
+                    cx.request_paint();
+                    return Propagation::Stop;
                 }
             }
         }

@@ -533,7 +533,12 @@ impl GdiCanvas {
         }
         // Convert RGBA -> BGRA for GDI+ PixelFormat32bppARGB (0x26200A).
         let mut bgra = vec![0u8; (img_w as usize) * (img_h as usize) * 4];
-        for (dst, src) in bgra.chunks_exact_mut(4).zip(rgba.chunks_exact(4)) {
+        for (dst, src) in bgra
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(rgba.as_chunks::<4>().0)
+        {
             dst[0] = src[2];
             dst[1] = src[1];
             dst[2] = src[0];
@@ -581,6 +586,7 @@ impl GdiCanvas {
     }
 
     /// Draws crisp native ClearType text with an explicit font family and bold flag.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_text_styled(
         &mut self,
         text: &str,
@@ -698,7 +704,8 @@ impl GdiTextMeasurer {
     /// then uses the exact hinted font [`GdiCanvas::draw_text_styled`] selects
     /// (`round(font_size * dpi_scale)` px) and divides back to logical units.
     pub fn set_dpi_scale(&self, dpi_scale: f32) {
-        self.dpi_scale.set(if dpi_scale > 0.0 { dpi_scale } else { 1.0 });
+        self.dpi_scale
+            .set(if dpi_scale > 0.0 { dpi_scale } else { 1.0 });
     }
 
     pub fn dpi_scale(&self) -> f32 {

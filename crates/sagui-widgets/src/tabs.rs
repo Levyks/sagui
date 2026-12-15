@@ -457,12 +457,13 @@ impl Widget for TabControlWidget {
                 ..
             } => {
                 if let Some(idx) = self.header_rects.iter().position(|r| r.contains(pos)) {
-                    if self.closable && pos.x >= self.header_rects[idx].x1 - 22.0 {
-                        if let Some(cb) = self.on_close.as_mut() {
-                            cb(idx);
-                            cx.request_layout();
-                            return Propagation::Stop;
-                        }
+                    if self.closable
+                        && pos.x >= self.header_rects[idx].x1 - 22.0
+                        && let Some(cb) = self.on_close.as_mut()
+                    {
+                        cb(idx);
+                        cx.request_layout();
+                        return Propagation::Stop;
                     }
                     if self.enabled.get(idx).copied().unwrap_or(false) {
                         self.selected.set(idx);

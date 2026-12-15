@@ -138,11 +138,7 @@ impl Widget for ViewboxWidget {
         })
     }
 
-    fn child_clip(
-        &self,
-        bounds: Rect,
-        _child_index: usize,
-    ) -> Option<sagui_core::tree::ChildClip> {
+    fn child_clip(&self, bounds: Rect, _child_index: usize) -> Option<sagui_core::tree::ChildClip> {
         Some(sagui_core::tree::ChildClip::rect(bounds))
     }
 

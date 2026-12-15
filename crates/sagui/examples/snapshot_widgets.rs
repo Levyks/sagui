@@ -5,7 +5,9 @@ use sagui_core::tree::UiTree;
 use sagui_sw::SoftwareRenderer;
 
 fn main() {
-    let out = std::env::args().nth(1).unwrap_or_else(|| "widgets_preview.png".into());
+    let out = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "widgets_preview.png".into());
     let mut renderer = SoftwareRenderer::default();
     let mut tree = UiTree::new();
     tree.set_text_measurer(renderer.text_measurer());
@@ -20,10 +22,19 @@ fn main() {
 
     let buttons_col = vstack((
         label("Buttons & selection").font_size(14.0).bold(),
-        hstack((button("Primary"), button("Default"), toggle_button("Toggle", tog))).spacing(8.0),
+        hstack((
+            button("Primary"),
+            button("Default"),
+            toggle_button("Toggle", tog),
+        ))
+        .spacing(8.0),
         checkbox("Enable notifications", check1),
         checkbox("Auto-update on startup", check2),
-        hstack((radio_button("Option A", 1, radio.clone()), radio_button("Option B", 2, radio.clone()))).spacing(10.0),
+        hstack((
+            radio_button("Option A", 1, radio),
+            radio_button("Option B", 2, radio),
+        ))
+        .spacing(10.0),
     ))
     .spacing(10.0);
 
@@ -31,7 +42,7 @@ fn main() {
         label("Input & progress").font_size(14.0).bold(),
         numeric_up_down(num),
         date_picker(date),
-        slider(sl.clone(), 0.0, 1.0),
+        slider(sl, 0.0, 1.0),
         progress_bar(65.0),
         hstack((progress_ring(), progress_ring())).spacing(12.0),
     ))

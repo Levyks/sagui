@@ -368,11 +368,9 @@ mod win32 {
             unsafe {
                 rt.SetDpi(dpi, dpi);
                 rt.BeginDraw();
-                if !resized {
-                    if let Some(d) = dirty {
-                        rt.PushAxisAlignedClip(&to_d2d_rect(d), D2D1_ANTIALIAS_MODE_ALIASED);
-                        self.dirty_clipped = true;
-                    }
+                if !resized && let Some(d) = dirty {
+                    rt.PushAxisAlignedClip(&to_d2d_rect(d), D2D1_ANTIALIAS_MODE_ALIASED);
+                    self.dirty_clipped = true;
                 }
                 rt.Clear(Some(&to_d2d_color(clear)));
             }
@@ -571,8 +569,10 @@ mod win32 {
                         }
                         let mut premul = vec![0u8; expected];
                         for (dst, src) in premul
-                            .chunks_exact_mut(4)
-                            .zip(image.rgba[..expected].chunks_exact(4))
+                            .as_chunks_mut::<4>()
+                            .0
+                            .iter_mut()
+                            .zip(image.rgba[..expected].as_chunks::<4>().0)
                         {
                             let a = src[3] as u32;
                             dst[0] = ((src[0] as u32 * a) / 255) as u8;

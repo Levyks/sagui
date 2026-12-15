@@ -65,18 +65,18 @@ impl RenderBackend {
     ///
     /// Used when the app does not pick a backend explicitly: window creation
     /// tries each in turn and sticks with the first that initializes.
-    #[allow(unused_mut)]
     pub fn fallback_chain() -> Vec<Self> {
-        let mut chain = Vec::new();
-        #[cfg(all(feature = "d2d", windows))]
-        chain.push(Self::Direct2D);
-        #[cfg(all(feature = "gdi", windows))]
-        chain.push(Self::Gdi);
-        #[cfg(feature = "wgpu")]
-        chain.push(Self::Wgpu);
-        #[cfg(feature = "sw")]
-        chain.push(Self::Software);
-        chain
+        [
+            #[cfg(all(feature = "d2d", windows))]
+            Self::Direct2D,
+            #[cfg(all(feature = "gdi", windows))]
+            Self::Gdi,
+            #[cfg(feature = "wgpu")]
+            Self::Wgpu,
+            #[cfg(feature = "sw")]
+            Self::Software,
+        ]
+        .to_vec()
     }
 
     pub fn name(self) -> &'static str {
@@ -125,7 +125,7 @@ impl RenderBackend {
 pub(crate) enum WindowRenderer {
     #[cfg(feature = "sw")]
     Software {
-        renderer: sagui_sw::SoftwareRenderer,
+        renderer: Box<sagui_sw::SoftwareRenderer>,
         surface: sagui_sw::softbuffer::Surface<Arc<Window>, Arc<Window>>,
         last_size: (u32, u32),
     },
@@ -137,7 +137,9 @@ pub(crate) enum WindowRenderer {
     #[cfg(all(feature = "d2d", windows))]
     Direct2D { renderer: sagui_d2d::D2dRenderer },
     #[cfg(feature = "wgpu")]
-    Wgpu { renderer: sagui_wgpu::WgpuRenderer },
+    Wgpu {
+        renderer: Box<sagui_wgpu::WgpuRenderer>,
+    },
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -199,7 +201,7 @@ impl WindowRenderer {
                 let context = sagui_sw::softbuffer::Context::new(window.clone()).ok()?;
                 let surface = sagui_sw::softbuffer::Surface::new(&context, window).ok()?;
                 Some(Self::Software {
-                    renderer: sagui_sw::SoftwareRenderer::with_font_bytes(font_bytes),
+                    renderer: Box::new(sagui_sw::SoftwareRenderer::with_font_bytes(font_bytes)),
                     surface,
                     last_size: (0, 0),
                 })
@@ -242,19 +244,26 @@ impl WindowRenderer {
                     font_bytes,
                 )
                 .ok()?;
-                Some(Self::Wgpu { renderer })
+                Some(Self::Wgpu {
+                    renderer: Box::new(renderer),
+                })
             }
         }
     }
 
     pub(crate) fn set_language_tag(&mut self, language_tag: Option<&str>) {
         #[cfg(all(feature = "d2d", windows))]
-        if let Self::Direct2D { renderer } = self {
-            renderer.set_language_tag(language_tag.unwrap_or("en-US"));
+        match self {
+            Self::Direct2D { renderer } => {
+                renderer.set_language_tag(language_tag.unwrap_or("en-US"));
+            }
+            #[cfg(any(feature = "sw", feature = "gdi", feature = "wgpu"))]
+            _ => {}
         }
         let _ = language_tag;
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn render_frame(
         &mut self,
         width: u32,

@@ -8,9 +8,11 @@ use sagui_core::render::PaintCx;
 use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
+type ViewBuilder = Box<dyn FnOnce(&mut UiTree) -> NodeId>;
+
 pub struct ViewSwitcher {
     active: RwSignal<usize>,
-    builders: Vec<Box<dyn FnOnce(&mut UiTree) -> NodeId>>,
+    builders: Vec<ViewBuilder>,
 }
 
 impl ViewSwitcher {

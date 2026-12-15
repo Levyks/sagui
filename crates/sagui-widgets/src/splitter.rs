@@ -283,7 +283,10 @@ impl SplitterWidget {
             // stretch either — leftover space stays empty, excess honestly overflows.
             let s1 = raw1.clamp(
                 self.min_first.min(avail),
-                self.max_first.max(0.0).min(avail).max(self.min_first.min(avail)),
+                self.max_first
+                    .max(0.0)
+                    .min(avail)
+                    .max(self.min_first.min(avail)),
             );
             let s2 = raw2.clamp(
                 self.min_second.min(avail),
@@ -406,11 +409,7 @@ impl Widget for SplitterWidget {
 
     /// Each pane is clipped to its own rectangle: pane content must never paint or
     /// hit-test across the divider, no matter how small the pane becomes.
-    fn child_clip(
-        &self,
-        bounds: Rect,
-        child_index: usize,
-    ) -> Option<sagui_core::tree::ChildClip> {
+    fn child_clip(&self, bounds: Rect, child_index: usize) -> Option<sagui_core::tree::ChildClip> {
         let (r1, _bar, r2) = self.split_rects(bounds);
         let rect = match child_index {
             0 => r1,
@@ -461,15 +460,15 @@ impl Widget for SplitterWidget {
                     BoxConstraints::tight(Size::new(cross_max, main))
                 }
             };
-            if let Some(&a) = children.first() {
-                if !matches!(self.cached_first, GridLength::Auto) {
-                    self.desired_first = cx.measure_child(a, tight(s1));
-                }
+            if let Some(&a) = children.first()
+                && !matches!(self.cached_first, GridLength::Auto)
+            {
+                self.desired_first = cx.measure_child(a, tight(s1));
             }
-            if let Some(&b) = children.get(1) {
-                if !matches!(self.cached_second, GridLength::Auto) {
-                    self.desired_second = cx.measure_child(b, tight(s2));
-                }
+            if let Some(&b) = children.get(1)
+                && !matches!(self.cached_second, GridLength::Auto)
+            {
+                self.desired_second = cx.measure_child(b, tight(s2));
             }
         }
 
@@ -565,12 +564,8 @@ impl Widget for SplitterWidget {
                 };
                 if let Some(dir) = dir {
                     let avail = match self.orientation {
-                        Orientation::Horizontal => {
-                            (bounds.width() - self.bar_thickness).max(1.0)
-                        }
-                        Orientation::Vertical => {
-                            (bounds.height() - self.bar_thickness).max(1.0)
-                        }
+                        Orientation::Horizontal => (bounds.width() - self.bar_thickness).max(1.0),
+                        Orientation::Vertical => (bounds.height() - self.bar_thickness).max(1.0),
                     };
                     let (r1, _, _) = self.split_rects(bounds);
                     let current = match self.orientation {

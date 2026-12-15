@@ -22,8 +22,7 @@ fn main() {
             scroll_viewer(
                 vstack((
                     label("Theming").font_size(22.0).bold(),
-                    label("Every control below restyles live when the theme changes.")
-                        .muted(),
+                    label("Every control below restyles live when the theme changes.").muted(),
                     toggle_switch("Dark mode", dark),
                     button("Or toggle with a button").on_click(move |_| {
                         dark.update(|d| *d = !*d);
@@ -39,10 +38,12 @@ fn main() {
                     card(
                         vstack((
                             label("Card surfaces follow the theme").font_size(14.5),
-                            label("Backgrounds, borders, text and accents all come \
-                                   from the same Theme palette.")
-                                .font_size(12.5)
-                                .muted(),
+                            label(
+                                "Backgrounds, borders, text and accents all come \
+                                   from the same Theme palette.",
+                            )
+                            .font_size(12.5)
+                            .muted(),
                         ))
                         .spacing(6.0)
                         .padding(12.0),
@@ -51,14 +52,17 @@ fn main() {
                     // Effects are the escape hatch for signal-to-signal logic.
                     {
                         Effect::new(move || {
-                            theme.set(if dark.get() { Theme::DARK } else { Theme::LIGHT });
+                            theme.set(if dark.get() {
+                                Theme::DARK
+                            } else {
+                                Theme::LIGHT
+                            });
                         });
                         label("")
                     },
                 ))
                 .spacing(14.0)
                 .padding(20.0),
-    
             )
         });
 }

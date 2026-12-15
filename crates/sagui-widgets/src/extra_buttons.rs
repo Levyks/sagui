@@ -17,7 +17,7 @@ use std::time::Duration;
 
 pub struct RepeatButton {
     text_source: TextSource,
-    on_click: Option<Box<dyn FnMut(&mut Cx<'_>)>>,
+    on_click: Option<crate::button::ClickHandler>,
     delay: Duration,
     interval: Duration,
     padding: Insets,
@@ -54,7 +54,7 @@ impl RepeatButton {
 struct RepeatButtonWidget {
     text_source: TextSource,
     cached_text: String,
-    on_click: Option<Box<dyn FnMut(&mut Cx<'_>)>>,
+    on_click: Option<crate::button::ClickHandler>,
     delay: Duration,
     interval: Duration,
     padding: Insets,

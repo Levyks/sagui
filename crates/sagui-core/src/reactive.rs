@@ -114,10 +114,10 @@ impl ReactiveRuntime {
     fn record_mutation(&mut self, id: SignalId) -> u64 {
         let next_epoch = self.global_epoch + 1;
         self.global_epoch = next_epoch;
-        if self.dirty_log.len() >= MAX_DIRTY_LOG {
-            if let Some((evicted_epoch, _)) = self.dirty_log.pop_front() {
-                self.dirty_log_floor = evicted_epoch;
-            }
+        if self.dirty_log.len() >= MAX_DIRTY_LOG
+            && let Some((evicted_epoch, _)) = self.dirty_log.pop_front()
+        {
+            self.dirty_log_floor = evicted_epoch;
         }
         self.dirty_log.push_back((next_epoch, id));
         if let Some(dependents) = self.memo_dependents.get(&id) {
@@ -759,18 +759,20 @@ impl ValidationError {
     }
 }
 
+type Validator<T> = Rc<dyn Fn(&T) -> Result<(), String>>;
+
 /// A reactive value paired with a live validator and derived `Option<ValidationError>`.
 #[derive(Clone)]
 pub struct ValidatedSignal<T: Clone + 'static> {
     value: RwSignal<T>,
     error: Memo<Option<ValidationError>>,
-    validator: Rc<dyn Fn(&T) -> Result<(), String>>,
+    validator: Validator<T>,
 }
 
 impl<T: Clone + 'static> ValidatedSignal<T> {
     pub fn new(initial: T, validator: impl Fn(&T) -> Result<(), String> + 'static) -> Self {
         let value = RwSignal::new(initial);
-        let validator: Rc<dyn Fn(&T) -> Result<(), String>> = Rc::new(validator);
+        let validator: Validator<T> = Rc::new(validator);
         let error = {
             let validator = validator.clone();
             Memo::new(move || {
@@ -790,7 +792,7 @@ impl<T: Clone + 'static> ValidatedSignal<T> {
     }
 
     pub fn error_signal(&self) -> Memo<Option<ValidationError>> {
-        self.error.clone()
+        self.error
     }
 
     pub fn get(&self) -> T {
@@ -1124,13 +1126,12 @@ fn refresh_memo_if_needed(id: SignalId) {
         RUNTIME.with(|rt| {
             let mut rt = rt.borrow_mut();
             let epoch = rt.global_epoch;
-            if let Some(entry) = rt.signals.get_mut(id) {
-                if let SignalKind::Memo {
+            if let Some(entry) = rt.signals.get_mut(id)
+                && let SignalKind::Memo {
                     last_checked_epoch, ..
                 } = &mut entry.kind
-                {
-                    *last_checked_epoch = epoch;
-                }
+            {
+                *last_checked_epoch = epoch;
             }
         });
         return;

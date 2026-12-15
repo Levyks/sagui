@@ -62,7 +62,7 @@ pub struct WriteableBitmap {
 impl WriteableBitmap {
     pub fn new(width: u32, height: u32, fill: Color) -> Self {
         let mut buf = vec![0u8; (width as usize) * (height as usize) * 4];
-        for px in buf.chunks_exact_mut(4) {
+        for px in buf.as_chunks_mut::<4>().0 {
             px[0] = fill.r;
             px[1] = fill.g;
             px[2] = fill.b;

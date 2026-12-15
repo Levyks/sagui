@@ -54,10 +54,10 @@ impl WinitAppHandler {
             .with_title(&req.title)
             .with_visible(false)
             .with_inner_size(LogicalSize::new(req.size.width, req.size.height));
-        if let Some((rgba, w, h)) = self.icon_rgba.as_ref() {
-            if let Ok(icon) = Icon::from_rgba(rgba.clone(), *w, *h) {
-                attrs = attrs.with_window_icon(Some(icon));
-            }
+        if let Some((rgba, w, h)) = self.icon_rgba.as_ref()
+            && let Ok(icon) = Icon::from_rgba(rgba.clone(), *w, *h)
+        {
+            attrs = attrs.with_window_icon(Some(icon));
         }
         let Ok(window) = event_loop.create_window(attrs) else {
             return;
@@ -155,11 +155,11 @@ impl WinitAppHandler {
                 close_this = true;
             }
             WindowEvent::Focused(false) => {
-                if let Some(sec) = self.secondary_windows.get_mut(idx) {
-                    if sec.tree.has_open_popups() {
-                        sec.tree.close_popups();
-                        sec.window.request_redraw();
-                    }
+                if let Some(sec) = self.secondary_windows.get_mut(idx)
+                    && sec.tree.has_open_popups()
+                {
+                    sec.tree.close_popups();
+                    sec.window.request_redraw();
                 }
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
@@ -184,35 +184,35 @@ impl WinitAppHandler {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                if let Some(btn) = map_mouse_button(button) {
-                    if let Some(sec) = self.secondary_windows.get_mut(idx) {
-                        let ev = match state {
-                            ElementState::Pressed => Event::PointerDown {
-                                pos: sec.cursor_pos,
-                                button: btn,
-                                click_count: 1,
-                                modifiers,
-                            },
-                            ElementState::Released => Event::PointerUp {
-                                pos: sec.cursor_pos,
-                                button: btn,
-                                modifiers,
-                            },
-                        };
-                        sec.tree.dispatch_event(&ev);
-                        if sec.tree.close_requested()
-                            || sec
-                                .tree
-                                .take_window_commands()
-                                .into_iter()
-                                .any(|c| c == WindowCommand::Close)
-                        {
-                            close_this = true;
-                        } else {
-                            new_windows = sec.tree.take_new_window_requests();
-                            if sec.tree.needs_redraw() {
-                                sec.window.request_redraw();
-                            }
+                if let Some(btn) = map_mouse_button(button)
+                    && let Some(sec) = self.secondary_windows.get_mut(idx)
+                {
+                    let ev = match state {
+                        ElementState::Pressed => Event::PointerDown {
+                            pos: sec.cursor_pos,
+                            button: btn,
+                            click_count: 1,
+                            modifiers,
+                        },
+                        ElementState::Released => Event::PointerUp {
+                            pos: sec.cursor_pos,
+                            button: btn,
+                            modifiers,
+                        },
+                    };
+                    sec.tree.dispatch_event(&ev);
+                    if sec.tree.close_requested()
+                        || sec
+                            .tree
+                            .take_window_commands()
+                            .into_iter()
+                            .any(|c| c == WindowCommand::Close)
+                    {
+                        close_this = true;
+                    } else {
+                        new_windows = sec.tree.take_new_window_requests();
+                        if sec.tree.needs_redraw() {
+                            sec.window.request_redraw();
                         }
                     }
                 }
@@ -268,12 +268,11 @@ impl WinitAppHandler {
                     }
                     if event.state == ElementState::Pressed
                         && !modifiers.intersects(Modifiers::CTRL | Modifiers::ALT | Modifiers::META)
+                        && let Some(text) = &event.text
                     {
-                        if let Some(text) = &event.text {
-                            let s = text.as_str();
-                            if !s.is_empty() && !s.chars().all(char::is_control) {
-                                sec.tree.dispatch_event(&Event::TextInput(s.to_owned()));
-                            }
+                        let s = text.as_str();
+                        if !s.is_empty() && !s.chars().all(char::is_control) {
+                            sec.tree.dispatch_event(&Event::TextInput(s.to_owned()));
                         }
                     }
                     if sec.tree.close_requested() {
@@ -300,10 +299,10 @@ impl WinitAppHandler {
         for req in new_windows {
             self.spawn_secondary_window(event_loop, req);
         }
-        if self.tree.needs_redraw() {
-            if let Some(w) = &self.window {
-                w.request_redraw();
-            }
+        if self.tree.needs_redraw()
+            && let Some(w) = &self.window
+        {
+            w.request_redraw();
         }
     }
 }

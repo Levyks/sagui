@@ -182,10 +182,10 @@ impl LiveTray {
                         }
                     } else if self.disambiguator.on_primary_release() {
                         // Immediate fallback when no OS timer is armed yet.
-                        if self.disambiguator.on_double_click_time_elapsed() {
-                            if let Some(cb) = &mut self.on_click {
-                                cb();
-                            }
+                        if self.disambiguator.on_double_click_time_elapsed()
+                            && let Some(cb) = &mut self.on_click
+                        {
+                            cb();
                         }
                     }
                     TrayHostAction::None

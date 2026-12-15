@@ -80,7 +80,8 @@ struct BorderWidget {
 impl<C: View> View for Border<C> {
     fn build(self, tree: &mut UiTree) -> NodeId {
         let child_id = self.child.build(tree);
-        let id = tree.insert_widget(
+
+        tree.insert_widget(
             BorderWidget {
                 padding: self.padding,
                 background: self.background,
@@ -90,8 +91,7 @@ impl<C: View> View for Border<C> {
                 themed_surface: self.themed_surface,
             },
             smallvec![child_id],
-        );
-        id
+        )
     }
 }
 
@@ -167,13 +167,13 @@ impl Widget for BorderWidget {
                 cx.fill_rect(bounds, bg);
             }
         }
-        if let Some(bc) = bc {
-            if self.border_width > 0.0 {
-                if self.corner_radius > 0.0 {
-                    cx.stroke_rounded_rect(rr, bc, self.border_width);
-                } else {
-                    cx.stroke_rect(bounds, bc, self.border_width);
-                }
+        if let Some(bc) = bc
+            && self.border_width > 0.0
+        {
+            if self.corner_radius > 0.0 {
+                cx.stroke_rounded_rect(rr, bc, self.border_width);
+            } else {
+                cx.stroke_rect(bounds, bc, self.border_width);
             }
         }
     }

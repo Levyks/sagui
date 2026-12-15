@@ -225,19 +225,19 @@ impl Widget for TextBoxWidget {
         bounds: Rect,
         state: NodeFlags,
     ) -> Propagation {
-        if self.clearable && !self.editor.cached_text().is_empty() {
-            if let Event::PointerDown {
+        if self.clearable
+            && !self.editor.cached_text().is_empty()
+            && let Event::PointerDown {
                 pos,
                 button: MouseButton::Left,
                 ..
             } = *event
-            {
-                let box_h = self.editor.line_height + self.editor.padding.y_value();
-                if pos.x >= bounds.x1 - 24.0 && pos.y <= bounds.y0 + box_h {
-                    self.editor.set_full_text(String::new());
-                    cx.request_layout();
-                    return Propagation::Stop;
-                }
+        {
+            let box_h = self.editor.line_height + self.editor.padding.y_value();
+            if pos.x >= bounds.x1 - 24.0 && pos.y <= bounds.y0 + box_h {
+                self.editor.set_full_text(String::new());
+                cx.request_layout();
+                return Propagation::Stop;
             }
         }
         let display = self.editor.cached_text().to_owned();
@@ -271,11 +271,11 @@ impl Widget for TextBoxWidget {
         if state.contains(NodeFlags::DISABLED) {
             return;
         }
-        if req.action == sagui_core::accesskit::Action::SetValue {
-            if let Some(sagui_core::accesskit::ActionData::Value(val)) = &req.data {
-                self.editor.set_full_text(val.to_string());
-                cx.request_layout();
-            }
+        if req.action == sagui_core::accesskit::Action::SetValue
+            && let Some(sagui_core::accesskit::ActionData::Value(val)) = &req.data
+        {
+            self.editor.set_full_text(val.to_string());
+            cx.request_layout();
         }
     }
 }

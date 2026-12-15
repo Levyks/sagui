@@ -88,15 +88,15 @@ struct ColorPickerWidget {
 impl View for ColorPicker {
     fn build(self, tree: &mut UiTree) -> NodeId {
         let initial = self.color.get();
-        let id = tree.insert_widget(
+
+        tree.insert_widget(
             ColorPickerWidget {
                 color: self.color,
                 cached: initial,
                 width: self.width,
             },
             SmallVec::new(),
-        );
-        id
+        )
     }
 }
 

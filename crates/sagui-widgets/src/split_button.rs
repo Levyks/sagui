@@ -157,7 +157,7 @@ impl Widget for DropDownButtonWidget {
 
 pub struct SplitButton {
     label: TextSource,
-    on_click: Option<Box<dyn FnMut(&mut Cx<'_>)>>,
+    on_click: Option<crate::button::ClickHandler>,
     items: Vec<MenuItem>,
 }
 
@@ -179,7 +179,7 @@ impl SplitButton {}
 struct SplitButtonWidget {
     label_source: TextSource,
     label: String,
-    on_click: Option<Box<dyn FnMut(&mut Cx<'_>)>>,
+    on_click: Option<crate::button::ClickHandler>,
     items: Vec<MenuItem>,
     text_size: Size,
     hover_arrow: bool,

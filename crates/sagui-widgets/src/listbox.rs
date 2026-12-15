@@ -404,10 +404,10 @@ impl Widget for ListBoxWidget {
             self.cached_len = len;
             self.rebuild_row_metrics();
             if had_items {
-                if let Some(key) = self.anchor_key.clone() {
-                    if let KeyLookup::Unique(anchor_row) = lookup_item_key(self.items, &key) {
-                        self.scroll_y = self.row_top(anchor_row) + self.anchor_offset;
-                    }
+                if let Some(key) = self.anchor_key.clone()
+                    && let KeyLookup::Unique(anchor_row) = lookup_item_key(self.items, &key)
+                {
+                    self.scroll_y = self.row_top(anchor_row) + self.anchor_offset;
                 }
                 self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll_y());
             }

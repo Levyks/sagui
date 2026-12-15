@@ -101,7 +101,8 @@ struct DatePickerWidget {
 impl View for DatePicker {
     fn build(self, tree: &mut UiTree) -> NodeId {
         let initial = self.date.get();
-        let id = tree.insert_widget(
+
+        tree.insert_widget(
             DatePickerWidget {
                 locale: tree.localization().clone(),
                 date: self.date,
@@ -109,8 +110,7 @@ impl View for DatePicker {
                 width: self.width,
             },
             SmallVec::new(),
-        );
-        id
+        )
     }
 }
 

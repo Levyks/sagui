@@ -202,21 +202,21 @@ impl Widget for PasswordBoxWidget {
             button: MouseButton::Left,
             ..
         } = event
+            && self.toggle_rect(bounds).contains(*pos)
         {
-            if self.toggle_rect(bounds).contains(*pos) {
-                self.revealed = !self.revealed;
-                let font_size = self.editor.font_size;
-                let display = self.display_text();
-                self.editor
-                    .recompute_char_offsets(&display, |s| cx.measure_text(s, font_size));
-                cx.request_paint();
-                return Propagation::Stop;
-            }
+            self.revealed = !self.revealed;
+            let font_size = self.editor.font_size;
+            let display = self.display_text();
+            self.editor
+                .recompute_char_offsets(&display, |s| cx.measure_text(s, font_size));
+            cx.request_paint();
+            return Propagation::Stop;
         }
-        if let Event::PointerMove { pos, .. } = event {
-            if state.contains(NodeFlags::PRESSED) && self.toggle_rect(bounds).contains(*pos) {
-                return Propagation::Stop;
-            }
+        if let Event::PointerMove { pos, .. } = event
+            && state.contains(NodeFlags::PRESSED)
+            && self.toggle_rect(bounds).contains(*pos)
+        {
+            return Propagation::Stop;
         }
         let display = self.display_text();
         self.editor
@@ -248,11 +248,11 @@ impl Widget for PasswordBoxWidget {
         if state.contains(NodeFlags::DISABLED) {
             return;
         }
-        if req.action == sagui_core::accesskit::Action::SetValue {
-            if let Some(sagui_core::accesskit::ActionData::Value(val)) = &req.data {
-                self.editor.set_full_text(val.to_string());
-                cx.request_layout();
-            }
+        if req.action == sagui_core::accesskit::Action::SetValue
+            && let Some(sagui_core::accesskit::ActionData::Value(val)) = &req.data
+        {
+            self.editor.set_full_text(val.to_string());
+            cx.request_layout();
         }
     }
 }

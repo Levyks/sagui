@@ -174,10 +174,7 @@ impl Widget for DevToolsHudWidget {
         } else {
             Color::from_hex(0x4ADE80)
         };
-        let hud = Rect::from_origin_size(
-            bounds.origin(),
-            Size::new(HUD_WIDTH, HUD_HEIGHT),
-        );
+        let hud = Rect::from_origin_size(bounds.origin(), Size::new(HUD_WIDTH, HUD_HEIGHT));
         let rr = RoundedRect::from_rect(hud, 8.0);
         cx.fill_rounded_rect(rr, Color::rgba(15, 23, 42, 230));
         cx.stroke_rounded_rect(rr, Color::rgba(148, 163, 184, 140), 1.0);

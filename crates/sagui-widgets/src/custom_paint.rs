@@ -8,10 +8,12 @@ use sagui_core::render::PaintCx;
 use sagui_core::tree::{NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
+pub(crate) type PaintFn = Box<dyn Fn(&mut PaintCx<'_>, Rect)>;
+
 pub struct CustomPaint {
     width: ReactiveProp<f64>,
     height: ReactiveProp<f64>,
-    paint_fn: Box<dyn Fn(&mut PaintCx<'_>, Rect)>,
+    paint_fn: PaintFn,
 }
 
 /// Creates a custom 2D drawing surface of `(width, height)` that invokes `paint_fn` during paint.
@@ -33,7 +35,7 @@ struct CustomPaintWidget {
     width: f64,
     height: f64,
     layout_changed: bool,
-    paint_fn: Box<dyn Fn(&mut PaintCx<'_>, Rect)>,
+    paint_fn: PaintFn,
 }
 
 impl View for CustomPaint {

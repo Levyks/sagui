@@ -56,10 +56,8 @@ impl UiTree {
                     None
                 })
                 .is_none_or(|clip| clip.contains(point));
-            if child_allowed {
-                if let Some(hit) = self.hit_test_node(child, point) {
-                    return Some(hit);
-                }
+            if child_allowed && let Some(hit) = self.hit_test_node(child, point) {
+                return Some(hit);
             }
         }
         // The node itself can only be the hit target when the point is inside its own
@@ -155,17 +153,16 @@ impl UiTree {
                 if let crate::command::InputMapMatch::Matched(cmd_id) = self
                     .input_map
                     .feed(crate::command::KeyChord::new(key, modifiers))
+                    && self.command_router.execute(&cmd_id)
                 {
-                    if self.command_router.execute(&cmd_id) {
-                        self.process_reactive_updates();
-                        return;
-                    }
+                    self.process_reactive_updates();
+                    return;
                 }
-                if let Some(overlay) = self.overlays.last() {
-                    if self.bubble_event(overlay.node, event) == Propagation::Stop {
-                        self.process_reactive_updates();
-                        return;
-                    }
+                if let Some(overlay) = self.overlays.last()
+                    && self.bubble_event(overlay.node, event) == Propagation::Stop
+                {
+                    self.process_reactive_updates();
+                    return;
                 }
                 let start = self.focused.or(self.root);
                 let handled = start

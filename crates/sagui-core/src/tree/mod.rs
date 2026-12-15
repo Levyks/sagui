@@ -1516,24 +1516,24 @@ impl UiTree {
             let (changed, new_deps, invalidation, dynamic_changed) =
                 result.unwrap_or_else(|panic| resume_unwind(panic));
             let mut widget_layout_dirty = false;
-            if let Some(node) = self.nodes.get_mut(node_id) {
-                if changed || dynamic_changed {
-                    let needs_layout =
-                        dynamic_changed || matches!(invalidation, ReactiveInvalidation::Layout);
-                    if needs_layout {
-                        node.flags
-                            .insert(NodeFlags::NEEDS_LAYOUT | NodeFlags::NEEDS_PAINT);
-                        self.needs_layout = true;
-                        widget_layout_dirty = true;
-                    } else {
-                        node.flags.insert(NodeFlags::NEEDS_PAINT);
-                    }
-                    self.needs_paint = true;
-                    self.needs_a11y = true;
-                    let rect = node.bounds.inflate(4.0, 4.0);
-                    if rect.width() > 0.0 && rect.height() > 0.0 {
-                        self.add_dirty_rect(rect);
-                    }
+            if let Some(node) = self.nodes.get_mut(node_id)
+                && (changed || dynamic_changed)
+            {
+                let needs_layout =
+                    dynamic_changed || matches!(invalidation, ReactiveInvalidation::Layout);
+                if needs_layout {
+                    node.flags
+                        .insert(NodeFlags::NEEDS_LAYOUT | NodeFlags::NEEDS_PAINT);
+                    self.needs_layout = true;
+                    widget_layout_dirty = true;
+                } else {
+                    node.flags.insert(NodeFlags::NEEDS_PAINT);
+                }
+                self.needs_paint = true;
+                self.needs_a11y = true;
+                let rect = node.bounds.inflate(4.0, 4.0);
+                if rect.width() > 0.0 && rect.height() > 0.0 {
+                    self.add_dirty_rect(rect);
                 }
             }
             if widget_layout_dirty {

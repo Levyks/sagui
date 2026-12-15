@@ -121,7 +121,10 @@ impl<T: PartialEq + Clone + 'static> Widget for RadioButtonWidget<T> {
         self.text_size = cx.measure_text(&self.text, self.font_size);
         // Leaf-control contract: clamp desired size to the offered constraints;
         // paint clips text overflow to the arranged bounds.
-        constraints.constrain(Size::new(d + 8.0 + self.text_size.width, self.text_size.height.max(d)))
+        constraints.constrain(Size::new(
+            d + 8.0 + self.text_size.width,
+            self.text_size.height.max(d),
+        ))
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {

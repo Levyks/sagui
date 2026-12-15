@@ -115,6 +115,7 @@ pub(crate) fn char_advance(font_size: f64) -> f64 {
     font_size * 0.65
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_fallback_text(
     pixmap: &mut tiny_skia::Pixmap,
     text: &str,

@@ -37,6 +37,7 @@ impl GdiCanvas {
     pub fn stroke_circle(&mut self, _cx: f32, _cy: f32, _radius: f32, _color: Rgba, _width: f32) {}
     pub fn draw_image_rgba(&mut self, _rect: RectF, _img_w: u32, _img_h: u32, _rgba: &[u8]) {}
     pub fn draw_text(&mut self, _text: &str, _x: f32, _y: f32, _font_size: f32, _color: Rgba) {}
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_text_styled(
         &mut self,
         _text: &str,

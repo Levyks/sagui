@@ -294,7 +294,7 @@ fn step_menu_highlight(items: &[MenuItem], current: Option<usize>, forward: bool
     }
     for step in 1..=len {
         let idx = if forward {
-            (current.map_or(len - 1, |i| i) + step) % len
+            (current.unwrap_or(len - 1) + step) % len
         } else {
             (current.unwrap_or(0) + len - (step % len)) % len
         };
@@ -537,18 +537,16 @@ impl Widget for PopupMenuWidget {
                         return Propagation::Stop;
                     }
                     Key::Enter | Key::Space | Key::Right => {
-                        if let Some(idx) = self.keyboard_highlight.or(self.hovered) {
-                            if self.activate_item(cx, idx, bounds) {
-                                cx.request_paint();
-                                return Propagation::Stop;
-                            }
-                        }
-                    }
-                    Key::Left => {
-                        if self.depth > 0 {
-                            cx.trim_popups(self.depth.saturating_sub(1));
+                        if let Some(idx) = self.keyboard_highlight.or(self.hovered)
+                            && self.activate_item(cx, idx, bounds)
+                        {
+                            cx.request_paint();
                             return Propagation::Stop;
                         }
+                    }
+                    Key::Left if self.depth > 0 => {
+                        cx.trim_popups(self.depth.saturating_sub(1));
+                        return Propagation::Stop;
                     }
                     _ => {}
                 }
@@ -571,21 +569,19 @@ impl Widget for PopupMenuWidget {
 
                 // If a submenu is open and the pointer moves diagonally over a sibling item toward
                 // the submenu edge, keep the submenu open via the safe-triangle ("menu aim") cone.
-                if let (Some(open_idx), Some(next_idx)) = (self.open_submenu, next) {
-                    if next_idx != open_idx {
-                        if let (Some(origin), Some((edge_top, edge_bot))) =
-                            (self.aim_origin, self.aim_edge)
-                        {
-                            let moving_right = pos.x > origin.x + 1.0
-                                && point_in_triangle(pos, origin, edge_top, edge_bot);
-                            let left_top = Point::new(bounds.x0, edge_top.y);
-                            let left_bot = Point::new(bounds.x0, edge_bot.y);
-                            let moving_left = pos.x < origin.x - 1.0
-                                && point_in_triangle(pos, origin, left_top, left_bot);
-                            if moving_right || moving_left {
-                                return Propagation::Stop;
-                            }
-                        }
+                if let (Some(open_idx), Some(next_idx)) = (self.open_submenu, next)
+                    && next_idx != open_idx
+                    && let (Some(origin), Some((edge_top, edge_bot))) =
+                        (self.aim_origin, self.aim_edge)
+                {
+                    let moving_right = pos.x > origin.x + 1.0
+                        && point_in_triangle(pos, origin, edge_top, edge_bot);
+                    let left_top = Point::new(bounds.x0, edge_top.y);
+                    let left_bot = Point::new(bounds.x0, edge_bot.y);
+                    let moving_left = pos.x < origin.x - 1.0
+                        && point_in_triangle(pos, origin, left_top, left_bot);
+                    if moving_right || moving_left {
+                        return Propagation::Stop;
                     }
                 }
 
@@ -699,7 +695,7 @@ struct MenuBarWidget {
 
 impl View for MenuBar {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let id = tree.insert_widget(
+        tree.insert_widget(
             MenuBarWidget {
                 menus: self.menus,
                 item_rects: Vec::new(),
@@ -707,8 +703,7 @@ impl View for MenuBar {
                 hovered: None,
             },
             SmallVec::new(),
-        );
-        id
+        )
     }
 }
 

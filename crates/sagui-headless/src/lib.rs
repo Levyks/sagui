@@ -445,8 +445,10 @@ pub struct SmokeSnapshot {
 impl SmokeSnapshot {
     /// Compares two RGBA pixel buffers with per-channel tolerance; returns count of differing pixels.
     pub fn diff_rgba(a: &[u8], b: &[u8], tolerance: u8) -> usize {
-        a.chunks_exact(4)
-            .zip(b.chunks_exact(4))
+        a.as_chunks::<4>()
+            .0
+            .iter()
+            .zip(b.as_chunks::<4>().0)
             .filter(|(pa, pb)| (0..4).any(|c| pa[c].abs_diff(pb[c]) > tolerance))
             .count()
     }

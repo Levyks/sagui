@@ -15,14 +15,54 @@ fn main() {
             // vector re-renders the grid, keyed reconciliation preserves what
             // it can. Click column headers to sort; drag dividers to resize.
             let rows = RwSignal::new(vec![
-                vec!["sagui-core".into(), "Core".into(), "14".into(), "stable".into()],
-                vec!["sagui-widgets".into(), "Widgets".into(), "22".into(), "stable".into()],
-                vec!["sagui-headless".into(), "Testing".into(), "27".into(), "stable".into()],
-                vec!["sagui-winit".into(), "Host".into(), "2".into(), "stable".into()],
-                vec!["sagui-sw".into(), "Backend".into(), "1".into(), "stable".into()],
-                vec!["sagui-wgpu".into(), "Backend".into(), "3".into(), "experimental".into()],
-                vec!["tiny-gdi".into(), "Win32".into(), "1".into(), "stable".into()],
-                vec!["sagui-gdi".into(), "Backend".into(), "2".into(), "stable".into()],
+                vec![
+                    "sagui-core".into(),
+                    "Core".into(),
+                    "14".into(),
+                    "stable".into(),
+                ],
+                vec![
+                    "sagui-widgets".into(),
+                    "Widgets".into(),
+                    "22".into(),
+                    "stable".into(),
+                ],
+                vec![
+                    "sagui-headless".into(),
+                    "Testing".into(),
+                    "27".into(),
+                    "stable".into(),
+                ],
+                vec![
+                    "sagui-winit".into(),
+                    "Host".into(),
+                    "2".into(),
+                    "stable".into(),
+                ],
+                vec![
+                    "sagui-sw".into(),
+                    "Backend".into(),
+                    "1".into(),
+                    "stable".into(),
+                ],
+                vec![
+                    "sagui-wgpu".into(),
+                    "Backend".into(),
+                    "3".into(),
+                    "experimental".into(),
+                ],
+                vec![
+                    "tiny-gdi".into(),
+                    "Win32".into(),
+                    "1".into(),
+                    "stable".into(),
+                ],
+                vec![
+                    "sagui-gdi".into(),
+                    "Backend".into(),
+                    "2".into(),
+                    "stable".into(),
+                ],
             ]);
             let selected = RwSignal::new(Some(0usize));
             let filter = RwSignal::new(String::new());

@@ -70,10 +70,10 @@ pub fn load_default_system_font() -> Option<FontData> {
     ];
 
     for path in candidates {
-        if let Ok(bytes) = std::fs::read(path) {
-            if let Some(font) = FontData::from_bytes(bytes) {
-                return Some(font);
-            }
+        if let Ok(bytes) = std::fs::read(path)
+            && let Some(font) = FontData::from_bytes(bytes)
+        {
+            return Some(font);
         }
     }
     None
@@ -104,10 +104,10 @@ pub fn load_bold_system_font() -> Option<FontData> {
         "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
     ];
     for path in candidates {
-        if let Ok(bytes) = std::fs::read(path) {
-            if let Some(font) = FontData::from_bytes(bytes) {
-                return Some(font);
-            }
+        if let Ok(bytes) = std::fs::read(path)
+            && let Some(font) = FontData::from_bytes(bytes)
+        {
+            return Some(font);
         }
     }
     None
@@ -137,10 +137,10 @@ pub fn load_monospace_system_font() -> Option<FontData> {
         "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
     ];
     for path in candidates {
-        if let Ok(bytes) = std::fs::read(path) {
-            if let Some(font) = FontData::from_bytes(bytes) {
-                return Some(font);
-            }
+        if let Ok(bytes) = std::fs::read(path)
+            && let Some(font) = FontData::from_bytes(bytes)
+        {
+            return Some(font);
         }
     }
     None
@@ -554,10 +554,12 @@ impl Renderer for SoftwareRenderer {
             let x1 = (d.x1 as f32 * s).ceil();
             let y1 = (d.y1 as f32 * s).ceil();
             if let Some(path) = rect_path(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0)) {
-                let mut paint = Paint::default();
-                paint.anti_alias = false;
+                let mut paint = Paint {
+                    anti_alias: false,
+                    blend_mode: tiny_skia::BlendMode::Source,
+                    ..Paint::default()
+                };
                 paint.set_color(to_sk_color(clear));
-                paint.blend_mode = tiny_skia::BlendMode::Source;
                 self.pixmap.fill_path(
                     &path,
                     &paint,
@@ -860,8 +862,10 @@ impl Renderer for SoftwareRenderer {
                     // Premultiply straight RGBA for tiny-skia Pixmap.
                     let mut premul = vec![0u8; expected];
                     for (dst, src) in premul
-                        .chunks_exact_mut(4)
-                        .zip(image.rgba[..expected].chunks_exact(4))
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .zip(image.rgba[..expected].as_chunks::<4>().0)
                     {
                         let a = src[3] as u32;
                         dst[0] = ((src[0] as u32 * a) / 255) as u8;
@@ -869,31 +873,31 @@ impl Renderer for SoftwareRenderer {
                         dst[2] = ((src[2] as u32 * a) / 255) as u8;
                         dst[3] = src[3];
                     }
-                    if let Some(src_size) = tiny_skia::IntSize::from_wh(image.width, image.height) {
-                        if let Some(src_pm) = Pixmap::from_vec(premul, src_size) {
-                            let sx = (rect.width() as f32 * s) / image.width as f32;
-                            let sy = (rect.height() as f32 * s) / image.height as f32;
-                            let tx = rect.x0 as f32 * s;
-                            let ty = rect.y0 as f32 * s;
-                            let xf = Transform::from_row(sx, 0.0, 0.0, sy, tx, ty);
-                            let paint = tiny_skia::PixmapPaint {
-                                quality: tiny_skia::FilterQuality::Bilinear,
-                                ..Default::default()
-                            };
-                            self.ensure_clip_mask();
-                            self.pixmap.draw_pixmap(
-                                0,
-                                0,
-                                src_pm.as_ref(),
-                                &paint,
-                                xf,
-                                if self.clip_stack.is_empty() {
-                                    None
-                                } else {
-                                    self.cached_clip_mask.as_ref()
-                                },
-                            );
-                        }
+                    if let Some(src_size) = tiny_skia::IntSize::from_wh(image.width, image.height)
+                        && let Some(src_pm) = Pixmap::from_vec(premul, src_size)
+                    {
+                        let sx = (rect.width() as f32 * s) / image.width as f32;
+                        let sy = (rect.height() as f32 * s) / image.height as f32;
+                        let tx = rect.x0 as f32 * s;
+                        let ty = rect.y0 as f32 * s;
+                        let xf = Transform::from_row(sx, 0.0, 0.0, sy, tx, ty);
+                        let paint = tiny_skia::PixmapPaint {
+                            quality: tiny_skia::FilterQuality::Bilinear,
+                            ..Default::default()
+                        };
+                        self.ensure_clip_mask();
+                        self.pixmap.draw_pixmap(
+                            0,
+                            0,
+                            src_pm.as_ref(),
+                            &paint,
+                            xf,
+                            if self.clip_stack.is_empty() {
+                                None
+                            } else {
+                                self.cached_clip_mask.as_ref()
+                            },
+                        );
                     }
                 }
                 RenderCommand::DrawText {
@@ -942,8 +946,10 @@ fn to_sk_color(c: Color) -> SkColor {
 }
 
 fn brush_paint(brush: &Brush, s: f32) -> Paint<'static> {
-    let mut paint = Paint::default();
-    paint.anti_alias = true;
+    let mut paint = Paint {
+        anti_alias: true,
+        ..Paint::default()
+    };
     match brush {
         Brush::Solid(c) => paint.set_color(to_sk_color(*c)),
         Brush::LinearGradient(g) => {

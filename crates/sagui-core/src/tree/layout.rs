@@ -28,10 +28,8 @@ impl UiTree {
         // paint, hit testing, and accessibility all use one coherent snapshot.
         self.frozen_reactive_epoch = Some(reactive::current_epoch());
         if !self.needs_layout {
-            self.diagnostics.record_layout(
-                layout_start.elapsed().as_secs_f64() * 1000.0,
-                false,
-            );
+            self.diagnostics
+                .record_layout(layout_start.elapsed().as_secs_f64() * 1000.0, false);
             return;
         }
         if let Some(root) = self.root {
@@ -46,11 +44,15 @@ impl UiTree {
             let mut overflow = 0u32;
             let mut stack = vec![root];
             while let Some(id) = stack.pop() {
-                let Some(node) = self.nodes.get(id) else { continue };
+                let Some(node) = self.nodes.get(id) else {
+                    continue;
+                };
                 let parent_bounds = node.bounds;
                 for (idx, &child) in node.children.iter().enumerate() {
                     stack.push(child);
-                    let Some(cn) = self.nodes.get(child) else { continue };
+                    let Some(cn) = self.nodes.get(child) else {
+                        continue;
+                    };
                     if !cn.props.cached_visible {
                         continue;
                     }

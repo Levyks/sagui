@@ -196,12 +196,12 @@ pub fn grid<C: GridTuple>(children: C) -> Grid<C> {
 
 impl<C> Grid<C> {
     pub fn rows(mut self, rows: impl IntoGridTracks) -> Self {
-        self.rows = rows.into_grid_tracks().map(|rows| nonempty_tracks(rows));
+        self.rows = rows.into_grid_tracks().map(nonempty_tracks);
         self
     }
 
     pub fn columns(mut self, cols: impl IntoGridTracks) -> Self {
-        self.cols = cols.into_grid_tracks().map(|cols| nonempty_tracks(cols));
+        self.cols = cols.into_grid_tracks().map(nonempty_tracks);
         self
     }
 

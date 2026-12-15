@@ -163,12 +163,9 @@ impl View for Canvas {
 }
 
 impl Widget for CanvasWidget {
-    fn child_clip(
-        &self,
-        bounds: Rect,
-        _child_index: usize,
-    ) -> Option<sagui_core::tree::ChildClip> {
-        self.clip_children.then_some(sagui_core::tree::ChildClip::rect(bounds))
+    fn child_clip(&self, bounds: Rect, _child_index: usize) -> Option<sagui_core::tree::ChildClip> {
+        self.clip_children
+            .then_some(sagui_core::tree::ChildClip::rect(bounds))
     }
 
     fn measure(

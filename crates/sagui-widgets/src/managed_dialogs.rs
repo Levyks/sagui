@@ -27,7 +27,7 @@ pub enum MessageButtonRole {
 pub struct MessageButton {
     pub label: crate::label::TextSource,
     pub role: MessageButtonRole,
-    pub on_click: Box<dyn FnMut(&mut Cx<'_>)>,
+    pub on_click: crate::button::ClickHandler,
 }
 
 impl MessageButton {

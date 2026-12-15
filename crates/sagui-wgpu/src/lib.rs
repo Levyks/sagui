@@ -70,10 +70,10 @@ pub fn load_default_system_font() -> Option<FontData> {
     ];
 
     for path in candidates {
-        if let Ok(bytes) = std::fs::read(path) {
-            if let Some(font) = FontData::from_bytes(bytes) {
-                return Some(font);
-            }
+        if let Ok(bytes) = std::fs::read(path)
+            && let Some(font) = FontData::from_bytes(bytes)
+        {
+            return Some(font);
         }
     }
     None
@@ -640,12 +640,12 @@ impl WgpuRenderer {
     pub fn resize(&mut self, width: u32, height: u32) {
         let w = width.max(1);
         let h = height.max(1);
-        if let RenderTarget::Surface { surface, config } = &mut self.target {
-            if config.width != w || config.height != h {
-                config.width = w;
-                config.height = h;
-                surface.configure(&self.device, config);
-            }
+        if let RenderTarget::Surface { surface, config } = &mut self.target
+            && (config.width != w || config.height != h)
+        {
+            config.width = w;
+            config.height = h;
+            surface.configure(&self.device, config);
         }
     }
 
@@ -665,11 +665,11 @@ impl WgpuRenderer {
     fn push_instance(&mut self, inst: QuadInstance, scissor: Option<[u32; 4]>) {
         let idx = self.instances.len() as u32;
         self.instances.push(inst);
-        if let Some(last) = self.batches.last_mut() {
-            if last.scissor == scissor {
-                last.end = idx + 1;
-                return;
-            }
+        if let Some(last) = self.batches.last_mut()
+            && last.scissor == scissor
+        {
+            last.end = idx + 1;
+            return;
         }
         self.batches.push(DrawBatch {
             scissor,
@@ -1020,20 +1020,20 @@ impl WgpuRenderer {
                         let gid = charmap.map(ch);
                         if let Some(glyph) =
                             self.atlas.get_or_rasterize(&self.queue, font, gid, px_size)
+                            && glyph.width > 0
+                            && glyph.height > 0
                         {
-                            if glyph.width > 0 && glyph.height > 0 {
-                                let gx = pen_x.round() + glyph.left as f32;
-                                let gy = baseline_y.round() - glyph.top as f32;
-                                self.push_instance(
-                                    QuadInstance {
-                                        rect: [gx, gy, glyph.width as f32, glyph.height as f32],
-                                        uv: glyph.uv,
-                                        color: col,
-                                        params: [0.0, 0.0, 2.0, 0.0],
-                                    },
-                                    sc,
-                                );
-                            }
+                            let gx = pen_x.round() + glyph.left as f32;
+                            let gy = baseline_y.round() - glyph.top as f32;
+                            self.push_instance(
+                                QuadInstance {
+                                    rect: [gx, gy, glyph.width as f32, glyph.height as f32],
+                                    uv: glyph.uv,
+                                    color: col,
+                                    params: [0.0, 0.0, 2.0, 0.0],
+                                },
+                                sc,
+                            );
                         }
                         pen_x += gm.advance_width(gid);
                     }

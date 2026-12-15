@@ -130,7 +130,7 @@ fn syntax_viewer_and_image_update_live_sources() {
         syntax_viewer(code.read_only()).size(160.0, 80.0),
         image_view(pixels.read_only()).size(8.0, 8.0),
     )));
-    assert!(app.drawn_texts().iter().any(|text| *text == "fn"));
+    assert!(app.drawn_texts().contains(&"fn"));
     code.set("fn after() {}".into());
     pixels.set(ImageData::from_rgba(2, 2, vec![255; 16]));
     app.pump_frame();
@@ -1788,11 +1788,7 @@ fn live_locale_updates_managed_dialog_while_devtools_stays_english() {
     }
     assert!(app.drawn_texts().contains(&"sagui DevTools"));
     assert!(!app.drawn_texts().contains(&"Ferramentas do sagui"));
-    assert!(
-        app.drawn_texts()
-            .iter()
-            .any(|text| text.contains("cost "))
-    );
+    assert!(app.drawn_texts().iter().any(|text| text.contains("cost ")));
     app.press_key(Key::Char('a'), Modifiers::CTRL);
     app.press_key(Key::Backspace, Modifiers::empty());
     assert!(app.drawn_texts().contains(&"Caminho..."));
@@ -2271,7 +2267,7 @@ fn progress_bar_indeterminate_animates_sweep_with_virtual_clock() {
             RenderCommand::FillRoundedRect { rect, .. } => Some(rect.rect().x0),
             _ => None,
         })
-        .last()
+        .next_back()
         .expect("marquee rect at t1");
 
     app.advance_time(Duration::from_millis(400));
@@ -2282,7 +2278,7 @@ fn progress_bar_indeterminate_animates_sweep_with_virtual_clock() {
             RenderCommand::FillRoundedRect { rect, .. } => Some(rect.rect().x0),
             _ => None,
         })
-        .last()
+        .next_back()
         .expect("marquee rect at t2");
 
     assert!(
@@ -2423,7 +2419,7 @@ fn dynamic_show_either_dyn_view_and_for_each() {
     let visible = RwSignal::new(true);
     let mode = RwSignal::new(0usize);
     let items = RwSignal::new(vec!["One".to_string(), "Two".to_string()]);
-    let is_even = Memo::new(move || mode.get() % 2 == 0);
+    let is_even = Memo::new(move || mode.get().is_multiple_of(2));
 
     let mut app = TestHarness::new(vstack((
         show(visible, label("SecretBanner")),
@@ -2659,9 +2655,9 @@ fn panel_text_combo_grid_and_menu_bindings_update_live() {
     assert!(updated_gap > initial_gap);
     let texts = app.drawn_texts();
     assert!(texts.iter().any(|text| text.contains("much longer")));
-    assert!(texts.iter().any(|text| *text == "Replacement"));
-    assert!(texts.iter().any(|text| *text == "LiveOpen"));
-    assert!(texts.iter().any(|text| *text == "LiveFile"));
+    assert!(texts.contains(&"Replacement"));
+    assert!(texts.contains(&"LiveOpen"));
+    assert!(texts.contains(&"LiveFile"));
 }
 
 #[test]
@@ -2776,15 +2772,10 @@ fn multiple_trees_and_overflown_dirty_log_catch_up_to_current_values() {
         text.set(format!("value {i}"));
     }
     first.pump_frame();
-    assert!(first.drawn_texts().iter().any(|text| *text == "value 2099"));
+    assert!(first.drawn_texts().contains(&"value 2099"));
     // The second tree fell beyond the retained dirty-log window and must use fallback catch-up.
     second.pump_frame();
-    assert!(
-        second
-            .drawn_texts()
-            .iter()
-            .any(|text| *text == "value 2099")
-    );
+    assert!(second.drawn_texts().contains(&"value 2099"));
 }
 
 #[test]
@@ -2890,16 +2881,16 @@ fn collection_and_combo_template_callbacks_track_reads_at_paint_phase() {
             .capture_id(&mut combo_id),
     )));
 
-    assert!(app.drawn_texts().iter().any(|text| *text == "old-row"));
+    assert!(app.drawn_texts().contains(&"old-row"));
     row_prefix.set("new".into());
     app.pump_frame();
-    assert!(app.drawn_texts().iter().any(|text| *text == "new-row"));
+    assert!(app.drawn_texts().contains(&"new-row"));
 
     app.click(combo_id);
-    assert!(app.drawn_texts().iter().any(|text| *text == "item-A"));
+    assert!(app.drawn_texts().contains(&"item-A"));
     suffix.set("B".into());
     app.pump_frame();
-    assert!(app.drawn_texts().iter().any(|text| *text == "item-B"));
+    assert!(app.drawn_texts().contains(&"item-B"));
 }
 
 #[test]
@@ -2919,11 +2910,11 @@ fn validated_text_and_numeric_contracts_handle_external_and_user_writes() {
             .validation_error(name.error_signal())
             .capture_id(&mut text_id),
     );
-    assert!(app.drawn_texts().iter().any(|text| *text == "too short"));
+    assert!(app.drawn_texts().contains(&"too short"));
 
     name.set("abc".into());
     app.pump_frame();
-    assert!(!app.drawn_texts().iter().any(|text| *text == "too short"));
+    assert!(!app.drawn_texts().contains(&"too short"));
 
     app.click(text_id);
     app.type_text("d");
@@ -2931,7 +2922,7 @@ fn validated_text_and_numeric_contracts_handle_external_and_user_writes() {
     assert!(name.is_valid());
     name.signal().set("x".into());
     app.pump_frame();
-    assert!(app.drawn_texts().iter().any(|text| *text == "too short"));
+    assert!(app.drawn_texts().contains(&"too short"));
 }
 
 #[test]
@@ -2940,7 +2931,7 @@ fn open_combo_popup_updates_items_filter_and_supports_keyboard_selection() {
     let selected = RwSignal::new(0usize);
     let mut combo_id = NodeId::default();
     let mut app = TestHarness::new(
-        combo_box(selected, items.clone())
+        combo_box(selected, items)
             .editable(true)
             .capture_id(&mut combo_id),
     );
@@ -2967,7 +2958,6 @@ fn reactive_tabs_add_remove_reorder_relabel_and_preserve_active_content() {
     let draft = RwSignal::new(String::new());
     let selected = RwSignal::new(1usize);
     let make_tabs = {
-        let header_a = header_a.clone();
         move || {
             vec![
                 tab_factory_item(
@@ -2976,14 +2966,14 @@ fn reactive_tabs_add_remove_reorder_relabel_and_preserve_active_content() {
                     |tree| label("page a").build(tree),
                 ),
                 tab_factory_item("b", "Beta", {
-                    let draft = draft.clone();
-                    move |tree| text_box(draft.clone()).build(tree)
+                    let draft = draft;
+                    move |tree| text_box(draft).build(tree)
                 }),
             ]
         }
     };
     let tabs = RwSignal::new(make_tabs());
-    let mut app = TestHarness::new(tab_control(selected.clone(), tabs.clone()));
+    let mut app = TestHarness::new(tab_control(selected, tabs));
 
     assert!(app.drawn_texts().contains(&"Alpha"));
     assert!(app.drawn_texts().contains(&"Beta"));
@@ -3005,7 +2995,6 @@ fn reactive_navigation_reorders_relabels_and_preserves_selection_by_key() {
     let title_a = RwSignal::new("Home".to_string());
     let selected = RwSignal::new(1usize);
     let make_items = {
-        let title_a = title_a.clone();
         move || {
             vec![
                 nav_factory_item(
@@ -3020,7 +3009,7 @@ fn reactive_navigation_reorders_relabels_and_preserves_selection_by_key() {
         }
     };
     let items = RwSignal::new(make_items());
-    let mut app = TestHarness::new(navigation_view(selected.clone(), items.clone()));
+    let mut app = TestHarness::new(navigation_view(selected, items));
     assert!(app.drawn_texts().contains(&"settings page"));
 
     title_a.set("Start".into());
@@ -3039,7 +3028,6 @@ fn reactive_navigation_reorders_relabels_and_preserves_selection_by_key() {
 fn reactive_grid_columns_reorder_relabel_and_keep_data_mapping_and_sort() {
     let name_title = RwSignal::new("Name".to_string());
     let make_columns = {
-        let name_title = name_title.clone();
         move || {
             vec![
                 GridColumn::new(move || name_title.get(), 100.0).key("name"),
@@ -3053,7 +3041,7 @@ fn reactive_grid_columns_reorder_relabel_and_keep_data_mapping_and_sort() {
         vec!["Bob".to_string(), "20".to_string()],
     ]);
     let selected = RwSignal::new(None::<usize>);
-    let mut app = TestHarness::new(grid_view(columns.clone(), rows, selected));
+    let mut app = TestHarness::new(grid_view(columns, rows, selected));
 
     assert!(app.drawn_texts().contains(&"Name"));
     app.click_at(sagui_core::geometry::Point::new(140.0, 12.0));
@@ -3088,13 +3076,10 @@ fn reactive_grid_columns_reorder_relabel_and_keep_data_mapping_and_sort() {
 fn grid_column_resize_reorder_and_enabled_state_survive_descriptor_updates() {
     let age_enabled = RwSignal::new(true);
     let make_columns = {
-        let age_enabled = age_enabled.clone();
         move || {
             vec![
                 GridColumn::new("Name", 100.0).key("name"),
-                GridColumn::new("Age", 80.0)
-                    .key("age")
-                    .enabled(age_enabled.clone()),
+                GridColumn::new("Age", 80.0).key("age").enabled(age_enabled),
             ]
         }
     };
@@ -3104,8 +3089,7 @@ fn grid_column_resize_reorder_and_enabled_state_survive_descriptor_updates() {
         vec!["Alice".to_string(), "30".to_string()],
     ]);
     let selected = RwSignal::new(None::<usize>);
-    let mut app =
-        TestHarness::new(grid_view(columns.clone(), rows, selected).reorderable_columns(true));
+    let mut app = TestHarness::new(grid_view(columns, rows, selected).reorderable_columns(true));
 
     app.drag(
         sagui_core::geometry::Point::new(100.0, 12.0),
@@ -3165,7 +3149,7 @@ fn tree_async_loading_rejects_stale_completions_and_preserves_keyed_expansion() 
     let selected = RwSignal::new(None::<String>);
     let captured = Rc::new(RefCell::new(None));
     let capture = captured.clone();
-    let mut app = TestHarness::new(tree_view(selected.clone(), roots.clone()).on_expand_async(
+    let mut app = TestHarness::new(tree_view(selected, roots).on_expand_async(
         move |_id, completion| {
             *capture.borrow_mut() = Some(completion);
         },
@@ -3212,7 +3196,7 @@ fn tree_async_loading_rejects_stale_completions_and_preserves_keyed_expansion() 
 fn listbox_preserves_unique_value_selection_across_insert_reorder_and_removal() {
     let items = RwSignal::new(vec!["a".to_string(), "b".to_string(), "c".to_string()]);
     let selected = RwSignal::new(Some(1usize));
-    let mut app = TestHarness::new(list_box(selected.clone(), items.clone()));
+    let mut app = TestHarness::new(list_box(selected, items));
     assert!(app.drawn_texts().contains(&"b"));
 
     items.set(vec!["x".into(), "a".into(), "b".into(), "c".into()]);
@@ -3232,7 +3216,7 @@ fn listbox_preserves_unique_value_selection_across_insert_reorder_and_removal() 
 fn combobox_preserves_unique_value_selection_across_insert_and_reorder() {
     let items = RwSignal::new(vec!["a".to_string(), "b".to_string(), "c".to_string()]);
     let selected = RwSignal::new(1usize);
-    let mut app = TestHarness::new(combo_box(selected.clone(), items.clone()));
+    let mut app = TestHarness::new(combo_box(selected, items));
 
     items.set(vec!["x".into(), "a".into(), "b".into(), "c".into()]);
     app.pump_frame();
@@ -3248,8 +3232,7 @@ fn listbox_supports_variable_row_heights_and_hit_testing() {
     let items = RwSignal::new((0..20).map(|i| format!("row{i}")).collect::<Vec<_>>());
     let selected = RwSignal::new(None::<usize>);
     let mut app = TestHarness::new(
-        list_box(selected.clone(), items)
-            .row_heights(|index, _| if index == 0 { 80.0 } else { 20.0 }),
+        list_box(selected, items).row_heights(|index, _| if index == 0 { 80.0 } else { 20.0 }),
     );
     app.click_at(sagui_core::geometry::Point::new(12.0, 30.0));
     assert_eq!(selected.get(), Some(0));
@@ -3266,7 +3249,7 @@ fn listbox_virtualizes_large_collections_and_anchors_scroll_by_item_key() {
     let painted = Rc::new(Cell::new(0usize));
     let painted_rows = painted.clone();
     let mut app = TestHarness::new(
-        list_box(selected.clone(), items.clone())
+        list_box(selected, items)
             .row_height(20.0)
             .size(240.0, 100.0)
             .row_painter(move |cx, _idx, text, rect, _sel, _hover| {
@@ -3295,7 +3278,7 @@ fn listbox_virtualizes_large_collections_and_anchors_scroll_by_item_key() {
     );
     app.pump_frame();
     app.click_at(sagui_core::geometry::Point::new(12.0, 5.0));
-    assert_eq!(selected.get().and_then(|idx| Some(idx)), Some(11));
+    assert_eq!(selected.get(), Some(11));
 }
 
 #[test]
@@ -3336,8 +3319,7 @@ fn devtools_hud_ticks_continuous_repaints_only_while_visible() {
     use sagui_widgets::dev_tools_overlay;
 
     let show = RwSignal::new(true);
-    let mut app =
-        TestHarness::new(dev_tools_overlay(show, label("App"))).with_size(400.0, 260.0);
+    let mut app = TestHarness::new(dev_tools_overlay(show, label("App"))).with_size(400.0, 260.0);
     app.pump_frame();
     let frames_before = app.frames_rendered();
     app.advance_time(std::time::Duration::from_millis(16));
@@ -3419,8 +3401,8 @@ fn splitter_panes_emit_clip_commands_in_paint() {
     use sagui_widgets::hsplitter;
 
     let ratio = RwSignal::new(0.5);
-    let mut app = TestHarness::new(hsplitter(ratio, label("L"), label("R")))
-        .with_size(400.0, 100.0);
+    let mut app =
+        TestHarness::new(hsplitter(ratio, label("L"), label("R"))).with_size(400.0, 100.0);
     app.pump_frame();
     let clips = app
         .commands()
@@ -3440,7 +3422,7 @@ fn clip_to_bounds_clips_paint_and_hit_test() {
             .on_click(move |_| clicks.update(|c| *c += 1))
             .frame_size(300.0, 30.0),))
         .clip_to_bounds(true)
-        .frame_size(100.0, 30.0)
+        .frame_size(100.0, 30.0),
     )
     .with_size(400.0, 100.0);
     app.pump_frame();
@@ -3466,7 +3448,7 @@ fn unclipped_overflow_remains_hittable_consistent_with_paint() {
         hstack((button("Overflow")
             .on_click(move |_| clicks.update(|c| *c += 1))
             .frame_size(300.0, 30.0),))
-        .frame_size(100.0, 30.0)
+        .frame_size(100.0, 30.0),
     )
     .with_size(400.0, 100.0);
     app.click_at(sagui_core::geometry::Point::new(150.0, 10.0));
@@ -3611,8 +3593,8 @@ fn splitter_keyboard_resize_and_capture_loss() {
     use sagui_widgets::hsplitter;
 
     let ratio = RwSignal::new(0.5);
-    let mut app = TestHarness::new(hsplitter(ratio, label("L"), label("R")))
-        .with_size(300.0, 100.0);
+    let mut app =
+        TestHarness::new(hsplitter(ratio, label("L"), label("R"))).with_size(300.0, 100.0);
     // Focus the splitter by clicking its divider (x ~ 144..150 at ratio 0.5, avail 294).
     app.click_at(sagui_core::geometry::Point::new(147.0, 50.0));
     let before = ratio.get();
@@ -3688,7 +3670,11 @@ fn splitter_auto_length_sizes_to_content() {
     app.pump_frame();
     let texts = text_x_positions(&app);
     let right_x = texts.iter().find(|(t, _)| t == "R").map(|(_, x)| *x);
-    assert_eq!(right_x, Some(106.0), "auto pane must fit content: {texts:?}");
+    assert_eq!(
+        right_x,
+        Some(106.0),
+        "auto pane must fit content: {texts:?}"
+    );
 }
 
 #[test]
@@ -3702,7 +3688,11 @@ fn splitter_star_lengths_share_remaining_proportionally() {
         .with_size(400.0, 100.0);
     app.pump_frame();
     let texts = text_x_positions(&app);
-    let right_x = texts.iter().find(|(t, _)| t == "R").map(|(_, x)| *x).unwrap();
+    let right_x = texts
+        .iter()
+        .find(|(t, _)| t == "R")
+        .map(|(_, x)| *x)
+        .unwrap();
     let expected = 394.0 / 3.0 + 6.0;
     assert!(
         (right_x - expected).abs() < 1.0,
@@ -3740,10 +3730,9 @@ fn label_trimming_ellipsizes_overflow() {
 
     // Same long label in a narrow fixed-width frame: without trimming the painted
     // text is the full string (hard-clipped); with CharacterEllipsis it ends in "...".
-    let mut plain = TestHarness::new(
-        label("This is an extremely long label caption").frame_size(90.0, 30.0),
-    )
-    .with_size(200.0, 60.0);
+    let mut plain =
+        TestHarness::new(label("This is an extremely long label caption").frame_size(90.0, 30.0))
+            .with_size(200.0, 60.0);
     plain.pump_frame();
     let plain_text = plain.drawn_texts().join("");
     assert_eq!(plain_text, "This is an extremely long label caption");
@@ -3807,17 +3796,15 @@ fn narrow_width_smoke_wrap_toolbar_and_scroll_content_have_no_overflow() {
 fn narrow_width_smoke_rigid_toolbar_still_overflows_and_is_counted() {
     // The counterexample proving the diagnostic has teeth: the OLD rigid-hstack
     // toolbar pattern at narrow width must still be flagged.
-    let mut app = TestHarness::new(vstack(
-        (hstack((
-            label("sagui Parity Showcase").bold().font_size(18.0),
-            button("Toggle Theme"),
-            button("Cycle Accent"),
-            checkbox("Banner", RwSignal::new(true)),
-            checkbox("Busy", RwSignal::new(false)),
-            checkbox("DevTools", RwSignal::new(true)),
-        ))
-        .spacing(10.0),),
+    let mut app = TestHarness::new(vstack((hstack((
+        label("sagui Parity Showcase").bold().font_size(18.0),
+        button("Toggle Theme"),
+        button("Cycle Accent"),
+        checkbox("Banner", RwSignal::new(true)),
+        checkbox("Busy", RwSignal::new(false)),
+        checkbox("DevTools", RwSignal::new(true)),
     ))
+    .spacing(10.0),)))
     .with_size(320.0, 240.0);
     app.pump_frame();
     assert!(

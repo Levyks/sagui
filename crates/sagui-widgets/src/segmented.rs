@@ -144,18 +144,19 @@ impl Widget for SegmentedControlWidget {
             self.layout_changed = opts_changed;
             let max_idx = self.options.len().saturating_sub(1);
             let mut next = self.selected.get().min(max_idx);
-            if opts_changed && self.options_initialized {
-                if let Some(key) = old_selected_key {
-                    let mut matches = self
-                        .options
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, item)| item.as_str() == key);
-                    if let Some((first, _)) = matches.next() {
-                        if matches.next().is_none() {
-                            next = first;
-                        }
-                    }
+            if opts_changed
+                && self.options_initialized
+                && let Some(key) = old_selected_key
+            {
+                let mut matches = self
+                    .options
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, item)| item.as_str() == key);
+                if let Some((first, _)) = matches.next()
+                    && matches.next().is_none()
+                {
+                    next = first;
                 }
             }
             if next != self.selected.get() {
@@ -245,11 +246,11 @@ impl Widget for SegmentedControlWidget {
                 button: MouseButton::Left,
                 ..
             } => {
-                if let Some(i) = self.hit_segment(bounds, pos.x) {
-                    if i != self.cached_selected {
-                        self.selected.set(i);
-                        cx.request_paint();
-                    }
+                if let Some(i) = self.hit_segment(bounds, pos.x)
+                    && i != self.cached_selected
+                {
+                    self.selected.set(i);
+                    cx.request_paint();
                 }
                 Propagation::Stop
             }

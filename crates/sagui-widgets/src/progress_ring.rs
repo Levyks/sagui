@@ -46,7 +46,8 @@ struct ProgressRingWidget {
 impl View for ProgressRing {
     fn build(self, tree: &mut UiTree) -> NodeId {
         let cached_active = self.active.map(|s| s.get()).unwrap_or(true);
-        let id = tree.insert_widget(
+
+        tree.insert_widget(
             ProgressRingWidget {
                 diameter: self.diameter,
                 active: self.active,
@@ -54,8 +55,7 @@ impl View for ProgressRing {
                 phase: 0.0,
             },
             SmallVec::new(),
-        );
-        id
+        )
     }
 }
 

@@ -154,7 +154,9 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
                         MenuItem::action("Preferences", move |_| {
                             bar_msg.set("Opened Preferences".into())
                         }),
-                        MenuItem::action("About", move |_| bar_msg.set(concat!("sagui v", env!("CARGO_PKG_VERSION")).into())),
+                        MenuItem::action("About", move |_| {
+                            bar_msg.set(concat!("sagui v", env!("CARGO_PKG_VERSION")).into())
+                        }),
                     ],
                 ),
             )),

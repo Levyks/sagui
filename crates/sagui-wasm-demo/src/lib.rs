@@ -3,6 +3,9 @@
 //! Exports `start`, `start_with_font`, `select_view`, and `set_dark_theme` via `wasm-bindgen`
 //! so the static documentation site can drive a single live `sagui` `<canvas>`.
 
+// MSVC reports "Creating library ..." for every cdylib, which is not a problem.
+#![allow(linker_messages)]
+
 mod catalog;
 mod demo_app;
 mod switcher;

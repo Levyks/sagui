@@ -5,7 +5,9 @@ use sagui_core::tree::UiTree;
 use sagui_sw::SoftwareRenderer;
 
 fn main() {
-    let out = std::env::args().nth(1).unwrap_or_else(|| "counter_render.png".into());
+    let out = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "counter_render.png".into());
     let mut renderer = SoftwareRenderer::default();
     let mut tree = UiTree::new();
     tree.set_text_measurer(renderer.text_measurer());

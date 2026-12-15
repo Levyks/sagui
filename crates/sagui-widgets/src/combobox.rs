@@ -173,12 +173,12 @@ impl Widget for ComboBoxWidget {
             let max_idx = self.items.len().saturating_sub(1);
             let positional = self.selected.get().min(max_idx);
             let mut next = positional;
-            if items_changed && self.items_initialized {
-                if let Some(key) = old_selected_key {
-                    if let Some(index) = self.unique_item_index(&key) {
-                        next = index;
-                    }
-                }
+            if items_changed
+                && self.items_initialized
+                && let Some(key) = old_selected_key
+                && let Some(index) = self.unique_item_index(&key)
+            {
+                next = index;
             }
             if next != self.selected.get() {
                 self.selected.set(next);
@@ -226,7 +226,12 @@ impl Widget for ComboBoxWidget {
         };
         // The display text must never paint over the chevron or outside the
         // control — combo box text is always interior-clipped like MewUI's.
-        let text_clip = Rect::new(bounds.x0 + 2.0, bounds.y0, (bounds.x1 - 22.0).max(bounds.x0 + 2.0), bounds.y1);
+        let text_clip = Rect::new(
+            bounds.x0 + 2.0,
+            bounds.y0,
+            (bounds.x1 - 22.0).max(bounds.x0 + 2.0),
+            bounds.y1,
+        );
         cx.with_clip(text_clip, |cx| {
             cx.draw_text(
                 display_text,

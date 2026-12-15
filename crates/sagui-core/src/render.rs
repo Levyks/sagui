@@ -188,8 +188,8 @@ pub fn apply_image_filter(src: &ImageData, filter: &ImageFilter) -> ImageData {
                     for dx in -(r as isize)..=(r as isize) {
                         let sx = (x as isize + dx).clamp(0, w as isize - 1) as usize;
                         let i = (y * w + sx) * 4;
-                        for c in 0..4 {
-                            sum[c] += src.rgba[i + c] as u32;
+                        for (sum, &channel) in sum.iter_mut().zip(&src.rgba[i..i + 4]) {
+                            *sum += channel as u32;
                         }
                     }
                     let o = (y * w + x) * 4;
@@ -205,8 +205,8 @@ pub fn apply_image_filter(src: &ImageData, filter: &ImageFilter) -> ImageData {
                     for dy in -(r as isize)..=(r as isize) {
                         let sy = (y as isize + dy).clamp(0, h as isize - 1) as usize;
                         let i = (sy * w + x) * 4;
-                        for c in 0..4 {
-                            sum[c] += tmp[i + c] as u32;
+                        for (sum, &channel) in sum.iter_mut().zip(&tmp[i..i + 4]) {
+                            *sum += channel as u32;
                         }
                     }
                     let o = (y * w + x) * 4;
@@ -295,10 +295,12 @@ impl BitmapCache {
         version: u64,
         render: impl FnOnce(u32, u32) -> ImageData,
     ) -> ImageData {
-        if let Some((w, h, v, ref img)) = self.cached {
-            if w == width && h == height && v == version {
-                return img.clone();
-            }
+        if let Some((w, h, v, ref img)) = self.cached
+            && w == width
+            && h == height
+            && v == version
+        {
+            return img.clone();
         }
         let img = render(width, height);
         self.cached = Some((width, height, version, img.clone()));

@@ -181,7 +181,7 @@ mod tests {
         canvas.flush();
 
         let px = canvas.pixels_bgra();
-        for chunk in px.chunks_exact(4) {
+        for chunk in px.as_chunks::<4>().0 {
             assert!(
                 chunk[0] >= 240 && chunk[1] >= 240 && chunk[2] >= 240,
                 "unexpected dark edge pixel BGRA={chunk:?}"
