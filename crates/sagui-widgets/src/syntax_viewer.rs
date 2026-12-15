@@ -353,6 +353,20 @@ impl Widget for SyntaxViewerWidget {
         );
     }
 
+    fn claims_touch_drag(&self, pos: Point, _dx: f64, _dy: f64, bounds: Rect) -> bool {
+        self.scrollbar.hit_thumb(
+            self.vbar_track(bounds),
+            pos,
+            self.scroll_y,
+            self.vbar_content(bounds),
+        ) || self.hbar.hit_thumb(
+            self.hbar_track(bounds),
+            pos,
+            self.scroll_x,
+            self.hbar_content(bounds),
+        )
+    }
+
     fn event(
         &mut self,
         cx: &mut Cx<'_>,
@@ -384,21 +398,16 @@ impl Widget for SyntaxViewerWidget {
             ScrollbarOutcome::VisualChanged => cx.request_paint(),
             ScrollbarOutcome::Ignored => {}
         }
-        if let Event::PointerWheel {
-            delta_x,
-            delta_y,
-            modifiers,
-            ..
-        } = *event
-        {
-            let (mut dx, mut dy) = (delta_x, delta_y);
-            if modifiers.contains(Modifiers::SHIFT) && dx.abs() < 1e-6 {
+        if let Some((mut dx, mut dy)) = event.scroll_delta(self.line_height * 2.0) {
+            if let Event::PointerWheel { modifiers, .. } = event
+                && modifiers.contains(Modifiers::SHIFT)
+                && dx.abs() < 1e-6
+            {
                 dx = dy;
                 dy = 0.0;
             }
-            let step = self.line_height * 2.0;
-            let next_y = (self.scroll_y - dy * step).clamp(0.0, self.max_scroll_y());
-            let next_x = (self.scroll_x - dx * step).clamp(0.0, self.max_scroll_x());
+            let next_y = (self.scroll_y - dy).clamp(0.0, self.max_scroll_y());
+            let next_x = (self.scroll_x - dx).clamp(0.0, self.max_scroll_x());
             if (next_y - self.scroll_y).abs() > 0.01 || (next_x - self.scroll_x).abs() > 0.01 {
                 self.scroll_y = next_y;
                 self.scroll_x = next_x;

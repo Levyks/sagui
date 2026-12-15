@@ -379,6 +379,10 @@ impl Widget for ColorPopupWidget {
         }
     }
 
+    fn claims_touch_drag(&self, pos: Point, _dx: f64, _dy: f64, bounds: Rect) -> bool {
+        Self::sv_rect(bounds).contains(pos) || Self::hue_rect(bounds).contains(pos)
+    }
+
     fn event(
         &mut self,
         cx: &mut Cx<'_>,
@@ -439,6 +443,10 @@ impl Widget for ColorPopupWidget {
                 button: MouseButton::Left,
                 ..
             } => {
+                self.drag_mode = DragMode::None;
+                Propagation::Stop
+            }
+            Event::PointerCancel => {
                 self.drag_mode = DragMode::None;
                 Propagation::Stop
             }

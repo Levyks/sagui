@@ -551,6 +551,11 @@ impl Widget for ListBoxWidget {
             .paint(cx, bounds, self.scroll_y, self.content_height());
     }
 
+    fn claims_touch_drag(&self, pos: Point, _dx: f64, _dy: f64, bounds: Rect) -> bool {
+        self.scrollbar
+            .hit_thumb(bounds, pos, self.scroll_y, self.content_height())
+    }
+
     fn event(
         &mut self,
         cx: &mut Cx<'_>,
@@ -621,11 +626,13 @@ impl Widget for ListBoxWidget {
                 }
                 Propagation::Continue
             }
-            Event::PointerWheel { delta_y, .. } => {
+            Event::PointerWheel { .. } | Event::PointerPan { .. } => {
                 let max_scroll = self.max_scroll_y();
+                let (_, dy) = event
+                    .scroll_delta(self.row_height * 2.0)
+                    .unwrap_or_default();
                 if max_scroll > 0.0 {
-                    let next =
-                        (self.scroll_y - delta_y * self.row_height * 2.0).clamp(0.0, max_scroll);
+                    let next = (self.scroll_y - dy).clamp(0.0, max_scroll);
                     if (next - self.scroll_y).abs() > 0.01 {
                         self.scroll_y = next;
                         self.refresh_scroll_anchor();

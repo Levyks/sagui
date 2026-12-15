@@ -365,6 +365,13 @@ pub trait Widget: 'static {
         Propagation::Continue
     }
 
+    /// Whether a finger drag that starts at `pos` and first moves by (`dx`, `dy`) belongs to
+    /// this widget (slider, splitter, scrollbar thumb) instead of scrolling the content
+    /// around it. A claimed drag arrives as ordinary pointer down / move / up events.
+    fn claims_touch_drag(&self, _pos: Point, _dx: f64, _dy: f64, _bounds: Rect) -> bool {
+        false
+    }
+
     /// Optional accessibility node describing this widget to OS UI Automation (UIA / VoiceOver / AT-SPI).
     #[cfg(feature = "a11y")]
     fn accessibility(&self, _bounds: Rect, _state: NodeFlags) -> Option<accesskit::Node> {
@@ -1332,7 +1339,13 @@ impl UiTree {
                 node.flags.remove(NodeFlags::PRESSED);
             }
             self.mark_node_paint_dirty(id);
-            self.dispatch_direct(id, &Event::PointerCancel);
+            // Like the press itself, the cancel bubbles: an ancestor may own the drag.
+            // The captured node hears about it even if it can no longer interact.
+            if self.dispatch_direct(id, &Event::PointerCancel) == Propagation::Continue
+                && let Some(parent) = self.nodes.get(id).and_then(|n| n.parent)
+            {
+                self.bubble_event(parent, &Event::PointerCancel);
+            }
         }
     }
 

@@ -4,7 +4,11 @@ use sagui_core::event::{Key, MouseButton};
 use sagui_core::geometry::Point;
 #[cfg(not(target_arch = "wasm32"))]
 use sagui_core::platform::Clipboard;
-use winit::event::MouseButton as WinitMouseButton;
+use sagui_core::touch::TouchPhase;
+use winit::dpi::PhysicalPosition;
+use winit::event::{
+    MouseButton as WinitMouseButton, MouseScrollDelta, TouchPhase as WinitTouchPhase,
+};
 use winit::keyboard::{Key as WinitKey, NamedKey};
 use winit::window::{CursorIcon, ResizeDirection};
 
@@ -56,6 +60,28 @@ pub(crate) fn resize_cursor(dir: ResizeDirection) -> CursorIcon {
     }
 }
 
+pub(crate) fn logical_point(pos: PhysicalPosition<f64>, scale: f64) -> Point {
+    Point::new(pos.x / scale, pos.y / scale)
+}
+
+/// Wheel movement in lines. Pixel deltas are physical, so they depend on `scale`.
+pub(crate) fn wheel_lines(delta: MouseScrollDelta, scale: f64) -> (f64, f64) {
+    const LINE: f64 = 36.0;
+    match delta {
+        MouseScrollDelta::LineDelta(x, y) => (x as f64, y as f64),
+        MouseScrollDelta::PixelDelta(p) => (p.x / scale / LINE, p.y / scale / LINE),
+    }
+}
+
+pub(crate) fn map_touch_phase(phase: WinitTouchPhase) -> TouchPhase {
+    match phase {
+        WinitTouchPhase::Started => TouchPhase::Started,
+        WinitTouchPhase::Moved => TouchPhase::Moved,
+        WinitTouchPhase::Ended => TouchPhase::Ended,
+        WinitTouchPhase::Cancelled => TouchPhase::Cancelled,
+    }
+}
+
 pub(crate) fn map_mouse_button(button: WinitMouseButton) -> Option<MouseButton> {
     match button {
         WinitMouseButton::Left => Some(MouseButton::Left),
@@ -85,5 +111,24 @@ pub(crate) fn map_key(key: &WinitKey) -> Option<Key> {
         WinitKey::Named(NamedKey::PageDown) => Some(Key::PageDown),
         WinitKey::Character(s) => s.chars().next().map(Key::Char),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn physical_input_is_divided_by_the_scale_factor() {
+        let p = PhysicalPosition::new(300.0, 150.0);
+        assert_eq!(logical_point(p, 1.0), Point::new(300.0, 150.0));
+        assert_eq!(logical_point(p, 2.0), Point::new(150.0, 75.0));
+
+        let pixels = |y| MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, y));
+        assert_eq!(wheel_lines(pixels(72.0), 1.0), (0.0, 2.0));
+        assert_eq!(wheel_lines(pixels(144.0), 2.0), (0.0, 2.0));
+        // Lines are not a distance on screen.
+        let lines = MouseScrollDelta::LineDelta(1.0, -3.0);
+        assert_eq!(wheel_lines(lines, 2.0), (1.0, -3.0));
     }
 }

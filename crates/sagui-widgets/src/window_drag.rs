@@ -1,5 +1,5 @@
 use sagui_core::event::{Event, MouseButton, Propagation};
-use sagui_core::geometry::{BoxConstraints, Rect, Size};
+use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::NodeId;
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
@@ -58,6 +58,10 @@ impl Widget for WindowDragAreaWidget {
     }
 
     fn paint(&self, _cx: &mut PaintCx<'_>, _bounds: Rect, _state: NodeFlags) {}
+
+    fn claims_touch_drag(&self, _pos: Point, _dx: f64, _dy: f64, _bounds: Rect) -> bool {
+        true
+    }
 
     fn event(
         &mut self,

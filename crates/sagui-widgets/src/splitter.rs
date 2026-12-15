@@ -532,6 +532,10 @@ impl Widget for SplitterWidget {
         cx.fill_rect(bar, color);
     }
 
+    fn claims_touch_drag(&self, pos: Point, _dx: f64, _dy: f64, bounds: Rect) -> bool {
+        self.split_rects(bounds).1.contains(pos)
+    }
+
     fn event(
         &mut self,
         cx: &mut Cx<'_>,

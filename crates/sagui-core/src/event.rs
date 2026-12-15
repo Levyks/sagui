@@ -2,6 +2,7 @@ use crate::geometry::Point;
 use bitflags::bitflags;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 bitflags! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -146,6 +147,12 @@ pub enum Event {
         delta_y: f64,
         modifiers: Modifiers,
     },
+    /// A finger drags the content by this many DIPs: positive deltas move it right / down.
+    PointerPan {
+        pos: Point,
+        delta_x: f64,
+        delta_y: f64,
+    },
     KeyDown {
         key: Key,
         modifiers: Modifiers,
@@ -175,6 +182,53 @@ pub enum Event {
         effects: DragDropEffects,
     },
     DragLeave,
+}
+
+impl Event {
+    /// `(x, y)` in DIPs by which a wheel or pan event moves the content of a scrollable
+    /// whose wheel step is `wheel_step`. Scroll offsets change by the opposite amount.
+    /// `None` for every other event.
+    pub fn scroll_delta(&self, wheel_step: f64) -> Option<(f64, f64)> {
+        match *self {
+            Event::PointerWheel {
+                delta_x, delta_y, ..
+            } => Some((delta_x * wheel_step, delta_y * wheel_step)),
+            Event::PointerPan {
+                delta_x, delta_y, ..
+            } => Some((delta_x, delta_y)),
+            _ => None,
+        }
+    }
+}
+
+/// Counts consecutive presses of the same button at about the same place.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ClickTracker {
+    last: Option<(Duration, Point, MouseButton)>,
+}
+
+impl ClickTracker {
+    const MAX_INTERVAL: Duration = Duration::from_millis(500);
+
+    /// Records a press and returns its click count (1 or 2). A second press counts as a
+    /// double click if it is at most `tolerance` DIPs away on each axis.
+    pub fn press(&mut self, now: Duration, pos: Point, button: MouseButton, tolerance: f64) -> u8 {
+        match self.last {
+            Some((t, p, b))
+                if b == button
+                    && now.saturating_sub(t) <= Self::MAX_INTERVAL
+                    && (p.x - pos.x).abs() <= tolerance
+                    && (p.y - pos.y).abs() <= tolerance =>
+            {
+                self.last = None;
+                2
+            }
+            _ => {
+                self.last = Some((now, pos, button));
+                1
+            }
+        }
+    }
 }
 
 /// Controls whether an event continues bubbling up the widget tree.

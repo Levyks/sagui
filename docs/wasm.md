@@ -70,6 +70,9 @@ Works:
 - the full widget set, layout engine, reactivity, animations, theming
 - text shaping and glyph rendering (the demo embeds a font file)
 - mouse input, wheel scrolling, keyboard input
+- touch input: tap to click, drag to scroll with momentum; sliders, splitters and
+  scrollbar thumbs take their own drags (`Widget::claims_touch_drag`), and custom
+  scrollable widgets handle `Event::PointerPan` next to `Event::PointerWheel`
 
 Does not / not yet:
 

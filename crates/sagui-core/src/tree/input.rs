@@ -72,42 +72,22 @@ impl UiTree {
         Some(id)
     }
 
-    /// Routes an input event through hit-testing, focus/hover/press tracking, and bubbling.
-    pub fn dispatch_event(&mut self, event: &Event) {
+    /// Applies pending reactive and layout changes, so input hits what is current.
+    fn prepare_dispatch(&mut self) {
         self.process_reactive_updates();
         if self.needs_layout && self.viewport != crate::geometry::Size::ZERO {
             self.layout(self.viewport);
         }
+    }
+
+    /// Routes an input event through hit-testing, focus/hover/press tracking, and bubbling.
+    pub fn dispatch_event(&mut self, event: &Event) {
+        self.prepare_dispatch();
 
         match *event {
             Event::PointerMove { pos, .. } => {
                 let hit = self.hit_test(pos);
-                if hit != self.hovered {
-                    let old_path = self
-                        .hovered
-                        .map(|id| self.ancestor_path(id))
-                        .unwrap_or_default();
-                    let new_path = hit.map(|id| self.ancestor_path(id)).unwrap_or_default();
-                    if let Some(old) = self.hovered {
-                        if let Some(node) = self.nodes.get_mut(old) {
-                            node.flags.remove(NodeFlags::HOVERED);
-                        }
-                        self.mark_node_paint_dirty(old);
-                    }
-                    if let Some(new) = hit {
-                        if let Some(node) = self.nodes.get_mut(new) {
-                            node.flags.insert(NodeFlags::HOVERED);
-                        }
-                        self.mark_node_paint_dirty(new);
-                    }
-                    self.hovered = hit;
-                    for id in old_path {
-                        if !new_path.contains(&id) {
-                            self.dispatch_direct(id, &Event::PointerLeave);
-                        }
-                    }
-                    self.needs_paint = true;
-                }
+                self.set_hovered(hit);
                 // If a node is currently pressed (pointer capture), route drags to it even outside its bounds.
                 if let Some(target) = self.pressed.or(hit) {
                     self.bubble_event(target, event);
@@ -161,7 +141,7 @@ impl UiTree {
                     self.bubble_event(target, event);
                 }
             }
-            Event::PointerWheel { pos, .. } => {
+            Event::PointerWheel { pos, .. } | Event::PointerPan { pos, .. } => {
                 if let Some(target) = self.hit_test(pos) {
                     self.bubble_event(target, event);
                 }
@@ -205,7 +185,9 @@ impl UiTree {
                 }
             }
             Event::PointerCancel => self.cancel_pointer_capture(),
-            Event::FocusGained | Event::FocusLost | Event::PointerLeave | Event::DragLeave => {}
+            // The pointer left the window, or a finger was lifted.
+            Event::PointerLeave => self.set_hovered(None),
+            Event::FocusGained | Event::FocusLost | Event::DragLeave => {}
             Event::DragStart { pos, .. }
             | Event::DragOver { pos, .. }
             | Event::Drop { pos, .. } => {
@@ -221,6 +203,69 @@ impl UiTree {
         }
 
         self.process_reactive_updates();
+    }
+
+    /// Moves the hover to `hit`, telling every node that lost it.
+    fn set_hovered(&mut self, hit: Option<NodeId>) {
+        if hit == self.hovered {
+            return;
+        }
+        let old_path = self
+            .hovered
+            .map(|id| self.ancestor_path(id))
+            .unwrap_or_default();
+        let new_path = hit.map(|id| self.ancestor_path(id)).unwrap_or_default();
+        if let Some(old) = self.hovered {
+            if let Some(node) = self.nodes.get_mut(old) {
+                node.flags.remove(NodeFlags::HOVERED);
+            }
+            self.mark_node_paint_dirty(old);
+        }
+        if let Some(new) = hit {
+            if let Some(node) = self.nodes.get_mut(new) {
+                node.flags.insert(NodeFlags::HOVERED);
+            }
+            self.mark_node_paint_dirty(new);
+        }
+        self.hovered = hit;
+        for id in old_path {
+            if !new_path.contains(&id) {
+                self.dispatch_direct(id, &Event::PointerLeave);
+            }
+        }
+        self.needs_paint = true;
+    }
+
+    /// Pans the content under `target` (the node hit when the pan began) by a finger movement
+    /// in DIPs. Returns whether anything scrolled.
+    pub fn dispatch_pan(&mut self, target: NodeId, pos: Point, delta_x: f64, delta_y: f64) -> bool {
+        self.prepare_dispatch();
+        let event = Event::PointerPan {
+            pos,
+            delta_x,
+            delta_y,
+        };
+        // Virtualized or dynamic content may have been replaced since the pan began.
+        let target = Some(target)
+            .filter(|&id| self.can_interact(id))
+            .or_else(|| self.hit_test(pos));
+        let scrolled = target.is_some_and(|id| self.bubble_event(id, &event) == Propagation::Stop);
+        self.process_reactive_updates();
+        scrolled
+    }
+
+    /// Whether a widget at `pos` wants a finger drag starting there for itself (see
+    /// [`Widget::claims_touch_drag`](super::Widget::claims_touch_drag)).
+    pub fn claims_touch_drag(&self, pos: Point, dx: f64, dy: f64) -> bool {
+        self.hit_test(pos).is_some_and(|hit| {
+            self.ancestor_path(hit).into_iter().any(|id| {
+                self.nodes.get(id).is_some_and(|node| {
+                    node.widget
+                        .as_ref()
+                        .is_some_and(|w| w.claims_touch_drag(pos, dx, dy, node.bounds))
+                })
+            })
+        })
     }
 
     fn ancestor_path(&self, start: NodeId) -> SmallVec<[NodeId; 16]> {
@@ -341,7 +386,7 @@ impl UiTree {
         prop
     }
 
-    fn bubble_event(&mut self, start: NodeId, event: &Event) -> Propagation {
+    pub(super) fn bubble_event(&mut self, start: NodeId, event: &Event) -> Propagation {
         let mut path: SmallVec<[NodeId; 16]> = SmallVec::new();
         let mut cur = Some(start);
         while let Some(id) = cur {

@@ -4,15 +4,16 @@ use crate::WinitAppHandler;
 use crate::backend::WindowRenderer;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::input::OsClipboard;
-use crate::input::{map_key, map_mouse_button};
+use crate::input::{logical_point, map_key, map_mouse_button, map_touch_phase, wheel_lines};
 use sagui_core::event::{Event, Modifiers};
 use sagui_core::geometry::{Point, Size};
 use sagui_core::render::RenderList;
+use sagui_core::touch::TouchGesture;
 use sagui_core::tree::{NewWindowRequest, UiTree, WindowCommand};
 use std::sync::Arc;
 use web_time::Instant;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Icon, Window};
 
@@ -22,6 +23,7 @@ pub(crate) struct SecondaryWindow {
     pub(crate) tree: UiTree,
     pub(crate) render_list: RenderList,
     pub(crate) cursor_pos: Point,
+    pub(crate) touch: TouchGesture,
     pub(crate) animating: bool,
     #[cfg(feature = "a11y")]
     pub(crate) title: String,
@@ -82,6 +84,7 @@ impl WinitAppHandler {
             tree,
             render_list: RenderList::new(),
             cursor_pos: Point::ORIGIN,
+            touch: TouchGesture::new(),
             animating: false,
             #[cfg(feature = "a11y")]
             title: req.title,
@@ -102,7 +105,8 @@ impl WinitAppHandler {
         }
         let scale = sec.window.scale_factor();
         let logical = Size::new(phys.width as f64 / scale, phys.height as f64 / scale);
-        sec.animating = sec.tree.tick_animations(elapsed);
+        sec.touch.tick(&mut sec.tree, elapsed);
+        sec.animating = sec.tree.tick_animations(elapsed) || sec.touch.is_flinging();
         sec.tree.set_dpi_scale(scale);
         sec.tree.set_theme(theme);
         sec.tree.layout(logical);
@@ -124,10 +128,11 @@ impl WinitAppHandler {
             &sec.render_list,
             None,
         );
-        sec.tree.finish_frame(sagui_core::diagnostics::HostFrameTimings {
-            render_ms: render_start.elapsed().as_secs_f64() * 1000.0,
-            ..Default::default()
-        });
+        sec.tree
+            .finish_frame(sagui_core::diagnostics::HostFrameTimings {
+                render_ms: render_start.elapsed().as_secs_f64() * 1000.0,
+                ..Default::default()
+            });
     }
 
     pub(crate) fn handle_secondary_window_event(
@@ -168,7 +173,7 @@ impl WinitAppHandler {
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some(sec) = self.secondary_windows.get_mut(idx) {
                     let scale = sec.window.scale_factor();
-                    sec.cursor_pos = Point::new(position.x / scale, position.y / scale);
+                    sec.cursor_pos = logical_point(position, scale);
                     sec.tree.dispatch_event(&Event::PointerMove {
                         pos: sec.cursor_pos,
                         modifiers,
@@ -212,12 +217,35 @@ impl WinitAppHandler {
                     }
                 }
             }
-            WindowEvent::MouseWheel { delta, .. } => {
-                let (dx, dy) = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => (x as f64, y as f64),
-                    MouseScrollDelta::PixelDelta(p) => (p.x / 36.0, p.y / 36.0),
-                };
+            WindowEvent::Touch(touch) => {
+                let now = self.start_time.elapsed();
                 if let Some(sec) = self.secondary_windows.get_mut(idx) {
+                    sec.touch.touch(
+                        &mut sec.tree,
+                        map_touch_phase(touch.phase),
+                        touch.id,
+                        logical_point(touch.location, sec.window.scale_factor()),
+                        now,
+                        modifiers,
+                    );
+                    if sec.tree.close_requested()
+                        || sec
+                            .tree
+                            .take_window_commands()
+                            .contains(&WindowCommand::Close)
+                    {
+                        close_this = true;
+                    } else {
+                        new_windows = sec.tree.take_new_window_requests();
+                        if sec.tree.needs_redraw() || sec.touch.is_flinging() {
+                            sec.window.request_redraw();
+                        }
+                    }
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                if let Some(sec) = self.secondary_windows.get_mut(idx) {
+                    let (dx, dy) = wheel_lines(delta, sec.window.scale_factor());
                     sec.tree.dispatch_event(&Event::PointerWheel {
                         pos: sec.cursor_pos,
                         delta_x: dx,

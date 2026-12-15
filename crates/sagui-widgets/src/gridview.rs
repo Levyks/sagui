@@ -351,6 +351,16 @@ impl GridViewWidget {
         self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll_y());
     }
 
+    /// Area below the header, inside the border.
+    fn body_rect(&self, bounds: Rect) -> Rect {
+        Rect::new(
+            bounds.x0 + 1.0,
+            (bounds.y0 + self.header_height).min(bounds.y1),
+            bounds.x1 - 1.0,
+            bounds.y1 - 1.0,
+        )
+    }
+
     fn divider_at(&self, bounds: Rect, pos: Point) -> Option<usize> {
         if pos.y < bounds.y0 || pos.y > bounds.y0 + self.header_height {
             return None;
@@ -611,6 +621,17 @@ impl Widget for GridViewWidget {
             .paint(cx, body_rect, self.scroll_y, self.content_height());
     }
 
+    fn claims_touch_drag(&self, pos: Point, _dx: f64, _dy: f64, bounds: Rect) -> bool {
+        self.divider_at(bounds, pos)
+            .is_some_and(|col| self.columns[col].enabled.eval())
+            || self.scrollbar.hit_thumb(
+                self.body_rect(bounds),
+                pos,
+                self.scroll_y,
+                self.content_height(),
+            )
+    }
+
     fn event(
         &mut self,
         cx: &mut Cx<'_>,
@@ -618,12 +639,7 @@ impl Widget for GridViewWidget {
         bounds: Rect,
         state: NodeFlags,
     ) -> Propagation {
-        let body_rect = Rect::new(
-            bounds.x0 + 1.0,
-            (bounds.y0 + self.header_height).min(bounds.y1),
-            bounds.x1 - 1.0,
-            bounds.y1 - 1.0,
-        );
+        let body_rect = self.body_rect(bounds);
         if self.resizing_col.is_none() {
             match self.scrollbar.handle_event(
                 event,
@@ -763,11 +779,13 @@ impl Widget for GridViewWidget {
                 self.resizing_col = None;
                 Propagation::Stop
             }
-            Event::PointerWheel { delta_y, .. } => {
+            Event::PointerWheel { .. } | Event::PointerPan { .. } => {
                 let max_scroll = self.max_scroll_y();
+                let (_, dy) = event
+                    .scroll_delta(self.row_height * 2.0)
+                    .unwrap_or_default();
                 if max_scroll > 0.0 {
-                    let next =
-                        (self.scroll_y - delta_y * self.row_height * 2.0).clamp(0.0, max_scroll);
+                    let next = (self.scroll_y - dy).clamp(0.0, max_scroll);
                     if (next - self.scroll_y).abs() > 0.01 {
                         self.scroll_y = next;
                         cx.request_paint();

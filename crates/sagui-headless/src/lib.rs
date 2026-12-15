@@ -6,6 +6,7 @@ use sagui_core::geometry::{Point, Rect, Size};
 use sagui_core::id::NodeId;
 use sagui_core::platform::Clock;
 use sagui_core::render::{RenderCommand, RenderList, Renderer};
+use sagui_core::touch::{TouchGesture, TouchPhase};
 use sagui_core::tree::{UiTree, View};
 use std::time::Duration;
 
@@ -72,6 +73,7 @@ pub struct TestHarness {
     clock: VirtualClock,
     render_list: RenderList,
     renderer: RecordingRenderer,
+    touch: TouchGesture,
 }
 
 impl TestHarness {
@@ -109,6 +111,7 @@ impl TestHarness {
             clock: VirtualClock::new(),
             render_list: RenderList::new(),
             renderer: RecordingRenderer::new(),
+            touch: TouchGesture::new(),
         };
         harness.pump_frame();
         harness
@@ -159,6 +162,7 @@ impl TestHarness {
 
     pub fn advance_time(&mut self, delta: Duration) {
         self.clock.advance(delta);
+        self.touch.tick(&mut self.tree, self.clock.now());
         self.tree.tick_animations(self.clock.now());
         self.pump_frame();
     }
@@ -275,6 +279,31 @@ impl TestHarness {
             modifiers: Modifiers::empty(),
         });
         self.pump_frame();
+    }
+
+    /// Sends one touch of finger `id` through the same gesture recognizer the platform
+    /// hosts use, at the current virtual time.
+    pub fn touch(&mut self, phase: TouchPhase, id: u64, pos: Point) {
+        self.touch.touch(
+            &mut self.tree,
+            phase,
+            id,
+            pos,
+            self.clock.now(),
+            Modifiers::empty(),
+        );
+        self.pump_frame();
+    }
+
+    /// Puts a finger down at `pos` and lifts it again.
+    pub fn tap_at(&mut self, pos: Point) {
+        self.touch(TouchPhase::Started, 0, pos);
+        self.touch(TouchPhase::Ended, 0, pos);
+    }
+
+    /// Whether a released pan is still scrolling by momentum.
+    pub fn is_flinging(&self) -> bool {
+        self.touch.is_flinging()
     }
 
     pub fn has_open_popups(&self) -> bool {
@@ -431,3 +460,6 @@ mod editor_tests;
 
 #[cfg(test)]
 mod text_layout_tests;
+
+#[cfg(test)]
+mod touch_tests;

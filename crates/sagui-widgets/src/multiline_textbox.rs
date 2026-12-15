@@ -846,6 +846,21 @@ impl Widget for MultiLineTextBoxWidget {
         }
     }
 
+    fn claims_touch_drag(&self, pos: Point, _dx: f64, _dy: f64, bounds: Rect) -> bool {
+        self.vbar.hit_thumb(
+            self.vbar_track(bounds),
+            pos,
+            self.scroll_y,
+            self.vbar_content(bounds),
+        ) || !self.word_wrap
+            && self.hbar.hit_thumb(
+                self.hbar_track(bounds),
+                pos,
+                self.scroll_x,
+                self.hbar_content(bounds),
+            )
+    }
+
     fn event(
         &mut self,
         cx: &mut Cx<'_>,
@@ -905,6 +920,18 @@ impl Widget for MultiLineTextBoxWidget {
                 let (old_x, old_y) = (self.scroll_x, self.scroll_y);
                 self.scroll_y = (self.scroll_y - dy * step).clamp(0.0, self.max_scroll_y(bounds));
                 self.scroll_x = (self.scroll_x - dx * step).clamp(0.0, self.max_scroll_x(bounds));
+                if (self.scroll_x - old_x).abs() > 0.01 || (self.scroll_y - old_y).abs() > 0.01 {
+                    cx.request_paint();
+                    return Propagation::Stop;
+                }
+                Propagation::Continue
+            }
+            Event::PointerPan {
+                delta_x, delta_y, ..
+            } => {
+                let (old_x, old_y) = (self.scroll_x, self.scroll_y);
+                self.scroll_y = (old_y - delta_y).clamp(0.0, self.max_scroll_y(bounds));
+                self.scroll_x = (old_x - delta_x).clamp(0.0, self.max_scroll_x(bounds));
                 if (self.scroll_x - old_x).abs() > 0.01 || (self.scroll_y - old_y).abs() > 0.01 {
                     cx.request_paint();
                     return Propagation::Stop;

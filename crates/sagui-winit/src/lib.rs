@@ -49,7 +49,10 @@ use input::OsClipboard;
     all(feature = "d2d", windows),
     feature = "wgpu"
 ))]
-use input::{map_key, map_mouse_button, resize_cursor, resize_direction_at};
+use input::{
+    logical_point, map_key, map_mouse_button, map_touch_phase, resize_cursor, resize_direction_at,
+    wheel_lines,
+};
 #[cfg(all(
     any(
         feature = "sw",
@@ -65,12 +68,13 @@ use win32::{
 };
 
 use sagui_core::color::Color;
-use sagui_core::event::{Event, Key, Modifiers, MouseButton};
+use sagui_core::event::{ClickTracker, Event, Key, Modifiers, MouseButton};
 use sagui_core::geometry::{Point, Size};
 use sagui_core::platform::{AppConfig, PlatformHost, RootBuilder, TrayIconConfig, UiDispatcher};
 use sagui_core::reactive::{ReadSignal, RwSignal};
 use sagui_core::render::RenderList;
 use sagui_core::style::WindowBackdrop;
+use sagui_core::touch::TouchGesture;
 use sagui_core::tree::{ExternalPopupRequest, UiTree, WindowCommand};
 #[cfg(any(
     feature = "sw",
@@ -86,7 +90,7 @@ use std::sync::Arc;
 use web_time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event::{ElementState, Ime, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Ime, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{CursorIcon, Icon, Window, WindowId, WindowLevel};
 
@@ -261,7 +265,8 @@ impl PlatformHost for WinitPlatformHost {
             bench_phase_totals_us: [0.0; 7],
             bench_phase_frames: 0,
             cursor_pos: Point::ORIGIN,
-            last_click: None,
+            clicks: ClickTracker::default(),
+            touch: TouchGesture::new(),
             modifiers: Modifiers::empty(),
         };
 
@@ -290,6 +295,7 @@ struct TrayPopupWindow {
     tree: UiTree,
     render_list: RenderList,
     cursor_pos: Point,
+    touch: TouchGesture,
     focused: bool,
     #[cfg(feature = "a11y")]
     a11y_adapter: accesskit_winit::Adapter,
@@ -353,7 +359,8 @@ pub(crate) struct WinitAppHandler {
     bench_phase_totals_us: [f64; 7],
     bench_phase_frames: u64,
     cursor_pos: Point,
-    last_click: Option<(Instant, Point, MouseButton)>,
+    clicks: ClickTracker,
+    touch: TouchGesture,
     pub(crate) modifiers: Modifiers,
 }
 
@@ -435,7 +442,9 @@ impl WinitAppHandler {
         let logical = Size::new(phys.width as f64 / scale, phys.height as f64 / scale);
 
         let phase_start = Instant::now();
-        self.animating = self.tree.tick_animations(self.start_time.elapsed());
+        let elapsed = self.start_time.elapsed();
+        self.touch.tick(&mut self.tree, elapsed);
+        self.animating = self.tree.tick_animations(elapsed) || self.touch.is_flinging();
         let tick_us = phase_start.elapsed().as_secs_f64() * 1e6;
 
         let phase_start = Instant::now();
@@ -709,6 +718,7 @@ impl WinitAppHandler {
             tree,
             render_list: RenderList::new(),
             cursor_pos: Point::ORIGIN,
+            touch: TouchGesture::new(),
             focused: take_focus,
             #[cfg(feature = "a11y")]
             a11y_adapter,
@@ -933,6 +943,8 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             use winit::platform::web::WindowExtWebSys;
             if let Some(canvas) = window.canvas() {
                 let style = canvas.style();
+                // Otherwise the browser pans the page instead and cancels our touches.
+                let _ = style.set_property("touch-action", "none");
                 let _ = style.set_property("width", &format!("{}px", self.initial_size.width));
                 let _ = style.set_property("height", &format!("{}px", self.initial_size.height));
                 if let Some(web_win) = web_sys::window() {
@@ -1188,7 +1200,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 WindowEvent::CursorMoved { position, .. } => {
                     if let Some(p) = self.tray_popups.get_mut(idx) {
                         let scale = p.window.scale_factor();
-                        p.cursor_pos = Point::new(position.x / scale, position.y / scale);
+                        p.cursor_pos = logical_point(position, scale);
                         p.tree.dispatch_event(&Event::PointerMove {
                             pos: p.cursor_pos,
                             modifiers: self.modifiers,
@@ -1226,6 +1238,31 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                                 w.request_redraw();
                             }
                         }
+                    }
+                }
+                WindowEvent::Touch(touch) => {
+                    if let Some(p) = self.tray_popups.get_mut(idx) {
+                        p.touch.touch(
+                            &mut p.tree,
+                            map_touch_phase(touch.phase),
+                            touch.id,
+                            logical_point(touch.location, p.window.scale_factor()),
+                            self.start_time.elapsed(),
+                            self.modifiers,
+                        );
+                        // Menus run no animation frames, so they get no momentum.
+                        if p.touch.is_flinging() {
+                            p.touch.cancel(&mut p.tree);
+                        }
+                        if p.tree.needs_redraw() {
+                            p.window.request_redraw();
+                        }
+                    }
+                    self.process_popup_external_requests(event_loop, idx);
+                    if self.tree.needs_redraw()
+                        && let Some(w) = &self.window
+                    {
+                        w.request_redraw();
                     }
                 }
                 WindowEvent::KeyboardInput { event, .. } => {
@@ -1306,7 +1343,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     .as_ref()
                     .map(|w| w.scale_factor())
                     .unwrap_or(1.0);
-                self.cursor_pos = Point::new(position.x / scale, position.y / scale);
+                self.cursor_pos = logical_point(position, scale);
                 let mut edge_cursor = None;
                 if !self.decorations && self.resizable {
                     if let Some(w) = &self.window {
@@ -1356,22 +1393,9 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 }
                 let ev = match state {
                     ElementState::Pressed => {
-                        let now = Instant::now();
-                        let click_count = match self.last_click {
-                            Some((t, p, b))
-                                if b == btn
-                                    && now.duration_since(t) <= Duration::from_millis(500)
-                                    && (p.x - self.cursor_pos.x).abs() <= 4.0
-                                    && (p.y - self.cursor_pos.y).abs() <= 4.0 =>
-                            {
-                                self.last_click = None;
-                                2
-                            }
-                            _ => {
-                                self.last_click = Some((now, self.cursor_pos, btn));
-                                1
-                            }
-                        };
+                        let click_count =
+                            self.clicks
+                                .press(self.start_time.elapsed(), self.cursor_pos, btn, 4.0);
                         Event::PointerDown {
                             pos: self.cursor_pos,
                             button: btn,
@@ -1396,10 +1420,8 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let (dx, dy) = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => (x as f64, y as f64),
-                    MouseScrollDelta::PixelDelta(p) => (p.x / 36.0, p.y / 36.0),
-                };
+                let scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor());
+                let (dx, dy) = wheel_lines(delta, scale);
                 self.tree.dispatch_event(&Event::PointerWheel {
                     pos: self.cursor_pos,
                     delta_x: dx,
@@ -1410,6 +1432,25 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     if let Some(w) = &self.window {
                         w.request_redraw();
                     }
+                }
+            }
+            WindowEvent::Touch(touch) => {
+                let scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor());
+                self.touch.touch(
+                    &mut self.tree,
+                    map_touch_phase(touch.phase),
+                    touch.id,
+                    logical_point(touch.location, scale),
+                    self.start_time.elapsed(),
+                    self.modifiers,
+                );
+                if self.process_window_commands(event_loop) {
+                    return;
+                }
+                if (self.tree.needs_redraw() || self.touch.is_flinging())
+                    && let Some(w) = &self.window
+                {
+                    w.request_redraw();
                 }
             }
             WindowEvent::Ime(ime) => {

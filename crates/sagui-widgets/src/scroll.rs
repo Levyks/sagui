@@ -116,6 +116,23 @@ impl Scrollbar {
         }
     }
 
+    /// Whether `pos` is on the thumb itself rather than elsewhere on the track.
+    pub(crate) fn hit_thumb(
+        &self,
+        track_bounds: Rect,
+        pos: Point,
+        scroll: f64,
+        content: f64,
+    ) -> bool {
+        self.hit_track(track_bounds, pos, scroll, content)
+            && self.metrics(track_bounds, scroll, content).is_some_and(
+                |(_, _, thumb_pos, thumb_len, _)| {
+                    let p = self.along(pos);
+                    p >= thumb_pos && p <= thumb_pos + thumb_len
+                },
+            )
+    }
+
     pub(crate) fn handle_event(
         &mut self,
         event: &Event,
@@ -475,6 +492,13 @@ impl Widget for ScrollViewerWidget {
         }
     }
 
+    fn claims_touch_drag(&self, pos: Point, _dx: f64, _dy: f64, bounds: Rect) -> bool {
+        self.v_vis != ScrollBarVisibility::Disabled
+            && self
+                .scrollbar
+                .hit_thumb(bounds, pos, self.offset_y, self.content_size.height)
+    }
+
     fn event(
         &mut self,
         cx: &mut Cx<'_>,
@@ -508,22 +532,19 @@ impl Widget for ScrollViewerWidget {
             }
         }
 
-        if let Event::PointerWheel {
-            delta_x, delta_y, ..
-        } = *event
-        {
+        if let Some((dx, dy)) = event.scroll_delta(self.scroll_step) {
             let mut changed = false;
             let max_y = self.max_scroll_y();
-            if max_y > 0.0 && delta_y.abs() > 0.001 {
-                let next = (self.offset_y - delta_y * self.scroll_step).clamp(0.0, max_y);
+            if max_y > 0.0 && dy.abs() > 0.01 {
+                let next = (self.offset_y - dy).clamp(0.0, max_y);
                 if (next - self.offset_y).abs() > 0.01 {
                     self.offset_y = next;
                     changed = true;
                 }
             }
             let max_x = self.max_scroll_x();
-            if max_x > 0.0 && delta_x.abs() > 0.001 {
-                let next = (self.offset_x - delta_x * self.scroll_step).clamp(0.0, max_x);
+            if max_x > 0.0 && dx.abs() > 0.01 {
+                let next = (self.offset_x - dx).clamp(0.0, max_x);
                 if (next - self.offset_x).abs() > 0.01 {
                     self.offset_x = next;
                     changed = true;

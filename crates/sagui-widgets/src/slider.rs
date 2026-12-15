@@ -291,6 +291,11 @@ impl Widget for SliderWidget {
         cx.stroke_rounded_rect(thumb_rr, ring, 2.0);
     }
 
+    /// Sideways drags move the thumb; vertical ones still scroll the page.
+    fn claims_touch_drag(&self, _pos: Point, dx: f64, dy: f64, _bounds: Rect) -> bool {
+        dx.abs() >= dy.abs()
+    }
+
     fn event(
         &mut self,
         cx: &mut Cx<'_>,
