@@ -47,7 +47,7 @@ is everything a static host needs — there is no server-side component.
    `sw` is the portable path:
 
    ```toml
-   sagui = { version = "0.3.1", default-features = false, features = ["sw"] }
+   sagui = { version = "0.3.2", default-features = false, features = ["sw"] }
    ```
 
 2. Build for the wasm target and generate bindings:

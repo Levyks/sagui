@@ -11,7 +11,7 @@ This is one of sagui's differentiators: treat UI tests as unit tests.
 
 ```toml
 [dev-dependencies]
-sagui-headless = { version = "0.3.1" }
+sagui-headless = { version = "0.3.2" }
 ```
 
 ## The five-minute version
