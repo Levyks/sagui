@@ -226,7 +226,6 @@ struct CachedGlyph {
 
 type ClipMaskKey = (u32, u32, u64, u64, u64, u64, u64);
 
-/// Software 2D renderer using `tiny-skia` + `swash`.
 /// What a clip does to a shape.
 enum ClipEffect {
     None,
@@ -234,6 +233,7 @@ enum ClipEffect {
     Hidden,
 }
 
+/// Software 2D renderer using `tiny-skia` + `swash`.
 pub struct SoftwareRenderer {
     pixmap: Pixmap,
     dpi_scale: f64,

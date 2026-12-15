@@ -6,7 +6,7 @@
 use sagui_core::geometry::Rect;
 use sagui_sw::tiny_skia::Pixmap;
 use wasm_bindgen::{Clamped, JsCast};
-use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, ImageData};
+use web_sys::{CanvasRenderingContext2d, ContextAttributes2d, HtmlCanvasElement, ImageData};
 use winit::platform::web::WindowExtWebSys;
 use winit::window::Window;
 
@@ -18,7 +18,14 @@ pub(crate) struct CanvasSurface {
 impl CanvasSurface {
     pub(crate) fn new(window: &Window) -> Option<Self> {
         let canvas = window.canvas()?;
-        let context = canvas.get_context("2d").ok()??.dyn_into().ok()?;
+        // Windows are opaque on every platform, whatever alpha the frame ends up with.
+        let options = ContextAttributes2d::new();
+        options.set_alpha(false);
+        let context = canvas
+            .get_context_with_context_options("2d", &options)
+            .ok()??
+            .dyn_into()
+            .ok()?;
         Some(Self { canvas, context })
     }
 
