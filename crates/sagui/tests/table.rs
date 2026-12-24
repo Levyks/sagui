@@ -1016,3 +1016,128 @@ fn escape_closes_the_list_of_a_cell_editor_before_the_edit() {
     ui.by_role(Role::ComboBox).expect_count(0);
     assert_eq!(saved.get(), Some("Recife"));
 }
+
+#[derive(Clone)]
+struct Delivery {
+    id: u32,
+    due: Option<SimpleDate>,
+}
+
+fn deliveries() -> RwSignal<Vec<Delivery>> {
+    let due = [
+        Some(SimpleDate::new(2027, 1, 5)),
+        None,
+        Some(SimpleDate::new(2026, 12, 24)),
+    ];
+    signal(
+        due.into_iter()
+            .zip(0..)
+            .map(|(due, id)| Delivery { id, due })
+            .collect(),
+    )
+}
+
+fn due_texts(ui: &TestApp) -> Vec<String> {
+    let mut runs: Vec<_> = ui
+        .text_runs()
+        .into_iter()
+        .filter(|run| run.text.contains('/'))
+        .collect();
+    runs.sort_by(|a, b| a.bounds.y0.total_cmp(&b.bounds.y0));
+    runs.into_iter().map(|run| run.text).collect()
+}
+
+#[test]
+fn a_date_column_follows_the_language_and_sorts_by_the_calendar() {
+    let locale = |day_first: bool| {
+        let english = sagui::core::localization::packs::english();
+        let mut formats = english.formats().clone();
+        if day_first {
+            formats.date_order = sagui::core::localization::DateOrder::DayMonthYear;
+        }
+        english.with_formats(formats)
+    };
+    let mount = |day_first: bool| {
+        TestApp::builder()
+            .size(400, 300)
+            .locale(locale(day_first))
+            .mount(|| {
+                table(deliveries(), |d: &Delivery| d.id).columns([
+                    Column::date("Due", |d: &Delivery| d.due),
+                    Column::date("Sent", |_: &Delivery| SimpleDate::new(2000, 2, 3))
+                        .format_date(|d| format!("y{}", d.year)),
+                ])
+            })
+    };
+    assert_eq!(due_texts(&mount(false)), ["01/05/2027", "12/24/2026"]);
+    let mut ui = mount(true);
+    assert_eq!(due_texts(&ui), ["05/01/2027", "24/12/2026"]);
+    let sent = ui
+        .text_runs()
+        .into_iter()
+        .filter(|run| run.text == "y2000")
+        .count();
+    assert_eq!(sent, 3, "format_date writes them");
+    // As text, "05/01" would come before "24/12".
+    ui.by_role(Role::ColumnHeader).name("Due").click();
+    assert_eq!(due_texts(&ui), ["24/12/2026", "05/01/2027"]);
+    ui.by_role(Role::ColumnHeader).name("Due").click();
+    assert_eq!(due_texts(&ui), ["05/01/2027", "24/12/2026"]);
+}
+
+fn delivery_editor() -> (RwSignal<SimpleDate>, TestApp) {
+    let saved = signal(SimpleDate::new(2026, 12, 24));
+    let ui = TestApp::builder()
+        .size(700, 600)
+        .today(2026, 12, 24)
+        .mount(|| {
+            table(signal(vec![7u32]), |i| *i).columns([
+                Column::computed("Item", |i: &u32| format!("Item {i}")),
+                Column::date("Due", move |_: &u32| saved.get()).editor(move |_| {
+                    let value = signal(saved.get());
+                    CellEditor::new(date_picker(value)).on_commit(move || saved.set(value.get()))
+                }),
+            ])
+        });
+    (saved, ui)
+}
+
+#[test]
+fn a_date_picker_edits_a_cell_and_its_calendar_does_not_end_the_edit() {
+    let (saved, mut ui) = delivery_editor();
+    ui.row("Item 7").cell("12/24/2026").double_click();
+    ui.pump_frame();
+    ui.press_key(Key::F(4), Modifiers::empty());
+    ui.pump_frame();
+    assert!(ui.has_open_popups());
+    // Right, then Enter, chooses the next day in the calendar.
+    ui.press_key(Key::Right, Modifiers::empty());
+    ui.press_key(Key::Enter, Modifiers::empty());
+    ui.pump_frame();
+    assert!(!ui.has_open_popups());
+    assert_eq!(saved.get(), SimpleDate::new(2026, 12, 24), "still editing");
+    ui.press_key(Key::F(4), Modifiers::empty());
+    ui.pump_frame();
+    ui.press_key(Key::Escape, Modifiers::empty());
+    ui.pump_frame();
+    assert!(!ui.has_open_popups(), "Escape closes the calendar first");
+    ui.press_key(Key::Tab, Modifiers::empty());
+    assert_eq!(saved.get(), SimpleDate::new(2026, 12, 25));
+}
+
+#[test]
+fn enter_commits_a_date_and_a_click_on_a_day_does_not() {
+    let (saved, mut ui) = delivery_editor();
+    ui.row("Item 7").cell("12/24/2026").double_click();
+    ui.pump_frame();
+    ui.press_key(Key::F(4), Modifiers::empty());
+    ui.pump_frame();
+    ui.by_role(Role::GridCell)
+        .name("Tuesday, 29 December 2026")
+        .click();
+    ui.pump_frame();
+    assert_eq!(saved.get(), SimpleDate::new(2026, 12, 24), "still editing");
+    ui.press_key(Key::Enter, Modifiers::empty());
+    assert_eq!(saved.get(), SimpleDate::new(2026, 12, 29));
+    ui.row("Item 7").cell("12/29/2026").expect_visible();
+}

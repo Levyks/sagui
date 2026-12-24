@@ -103,7 +103,7 @@ fn orders(rows: Signal<Vec<Order>>, open: Signal<Option<u64>>) -> impl View {
 }
 ```
 
-**Columns.** `text` borrows from the item, `computed` takes a `String`, `number` aligns to the end, sorts by value and groups thousands the way the language does (use `.format` for years and ids), `view` builds any view and `check` is the selection box. A view cell has nothing to sort, copy or find by text until you give it `.sort_key`, `.sort_by` or `.as_text`. Titles can be signals. Give a column an `.id` when its title can change, because saved widths, order and sort use it.
+**Columns.** `text` borrows from the item, `computed` takes a `String`, `number` aligns to the end, sorts by value and groups thousands the way the language does (use `.format` for years and ids), `date` takes a `SimpleDate` or `Option<SimpleDate>`, writes it in the short form of the language and sorts by the calendar (`.format_date` writes it your way), `view` builds any view and `check` is the selection box. A view cell has nothing to sort, copy or find by text until you give it `.sort_key`, `.sort_by` or `.as_text`. Titles can be signals. Give a column an `.id` when its title can change, because saved widths, order and sort use it.
 
 **Sizes.** Columns share the width (`.flex`), or take `.width`, or `.auto_width()` from the header and the rows on screen, within `.min_width` and `.max_width`. When they do not fit, the table scrolls sideways; `.pin(Side::Left)` and `.pin(Side::Right)` keep a column in place. Drag a divider to resize and double click it to fit the content.
 
