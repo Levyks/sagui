@@ -23,7 +23,7 @@ pub struct SyntaxViewer {
     line_numbers: ReactiveProp<bool>,
     width: ReactiveProp<f64>,
     height: ReactiveProp<f64>,
-    font_size: ReactiveProp<f64>,
+    font_size: ReactiveProp<Option<f64>>,
 }
 
 pub fn syntax_viewer(code: impl IntoReactive<String>) -> SyntaxViewer {
@@ -34,7 +34,7 @@ pub fn syntax_viewer(code: impl IntoReactive<String>) -> SyntaxViewer {
         line_numbers: ReactiveProp::Static(true),
         width: ReactiveProp::Static(480.0),
         height: ReactiveProp::Static(220.0),
-        font_size: ReactiveProp::Static(13.0),
+        font_size: ReactiveProp::Static(None),
     }
 }
 
@@ -56,7 +56,7 @@ impl SyntaxViewer {
     }
 
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
-        self.font_size = size.into_reactive().map(|size| size.max(1.0));
+        self.font_size = size.into_reactive().map(|size| Some(size.max(1.0)));
         self
     }
 }
@@ -72,7 +72,11 @@ struct SyntaxViewerWidget {
     line_numbers: bool,
     width: f64,
     height: f64,
+    source_font_size: Option<f64>,
     font_size: f64,
+    /// From the theme, at the last layout: padding above and below, and at the sides.
+    pad_y: f64,
+    pad_x: f64,
     layout_changed: bool,
     line_height: f64,
     scroll_x: f64,
@@ -118,14 +122,17 @@ impl View for SyntaxViewer {
                     code: String::new(),
                     language: SyntaxLanguage::Rust,
                     lines: Vec::new(),
-                    char_w: 7.8,
+                    char_w: 0.0,
                     max_cols: 0,
                     line_numbers: true,
                     width: 480.0,
                     height: 220.0,
-                    font_size: 13.0,
+                    source_font_size: None,
+                    font_size: 0.0,
+                    pad_y: 0.0,
+                    pad_x: 0.0,
                     layout_changed: false,
-                    line_height: 19.5,
+                    line_height: 0.0,
                     scroll_x: 0.0,
                     scroll_y: 0.0,
                     viewport: Size::new(480.0, 220.0),
@@ -141,12 +148,16 @@ impl View for SyntaxViewer {
 
 impl SyntaxViewerWidget {
     fn gutter_w(&self) -> f64 {
-        if self.line_numbers { 42.0 } else { 8.0 }
+        if !self.line_numbers {
+            return self.pad_y;
+        }
+        let digits = self.lines.len().max(1).to_string().len().max(3);
+        digits as f64 * self.char_w + self.pad_x * 2.0
     }
 
     /// Width available to code (right of the gutter, minus side padding).
     fn text_view_w(&self) -> f64 {
-        (self.viewport.width - self.gutter_w() - 20.0).max(1.0)
+        (self.viewport.width - self.gutter_w() - self.pad_x * 2.0).max(1.0)
     }
 
     fn compute_max_cols(&self) -> usize {
@@ -171,7 +182,7 @@ impl SyntaxViewerWidget {
         } else {
             0.0
         };
-        self.lines.len() as f64 * self.line_height + 16.0 + reserve
+        self.lines.len() as f64 * self.line_height + self.pad_y * 2.0 + reserve
     }
 
     fn max_scroll_y(&self) -> f64 {
@@ -238,9 +249,8 @@ impl Widget for SyntaxViewerWidget {
             let metrics_layout_changed = self.source.line_numbers.update(&mut self.line_numbers)
                 | self.source.width.update(&mut self.width)
                 | self.source.height.update(&mut self.height)
-                | self.source.font_size.update(&mut self.font_size);
+                | self.source.font_size.update(&mut self.source_font_size);
             self.layout_changed |= metrics_layout_changed;
-            self.line_height = self.font_size * 1.5;
             code_changed || language_changed || metrics_layout_changed
         })
     }
@@ -262,6 +272,12 @@ impl Widget for SyntaxViewerWidget {
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
+        let theme = cx.theme();
+        let code = theme.typography.code;
+        self.pad_y = f64::from(theme.metrics.gap_label) * 2.0;
+        self.pad_x = theme.input.padding_x.into();
+        self.font_size = self.source_font_size.unwrap_or_else(|| code.size.into());
+        self.line_height = self.font_size * f64::from(code.line_height / code.size);
         let mono = FontSpec::new(FontFamily::Monospace, FontWeight::Normal);
         self.char_w = cx
             .measure_text_styled("0000000000", self.font_size, &mono)
@@ -281,7 +297,9 @@ impl Widget for SyntaxViewerWidget {
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = *cx.theme();
-        let rr = RoundedRect::from_rect(bounds, 6.0);
+        let radius = f64::from(theme.input.radius);
+        let (pad_x, pad_y) = (self.pad_x, self.pad_y);
+        let rr = RoundedRect::from_rect(bounds, radius);
         cx.fill_rounded_rect(rr, theme.colors.surface);
 
         let gutter_w = self.gutter_w();
@@ -289,7 +307,7 @@ impl Widget for SyntaxViewerWidget {
             paint_gutter(
                 cx,
                 bounds,
-                6.0,
+                radius,
                 bounds.x0 + gutter_w,
                 theme.colors.hover,
                 theme.colors.surface,
@@ -302,26 +320,29 @@ impl Widget for SyntaxViewerWidget {
         let visible = (bounds.height() / self.line_height).ceil() as usize + 2;
         let last = (first + visible).min(self.lines.len());
         let mono = FontSpec::new(FontFamily::Monospace, FontWeight::Normal);
-        // Content rect (inside the 8px vertical / 10px horizontal padding). Code scrolls
-        // horizontally underneath the fixed gutter and never paints over the border.
-        let (top, bottom) = (bounds.y0 + 8.0, (bounds.y1 - 8.0).max(bounds.y0 + 8.0));
+        // Content rect (inside the padding). Code scrolls horizontally underneath the
+        // fixed gutter and never paints over the border.
+        let (top, bottom) = (
+            bounds.y0 + pad_y,
+            (bounds.y1 - pad_y).max(bounds.y0 + pad_y),
+        );
         let code_clip = Rect::new(
-            (bounds.x0 + gutter_w + 8.0).min(bounds.x1),
+            (bounds.x0 + gutter_w + pad_y).min(bounds.x1),
             top,
-            (bounds.x1 - 10.0).max(bounds.x0 + gutter_w + 8.0),
+            (bounds.x1 - pad_x).max(bounds.x0 + gutter_w + pad_y),
             bottom,
         );
-        let text_x = bounds.x0 + gutter_w + 10.0 - self.scroll_x;
+        let text_x = bounds.x0 + gutter_w + pad_x - self.scroll_x;
 
         if self.line_numbers {
             cx.with_clip(
                 Rect::new(bounds.x0 + 1.0, top, bounds.x0 + gutter_w, bottom),
                 |cx| {
                     for idx in first..last {
-                        let y = bounds.y0 + 8.0 + idx as f64 * self.line_height - self.scroll_y;
+                        let y = bounds.y0 + pad_y + idx as f64 * self.line_height - self.scroll_y;
                         cx.draw_text_styled(
                             format!("{:>3}", idx + 1),
-                            Point::new(bounds.x0 + 6.0, y),
+                            Point::new(bounds.x0 + pad_x * 0.5, y),
                             self.font_size,
                             mono.clone(),
                             theme.colors.muted,
@@ -332,7 +353,7 @@ impl Widget for SyntaxViewerWidget {
         }
         cx.with_clip(code_clip, |cx| {
             for (idx, tokens) in self.lines.iter().enumerate().take(last).skip(first) {
-                let y = bounds.y0 + 8.0 + idx as f64 * self.line_height - self.scroll_y;
+                let y = bounds.y0 + pad_y + idx as f64 * self.line_height - self.scroll_y;
                 for (tok, kind, col) in tokens {
                     let x = text_x + *col as f64 * self.char_w;
                     let w = tok.chars().count() as f64 * self.char_w;

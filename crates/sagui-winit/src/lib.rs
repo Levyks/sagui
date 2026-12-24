@@ -1045,8 +1045,6 @@ impl WinitAppHandler {
         live_items: Option<sagui_core::platform::TrayMenuBuilder>,
     ) {
         use sagui_core::tree::View;
-        use sagui_widgets::label::TextSource;
-        use sagui_widgets::menu::BoolSource;
         use sagui_widgets::{MenuItem, popup_menu};
 
         self.tray_popups.clear();
@@ -1075,11 +1073,7 @@ impl WinitAppHandler {
                         label,
                         enabled,
                         items,
-                    } => MenuItem::Submenu {
-                        label: TextSource::Static(label),
-                        enabled: BoolSource::Static(enabled),
-                        items: convert_tray_items(items),
-                    },
+                    } => MenuItem::submenu(label, convert_tray_items(items)).enabled(enabled),
                 })
                 .collect()
         }

@@ -66,7 +66,7 @@ fn build(status: Signal<String>, unsaved: Signal<bool>) -> impl View {
             .placeholder("name@example.com")
             .validate(|s| match s.split_once('@') {
                 Some((name, domain)) if !name.is_empty() && domain.contains('.') => Ok(()),
-                _ => Err("Enter a work email address.".into()),
+                _ => Err("Enter a work email address."),
             }),
         field(
             "Role",

@@ -2,6 +2,7 @@
 //! (equivalent to MewUI's `Commands/` and `Input/InputMap` + `KeySequence`).
 
 use crate::event::{Key, Modifiers};
+use crate::render::Icon;
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 
@@ -182,6 +183,43 @@ impl CommandRouter {
     }
 }
 
+/// What [`UiAction::icon`] accepts: a short text such as an emoji, or a vector
+/// [`Icon`].
+pub enum ActionIcon {
+    Text(String),
+    Vector(Icon),
+}
+impl From<&str> for ActionIcon {
+    fn from(text: &str) -> Self {
+        Self::Text(text.to_owned())
+    }
+}
+impl From<String> for ActionIcon {
+    fn from(text: String) -> Self {
+        Self::Text(text)
+    }
+}
+impl From<&String> for ActionIcon {
+    fn from(text: &String) -> Self {
+        Self::Text(text.clone())
+    }
+}
+impl From<char> for ActionIcon {
+    fn from(text: char) -> Self {
+        Self::Text(text.into())
+    }
+}
+impl From<Cow<'_, str>> for ActionIcon {
+    fn from(text: Cow<'_, str>) -> Self {
+        Self::Text(text.into_owned())
+    }
+}
+impl From<Icon> for ActionIcon {
+    fn from(icon: Icon) -> Self {
+        Self::Vector(icon)
+    }
+}
+
 /// A shared, UI-local command. Create it in the owning view builder.
 #[derive(Clone, Copy)]
 pub struct UiAction(crate::reactive::RwSignal<ActionSpec>);
@@ -190,7 +228,7 @@ struct ActionSpec {
     enabled: crate::reactive::ReactiveProp<bool>,
     handler: Option<std::rc::Rc<std::cell::RefCell<dyn FnMut()>>>,
     shortcut: Option<KeyChord>,
-    icon: Option<String>,
+    icon: Option<ActionIcon>,
 }
 pub fn action(label: impl crate::reactive::IntoReactive<String>) -> UiAction {
     UiAction(crate::reactive::signal(ActionSpec {
@@ -210,7 +248,9 @@ impl UiAction {
         self.0.update(|a| a.shortcut = Some(chord));
         self
     }
-    pub fn icon(self, icon: impl Into<String>) -> Self {
+    /// The icon buttons and menus show before the label: a text or a vector
+    /// [`Icon`]. The last call wins.
+    pub fn icon(self, icon: impl Into<ActionIcon>) -> Self {
         self.0.update(|a| a.icon = Some(icon.into()));
         self
     }
@@ -222,8 +262,19 @@ impl UiAction {
     pub fn label(self) -> String {
         self.0.with(|a| a.label.eval())
     }
+    /// The icon given as text, if it is one.
     pub fn icon_text(self) -> Option<String> {
-        self.0.with(|a| a.icon.clone())
+        self.0.with(|a| match &a.icon {
+            Some(ActionIcon::Text(text)) => Some(text.clone()),
+            _ => None,
+        })
+    }
+    /// The vector icon, if the icon is one.
+    pub fn vector_icon(self) -> Option<Icon> {
+        self.0.with(|a| match a.icon {
+            Some(ActionIcon::Vector(icon)) => Some(icon),
+            _ => None,
+        })
     }
     pub fn key(self) -> Option<KeyChord> {
         self.0.with(|a| a.shortcut)
@@ -260,6 +311,17 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use std::rc::Rc;
+
+    #[test]
+    fn an_action_icon_is_text_or_vector_and_the_last_wins() {
+        const DOT: Icon = Icon::from_data(&[0, 120, 120]);
+        crate::reactive::ReactiveScope::new().run(|| {
+            let a = action("Save").icon("x");
+            assert_eq!((a.icon_text(), a.vector_icon()), (Some("x".into()), None));
+            let a = a.icon(DOT);
+            assert_eq!((a.icon_text(), a.vector_icon()), (None, Some(DOT)));
+        });
+    }
 
     #[test]
     fn multi_key_chord_and_command_router() {

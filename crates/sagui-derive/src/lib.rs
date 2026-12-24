@@ -64,10 +64,11 @@ fn store_impl(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
 }
 
 /// Implement `FormModel` using `#[form(required)]` for nonblank strings and
-/// `#[form(validate = path)]` for a function from `&Field` to `Result<(), String>`.
+/// `#[form(validate = path)]` for a function from `&Field` to `Result<(), E>`, where
+/// `E` converts into `ValidationError` (`String`, `&str`, a locale `Message`).
 ///
-/// `errors()` has no access to a locale, so the `required` message is always the English
-/// "This field is required". An input's `required()` rule follows the app locale.
+/// The `required` error carries the `Message::Required` key, so an input that shows it
+/// words it in the app locale.
 #[proc_macro_derive(Form, attributes(form))]
 pub fn form(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -87,12 +88,17 @@ fn form_impl(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                 if meta.path.is_ident("required") {
                     rules.push(quote! {
                         if self.#field.trim().is_empty(){
-                            return Err("This field is required".to_owned());
+                            return Err(::sagui::core::reactive::ValidationError::keyed(
+                                ::sagui::core::localization::Message::Required,
+                            ));
                         }
                     });
                 } else if meta.path.is_ident("validate") {
                     let validator: Path = meta.value()?.parse()?;
-                    rules.push(quote! {#validator(&self.#field)?;});
+                    rules.push(quote! {
+                        #validator(&self.#field)
+                            .map_err(::sagui::core::reactive::ValidationError::from)?;
+                    });
                 } else {
                     return Err(meta.error("expected required or validate = path"));
                 }
@@ -101,8 +107,8 @@ fn form_impl(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
         }
         if !rules.is_empty() {
             checks.push(quote!{
-                if let Err(message)=(||->Result<(),::std::string::String>{#(#rules)* Ok(())})(){
-                    errors.push((stringify!(#field),::sagui::core::reactive::ValidationError::new(message)));
+                if let Err(error)=(||->Result<(),::sagui::core::reactive::ValidationError>{#(#rules)* Ok(())})(){
+                    errors.push((stringify!(#field),error));
                 }
             });
         }

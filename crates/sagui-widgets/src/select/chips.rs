@@ -22,8 +22,9 @@ pub(crate) trait Strip {
     ) -> f64;
     /// Where to type, from the area's corner.
     fn editor(&self) -> Rect;
-    /// Rectangles of the chips shown, from the area's corner, with their item.
-    fn chips(&self) -> Vec<Rect>;
+    /// The remove buttons of the chips shown, from the area's corner, in the
+    /// order of the items.
+    fn buttons(&self) -> Vec<Rect>;
     fn paint(
         &self,
         cx: &mut PaintCx<'_>,
@@ -142,8 +143,8 @@ impl Strip for Chips {
         self.editor
     }
 
-    fn chips(&self) -> Vec<Rect> {
-        self.placed.iter().map(|chip| chip.rect).collect()
+    fn buttons(&self) -> Vec<Rect> {
+        self.placed.iter().map(|chip| button(chip.rect)).collect()
     }
 
     fn paint(

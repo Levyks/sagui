@@ -17,7 +17,7 @@ pub use choice::Choice;
 use crate::{
     CheckState,
     engine::{Engine, IntoSource, Row, Selection, Status},
-    form::InputOptions,
+    form::{InputOptions, ValidationReply},
     label::IntoTextSource,
     list::{Description, ItemView, ListData, ListModel, ListPane, Mark, PaneStyle, Picker},
     status::StatusViews,
@@ -31,7 +31,12 @@ use sagui_core::{
     reactive::{self, Bind, Binding, IntoReactive, RwSignal, ValidationError, signal},
     tree::{AnyView, Cx, TreeLayoutCx, UiTree, View, ViewExt},
 };
-use std::{borrow::Cow, cell::RefCell, hash::Hash, rc::Rc};
+use std::{
+    borrow::Cow,
+    cell::{Cell, RefCell},
+    hash::Hash,
+    rc::Rc,
+};
 
 /// Rows a dropdown shows before it scrolls.
 const MAX_ROWS: usize = 8;
@@ -560,7 +565,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Select<T, K> {
     pub fn selected_many(self, value: impl Bind<Vec<K>>) -> Select<T, K, Vec<K>> {
         let old = self.options;
         assert!(
-            old.validator.is_empty() && old.change.is_none(),
+            old.validator.is_empty() && old.change.is_none() && old.check.is_none(),
             "call selected_many before validate, required and on_change"
         );
         let mut options = InputOptions::default();
@@ -730,22 +735,27 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>> Select<T, K,
 
     /// Rejects an empty value and marks the field as required.
     pub fn required(mut self) -> Self {
-        self.options.required = true;
-        self.options.validator.push(Box::new(|value: &V| {
-            if value.keys().is_empty() {
-                Err(None)
-            } else {
-                Ok(())
-            }
-        }));
+        self.options.require(|value| value.keys().is_empty());
         self
     }
 
-    /// A rule for the value. Rules run in the order they are added.
-    pub fn validate(mut self, f: impl Fn(&V) -> Result<(), String> + 'static) -> Self {
+    /// Rejects the values for which `f` returns an error: a `String`, a `&str`,
+    /// a locale `Message` or a [`ValidationError`]. Rules run in the order they
+    /// are added and the first error is shown.
+    pub fn validate<E: Into<ValidationError>>(
+        mut self,
+        f: impl Fn(&V) -> Result<(), E> + 'static,
+    ) -> Self {
         self.options
             .validator
-            .push(Box::new(move |value| f(value).map_err(Some)));
+            .push(Box::new(move |value| f(value).map_err(Into::into)));
+        self
+    }
+
+    /// A check that takes time, such as asking a server. See
+    /// [`TextInput::validate_async`](crate::TextInput::validate_async).
+    pub fn validate_async(mut self, check: impl Fn(&V, ValidationReply) + 'static) -> Self {
+        self.options.check = Some(Box::new(check));
         self
     }
 
@@ -807,7 +817,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>> View for Sel
                 editing: Rc::default(),
                 typed: signal((0, ' ')),
             };
-            let field = SelectField::new(
+            let invalid = Rc::new(Cell::new(false));
+            let mut field = SelectField::new(
                 tree,
                 Box::new(values),
                 link,
@@ -817,6 +828,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>> View for Sel
                 self.clearable,
                 self.placeholder,
             );
+            field.invalid = invalid.clone();
             let old = self.options;
             // A decorated field keeps its own height under the caption.
             let mut options = if old.label.is_some() || old.hint.is_some() {
@@ -830,6 +842,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>> View for Sel
             options.validator = old.validator;
             options.required = old.required;
             options.error = old.error;
+            options.check = old.check;
+            // The field marks itself; no outline around the whole control.
+            options.invalid = Some(invalid);
             let id = options.insert(tree, binding, field);
             self.modifiers.apply(tree, id)
         })

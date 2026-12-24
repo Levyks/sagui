@@ -155,8 +155,11 @@ pub mod prelude {
     };
     #[cfg(feature = "derive")]
     pub use sagui_derive::{Form, Store};
+    pub use sagui_widgets::NumberValue;
     pub use sagui_widgets::Row;
     pub use sagui_widgets::tabs::{TabStyle, keyed_tabs};
+    pub use sagui_widgets::tooltip_view;
+    pub use sagui_widgets::{Breadcrumbs, Crumb, breadcrumbs, crumb};
     pub use sagui_widgets::{
         CalendarMode, CanvasExt, CanvasItem, ContentTransitionKind, ControlTemplate, DockExt,
         GlyphKind, GridCellExt, GridColumn, GridLength, ImageFit, ImageOrientation,
@@ -172,7 +175,7 @@ pub mod prelude {
         items_control, label, list_box, localized_button, markup_text_block, menu_bar,
         message_box_view, multi_line_text_box, nav_factory_item, nav_item, navigation_view,
         numeric_up_down, orient_image, password_box, path_shape, popup, progress_bar,
-        progress_ring, prompt_icon, radio_button, repeat_button, scroll_viewer, segmented_control,
+        progress_ring, prompt_icon, radio_button, repeat_button, scroll_viewer, segmented,
         shadow_decorator, shape_ellipse, shape_line, shape_rect, show, slider, split_button,
         syntax_viewer, tab_control, tab_factory_item, tab_item, text_block, text_box, toast_host,
         toggle_button, toggle_switch, tool_bar, tool_bar_host, tooltip, transition_content,
@@ -182,15 +185,22 @@ pub mod prelude {
     pub use sagui_widgets::{CheckBehavior, CheckSet, CheckState, Tree, TreeLoad, TreeRow, tree};
     pub use sagui_widgets::{Choice, OptionState, Select, select, select_of};
     pub use sagui_widgets::{Dialog, dialog};
+    pub use sagui_widgets::{DialogButtons, dialog_buttons};
+    pub use sagui_widgets::{EmptyState, empty_state};
     pub use sagui_widgets::{
         Form, FormButton, FormField, FormState, field, reset_button, submit_button,
     };
+    pub use sagui_widgets::{FormControl, ValidationReply, form_field};
     pub use sagui_widgets::{IconView, icon};
+    pub use sagui_widgets::{IntoItemIcon, ItemIcon};
     pub use sagui_widgets::{IntoSource, Query, Remote, Reply, Sort, remote};
     pub use sagui_widgets::{List, list};
     pub use sagui_widgets::{ScrollHandle, scroll_handle};
+    pub use sagui_widgets::{Skeleton, skeleton, skeleton_text};
     pub use sagui_widgets::{Table, table};
+    pub use sagui_widgets::{ToastId, ToastRef, Toasts, toasts};
     pub use sagui_widgets::{VirtualGrid, VirtualList, virtual_grid, virtual_list};
+    pub use sagui_widgets::{badge, count_pill, icon_button, radio_group, range_slider};
     pub use sagui_widgets::{breakpoints, responsive};
     pub use sagui_widgets::{
         button::{ButtonStyle, ButtonVariant},
@@ -217,6 +227,7 @@ pub mod prelude {
         )
     ))]
     pub use crate::AppRunExt as _;
+    pub use sagui_widgets::ScrollBehavior;
     #[cfg(feature = "winit")]
     pub use sagui_winit::RenderBackend;
     #[cfg(all(feature = "winit", feature = "dialogs", not(target_arch = "wasm32")))]

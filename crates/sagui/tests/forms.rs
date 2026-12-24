@@ -143,6 +143,7 @@ fn projections_work_in_all_editors_and_passwords_are_redacted() {
                 .on_submit(move || submitted.update(|n| *n += 1)),
             number_input(field!(model.value))
                 .range(0., 10.)
+                .clamp(true)
                 .label("Score")
                 .on_submit_with(move |_| submitted.update(|n| *n += 1)),
             checkbox("Ready", field!(model.checked)),

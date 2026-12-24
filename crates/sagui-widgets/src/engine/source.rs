@@ -21,6 +21,13 @@ pub(crate) enum Kind<T: 'static> {
     Remote(Box<dyn FnOnce() -> Box<dyn super::remote::Driver<T>>>),
 }
 
+/// For a widget that is configured before it builds its engine.
+impl<T: 'static> IntoSource<T> for Source<T> {
+    fn into_source(self) -> Source<T> {
+        self
+    }
+}
+
 /// Hands the items to the function it is given.
 type Read<T> = Rc<dyn Fn(&mut dyn FnMut(&[T]))>;
 

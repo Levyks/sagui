@@ -92,7 +92,7 @@ impl<K: Clone + Eq + Hash + 'static> Selector<K> {
     }
 
     /// Adds keys, after `clear` dropping what was there.
-    fn extend(&mut self, keys: impl Iterator<Item = K>, clear: bool) {
+    pub(crate) fn extend(&mut self, keys: impl Iterator<Item = K>, clear: bool) {
         let max = self.max;
         match &self.selection {
             Selection::Single(_) => {}

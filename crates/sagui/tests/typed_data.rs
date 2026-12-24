@@ -130,7 +130,8 @@ fn typed_picker_opens_by_keyboard_and_selects_a_key() {
     assert_eq!(selected.get(), Some(103));
     rows.update(|r| r.clear());
     ui.pump_frame();
-    assert_eq!(selected.get(), None);
+    // A chosen key stays when its item goes (ROADMAP O04).
+    assert_eq!(selected.get(), Some(103));
 }
 
 #[test]

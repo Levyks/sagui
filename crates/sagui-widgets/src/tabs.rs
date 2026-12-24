@@ -1,12 +1,20 @@
+use crate::chrome;
 use crate::label::{IntoTextSource, TextSource};
+use crate::menu::{IntoItemIcon, ItemIcon, MenuItem, popup_menu};
 use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
-use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
+use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
+use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
+use sagui_core::style::Theme;
 use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
+
+/// Names the overflow button among the semantic children; no tab has this key.
+#[cfg(feature = "a11y")]
+const MORE_KEY: &str = "\u{0}more";
 
 type TabBuilder = dyn Fn(&mut UiTree) -> NodeId;
 
@@ -14,6 +22,8 @@ type TabBuilder = dyn Fn(&mut UiTree) -> NodeId;
 pub struct TabItem {
     key: String,
     header: TextSource,
+    icon: Option<ItemIcon>,
+    badge: Option<TextSource>,
     enabled: ReactiveProp<bool>,
     builder: std::rc::Rc<TabBuilder>,
 }
@@ -23,6 +33,8 @@ impl Clone for TabItem {
         Self {
             key: self.key.clone(),
             header: self.header.clone(),
+            icon: self.icon.clone(),
+            badge: self.badge.clone(),
             enabled: self.enabled.clone(),
             builder: self.builder.clone(),
         }
@@ -63,12 +75,26 @@ pub fn tab_factory_item(
     TabItem {
         key: key.into(),
         header: header.into_text_source(),
+        icon: None,
+        badge: None,
         enabled: true.into_reactive(),
         builder: std::rc::Rc::new(builder),
     }
 }
 
 impl TabItem {
+    /// A picture before the title: a vector icon, or a short text.
+    pub fn icon(mut self, icon: impl IntoItemIcon) -> Self {
+        self.icon = Some(icon.into_item_icon());
+        self
+    }
+
+    /// A short note after the title, such as a count. Nothing is shown while it is empty.
+    pub fn badge(mut self, badge: impl IntoTextSource) -> Self {
+        self.badge = Some(badge.into_text_source());
+        self
+    }
+
     /// Controls whether this tab can be selected interactively or through keyboard navigation.
     pub fn enabled(mut self, enabled: impl IntoReactive<bool>) -> Self {
         self.enabled = enabled.into_reactive();
@@ -212,7 +238,19 @@ struct TabControlWidget {
     headers: Vec<String>,
     enabled: Vec<bool>,
     header_rects: Vec<Rect>,
-    header_height: f64,
+    badges: Vec<String>,
+    badge_widths: Vec<f64>,
+    /// Where each header is, scrolled but not cut, for painting.
+    full_rects: Vec<Rect>,
+    /// The part of the strip that shows headers.
+    viewport: Rect,
+    /// The button that lists the headers that do not fit, when some do not.
+    more: Option<Rect>,
+    more_name: String,
+    hovered_more: bool,
+    hovered_close: bool,
+    /// Sizes taken from the theme at the last measure.
+    look: TabLook,
     strip: Rect,
     hovered_tab: Option<usize>,
     style: TabStyle,
@@ -244,7 +282,15 @@ impl View for TabControl {
                     headers: Vec::new(),
                     enabled: Vec::new(),
                     header_rects: Vec::new(),
-                    header_height: 36.0,
+                    badges: Vec::new(),
+                    badge_widths: Vec::new(),
+                    full_rects: Vec::new(),
+                    viewport: Rect::ZERO,
+                    more: None,
+                    more_name: String::new(),
+                    hovered_more: false,
+                    hovered_close: false,
+                    look: TabLook::default(),
                     strip: Rect::ZERO,
                     hovered_tab: None,
                     style: self.style,
@@ -259,9 +305,195 @@ impl View for TabControl {
     }
 }
 
+/// Sizes of the strip, from the theme.
+#[derive(Clone, Copy, Default)]
+struct TabLook {
+    /// Height of a horizontal strip.
+    strip: f64,
+    /// Height of one header in a vertical strip.
+    row: f64,
+    pad: f64,
+    gap: f64,
+    space: f64,
+    icon: f64,
+    /// The narrowest vertical strip.
+    side: f64,
+    /// Width of the overflow button.
+    button: f64,
+}
+
+impl TabLook {
+    fn new(theme: &Theme) -> Self {
+        let m = theme.metrics;
+        let control = f64::from(m.control_height);
+        Self {
+            strip: control + f64::from(m.gap_label),
+            row: f64::from(m.row_height),
+            pad: f64::from(theme.row.padding_x) + f64::from(m.gap_label),
+            gap: f64::from(theme.check.gap),
+            space: f64::from(m.gap_label),
+            icon: f64::from(m.icon_size),
+            side: control * 4.0,
+            button: control,
+        }
+    }
+}
+
+impl TabControlWidget {
+    fn vertical(&self) -> bool {
+        matches!(self.placement, TabPlacement::Left | TabPlacement::Right)
+    }
+
+    fn badge_width(&self, cx: &TreeLayoutCx<'_>, index: usize) -> f64 {
+        if self.badges[index].is_empty() {
+            return 0.0;
+        }
+        let text = chrome::measure(cx, &self.badges[index], cx.theme().typography.caption);
+        (text.width + self.look.space * 2.0).max(self.look.icon)
+    }
+
+    fn header_width(&self, cx: &TreeLayoutCx<'_>, index: usize) -> f64 {
+        let look = self.look;
+        let mut width = look.pad * 2.0
+            + chrome::measure(cx, &self.headers[index], cx.theme().typography.label).width;
+        if self.items[index].icon.is_some() {
+            width += look.icon + look.gap;
+        }
+        let badge = self.badge_width(cx, index);
+        if badge > 0.0 {
+            width += look.gap + badge;
+        }
+        if self.closable {
+            width += look.gap + look.icon;
+        }
+        width
+    }
+
+    /// The square that closes the tab at `rect`.
+    fn close_rect(&self, rect: Rect) -> Rect {
+        let look = self.look;
+        let x1 = rect.x1 - look.space * 1.5;
+        let half = look.icon * 0.5;
+        Rect::new(
+            x1 - look.icon,
+            rect.center().y - half,
+            x1,
+            rect.center().y + half,
+        )
+    }
+
+    fn header_at(&self, pos: Point) -> Option<usize> {
+        self.header_rects
+            .iter()
+            .position(|r| r.width() >= 16. && r.height() >= 16. && r.contains(pos))
+    }
+
+    /// Opens a menu of the tabs that are not wholly on screen.
+    fn open_hidden(&mut self, cx: &mut Cx<'_>) {
+        let Some(anchor) = self.more else { return };
+        let inside = self.viewport.inflate(0.5, 0.5);
+        let items: Vec<MenuItem> = (0..self.headers.len())
+            .filter(|&i| {
+                let full = self.full_rects[i];
+                !(inside.contains(full.origin()) && inside.contains(Point::new(full.x1, full.y1)))
+            })
+            .map(|i| {
+                let selected = self.selected.clone();
+                let item = MenuItem::action(self.headers[i].clone(), move |_| selected.set(i))
+                    .enabled(self.enabled[i]);
+                match &self.items[i].icon {
+                    Some(icon) => item.icon(icon.clone()),
+                    None => item,
+                }
+            })
+            .collect();
+        cx.popup(popup_menu(items)).anchor(anchor).open();
+    }
+
+    fn paint_header(&self, cx: &mut PaintCx<'_>, i: usize, rect: Rect) {
+        let theme = *cx.theme();
+        let c = theme.colors;
+        let look = self.look;
+        let active = i == self.cached_selected;
+        let color = if !self.enabled[i] {
+            c.disabled_text
+        } else if active || self.hovered_tab == Some(i) {
+            c.text
+        } else {
+            c.muted
+        };
+        let mid = rect.center().y;
+        let mut x = rect.x0 + look.pad;
+        if let Some(icon) = &self.items[i].icon {
+            let square = Rect::new(
+                x,
+                mid - look.icon * 0.5,
+                x + look.icon,
+                mid + look.icon * 0.5,
+            );
+            let tint = if active && self.enabled[i] {
+                c.accent_ink
+            } else {
+                color
+            };
+            icon.paint(cx, square, tint);
+            x += look.icon + look.gap;
+        }
+        // The title stops short of what follows it.
+        let mut end = rect.x1 - look.pad;
+        if self.closable {
+            end -= look.icon + look.gap;
+        }
+        let badge = self.badge_widths[i];
+        let title_end = if badge > 0.0 {
+            end - badge - look.gap
+        } else {
+            end
+        };
+        cx.with_clip(Rect::new(x, rect.y0, title_end.max(x), rect.y1), |cx| {
+            chrome::text(
+                cx,
+                self.headers[i].clone(),
+                x,
+                mid,
+                theme.typography.label,
+                color,
+            );
+        });
+        if !self.badges[i].is_empty() {
+            let pill = Rect::new(
+                end - badge,
+                mid - look.icon * 0.5,
+                end,
+                mid + look.icon * 0.5,
+            );
+            cx.fill_rounded_rect(chrome::rounded(pill, theme.button.radius), c.pill);
+            chrome::text(
+                cx,
+                self.badges[i].clone(),
+                pill.x0 + look.space,
+                mid,
+                theme.typography.caption,
+                c.on_pill,
+            );
+        }
+        if self.closable {
+            let square = self.close_rect(rect);
+            if self.hovered_close && self.hovered_tab == Some(i) {
+                cx.fill_rounded_rect(chrome::rounded(square, theme.row.radius), c.pressed);
+            }
+            crate::icons::draw_close_x(cx, square.center(), look.icon * 0.22, c.muted);
+        }
+    }
+}
+
 impl Widget for TabControlWidget {
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
+    }
+
+    fn localization_changed(&mut self, localization: &Localization) {
+        self.more_name = localization.message(Message::MoreItems).to_string();
     }
 
     fn is_child_visible(&self, index: usize) -> bool {
@@ -300,11 +532,21 @@ impl Widget for TabControlWidget {
             }
             self.items = next_items;
             self.headers.resize(self.items.len(), String::new());
+            self.badges.resize(self.items.len(), String::new());
             self.enabled.resize(self.items.len(), true);
             for (index, item) in self.items.iter().enumerate() {
                 let next_header = item.header.eval();
                 if self.headers[index] != next_header {
                     self.headers[index] = next_header;
+                    changed = true;
+                }
+                let next_badge = item
+                    .badge
+                    .as_ref()
+                    .map(TextSource::eval)
+                    .unwrap_or_default();
+                if self.badges[index] != next_badge {
+                    self.badges[index] = next_badge;
                     changed = true;
                 }
                 let next_enabled = item.enabled.eval();
@@ -378,21 +620,23 @@ impl Widget for TabControlWidget {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        let horizontal = matches!(self.placement, TabPlacement::Top | TabPlacement::Bottom);
-        let extra = if self.closable { 16. } else { 0. };
-        let total = self
-            .headers
-            .iter()
-            .map(|h| cx.measure_text(h, 14.).width + 28. + extra)
-            .sum::<f64>();
+        self.look = TabLook::new(cx.theme());
+        let look = self.look;
+        let widths = (0..self.headers.len()).map(|i| self.header_width(cx, i));
+        let side = widths
+            .clone()
+            .fold(look.side, f64::max)
+            .min(constraints.max.width * 0.4);
+        let total = widths.sum::<f64>() + look.space * self.headers.len() as f64;
+        let horizontal = !self.vertical();
         let space = if horizontal {
             Size::new(
                 constraints.max.width,
-                (constraints.max.height - self.header_height).max(0.),
+                (constraints.max.height - look.strip).max(0.),
             )
         } else {
             Size::new(
-                (constraints.max.width - 128.0_f64.min(constraints.max.width * 0.4)).max(0.),
+                (constraints.max.width - side).max(0.),
                 constraints.max.height,
             )
         };
@@ -402,20 +646,29 @@ impl Widget for TabControlWidget {
             .unwrap_or(Size::ZERO);
         constraints.constrain(if horizontal {
             Size::new(
-                page.width.max(total + 12.),
-                page.height + self.header_height,
+                page.width.max(total + look.space * 2.0),
+                page.height + look.strip,
             )
         } else {
-            Size::new(
-                page.width + 128.,
-                page.height.max(self.headers.len() as f64 * 34. + 8.),
-            )
+            let tall = self.headers.len() as f64 * (look.row + look.space) + look.space * 2.0;
+            Size::new(page.width + side, page.height.max(tall))
         })
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
-        let h = self.header_height.min(bounds.height());
-        let w = 128.0_f64.min(bounds.width() * 0.4);
+        let look = self.look;
+        let widths: Vec<f64> = (0..self.headers.len())
+            .map(|i| self.header_width(cx, i))
+            .collect();
+        self.badge_widths = (0..self.headers.len())
+            .map(|i| self.badge_width(cx, i))
+            .collect();
+        let h = look.strip.min(bounds.height());
+        let w = widths
+            .iter()
+            .copied()
+            .fold(look.side, f64::max)
+            .min(bounds.width() * 0.4);
         let mut page = bounds;
         let mut strip = bounds;
         match self.placement {
@@ -437,51 +690,75 @@ impl Widget for TabControlWidget {
             }
         }
         self.strip = strip;
-        self.header_rects.clear();
-        let extra = if self.closable { 16. } else { 0. };
-        let horizontal = matches!(self.placement, TabPlacement::Top | TabPlacement::Bottom);
+        let horizontal = !self.vertical();
+        // A header longer than what is left beside the overflow button is shortened,
+        // so that its close square stays in view.
+        let length = widths.iter().map(|w| w + look.space).sum::<f64>() + look.space;
+        let mut widths = widths;
+        if horizontal && length > strip.width() {
+            let longest = (strip.width() - look.button - look.space * 2.0).max(0.0);
+            for width in &mut widths {
+                *width = width.min(longest);
+            }
+        }
+        let half = look.space * 0.5;
+        self.full_rects.clear();
         let mut cursor = if horizontal {
-            strip.x0 + 8.
+            strip.x0 + look.space
         } else {
-            strip.y0 + 6.
+            strip.y0 + look.space
         };
-        for title in &self.headers {
+        for width in widths {
             let rect = if horizontal {
-                let width = cx.measure_text(title, 14.).width + 24. + extra;
-                let y = strip.y0
-                    + if self.placement == TabPlacement::Top {
-                        4.
-                    } else {
-                        2.
-                    };
-                let rect = Rect::from_origin_size(
-                    Point::new(cursor, y),
-                    Size::new(width, (h - 5.).max(0.)),
-                );
-                cursor += width + 4.;
+                let rect = Rect::new(cursor, strip.y0 + half, cursor + width, strip.y1 - half);
+                cursor += width + look.space;
                 rect
             } else {
-                let rect = Rect::from_origin_size(
-                    Point::new(strip.x0 + 4., cursor),
-                    Size::new((w - 8.).max(0.), 30.),
+                let rect = Rect::new(
+                    strip.x0 + look.space,
+                    cursor,
+                    strip.x1 - look.space,
+                    cursor + look.row,
                 );
-                cursor += 34.;
+                cursor += look.row + look.space;
                 rect
             };
-            self.header_rects.push(rect);
+            self.full_rects.push(rect);
         }
-        if let Some(active) = self.header_rects.get(self.cached_selected).copied() {
+
+        let end = if horizontal { strip.x1 } else { strip.y1 };
+        let overflows = cursor > end + 0.5;
+        let mut viewport = strip;
+        self.more = overflows.then(|| {
+            let size = look.button;
+            if horizontal {
+                viewport.x1 = (strip.x1 - size).max(strip.x0);
+                let y = strip.center().y - size * 0.5;
+                Rect::new(viewport.x1, y, strip.x1, y + size)
+            } else {
+                viewport.y1 = (strip.y1 - size).max(strip.y0);
+                Rect::new(
+                    strip.x0 + look.space,
+                    viewport.y1,
+                    strip.x1 - look.space,
+                    strip.y1,
+                )
+            }
+        });
+        self.viewport = viewport;
+
+        if let Some(active) = self.full_rects.get(self.cached_selected).copied() {
             // Keep keyboard selection reachable even in a very narrow strip.
             let offset = if horizontal {
-                (active.x1 - strip.x1 + 4.)
+                (active.x1 - viewport.x1 + look.space)
                     .max(0.)
-                    .min(active.x0 - strip.x0)
+                    .min(active.x0 - viewport.x0)
             } else {
-                (active.y1 - strip.y1 + 4.)
+                (active.y1 - viewport.y1 + look.space)
                     .max(0.)
-                    .min(active.y0 - strip.y0)
+                    .min(active.y0 - viewport.y0)
             };
-            for rect in &mut self.header_rects {
+            for rect in &mut self.full_rects {
                 if horizontal {
                     rect.x0 -= offset;
                     rect.x1 -= offset;
@@ -489,9 +766,13 @@ impl Widget for TabControlWidget {
                     rect.y0 -= offset;
                     rect.y1 -= offset;
                 }
-                *rect = rect.intersect(strip);
             }
         }
+        self.header_rects = self
+            .full_rects
+            .iter()
+            .map(|r| r.intersect(viewport))
+            .collect();
         if let Some(&child) = children.get(self.cached_selected) {
             cx.arrange_child(child, page);
         }
@@ -499,43 +780,45 @@ impl Widget for TabControlWidget {
 
     fn paint(&self, cx: &mut PaintCx<'_>, _bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
+        let c = theme.colors;
+        let look = self.look;
         let strip = self.strip;
-        let edge = |r: Rect, t: f64, inset: f64| match self.placement {
-            TabPlacement::Top => Rect::new(r.x0 + inset, r.y1 - t, r.x1 - inset, r.y1),
-            TabPlacement::Bottom => Rect::new(r.x0 + inset, r.y0, r.x1 - inset, r.y0 + t),
-            TabPlacement::Left => Rect::new(r.x1 - t, r.y0 + inset, r.x1, r.y1 - inset),
-            TabPlacement::Right => Rect::new(r.x0, r.y0 + inset, r.x0 + t, r.y1 - inset),
+        let edge = |r: Rect, t: f64| match self.placement {
+            TabPlacement::Top => Rect::new(r.x0, r.y1 - t, r.x1, r.y1),
+            TabPlacement::Bottom => Rect::new(r.x0, r.y0, r.x1, r.y0 + t),
+            TabPlacement::Left => Rect::new(r.x1 - t, r.y0, r.x1, r.y1),
+            TabPlacement::Right => Rect::new(r.x0, r.y0, r.x0 + t, r.y1),
         };
         if self.style != TabStyle::Pill {
-            cx.fill_rect(edge(strip, 1., 0.), theme.colors.hairline);
+            cx.fill_rect(edge(strip, 1.), c.hairline);
         }
-        cx.with_clip(strip, |cx| {
-            for (i, (label, &rect)) in self.headers.iter().zip(&self.header_rects).enumerate() {
-                if rect.width() < 16. || rect.height() < 16. {
+        cx.with_clip(self.viewport, |cx| {
+            for (i, (&shown, &rect)) in self.header_rects.iter().zip(&self.full_rects).enumerate() {
+                if shown.width() < 16. || shown.height() < 16. {
                     continue;
                 }
                 let active = i == self.cached_selected;
-                let hovered = self.hovered_tab == Some(i);
-
+                let hovered = self.hovered_tab == Some(i) && self.enabled[i];
+                let pill = chrome::rounded(rect, theme.button.radius.max(theme.row.radius));
+                if hovered && !active {
+                    cx.fill_rounded_rect(pill, c.hover);
+                }
                 if active && self.enabled[i] {
                     match self.style {
                         TabStyle::Underline => {
-                            let mut marker = edge(strip, 2., 0.);
-                            if matches!(self.placement, TabPlacement::Top | TabPlacement::Bottom) {
-                                marker.x0 = rect.x0 + 12.;
-                                marker.x1 = (rect.x1 - 12. - if self.closable { 16. } else { 0. })
-                                    .max(marker.x0);
+                            let mut marker = edge(strip, 2.);
+                            if self.vertical() {
+                                marker.y0 = rect.y0 + look.space;
+                                marker.y1 = rect.y1 - look.space;
                             } else {
-                                marker.y0 = rect.y0 + 4.;
-                                marker.y1 = rect.y1 - 4.;
+                                marker.x0 = rect.x0 + look.pad;
+                                marker.x1 = (rect.x1 - look.pad).max(marker.x0);
                             }
-                            cx.fill_rect(marker, theme.colors.accent);
+                            cx.fill_rect(marker, c.accent);
                         }
-                        TabStyle::Pill => cx.fill_rounded_rect(
-                            RoundedRect::from_rect(rect, 14.),
-                            theme.colors.selection,
-                        ),
+                        TabStyle::Pill => cx.fill_rounded_rect(pill, c.selection),
                         TabStyle::Card => {
+                            // A card open towards the page it belongs to.
                             let mut card = rect;
                             match self.placement {
                                 TabPlacement::Top => card.y1 = strip.y1,
@@ -543,58 +826,32 @@ impl Widget for TabControlWidget {
                                 TabPlacement::Left => card.x1 = strip.x1,
                                 TabPlacement::Right => card.x0 = strip.x0,
                             }
-                            cx.fill_rect(card, theme.colors.surface);
-                            cx.stroke_rect(card, theme.colors.hairline, 1.);
-                            cx.fill_rect(edge(card, 1.5, 0.5), theme.colors.surface);
+                            let shape = chrome::rounded(card, theme.button.radius);
+                            cx.fill_rounded_rect(shape, c.surface);
+                            cx.stroke_rounded_rect(shape, c.hairline, 1.);
+                            let mut join = edge(card, f64::from(theme.button.radius).max(1.5));
+                            if self.vertical() {
+                                join = join.inset(Insets::new(0., -1., 0., -1.));
+                            } else {
+                                join = join.inset(Insets::new(-1., 0., -1., 0.));
+                            }
+                            cx.fill_rect(join, c.surface);
                         }
                     }
-                } else if hovered && self.style == TabStyle::Pill {
-                    cx.fill_rounded_rect(RoundedRect::from_rect(rect, 14.), theme.colors.hover);
                 }
                 if active && state.contains(NodeFlags::FOCUS_VISIBLE) {
-                    cx.stroke_rounded_rect(
-                        RoundedRect::from_rect(rect.inset(-1.5), 6.0),
-                        theme.colors.focus_ring,
-                        1.75,
-                    );
+                    chrome::focus_ring(cx, rect.inset(-1.0), theme.button.radius);
                 }
-
-                let text_color = if !self.enabled.get(i).copied().unwrap_or(false) {
-                    theme.colors.muted
-                } else if active {
-                    theme.colors.accent_ink
-                } else if hovered {
-                    theme.colors.text
-                } else {
-                    theme.colors.muted
-                };
-                // Tab header text is interior-clipped to its own header rect —
-                // squeezed tabs must not ink over neighboring tabs.
-                let close_reserve = if self.closable { 18.0 } else { 4.0 };
-                let text_clip = Rect::new(
-                    rect.x0 + 4.0,
-                    rect.y0,
-                    (rect.x1 - close_reserve).max(rect.x0 + 4.0),
-                    rect.y1,
-                );
-                cx.with_clip(text_clip, |cx| {
-                    cx.draw_text(
-                        label.clone(),
-                        Point::new(rect.x0 + 12.0, rect.y0 + 6.5),
-                        14.0,
-                        text_color,
-                    );
-                });
-                if self.closable {
-                    crate::icons::draw_close_x(
-                        cx,
-                        Point::new(rect.x1 - 12.0, rect.center().y),
-                        3.5,
-                        theme.colors.muted,
-                    );
-                }
+                // A squeezed header must not ink over its neighbours.
+                cx.with_clip(rect, |cx| self.paint_header(cx, i, rect));
             }
         });
+        if let Some(more) = self.more {
+            if self.hovered_more {
+                cx.fill_rounded_rect(chrome::rounded(more, theme.button.radius), c.hover);
+            }
+            crate::icons::draw_chevron_down(cx, more.center(), c.muted);
+        }
     }
 
     fn event(
@@ -626,14 +883,26 @@ impl Widget for TabControlWidget {
                 Propagation::Continue
             }
             Event::PointerMove { pos, .. } => {
-                let next = self
-                    .header_rects
-                    .iter()
-                    .position(|r| r.width() >= 16. && r.height() >= 16. && r.contains(pos));
-                if next != self.hovered_tab {
+                let next = self.header_at(pos);
+                let more = self.more.is_some_and(|r| r.contains(pos));
+                let close = self.closable
+                    && next.is_some_and(|i| self.close_rect(self.full_rects[i]).contains(pos));
+                if next != self.hovered_tab
+                    || more != self.hovered_more
+                    || close != self.hovered_close
+                {
                     self.hovered_tab = next;
+                    self.hovered_more = more;
+                    self.hovered_close = close;
                     cx.request_paint();
                 }
+                Propagation::Continue
+            }
+            Event::PointerLeave => {
+                self.hovered_tab = None;
+                self.hovered_more = false;
+                self.hovered_close = false;
+                cx.request_paint();
                 Propagation::Continue
             }
             Event::PointerDown {
@@ -641,16 +910,16 @@ impl Widget for TabControlWidget {
                 button: MouseButton::Left,
                 ..
             } => {
-                if let Some(idx) = self
-                    .header_rects
-                    .iter()
-                    .position(|r| r.width() >= 16. && r.height() >= 16. && r.contains(pos))
-                {
+                if self.more.is_some_and(|r| r.contains(pos)) {
+                    self.open_hidden(cx);
+                    return Propagation::Stop;
+                }
+                if let Some(idx) = self.header_at(pos) {
                     if !self.enabled[idx] {
                         return Propagation::Stop;
                     }
                     if self.closable
-                        && pos.x >= self.header_rects[idx].x1 - 22.0
+                        && self.close_rect(self.full_rects[idx]).contains(pos)
                         && let Some(cb) = self.on_close.as_mut()
                     {
                         cb(idx);
@@ -698,6 +967,12 @@ impl Widget for TabControlWidget {
     #[cfg(feature = "a11y")]
     fn semantic_children(&self, _: Rect) -> Vec<sagui_core::tree::SemanticChild> {
         use sagui_core::accesskit::{Action, Node, Role};
+        let more = self.more.map(|rect| {
+            let mut node = Node::new(Role::Button);
+            node.set_label(self.more_name.clone());
+            node.add_action(Action::Click);
+            sagui_core::tree::SemanticChild::new(MORE_KEY.to_string(), rect, node)
+        });
         self.headers
             .iter()
             .zip(&self.header_rects)
@@ -705,6 +980,9 @@ impl Widget for TabControlWidget {
             .map(|(i, (title, &rect))| {
                 let mut node = Node::new(Role::Tab);
                 node.set_label(title.clone());
+                if !self.badges[i].is_empty() {
+                    node.set_description(self.badges[i].clone());
+                }
                 node.set_selected(i == self.cached_selected);
                 if self.enabled[i] {
                     node.add_action(Action::Click);
@@ -718,6 +996,7 @@ impl Widget for TabControlWidget {
                     tab
                 }
             })
+            .chain(more)
             .collect()
     }
     #[cfg(feature = "a11y")]
@@ -727,7 +1006,9 @@ impl Widget for TabControlWidget {
         key: &str,
         action: sagui_core::accesskit::Action,
     ) {
-        if action == sagui_core::accesskit::Action::Click
+        if action == sagui_core::accesskit::Action::Click && key == MORE_KEY {
+            self.open_hidden(cx);
+        } else if action == sagui_core::accesskit::Action::Click
             && let Some(i) = self.items.iter().position(|item| item.key == key)
             && self.enabled[i]
         {

@@ -33,16 +33,34 @@ pub enum Message {
     Retry,
     /// Shown when a remote search needs more text.
     TypeToSearch,
-    /// The button that removes a selection.
-    Clear,
     /// The button that removes one chosen item; `{}` is its name.
     Remove,
     /// The row that makes a new item; `{}` is the typed text.
     Create,
+    /// Names the button that closes a toast.
+    Close,
+    /// Names the button that lists the tabs or breadcrumbs that do not fit.
+    MoreItems,
+    /// Shown after the label of a required input.
+    RequiredMarker,
+    /// Shown while an asynchronous validator is running.
+    Checking,
+    /// Shown when an asynchronous validator gave no answer.
+    CheckFailed,
+    /// Number below the minimum; `{value}` is the minimum.
+    NumberTooSmall,
+    /// Number above the maximum; `{value}` is the maximum.
+    NumberTooLarge,
+    /// Accessible name of the clear button.
+    ClearText,
+    /// Accessible name of the lower handle of a range slider.
+    RangeMinimum,
+    /// Accessible name of the upper handle of a range slider.
+    RangeMaximum,
 }
 
 impl Message {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 33] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -64,27 +82,45 @@ impl Message {
         Self::LoadFailed,
         Self::Retry,
         Self::TypeToSearch,
-        Self::Clear,
         Self::Remove,
         Self::Create,
+        Self::Close,
+        Self::MoreItems,
+        Self::RequiredMarker,
+        Self::Checking,
+        Self::CheckFailed,
+        Self::NumberTooSmall,
+        Self::NumberTooLarge,
+        Self::ClearText,
+        Self::RangeMinimum,
+        Self::RangeMaximum,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
     /// before them stay complete.
-    fn default_text(self) -> Option<&'static str> {
+    pub(crate) fn default_text(self) -> Option<&'static str> {
         match self {
             Self::Undo => Some("Undo"),
             Self::Delete => Some("Delete"),
             Self::SelectAll => Some("Select all"),
             Self::NoItems => Some("No items"),
             Self::Required => Some("This field is required"),
-            Self::Loading => Some("Loading..."),
+            Self::Loading => Some("Loading…"),
             Self::LoadFailed => Some("Could not load"),
             Self::Retry => Some("Retry"),
             Self::TypeToSearch => Some("Type to search"),
-            Self::Clear => Some("Clear"),
             Self::Remove => Some("Remove {}"),
             Self::Create => Some("Create “{}”"),
+            Self::Close => Some("Close"),
+            Self::MoreItems => Some("More"),
+            Self::RequiredMarker => Some("(required)"),
+            Self::Checking => Some("Checking…"),
+            Self::CheckFailed => Some("Could not check this value"),
+            Self::NumberTooSmall => Some("Must be at least {value}"),
+            Self::NumberTooLarge => Some("Must be at most {value}"),
+            Self::ClearText => Some("Clear"),
+            Self::RangeMinimum => Some("Minimum"),
+            Self::RangeMaximum => Some("Maximum"),
             _ => None,
         }
     }
@@ -159,6 +195,18 @@ impl LocaleFormats {
             DateOrder::MonthDayYear => format!("{month:02}{sep}{day:02}{sep}{year:04}"),
             DateOrder::DayMonthYear => format!("{day:02}{sep}{month:02}{sep}{year:04}"),
             DateOrder::YearMonthDay => format!("{year:04}{sep}{month:02}{sep}{day:02}"),
+        }
+    }
+
+    /// The thousands separator that goes with `decimal_separator`: a no-break space
+    /// in French, else a dot for a decimal comma and a comma for a decimal point.
+    pub fn group_separator(&self) -> char {
+        if self.language_tag.starts_with("fr") {
+            '\u{a0}'
+        } else if self.decimal_separator == ',' {
+            '.'
+        } else {
+            ','
         }
     }
 
@@ -328,6 +376,10 @@ pub mod packs {
                 (Delete, "Delete"),
                 (SelectAll, "Select all"),
                 (Required, "This field is required"),
+                (Close, "Close"),
+                (MoreItems, "More"),
+                (RangeMinimum, "Minimum"),
+                (RangeMaximum, "Maximum"),
                 (PasswordShow, "Show"),
                 (PasswordHide, "Hide"),
                 (FileHome, "Home"),
@@ -338,13 +390,18 @@ pub mod packs {
                 (FileCancel, "Cancel"),
                 (FileOpen, "Open"),
                 (NoItems, "No items"),
-                (Loading, "Loading..."),
+                (Loading, "Loading…"),
                 (LoadFailed, "Could not load"),
                 (Retry, "Retry"),
                 (TypeToSearch, "Type to search"),
-                (Clear, "Clear"),
                 (Remove, "Remove {}"),
                 (Create, "Create “{}”"),
+                (RequiredMarker, "(required)"),
+                (Checking, "Checking…"),
+                (CheckFailed, "Could not check this value"),
+                (NumberTooSmall, "Must be at least {value}"),
+                (NumberTooLarge, "Must be at most {value}"),
+                (ClearText, "Clear"),
             ],
             None,
         )
@@ -394,6 +451,10 @@ pub mod packs {
                 (Delete, "Excluir"),
                 (SelectAll, "Selecionar tudo"),
                 (Required, "Este campo é obrigatório"),
+                (Close, "Fechar"),
+                (MoreItems, "Mais"),
+                (RangeMinimum, "Mínimo"),
+                (RangeMaximum, "Máximo"),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Início"),
@@ -404,13 +465,18 @@ pub mod packs {
                 (FileCancel, "Cancelar"),
                 (FileOpen, "Abrir"),
                 (NoItems, "Nenhum item"),
-                (Loading, "Carregando..."),
+                (Loading, "Carregando…"),
                 (LoadFailed, "Não foi possível carregar"),
                 (Retry, "Tentar novamente"),
                 (TypeToSearch, "Digite para pesquisar"),
-                (Clear, "Limpar"),
                 (Remove, "Remover {}"),
                 (Create, "Criar “{}”"),
+                (RequiredMarker, "(obrigatório)"),
+                (Checking, "Verificando…"),
+                (CheckFailed, "Não foi possível verificar este valor"),
+                (NumberTooSmall, "Deve ser no mínimo {value}"),
+                (NumberTooLarge, "Deve ser no máximo {value}"),
+                (ClearText, "Limpar"),
             ],
             None,
         )
@@ -460,6 +526,10 @@ pub mod packs {
                 (Delete, "Eliminar"),
                 (SelectAll, "Seleccionar todo"),
                 (Required, "Este campo es obligatorio"),
+                (Close, "Cerrar"),
+                (MoreItems, "Más"),
+                (RangeMinimum, "Mínimo"),
+                (RangeMaximum, "Máximo"),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Inicio"),
@@ -470,13 +540,18 @@ pub mod packs {
                 (FileCancel, "Cancelar"),
                 (FileOpen, "Abrir"),
                 (NoItems, "No hay elementos"),
-                (Loading, "Cargando..."),
+                (Loading, "Cargando…"),
                 (LoadFailed, "No se pudo cargar"),
                 (Retry, "Reintentar"),
                 (TypeToSearch, "Escribe para buscar"),
-                (Clear, "Borrar"),
                 (Remove, "Quitar {}"),
                 (Create, "Crear “{}”"),
+                (RequiredMarker, "(obligatorio)"),
+                (Checking, "Comprobando…"),
+                (CheckFailed, "No se pudo comprobar este valor"),
+                (NumberTooSmall, "Debe ser como mínimo {value}"),
+                (NumberTooLarge, "Debe ser como máximo {value}"),
+                (ClearText, "Borrar"),
             ],
             None,
         )
@@ -515,6 +590,10 @@ pub mod packs {
                 (Delete, "删除"),
                 (SelectAll, "全选"),
                 (Required, "此字段为必填项"),
+                (Close, "关闭"),
+                (MoreItems, "更多"),
+                (RangeMinimum, "最小值"),
+                (RangeMaximum, "最大值"),
                 (PasswordShow, "显示"),
                 (PasswordHide, "隐藏"),
                 (FileHome, "主目录"),
@@ -525,13 +604,18 @@ pub mod packs {
                 (FileCancel, "取消"),
                 (FileOpen, "打开"),
                 (NoItems, "没有项目"),
-                (Loading, "正在加载..."),
+                (Loading, "正在加载…"),
                 (LoadFailed, "加载失败"),
                 (Retry, "重试"),
                 (TypeToSearch, "输入以搜索"),
-                (Clear, "清除"),
                 (Remove, "移除 {}"),
                 (Create, "创建“{}”"),
+                (RequiredMarker, "（必填）"),
+                (Checking, "正在检查…"),
+                (CheckFailed, "无法检查此值"),
+                (NumberTooSmall, "不能小于 {value}"),
+                (NumberTooLarge, "不能大于 {value}"),
+                (ClearText, "清除"),
             ],
             None,
         )
@@ -580,6 +664,10 @@ pub mod packs {
                 (Delete, "Löschen"),
                 (SelectAll, "Alles auswählen"),
                 (Required, "Dieses Feld ist erforderlich"),
+                (Close, "Schließen"),
+                (MoreItems, "Mehr"),
+                (RangeMinimum, "Minimum"),
+                (RangeMaximum, "Maximum"),
                 (PasswordShow, "Anzeigen"),
                 (PasswordHide, "Ausblenden"),
                 (FileHome, "Persönlicher Ordner"),
@@ -590,13 +678,18 @@ pub mod packs {
                 (FileCancel, "Abbrechen"),
                 (FileOpen, "Öffnen"),
                 (NoItems, "Keine Elemente"),
-                (Loading, "Wird geladen..."),
+                (Loading, "Wird geladen…"),
                 (LoadFailed, "Laden fehlgeschlagen"),
                 (Retry, "Erneut versuchen"),
                 (TypeToSearch, "Zum Suchen tippen"),
-                (Clear, "Leeren"),
                 (Remove, "{} entfernen"),
                 (Create, "„{}“ erstellen"),
+                (RequiredMarker, "(erforderlich)"),
+                (Checking, "Wird geprüft…"),
+                (CheckFailed, "Der Wert konnte nicht geprüft werden"),
+                (NumberTooSmall, "Muss mindestens {value} sein"),
+                (NumberTooLarge, "Darf höchstens {value} sein"),
+                (ClearText, "Löschen"),
             ],
             None,
         )
@@ -645,6 +738,10 @@ pub mod packs {
                 (Delete, "Supprimer"),
                 (SelectAll, "Tout sélectionner"),
                 (Required, "Ce champ est obligatoire"),
+                (Close, "Fermer"),
+                (MoreItems, "Plus"),
+                (RangeMinimum, "Minimum"),
+                (RangeMaximum, "Maximum"),
                 (PasswordShow, "Afficher"),
                 (PasswordHide, "Masquer"),
                 (FileHome, "Dossier personnel"),
@@ -655,13 +752,18 @@ pub mod packs {
                 (FileCancel, "Annuler"),
                 (FileOpen, "Ouvrir"),
                 (NoItems, "Aucun élément"),
-                (Loading, "Chargement..."),
+                (Loading, "Chargement…"),
                 (LoadFailed, "Échec du chargement"),
                 (Retry, "Réessayer"),
                 (TypeToSearch, "Saisissez pour rechercher"),
-                (Clear, "Effacer"),
                 (Remove, "Retirer {}"),
                 (Create, "Créer « {} »"),
+                (RequiredMarker, "(obligatoire)"),
+                (Checking, "Vérification…"),
+                (CheckFailed, "Impossible de vérifier cette valeur"),
+                (NumberTooSmall, "Doit être au moins {value}"),
+                (NumberTooLarge, "Doit être au plus {value}"),
+                (ClearText, "Effacer"),
             ],
             None,
         )
@@ -700,6 +802,10 @@ pub mod packs {
                 (Delete, "削除"),
                 (SelectAll, "すべて選択"),
                 (Required, "この項目は必須です"),
+                (Close, "閉じる"),
+                (MoreItems, "その他"),
+                (RangeMinimum, "最小値"),
+                (RangeMaximum, "最大値"),
                 (PasswordShow, "表示"),
                 (PasswordHide, "非表示"),
                 (FileHome, "ホーム"),
@@ -710,13 +816,18 @@ pub mod packs {
                 (FileCancel, "キャンセル"),
                 (FileOpen, "開く"),
                 (NoItems, "項目がありません"),
-                (Loading, "読み込み中..."),
+                (Loading, "読み込み中…"),
                 (LoadFailed, "読み込めませんでした"),
                 (Retry, "再試行"),
                 (TypeToSearch, "入力して検索"),
-                (Clear, "クリア"),
                 (Remove, "{} を削除"),
                 (Create, "「{}」を作成"),
+                (RequiredMarker, "（必須）"),
+                (Checking, "確認中…"),
+                (CheckFailed, "この値を確認できませんでした"),
+                (NumberTooSmall, "{value} 以上にしてください"),
+                (NumberTooLarge, "{value} 以下にしてください"),
+                (ClearText, "クリア"),
             ],
             None,
         )

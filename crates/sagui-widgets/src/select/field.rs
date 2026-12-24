@@ -92,7 +92,7 @@ struct Parts {
     spinner: Rect,
 }
 
-const TEXTS: [Message; 2] = [Message::Clear, Message::Remove];
+const TEXTS: [Message; 2] = [Message::ClearText, Message::Remove];
 
 pub(crate) struct SelectField {
     pub model: Box<dyn Model>,
@@ -103,6 +103,8 @@ pub(crate) struct SelectField {
     pub clearable: bool,
     pub placeholder: String,
     pub placeholder_key: Option<Message>,
+    /// Set by the form field around it while it shows an error.
+    pub invalid: Rc<Cell<bool>>,
     handle: Option<PopupHandle>,
     /// The search text the model was last given.
     query: String,
@@ -142,6 +144,7 @@ impl SelectField {
             clearable,
             placeholder,
             placeholder_key: None,
+            invalid: Rc::default(),
             handle: None,
             query: String::new(),
             highlighted: None,
@@ -471,7 +474,7 @@ impl Widget for SelectField {
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
-        crate::chrome::field(cx, bounds, state, false);
+        crate::chrome::field(cx, bounds, state, self.invalid.get());
         let theme = *cx.theme();
         let colors = theme.colors;
         let size = f64::from(theme.typography.body.size);
@@ -645,7 +648,7 @@ impl Widget for SelectField {
         };
         if let Some(chips) = &self.chips {
             let origin = self.parts.content.origin().to_vec2();
-            for (i, (rect, chosen)) in chips.chips().iter().zip(self.model.chosen()).enumerate() {
+            for (i, (rect, chosen)) in chips.buttons().iter().zip(self.model.chosen()).enumerate() {
                 let name = self.texts[1].replace("{}", &chosen.text);
                 let mut child = button(format!("chip:{i}"), name, *rect + origin);
                 child.node.set_description(chosen.text.clone());
