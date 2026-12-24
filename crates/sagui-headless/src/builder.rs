@@ -12,6 +12,7 @@ pub struct TestBuilder {
 }
 impl TestBuilder {
     pub(super) fn new(mut tree: UiTree) -> Self {
+        tree.set_clipboard(crate::clipboard::TestClipboard::default());
         tree.set_redact_secrets(true);
         // Tests see where things end up, unless they ask to watch them move.
         tree.set_reduced_motion(true);

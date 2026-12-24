@@ -25,6 +25,10 @@ impl Clipboard for OsClipboard {
     fn set_text(&mut self, text: &str) {
         let _ = self.0.set_text(text.to_owned());
     }
+
+    fn set_files(&mut self, paths: &[std::path::PathBuf]) -> bool {
+        self.0.set().file_list(paths).is_ok()
+    }
 }
 
 pub(crate) fn resize_direction_at(

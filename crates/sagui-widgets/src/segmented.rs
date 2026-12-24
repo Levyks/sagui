@@ -64,7 +64,13 @@ struct SegmentLook {
     /// Both sides of the raised piece, from the left of the control.
     thumb: [sagui_core::animation::Transition; 2],
     /// Natural width of each segment.
+    /// The width of each segment with its whole text and padding.
+    natural: Vec<f64>,
     widths: Vec<f64>,
+    /// The text of each segment as shown, and its size in both weights.
+    shown: Vec<String>,
+    shown_sizes: Vec<[Size; 2]>,
+    unfit: f64,
     /// Each text at its normal and at its chosen weight.
     text_sizes: Vec<[Size; 2]>,
     /// Space between the outline and the segments.
@@ -131,7 +137,7 @@ impl Look for SegmentLook {
             })
             .collect();
         // Room for the chosen weight, so choosing does not move the segments.
-        self.widths = self
+        self.natural = self
             .text_sizes
             .iter()
             .zip(&state.icons)
@@ -146,6 +152,7 @@ impl Look for SegmentLook {
                 width
             })
             .collect();
+        self.widths.clone_from(&self.natural);
         Size::new(
             self.widths.iter().sum::<f64>() + self.inset * 2.0,
             theme.button.height.into(),
@@ -170,7 +177,91 @@ impl Look for SegmentLook {
         )
     }
 
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, state: &ChoiceState, bounds: Rect) {
+        let theme = *cx.theme();
+        let size = f64::from(theme.typography.body.size);
+        let icon = f64::from(theme.metrics.icon_size);
+        let gap = crate::button::gap(&theme);
+        let padding = f64::from(theme.button.padding_x);
+        let least = padding.min(f64::from(theme.metrics.gap_label));
+        let available = bounds.width() - self.inset * 2.0;
+        let dots = cx
+            .measure_text_styled("...", size, &font(FontWeight::Semibold))
+            .width;
+        let lead = |i: usize, text: f64| match state.icons[i] {
+            Some(_) if text > 0.0 => icon + gap,
+            Some(_) => icon,
+            None => 0.0,
+        };
+        // First the padding gives way, the same from every segment.
+        let tight: Vec<f64> = self
+            .natural
+            .iter()
+            .map(|w| w - (padding - least) * 2.0)
+            .collect();
+        let total: f64 = self.natural.iter().sum();
+        let tight_total: f64 = tight.iter().sum();
+        self.unfit = 0.0;
+        if tight_total >= available {
+            // Then the texts.
+            let floor: Vec<f64> = self
+                .text_sizes
+                .iter()
+                .enumerate()
+                .map(|(i, [_, text])| lead(i, text.width) + text.width.min(dots) + least * 2.0)
+                .collect();
+            (self.widths, self.unfit) = crate::fit::share(&tight, &floor, available);
+        } else if total > available {
+            let kept = (available - tight_total) / (total - tight_total);
+            self.widths = tight
+                .iter()
+                .zip(&self.natural)
+                .map(|(t, n)| t + (n - t) * kept)
+                .collect();
+        } else {
+            self.widths.clone_from(&self.natural);
+        }
+        self.shown.clone_from(&state.labels);
+        self.shown_sizes.clone_from(&self.text_sizes);
+        for (i, label) in state.labels.iter().enumerate() {
+            let text = self.text_sizes[i][1].width;
+            let room = self.widths[i] - least * 2.0 - lead(i, text);
+            if text <= room + 0.5 {
+                continue;
+            }
+            let semibold = font(FontWeight::Semibold);
+            self.shown[i] = crate::rich_text::trim_line(
+                label,
+                room,
+                crate::rich_text::TextTrimming::CharacterEllipsis,
+                &|s| cx.measure_text_styled(s, size, &semibold).width,
+            );
+            let shown = &self.shown[i];
+            self.shown_sizes[i] = [FontWeight::Normal, FontWeight::Semibold]
+                .map(|weight| cx.measure_text_styled(shown, size, &font(weight)));
+        }
+    }
+
+    fn cut(&self, index: usize) -> bool {
+        self.shown.get(index).is_some_and(|s| s.ends_with("..."))
+    }
+
+    fn unfit_width(&self) -> f64 {
+        self.unfit
+    }
+
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: &ChoiceState, flags: NodeFlags) {
+        // With no room even for ellipses, what does not fit is not drawn.
+        if self.unfit > 0.5 {
+            cx.with_clip(bounds, |cx| self.draw(cx, bounds, state, flags));
+        } else {
+            self.draw(cx, bounds, state, flags);
+        }
+    }
+}
+
+impl SegmentLook {
+    fn draw(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: &ChoiceState, flags: NodeFlags) {
         let theme = *cx.theme();
         let c = theme.colors;
         let look = palette(&theme);
@@ -204,7 +295,7 @@ impl Look for SegmentLook {
                 );
             }
         }
-        for (i, sizes) in self.text_sizes.iter().enumerate().take(state.len()) {
+        for (i, sizes) in self.shown_sizes.iter().enumerate().take(state.len()) {
             let area = self.item_rect(bounds, i);
             let selected = state.selected == Some(i);
             let off = disabled || state.disabled[i];
@@ -230,7 +321,7 @@ impl Look for SegmentLook {
                     cx.draw_icon(glyph, Rect::new(x, y, x + icon, y + icon), ink);
                 }
                 let origin = Point::new(x + lead, area.center().y - text.height * 0.5);
-                cx.draw_text_styled(state.labels[i].clone(), origin, size, font(weight), ink);
+                cx.draw_text_styled(self.shown[i].clone(), origin, size, font(weight), ink);
             };
             if lead + text.width > area.width() + 0.5 {
                 cx.with_clip(area, paint);

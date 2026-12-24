@@ -1391,6 +1391,9 @@ impl<I: Widget + ?Sized> Widget for InputControl<I> {
     fn scrolls_when_short(&self) -> bool {
         self.inner.scrolls_when_short()
     }
+    fn unfit_width(&self) -> f64 {
+        self.inner.unfit_width()
+    }
     fn hit_test_overlay(&self, b: Rect, p: Point) -> bool {
         self.inner.hit_test_overlay(self.editor_rect(b), p)
     }
@@ -1773,6 +1776,9 @@ mod forwarding {
         fn scrolls_when_short(&self) -> bool {
             true
         }
+        fn unfit_width(&self) -> f64 {
+            7.0
+        }
         fn hit_test_overlay(&self, _: Rect, _: Point) -> bool {
             true
         }
@@ -1851,6 +1857,7 @@ mod forwarding {
         assert!(control.child_clip(area, 0).is_some());
         assert!(!control.blocks_outside_press());
         assert!(control.scrolls_when_short());
+        assert_eq!(control.unfit_width(), 7.0);
         assert!(control.hit_test_overlay(area, Point::ZERO));
         assert!(!control.hit_test_visible());
         assert_eq!(control.debug_name(), "Probe");
