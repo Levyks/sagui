@@ -53,7 +53,7 @@ async function chrome({deviceScaleFactor, width, height, preload, touch}) {
 }
 
 const KEYS = {Control: '\uE009', Shift: '\uE008', Home: '\uE011', End: '\uE010', ArrowLeft: '\uE012',
-    ArrowRight: '\uE014', Backspace: '\uE003', Enter: '\uE007', Tab: '\uE004', Escape: '\uE00C'};
+    ArrowRight: '\uE014', Backspace: '\uE003', Enter: '\uE007', Tab: '\uE004', Escape: '\uE00C', Space: ' '};
 
 async function firefox({deviceScaleFactor, width, height, preload}) {
     const profile = resolve('target/ff-profile');

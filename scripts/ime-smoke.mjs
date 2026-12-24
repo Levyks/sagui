@@ -13,14 +13,16 @@ const chrome = browser === 'chrome';
 const NAME = [150, 32], OTHER = [150, 76], PASSWORD = [100, 120], SHOW = [301, 121],
     AMOUNT = [80, 164], NOTES = [150, 240], BUTTON = [59, 330], BLANK = [170, 390];
 
-// Whether a focus change happens while the browser is handling a release, which is
-// what iOS asks for before it opens a keyboard.
+// Which pointer event, if any, the browser was handling when the focus moved. iOS
+// only opens a keyboard for a focus made inside the event of the finger itself.
 const preload = () => {
-    window.releasing = false;
+    window.handling = 'none';
     window.focusLog = [];
-    addEventListener('pointerup', () => { window.releasing = true; }, true);
-    addEventListener('pointerup', () => { window.releasing = false; });
-    addEventListener('focusin', e => window.focusLog.push(`${e.target.tagName} ${window.releasing}`), true);
+    for (const type of ['pointerdown', 'pointerup']) {
+        addEventListener(type, () => { window.handling = type; }, true);
+        addEventListener(type, () => { window.handling = 'none'; });
+    }
+    addEventListener('focusin', e => window.focusLog.push(`${e.target.tagName} ${window.handling}`), true);
 };
 
 const server = await serve(directory);
@@ -102,8 +104,9 @@ async function run(page, phone) {
     await page.eval('window.focusLog = []');
     await press(NAME);
     await check('a pressed field takes the keyboard', 'TEXTAREA', active);
-    await check('it did so while the release was handled', true,
-        () => page.eval('window.focusLog.includes("TEXTAREA true")'));
+    // A finger's press counts when it is lifted, a mouse's at once.
+    await check('it did so inside the browser event of the press', phone ? 'TEXTAREA pointerup' : 'TEXTAREA pointerdown',
+        () => page.eval('window.focusLog.find(l => l.startsWith("TEXTAREA"))'));
     await check('its size keeps a phone from zooming in', true,
         () => page.eval('parseFloat(getComputedStyle(document.activeElement).fontSize) >= 16'));
     await check('it is out of the tab order and hidden from readers', ['-1', 'true'],
@@ -124,7 +127,8 @@ async function run(page, phone) {
 
     await compose('n');
     await compose('に');
-    await check('a composition is not committed early', '', () => value('name'));
+    // As on a desktop, the field shows the text while it is being composed.
+    await check('a composition shows as it is typed', 'に', () => value('name'));
     await endComposition('日本');
     await check('the end of a composition commits once', '日本', () => value('name'));
     await compose('か');
@@ -183,7 +187,7 @@ async function run(page, phone) {
     // Passwords sit in a password field, also while shown.
     await press(PASSWORD);
     await check('a password field is one', 'INPUT:password', active);
-    await check('and the browser is not asked to keep it', 'new-password',
+    await check('and the browser is not asked to keep it', 'off',
         () => page.eval('document.activeElement.autocomplete'));
     await page.type('s3c');
     await commit('ret');
@@ -213,7 +217,8 @@ async function run(page, phone) {
     await page.key('Tab');
     await check('Tab keeps a keyboard on the next field', 'TEXTAREA', active);
     await page.type('t');
-    await check('typing after Tab', 'pastedt', () => value('other'));
+    // Tab selects the whole field, so this replaces it.
+    await check('typing after Tab', 't', () => value('other'));
 
     // Leaving the page is losing the focus; moving between the two elements is not.
     await page.eval(`(() => { window.blurs = 0; ${canvas}.addEventListener('blur', () => window.blurs++); })()`);
@@ -223,9 +228,63 @@ async function run(page, phone) {
     await page.eval('document.activeElement.blur()');
     await check('leaving does', 1, () => page.eval('window.blurs'));
     await page.type('z');
-    await check('and takes the keys with it', '', () => value('name'));
+    await check('and takes the keys with it', 'abXc', () => value('name'));
     await press(NAME);
     await check('coming back works', 'TEXTAREA', active);
     await page.type('z');
-    await check('typing after coming back', 'z', () => value('name'));
+    await check('typing after coming back', 'abXcz', () => value('name'));
+    await check('the page can tell that the app has the keyboard', true,
+        () => page.eval('document.getElementById("sagui-root").contains(document.activeElement)'));
+    await page.eval('window.blurs = 0');
+    await page.eval('document.querySelector("a").focus()');
+    await check('moving on to the page is leaving', 1, () => page.eval('window.blurs'));
+    await check('and the page can tell that too', false,
+        () => page.eval('document.getElementById("sagui-root").contains(document.activeElement)'));
+
+    // A composition belongs to the field it was typed in.
+    await press(NAME);
+    await clear();
+    await press(OTHER);
+    await clear();
+    await press(NAME);
+    await compose('か');
+    await press(OTHER);
+    await check('a composition does not follow the focus', ['', ''],
+        async () => [await value('name'), await value('other')]);
+    await commit('next');
+    await check('and typing goes on in the new field', ['', 'next'],
+        async () => [await value('name'), await value('other')]);
+
+    if (phone) {
+        // Android leaves the field focused when its keyboard is put away, and
+        // opens it again only for a new focus.
+        await page.eval('window.focusLog = []; window.blurs = 0');
+        await press(OTHER);
+        await check('a tap on the focused field focuses it anew', ['TEXTAREA pointerup'], () => page.eval('window.focusLog'));
+        await check('without the application noticing', 0, () => page.eval('window.blurs'));
+    }
+
+    // A second application on the page has its own fields.
+    await page.eval(`(async () => {
+        const second = document.createElement('div');
+        second.id = 'second';
+        document.body.append(second);
+        const app = await import('./web_fields.js?second');
+        await app.default();
+        window.saguiFields = values => { second.dataset.values = values; };
+        app.start('second');
+    })()`);
+    for (let i = 0; i < 100 && !await page.eval('!!document.getElementById("second").dataset.values'); i++) await wait(100);
+    await wait(300);
+    await page.eval('document.querySelector("#second canvas").scrollIntoView({block: "center", behavior: "instant"})');
+    await wait(300);
+    const [left, top] = await page.eval('(() => { const r = document.querySelector("#second canvas").getBoundingClientRect(); return [r.x, r.y]; })()');
+    await (phone ? page.tap : page.click)(left + NAME[0], top + NAME[1]);
+    await wait(200);
+    await commit('two');
+    await check('the second application has the keyboard', [false, true],
+        () => page.eval('["sagui-root", "second"].map(id => document.getElementById(id).contains(document.activeElement))'));
+    await check('and takes the text', true,
+        () => page.eval('document.getElementById("second").dataset.values.startsWith(\'name="two"\')'));
+    await check('which the first does not', '', () => value('name'));
 }

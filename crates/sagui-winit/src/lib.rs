@@ -23,6 +23,8 @@ mod hidden_windows;
 mod input;
 mod motion;
 mod secondary;
+#[cfg(target_arch = "wasm32")]
+mod text_agent;
 mod today;
 #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
 pub mod tray;
@@ -217,7 +219,7 @@ pub(crate) struct WinitAppHandler {
     build_root: Option<RootBuilder>,
     initialized: bool,
     pending_tray: Option<TrayIconConfig>,
-    #[cfg(any(feature = "a11y", all(feature = "tray", not(target_arch = "wasm32"))))]
+    #[cfg(any(feature = "a11y", feature = "tray", target_arch = "wasm32"))]
     proxy: EventLoopProxy<TrayUserEvent>,
     wake_pending: Rc<Cell<bool>>,
     _write_observer: sagui_core::reactive::SignalObserver,
@@ -248,6 +250,8 @@ pub(crate) struct WinitAppHandler {
     ime_area: Option<Rect>,
     touch: TouchGesture,
     pub(crate) modifiers: Modifiers,
+    #[cfg(target_arch = "wasm32")]
+    text_agent: Option<text_agent::TextAgent>,
 }
 
 #[cfg(feature = "a11y")]
@@ -420,7 +424,7 @@ impl WinitAppHandler {
             build_root,
             initialized: false,
             pending_tray: config.tray,
-            #[cfg(any(feature = "a11y", all(feature = "tray", not(target_arch = "wasm32"))))]
+            #[cfg(any(feature = "a11y", feature = "tray", target_arch = "wasm32"))]
             proxy,
             wake_pending,
             _write_observer: write_observer,
@@ -456,6 +460,8 @@ impl WinitAppHandler {
             ime_area: None,
             touch: TouchGesture::new(),
             modifiers: Modifiers::empty(),
+            #[cfg(target_arch = "wasm32")]
+            text_agent: None,
         }
     }
 
@@ -1141,7 +1147,9 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         {
             use winit::platform::web::WindowExtWebSys;
             if let Some(canvas) = window.canvas() {
-                keep_page_still(&canvas);
+                // winit focuses the canvas when it is pressed, and `focus()` scrolls
+                // the page to what it focuses. This canvas is told not to.
+                text_agent::keep_page_still(&canvas);
                 let style = canvas.style();
                 // Otherwise the browser pans the page instead and cancels our touches.
                 let _ = style.set_property("touch-action", "none");
@@ -1155,6 +1163,10 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                         let _ = parent.append_child(&canvas);
                     }
                 }
+                let proxy = self.proxy.clone();
+                self.text_agent = text_agent::TextAgent::new(canvas, move || {
+                    let _ = proxy.send_event(TrayUserEvent::ReactiveWake);
+                });
             }
         }
         #[cfg(feature = "a11y")]
@@ -1201,6 +1213,8 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(target_arch = "wasm32")]
+        self.type_and_follow();
         if self.read_system_theme {
             self.read_system_theme(event_loop);
             self.request_reactive_redraws();
@@ -1709,6 +1723,14 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             }
             WindowEvent::Touch(touch) => {
                 let scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor());
+                #[cfg(target_arch = "wasm32")]
+                if let Some(agent) = &mut self.text_agent {
+                    agent.touch(
+                        touch.phase == winit::event::TouchPhase::Started,
+                        touch.phase == winit::event::TouchPhase::Ended,
+                        logical_point(touch.location, scale),
+                    );
+                }
                 self.touch.touch(
                     &mut self.tree,
                     map_touch_phase(touch.phase),
@@ -1871,19 +1893,23 @@ fn map_cursor_type(c: sagui_core::tree::CursorType) -> CursorIcon {
     }
 }
 
-/// winit focuses the canvas when it is pressed, and `focus()` scrolls the page
-/// to what it focuses. This canvas's own `focus` is told not to.
 #[cfg(target_arch = "wasm32")]
-fn keep_page_still(canvas: &web_sys::HtmlCanvasElement) {
-    use wasm_bindgen::JsCast;
-    let name = "focus".into();
-    let options = js_sys::Object::new();
-    let _ = js_sys::Reflect::set(&options, &"preventScroll".into(), &true.into());
-    if let Ok(focus) = js_sys::Reflect::get(canvas, &name) {
-        let still = focus
-            .unchecked_into::<js_sys::Function>()
-            .bind1(canvas, &options);
-        let _ = js_sys::Reflect::set(canvas, &name, &still);
+impl WinitAppHandler {
+    /// Hands the tree what the hidden text field received, and moves the keyboard
+    /// to follow the focus. winit runs this inside the browser's own event.
+    fn type_and_follow(&mut self) {
+        let Some(agent) = &mut self.text_agent else {
+            return;
+        };
+        for event in agent.take() {
+            self.tree.dispatch_event(&event);
+        }
+        agent.sync(&self.tree);
+        if self.tree.needs_redraw()
+            && let Some(window) = &self.window
+        {
+            window.request_redraw();
+        }
     }
 }
 
