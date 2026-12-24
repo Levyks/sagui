@@ -400,12 +400,12 @@ fn creatable<T: 'static, K: Clone + Eq + Hash + 'static>(
         return None;
     }
     let key = (shared.config.custom.as_ref()?)(text)?;
-    let wanted = search::fold(text);
+    let wanted = crate::fold::fold(text);
     let exists = shared.engine.with(|rows| {
         rows.contains(&key)
             || (0..rows.len()).any(|row| {
                 rows.item(row)
-                    .is_some_and(|item| search::fold(&(shared.config.label)(item)) == wanted)
+                    .is_some_and(|item| crate::fold::fold(&(shared.config.label)(item)) == wanted)
             })
     });
     (!exists && !shared.mirror.with(|m| m.contains(&key))).then_some(key)
@@ -451,7 +451,7 @@ struct Search<T> {
 }
 
 fn matcher<T: 'static>(label: Label<T>) -> Matcher<T> {
-    Rc::new(move |item, text| search::fold(&label(item)).contains(&search::fold(text)))
+    Rc::new(move |item, text| crate::fold::fold(&label(item)).contains(&crate::fold::fold(text)))
 }
 
 /// A field that opens a list of items. Create with [`select`] or [`select_of`].
@@ -665,7 +665,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>> Select<T, K,
                 editor: search::editor,
                 matcher: Box::new(matcher),
             });
-            self.config.mark = Some(search::find);
+            self.config.mark = Some(crate::fold::find);
         }
         self
     }

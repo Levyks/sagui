@@ -209,6 +209,7 @@ pub mod checkbox;
 pub mod colorpicker;
 pub mod combobox;
 pub mod custom_paint;
+mod fold;
 pub mod select;
 pub use engine::Row;
 pub mod empty_state;
