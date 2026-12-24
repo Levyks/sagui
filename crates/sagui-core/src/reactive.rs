@@ -1159,6 +1159,7 @@ impl_static_reactive!(
     String,
     crate::geometry::Insets,
     crate::style::Alignment,
+    crate::style::ThemeMode,
     crate::tree::CursorType,
     crate::color::Color,
     crate::style::FontFamily,

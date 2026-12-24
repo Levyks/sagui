@@ -26,16 +26,15 @@ use std::time::Duration;
 fn main() {
     let store = Store::open(std::env::temp_dir().join("sagui-orders.txt"));
     let server = Server::new(Db::seeded(SimpleDate::today()), Duration::from_millis(600));
-    // The theme follows the Settings page, so it is a memo made with the
-    // other signals, outside the view.
+    // Signals that exist before the window does, for the theme and its mode.
     let mut scope = ReactiveScope::new();
     let prefs = scope.run(|| store.prefs());
-    let theme = scope.run(|| Memo::new(move || prefs.theme()));
     App::new()
         .title("Orders")
         .size(1180, 760)
         .min_size(400.0, 480.0)
-        .theme(theme)
+        .theme(move || prefs.theme())
+        .theme_mode(prefs.appearance)
         .run(move || app(server, &store, prefs));
 }
 

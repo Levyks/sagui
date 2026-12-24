@@ -25,7 +25,7 @@ pub(crate) struct SecondaryWindow {
     pub(crate) renderer: WindowRenderer,
     pub(crate) tree: UiTree,
     /// What the title bar was last told, when not following the OS.
-    pub(crate) title_dark: bool,
+    pub(crate) title_theme: Option<winit::window::Theme>,
     pub(crate) render_list: RenderList,
     pub(crate) cursor_pos: Point,
     pub(crate) clicks: ClickTracker,
@@ -66,12 +66,12 @@ impl WinitAppHandler {
         {
             attrs = attrs.with_window_icon(Some(icon));
         }
-        let title_dark = tree.theme().dark;
-        attrs = attrs.with_theme(self.native_theme(title_dark));
+        let title_theme = self.native_theme(tree.theme().dark);
+        attrs = attrs.with_theme(title_theme);
         let Ok(window) = event_loop.create_window(attrs) else {
             return;
         };
-        self.follow_os_theme(window.theme());
+        self.read_system_theme(event_loop);
         tree.set_theme(self.tree.theme());
         let window = Arc::new(window);
         #[cfg(feature = "a11y")]
@@ -93,7 +93,7 @@ impl WinitAppHandler {
             window,
             renderer,
             tree,
-            title_dark,
+            title_theme,
             render_list: RenderList::new(),
             cursor_pos: Point::ORIGIN,
             clicks: ClickTracker::default(),

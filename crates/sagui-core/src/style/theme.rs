@@ -458,6 +458,11 @@ impl Theme {
         }
     }
 
+    /// Whether `.dark()` or `.light()` chose the mode.
+    pub(crate) fn pinned(&self) -> bool {
+        self.pinned
+    }
+
     /// The same theme with dark colours. Passed to `App::theme`, it stays dark
     /// whatever the system setting is. Colour edits made with
     /// [`configure`](Self::configure) are replaced when this changes the mode.
@@ -608,6 +613,7 @@ pub enum ThemeMode {
 /// Where the theme of an application comes from.
 // One value per application, so the unequal variants cost nothing.
 #[allow(clippy::large_enum_variant)]
+#[derive(Clone)]
 pub enum ThemeSource {
     /// One theme.
     Fixed(Theme),
