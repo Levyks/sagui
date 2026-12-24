@@ -21,6 +21,11 @@ const ORDER: &[Backends] = &[Backends::VULKAN, Backends::GL];
 fn new_instance(backends: Backends) -> wgpu::Instance {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     descriptor.backends = backends;
+    // A swap chain made for the window itself keeps covering what GDI draws
+    // there after it is gone, so the software renderer which takes over would
+    // not be seen. One on a composition visual goes away with its surface.
+    descriptor.backend_options.dx12.presentation_system =
+        wgpu::Dx12SwapchainKind::DxgiFromVisual.with_env();
     wgpu::Instance::new(descriptor)
 }
 
