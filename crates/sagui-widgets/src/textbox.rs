@@ -1,6 +1,7 @@
 use crate::adornment::{Adornments, ButtonFace, FieldButton, Slots, adornment_methods};
 use crate::label::{IntoTextSource, TextSource};
 use crate::mask::Mask;
+use crate::text_edit::Refocus;
 use crate::text_edit::SingleLineEditor;
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Propagation};
@@ -79,9 +80,13 @@ impl FieldSetup {
         let focused = signal(false);
         let revealed = secret.map(|_| signal(false));
         let built_in = if let Some(revealed) = revealed {
-            Some(FieldButton::new(ButtonFace::Reveal(revealed), move || {
+            let mut button = FieldButton::new(ButtonFace::Reveal(revealed), move || {
                 revealed.update(|v| *v = !*v);
-            }))
+            });
+            let refocus = Rc::<Refocus>::default();
+            button.refocus = Some(refocus.clone());
+            editor.refocus = Some(refocus);
+            Some(button)
         } else if matches!(clearable, ReactiveProp::Static(false)) {
             None
         } else {
@@ -118,7 +123,12 @@ impl FieldSetup {
             layout_changed: false,
             over_child: false,
         };
-        options.insert_with_children(tree, self.text, widget, children)
+        let refocus = widget.editor.refocus.clone();
+        let id = options.insert_with_children(tree, self.text, widget, children);
+        if let Some(refocus) = refocus {
+            refocus.editor.set(id);
+        }
+        id
     }
 }
 

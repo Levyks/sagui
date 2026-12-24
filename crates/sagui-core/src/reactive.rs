@@ -946,7 +946,7 @@ impl From<Message> for ValidationError {
     }
 }
 
-type Validator<T> = Rc<dyn Fn(&T) -> Result<(), String>>;
+type Validator<T> = Rc<dyn Fn(&T) -> Result<(), ValidationError>>;
 
 /// A reactive value paired with a live validator and derived `Option<ValidationError>`.
 #[derive(Clone)]
@@ -957,14 +957,19 @@ pub struct ValidatedSignal<T: Clone + 'static> {
 }
 
 impl<T: Clone + 'static> ValidatedSignal<T> {
-    pub fn new(initial: T, validator: impl Fn(&T) -> Result<(), String> + 'static) -> Self {
+    /// A value with a rule. The error may be a `&str`, a `String`, a
+    /// [`Message`] or a [`ValidationError`].
+    pub fn new<E: Into<ValidationError>>(
+        initial: T,
+        validator: impl Fn(&T) -> Result<(), E> + 'static,
+    ) -> Self {
         let value = RwSignal::new(initial);
-        let validator: Validator<T> = Rc::new(validator);
+        let validator: Validator<T> = Rc::new(move |value| validator(value).map_err(Into::into));
         let error = {
             let validator = validator.clone();
             Memo::new(move || {
                 let current = value.get();
-                validator(&current).err().map(ValidationError::new)
+                validator(&current).err()
             })
         };
         Self {
@@ -1747,7 +1752,7 @@ mod tests {
             if s.contains('@') {
                 Ok(())
             } else {
-                Err("Must contain @".into())
+                Err("Must contain @")
             }
         });
         assert!(!email.is_valid());

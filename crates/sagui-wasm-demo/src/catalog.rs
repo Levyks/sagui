@@ -310,13 +310,13 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
         .spacing(12.0),
     ));
 
-    // 20: SegmentedControl
-    let seg = RwSignal::new(1usize);
+    // 20: Segmented
+    let seg = RwSignal::new("Week");
     sw.push(stage(
-        "SegmentedControl",
+        "Segmented",
         vstack((
-            segmented_control(seg, ["Day", "Week", "Month", "Year"]),
-            label(move || format!("Selected index: {}", seg.get())).muted(),
+            segmented(["Day", "Week", "Month", "Year"], seg).label(|p| p),
+            label(move || format!("Selected: {}", seg.get())).muted(),
         ))
         .spacing(12.0),
     ));

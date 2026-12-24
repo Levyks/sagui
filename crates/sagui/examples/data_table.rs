@@ -108,20 +108,28 @@ fn build() -> impl View {
             .align(Alignment::Center)
             .fill_width(),
             table(rows, |row| row.id)
-                .column_text("Crate", |row| &row.name)
-                .column_text("Role", |row| row.role)
-                .column_width(86)
-                .column("Files", |row| row.files.to_string())
-                .column_width(64)
-                .sort_by(|a, b| a.files.cmp(&b.files))
-                .column_text("Status", |row| row.status)
-                .column_width(80)
+                .columns([
+                    Column::text("Crate", |row: &Package| &row.name).flex(2),
+                    Column::text("Role", |row: &Package| row.role).width(86),
+                    Column::number("Files", |row: &Package| row.files)
+                        .width(72)
+                        .footer(|rows| rows.map(|row| row.files).sum::<u32>().to_string()),
+                    Column::text("Status", |row: &Package| row.status).width(80),
+                ])
                 .selected(selected)
+                .row_menu(move |row: &Package| {
+                    let id = row.id;
+                    vec![MenuItem::action("Remove", move |_| {
+                        rows.update(|items| items.retain(|row| row.id != id));
+                    })]
+                })
+                .configurable_columns()
+                .copy_headers()
                 .filter(
                     move |row| query.with(|q| q.is_empty() || row.name.to_lowercase().contains(q))
                 )
                 .flex(1),
-            text("Click a heading to sort. Drag a divider to resize.")
+            text("Click a heading to sort, drag it to move it. Right click a row for actions.")
                 .caption()
                 .wrap(),
         ]

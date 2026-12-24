@@ -354,7 +354,7 @@ fn a_remote_source_loads_pages_fails_and_retries() {
     let busy = |ui: &mut TestApp| ui.by_role(Role::ListBox).resolve().node.is_busy();
     ui.pump_frame();
     assert!(busy(&mut ui));
-    ui.expect_text("Loading...");
+    ui.expect_text("Loading…");
 
     next(&requests).1.fail("");
     ui.run_tasks();

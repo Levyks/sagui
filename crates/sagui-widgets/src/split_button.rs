@@ -1,13 +1,16 @@
 //! `DropDownButton` and `SplitButton` controls with attached `PopupMenu` overlays.
 
+use crate::button::{ButtonVariant, RING_ROOM};
 use crate::label::{IntoTextSource, TextSource};
 use crate::menu::{MenuItem, popup_menu};
 use rustc_hash::FxHashSet;
+use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
-use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
+use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive;
 use sagui_core::render::PaintCx;
+use sagui_core::style::Theme;
 use sagui_core::tree::{Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
@@ -87,34 +90,35 @@ impl Widget for DropDownButtonWidget {
         _children: &[NodeId],
         _constraints: BoxConstraints,
     ) -> Size {
-        self.text_size = cx.measure_text(&self.label, 14.0);
-        Size::new(self.text_size.width + 38.0, self.text_size.height + 14.0)
+        let theme = *cx.theme();
+        self.text_size = measure_label(cx, &self.label);
+        let width =
+            self.text_size.width + f64::from(theme.button.padding_x) * 2.0 + arrow_width(&theme);
+        Size::new(width, height(&theme, self.text_size))
+    }
+
+    fn paint_bounds(&self, bounds: Rect) -> Rect {
+        bounds.inflate(RING_ROOM, RING_ROOM)
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
-        let rr = RoundedRect::from_rect(bounds, 6.0);
-        let bg = if state.contains(NodeFlags::PRESSED) {
-            theme.colors.field
-        } else if state.contains(NodeFlags::HOVERED) {
-            theme.colors.hover
-        } else {
-            theme.colors.surface
-        };
-        cx.fill_rounded_rect(rr, bg);
-        cx.stroke_rounded_rect(rr, theme.colors.field, 1.0);
-
+        let style = neutral(&theme, state);
+        crate::button::paint_surface(cx, bounds, &style);
+        if state.contains(NodeFlags::FOCUS_VISIBLE) {
+            crate::chrome::focus_ring(cx, bounds, theme.button.radius);
+        }
         let ty = bounds.y0 + (bounds.height() - self.text_size.height) * 0.5;
         cx.draw_text(
             self.label.clone(),
-            Point::new(bounds.x0 + 12.0, ty),
-            14.0,
-            theme.colors.text,
+            Point::new(bounds.x0 + f64::from(theme.button.padding_x), ty),
+            f64::from(theme.typography.body.size),
+            style.foreground,
         );
         crate::icons::draw_chevron_down(
             cx,
-            Point::new(bounds.x1 - 14.0, bounds.y0 + bounds.height() * 0.5),
-            theme.colors.muted,
+            Point::new(bounds.x1 - arrow_width(&theme) * 0.5, bounds.center().y),
+            chevron_ink(&theme, state),
         );
     }
 
@@ -125,23 +129,22 @@ impl Widget for DropDownButtonWidget {
         bounds: Rect,
         state: NodeFlags,
     ) -> Propagation {
+        if state.contains(NodeFlags::DISABLED) {
+            return Propagation::Continue;
+        }
         match event {
             Event::PointerUp {
                 button: MouseButton::Left,
                 ..
             } if state.contains(NodeFlags::HOVERED) => {
-                cx.popup(popup_menu(self.items.clone()).min_width(bounds.width().max(150.0)))
-                    .gap(2.0)
-                    .open();
+                open_menu(cx, &self.items, bounds);
                 Propagation::Stop
             }
             Event::KeyDown {
-                key: Key::Enter | Key::Space,
+                key: Key::Enter | Key::Space | Key::Down,
                 ..
             } if state.contains(NodeFlags::FOCUSED) => {
-                cx.popup(popup_menu(self.items.clone()).min_width(bounds.width().max(150.0)))
-                    .gap(2.0)
-                    .open();
+                open_menu(cx, &self.items, bounds);
                 Propagation::Stop
             }
             _ => Propagation::Continue,
@@ -159,6 +162,21 @@ impl Widget for DropDownButtonWidget {
         node.set_label(self.label.clone());
         node.add_action(sagui_core::accesskit::Action::Click);
         Some(node)
+    }
+
+    #[cfg(feature = "a11y")]
+    fn on_accessibility_action(
+        &mut self,
+        cx: &mut Cx<'_>,
+        req: &sagui_core::accesskit::ActionRequest,
+        bounds: Rect,
+        state: NodeFlags,
+    ) {
+        if !state.contains(NodeFlags::DISABLED)
+            && req.action == sagui_core::accesskit::Action::Click
+        {
+            open_menu(cx, &self.items, bounds);
+        }
     }
 }
 
@@ -195,6 +213,8 @@ struct SplitButtonWidget {
     on_click: Option<crate::button::ClickHandler>,
     items: Vec<MenuItem>,
     text_size: Size,
+    /// Width of the chevron segment in the last layout.
+    arrow: f64,
     hover_arrow: bool,
 }
 
@@ -215,6 +235,7 @@ impl View for SplitButton {
                     on_click: self.on_click,
                     items: self.items,
                     text_size: Size::ZERO,
+                    arrow: 0.0,
                     hover_arrow: false,
                 },
                 SmallVec::new(),
@@ -225,10 +246,8 @@ impl View for SplitButton {
 }
 
 impl SplitButtonWidget {
-    const ARROW_W: f64 = 28.0;
-
-    fn divider_x(bounds: Rect) -> f64 {
-        (bounds.x1 - Self::ARROW_W).max(bounds.x0)
+    fn divider_x(&self, bounds: Rect) -> f64 {
+        (bounds.x1 - self.arrow).max(bounds.x0)
     }
 }
 
@@ -256,51 +275,56 @@ impl Widget for SplitButtonWidget {
         _children: &[NodeId],
         _constraints: BoxConstraints,
     ) -> Size {
-        self.text_size = cx.measure_text(&self.label, 14.0);
+        let theme = *cx.theme();
+        self.text_size = measure_label(cx, &self.label);
+        self.arrow = arrow_width(&theme);
         Size::new(
-            self.text_size.width + 24.0 + Self::ARROW_W,
-            self.text_size.height + 14.0,
+            self.text_size.width + f64::from(theme.button.padding_x) * 2.0 + self.arrow,
+            height(&theme, self.text_size),
         )
+    }
+
+    fn paint_bounds(&self, bounds: Rect) -> Rect {
+        bounds.inflate(RING_ROOM, RING_ROOM)
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
-        let rr = RoundedRect::from_rect(bounds, 6.0);
-        let bg = if state.contains(NodeFlags::HOVERED) {
-            theme.colors.hover
-        } else {
-            theme.colors.surface
-        };
-        cx.fill_rounded_rect(rr, bg);
-        cx.stroke_rounded_rect(rr, theme.colors.field, 1.0);
-
-        let div_x = Self::divider_x(bounds);
+        let div_x = self.divider_x(bounds);
+        // Only the segment under the pointer reacts to it.
+        let idle = state - (NodeFlags::HOVERED | NodeFlags::PRESSED);
+        let style = neutral(&theme, idle);
+        crate::button::paint_surface(cx, bounds, &style);
+        let lit = neutral(&theme, state);
+        if lit.background != style.background {
+            let segment = if self.hover_arrow {
+                Rect::new(div_x, bounds.y0, bounds.x1, bounds.y1)
+            } else {
+                Rect::new(bounds.x0, bounds.y0, div_x, bounds.y1)
+            };
+            cx.with_clip(segment, |cx| crate::button::paint_surface(cx, bounds, &lit));
+        }
+        if state.contains(NodeFlags::FOCUS_VISIBLE) {
+            crate::chrome::focus_ring(cx, bounds, theme.button.radius);
+        }
+        let inset = f64::from(theme.metrics.gap_label);
         cx.draw_line(
-            Point::new(div_x, bounds.y0 + 4.0),
-            Point::new(div_x, bounds.y1 - 4.0),
-            theme.colors.field,
+            Point::new(div_x, bounds.y0 + inset),
+            Point::new(div_x, bounds.y1 - inset),
+            style.border.unwrap_or(theme.colors.field),
             1.0,
         );
-
         let ty = bounds.y0 + (bounds.height() - self.text_size.height) * 0.5;
         cx.draw_text(
             self.label.clone(),
-            Point::new(bounds.x0 + 12.0, ty),
-            14.0,
-            theme.colors.text,
+            Point::new(bounds.x0 + f64::from(theme.button.padding_x), ty),
+            f64::from(theme.typography.body.size),
+            style.foreground,
         );
-        let arrow_col = if self.hover_arrow {
-            theme.colors.accent
-        } else {
-            theme.colors.muted
-        };
         crate::icons::draw_chevron_down(
             cx,
-            Point::new(
-                div_x + Self::ARROW_W * 0.5,
-                bounds.y0 + bounds.height() * 0.5,
-            ),
-            arrow_col,
+            Point::new(div_x + self.arrow * 0.5, bounds.center().y),
+            chevron_ink(&theme, state),
         );
     }
 
@@ -311,9 +335,12 @@ impl Widget for SplitButtonWidget {
         bounds: Rect,
         state: NodeFlags,
     ) -> Propagation {
+        if state.contains(NodeFlags::DISABLED) {
+            return Propagation::Continue;
+        }
         match event {
             Event::PointerMove { pos, .. } => {
-                let over_arrow = pos.x >= Self::divider_x(bounds);
+                let over_arrow = pos.x >= self.divider_x(bounds);
                 if over_arrow != self.hover_arrow {
                     self.hover_arrow = over_arrow;
                     cx.request_paint();
@@ -332,10 +359,8 @@ impl Widget for SplitButtonWidget {
                 button: MouseButton::Left,
                 ..
             } if state.contains(NodeFlags::HOVERED) => {
-                if pos.x >= Self::divider_x(bounds) {
-                    cx.popup(popup_menu(self.items.clone()).min_width(bounds.width().max(150.0)))
-                        .gap(2.0)
-                        .open();
+                if pos.x >= self.divider_x(bounds) {
+                    open_menu(cx, &self.items, bounds);
                 } else if let Some(cb) = &mut self.on_click {
                     cb(cx);
                 }
@@ -350,7 +375,80 @@ impl Widget for SplitButtonWidget {
                 }
                 Propagation::Stop
             }
+            Event::KeyDown { key: Key::Down, .. } if state.contains(NodeFlags::FOCUSED) => {
+                open_menu(cx, &self.items, bounds);
+                Propagation::Stop
+            }
             _ => Propagation::Continue,
         }
+    }
+
+    #[cfg(feature = "a11y")]
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
+        let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Button);
+        node.set_has_popup(sagui_core::accesskit::HasPopup::Menu);
+        node.set_label(self.label.clone());
+        node.add_action(sagui_core::accesskit::Action::Click);
+        Some(node)
+    }
+
+    #[cfg(feature = "a11y")]
+    fn on_accessibility_action(
+        &mut self,
+        cx: &mut Cx<'_>,
+        req: &sagui_core::accesskit::ActionRequest,
+        _bounds: Rect,
+        state: NodeFlags,
+    ) {
+        if !state.contains(NodeFlags::DISABLED)
+            && req.action == sagui_core::accesskit::Action::Click
+            && let Some(cb) = &mut self.on_click
+        {
+            cb(cx);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shared look
+// ---------------------------------------------------------------------------
+
+fn open_menu(cx: &mut Cx<'_>, items: &[MenuItem], bounds: Rect) {
+    cx.popup(popup_menu(items.to_vec()).min_width(bounds.width().max(150.0)))
+        .gap(2.0)
+        .open();
+}
+
+fn measure_label(cx: &mut TreeLayoutCx<'_>, label: &str) -> Size {
+    let size = f64::from(cx.theme().typography.body.size);
+    cx.measure_text(label, size)
+}
+
+fn height(theme: &Theme, text: Size) -> f64 {
+    (text.height + f64::from(theme.button.padding_y) * 2.0).max(theme.button.height.into())
+}
+
+/// Width of the space holding the chevron.
+fn arrow_width(theme: &Theme) -> f64 {
+    f64::from(theme.metrics.icon_size) + f64::from(theme.metrics.gap_label) * 3.0
+}
+
+fn neutral(theme: &Theme, state: NodeFlags) -> crate::button::ButtonStyle {
+    let mut style = crate::button::colors(theme, ButtonVariant::Secondary, false, state);
+    if state.contains(NodeFlags::DISABLED) {
+        crate::button::disable(theme, &mut style);
+    }
+    style
+}
+
+fn chevron_ink(theme: &Theme, state: NodeFlags) -> Color {
+    if state.contains(NodeFlags::DISABLED) {
+        theme.colors.disabled_text
+    } else {
+        theme.colors.muted
     }
 }

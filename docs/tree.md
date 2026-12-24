@@ -1,6 +1,6 @@
 # Checkable trees
 
-Run `cargo run -p sagui --example permissions` for a complete application. The example uses [the public builder](../crates/sagui/examples/permissions.rs) with a custom interactive row area. The tree provides the disclosure and checkbox hit regions.
+Run `cargo run -p sagui --example permissions` for a complete application, with search, icons and counts ([source](../crates/sagui/examples/permissions.rs)).
 
 ```rust
 use sagui::prelude::*;
@@ -23,13 +23,58 @@ fn folders(model: Signal<Vec<Folder>>, checks: Signal<CheckSet<u64>>) -> impl Vi
 
 Keys must be unique throughout the tree and stable across reorders. A model can be non-cloneable. Provide `.selected(signal(None))` and `.expanded(signal(HashSet::new()))` for controlled selection and expansion. Otherwise the tree owns these. Omit checks for a plain tree or call `.checkboxes()` for local checks.
 
-## Checking and loading
+## Checking
 
-- Cascade applies a toggle to eligible descendants, including collapsed rows. Mixed becomes checked. Parent state summarizes participating descendants. Disabled branches are excluded. A row excluded by `.checkable_if` can still group checkable children.
-- Independent mode stores each check separately. Custom mode delegates toggles to `.on_check`. Write the application decision back to the supplied check signal.
-- `checks.with(|c| c.state(&id))` reads the current state. `checked()` enumerates checked keys, including parents, after reconciliation. The application decides how to persist groups and future permissions.
-- `.lazy(predicate, |key, load| …)` runs for expanded, unloaded branches. Complete on the UI thread with `load.complete(children)` or `load.fail()`. Collapse and reopen to retry. Completions are rejected after invalidation. A pending branch inherits the latest cascade intent. Loading and mixed are independent states.
-- A disclosure click changes expansion. A checkbox click changes checks. A label click changes selection. Use arrows and Home/End to move focus, Space to check and Enter to select. Custom content receives a typed row context. Controls inside a row consume their own gestures.
+- Cascade applies a toggle to eligible descendants, including collapsed and filtered out rows. Mixed becomes checked. A parent's mark summarizes all of its participating descendants. Disabled branches are excluded. A row excluded by `.checkable_if` can still group checkable children.
+- Independent mode stores each check separately. Custom mode delegates toggles to `.on_check`. Write the decision to the check signal, or keep it in your own model and supply the marks, mixed included, with `.check_state(|key| ..)`.
+- `checks.with(|c| c.state(&id))` reads the current state. `checked()` enumerates checked keys, including parents, after reconciliation.
+- Checks of keys that leave a local source are dropped. `.keep_missing_checks()` keeps them for when the item returns. A remote source never drops them.
+
+## Filtering
+
+`.filter_text(query)` shows the labels that contain the text, ignoring case and accents, with their ancestors. `.filter(|item| ..)` does the same with your own rule, and tracks the signals it reads. While a filter hides something, branches above a match are open. `expanded` is not written, so clearing the filter brings back exactly what was open. A matching branch with no match below it shows no children.
+
+A parent's check box still stands for all of its descendants, hidden ones included. `.check_visible_only()` changes only the leaves on screen. A matching group with nothing matching below it stands for all of them.
+
+Items of a lazy branch that is not loaded are not searched. Opening a matching lazy branch loads it.
+
+## Rows
+
+- A click on the chevron opens or closes, a click on the box checks, a click on the label selects. `.toggle_on_label_click()` also checks from the label.
+- `.on_activate(|key| ..)` runs for Enter and a double click on the label. `.activate_on_click()` makes it a single click.
+- `.selected_many(set)` allows several rows. Ctrl adds or removes, Shift takes a range, by pointer or arrow keys.
+- `.icon(..)` adds an icon. `.trailing(|row| ..)` adds a view at the end of a row, such as a count: `row.checked_count` and `row.leaf_count` are the checked and all checkable leaves below.
+- `.group_roots()` sets top rows in semibold with a line between groups. `.lines(false)` hides the tree lines.
+- `.row(|row| ..)` replaces the label. Controls inside a row consume their own gestures.
+
+Keyboard: arrows, Page Up and Down, Home and End move. Left and Right close and open, or go to the parent and first child. Space checks. Enter selects and activates.
+
+## Loading
+
+`.lazy(has_children, |key, load| ..)` runs for open, unloaded branches. Complete on the UI thread with `load.complete(children)` or `load.fail()`. `.load_children(has_children, |key, reply| ..)` passes a `Reply` instead, which can move to a worker thread:
+
+```rust
+tree(folders, |folder| folder.id)
+    .children(|folder| &folder.children)
+    .label(|folder| &folder.name)
+    .load_children(
+        |folder| folder.has_children,
+        |&id, reply| {
+            std::thread::spawn(move || match fetch(id) {
+                Ok(children) => reply.page(children, false),
+                Err(error) => reply.fail(error.to_string()),
+            });
+        },
+    )
+```
+
+While it waits, the branch shows a loading row. A failure shows the message with Retry, which the pointer, the Right key or closing and opening the branch trigger. A branch that loads nothing shows "No items". Completions are rejected after the request is invalidated. A pending branch inherits the latest cascade intent.
+
+The top rows can come from `remote(..)`: `tree(remote(load).page_size(100), |folder| folder.id)`. It shows the same rows, asks for the next page when the end comes into view and receives the `.filter_text` value as `Query::text`. `.filter(..)` still applies to what was loaded.
+
+## Scrolling
+
+`.scroll_handle(handle)` reads and moves the position, and `handle.scroll_to_key(id)` goes to a row once it is shown. A new filter text goes to the top. When the source changes the position is kept. Use `.on_source_change(ScrollBehavior::Top)` for results that replace each other.
 
 ## Tests and cost
 

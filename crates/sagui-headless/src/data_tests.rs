@@ -79,12 +79,13 @@ fn open_select_follows_its_items() {
 fn long_table_text_and_headers_end_in_an_ellipsis() {
     let rows = signal(vec![(1u32, LONG.to_owned())]);
     let mut ui = TestApp::builder().size(240, 200).mount(|| {
-        table(rows, |row| row.0)
-            .column_text("A header that is much too long for its column", |row| {
-                &row.1
-            })
-            .column("Id", |row| row.0.to_string())
-            .column_width(60)
+        table(rows, |row| row.0).columns([
+            Column::text(
+                "A header that is much too long for its column",
+                |row: &(u32, String)| row.1.as_str(),
+            ),
+            Column::computed("Id", |row: &(u32, String)| row.0.to_string()).width(60),
+        ])
     });
     let drawn = ui.drawn_texts();
     assert!(!drawn.contains(&LONG), "{drawn:?}");
@@ -173,10 +174,10 @@ fn unchanged_table_text_is_not_measured_again() {
 fn custom_cells_line_up_with_text_cells_and_headers() {
     let rows = signal(vec![1u32]);
     let ui = TestApp::builder().size(400, 200).mount(|| {
-        table(rows, |row| *row)
-            .column("Plain", |_| "text".into())
-            .column("Custom", |_| "custom".into())
-            .cell_view(|_| label("view"))
+        table(rows, |row| *row).columns([
+            Column::computed("Plain", |_| "text".into()),
+            Column::view("Custom", |_| label("view")).as_text(|_| "custom".into()),
+        ])
     });
     let plain = drawn_at(&ui, "text");
     let custom = drawn_at(&ui, "view");
@@ -193,7 +194,7 @@ fn by_text_sees_a_row_and_the_text_in_it_as_one_match() {
     let mut ui = TestApp::builder().size(400, 400).mount(|| {
         vstack((
             table(rows, |row| row.0)
-                .column_text("Name", |row| row.1)
+                .columns([Column::text("Name", |row: &(u32, &'static str)| row.1)])
                 .selected(selected)
                 .height(120),
             list(rows, |row| row.0)
@@ -201,8 +202,10 @@ fn by_text_sees_a_row_and_the_text_in_it_as_one_match() {
                 .item(|row| label(move || row.with(|row| row.1.to_owned())))
                 .height(80),
             table(rows, |row| row.0)
-                .column("Custom", |row| format!("cell {}", row.1))
-                .cell_view(|row| label(format!("cell {}", row.1)))
+                .columns([Column::view("Custom", |row: Row<(u32, &'static str)>| {
+                    label(row.with(|row| format!("cell {}", row.1)))
+                })
+                .as_text(|row| format!("cell {}", row.1))])
                 .height(120),
         ))
     });
@@ -218,9 +221,10 @@ fn by_text_returns_the_most_specific_interactive_owner() {
     let rows = signal(vec![1u32]);
     let pressed = signal(false);
     let mut ui = TestApp::builder().mount(|| {
-        table(rows, |row| *row)
-            .column("Act", |_| "Open".into())
-            .cell_view(move |_| button("Open").on_click(move || pressed.set(true)))
+        table(rows, |row| *row).columns([Column::view("Act", move |_| {
+            button("Open").on_click(move || pressed.set(true))
+        })
+        .as_text(|_| "Open".into())])
     });
     assert_eq!(ui.by_text("Open").resolve().node.role(), Role::Button);
     ui.by_text("Open").click();
@@ -236,7 +240,9 @@ fn by_text_returns_the_most_specific_interactive_owner() {
 #[test]
 fn equal_text_in_two_rows_stays_ambiguous() {
     let rows = signal(vec![1u32, 2]);
-    let mut ui = TestHarness::new(table(rows, |row| *row).column("Name", |_| "Same".into()));
+    let mut ui = TestHarness::new(
+        table(rows, |row| *row).columns([Column::computed("Name", |_| "Same".into())]),
+    );
     ui.by_text("Same").expect_count(2);
     let error = message(|| ui.by_text("Same").click());
     assert!(error.contains("found 2"), "{error}");
@@ -245,9 +251,9 @@ fn equal_text_in_two_rows_stays_ambiguous() {
 #[test]
 fn failed_locators_list_a_few_matches_with_paths() {
     let rows = signal((0..30u32).collect::<Vec<_>>());
-    let mut ui = TestApp::builder()
-        .size(400, 1200)
-        .mount(|| table(rows, |row| *row).column("Name", |row| format!("item {row}")));
+    let mut ui = TestApp::builder().size(400, 1200).mount(|| {
+        table(rows, |row| *row).columns([Column::computed("Name", |row| format!("item {row}"))])
+    });
     let missing = message(|| ui.by_text("item 3x").click());
     assert!(missing.contains("No match"), "{missing}");
     assert!(
