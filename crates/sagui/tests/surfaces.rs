@@ -628,3 +628,24 @@ fn a_splitter_says_where_it_is_and_moves_on_request() {
     assert_eq!(divider(&ui).0, Some(200.0));
     ui.assert_accessible();
 }
+
+#[test]
+fn navigation_keys_survive_destinations_going_away() {
+    let short = signal(false);
+    let page = signal(0usize);
+    let mut ui = TestApp::builder().size(500, 300).mount(move || {
+        navigation_view(page, move || {
+            let count = if short.get() { 2 } else { 5 };
+            (0..count)
+                .map(|i| nav_item(format!("Page {i}"), label("page")))
+                .collect::<Vec<_>>()
+        })
+    });
+    ui.press_key(Key::Tab, Modifiers::empty());
+    ui.press_key(Key::End, Modifiers::empty());
+    short.set(true);
+    ui.press_key(Key::Up, Modifiers::empty());
+    ui.press_key(Key::End, Modifiers::empty());
+    ui.press_key(Key::Enter, Modifiers::empty());
+    assert_eq!(page.get(), 1);
+}

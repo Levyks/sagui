@@ -437,6 +437,11 @@ impl Widget for NavigationViewWidget {
                     changed = true;
                 }
             }
+            // The highlighted destination may be gone.
+            self.active = self.active.and_then(|at| {
+                let last = self.items.len().checked_sub(1)?;
+                Some(at.min(last))
+            });
             if !self.items.is_empty() {
                 let requested = self.selected.get().min(self.items.len() - 1);
                 let clamped = if self.enabled[requested] {
