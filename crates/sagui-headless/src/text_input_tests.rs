@@ -719,3 +719,73 @@ fn numeric_field_can_be_typed_into() {
     app.pump_frame();
     assert!(app.drawn_texts().contains(&shown(12.0).as_str()));
 }
+
+/// What an on-screen keyboard does with the text it is given.
+fn replace(app: &mut TestHarness, range: std::ops::Range<usize>, text: &str, caret: usize) {
+    app.tree.dispatch_event(&Event::ReplaceText {
+        range,
+        text: text.to_owned(),
+        selection: (caret, caret),
+        composing: None,
+    });
+    app.pump_frame();
+}
+
+fn input_state(app: &TestHarness) -> Option<(String, (usize, usize))> {
+    app.tree
+        .text_input_state()
+        .map(|state| (state.text.to_owned(), state.selection))
+}
+
+#[test]
+fn a_keyboard_replaces_a_range_as_one_edit() {
+    for kind in BOTH {
+        let mut field = Field::new(kind, "");
+        field.app.type_text("ola tambe");
+        assert_eq!(input_state(&field.app), Some(("ola tambe".into(), (9, 9))));
+        // A suggestion takes the word's place; offsets are bytes.
+        replace(&mut field.app, 4..9, "tamb\u{e9}m ", 12);
+        assert_eq!(field.text(), "ola tamb\u{e9}m ", "{kind:?}");
+        assert_eq!(input_state(&field.app).unwrap().1, (12, 12));
+        field.ctrl('z');
+        assert_eq!(field.text(), "ola tambe", "{kind:?}: one undo step");
+        // A caret moved by the keyboard, without an edit.
+        replace(&mut field.app, 0..0, "", 1);
+        assert_eq!(input_state(&field.app).unwrap().1, (1, 1));
+    }
+}
+
+#[test]
+fn a_keyboards_edit_follows_the_rules_of_typing() {
+    let text = RwSignal::new(String::new());
+    let changes = RwSignal::new(0);
+    let mut app = TestHarness::new(vstack((text_box(text)
+        .max_length(4)
+        .on_change(move |_| changes.update(|n| *n += 1))
+        .width(200.0),)))
+    .with_size(400.0, 200.0);
+    app.press_key(Key::Tab, NONE);
+    replace(&mut app, 0..0, "abcdef", 6);
+    assert_eq!(text.get(), "abcd");
+    assert_eq!(input_state(&app), Some(("abcd".into(), (4, 4))));
+    assert_eq!(changes.get(), 1);
+}
+
+#[test]
+fn a_code_box_takes_a_keyboards_edit() {
+    let code = RwSignal::new("let a".to_owned());
+    let mut app = TestHarness::new(vstack((sagui_widgets::code_box(code).size(300.0, 120.0),)))
+        .with_size(400.0, 200.0);
+    app.press_key(Key::Tab, NONE);
+    assert_eq!(input_state(&app).unwrap().0, "let a");
+    replace(&mut app, 4..5, "answer\n", 11);
+    assert_eq!(code.get(), "let answer\n");
+}
+
+#[test]
+fn a_password_is_not_given_to_a_keyboard() {
+    let text = RwSignal::new("secret".to_owned());
+    let mut app = TestHarness::new(vstack((password_box(text).width(200.0),)));
+    app.press_key(Key::Tab, NONE);
+    assert_eq!(input_state(&app), None);
+}
