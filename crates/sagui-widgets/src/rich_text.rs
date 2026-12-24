@@ -64,6 +64,7 @@ pub struct TextBlock {
     font_size: Option<ReactiveProp<f64>>,
     font_family: ReactiveProp<FontFamily>,
     font_weight: Option<ReactiveProp<FontWeight>>,
+    italic: bool,
     color: ReactiveProp<Option<Color>>,
     wrapping: ReactiveProp<TextWrapping>,
     trimming: ReactiveProp<TextTrimming>,
@@ -85,6 +86,7 @@ pub fn text_block(text: impl IntoTextSource) -> TextBlock {
         font_size: None,
         font_family: ReactiveProp::Static(FontFamily::System),
         font_weight: None,
+        italic: false,
         color: ReactiveProp::Static(None),
         wrapping: ReactiveProp::Static(TextWrapping::NoWrap),
         trimming: ReactiveProp::Static(TextTrimming::None),
@@ -133,6 +135,12 @@ impl TextBlock {
 
     pub fn font_weight(mut self, weight: impl IntoReactive<FontWeight>) -> Self {
         self.font_weight = Some(weight.into_reactive());
+        self
+    }
+
+    /// Slanted text, in the family's italic face if it has one.
+    pub fn italic(mut self) -> Self {
+        self.italic = true;
         self
     }
 
@@ -340,6 +348,25 @@ pub(crate) fn trim_line(
     format!("{prefix}...")
 }
 
+/// How far italic text reaches past its advance, at the end of a line and, with
+/// a descender, before its start. Zero for upright text.
+pub(crate) fn overhang(font: &FontSpec, size: f64) -> f64 {
+    if font.italic {
+        (size * 0.2).ceil()
+    } else {
+        0.0
+    }
+}
+
+/// The width that text takes, with room for the slant of its last letter.
+pub(crate) fn inked_width(advance: f64, font: &FontSpec, size: f64) -> f64 {
+    if advance > 0.0 {
+        advance + overhang(font, size)
+    } else {
+        advance
+    }
+}
+
 /// A laid out line and its measured width.
 struct TextLine {
     text: String,
@@ -350,6 +377,8 @@ struct TextBlockWidget {
     muted: bool,
     padding: Insets,
     line_height: f64,
+    /// The height the text engine gives one line of glyphs.
+    glyph_height: f64,
     source: TextBlock,
     raw_text: String,
     display_text: String,
@@ -380,18 +409,23 @@ impl TextBlock {
 impl View for TextBlock {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
+        let font = FontSpec {
+            italic: self.italic,
+            ..Default::default()
+        };
         let id = {
             tree.insert_widget(
                 TextBlockWidget {
                     muted: false,
                     padding: Insets::ZERO,
                     line_height: 0.0,
+                    glyph_height: 0.0,
                     source: self,
                     raw_text: String::new(),
                     display_text: String::new(),
                     mnemonic_idx: None,
                     font_size: 0.0,
-                    font: FontSpec::default(),
+                    font,
                     color: None,
                     wrapping: TextWrapping::NoWrap,
                     trimming: TextTrimming::None,
@@ -484,8 +518,12 @@ impl Widget for TextBlockWidget {
         } else {
             self.font_size * 1.38
         };
+        self.glyph_height = cx
+            .measure_text_styled("Ag", self.font_size, &self.font)
+            .height;
         let max_width = (constraints.max.width - self.padding.x_value()).max(0.0);
-        let measure = |s: &str| cx.measure_text_styled(s, self.font_size, &self.font).width;
+        let advance = |s: &str| cx.measure_text_styled(s, self.font_size, &self.font).width;
+        let measure = |s: &str| inked_width(advance(s), &self.font, self.font_size);
         self.cached_lines = wrap_lines(&self.display_text, max_width, self.wrapping, &measure)
             .into_iter()
             .map(|line| {
@@ -497,8 +535,8 @@ impl Widget for TextBlockWidget {
         self.mnemonic_span = self.mnemonic_idx.and_then(|idx| {
             let text = &self.cached_lines.first()?.text;
             let (start, ch) = text.char_indices().nth(idx)?;
-            let x0 = measure(&text[..start]);
-            Some((x0, measure(&text[..start + ch.len_utf8()]) - x0))
+            let x0 = advance(&text[..start]);
+            Some((x0, advance(&text[..start + ch.len_utf8()]) - x0))
         });
         let max_w = self
             .cached_lines
@@ -512,12 +550,16 @@ impl Widget for TextBlockWidget {
         ))
     }
 
+    fn paint_bounds(&self, bounds: Rect) -> Rect {
+        bounds.inflate(4.0 + overhang(&self.font, self.font_size), 4.0)
+    }
+
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = cx.theme();
         let col = text_color(theme, self.color, self.source.tone, self.muted);
         let line_h = self.line_height;
-        // Centre the glyphs in a line box taller than the font needs.
-        let leading = ((line_h - self.font_size * 1.38) * 0.5).max(0.0);
+        // Centred as `label` and the table centre theirs, so that they line up.
+        let leading = (line_h - self.glyph_height) * 0.5;
 
         if self.selected_all {
             let sel_bg = theme.colors.accent.with_alpha(60);
@@ -546,11 +588,13 @@ impl Widget for TextBlockWidget {
                 col,
             );
 
+            // Rules stop with the advance, not with the room for the slant.
+            let ruled = (line.width - overhang(&self.font, self.font_size)).max(0.0);
             if self.underline {
                 let uy = y + self.font_size + 1.5;
                 cx.draw_line(
                     Point::new(x, uy),
-                    Point::new(x + line.width.min(bounds.width()), uy),
+                    Point::new(x + ruled.min(bounds.width()), uy),
                     col,
                     1.0,
                 );
@@ -559,7 +603,7 @@ impl Widget for TextBlockWidget {
                 let sy = y + self.font_size * 0.55;
                 cx.draw_line(
                     Point::new(x, sy),
-                    Point::new(x + line.width.min(bounds.width()), sy),
+                    Point::new(x + ruled.min(bounds.width()), sy),
                     col,
                     1.0,
                 );
@@ -647,6 +691,11 @@ impl Run {
         self
     }
 
+    pub fn italic(mut self) -> Self {
+        self.font.italic = true;
+        self
+    }
+
     pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
         self
@@ -728,6 +777,8 @@ struct MarkupTextBlockWidget {
     font_size: f64,
     layout_changed: bool,
     run_rects: Vec<(usize, Rect)>,
+    /// How far down each run is drawn to reach the shared baseline.
+    drops: Vec<f64>,
 }
 
 impl MarkupTextBlock {
@@ -754,6 +805,7 @@ impl View for MarkupTextBlock {
                     font_size: 0.0,
                     layout_changed: false,
                     run_rects: Vec::new(),
+                    drops: Vec::new(),
                 },
                 SmallVec::new(),
             )
@@ -797,9 +849,22 @@ impl Widget for MarkupTextBlockWidget {
         let mut used_w = 0.0_f64;
         self.run_rects.clear();
 
+        // Runs share the lowest baseline among their fonts.
+        let baselines: Vec<Option<f64>> = self
+            .runs
+            .iter()
+            .map(|run| cx.text_baseline(self.font_size, &run.font))
+            .collect();
+        let shared = baselines.iter().flatten().copied().fold(0.0, f64::max);
+        self.drops = baselines
+            .iter()
+            .map(|own| own.map_or(0.0, |own| shared - own))
+            .collect();
+
         for (idx, run) in self.runs.iter().enumerate() {
             let sz = cx.measure_text_styled(&run.text, self.font_size, &run.font);
-            if x > 0.0 && x + sz.width > max_w {
+            let lean = overhang(&run.font, self.font_size);
+            if x > 0.0 && x + sz.width + lean > max_w {
                 x = 0.0;
                 y += line_h;
             }
@@ -809,12 +874,21 @@ impl Widget for MarkupTextBlockWidget {
                 Rect::from_origin_size(origin, Size::new(sz.width, line_h)),
             ));
             x += sz.width;
-            used_w = used_w.max(x);
+            used_w = used_w.max(x + lean);
         }
         constraints.constrain(Size::new(
             used_w + self.padding.x_value(),
             y + line_h + self.padding.y_value(),
         ))
+    }
+
+    fn paint_bounds(&self, bounds: Rect) -> Rect {
+        let lean = self
+            .runs
+            .iter()
+            .map(|run| overhang(&run.font, self.font_size))
+            .fold(0.0, f64::max);
+        bounds.inflate(4.0 + lean, 4.0)
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
@@ -829,7 +903,14 @@ impl Widget for MarkupTextBlockWidget {
                     theme.colors.text
                 }
             });
-            cx.draw_text_styled(run.text.clone(), pos, self.font_size, run.font.clone(), col);
+            let drop = self.drops.get(idx).copied().unwrap_or(0.0);
+            cx.draw_text_styled(
+                run.text.clone(),
+                Point::new(pos.x, pos.y + drop),
+                self.font_size,
+                run.font.clone(),
+                col,
+            );
             if run.underline {
                 let uy = pos.y + self.font_size + 1.5;
                 cx.draw_line(

@@ -123,7 +123,9 @@ mod plain_list {
 
     #[test]
     fn a_view_paints_its_own_row() {
-        TestApp::new(painted_after()).expect_text("2. Banana");
+        TestApp::new(painted_after())
+            .by_text("2. Banana")
+            .expect_visible();
     }
 }
 
@@ -336,7 +338,7 @@ mod other_changes {
     use super::*;
 
     fn theming() {
-        let theme = signal(Theme::indigo().dark().accent(Accent::Teal));
+        let theme = signal(Theme::sagui().dark().accent(Accent::Teal));
         let _ = App::new().theme(theme);
         theme.update(|t| {
             t.colors.window = t.colors.hover;
@@ -345,8 +347,8 @@ mod other_changes {
             t.typography.body.size = 16.0;
             t.metrics.control_height = 28.0;
         });
-        let _ = Theme::indigo().dark();
-        let _ = Theme::indigo().light();
+        let _ = Theme::sagui().dark();
+        let _ = Theme::sagui().light();
     }
 
     fn styled() -> impl View {
@@ -462,4 +464,30 @@ mod kept {
         let _ui = TestApp::new(chosen(value));
         assert_eq!(value.get(), Some(2));
     }
+}
+
+fn viewer(source: Signal<String>) -> impl View {
+    // Read-only, because what a closure returns cannot be written back. The default
+    // language is now none, so name Rust.
+    code_box(move || source.get()).language(syntax::RUST)
+}
+
+fn editor(source: Signal<String>) -> impl View {
+    // Line numbers are on unless you turn them off.
+    code_box(source).language(syntax::JSON)
+}
+
+fn read_only(source: Signal<String>) -> impl View {
+    code_box(source)
+        .language(syntax::XML)
+        .line_numbers(false)
+        .highlight_placeholders(true)
+        .read_only(true)
+}
+
+#[test]
+fn code_boxes_show_their_source() {
+    let source = signal(String::from("fn"));
+    let mut ui = TestApp::new(vstack((viewer(source), editor(source), read_only(source))));
+    ui.by_role(Role::MultilineTextInput).expect_count(3);
 }

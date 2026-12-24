@@ -119,14 +119,16 @@ fn hidden_owner_closes_popup_and_releases_focus() {
 }
 
 #[test]
-fn syntax_viewer_and_image_update_live_sources() {
+fn code_box_and_image_update_live_sources() {
     use sagui_core::render::{ImageData, RenderCommand};
-    use sagui_widgets::{image_view, syntax_viewer};
+    use sagui_widgets::{code_box, image_view, syntax};
 
     let code = RwSignal::new("fn before() {}".to_string());
     let pixels = RwSignal::new(ImageData::from_rgba(1, 1, vec![255, 0, 0, 255]));
     let mut app = TestHarness::new(vstack((
-        syntax_viewer(code.read_only()).size(160.0, 80.0),
+        code_box(code.read_only())
+            .language(syntax::RUST)
+            .size(160.0, 80.0),
         image_view(pixels.read_only()).size(8.0, 8.0),
     )));
     assert!(app.drawn_texts().contains(&"fn"));
@@ -319,7 +321,7 @@ fn border_insets_child_by_padding_and_stroke() {
     let app = TestHarness::new(
         border(label("Inside").capture_id(&mut inner_id))
             .padding(Insets::uniform(10.0))
-            .border_color(Theme::indigo().colors.hairline)
+            .border_color(Theme::sagui().colors.hairline)
             .border_width(2.0),
     )
     .with_size(200.0, 100.0);
@@ -766,7 +768,7 @@ fn tray_click_disambiguator_suppresses_single_click_on_double_click() {
 
 #[test]
 fn reactive_theme_switching_updates_paint_colors() {
-    let theme = RwSignal::new(Theme::indigo());
+    let theme = RwSignal::new(Theme::sagui());
     let mut app = TestHarness::new(card(label("Themed"))).bind_theme(theme);
 
     let has_color = |cmds: &[RenderCommand], target: Color| {
@@ -776,13 +778,10 @@ fn reactive_theme_switching_updates_paint_colors() {
         })
     };
 
-    assert!(has_color(app.commands(), Theme::indigo().colors.text));
-    theme.set(Theme::indigo().dark());
+    assert!(has_color(app.commands(), Theme::sagui().colors.text));
+    theme.set(Theme::sagui().dark());
     app.pump_frame();
-    assert!(has_color(
-        app.commands(),
-        Theme::indigo().dark().colors.text
-    ));
+    assert!(has_color(app.commands(), Theme::sagui().dark().colors.text));
 }
 
 #[test]
@@ -2363,12 +2362,12 @@ fn canvas_uniform_grid_and_viewbox_layouts() {
 }
 
 #[test]
-fn rich_text_syntax_viewer_calendar_and_shapes() {
+fn rich_text_code_box_calendar_and_shapes() {
     use sagui_core::color::{Brush, Color, GradientStop, StrokeStyle};
     use sagui_core::render::{ImageData, ImageFilter, PathGeometry, apply_image_filter};
     use sagui_widgets::{
-        CalendarMode, Run, SyntaxLanguage, TextTrimming, access_text, calendar, markup_text_block,
-        path_shape, shape_rect, syntax_viewer, text_block,
+        CalendarMode, Run, TextTrimming, access_text, calendar, code_box, markup_text_block,
+        path_shape, shape_rect, syntax, text_block,
     };
 
     let clicked_link = RwSignal::new(false);
@@ -2397,7 +2396,7 @@ fn rich_text_syntax_viewer_calendar_and_shapes() {
             Run::new("Read "),
             Run::new("Docs").link(move |_| clicked_link.set(true)),
         ]),
-        syntax_viewer("fn main() { let x = 42; }").language(SyntaxLanguage::Rust),
+        code_box("fn main() { let x = 42; }").language(syntax::RUST),
         calendar(date).mode(CalendarMode::Month),
         shape_rect(100.0, 24.0).radius(6.0).fill(grad),
         path_shape(tri)

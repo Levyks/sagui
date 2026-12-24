@@ -58,6 +58,7 @@ fn increments() {
 | [Forms](docs/forms.md) | validation, reset, live field projections and optional derives |
 | [Theming](docs/theming.md) | presets, accent, density, system light/dark, tokens and text presets |
 | [Data controls](docs/data-controls.md) | typed tables, lists, selection and virtualization |
+| [Navigation and feedback](docs/navigation-and-feedback.md) | navigation, toasts, badges, empty states, segmented and date ranges |
 | [Checkable trees](docs/tree.md) | mixed states, cascading, lazy loading and custom rows |
 | [Rendering](docs/rendering.md) | backend contracts, damage, supported operations and text limits |
 | [Layout & overflow contract](docs/layout-contract.md) | the five rules that prevent clipping/overflow surprises — read this once |
@@ -168,14 +169,13 @@ Annotated, runnable references — `cargo run --example <name>`:
 | `localization` | live language switching (needs `--features locale-pt-br`) |
 | `reactivity` | memos, validated signals, keyed collections |
 | `xml_editor` | `MultiLineTextBox` with XML + `{{placeholder}}` highlighting, word wrap, horizontal scrolling, and a read-only selectable view |
-| `gallery` | the full widget catalog, backend switching, snapshot mode |
-| `parity_showcase` | gradients, adorners, busy indicators, DevTools overlay |
+| `gallery` | every control on a few pages (needs `--features icons`) |
 | `custom_chrome` | borderless windows, drag areas, window commands |
 | `tray` | system tray menus (needs `--features tray`) |
 | `bench` / `bench_app` | frame-time benchmark / the comparison application |
 | `snapshot` | offscreen deterministic rendering |
 
-Backend selection, e.g. the gallery: `cargo run --release -p sagui --features gdi,wgpu --example gallery -- --backend wgpu`
+Backend selection, e.g. the gallery: `cargo run --release -p sagui --features icons,gdi,wgpu --example gallery -- --backend wgpu`
 
 ## Inspiration
 

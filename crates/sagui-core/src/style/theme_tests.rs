@@ -122,7 +122,7 @@ fn every_preset_mode_and_accent_is_readable() {
     let custom = custom_accents();
     assert!(custom.len() >= 200);
     let mut failures = Vec::new();
-    for base in [Theme::indigo(), Theme::windows()] {
+    for base in [Theme::sagui(), Theme::windows()] {
         let accents = NAMED.iter().chain(&custom).map(|a| Some(*a));
         for accent in std::iter::once(None).chain(accents) {
             let theme = accent.map_or(base, |a| base.accent(a));
@@ -142,7 +142,7 @@ fn every_preset_mode_and_accent_is_readable() {
 
 #[test]
 fn a_hovered_row_shows_on_every_surface() {
-    for base in [Theme::indigo(), Theme::windows()] {
+    for base in [Theme::sagui(), Theme::windows()] {
         for theme in [base.light(), base.dark()] {
             let c = theme.colors;
             let name = format!("{:?} dark={}", base.preset, theme.dark);
@@ -176,7 +176,7 @@ fn a_hovered_row_shows_on_every_surface() {
 
 #[test]
 fn modifiers_give_the_same_theme_in_any_order() {
-    for base in [Theme::indigo(), Theme::windows()] {
+    for base in [Theme::sagui(), Theme::windows()] {
         let a = base
             .dark()
             .accent(Accent::Green)
@@ -196,7 +196,7 @@ fn modifiers_give_the_same_theme_in_any_order() {
 fn presets_match_the_specification() {
     let hex = Color::from_hex;
     let t = Theme::default();
-    assert_eq!(t, Theme::indigo());
+    assert_eq!(t, Theme::sagui());
     assert_eq!(
         (t.colors.primary, t.colors.accent),
         (hex(0x202024), hex(0x674ACD))
@@ -213,7 +213,7 @@ fn presets_match_the_specification() {
 
 #[test]
 fn accent_replaces_only_accent_colours() {
-    let base = Theme::indigo();
+    let base = Theme::sagui();
     let blue = base.accent(Accent::Blue).colors;
     assert_eq!(blue.accent, Color::from_hex(0x2C5CC5));
     assert_eq!(blue.selection, Color::from_hex(0xDDE7FC));
@@ -231,7 +231,7 @@ fn accent_replaces_only_accent_colours() {
 
 #[test]
 fn radius_and_density_update_every_widget_token() {
-    let t = Theme::indigo().radius(14.0);
+    let t = Theme::sagui().radius(14.0);
     assert_eq!(
         (t.button.radius, t.input.radius, t.metrics.radius),
         (14.0, 14.0, 14.0)
@@ -244,7 +244,7 @@ fn radius_and_density_update_every_widget_token() {
         (Density::Comfortable, 32.0),
         (Density::Touch, 44.0),
     ] {
-        let t = Theme::indigo().density(density);
+        let t = Theme::sagui().density(density);
         assert_eq!(
             [
                 t.metrics.control_height,
@@ -260,12 +260,12 @@ fn radius_and_density_update_every_widget_token() {
 
 #[test]
 fn configure_keeps_edits_until_the_mode_changes() {
-    let edited = Theme::indigo().configure(|t| {
+    let edited = Theme::sagui().configure(|t| {
         t.button.radius = 0.0;
         t.colors.window = Color::BLACK;
     });
     assert_eq!(edited.light().colors.window, Color::BLACK);
     let dark = edited.dark();
-    assert_eq!(dark.colors, Theme::indigo().dark().colors);
+    assert_eq!(dark.colors, Theme::sagui().dark().colors);
     assert_eq!(dark.button.radius, 0.0);
 }

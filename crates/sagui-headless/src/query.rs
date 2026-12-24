@@ -122,8 +122,26 @@ impl TestHarness {
     named!(row, Row);
     named!(cell, GridCell);
     named!(menu_item, MenuItem);
+    /// Expects `text` on screen and in the semantic tree, where assistive
+    /// technology finds it: as a name or a value, or within the description of a
+    /// node, as a field's hint and error are. Text that is only painted fails;
+    /// `by_text` still finds it, to click it.
     #[track_caller]
     pub fn expect_text(&mut self, text: &str) {
+        let found = self.by_text(text).resolve();
+        let described = || {
+            self.semantics()
+                .iter()
+                .any(|n| n.node.description().is_some_and(|said| said.contains(text)))
+        };
+        // A node made up for painted text has nothing but it.
+        let painted_only = !self.semantics().iter().any(|n| n.id == found.id);
+        assert!(
+            !painted_only || described(),
+            "{text:?} is painted, but no node of the semantic tree carries it, so assistive \
+             technology does not get it. Painted text of your own needs an accessible_label.\n{}",
+            self.dump()
+        );
         self.by_text(text).expect_visible();
     }
     #[track_caller]

@@ -10,6 +10,7 @@ use crate::engine::Status;
 use crate::scroll::{Reveal, ScrollLink, Scrollbar, ScrollbarOutcome, reveal_offset};
 use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::{
+    color::Color,
     event::{Event, Propagation},
     geometry::{BoxConstraints, Point, Rect, Size},
     id::{NodeId, SignalId},
@@ -164,6 +165,9 @@ pub(crate) struct Shown {
 }
 
 pub(crate) const DETAIL: usize = usize::MAX;
+
+/// Draws a line of a cell in its own way. `false` to draw it as usual.
+pub(crate) type Highlight = Rc<dyn Fn(&mut PaintCx<'_>, &str, Point, f64, Color) -> bool>;
 
 /// Everything but the model, the plugins and the realized cells.
 pub(crate) struct Core {
@@ -573,6 +577,8 @@ pub(crate) struct Inner {
     anchor: Option<(u64, f64)>,
     reanchor: bool,
     pub slots: Slots,
+    /// Set by a search, to mark what it found.
+    pub highlight: Option<Highlight>,
     slot_view: Option<(SlotState, NodeId)>,
     pub vbar: Scrollbar,
     pub hbar: Scrollbar,
@@ -599,6 +605,7 @@ impl Inner {
             anchor: None,
             reanchor: false,
             slots,
+            highlight: None,
             slot_view: None,
             vbar: Scrollbar::default(),
             hbar: Scrollbar::horizontal(),
@@ -1111,12 +1118,9 @@ impl Inner {
                     let message = self.core.failure().unwrap_or_default();
                     let table = self.core.state;
                     let retry: Rc<dyn Fn()> = Rc::new(move || table.retry());
-                    let gap = f64::from(cx.theme().metrics.gap_label);
                     Some(match view {
                         Some(view) => cx.mount_child(|| view(message, retry)),
-                        None => {
-                            cx.mount_child(|| crate::status::default_failed(message, retry, gap))
-                        }
+                        None => crate::status::mount_default_failed(cx, message, retry),
                     })
                 }
             },
@@ -1185,10 +1189,10 @@ impl Inner {
     /// Measures the texts painted outside the cells.
     fn measure_extras(&mut self, cx: &mut TreeLayoutCx<'_>) {
         let core = &mut self.core;
-        let font = sagui_core::style::FontSpec {
-            weight: sagui_core::style::FontWeight::Semibold,
-            ..Default::default()
-        };
+        let font = sagui_core::style::FontSpec::new(
+            Default::default(),
+            sagui_core::style::FontWeight::Semibold,
+        );
         let totals = core.footers.iter_mut();
         for (text, width) in totals
             .chain(core.group_footers.iter_mut().flatten())
@@ -1481,6 +1485,20 @@ impl Widget for TableWidget {
     }
 
     fn hit_test_overlay(&self, _: Rect, p: Point) -> bool {
+        let inner = &self.inner;
+        let body = inner.core.body;
+        inner
+            .vbar
+            .hit_track(body, p, inner.core.scroll.y, inner.core.height_of_content())
+            || inner.hbar.hit_track(
+                inner.core.with_bar(),
+                p,
+                inner.core.scroll.x,
+                body.width() + inner.core.columns.max_scroll(),
+            )
+    }
+
+    fn keeps_focus_on_press(&self, p: Point, _: Rect) -> bool {
         let inner = &self.inner;
         let body = inner.core.body;
         inner

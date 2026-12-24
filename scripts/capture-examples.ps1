@@ -6,7 +6,7 @@ foreach ($name in @("counter", "form", "data_table", "gallery")) {
     foreach ($mode in @("light", "dark")) {
         $options = @("--snapshot", (Join-Path $OutputDir "$name-$mode.png"))
         if ($mode -eq "dark") { $options += "--dark" }
-        cargo run -q -p sagui --example $name -- @options
+        cargo run -q -p sagui --features icons --example $name -- @options
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
     }
 }

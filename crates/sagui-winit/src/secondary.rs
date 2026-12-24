@@ -128,6 +128,7 @@ impl WinitAppHandler {
         sec.tree.set_theme(theme);
         sec.tree.layout(logical);
         sec.tree.paint(&mut sec.render_list);
+        sec.tree.sync_native_views(&sec.window);
         update_ime_area(&sec.window, &sec.tree, &mut sec.ime_area);
         let dirty = sec.tree.pending_damage();
         #[cfg(feature = "a11y")]
@@ -175,6 +176,11 @@ impl WinitAppHandler {
             WindowEvent::CloseRequested => {
                 self.secondary_windows.remove(idx);
                 return;
+            }
+            WindowEvent::Focused(true) if !self.secondary_windows[idx].schedule.occluded => {
+                let sec = &mut self.secondary_windows[idx];
+                sec.tree.refocus_native_view();
+                sec.window.request_redraw();
             }
             WindowEvent::Focused(true) if self.secondary_windows[idx].schedule.occluded => {
                 let sec = &mut self.secondary_windows[idx];
@@ -263,6 +269,13 @@ impl WinitAppHandler {
                     });
                 }
             }
+            // Keys already held when the window takes the focus, such as the Tab
+            // that just left a native view, are not presses made here.
+            WindowEvent::KeyboardInput {
+                is_synthetic: true,
+                ref event,
+                ..
+            } if event.state == ElementState::Pressed => {}
             WindowEvent::KeyboardInput { event, .. } => {
                 if let Some(sec) = self.secondary_windows.get_mut(idx) {
                     if let Some(key) = map_key(&event.logical_key) {

@@ -11,10 +11,8 @@ use sagui_core::{
     tree::{Cx, NodeFlags},
 };
 
-const SEMIBOLD: FontSpec = FontSpec {
-    family: sagui_core::style::FontFamily::System,
-    weight: FontWeight::Semibold,
-};
+const SEMIBOLD: FontSpec =
+    FontSpec::new(sagui_core::style::FontFamily::System, FontWeight::Semibold);
 
 pub(crate) fn paint(table: &Inner, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
     let theme = cx.theme();
@@ -113,15 +111,14 @@ fn row_line(table: &Inner, cx: &mut PaintCx<'_>, shown: &Shown, row: usize, stat
                 let block = fitted.lines.len().saturating_sub(1) as f64 * look.line + look.text;
                 let top = shown.y0 + (shown.y1 - shown.y0 - block) * 0.5;
                 for (i, (text, width)) in fitted.lines.iter().enumerate() {
-                    cx.draw_text(
-                        text.clone(),
-                        Point::new(
-                            text_x(align, x0, x1, look.pad, *width),
-                            top + i as f64 * look.line,
-                        ),
-                        look.font,
-                        color,
+                    let at = Point::new(
+                        text_x(align, x0, x1, look.pad, *width),
+                        top + i as f64 * look.line,
                     );
+                    let mark = table.highlight.as_ref();
+                    if !mark.is_some_and(|mark| mark(cx, text, at, look.font, color)) {
+                        cx.draw_text(text.clone(), at, look.font, color);
+                    }
                 }
             },
         );

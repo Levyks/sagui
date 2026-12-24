@@ -445,6 +445,14 @@ impl Overlay {
         self.options.focus == PopupFocus::None
     }
 
+    pub(super) fn is_modal(&self) -> bool {
+        self.options.modal
+    }
+
+    pub(super) fn dismiss(&self) -> Dismiss {
+        self.options.dismiss
+    }
+
     /// The widget that accessibility reports as having opened this popup.
     #[cfg(feature = "a11y")]
     pub(super) fn opener(&self) -> Option<NodeId> {
@@ -1099,6 +1107,35 @@ impl UiTree {
         })
     }
 
+    /// Whether `target` is in a popup, tooltips included, that does not take focus.
+    pub(super) fn in_popup_without_focus(&self, target: NodeId) -> bool {
+        self.overlays
+            .iter()
+            .rev()
+            .find(|o| self.is_descendant_of(target, o.node))
+            .is_some_and(|o| o.options.focus != PopupFocus::MoveInside)
+    }
+
+    /// The opener of the topmost popup, if that popup leaves the focus outside and
+    /// nothing inside it has it.
+    pub(super) fn popup_owner_without_focus(&self) -> Option<NodeId> {
+        let popup = &self.overlays[self.top_popup()?];
+        let inside = self
+            .focused
+            .is_some_and(|id| self.is_descendant_of(id, popup.node));
+        popup
+            .owner
+            .filter(|_| popup.options.focus == PopupFocus::KeepOwner && !inside)
+    }
+
+    /// The opener of the popup that `target` is in.
+    pub(super) fn opener_of_popup_around(&self, target: NodeId) -> Option<NodeId> {
+        self.overlays
+            .iter()
+            .find(|o| self.is_descendant_of(target, o.node))?
+            .owner
+    }
+
     fn top_popup(&self) -> Option<usize> {
         self.overlays.iter().rposition(|o| !o.is_passive())
     }
@@ -1157,6 +1194,7 @@ impl UiTree {
 
     /// Tab: popups that do not keep focus close, then focus moves.
     pub(super) fn tab_focus(&mut self, back: bool) {
+        self.tab_back = back;
         if let Some(layer) = self.popups
             && (layer.tab)(self, back)
         {
@@ -1176,9 +1214,14 @@ impl UiTree {
         }
         while let Some(top) = self.top_popup() {
             let o = &self.overlays[top];
-            let inside = self
-                .focused
-                .is_some_and(|id| self.is_descendant_of(id, o.node));
+            // With nothing focused, a press in the popup still counts.
+            let inside = match self.focused {
+                Some(id) => self.is_descendant_of(id, o.node),
+                None => self
+                    .focus_start
+                    .as_ref()
+                    .is_some_and(|place| place.root == o.node),
+            };
             if o.options.modal
                 || o.options.dismiss == Dismiss::Manual
                 || (inside && o.options.focus == PopupFocus::KeepOwner)

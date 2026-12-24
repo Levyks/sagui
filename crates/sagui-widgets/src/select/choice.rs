@@ -6,7 +6,7 @@ use std::{borrow::Cow, hash::Hash};
 /// [`select_of`](crate::select_of) needs no closures. Strings, `&'static str`
 /// and the integer types implement it, with the value as its own key.
 ///
-/// For a type from another crate, use [`select`](crate::select) with closures.
+/// For a type from another crate, use [`select`](crate::select()) with closures.
 ///
 /// ```
 /// use sagui_core::reactive::signal;

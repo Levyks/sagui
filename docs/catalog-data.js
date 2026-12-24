@@ -254,9 +254,9 @@ multi_line_text_box(notes)
         slot: 58,
         code: `let xml = signal(r#"<Request id="{{requestId}}">...</Request>"#.to_owned());
 
-multi_line_text_box(xml)
-    .language(SyntaxLanguage::Xml)
-    .line_numbers(true)
+code_box(xml)
+    .language(syntax::XML)
+    .highlight_placeholders(true)
     .size(460.0, 160.0)`
       },
       {
@@ -264,8 +264,9 @@ multi_line_text_box(xml)
         slot: 59,
         code: `let response = signal(soap_response);
 
-multi_line_text_box(response)
-    .language(SyntaxLanguage::Xml)
+code_box(response)
+    .language(syntax::XML)
+    .line_numbers(false)
     .read_only(true)
     .word_wrap(true)
     .size(460.0, 120.0)`

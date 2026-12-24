@@ -169,6 +169,10 @@ pub(super) struct TreeWidget {
     dispatcher: Option<UiDispatcher>,
     /// The state of loading the top rows, shown after the last one.
     pub(super) footer: Option<Note>,
+    /// A state for a view of the application, in place of the footer's note,
+    /// and that view once mounted.
+    own: Option<Note>,
+    own_view: Option<(Note, NodeId)>,
     pub(super) current: Option<usize>,
     pub(super) scroll: f64,
     pub(super) height: f64,
@@ -223,6 +227,8 @@ pub(super) fn insert(
             seen: None,
             dispatcher: ui_dispatcher(),
             footer: None,
+            own: None,
+            own_view: None,
             current: None,
             scroll: 0.,
             height: 0.,
@@ -337,6 +343,15 @@ impl TreeWidget {
             Status::Ready => self.model.flat.is_empty().then_some(Note::Empty),
             Status::Idle => None,
         };
+        let (views, rows) = (&self.options.status, self.model.flat.len());
+        self.own = self.footer.take_if(|note| {
+            rows == 0
+                && match note {
+                    Note::Empty => views.empty.is_some(),
+                    Note::Loading => views.loading.is_some(),
+                    Note::Failed(_) => views.failed.is_some(),
+                }
+        });
         if top {
             self.scroll = 0.;
             self.link.user_scrolled(Point::ZERO, self.max_offset());
@@ -754,6 +769,15 @@ impl TreeWidget {
         if self.options.activate_on_click {
             self.activate(i);
         }
+        self.expand_clicked(i);
+    }
+
+    /// What `expand_on_click` adds to a click on a row's name.
+    fn expand_clicked(&mut self, i: usize) {
+        if self.options.expand_on_click {
+            let open = self.model.entries[i].open;
+            self.set_open(i, !open);
+        }
     }
 
     pub(super) fn max_offset(&self) -> Point {
@@ -802,10 +826,7 @@ impl TreeWidget {
         } else {
             theme.typography.body.weight
         };
-        FontSpec {
-            weight,
-            ..Default::default()
-        }
+        FontSpec::new(Default::default(), weight)
     }
 
     /// Shortens the label of `i` to `width`, or keeps the one from `before`.
@@ -856,8 +877,49 @@ impl TreeWidget {
         label
     }
 
+    /// Mounts the application's view of the state, in the middle of the tree.
+    fn place_own(&mut self, cx: &mut TreeLayoutCx<'_>, bounds: Rect) -> bool {
+        let Some(note) = &self.own else {
+            self.own_view = None;
+            return false;
+        };
+        let id = match &self.own_view {
+            Some((shown, id)) if shown == note => *id,
+            _ => {
+                let views = &self.options.status;
+                let id = match note {
+                    Note::Empty => views.empty.as_ref().map(|make| cx.mount_child(&**make)),
+                    Note::Loading => views.loading.as_ref().map(|make| cx.mount_child(&**make)),
+                    Note::Failed(message) => views.failed.as_ref().map(|make| {
+                        let message = if message.is_empty() {
+                            self.strings.failed.clone()
+                        } else {
+                            message.clone()
+                        };
+                        let retry = self.items.retrier();
+                        cx.mount_child(|| make(message, retry))
+                    }),
+                };
+                let Some(id) = id else { return false };
+                self.own_view = Some((note.clone(), id));
+                id
+            }
+        };
+        let size = cx.measure_child(id, BoxConstraints::new(Size::ZERO, bounds.size()));
+        cx.arrange_child(id, Rect::from_center_size(bounds.center(), size));
+        self.mounted.clear();
+        self.view_rows.clear();
+        self.placed = None;
+        self.leaving = 1;
+        cx.realize(vec![id]);
+        true
+    }
+
     /// Mounts the views of the rows in sight and fits their labels.
     fn place(&mut self, cx: &mut TreeLayoutCx<'_>, bounds: Rect) {
+        if self.place_own(cx, bounds) {
+            return;
+        }
         let theme = *cx.theme();
         let views = self.options.has_row || self.options.has_trailing;
         // Without views of its own a row only has its label to shorten, which a
@@ -1000,6 +1062,7 @@ impl TreeWidget {
                 Key::Enter => {
                     self.select(p, modifiers);
                     self.activate(i);
+                    self.expand_clicked(i);
                 }
                 Key::Left if open => self.open_branch(i, false, true),
                 Key::Left => {
@@ -1070,6 +1133,9 @@ impl Widget for TreeWidget {
         child >= self.leaving && self.motion.painted().is_some()
     }
     fn hit_test_overlay(&self, b: Rect, p: Point) -> bool {
+        self.bar.hit_track(b, p, self.scroll, self.content_height())
+    }
+    fn keeps_focus_on_press(&self, p: Point, b: Rect) -> bool {
         self.bar.hit_track(b, p, self.scroll, self.content_height())
     }
     fn claims_touch_drag(&self, p: Point, _: f64, _: f64, b: Rect) -> bool {
@@ -1261,6 +1327,10 @@ impl Widget for TreeWidget {
                     if click_count == clicks {
                         self.activate(i);
                     }
+                    // Last: it moves the rows below.
+                    if click_count == 1 {
+                        self.expand_clicked(i);
+                    }
                 }
                 // Custom and trailing views show the row's state.
                 cx.request_layout();
@@ -1359,6 +1429,7 @@ impl Widget for TreeWidget {
                 if self.options.activate_on_click {
                     self.activate(i);
                 }
+                self.expand_clicked(i);
             }
             _ => return,
         }

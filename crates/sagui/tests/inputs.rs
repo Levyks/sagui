@@ -1,11 +1,12 @@
 #![cfg(feature = "headless")]
 //! Text, number and multiline inputs, and the form contract.
 
+#[cfg(feature = "locale-pt-br")]
+use sagui::core::localization::{Localization, Message, packs};
 use sagui::widgets::form::{FormState, submit_button};
 use sagui::{
     core::{
         accesskit::{Action, Invalid, Role},
-        localization::{Localization, Message, packs},
         render::RenderCommand,
         style::Density,
     },
@@ -40,6 +41,14 @@ fn description(ui: &mut TestApp, label: &str) -> Option<String> {
         .node
         .description()
         .map(str::to_owned)
+}
+
+/// Goes into the field and out again: "required" waits for that outside a form.
+#[cfg(feature = "locale-pt-br")]
+fn visit(ui: &mut TestApp, label: &str) {
+    ui.input(label).click();
+    // A press on the empty space under the fields.
+    ui.click_at(Point::new(5.0, 250.0));
 }
 
 fn is_invalid(ui: &mut TestApp, label: &str) -> bool {
@@ -474,6 +483,7 @@ fn built_in_and_message_errors_follow_the_locale() {
                     }))),
             ]
         });
+    visit(&mut ui, "Nome");
     ui.expect_text("Este campo é obrigatório");
     ui.expect_text("locale pt-BR");
 }
@@ -552,7 +562,7 @@ fn an_async_check_is_debounced_blocks_submit_and_ignores_stale_answers() {
 
 #[test]
 fn inputs_take_their_sizes_from_the_theme() {
-    let theme = Theme::indigo().configure(|t| {
+    let theme = Theme::sagui().configure(|t| {
         t.input.height = 60.0;
         t.input.padding_x = 30.0;
         t.typography.body.size = 20.0;
@@ -593,6 +603,7 @@ fn the_derived_required_rule_follows_the_locale() {
                     .validation_error(move || account.with(|a| a.field_error("name")))
             ]
         });
+    visit(&mut ui, "Nome");
     ui.expect_text("Este campo é obrigatório");
 }
 
@@ -712,6 +723,7 @@ fn a_validated_signal_can_name_a_message() {
     let mut ui = TestApp::builder()
         .locale(packs::brazilian_portuguese())
         .mount(|| col![text_input(&name).label("Nome")]);
+    visit(&mut ui, "Nome");
     ui.expect_text("Este campo é obrigatório");
 }
 
@@ -750,13 +762,11 @@ fn prose_wraps_and_code_does_not() {
             multi_line_text_box(signal(long.clone()))
                 .rows(1, 20)
                 .accessible_label("Prose"),
-            multi_line_text_box(signal(long.clone()))
+            code_box(signal(long.clone()))
                 .rows(1, 20)
-                .line_numbers(true)
                 .accessible_label("Code"),
-            multi_line_text_box(signal(long.clone()))
+            code_box(signal(long.clone()))
                 .rows(1, 20)
-                .line_numbers(true)
                 .word_wrap(true)
                 .accessible_label("Wrapped code"),
         ]

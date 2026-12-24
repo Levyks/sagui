@@ -46,6 +46,8 @@ when the keys ask for something not allowed, the first of move, copy and link th
 source and target share is used. A plus or an arrow by the pointer marks copy and link.
 
 A view is never dropped into itself. The innermost target that takes the value wins.
+A widget that drags one of the items it draws can let `on_drop` views inside itself
+take it, with `DragSource::into_own_view`.
 
 While a drag rests near the edge of a `scroll_viewer`, it scrolls, faster nearer the
 edge.
@@ -161,6 +163,66 @@ that only the loader knows of is not announced until the tree is given new items
 
 Screen readers are told the new position, in the app's language, once the list shows
 it. A move your code ignores says nothing.
+
+## Moving tabs between strips
+
+For split groups, as in a code editor, connect the strips. `examples/split_tabs.rs`
+is a complete one.
+
+```rust,ignore
+let link = tab_link(move |m: TabMove<u32>| {
+    groups.update(|groups| {
+        m.apply(groups, |file| *file);
+    })
+});
+hsplitter(
+    ratio,
+    pane(0).on_reorder(..).linked(&link, 0),
+    pane(1).on_reorder(..).linked(&link, 1),
+)
+```
+
+`TabMove` has the `key`, the strips it goes `from` and `to`, and `at`: the neighbour
+and the side, or `None` for an empty strip. It is reported once and nothing changes
+until your data does. `apply` works on one `Vec` for each strip, by position. If strips
+can be removed, positions shift: name each strip by an id that stays with it, and use
+`take_from` and `insert_into`. Neither loses or duplicates an item: `apply` returns
+`false`, and `insert_into` gives the item back, when the target already has the key.
+
+After a move your data shows, the other strip selects the tab and takes the focus. A
+move you ignore changes nothing. Moves inside one strip are not reported to the link:
+they are `on_reorder`'s, and without it a drop in the tab's own strip does nothing.
+Only strips of the same link take each other's tabs. An empty strip keeps its height
+and takes a tab.
+
+| Way | How |
+| --- | --- |
+| Pointer | Drag a header onto the other strip |
+| Finger | The same, after a long press |
+| Keyboard | Ctrl+Alt+PageDown and PageUp (Cmd+Option on macOS) on the selected tab: to the end of the next or previous strip |
+| Screen reader | "Move to the next tab group" and "Move to the previous tab group" on a tab |
+
+Next and previous follow reading order on screen, top to bottom and then left to
+right. A strip that is hidden or disabled is passed over. The actions are offered when
+there is another strip in that direction, even a hidden one, and then do nothing if
+none there is visible.
+
+**Splitting.** A dragged tab carries a `TabDrag`, with its `key` and the strip it is
+`from`, which your own drop targets read, on its own page too:
+
+```rust,ignore
+edge.on_drop(move |tab: TabDrag<u32>, info| split(tab.key, tab.from))
+```
+
+**State.** The page of a moved tab is built again in the other strip, so linked strips
+need `keyed_tabs` or `tab_factory_item`; `tab_item` cannot rebuild its page. Your
+signals are kept. What lives only in the page's widgets starts over, such as scroll
+positions, undo history, a text cursor and which expanders are open. The other pages
+of both strips are kept. Strips may be built again with a move, for instance when a
+splitter comes or goes, as long as each keeps its id.
+
+When the selected tab leaves a strip, or is closed, the tab that took its place is
+selected, or the last one if it was at the end.
 
 ## Widgets that handle their own rows
 

@@ -7,6 +7,7 @@
 
 use std::fmt;
 
+mod shape;
 #[cfg(not(windows))]
 mod stub;
 #[cfg(windows)]
@@ -16,6 +17,12 @@ mod win32;
 pub use stub::{GdiCanvas, GdiTextMeasurer};
 #[cfg(windows)]
 pub use win32::{GdiCanvas, GdiTextMeasurer, Win32Hdc, Win32Hwnd};
+
+pub use shape::{LineCap, LineJoin, Paint, PathSeg, Shape, Stroke};
+
+/// Or this into a font weight for italic. GDI takes the family's italic face,
+/// or slants the upright one when there is none.
+pub const ITALIC: u16 = 0x8000;
 
 /// Straight-alpha RGBA color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

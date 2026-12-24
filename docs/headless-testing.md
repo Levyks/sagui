@@ -17,7 +17,7 @@ fn save_a_contact() {
     let mut ui = TestApp::builder()
         .size(400, 240)
         .scale(1.25)
-        .theme(Theme::indigo().dark())
+        .theme(Theme::sagui().dark())
         .mount(|| {
             let name = signal(String::new());
             let saved = signal(false);
@@ -50,7 +50,8 @@ Use `button`, `input`, `checkbox`, `tab`, `tree_item`, `row`, `cell`, `option`, 
 
 - Use `ui.tree_item("Odin F40").tree_item("Read").check()` for repeating names.
 - Use `ui.by_test_id("account").button("Save").click()` with a matching `.test_id("account")` on a container. Keep the ID independent of translations.
-- Use `ui.by_text("Saved").expect_visible()` for content. The accessible label can contain multiple wrapped lines. The fallback for custom paint matches individual recorded commands.
+- Use `ui.expect_text("Saved")` for content. The accessible label can contain multiple wrapped lines. It fails for text that is painted but carried by no node of the semantic tree, since assistive technology does not get it.
+- `ui.by_text("Saved")` also finds such painted text, command by command, to look at it or click it.
 - Use `ui.text_runs()` for command-level text, owner node, measured line box and effective clip. `drawn_texts()` includes clipped commands. Neither a command nor an accessible name by itself proves that a pixel was visible.
 
 A click targets a point inside the visible bounds and checks hit testing. A covered, disabled or offscreen target fails. Call `scroll_into_view()` explicitly to reveal a descendant or a uniquely named item in an expanded virtual tree, typed table or list. Expand collapsed ancestors first. For accessibility-specific tests, `perform(action)` routes an AccessKit request directly.

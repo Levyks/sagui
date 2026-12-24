@@ -73,6 +73,10 @@ impl<T: ViewTuple> View for ToolBar<T> {
 }
 
 impl Widget for ToolBarWidget {
+    fn keeps_focus_on_press(&self, _pos: Point, _bounds: Rect) -> bool {
+        true
+    }
+
     fn measure(
         &mut self,
         cx: &mut TreeLayoutCx<'_>,

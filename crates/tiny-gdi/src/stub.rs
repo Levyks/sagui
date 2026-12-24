@@ -49,6 +49,14 @@ impl GdiCanvas {
         _color: Rgba,
     ) {
     }
+    pub fn fill_shape(&mut self, _shape: &crate::Shape<'_>, _paint: &crate::Paint<'_>) {}
+    pub fn stroke_shape(
+        &mut self,
+        _shape: &crate::Shape<'_>,
+        _paint: &crate::Paint<'_>,
+        _stroke: &crate::Stroke<'_>,
+    ) {
+    }
     pub fn flush(&mut self) {}
     pub fn present_to_hwnd(
         &mut self,
@@ -75,6 +83,9 @@ impl GdiTextMeasurer {
         )
     }
     pub fn set_dpi_scale(&self, _dpi_scale: f32) {}
+    pub fn baseline(&self, _font_size: f32, _family: &str, _weight: u16) -> Option<f32> {
+        None
+    }
     pub fn measure_text_styled(
         &self,
         text: &str,

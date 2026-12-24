@@ -48,7 +48,7 @@ fn thumb(ui: &TestApp) -> f64 {
 
 /// The left end of the two DIP line under the chosen tab.
 fn underline(ui: &TestApp) -> f64 {
-    let accent = Theme::indigo().colors.accent;
+    let accent = Theme::sagui().colors.accent;
     ui.commands()
         .iter()
         .find_map(|c| match c {
@@ -64,7 +64,7 @@ fn underline(ui: &TestApp) -> f64 {
 
 #[test]
 fn hover_appears_at_once_and_fades_away() {
-    let theme = Theme::indigo();
+    let theme = Theme::sagui();
     let mut ui = moving(theme, || vstack((button("Go"),)));
     let at = ui.button("Go").bounds().center();
     let rest = fill_at(&ui, at);
@@ -85,7 +85,7 @@ fn hover_appears_at_once_and_fades_away() {
 
 #[test]
 fn a_press_fades_back_to_the_hover_look() {
-    let theme = Theme::indigo();
+    let theme = Theme::sagui();
     let mut ui = moving(theme, || vstack((button("Go"),)));
     let at = ui.button("Go").bounds().center();
     ui.press_at(at);
@@ -104,7 +104,7 @@ fn a_press_fades_back_to_the_hover_look() {
 #[test]
 fn a_switch_thumb_slides_and_turns_back_from_where_it_is() {
     let on = signal(false);
-    let mut ui = moving(Theme::indigo(), move || toggle_switch("Wifi", on));
+    let mut ui = moving(Theme::sagui(), move || toggle_switch("Wifi", on));
     let off_x = thumb(&ui);
     on.set(true);
     ui.pump_frame();
@@ -125,7 +125,7 @@ fn a_switch_thumb_slides_and_turns_back_from_where_it_is() {
 #[test]
 fn the_tab_underline_slides_to_the_chosen_tab() {
     let page = signal(0usize);
-    let mut ui = moving(Theme::indigo(), move || {
+    let mut ui = moving(Theme::sagui(), move || {
         tab_control(
             page,
             vec![
@@ -147,7 +147,7 @@ fn the_tab_underline_slides_to_the_chosen_tab() {
 
 #[test]
 fn the_raised_segment_slides_to_the_chosen_one() {
-    let theme = Theme::indigo();
+    let theme = Theme::sagui();
     let value = signal(0usize);
     let mut ui = moving(theme, move || segmented([0usize, 1], value));
     // The piece is the second fill: the track is the first.
@@ -235,7 +235,7 @@ fn a_window_at_rest_asks_for_no_frame_and_no_timer() {
 #[test]
 fn a_widget_removed_while_moving_leaves_nothing_running() {
     let shown = signal(true);
-    let mut ui = moving(Theme::indigo(), move || {
+    let mut ui = moving(Theme::sagui(), move || {
         switch(
             move || shown.get(),
             |&shown| {
@@ -285,7 +285,7 @@ fn fades(ui: &mut TestApp, at: Point) {
 }
 
 fn near_left<V: View + 'static>(view: impl FnOnce() -> V) -> (TestApp, Point) {
-    let ui = moving(Theme::indigo(), move || vstack((view(),)));
+    let ui = moving(Theme::sagui(), move || vstack((view(),)));
     (ui, Point::new(8.0, 12.0))
 }
 
@@ -480,7 +480,7 @@ fn an_expander_jumps_with_reduced_motion_and_under_held_keys() {
 
 #[test]
 fn the_navigation_pane_slides_open_and_shut() {
-    let mut ui = moving(Theme::indigo(), || {
+    let mut ui = moving(Theme::sagui(), || {
         navigation_view(signal(0), vec![nav_item("Home", button("Page"))])
     });
     let page = |ui: &mut TestApp| ui.button("Page").bounds();
@@ -557,7 +557,7 @@ fn rows_are_drawn_on_their_way_and_answer_where_they_will_be() {
     let reveal = std::rc::Rc::new(RowReveal::default());
     reveal.open(1, 1, 30.0, 90.0);
     let shared = reveal.clone();
-    let mut ui = moving(Theme::indigo(), move || RowsView(shared));
+    let mut ui = moving(Theme::sagui(), move || RowsView(shared));
     let drawn = |ui: &TestApp, name: &str| {
         ui.commands()
             .iter()
@@ -581,7 +581,7 @@ fn rows_are_drawn_on_their_way_and_answer_where_they_will_be() {
 #[test]
 fn a_press_while_the_pane_slides_lands_on_what_is_under_the_pointer() {
     let pressed = signal(0);
-    let mut ui = moving(Theme::indigo(), move || {
+    let mut ui = moving(Theme::sagui(), move || {
         navigation_view(
             signal(0),
             vec![nav_item(

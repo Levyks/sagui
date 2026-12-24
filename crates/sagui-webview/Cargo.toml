@@ -1,0 +1,81 @@
+[package]
+name = "sagui-webview"
+description = "A web page in a sagui layout, drawn by the system's own web engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# A stand-in for the engine in headless tests.
+headless = []
+
+[dependencies]
+sagui-core.workspace = true
+sagui-widgets.workspace = true
+
+# `os-webview` is wry itself; its GTK crates are dependencies of Linux targets only.
+# The default `x11` feature is left for Linux.
+[target.'cfg(windows)'.dependencies]
+wry = { version = "0.58", default-features = false, features = ["os-webview"] }
+# The versions wry links, for the focus events it does not expose.
+webview2-com = "0.39"
+windows = "0.62"
+winit.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# Linux has no engine yet; it would bring GTK in.
+[target.'cfg(target_os = "macos")'.dependencies]
+wry = { version = "0.58", default-features = false, features = ["os-webview"] }
+winit.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+winit.workspace = true
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = [
+    "CssStyleDeclaration",
+    "Document",
+    "Element",
+    "Event",
+    "EventTarget",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "HtmlIFrameElement",
+    "Location",
+    "MessageEvent",
+    "MessagePort",
+    "Node",
+    "Url",
+    "Window",
+] }
+
+[dev-dependencies]
+sagui = { path = "../sagui", default-features = false, features = ["headless", "locale-en"] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+sagui = { path = "../sagui", default-features = false, features = ["winit", "canvas", "locale-en"] }
+
+[target.'cfg(all(unix, not(target_os = "android")))'.dev-dependencies]
+sagui = { path = "../sagui", default-features = false, features = ["winit", "sw", "a11y", "locale-en"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+sagui = { path = "../sagui", default-features = false, features = ["winit", "gdi", "d2d", "a11y", "locale-en"] }
+
+[[example]]
+name = "webview_demo"
+
+[[test]]
+name = "stand_in"
+required-features = ["headless"]

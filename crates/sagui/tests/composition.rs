@@ -211,7 +211,7 @@ fn actions_share_enablement_across_input_routes() {
 }
 #[test]
 fn scoped_theme_updates_do_not_change_siblings() {
-    let theme = signal(Theme::indigo().dark());
+    let theme = signal(Theme::sagui().dark());
     let mut ui = TestHarness::new(col![
         button("One").primary(),
         theme_scope(theme, button("Two").primary()),
@@ -231,13 +231,13 @@ fn scoped_theme_updates_do_not_change_siblings() {
     assert_eq!(
         colors(&ui),
         [
-            Theme::indigo().colors.primary,
-            Theme::indigo().dark().colors.primary
+            Theme::sagui().colors.primary,
+            Theme::sagui().dark().colors.primary
         ]
     );
-    theme.set(Theme::indigo().density(sagui::core::style::Density::Touch));
+    theme.set(Theme::sagui().density(sagui::core::style::Density::Touch));
     ui.pump_frame();
-    assert_eq!(colors(&ui), [Theme::indigo().colors.primary; 2]);
+    assert_eq!(colors(&ui), [Theme::sagui().colors.primary; 2]);
     assert_eq!(ui.button("Two").bounds().height(), 44.);
 }
 
@@ -266,9 +266,10 @@ fn dynamic_keyed_tabs_keep_visible_selection_and_live_pages() {
     assert_eq!(builds.get(), 3);
     ui.expect_text("Contents 2");
     assert_eq!(selected.get(), Some(2));
+    // The selected tab was last: the one before it takes over.
     rows.set(vec![3, 1]);
     ui.pump_frame();
-    assert_eq!(selected.get(), Some(3));
+    assert_eq!(selected.get(), Some(1));
     rows.set(Vec::new());
     ui.pump_frame();
     assert_eq!(selected.get(), None);
@@ -354,7 +355,7 @@ fn responsive_locale_matrix() {
     use sagui::localization::packs;
     for width in [320, 480, 800, 1280] {
         for scale in [1., 1.25, 1.5, 2.] {
-            for theme in [Theme::indigo(), Theme::indigo().dark()] {
+            for theme in [Theme::sagui(), Theme::sagui().dark()] {
                 for (locale, title, save) in [
                     (packs::english(), "Settings", "Save"),
                     (packs::brazilian_portuguese(), "Configurações", "Salvar"),

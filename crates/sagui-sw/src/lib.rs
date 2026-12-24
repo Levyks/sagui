@@ -9,7 +9,7 @@ use sagui_core::render::{RenderCommand, RenderList, Renderer};
 use sagui_core::style::FontSpec;
 use std::sync::Arc;
 use swash::scale::{Render, ScaleContext, Source};
-use swash::zeno::Format;
+use swash::zeno::{Angle, Format, Transform as GlyphTransform};
 use tiny_skia::{
     Color as SkColor, FillRule, Mask, Paint, Path, PathBuilder, Pixmap, Stroke, Transform,
 };
@@ -17,8 +17,8 @@ use tiny_skia::{
 pub use {softbuffer, tiny_skia};
 
 pub use sagui_core::render::text_service::{
-    FontData, SwashTextMeasurer, load_bold_system_font, load_default_system_font,
-    load_monospace_system_font,
+    FontData, ITALIC_SKEW_DEGREES, SwashTextMeasurer, load_bold_system_font,
+    load_default_system_font, load_monospace_system_font,
 };
 
 struct CachedGlyph {
@@ -358,6 +358,7 @@ impl SoftwareRenderer {
                     self.dpi_scale,
                     clip,
                     color,
+                    spec.italic,
                 );
             }
             return;
@@ -377,12 +378,18 @@ impl SoftwareRenderer {
         }
 
         let size_key = px_size.round().clamp(1.0, 512.0) as u16;
+        let slant = (spec.italic && !font_data.is_italic()).then(|| {
+            let angle = Angle::from_degrees(ITALIC_SKEW_DEGREES);
+            GlyphTransform::skew(angle, Angle::ZERO)
+        });
+        // Sizes stop at 512, which leaves the top bit to tell slanted glyphs apart.
+        let cache_size = size_key | (u16::from(slant.is_some()) << 15);
         let mut cursor_x = x * self.dpi_scale;
         let baseline_y = y as f32 * scale + ascent;
         let pixels = self.pixmap.pixels_mut();
 
         for (gid, advance) in font_data.glyphs(text, font_size) {
-            let key = (font_key, gid, size_key);
+            let key = (font_key, gid, cache_size);
             if self.glyph_cache.len() >= 2048 || self.glyph_bytes >= 8 * 1024 * 1024 {
                 self.glyph_cache.clear();
                 self.glyph_bytes = 0;
@@ -396,6 +403,7 @@ impl SoftwareRenderer {
                     .build();
                 let image = Render::new(&[Source::Outline])
                     .format(Format::Alpha)
+                    .transform(slant)
                     .render(&mut scaler, gid)?;
                 self.glyph_bytes += image.data.len();
                 Some(CachedGlyph {

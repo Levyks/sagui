@@ -321,6 +321,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
     /// Reads the current rows. Tracked, like a signal. Do not call back into the
     /// engine from `f`.
     pub fn with<R>(&self, f: impl FnOnce(Rows<'_, T, K>) -> R) -> R {
+        // A shell around `read`: there are many closures and every item type
+        // would repeat the rest for each of them.
+        let (mut f, mut result) = (Some(f), None);
+        self.read(&mut |rows| result = f.take().map(|f| f(rows)));
+        result.expect("a source reads its items once")
+    }
+
+    fn read(&self, f: &mut dyn FnMut(Rows<'_, T, K>)) {
         let _ = self.signals.view.get();
         let core = self.core.borrow();
         match &*self.backend {
@@ -756,7 +764,7 @@ impl<'a, T, K: Eq + Hash> Rows<'a, T, K> {
 
     /// The same rows without their items, so that what only needs keys is
     /// compiled once for each key type.
-    fn with_keys<R>(&self, f: impl FnOnce(&RowKeys<'_, K>) -> R) -> R {
+    pub(crate) fn with_keys<R>(&self, f: impl FnOnce(&RowKeys<'_, K>) -> R) -> R {
         let enabled = |row| self.is_enabled(row);
         f(&RowKeys {
             visible: &self.core.view.visible,
@@ -774,24 +782,24 @@ pub(crate) struct RowKeys<'a, K> {
 }
 
 impl<'a, K: Eq + Hash> RowKeys<'a, K> {
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.visible.rows.len()
     }
 
-    fn key(&self, row: usize) -> Option<&'a K> {
+    pub(crate) fn key(&self, row: usize) -> Option<&'a K> {
         let slot = *self.visible.rows.get(row)?;
         self.keys.slots.get(slot as usize)?.as_ref()
     }
 
-    fn position(&self, key: &K) -> Option<usize> {
+    pub(crate) fn position(&self, key: &K) -> Option<usize> {
         self.visible.row_of(*self.keys.by_key.get(key)? as usize)
     }
 
-    fn contains(&self, key: &K) -> bool {
+    pub(crate) fn contains(&self, key: &K) -> bool {
         self.keys.by_key.contains_key(key)
     }
 
-    fn is_enabled(&self, row: usize) -> bool {
+    pub(crate) fn is_enabled(&self, row: usize) -> bool {
         (self.enabled)(row)
     }
 }

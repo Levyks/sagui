@@ -19,13 +19,24 @@ pub fn capture_if_requested<V: View>(width: f64, height: f64, build: impl FnOnce
     let mut tree = UiTree::new();
     tree.set_dpi_scale(scale);
     if args.iter().any(|a| a == "--dark") {
-        tree.set_theme(Theme::indigo().dark());
+        tree.set_theme(Theme::sagui().dark());
     }
     let render = |renderer: &mut dyn FrameRenderer,
                   measurer: Box<dyn sagui_core::render::TextMeasurer>| {
         tree.set_text_measurer(measurer);
         let root = tree.mount(|tree| build().build(tree));
         tree.set_root(root);
+        tree.layout(Size::new(width, height));
+        // `--tabs N` shows the focus where N presses of Tab leave it.
+        let tabs = args
+            .windows(2)
+            .find_map(|a| (a[0] == "--tabs").then(|| a[1].parse().expect("invalid tab count")));
+        for _ in 0..tabs.unwrap_or(0) {
+            tree.dispatch_event(&sagui_core::event::Event::KeyDown {
+                key: Key::Tab,
+                modifiers: Modifiers::empty(),
+            });
+        }
         tree.layout(Size::new(width, height));
         let mut list = RenderList::new();
         tree.paint(&mut list);

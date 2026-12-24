@@ -10,10 +10,12 @@ members = [
     "crates/sagui-winit",
     "crates/sagui-wgpu",
     "crates/sagui-sw",
+    "crates/sagui-canvas",
     "crates/tiny-gdi",
     "crates/sagui-gdi",
     "crates/sagui-d2d",
     "crates/sagui-wasm-demo",
+    "crates/sagui-webview",
 ]
 
 [workspace.package]
@@ -42,6 +44,7 @@ sagui-headless = { path = "crates/sagui-headless", version = "0.4.1", default-fe
 sagui-winit = { path = "crates/sagui-winit", version = "0.4.1", default-features = false }
 sagui-wgpu = { path = "crates/sagui-wgpu", version = "0.4.1" }
 sagui-sw = { path = "crates/sagui-sw", version = "0.4.1" }
+sagui-canvas = { path = "crates/sagui-canvas", version = "0.4.1" }
 sagui-gdi = { path = "crates/sagui-gdi", version = "0.4.1" }
 sagui-d2d = { path = "crates/sagui-d2d", version = "0.4.1" }
 tiny-gdi = { path = "crates/tiny-gdi", version = "0.4.1" }

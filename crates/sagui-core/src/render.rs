@@ -621,6 +621,13 @@ pub trait TextMeasurer {
         };
         Size::new(size.width * widen, size.height)
     }
+
+    /// How far below the top that [`PaintCx::draw_text_styled`] draws at the
+    /// baseline of `font` sits, so that runs of different fonts can share one.
+    /// `None` when the engine cannot tell, and then nothing is moved.
+    fn baseline(&self, _font_size: f64, _font: &FontSpec) -> Option<f64> {
+        None
+    }
 }
 
 impl TextMeasurer for Box<dyn TextMeasurer> {
@@ -639,6 +646,10 @@ impl TextMeasurer for Box<dyn TextMeasurer> {
     fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
         (**self).measure_text_styled(text, font_size, font)
     }
+
+    fn baseline(&self, font_size: f64, font: &FontSpec) -> Option<f64> {
+        (**self).baseline(font_size, font)
+    }
 }
 
 /// Fast approximate text measurer used as a default when no font engine is plugged in.
@@ -654,7 +665,7 @@ impl TextMeasurer for ApproximateTextMeasurer {
 
 /// Shared empty diagnostics snapshot used when a `PaintCx` is built outside a tree
 /// paint pass (tests, custom tooling).
-static DEFAULT_THEME: Theme = Theme::indigo();
+static DEFAULT_THEME: Theme = Theme::sagui();
 
 static EMPTY_STATS: crate::diagnostics::FramePerformanceStats =
     crate::diagnostics::FramePerformanceStats::const_empty();

@@ -7,30 +7,41 @@
 #[cfg(windows)]
 mod win32 {
     use rustc_hash::FxHashMap;
-    use sagui_core::color::Color;
-    use sagui_core::geometry::{Rect, Size};
-    use sagui_core::render::{FrameError, RenderCommand, RenderList, Renderer, TextMeasurer};
+    use sagui_core::color::{Brush, Color, StrokeLineCap, StrokeLineJoin, StrokeStyle};
+    use sagui_core::geometry::{Point, Rect, Size};
+    use sagui_core::render::{
+        FillRule, FrameError, PathGeometry, PathOp, RenderCommand, RenderList, Renderer,
+        TextMeasurer,
+    };
     use sagui_core::style::{FontFamily, FontSpec, FontWeight};
     use std::cell::RefCell;
     use windows::Foundation::Numerics::Vector2 as D2D_POINT_2F;
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Direct2D::Common::{
         D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_PREMULTIPLIED,
-        D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
+        D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
+        D2D1_FIGURE_END_OPEN, D2D1_FILL_MODE_ALTERNATE, D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP,
+        D2D1_PIXEL_FORMAT,
     };
     use windows::Win32::Graphics::Direct2D::{
         D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_CLIP,
-        D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES,
-        D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
-        D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE, D2D1CreateFactory, ID2D1Factory,
-        ID2D1HwndRenderTarget, ID2D1SolidColorBrush,
+        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_CAP_STYLE_FLAT,
+        D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_SQUARE, D2D1_DASH_STYLE_CUSTOM, D2D1_DASH_STYLE_SOLID,
+        D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
+        D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2,
+        D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LINE_JOIN_BEVEL, D2D1_LINE_JOIN_MITER_OR_BEVEL,
+        D2D1_LINE_JOIN_ROUND, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
+        D2D1_QUADRATIC_BEZIER_SEGMENT, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
+        D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT,
+        D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE, D2D1CreateFactory,
+        ID2D1Brush, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1PathGeometry, ID2D1RenderTarget,
+        ID2D1SolidColorBrush, ID2D1StrokeStyle,
     };
     use windows::Win32::Graphics::DirectWrite::{
-        DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-        DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        DWRITE_MEASURING_MODE_NATURAL, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory,
-        IDWriteFactory, IDWriteTextFormat,
+        DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_ITALIC,
+        DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL, DWRITE_WORD_WRAPPING_NO_WRAP,
+        DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
     };
     use windows::Win32::Graphics::Dxgi::Common::{
         DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
@@ -63,7 +74,7 @@ mod win32 {
         dwrite: &IDWriteFactory,
         family_name: &str,
         font_size: f32,
-        weight: FontWeight,
+        (weight, italic): (FontWeight, bool),
         language_tag: &str,
     ) -> Option<IDWriteTextFormat> {
         let family = HSTRING::from(family_name);
@@ -80,7 +91,12 @@ mod win32 {
                     &family,
                     None,
                     weight,
-                    DWRITE_FONT_STYLE_NORMAL,
+                    // DirectWrite slants a family with no italic face.
+                    if italic {
+                        DWRITE_FONT_STYLE_ITALIC
+                    } else {
+                        DWRITE_FONT_STYLE_NORMAL
+                    },
                     DWRITE_FONT_STRETCH_NORMAL,
                     font_size.max(1.0),
                     &locale,
@@ -93,12 +109,15 @@ mod win32 {
         Some(fmt)
     }
 
+    /// Family, size in tenths, weight and italic.
+    type FormatKey = (String, u32, (FontWeight, bool));
+
     /// `sagui_core::render::TextMeasurer` backed by DirectWrite (`IDWriteTextLayout`).
     pub struct D2dTextMeasurer {
         dwrite: Option<IDWriteFactory>,
         default_family: String,
         language_tag: String,
-        formats: RefCell<FxHashMap<(String, u32, FontWeight), IDWriteTextFormat>>,
+        formats: RefCell<FxHashMap<FormatKey, IDWriteTextFormat>>,
     }
 
     impl Default for D2dTextMeasurer {
@@ -138,7 +157,8 @@ mod win32 {
         }
 
         fn measure_text(&self, text: &str, font_size: f64) -> Size {
-            self.measure_with(text, font_size, &self.default_family, FontWeight::Normal)
+            let style = (FontWeight::Normal, false);
+            self.measure_with(text, font_size, &self.default_family, style)
         }
 
         fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
@@ -147,7 +167,34 @@ mod win32 {
                 FontFamily::Monospace => "Consolas",
                 FontFamily::Named(n) => n.as_ref(),
             };
-            self.measure_with(text, font_size, family, font.weight)
+            self.measure_with(text, font_size, family, (font.weight, font.italic))
+        }
+
+        fn baseline(&self, font_size: f64, font: &FontSpec) -> Option<f64> {
+            let family = match &font.family {
+                FontFamily::System => self.default_family.as_str(),
+                FontFamily::Monospace => "Consolas",
+                FontFamily::Named(n) => n.as_ref(),
+            };
+            let dwrite = self.dwrite.as_ref()?;
+            let format = create_text_format(
+                dwrite,
+                family,
+                font_size as f32,
+                (font.weight, font.italic),
+                &self.language_tag,
+            )?;
+            let wide: Vec<u16> = "Ag".encode_utf16().collect();
+            let mut lines = [Default::default()];
+            let mut count = 0;
+            unsafe {
+                let layout = dwrite
+                    .CreateTextLayout(&wide, &format, 100_000.0, 100_000.0)
+                    .ok()?;
+                layout.GetLineMetrics(Some(&mut lines), &mut count).ok()?;
+            }
+            let line: windows::Win32::Graphics::DirectWrite::DWRITE_LINE_METRICS = lines[0];
+            Some(f64::from(line.baseline))
         }
     }
 
@@ -157,7 +204,7 @@ mod win32 {
             text: &str,
             font_size: f64,
             family: &str,
-            weight: FontWeight,
+            style: (FontWeight, bool),
         ) -> Size {
             if text.is_empty() {
                 return Size::new(0.0, font_size * 1.3);
@@ -171,14 +218,14 @@ mod win32 {
             let key = (
                 family.to_owned(),
                 (font_size * 10.0).round().max(10.0) as u32,
-                weight,
+                style,
             );
             let fmt = {
                 let mut cache = self.formats.borrow_mut();
                 if let Some(existing) = cache.get(&key) {
                     existing.clone()
                 } else if let Some(created) =
-                    create_text_format(dwrite, family, font_size as f32, weight, &self.language_tag)
+                    create_text_format(dwrite, family, font_size as f32, style, &self.language_tag)
                 {
                     if cache.len() >= 128 {
                         cache.clear();
@@ -221,7 +268,7 @@ mod win32 {
         brush: Option<ID2D1SolidColorBrush>,
         default_family: String,
         language_tag: String,
-        formats: FxHashMap<(String, u32, FontWeight), IDWriteTextFormat>,
+        formats: FxHashMap<FormatKey, IDWriteTextFormat>,
         width: u32,
         height: u32,
         dpi_scale: f64,
@@ -372,23 +419,218 @@ mod win32 {
             &mut self,
             family: &str,
             font_size: f32,
-            weight: FontWeight,
+            style: (FontWeight, bool),
         ) -> Option<IDWriteTextFormat> {
             let key = (
                 family.to_owned(),
                 (font_size * 10.0).round().max(10.0) as u32,
-                weight,
+                style,
             );
             if let Some(fmt) = self.formats.get(&key) {
                 return Some(fmt.clone());
             }
             let created =
-                create_text_format(&self.dwrite, family, font_size, weight, &self.language_tag)?;
+                create_text_format(&self.dwrite, family, font_size, style, &self.language_tag)?;
             if self.formats.len() >= 128 {
                 self.formats.clear();
             }
             self.formats.insert(key, created.clone());
             Some(created)
+        }
+
+        /// The brush to draw `paint` with, or `None` when there is nothing to
+        /// see. `solid` is reused for plain colors.
+        fn paint(
+            &mut self,
+            rt: &ID2D1RenderTarget,
+            solid: &ID2D1SolidColorBrush,
+            paint: &Brush,
+        ) -> Option<ID2D1Brush> {
+            let stops = match paint {
+                Brush::Solid(color) => {
+                    if color.a == 0 {
+                        return None;
+                    }
+                    unsafe { solid.SetColor(&to_d2d_color(*color)) };
+                    return solid.cast().ok();
+                }
+                Brush::LinearGradient(g) => &g.stops,
+                Brush::RadialGradient(g) => &g.stops,
+            };
+            if stops.is_empty() {
+                return None;
+            }
+            let stops: Vec<D2D1_GRADIENT_STOP> = stops
+                .iter()
+                .map(|s| D2D1_GRADIENT_STOP {
+                    position: s.offset,
+                    color: to_d2d_color(s.color),
+                })
+                .collect();
+            let at = |p: Point| D2D_POINT_2F {
+                x: p.x as f32,
+                y: p.y as f32,
+            };
+            let made: windows::core::Result<ID2D1Brush> = unsafe {
+                rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                    .and_then(|stops| match paint {
+                        Brush::RadialGradient(g) => rt
+                            .CreateRadialGradientBrush(
+                                &D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                                    center: at(g.center),
+                                    gradientOriginOffset: D2D_POINT_2F { x: 0.0, y: 0.0 },
+                                    radiusX: g.radius as f32,
+                                    radiusY: g.radius as f32,
+                                },
+                                None,
+                                &stops,
+                            )?
+                            .cast(),
+                        Brush::LinearGradient(g) => rt
+                            .CreateLinearGradientBrush(
+                                &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                                    startPoint: at(g.start),
+                                    endPoint: at(g.end),
+                                },
+                                None,
+                                &stops,
+                            )?
+                            .cast(),
+                        Brush::Solid(_) => solid.cast(),
+                    })
+            };
+            if made.is_err() {
+                self.failure = Some(FrameError::Retry("Direct2D gradient brush"));
+            }
+            made.ok()
+        }
+
+        /// `path` as Direct2D takes it, without points which are not finite.
+        /// With `dots`, a contour of a single point gets a line of no length,
+        /// so that round caps show it.
+        fn geometry(
+            &mut self,
+            path: &PathGeometry,
+            rule: FillRule,
+            dots: bool,
+        ) -> Option<ID2D1PathGeometry> {
+            let at = |p: Point| D2D_POINT_2F {
+                x: p.x as f32,
+                y: p.y as f32,
+            };
+            let made = unsafe {
+                self.factory.CreatePathGeometry().and_then(|geometry| {
+                    let sink = geometry.Open()?;
+                    sink.SetFillMode(if rule == FillRule::EvenOdd {
+                        D2D1_FILL_MODE_ALTERNATE
+                    } else {
+                        D2D1_FILL_MODE_WINDING
+                    });
+                    // Where a segment without a MoveTo starts: the origin, or
+                    // after Close the start of the closed contour.
+                    let (mut start, mut open, mut empty) = (Point::ORIGIN, false, false);
+                    let begin = |p: Point| sink.BeginFigure(at(p), D2D1_FIGURE_BEGIN_FILLED);
+                    let end = |empty: bool, start: Point, how| {
+                        if empty && dots {
+                            sink.AddLine(at(start));
+                        }
+                        sink.EndFigure(how);
+                    };
+                    for &op in &path.ops {
+                        let (a, b, to) = match op {
+                            PathOp::MoveTo(p) | PathOp::LineTo(p) => (p, p, p),
+                            PathOp::QuadTo(c, p) => (c, c, p),
+                            PathOp::CubicTo(c, d, p) => (c, d, p),
+                            PathOp::Close => (start, start, start),
+                        };
+                        if !(a.is_finite() && b.is_finite() && to.is_finite()) {
+                            continue;
+                        }
+                        match op {
+                            PathOp::MoveTo(_) => {
+                                if open {
+                                    end(empty, start, D2D1_FIGURE_END_OPEN);
+                                }
+                                (start, open, empty) = (to, true, true);
+                                begin(to);
+                                continue;
+                            }
+                            PathOp::Close => {
+                                if open {
+                                    end(empty, start, D2D1_FIGURE_END_CLOSED);
+                                    open = false;
+                                }
+                                continue;
+                            }
+                            _ => {}
+                        }
+                        if !open {
+                            begin(start);
+                            open = true;
+                        }
+                        empty = false;
+                        match op {
+                            PathOp::QuadTo(..) => {
+                                sink.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
+                                    point1: at(a),
+                                    point2: at(to),
+                                });
+                            }
+                            PathOp::CubicTo(..) => sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                                point1: at(a),
+                                point2: at(b),
+                                point3: at(to),
+                            }),
+                            _ => sink.AddLine(at(to)),
+                        }
+                    }
+                    if open {
+                        end(empty, start, D2D1_FIGURE_END_OPEN);
+                    }
+                    sink.Close()?;
+                    Ok(geometry)
+                })
+            };
+            if made.is_err() {
+                self.failure = Some(FrameError::Retry("Direct2D path geometry"));
+            }
+            made.ok()
+        }
+
+        /// Caps, joins and dashes. `None` would be flat caps and miters which
+        /// are cut off at the limit instead of beveled.
+        fn stroke_style(&self, style: &StrokeStyle) -> Option<ID2D1StrokeStyle> {
+            let cap = match style.cap {
+                StrokeLineCap::Flat => D2D1_CAP_STYLE_FLAT,
+                StrokeLineCap::Round => D2D1_CAP_STYLE_ROUND,
+                StrokeLineCap::Square => D2D1_CAP_STYLE_SQUARE,
+            };
+            // Direct2D counts dashes in stroke widths, and an odd pattern twice
+            // over has the meaning of swapping dashes and gaps on every repeat.
+            let pattern = &style.dash_pattern;
+            let dashes: Vec<f32> = (0..1 + pattern.len() % 2)
+                .flat_map(|_| pattern)
+                .map(|d| (d.max(0.15 / self.dpi_scale) / style.width) as f32)
+                .collect();
+            let properties = D2D1_STROKE_STYLE_PROPERTIES {
+                startCap: cap,
+                endCap: cap,
+                dashCap: cap,
+                lineJoin: match style.join {
+                    StrokeLineJoin::Miter => D2D1_LINE_JOIN_MITER_OR_BEVEL,
+                    StrokeLineJoin::Round => D2D1_LINE_JOIN_ROUND,
+                    StrokeLineJoin::Bevel => D2D1_LINE_JOIN_BEVEL,
+                },
+                miterLimit: 4.0,
+                dashStyle: if dashes.is_empty() {
+                    D2D1_DASH_STYLE_SOLID
+                } else {
+                    D2D1_DASH_STYLE_CUSTOM
+                },
+                dashOffset: 0.0,
+            };
+            let dashes = (!dashes.is_empty()).then_some(dashes.as_slice());
+            unsafe { self.factory.CreateStrokeStyle(&properties, dashes).ok() }
         }
     }
 
@@ -447,8 +689,6 @@ mod win32 {
                 return;
             };
             for cmd in list.commands() {
-                let lowered = cmd.raster_fallback(self.width, self.height, self.dpi_scale);
-                let cmd = lowered.as_ref().unwrap_or(cmd);
                 match cmd {
                     RenderCommand::PushClip(rect) => unsafe {
                         rt.PushAxisAlignedClip(&to_d2d_rect(*rect), D2D1_ANTIALIAS_MODE_ALIASED);
@@ -457,20 +697,17 @@ mod win32 {
                         rt.PopAxisAlignedClip();
                     },
                     RenderCommand::FillRect { rect, brush: b } => {
-                        let color = b.primary_color();
-                        if color.a == 0 {
+                        let Some(brush) = self.paint(&rt, &brush, b) else {
                             continue;
-                        }
+                        };
                         unsafe {
-                            brush.SetColor(&to_d2d_color(color));
                             rt.FillRectangle(&to_d2d_rect(*rect), &brush);
                         }
                     }
                     RenderCommand::FillRoundedRect { rect, brush: b } => {
-                        let color = b.primary_color();
-                        if color.a == 0 {
+                        let Some(brush) = self.paint(&rt, &brush, b) else {
                             continue;
-                        }
+                        };
                         let rad = rect.radii().top_left as f32;
                         let rr = D2D1_ROUNDED_RECT {
                             rect: to_d2d_rect(rect.rect()),
@@ -478,7 +715,6 @@ mod win32 {
                             radiusY: rad,
                         };
                         unsafe {
-                            brush.SetColor(&to_d2d_color(color));
                             rt.FillRoundedRectangle(&rr, &brush);
                         }
                     }
@@ -487,14 +723,15 @@ mod win32 {
                         brush: b,
                         width,
                     } => {
-                        let color = b.primary_color();
-                        if color.a == 0 || *width <= 0.0 {
+                        if *width <= 0.0 {
                             continue;
                         }
+                        let Some(brush) = self.paint(&rt, &brush, b) else {
+                            continue;
+                        };
                         let half = *width * 0.5;
                         let inset = rect.inset(-half);
                         unsafe {
-                            brush.SetColor(&to_d2d_color(color));
                             rt.DrawRectangle(&to_d2d_rect(inset), &brush, *width as f32, None);
                         }
                     }
@@ -503,10 +740,12 @@ mod win32 {
                         brush: b,
                         width,
                     } => {
-                        let color = b.primary_color();
-                        if color.a == 0 || *width <= 0.0 {
+                        if *width <= 0.0 {
                             continue;
                         }
+                        let Some(brush) = self.paint(&rt, &brush, b) else {
+                            continue;
+                        };
                         let half = *width * 0.5;
                         let inset = rect.rect().inset(-half);
                         let rad = (rect.radii().top_left - half).max(0.0) as f32;
@@ -516,7 +755,6 @@ mod win32 {
                             radiusY: rad,
                         };
                         unsafe {
-                            brush.SetColor(&to_d2d_color(color));
                             rt.DrawRoundedRectangle(&rr, &brush, *width as f32, None);
                         }
                     }
@@ -589,8 +827,33 @@ mod win32 {
                             rt.DrawEllipse(&ellipse, &brush, *width as f32, None);
                         }
                     }
-                    RenderCommand::FillPath { .. } | RenderCommand::StrokePath { .. } => {
-                        unreachable!("vector fallback must lower path commands")
+                    RenderCommand::FillPath { path, brush: b } => {
+                        let Some(brush) = self.paint(&rt, &brush, b) else {
+                            continue;
+                        };
+                        let Some(shape) = self.geometry(path, path.fill_rule, false) else {
+                            continue;
+                        };
+                        unsafe { rt.FillGeometry(&shape, &brush, None) };
+                    }
+                    RenderCommand::StrokePath {
+                        path,
+                        brush: b,
+                        style,
+                    } => {
+                        if style.width <= 0.0 {
+                            continue;
+                        }
+                        let Some(brush) = self.paint(&rt, &brush, b) else {
+                            continue;
+                        };
+                        let dots = style.cap == StrokeLineCap::Round;
+                        let Some(shape) = self.geometry(path, FillRule::NonZero, dots) else {
+                            continue;
+                        };
+                        let pen = self.stroke_style(style);
+                        let width = style.width as f32;
+                        unsafe { rt.DrawGeometry(&shape, &brush, width, pen.as_ref()) };
                     }
                     RenderCommand::DrawImage { rect, image } => {
                         if image.width == 0 || image.height == 0 {
@@ -665,8 +928,8 @@ mod win32 {
                             FontFamily::Monospace => "Consolas".to_owned(),
                             FontFamily::Named(n) => n.to_string(),
                         };
-                        let Some(fmt) =
-                            self.get_text_format(&family, *font_size as f32, font.weight)
+                        let style = (font.weight, font.italic);
+                        let Some(fmt) = self.get_text_format(&family, *font_size as f32, style)
                         else {
                             self.failure = Some(FrameError::Failed("DirectWrite text format"));
                             continue;
@@ -685,7 +948,13 @@ mod win32 {
                                 &fmt,
                                 &layout_rect,
                                 &brush,
-                                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                                // A leaning letter reaches past the left
+                                // edge of the layout box.
+                                if font.italic {
+                                    D2D1_DRAW_TEXT_OPTIONS_NONE
+                                } else {
+                                    D2D1_DRAW_TEXT_OPTIONS_CLIP
+                                },
                                 DWRITE_MEASURING_MODE_NATURAL,
                             );
                         }
@@ -792,6 +1061,27 @@ mod tests {
     }
 
     #[test]
+    fn directwrite_measures_italic_apart_from_normal_in_either_order() {
+        use sagui_core::style::FontSpec;
+        let normal = FontSpec::default();
+        let italic = normal.clone().italic();
+        let width = |m: &D2dTextMeasurer, spec: &FontSpec| {
+            m.measure_text_styled("The quick brown fox jumps over 0123456789", 40., spec)
+                .width
+        };
+        let (a, b) = (
+            width(&D2dTextMeasurer::new(), &normal),
+            width(&D2dTextMeasurer::new(), &italic),
+        );
+        assert!(a != b, "Segoe UI Italic has its own advances: {a}");
+        for (first, second) in [(&normal, &italic), (&italic, &normal)] {
+            let shared = D2dTextMeasurer::new();
+            width(&shared, first);
+            assert_eq!(width(&shared, second), if second.italic { b } else { a });
+        }
+    }
+
+    #[test]
     fn directwrite_semibold_is_a_real_face_or_bold() {
         use sagui_core::style::{FontFamily, FontSpec, FontWeight};
         let measurer = D2dTextMeasurer::new();
@@ -863,3 +1153,5 @@ fn hidden_target_resizes_and_recovers_after_release() {
 
 #[cfg(all(windows, test, feature = "conformance"))]
 mod conformance;
+#[cfg(all(windows, test, feature = "conformance"))]
+mod vectors;

@@ -1,10 +1,11 @@
 # Rendering in sagui 0.4
 
-The default desktop build uses software rendering. Enable only the backends you intend to ship. When multiple are enabled, automatic selection tries Direct2D, GDI, wgpu, then software, skipping unavailable targets. An explicit `run_with_backend` request tries only that backend. Check the renderer actually selected with `UiTree::backend_name()` in the running host. Renderer creation and fallback failures are reported by the host.
+The default desktop build uses software rendering. Enable only the backends you intend to ship. When multiple are enabled, automatic selection tries Canvas (in the browser), Direct2D, GDI, wgpu, then software, skipping unavailable targets. An explicit `run_with_backend` request tries only that backend. Check the renderer actually selected with `UiTree::backend_name()` in the running host. Renderer creation and fallback failures are reported by the host.
 
 | Feature | Targets | Presentation and capture |
 | --- | --- | --- |
 | `sw` | Windows, Linux, macOS and browser canvas | Retained CPU pixmap. Copies changed pixels when the destination has the preceding frame. The portable reference for snapshots. |
+| `canvas` | Browser (`wasm32`) | The browser's Canvas 2D context. Clips to the damaged area and skips commands outside it; a resize redraws everything. Text is measured and drawn by the browser. See [the browser guide](wasm.md). |
 | `gdi` | Windows | Retained DIB, GDI+ shapes, native ClearType text. `pixels_bgra()` flushes pending drawing. Treat the spare byte of opaque window pixels as unspecified. |
 | `d2d` | Windows | Direct2D and DirectWrite. Replays the complete list because the window target can discard its contents. |
 | `wgpu` | Supported desktop adapters | Full-frame GPU rendering. For windowless tests, `WgpuRenderer::new_headless` and `readback()` return an offscreen target and tightly packed premultiplied RGBA8 pixels. Readback waits for GPU completion. |
@@ -23,7 +24,7 @@ fn draw(renderer: &mut impl FrameRenderer, list: &RenderList) -> Result<(), Fram
         width: 400,
         height: 200,
         scale: 1.25,
-        clear: Theme::indigo().colors.window,
+        clear: Theme::sagui().colors.window,
         damage: None,
         list,
     })
@@ -45,15 +46,20 @@ Custom renderers may implement `FrameRenderer` directly. Low-level recorders and
 
 - Filled and stroked rectangles use their supplied outer bounds. A rounded rectangle has one shared corner radius. Validated frames reject asymmetric radii. Circle and line strokes are centered on the requested geometry. Antialiasing and native line ends can vary by backend.
 - Rectangular clips nest by intersection. A rounded background does not mask its children to a curved outline. A renderer may repaint extra pixels if the target cannot preserve undamaged content.
-- Software renders linear and radial gradients, curves, fill rules and dashed paths through tiny-skia. Other backends expand complex commands into cropped RGBA images with a small built-in flattener and stroker and scanline coverage. Basic solid controls keep their native or GPU drawing path. Complex large decorations cost CPU work and temporary memory.
+- Linear and radial gradients, curves, fill rules and dashed paths are drawn by tiny-skia in software, by path geometry and gradient brushes in Direct2D, by GDI+ paths in GDI, and by the context in Canvas 2D. wgpu has neither: it rasterizes such commands on the CPU into cropped RGBA images, with a small built-in flattener, stroker and scanline coverage, on every frame, so large decorations cost it CPU work and temporary memory. Builds without wgpu do not link that code.
+- Antialiasing differs on edge pixels. On a 24 DIP test shape at 100% to 200%, no pixel is off by more than 100 of 255 from tiny-skia, and the mean error relative to the ink is at most 10% in Direct2D and 17% in GDI, whose coverage of thin lines is coarser. GDI+ has no square dash caps, so dashes of a square-capped stroke end flat there.
 - Images use tightly packed RGBA8. wgpu uses textured quads with premultiplied interpolation, including images larger than 32 × 32. Each submitted batch retains its own texture binding, so a later atlas page cannot overwrite earlier text.
 - The unused transform stack, `PaintCx::with_transform`, `transform_decorator` and `rotation_decorator` were removed. In 0.3 none of the four backends applied the recorded affine commands. Position controls through layout. For transformed custom vector art, transform path points before drawing and handle input in the same coordinate system. General interactive subtree transforms are unsupported.
 
 ## Text and snapshots
 
-Install the chosen renderer’s text measurer before the first layout. Software and wgpu share the optional `swash-text` service for resolving regular, bold and monospace faces, measuring and positioning glyphs. If there is no usable font they use a small bitmap fallback. Named families use the portable default face on these backends. Native Windows backends use installed families. For the browser, supply TTF or OTF bytes through `App::font_bytes`.
+Install the chosen renderer’s text measurer before the first layout. Software and wgpu share the optional `swash-text` service for resolving regular, bold and monospace faces, measuring and positioning glyphs. If there is no usable font they use a small bitmap fallback. Named families use the portable default face on these backends. Native Windows backends use installed families. The software renderer in the browser needs TTF or OTF bytes through `App::font_bytes`. The Canvas renderer uses the browser's fonts; see [the browser guide](wasm.md#fonts).
 
 Portable rendering maps Unicode scalars to glyphs and accumulates advances. Full script shaping, bidirectional layout and per-character font fallback remain unsupported. Combining marks and emoji sequences can therefore render differently from native text even when editing respects a grapheme boundary. Native text hinting may also change line breaks at fractional scales.
+
+Italic (`FontSpec::italic`) uses the family's italic face. GDI, Direct2D and the browser slant the upright face themselves when a family has none. Software and wgpu read the italic file that lies beside each system face they load, the first time italic text is drawn or measured. With no such file, which includes `App::font_bytes`, they slant the glyph outlines by 12 degrees and keep the upright advances. A supplied face that is itself italic is not slanted again.
+
+On these two backends monospace Semibold and Bold use the bold file of the monospace family, read the first time it is asked for. On macOS they still draw regular, because Menlo keeps its bold inside a font collection.
 
 For reproducible visual assertions, use a fixed font with `SoftwareRenderer::pinned`. It forces every style to that face and does not probe OS font files. The [tree fixtures](tree.md) use a test-only font. Command snapshots alone cannot validate clipping, blending or glyph coverage. See [headless testing](headless-testing.md) and the [browser guide](wasm.md).
 

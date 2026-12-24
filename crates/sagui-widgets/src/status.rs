@@ -9,9 +9,33 @@ use sagui_core::{
     render::PaintCx,
     tree::{AnyView, TreeLayoutCx, UiTree, ViewExt},
 };
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 pub(crate) type Retry = Rc<dyn Fn()>;
+
+type FailedView = fn(String, Retry, f64) -> AnyView;
+
+thread_local! {
+    /// The localized failure view with its retry button. Only a remote source
+    /// fails, so creating one installs it, and an application without any links
+    /// neither the view nor what is in it.
+    static DEFAULT_FAILED: Cell<Option<FailedView>> = const { Cell::new(None) };
+}
+
+pub(crate) fn install_default_failed() {
+    DEFAULT_FAILED.set(Some(default_failed));
+}
+
+/// The default view of a failure, for the widgets that have none of their own.
+pub(crate) fn mount_default_failed(
+    cx: &mut TreeLayoutCx<'_>,
+    message: String,
+    retry: Retry,
+) -> NodeId {
+    let view = DEFAULT_FAILED.get().expect("only a remote source fails");
+    let gap = f64::from(cx.theme().metrics.gap_label);
+    cx.mount_child(|| view(message, retry, gap))
+}
 
 /// The application's own looks. `None` uses the localized default.
 #[derive(Default)]
@@ -164,10 +188,9 @@ impl StatusArea {
                     message.clone()
                 };
                 let retry = retry();
-                let gap = f64::from(cx.theme().metrics.gap_label);
                 Some(match &self.views.failed {
                     Some(make) => cx.mount_child(|| make(message, retry)),
-                    None => cx.mount_child(|| default_failed(message, retry, gap)),
+                    None => mount_default_failed(cx, message, retry),
                 })
             }
         }
@@ -251,7 +274,7 @@ impl StatusArea {
     }
 }
 
-pub(crate) fn default_failed(message: String, retry: Retry, gap: f64) -> AnyView {
+fn default_failed(message: String, retry: Retry, gap: f64) -> AnyView {
     crate::vstack((
         crate::label(message),
         crate::localized_button(Message::Retry).on_click(move || retry()),
