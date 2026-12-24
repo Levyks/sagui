@@ -741,6 +741,9 @@ struct Node {
     scopes: Vec<ReactiveScope>,
 }
 
+/// [`UiTree::mark_layout_dirty`], as handed over by what needs it.
+type Relayout = fn(&mut UiTree, NodeId);
+
 /// Arena-backed widget tree that owns all nodes, bounds, focus, overlays, signal subscriptions, and input state.
 pub struct UiTree {
     backend_name: Option<&'static str>,
@@ -755,7 +758,7 @@ pub struct UiTree {
     /// Laid out in the middle of one, so to be laid out again.
     // Each with the way to do it, so that a program in which nothing sizes
     // itself over time does not carry it.
-    moving_layout: Vec<(NodeId, fn(&mut UiTree, NodeId))>,
+    moving_layout: Vec<(NodeId, Relayout)>,
     nodes: SlotMap<NodeId, Node>,
     root: Option<NodeId>,
     overlays: Vec<Overlay>,
