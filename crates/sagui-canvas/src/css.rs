@@ -30,10 +30,15 @@ pub fn font(
     italic: bool,
     size: f64,
 ) -> String {
+    // handles every FontWeight
     let weight = match weight {
         FontWeight::Normal => 400,
         FontWeight::Semibold => 600,
         FontWeight::Bold => 700,
+        _ => {
+            debug_assert!(false, "a new FontWeight is not handled here");
+            400
+        }
     };
     // The browser slants a family with no italic face.
     let style = if italic { "italic " } else { "" };
@@ -59,6 +64,7 @@ pub fn pixel_aligned(rect: Rect, scale: f64) -> Rect {
 /// Text is not measured for this, so its area is generous and open to the right.
 pub fn bounds(command: &RenderCommand) -> Option<Rect> {
     let disc = |p: Point, r: f64| Rect::new(p.x - r, p.y - r, p.x + r, p.y + r);
+    // handles every RenderCommand
     Some(match command {
         RenderCommand::PushClip(_) | RenderCommand::PopClip => return None,
         RenderCommand::FillRect { rect, .. }
@@ -89,6 +95,15 @@ pub fn bounds(command: &RenderCommand) -> Option<Rect> {
             f64::INFINITY,
             origin.y + font_size * 2.5,
         ),
+        _ => {
+            debug_assert!(false, "a new RenderCommand is not handled here");
+            Rect::new(
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+                f64::INFINITY,
+                f64::INFINITY,
+            )
+        }
     })
 }
 
