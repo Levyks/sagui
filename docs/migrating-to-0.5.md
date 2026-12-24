@@ -20,7 +20,7 @@ For an application on 0.4.1. Read the checklist, then search [the table](#compil
 | 0.4.1 | 0.5 |
 | --- | --- |
 | `accent`, `text`, `border`, … on `Theme` | [theme fields](#theme) |
-| `AppConfig { … }` literal | add `..AppConfig::default()`; `theme` is a `ThemeSource` (`theme.into_theme_source()`) |
+| `AppConfig { … }` literal | add `..AppConfig::default()`; `theme` is a `ThemeSource` (`theme.into_theme_source()`), and the new `theme_mode` is an `Option` of a reactive `ThemeMode`: leave it to the default, or set it with `App::theme_mode` |
 | `BuiltInAccent` | `Accent`; `Terracotta` is `Accent::Custom(color)` |
 | `Button::style(\|theme, flags\| …)` | `.style(\|style, theme, flags\| …)`; `style` is the finished one |
 | `combo_box`, `ComboBox` | [`select`](#combo_box-to-select) |
@@ -37,6 +37,7 @@ For an application on 0.4.1. Read the checklist, then search [the table](#compil
 | `LocaleFormats { … }` literal | add `weekday_names`, `long_date`, `hour12`, `day_periods` |
 | `MenuItem::Action { … }` pattern | add `..`; new `danger`, and `icon` is an `ItemIcon` |
 | `number_input(…).on_change` | the closure takes the value's own type |
+| `PaneDisplayMode::Top` | removed, it did nothing; use `Auto` or `Left` |
 | `sagui_widgets::metrics` | `theme.metrics`, `theme.typography` |
 | `segmented_control`, `SegmentedControl` | [`segmented`](#segmented) |
 | `Select::selection` | `.selected` |
@@ -53,7 +54,7 @@ For an application on 0.4.1. Read the checklist, then search [the table](#compil
 | `ValidationError` pattern or literal | `#[non_exhaustive]`, no constant patterns |
 | `tiny_gdi` `draw_text_styled`, `measure_text_styled` | the weight is a `u16` (400, 700), not a `bool` |
 
-A widget of your own needs no new methods: every hook added to `Widget` has a default. Drag events, `Event::LongPress` and file events reach it only after `tree.use_drag_and_drop()`, or once any view in the app uses drag and drop. A form field wrapper should forward the new hooks, such as `focus_left` and `child_paint_offset`, to the widget it wraps.
+A widget of your own needs no new methods: every hook added to `Widget` has a default. For keyboard and assistive technology it can now use `blocks_children` (cover its children), `focus_to_scroll`, `decorates_content` with `decorate_content`, and `on_child_custom_action`. Drag events, `Event::LongPress` and file events reach it only after `tree.use_drag_and_drop()`, or once any view in the app uses drag and drop. A form field wrapper should forward the new hooks, such as `focus_left` and `child_paint_offset`, to the widget it wraps.
 
 ## Theme
 
@@ -241,19 +242,31 @@ A rule may return any error that converts into `ValidationError`: a `&str`, a `S
 | Tooltips | `.tooltip()` appeared at once as an inverted box | a card after 500 ms, at once on a neighbour; also the node's description |
 | Field buttons, colour field, calendar days | acted on press | act on release, like other buttons |
 | `select` | removing the chosen item cleared the selection | the key stays; check it still exists before using it. `list` and `table` still clear it. |
-| Dialogs | | stay open when the window loses focus |
-| Menus | the bar could not be focused | the menu bar is a Tab stop |
-| Navigation pane | | one Tab stop; arrows move inside it |
+| Dialogs | closed with every other popup when the window lost focus | stay open |
+| Menus | the bar could not be focused | the menu bar is a Tab stop; the menu key or Shift+F10 opens the context menu of what has the focus |
+| Navigation pane | could not be focused | one Tab stop; arrows move inside it |
+| `PaneDisplayMode::Auto`, `LeftMinimal`, `LeftCompact` | | `Auto` shows the pane beside the page when wide, icons when medium and only the pane button when narrow; then the pane opens over the page, as in `LeftMinimal`. The button of `LeftCompact` unfolds the pane. |
+| Removed focus | Tab started again from the top | nothing is focused, and Tab goes on from where the control was |
+| Scrolling | | a `scroll_viewer` with nothing focusable inside is a Tab stop; arrows, Page keys, Home and End scroll it |
+| Closable tabs | | Delete closes the selected one |
+| Popups | | Tab goes from the anchor into a popup that has something to focus; past its end the popup closes |
+| Tooltips on focus | pointer only | also shown when the control gets focus from the keyboard; Escape hides it |
 | Animation | | hover, switches, expanders and tree branches move. `App::reduced_motion(true)` stops it; Windows, macOS and the web follow the system. |
 
 In tests:
 
+- Tab order has changed (see above), so tests that count Tab presses may land elsewhere.
 - A checkable menu item has the role `MenuItemCheckBox`, so `ui.menu_item(…)` does not find it: use `ui.by_role(Role::MenuItemCheckBox)`.
 - A tooltip needs `advance_time(Duration::from_millis(500))` before it is visible.
 - Headless tests run with reduced motion; `TestApp::builder().reduced_motion(false)` to step through a transition.
 
+A custom `Locale` should translate the new messages too, among them the name of a splitter and the actions that move and resize (`SplitterName`, `MoveUp`, `MoveDown`, `MoveIntoAbove`, `MoveOut`, `MoveLeft`, `MoveRight`, `WidenColumn`, `NarrowColumn`).
+
 ## Worth adopting
 
+- `splitter(…).label("Sidebar width")` names a divider for screen readers.
+- `App::theme_mode` takes a signal, so light, dark or the system's can be a setting that applies while running.
+- While text suggestions are open, one click on another control, such as Save, both closes them and acts. A popup of your own can ask for the same in its options.
 - `App::theme((light, dark))`, `Accent` and `.density(…)`: [theming](theming.md).
 - `select` with `.search()`, chips and groups; `table` with footers, editors, grouping and copy; `list` sections; `tree` checkboxes and filter: [data controls](data-controls.md), [tree](tree.md).
 - `remote(…)` sources with loading, empty and failed states.
