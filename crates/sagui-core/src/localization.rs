@@ -67,10 +67,14 @@ pub enum Message {
     KeyPageDown,
     /// Names the button that folds and unfolds a navigation pane.
     ToggleNavigation,
+    /// Said after one item is moved; `{name}`, `{position}` and `{total}`.
+    ReorderMoved,
+    /// Said after several items are moved; `{count}`, `{position}` and `{total}`.
+    ReorderMovedMany,
 }
 
 impl Message {
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 40] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -109,6 +113,8 @@ impl Message {
         Self::KeyPageUp,
         Self::KeyPageDown,
         Self::ToggleNavigation,
+        Self::ReorderMoved,
+        Self::ReorderMovedMany,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -141,6 +147,8 @@ impl Message {
             Self::KeyPageUp => Some("PgUp"),
             Self::KeyPageDown => Some("PgDn"),
             Self::ToggleNavigation => Some("Toggle navigation"),
+            Self::ReorderMoved => Some("Moved {name} to position {position} of {total}"),
+            Self::ReorderMovedMany => Some("Moved {count} items to position {position} of {total}"),
             _ => None,
         }
     }
@@ -401,6 +409,14 @@ pub mod packs {
                 (RangeMinimum, "Minimum"),
                 (RangeMaximum, "Maximum"),
                 (ToggleNavigation, "Toggle navigation"),
+                (
+                    ReorderMoved,
+                    "Moved {name} to position {position} of {total}",
+                ),
+                (
+                    ReorderMovedMany,
+                    "Moved {count} items to position {position} of {total}",
+                ),
                 (PasswordShow, "Show"),
                 (PasswordHide, "Hide"),
                 (FileHome, "Home"),
@@ -474,6 +490,14 @@ pub mod packs {
                 (RangeMinimum, "Mínimo"),
                 (RangeMaximum, "Máximo"),
                 (ToggleNavigation, "Alternar navegação"),
+                (
+                    ReorderMoved,
+                    "{name} movido para a posição {position} de {total}",
+                ),
+                (
+                    ReorderMovedMany,
+                    "{count} itens movidos para a posição {position} de {total}",
+                ),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Início"),
@@ -551,6 +575,14 @@ pub mod packs {
                 (RangeMinimum, "Mínimo"),
                 (RangeMaximum, "Máximo"),
                 (ToggleNavigation, "Mostrar u ocultar navegación"),
+                (
+                    ReorderMoved,
+                    "{name} se ha movido a la posición {position} de {total}",
+                ),
+                (
+                    ReorderMovedMany,
+                    "{count} elementos movidos a la posición {position} de {total}",
+                ),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Inicio"),
@@ -613,6 +645,14 @@ pub mod packs {
                 (RangeMinimum, "最小值"),
                 (RangeMaximum, "最大值"),
                 (ToggleNavigation, "切换导航"),
+                (
+                    ReorderMoved,
+                    "已将 {name} 移到第 {position} 位，共 {total} 项",
+                ),
+                (
+                    ReorderMovedMany,
+                    "已将 {count} 项移到第 {position} 位，共 {total} 项",
+                ),
                 (PasswordShow, "显示"),
                 (PasswordHide, "隐藏"),
                 (FileHome, "主目录"),
@@ -691,6 +731,14 @@ pub mod packs {
                 (RangeMinimum, "Minimum"),
                 (RangeMaximum, "Maximum"),
                 (ToggleNavigation, "Navigation ein- oder ausblenden"),
+                (
+                    ReorderMoved,
+                    "{name} an Position {position} von {total} verschoben",
+                ),
+                (
+                    ReorderMovedMany,
+                    "{count} Elemente an Position {position} von {total} verschoben",
+                ),
                 (PasswordShow, "Anzeigen"),
                 (PasswordHide, "Ausblenden"),
                 (FileHome, "Persönlicher Ordner"),
@@ -769,6 +817,14 @@ pub mod packs {
                 (RangeMinimum, "Minimum"),
                 (RangeMaximum, "Maximum"),
                 (ToggleNavigation, "Afficher ou masquer la navigation"),
+                (
+                    ReorderMoved,
+                    "{name} déplacé à la position {position} sur {total}",
+                ),
+                (
+                    ReorderMovedMany,
+                    "{count} éléments déplacés à la position {position} sur {total}",
+                ),
                 (PasswordShow, "Afficher"),
                 (PasswordHide, "Masquer"),
                 (FileHome, "Dossier personnel"),
@@ -831,6 +887,14 @@ pub mod packs {
                 (RangeMinimum, "最小値"),
                 (RangeMaximum, "最大値"),
                 (ToggleNavigation, "ナビゲーションの切り替え"),
+                (
+                    ReorderMoved,
+                    "{name} を {total} 件中 {position} 番目に移動しました",
+                ),
+                (
+                    ReorderMovedMany,
+                    "{count} 件を {total} 件中 {position} 番目に移動しました",
+                ),
                 (PasswordShow, "表示"),
                 (PasswordHide, "非表示"),
                 (FileHome, "ホーム"),
