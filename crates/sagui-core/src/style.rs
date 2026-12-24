@@ -8,6 +8,9 @@ use std::borrow::Cow;
 pub enum FontWeight {
     #[default]
     Normal,
+    /// Weight 600. A family without a Semibold face is measured and drawn in
+    /// [`Bold`](Self::Bold) instead.
+    Semibold,
     Bold,
 }
 
