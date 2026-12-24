@@ -348,6 +348,7 @@ pub mod table;
 pub mod tabs;
 mod text_boundary;
 mod text_edit;
+mod text_lines;
 pub mod textbox;
 pub mod toast;
 pub mod toggle;

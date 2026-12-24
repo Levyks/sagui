@@ -56,11 +56,75 @@ pub(crate) enum Outcome {
     Edited,
 }
 
-#[derive(Debug, Clone)]
-struct Snapshot {
-    text: String,
-    caret: usize,
-    anchor: usize,
+/// One step of the history: `removed` became `inserted` at byte `at`.
+#[derive(Debug)]
+struct Change {
+    at: usize,
+    removed: String,
+    inserted: String,
+    /// Caret and anchor to go back to: those before the edit while it can be undone,
+    /// those left by the user while it can be redone.
+    selection: (usize, usize),
+}
+
+impl Change {
+    /// Adds a later edit, `removed` to `inserted` at `at` of `text` (the text before
+    /// that edit), so that both undo together.
+    fn join(&mut self, text: &str, at: usize, removed: &str, inserted: &str) {
+        let end = self.at + self.inserted.len();
+        if at == end && removed.is_empty() {
+            return self.inserted.push_str(inserted);
+        }
+        let (from, to) = (self.at.min(at), end.max(at + removed.len()));
+        self.removed = [&text[from..self.at], &self.removed, &text[end.min(to)..to]].concat();
+        self.inserted = [&text[from..at], inserted, &text[at + removed.len()..to]].concat();
+        self.at = from;
+    }
+}
+
+/// The part of the text that changed since a widget last looked, in bytes: what was
+/// `start..old_end` then is `start..new_end` now.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Damage {
+    pub start: usize,
+    pub old_end: usize,
+    pub new_end: usize,
+}
+
+impl Damage {
+    /// Adds the replacement of `from..to` (in the text as it is now) with `len` bytes.
+    fn add(damage: Option<Self>, from: usize, to: usize, len: usize) -> Self {
+        let Some(old) = damage else {
+            return Self {
+                start: from,
+                old_end: to,
+                new_end: from + len,
+            };
+        };
+        let end = old.new_end.max(to);
+        Self {
+            start: old.start.min(from),
+            old_end: old.old_end + (end - old.new_end),
+            new_end: end - (to - from) + len,
+        }
+    }
+}
+
+/// The smallest replacement that turns `old` into `new`: `(start, end)` in `old`, and
+/// what goes there.
+fn difference<'a>(old: &str, new: &'a str) -> (usize, usize, &'a str) {
+    let same = |a: &u8, b: &u8| a == b;
+    let pairs = old.bytes().zip(new.bytes());
+    let mut head = pairs.take_while(|(a, b)| same(a, b)).count();
+    while !old.is_char_boundary(head) || !new.is_char_boundary(head) {
+        head -= 1;
+    }
+    let pairs = old[head..].bytes().rev().zip(new[head..].bytes().rev());
+    let mut tail = pairs.take_while(|(a, b)| same(a, b)).count();
+    while !old.is_char_boundary(old.len() - tail) || !new.is_char_boundary(new.len() - tail) {
+        tail -= 1;
+    }
+    (head, old.len() - tail, &new[head..new.len() - tail])
 }
 
 /// Consecutive edits of the same kind (other than `Other`) undo together.
@@ -74,7 +138,7 @@ enum EditKind {
 
 /// Text being composed with an IME. It is part of the text until committed or cancelled.
 struct Preedit {
-    before: Snapshot,
+    before: Change,
     start: usize,
     end: usize,
 }
@@ -108,8 +172,9 @@ impl Rules {
         self.accept.is_some() || self.max_length.is_some() || self.mask.is_some()
     }
 
-    /// What of `with` may go between `head` and `tail`, replacing `old`.
-    fn shape(&self, head: &str, old: &str, tail: &str, with: &str) -> String {
+    /// What of `with` may go between `head` and `tail`, replacing `old`. `cut` says
+    /// whether `max_length` shortens it.
+    fn shape(&self, head: &str, old: &str, tail: &str, with: &str, cut: bool) -> String {
         let mut with = match &self.mask {
             Some(mask) => mask.extract(with, head.chars().count()),
             None => with.to_owned(),
@@ -118,8 +183,15 @@ impl Rules {
             with.retain(|c| accept(c));
         }
         let slots = self.mask.as_ref().map(Mask::slots);
-        if let Some(max) = self.max_length.into_iter().chain(slots).min() {
-            let length = |middle: &str| [head, middle, tail].concat().graphemes(true).count();
+        let max_length = self.max_length.filter(|_| cut);
+        if let Some(max) = max_length.into_iter().chain(slots).min() {
+            // No cluster spans a line break, so only the edited lines are joined.
+            let from = head.rfind('\n').map_or(0, |i| i + 1);
+            let to = tail.find('\n').unwrap_or(tail.len());
+            let count = |text: &str| text.graphemes(true).count();
+            let around = count(&head[..from]) + count(&tail[to..]);
+            let length =
+                |middle: &str| around + count(&[&head[from..], middle, &tail[..to]].concat());
             // Text the application made longer than the limit may not grow.
             let max = max.max(length(old));
             let room = max.saturating_sub(length(""));
@@ -143,6 +215,7 @@ impl Rules {
 #[derive(Debug, Clone)]
 enum MenuEdit {
     Undo,
+    Redo,
     DeleteSelection,
     Paste(String),
     SelectAll,
@@ -169,8 +242,9 @@ pub(crate) struct TextBuffer {
     pub cached_text: String,
     pub caret: usize,
     pub anchor: usize,
-    undo_stack: Vec<Snapshot>,
-    redo_stack: Vec<Snapshot>,
+    undo_stack: Vec<Change>,
+    redo_stack: Vec<Change>,
+    damage: Option<Damage>,
     last_edit: Option<EditKind>,
     preedit: Option<Preedit>,
     drag: Option<Drag>,
@@ -189,6 +263,7 @@ impl TextBuffer {
             anchor: initial_len,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            damage: None,
             last_edit: None,
             preedit: None,
             drag: None,
@@ -254,19 +329,15 @@ impl TextBuffer {
         self.select(0, self.char_len());
     }
 
-    fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            text: self.cached_text.clone(),
-            caret: self.caret,
-            anchor: self.anchor,
-        }
+    /// What changed since the last call, `None` if nothing did.
+    pub fn take_damage(&mut self) -> Option<Damage> {
+        self.damage.take()
     }
 
-    fn restore(&mut self, snapshot: Snapshot) {
-        self.cached_text = snapshot.text;
-        self.caret = snapshot.caret;
-        self.anchor = snapshot.anchor;
-        self.last_edit = None;
+    /// Every change of the text goes through here.
+    fn splice(&mut self, from: usize, to: usize, with: &str) {
+        self.damage = Some(Damage::add(self.damage, from, to, with.len()));
+        self.cached_text.replace_range(from..to, with);
     }
 
     fn publish(&self) {
@@ -287,13 +358,19 @@ impl TextBuffer {
             let text = &self.cached_text;
             shaped = self
                 .rules
-                .shape(&text[..b0], &text[b0..b1], &text[b1..], with);
+                .shape(&text[..b0], &text[b0..b1], &text[b1..], with, true);
             // Rejected input does not delete the selection.
             if shaped.is_empty() {
                 return Outcome::Handled;
             }
             &shaped
         };
+        self.apply(kind, start, (b0, b1), with);
+        Outcome::Edited
+    }
+
+    /// Makes the change that the rules already allowed.
+    fn apply(&mut self, kind: EditKind, start: usize, (b0, b1): (usize, usize), with: &str) {
         let starts_word = || {
             self.cached_text[..b0].ends_with(char::is_whitespace)
                 && !with.starts_with(char::is_whitespace)
@@ -302,28 +379,44 @@ impl TextBuffer {
             && self.last_edit == Some(kind)
             && self.caret == self.anchor
             && !(kind == EditKind::Typing && starts_word());
-        if !joins {
-            if self.undo_stack.len() >= MAX_UNDO {
-                self.undo_stack.remove(0);
-            }
-            self.undo_stack.push(self.snapshot());
-        }
-        self.redo_stack.clear();
+        let selection = (self.caret, self.anchor);
         // Deleting a selection is a step of its own.
         self.last_edit = Some(kind)
             .filter(|&k| k == EditKind::Typing || self.caret == self.anchor)
             .filter(|&k| k != EditKind::Other);
-        self.cached_text.replace_range(b0..b1, with);
-        self.caret = start + with.chars().count();
-        if let Some(mask) = &self.rules.mask {
+        let mut caret = start + with.chars().count();
+        let conformed;
+        let (b0, b1, with) = match &self.rules.mask {
             // Characters that moved to a slot they do not fit are dropped.
-            let head = &self.cached_text[..b0 + with.len()];
-            self.caret = mask.conform(head).chars().count();
-            self.cached_text = mask.conform(&self.cached_text);
+            Some(mask) => {
+                let mut full = self.cached_text.clone();
+                full.replace_range(b0..b1, with);
+                caret = mask.conform(&full[..b0 + with.len()]).chars().count();
+                conformed = mask.conform(&full);
+                difference(&self.cached_text, &conformed)
+            }
+            None => (b0, b1, with),
+        };
+        let removed = &self.cached_text[b0..b1];
+        match self.undo_stack.last_mut() {
+            Some(last) if joins => last.join(&self.cached_text, b0, removed, with),
+            _ => {
+                if self.undo_stack.len() >= MAX_UNDO {
+                    self.undo_stack.remove(0);
+                }
+                self.undo_stack.push(Change {
+                    at: b0,
+                    removed: removed.to_owned(),
+                    inserted: with.to_owned(),
+                    selection,
+                });
+            }
         }
-        self.anchor = self.caret;
+        self.redo_stack.clear();
+        self.splice(b0, b1, with);
+        self.caret = caret;
+        self.anchor = caret;
         self.publish();
-        Outcome::Edited
     }
 
     /// Replaces the selection with typed text.
@@ -347,9 +440,14 @@ impl TextBuffer {
         self.replace(EditKind::Other, (0, self.char_len()), text)
     }
 
+    #[cfg(test)]
+    pub fn replace_all_range(&mut self, range: (usize, usize), with: &str) {
+        self.replace(EditKind::Other, range, with);
+    }
+
     /// Loads unrelated text, forgetting the undo history.
     pub fn load(&mut self, text: String) {
-        self.cached_text = text;
+        self.splice(0, self.cached_text.len(), &text);
         self.forget_history();
         self.clamp_indices();
         self.publish();
@@ -363,22 +461,37 @@ impl TextBuffer {
         self.drag = None;
     }
 
-    fn undo(&mut self) -> Outcome {
-        let Some(previous) = self.undo_stack.pop() else {
-            return Outcome::Handled;
-        };
-        self.redo_stack.push(self.snapshot());
-        self.restore(previous);
-        self.publish();
-        Outcome::Edited
+    pub fn undo(&mut self) -> Outcome {
+        self.travel(false)
     }
 
-    fn redo(&mut self) -> Outcome {
-        let Some(next) = self.redo_stack.pop() else {
+    pub fn redo(&mut self) -> Outcome {
+        self.travel(true)
+    }
+
+    fn travel(&mut self, forward: bool) -> Outcome {
+        let change = if forward {
+            self.redo_stack.pop()
+        } else {
+            self.undo_stack.pop()
+        };
+        let Some(mut change) = change else {
             return Outcome::Handled;
         };
-        self.undo_stack.push(self.snapshot());
-        self.restore(next);
+        let (out, into) = if forward {
+            (&change.removed, &change.inserted)
+        } else {
+            (&change.inserted, &change.removed)
+        };
+        self.splice(change.at, change.at + out.len(), into);
+        let here = (self.caret, self.anchor);
+        (self.caret, self.anchor) = std::mem::replace(&mut change.selection, here);
+        self.last_edit = None;
+        if forward {
+            self.undo_stack.push(change);
+        } else {
+            self.redo_stack.push(change);
+        }
         self.publish();
         Outcome::Edited
     }
@@ -386,15 +499,17 @@ impl TextBuffer {
     /// Picks up outside writes to the text and edits requested by the context menu.
     /// Returns whether anything changed.
     pub fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        // Only a text written by the application is copied.
         let (next, deps) = reactive::track_reads(|| {
             self.menu.changed.get();
-            self.text.get()
+            self.text
+                .with(|text| (*text != self.cached_text).then(|| text.clone()))
         });
-        let mut changed = next != self.cached_text;
-        if changed {
+        let mut changed = next.is_some();
+        if let Some(next) = next {
             // Like in a browser, text set by the application starts a new history: undo must
             // not bring back the contents of another document.
-            self.cached_text = next;
+            self.splice(0, self.cached_text.len(), &next);
             self.forget_history();
             self.clamp_indices();
         }
@@ -404,6 +519,9 @@ impl TextBuffer {
             match edit {
                 MenuEdit::Undo => {
                     self.undo();
+                }
+                MenuEdit::Redo => {
+                    self.redo();
                 }
                 MenuEdit::DeleteSelection => {
                     self.replace(EditKind::Other, self.selection_or_caret(), "");
@@ -555,10 +673,16 @@ impl TextBuffer {
 
     /// Removes text that is still being composed and brings back what it replaced.
     fn cancel_preedit(&mut self) -> bool {
-        let Some(preedit) = self.preedit.take() else {
+        let Some(Preedit { before, .. }) = self.preedit.take() else {
             return false;
         };
-        self.restore(preedit.before);
+        self.splice(
+            before.at,
+            before.at + before.inserted.len(),
+            &before.removed,
+        );
+        (self.caret, self.anchor) = before.selection;
+        self.last_edit = None;
         true
     }
 
@@ -571,11 +695,16 @@ impl TextBuffer {
             ImeEvent::Commit(text) => self.insert_typed(text, policy),
             ImeEvent::Preedit { text, cursor } if !text.is_empty() && self.preedit_allowed() => {
                 self.cancel_preedit();
-                let before = self.snapshot();
                 let (start, end) = self.selection_or_caret();
                 let b0 = char_to_byte(&self.cached_text, start);
                 let b1 = char_to_byte(&self.cached_text, end);
-                self.cached_text.replace_range(b0..b1, text);
+                let before = Change {
+                    at: b0,
+                    removed: self.cached_text[b0..b1].to_owned(),
+                    inserted: text.clone(),
+                    selection: (self.caret, self.anchor),
+                };
+                self.splice(b0, b1, text);
                 let cursor = cursor.map_or(text.len(), |(_, end)| end);
                 let before_cursor = text.get(..cursor).unwrap_or(text);
                 self.caret = start + before_cursor.chars().count();
@@ -721,8 +850,10 @@ impl TextBuffer {
         });
         let editable = policy.editable;
         let can_undo = editable && !self.undo_stack.is_empty();
+        let can_redo = editable && !self.redo_stack.is_empty();
         let items = vec![
             (Some(Message::Undo), action(can_undo, edit(MenuEdit::Undo))),
+            (Some(Message::Redo), action(can_redo, edit(MenuEdit::Redo))),
             (None, MenuItem::separator()),
             (Some(Message::Cut), action(editable && copyable, cut)),
             (Some(Message::Copy), action(copyable, copy)),
@@ -1184,5 +1315,234 @@ impl SingleLineEditor {
             | Motion::ParagraphForward => None,
             _ => self.buf.text_motion(motion, policy),
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use sagui_core::reactive::signal;
+
+    /// A small deterministic generator: the same edits on every run.
+    pub(crate) struct Random(pub u64);
+
+    impl Random {
+        pub fn below(&mut self, n: usize) -> usize {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1);
+            ((self.0 >> 33) as usize) % n.max(1)
+        }
+    }
+
+    const PIECES: [&str; 16] = [
+        "a",
+        "word",
+        " ",
+        "\t",
+        "漢字",
+        "😀",
+        "e\u{301}",
+        "\n",
+        "x y\nz",
+        "<!--",
+        "-->",
+        "<a b=\"",
+        "\"",
+        ">",
+        "{{v}}",
+        "👨\u{200d}👩",
+    ];
+
+    const POLICY: EditPolicy = EditPolicy {
+        editable: true,
+        concealed: false,
+        multiline: true,
+    };
+
+    type State = (String, usize, usize);
+
+    fn state(buf: &TextBuffer) -> State {
+        (buf.cached_text.clone(), buf.caret, buf.anchor)
+    }
+
+    /// The history as it was first written: a copy of everything per step.
+    #[derive(Default)]
+    struct Model {
+        undo: Vec<State>,
+        redo: Vec<State>,
+        last: Option<EditKind>,
+    }
+
+    impl Model {
+        /// Records an edit of `start..end` into `with`, made on `before`.
+        fn edit(&mut self, before: State, kind: EditKind, start: usize, with: &str) {
+            let (text, caret, anchor) = &before;
+            let head = &text[..char_to_byte(text, start)];
+            let starts_word =
+                head.ends_with(char::is_whitespace) && !with.starts_with(char::is_whitespace);
+            let joins = kind != EditKind::Other
+                && self.last == Some(kind)
+                && caret == anchor
+                && !(kind == EditKind::Typing && starts_word);
+            self.last = Some(kind)
+                .filter(|&k| k == EditKind::Typing || caret == anchor)
+                .filter(|&k| k != EditKind::Other);
+            if !joins {
+                if self.undo.len() >= MAX_UNDO {
+                    self.undo.remove(0);
+                }
+                self.undo.push(before);
+            }
+            self.redo.clear();
+        }
+    }
+
+    /// One random thing a user or the application does, mirrored in the model.
+    fn act(buf: &mut TextBuffer, model: &mut Model, random: &mut Random) {
+        let before = state(buf);
+        let len = buf.char_len();
+        let selection = buf.selection_or_caret();
+        let edit = |buf: &mut TextBuffer, model: &mut Model, kind, range: (usize, usize), with| {
+            let with: &str = with;
+            if range.0 != range.1 || !with.is_empty() {
+                model.edit(before.clone(), kind, range.0, with);
+                buf.replace(kind, range, with);
+            }
+        };
+        match random.below(12) {
+            0 => {
+                let caret = random.below(len + 1);
+                let anchor = if random.below(3) == 0 {
+                    random.below(len + 1)
+                } else {
+                    caret
+                };
+                buf.select(anchor, caret);
+                model.last = None;
+            }
+            1..=3 => {
+                let piece = PIECES[random.below(PIECES.len())];
+                let kind = if piece.contains('\n') {
+                    EditKind::Other
+                } else {
+                    EditKind::Typing
+                };
+                edit(buf, model, kind, selection, piece);
+            }
+            4 if buf.selection_chars().is_none() => {
+                let start = boundary::backspace_start(&buf.cached_text, buf.caret);
+                edit(buf, model, EditKind::Backspace, (start, buf.caret), "");
+            }
+            5 if buf.selection_chars().is_none() => {
+                let end = boundary::next_grapheme(&buf.cached_text, buf.caret);
+                edit(buf, model, EditKind::Delete, (buf.caret, end), "");
+            }
+            4 | 5 => edit(buf, model, EditKind::Other, selection, ""),
+            6 => edit(buf, model, EditKind::Other, (0, len), "new\n\ttext"),
+            7 => {
+                if let Some(to) = model.undo.pop() {
+                    model.redo.push(before.clone());
+                    model.last = None;
+                    assert_eq!(buf.undo(), Outcome::Edited);
+                    assert_eq!(state(buf), to, "undo");
+                } else {
+                    assert_eq!(buf.undo(), Outcome::Handled);
+                }
+            }
+            8 => {
+                if let Some(to) = model.redo.pop() {
+                    model.undo.push(before.clone());
+                    model.last = None;
+                    assert_eq!(buf.redo(), Outcome::Edited);
+                    assert_eq!(state(buf), to, "redo");
+                } else {
+                    assert_eq!(buf.redo(), Outcome::Handled);
+                }
+            }
+            9 => {
+                // Composing, then given up: nothing changed.
+                let compose = |text: &str| ImeEvent::Preedit {
+                    text: text.to_owned(),
+                    cursor: None,
+                };
+                buf.handle_ime(&compose("に"), POLICY);
+                buf.handle_ime(&compose("にほ"), POLICY);
+                buf.handle_ime(&ImeEvent::Disabled, POLICY);
+                assert_eq!(state(buf), before, "composition");
+                model.last = None;
+            }
+            10 if random.below(4) == 0 => {
+                let mut text = before.0.clone();
+                text.push_str("\nappended 漢");
+                buf.text.set(text);
+                buf.update_reactive();
+                *model = Model::default();
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn random_edits_undo_and_redo_match_full_copies() {
+        for seed in 0..300 {
+            let mut random = Random(seed);
+            let mut buf = TextBuffer::new(signal(String::from("one two\n\tthree")));
+            buf.update_reactive();
+            let mut model = Model::default();
+            for _ in 0..400 {
+                act(&mut buf, &mut model, &mut random);
+                assert_eq!(buf.undo_stack.len(), model.undo.len(), "seed {seed}");
+                assert_eq!(buf.text.with(String::clone), buf.cached_text, "seed {seed}");
+            }
+            // Everything can be taken back, step by step.
+            while let Some(to) = model.undo.pop() {
+                buf.undo();
+                assert_eq!(state(&buf), to, "seed {seed}");
+            }
+        }
+    }
+
+    #[test]
+    fn masked_text_undoes_to_what_it_was() {
+        let mut buf = TextBuffer::new(signal(String::new()));
+        buf.rules.mask = Some(Mask::new("AA-00-AA"));
+        buf.update_reactive();
+        let mut random = Random(7);
+        let mut states = vec![state(&buf)];
+        for _ in 0..500 {
+            let at = random.below(buf.char_len() + 1);
+            buf.select(at, at);
+            let typed = ["a", "1", "b2", "cd34"][random.below(4)];
+            let before = state(&buf);
+            let steps = buf.undo_stack.len();
+            buf.replace(EditKind::Other, (at, at), typed);
+            if buf.undo_stack.len() > steps {
+                states.push(before.clone());
+                let after = state(&buf);
+                buf.undo();
+                assert_eq!(state(&buf), before);
+                buf.redo();
+                assert_eq!(state(&buf), after);
+            }
+            if buf.char_len() > 4 {
+                buf.replace(EditKind::Other, (0, 3), "");
+            }
+        }
+    }
+
+    #[test]
+    fn steps_store_the_change_and_not_the_text() {
+        let mut buf = TextBuffer::new(signal("0123456789".repeat(10_000)));
+        buf.update_reactive();
+        buf.select(500, 500);
+        for _ in 0..50 {
+            buf.insert_typed("a", POLICY);
+            buf.replace(EditKind::Backspace, (buf.caret - 1, buf.caret), "");
+        }
+        let held: usize = buf
+            .undo_stack
+            .iter()
+            .map(|c| c.removed.len() + c.inserted.len())
+            .sum();
+        assert!(held <= 100, "{held} bytes held");
     }
 }

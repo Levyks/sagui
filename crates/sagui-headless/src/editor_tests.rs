@@ -66,6 +66,7 @@ use std::rc::Rc;
 
 const CTRL: Modifiers = Modifiers::CTRL;
 const NONE: Modifiers = Modifiers::empty();
+const SHIFT: Modifiers = Modifiers::SHIFT;
 
 /// `ApproximateTextMeasurer` metrics: proportional advance `0.56em`, monospace `0.6em`,
 /// line height `max(1.25em * 1.1, 1.3em)`.
@@ -816,4 +817,143 @@ fn tree_forwards_dpi_scale_to_the_text_measurer() {
     );
     tree.set_dpi_scale(1.25);
     assert_eq!(seen.get(), 1.25, "set_dpi_scale forwards to the measurer");
+}
+
+// ---------------------------------------------------------------------------
+// Columns: tabs and wide characters
+// ---------------------------------------------------------------------------
+
+/// Like the approximate measurer in the monospace font, with CJK and emoji twice as wide.
+#[derive(Clone, Copy)]
+struct WideMeasurer;
+
+fn wide_width(text: &str, font_size: f64) -> f64 {
+    text.chars()
+        .filter(|c| !('\u{300}'..'\u{370}').contains(c))
+        .map(|c| if c >= '\u{2e80}' { 2.0 } else { 1.0 })
+        .sum::<f64>()
+        * font_size
+        * 0.6
+}
+
+impl TextMeasurer for WideMeasurer {
+    fn measure_text(&self, text: &str, font_size: f64) -> Size {
+        Size::new(wide_width(text, font_size), font_size * 1.25)
+    }
+    fn measure_text_styled(&self, text: &str, font_size: f64, _font: &FontSpec) -> Size {
+        self.measure_text(text, font_size)
+    }
+}
+
+fn code_editor(content: &str, tab_width: Option<usize>) -> (TestHarness, NodeId, RwSignal<String>) {
+    let text = RwSignal::new(String::new());
+    let mut id = NodeId::default();
+    let mut field = multi_line_text_box(text)
+        .language(SyntaxLanguage::Plain)
+        .size(400.0, 120.0);
+    if let Some(width) = tab_width {
+        field = field.tab_width(width);
+    }
+    let mut app = TestHarness::new(vstack((field.capture_id(&mut id),)).padding(10.0))
+        .with_size(600.0, 400.0)
+        .with_text_measurer(WideMeasurer);
+    // Written now, so the lines are built with this measurer.
+    text.set(content.to_owned());
+    app.pump_frame();
+    (app, id, text)
+}
+
+/// The x of the caret after `presses` Right arrows from the start, in monospace columns.
+fn caret_column(content: &str, tab_width: Option<usize>, presses: usize) -> f64 {
+    let (mut app, id, _) = code_editor(content, tab_width);
+    focus(&mut app, id);
+    app.press_key(Key::Home, CTRL);
+    for _ in 0..presses {
+        app.press_key(Key::Right, NONE);
+    }
+    let b = app.bounds_of(id);
+    (carets(&app)[0].x0 - b.x0 - PAD_X) / MONO_W
+}
+
+#[test]
+fn code_tabs_advance_to_the_next_tab_stop() {
+    let close = |got: f64, want: f64| assert!((got - want).abs() < 1e-6, "{got} != {want}");
+    close(caret_column("\ta", None, 1), 4.0);
+    close(caret_column("ab\tc", None, 3), 4.0);
+    close(caret_column("abcd\te", None, 5), 8.0);
+    close(caret_column("a\t\tb", None, 3), 8.0);
+    close(caret_column("a\tb", Some(8), 2), 8.0);
+    close(caret_column("a\tb", Some(2), 3), 3.0);
+}
+
+#[test]
+fn code_wide_characters_keep_caret_selection_and_tokens_in_place() {
+    let close = |got: f64, want: f64| assert!((got - want).abs() < 1e-6, "{got} != {want}");
+    close(caret_column("漢字ab", None, 2), 4.0);
+    close(caret_column("a😀b", None, 2), 3.0);
+    close(caret_column("e\u{301}x", None, 1), 1.0);
+
+    // Tokens and text after a wide character or a tab are drawn where the caret goes.
+    let (mut app, id, text) = code_editor("漢\tz = 1", None);
+    let b = app.bounds_of(id);
+    let z = texts(&app)
+        .into_iter()
+        .find(|(t, ..)| t.starts_with('z'))
+        .unwrap_or_else(|| panic!("{:?}", app.drawn_texts()));
+    close((z.1.x - b.x0 - PAD_X) / MONO_W, 4.0);
+    assert!(app.drawn_texts().iter().all(|t| !t.contains('\t')));
+
+    // Clicking on the drawn `z` puts the caret before it.
+    focus(&mut app, id);
+    app.click_at(Point::new(z.1.x + 1.0, z.1.y + 4.0));
+    app.type_text("|");
+    assert_eq!(text.get(), "漢\t|z = 1");
+
+    // A selection covers the same offsets.
+    app.press_key(Key::Home, NONE);
+    app.press_key(Key::Right, SHIFT);
+    app.press_key(Key::Right, SHIFT);
+    let selection = app
+        .commands()
+        .iter()
+        .find_map(|c| match c {
+            RenderCommand::FillRect { rect, .. }
+                if (rect.x0 - b.x0 - PAD_X).abs() < 1e-6 && rect.width() > 2.0 =>
+            {
+                Some(*rect)
+            }
+            _ => None,
+        })
+        .expect("selection");
+    close(selection.width() / MONO_W, 4.0);
+}
+
+#[test]
+fn prose_tabs_advance_to_tab_stops_and_word_wrap() {
+    let text = RwSignal::new("a\tb".to_owned());
+    let (mut app, id) = editor(text, |b| b.tab_width(4));
+    let b = app.bounds_of(id);
+    focus(&mut app, id);
+    app.press_key(Key::Home, CTRL);
+    app.press_key(Key::Right, NONE);
+    app.press_key(Key::Right, NONE);
+    let column = (carets(&app)[0].x0 - b.x0 - PAD_X) / PROP_W;
+    assert!((column - 4.0).abs() < 1e-6, "{column}");
+}
+
+/// Redo is in the context menu, after Undo.
+#[test]
+fn context_menu_has_redo() {
+    let text = RwSignal::new("a".to_owned());
+    let (mut app, id) = editor(text, |b| b);
+    focus(&mut app, id);
+    app.type_text("b");
+    app.press_key(Key::Char('z'), CTRL);
+    assert_eq!(text.get(), "a");
+    let b = app.bounds_of(id);
+    app.right_click_at(Point::new(b.x0 + PAD_X, b.y0 + PAD_Y + 4.0));
+    let redo = find_text(&app, "Redo").1;
+    assert!(redo.y > find_text(&app, "Undo").1.y);
+    app.click_at(Point::new(redo.x + 2.0, redo.y + 4.0));
+    assert_eq!(text.get(), "ab");
 }

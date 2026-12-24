@@ -5,9 +5,10 @@
 use crate::edit_command::{EditCommand, Motion, command_for};
 use crate::label::{IntoTextSource, TextSource};
 use crate::scroll::{Scrollbar, ScrollbarOutcome};
-use crate::syntax::{self, SyntaxLanguage, Token, token_color};
+use crate::syntax::{SyntaxLanguage, token_color};
 use crate::text_boundary::snap_to_grapheme;
 use crate::text_edit::{DragScroll, EditPolicy, Outcome, TextBuffer};
+use crate::text_lines::{LineInfo, Lines, Shaper};
 use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::color::Color;
 use sagui_core::event::{Event, ImeEvent, Modifiers, MouseButton, Propagation};
@@ -32,6 +33,7 @@ pub struct MultiLineTextBox {
     rows: Option<(usize, usize)>,
     max_length: Option<usize>,
     show_count: bool,
+    tab_width: usize,
     word_wrap: Option<ReactiveProp<bool>>,
     line_numbers: ReactiveProp<bool>,
     language: ReactiveProp<Option<SyntaxLanguage>>,
@@ -52,6 +54,7 @@ pub fn multi_line_text_box(text: impl Bind<String>) -> MultiLineTextBox {
         rows: None,
         max_length: None,
         show_count: false,
+        tab_width: 4,
         word_wrap: None,
         line_numbers: false.into_reactive(),
         language: ReactiveProp::Static(None),
@@ -85,6 +88,12 @@ impl MultiLineTextBox {
         let (width, height) = (width.into(), height.into());
         self.width = width;
         self.height = height;
+        self
+    }
+
+    /// The columns between two tab stops, counted in spaces. The default is 4.
+    pub fn tab_width(mut self, columns: usize) -> Self {
+        self.tab_width = columns.max(1);
         self
     }
 
@@ -145,39 +154,6 @@ impl MultiLineTextBox {
     }
 }
 
-/// One logical (`'\n'`-separated) line.
-struct LineInfo {
-    /// Char index of the line's first char in the whole text.
-    start: usize,
-    chars: Vec<char>,
-    /// `xs[i]` = x offset of the caret before char `i` (`len + 1` entries).
-    xs: Vec<f64>,
-    /// Empty for ASCII. Otherwise maps each char offset to whether a line can break here.
-    boundaries: Vec<bool>,
-    tokens: Vec<Token>,
-}
-
-impl LineInfo {
-    fn len(&self) -> usize {
-        self.chars.len()
-    }
-
-    fn can_break(&self, i: usize) -> bool {
-        self.boundaries.is_empty() || self.boundaries[i]
-    }
-    fn width(&self) -> f64 {
-        self.xs.last().copied().unwrap_or(0.0)
-    }
-}
-
-/// One visual row: chars `start..end` (columns within `line`).
-#[derive(Debug, Clone, Copy)]
-struct Row {
-    line: usize,
-    start: usize,
-    end: usize,
-}
-
 struct MultiLineTextBoxWidget {
     buf: TextBuffer,
     placeholder_source: TextSource,
@@ -208,14 +184,12 @@ struct MultiLineTextBoxWidget {
     scroll_x: f64,
     scroll_y: f64,
     line_height: f64,
-    lines: Vec<LineInfo>,
-    rows: Vec<Row>,
-    /// `line_first_row[l]..line_first_row[l + 1]` are the rows of line `l`.
-    line_first_row: Vec<usize>,
-    /// `(text, language)` the current `lines` were built from (`None` = stale).
-    lines_key: Option<(String, Option<SyntaxLanguage>)>,
-    /// `(wrap width or -1, line count)` the current `rows` were built for.
-    rows_key: Option<(f64, usize)>,
+    layout: Lines,
+    /// The language the lines were built for; `None` = build them all again.
+    built: Option<Option<SyntaxLanguage>>,
+    tab_width: usize,
+    /// The advance of the monospace font, in code.
+    advance: Option<f64>,
     char_widths: FxHashMap<char, f64>,
     char_widths_mono: bool,
     measured_scale: f64,
@@ -284,11 +258,10 @@ impl View for MultiLineTextBox {
                     scroll_x: 0.0,
                     scroll_y: 0.0,
                     line_height: 0.0,
-                    lines: Vec::new(),
-                    rows: Vec::new(),
-                    line_first_row: Vec::new(),
-                    lines_key: None,
-                    rows_key: None,
+                    layout: Lines::default(),
+                    built: None,
+                    tab_width: self.tab_width,
+                    advance: None,
                     char_widths: FxHashMap::default(),
                     char_widths_mono: false,
                     measured_scale: 0.,
@@ -319,7 +292,7 @@ impl MultiLineTextBoxWidget {
         if !self.line_numbers {
             return 0.0;
         }
-        let digits = self.lines.len().max(1).to_string().len().max(3);
+        let digits = self.layout.lines.len().max(1).to_string().len().max(3);
         digits as f64 * self.digit_width + self.gutter_space
     }
 
@@ -333,15 +306,11 @@ impl MultiLineTextBoxWidget {
         (bounds.width() - self.padding.x0 - self.padding.x1 - self.gutter_w()).max(1.0)
     }
 
-    fn max_line_w(&self) -> f64 {
-        self.lines.iter().map(LineInfo::width).fold(0.0, f64::max)
-    }
-
     fn max_scroll_x(&self, bounds: Rect) -> f64 {
         if self.word_wrap {
             0.0
         } else {
-            (self.max_line_w() + 2.0 - self.view_w(bounds)).max(0.0)
+            (self.layout.max_width + 2.0 - self.view_w(bounds)).max(0.0)
         }
     }
 
@@ -358,7 +327,7 @@ impl MultiLineTextBoxWidget {
     }
 
     fn max_scroll_y(&self, bounds: Rect) -> f64 {
-        let content_h = self.rows.len() as f64 * self.line_height
+        let content_h = self.layout.rows.len() as f64 * self.line_height
             + self.padding.y_value()
             + self.bottom_reserve(bounds);
         (content_h - bounds.height()).max(0.0)
@@ -401,15 +370,12 @@ impl MultiLineTextBoxWidget {
         self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll_y(bounds));
     }
 
-    /// Rebuilds per-line char offsets and tokens when text or language changed.
-    ///
-    /// Offsets are `O(len)` per line: `i * advance` for the monospace (highlighted) font,
-    /// otherwise a running sum of cached per-char widths.
+    /// Brings the offsets and tokens of the lines up to date with the text: all of them
+    /// after a change of font or language, else the ones an edit touched.
     fn rebuild_lines(&mut self, measure: &dyn Fn(&str, &FontSpec) -> Size) {
-        if let Some((text, lang)) = &self.lines_key
-            && *lang == self.language
-            && *text == self.buf.cached_text
-        {
+        let all = self.built != Some(self.language);
+        let damage = self.buf.take_damage();
+        if !all && damage.is_none() {
             return;
         }
         let font = self.font();
@@ -418,162 +384,73 @@ impl MultiLineTextBoxWidget {
             self.char_widths.clear();
             self.char_widths_mono = mono;
         }
-        self.line_height = if mono {
-            self.font_size * self.code_leading
-        } else {
-            (measure("Ag", &font).height * 1.1).max(self.font_size * 1.3)
-        };
-        let advance = if mono {
-            measure("0000000000", &font).width / 10.0
-        } else {
-            0.0
-        };
-        let text = self.buf.cached_text.clone();
-        let mut tokens = match self.language {
-            Some(lang) => syntax::tokenize(lang, &text),
-            None => Vec::new(),
-        }
-        .into_iter();
-        self.lines.clear();
-        let mut char_pos = 0usize;
-        for part in text.split('\n') {
-            let chars: Vec<char> = part.chars().collect();
-            let mut xs = Vec::with_capacity(chars.len() + 1);
-            xs.push(0.0);
-            if mono {
-                xs.extend((1..=chars.len()).map(|i| i as f64 * advance));
+        if all {
+            self.line_height = if mono {
+                self.font_size * self.code_leading
             } else {
-                let mut x = 0.0;
-                for cluster in part.graphemes(true) {
-                    let mut cs = cluster.chars();
-                    let n = match (cs.next(), cs.next()) {
-                        (Some(c), None) => {
-                            x += *self
-                                .char_widths
-                                .entry(c)
-                                .or_insert_with(|| measure(cluster, &font).width);
-                            1
-                        }
-                        // Emoji sequences and combined accents are drawn as one character.
-                        _ => {
-                            x += measure(cluster, &font).width;
-                            cluster.chars().count()
-                        }
-                    };
-                    xs.extend(std::iter::repeat_n(x, n));
-                }
-            }
-            let len = chars.len();
-            let boundaries = if part.is_ascii() {
-                Vec::new()
-            } else {
-                let mut result = vec![false; len + 1];
-                let mut end = 0;
-                result[0] = true;
-                for g in part.graphemes(true) {
-                    end += g.chars().count();
-                    result[end] = true;
-                }
-                result
+                (measure("Ag", &font).height * 1.1).max(self.font_size * 1.3)
             };
-            self.lines.push(LineInfo {
-                boundaries,
-                start: char_pos,
-                chars,
-                xs,
-                tokens: tokens.next().unwrap_or_default(),
-            });
-            char_pos += len + 1;
+            self.advance = mono.then(|| measure("0000000000", &font).width / 10.0);
         }
-        self.lines_key = Some((text, self.language));
-        self.rows_key = None;
-    }
-
-    /// Splits logical lines into visual rows (one row per line unless word-wrapping).
-    fn rebuild_rows(&mut self, wrap_w: f64) {
-        let key = (if self.word_wrap { wrap_w } else { -1.0 }, self.lines.len());
-        if self.rows_key == Some(key) {
-            return;
+        let mut shaper = Shaper {
+            measure,
+            font,
+            advance: self.advance,
+            widths: &mut self.char_widths,
+            tab_width: self.tab_width,
+            language: self.language,
+        };
+        match damage.filter(|_| !all) {
+            Some(damage) => self
+                .layout
+                .update(&mut shaper, &self.buf.cached_text, damage),
+            None => self.layout.rebuild(&mut shaper, &self.buf.cached_text),
         }
-        self.rows.clear();
-        self.line_first_row.clear();
-        for (li, line) in self.lines.iter().enumerate() {
-            self.line_first_row.push(self.rows.len());
-            let n = line.len();
-            if !self.word_wrap || line.width() <= wrap_w {
-                self.rows.push(Row {
-                    line: li,
-                    start: 0,
-                    end: n,
-                });
-                continue;
-            }
-            let mut s = 0;
-            while s < n {
-                let limit = line.xs[s] + wrap_w;
-                let fit = line.xs.partition_point(|&x| x <= limit).saturating_sub(1);
-                if fit >= n {
-                    self.rows.push(Row {
-                        line: li,
-                        start: s,
-                        end: n,
-                    });
-                    break;
-                }
-                // A cluster wider than the viewport still gets a whole line.
-                let mut e = fit;
-                while e > s && !line.can_break(e) {
-                    e -= 1;
-                }
-                let b = if e <= s {
-                    (s + 1..=n).find(|&k| line.can_break(k)).unwrap_or(n)
-                } else if line.chars[e].is_whitespace() && line.can_break(e + 1) {
-                    e + 1
-                } else {
-                    (s + 1..=e)
-                        .rev()
-                        .find(|&k| line.chars[k - 1].is_whitespace() && line.can_break(k))
-                        .unwrap_or(e)
-                };
-                self.rows.push(Row {
-                    line: li,
-                    start: s,
-                    end: b,
-                });
-                s = b;
-            }
-        }
-        self.line_first_row.push(self.rows.len());
-        self.rows_key = Some(key);
+        self.built = Some(self.language);
     }
 
     fn ensure_layout(&mut self, measure: &dyn Fn(&str, &FontSpec) -> Size, bounds: Rect) {
         self.rebuild_lines(measure);
-        self.rebuild_rows(self.view_w(bounds));
+        let wrap = self.word_wrap.then(|| self.view_w(bounds));
+        self.layout.wrap(wrap);
+    }
+
+    /// The rows that can be seen.
+    fn visible_rows(&self, bounds: Rect) -> std::ops::Range<usize> {
+        let first = ((self.scroll_y - self.padding.y0) / self.line_height)
+            .floor()
+            .max(0.0) as usize;
+        let visible = (bounds.height() / self.line_height).ceil() as usize + 2;
+        let last = (first + visible).min(self.layout.rows.len());
+        first.min(last)..last
     }
 
     fn line_of(&self, idx: usize) -> usize {
-        self.lines
+        self.layout
+            .lines
             .partition_point(|l| l.start <= idx)
             .saturating_sub(1)
     }
 
     fn is_last_row_of_line(&self, r: usize) -> bool {
-        let row = self.rows[r];
-        r + 1 == self.line_first_row[row.line + 1]
+        let row = self.layout.rows[r];
+        r + 1 == self.layout.line_first_row[row.line + 1]
     }
 
     /// Visual row containing char `idx` (`upstream` prefers the end of a wrapped row).
     fn row_of(&self, idx: usize, upstream: bool) -> usize {
-        if self.rows.is_empty() {
+        if self.layout.rows.is_empty() {
             return 0;
         }
         let li = self.line_of(idx);
-        let line = &self.lines[li];
+        let line = &self.layout.lines[li];
         let col = idx.saturating_sub(line.start).min(line.len());
-        let (r0, r1) = (self.line_first_row[li], self.line_first_row[li + 1]);
+        let (r0, r1) = (
+            self.layout.line_first_row[li],
+            self.layout.line_first_row[li + 1],
+        );
         for r in r0..r1 {
-            let row = self.rows[r];
+            let row = self.layout.rows[r];
             if col < row.end || (col == row.end && (upstream || r + 1 == r1)) {
                 return r;
             }
@@ -588,18 +465,18 @@ impl MultiLineTextBoxWidget {
     /// Caret x relative to the start of its visual row.
     fn caret_x_in_row(&self) -> f64 {
         let r = self.caret_row();
-        let Some(row) = self.rows.get(r) else {
+        let Some(row) = self.layout.rows.get(r) else {
             return 0.0;
         };
-        let line = &self.lines[row.line];
+        let line = &self.layout.lines[row.line];
         let col = self.buf.caret.saturating_sub(line.start).min(line.len());
         line.xs[col] - line.xs[row.start]
     }
 
     /// Char index (and upstream affinity) nearest to `x` (relative to the row start) in row `r`.
     fn col_in_row(&self, r: usize, x: f64) -> (usize, bool) {
-        let row = self.rows[r];
-        let line = &self.lines[row.line];
+        let row = self.layout.rows[r];
+        let line = &self.layout.lines[row.line];
         let x = x + line.xs[row.start];
         let mut col = row.end;
         for i in row.start..row.end {
@@ -614,15 +491,15 @@ impl MultiLineTextBoxWidget {
 
     /// The caret position nearest to `pos`, its affinity, and the char under `pos`.
     fn hit(&self, pos: Point, bounds: Rect) -> (usize, bool, usize) {
-        if self.rows.is_empty() {
+        if self.layout.rows.is_empty() {
             return (0, false, 0);
         }
         let y = pos.y - (bounds.y0 + self.padding.y0) + self.scroll_y;
-        let r = ((y / self.line_height).floor().max(0.0) as usize).min(self.rows.len() - 1);
+        let r = ((y / self.line_height).floor().max(0.0) as usize).min(self.layout.rows.len() - 1);
         let x = pos.x - self.text_left(bounds) + self.scroll_x;
         let (idx, upstream) = self.col_in_row(r, x);
-        let row = self.rows[r];
-        let line = &self.lines[row.line];
+        let row = self.layout.rows[r];
+        let line = &self.layout.lines[row.line];
         let ends = &line.xs[row.start + 1..=row.end.max(row.start)];
         let under = ends.partition_point(|&end| end - line.xs[row.start] <= x);
         (idx, upstream, line.start + row.start + under)
@@ -640,7 +517,7 @@ impl MultiLineTextBoxWidget {
     fn resolve(&self, motion: Motion, bounds: Rect) -> Option<(usize, bool, Option<f64>)> {
         let vertical = |rows: isize| {
             let r = self.caret_row();
-            let last = self.rows.len().saturating_sub(1);
+            let last = self.layout.rows.len().saturating_sub(1);
             let target = r.saturating_add_signed(rows).min(last);
             if target == r {
                 // Already on the first or last row: go to its edge.
@@ -661,8 +538,8 @@ impl MultiLineTextBoxWidget {
             Motion::PageDown => vertical(page),
             Motion::LineStart | Motion::LineEnd => {
                 let r = self.caret_row();
-                let row = *self.rows.get(r)?;
-                let start = self.lines[row.line].start;
+                let row = *self.layout.rows.get(r)?;
+                let start = self.layout.lines[row.line].start;
                 if motion == Motion::LineStart {
                     (start + row.start, false, None)
                 } else {
@@ -676,7 +553,7 @@ impl MultiLineTextBoxWidget {
 
     /// Scrolls so the caret is inside the viewport on both axes.
     fn scroll_caret_into_view(&mut self, bounds: Rect) {
-        if self.rows.is_empty() {
+        if self.layout.rows.is_empty() {
             return;
         }
         let r = self.caret_row();
@@ -822,15 +699,10 @@ impl MultiLineTextBoxWidget {
     ) {
         let theme = *cx.theme();
         let base_y = bounds.y0 + self.padding.y0 - self.scroll_y;
-        let first = ((self.scroll_y - self.padding.y0) / self.line_height)
-            .floor()
-            .max(0.0) as usize;
-        let visible = (bounds.height() / self.line_height).ceil() as usize + 2;
-        let last = (first + visible).min(self.rows.len());
         let sel = self.buf.selection_chars().filter(|_| focused);
-        for r in first..last {
-            let row = self.rows[r];
-            let line = &self.lines[row.line];
+        for r in self.visible_rows(bounds) {
+            let row = self.layout.rows[r];
+            let line = &self.layout.lines[row.line];
             let y = base_y + r as f64 * self.line_height;
             // x of column `c` of this row.
             let ox = self.text_left(bounds) - self.scroll_x - line.xs[row.start];
@@ -882,13 +754,8 @@ impl MultiLineTextBoxWidget {
                     if run.iter().all(|c| c.is_whitespace()) {
                         continue;
                     }
-                    cx.draw_text_styled(
-                        run.iter().collect::<String>(),
-                        Point::new(ox + line.xs[a], y),
-                        self.font_size,
-                        font.clone(),
-                        token_color(tok.kind, &theme),
-                    );
+                    let color = token_color(tok.kind, &theme);
+                    self.draw_run(cx, line, a..b, Point::new(ox, y), font, color);
                 }
             } else {
                 let a = line.xs[row.start..=row.end]
@@ -898,19 +765,39 @@ impl MultiLineTextBoxWidget {
                 let b = (line.xs[row.start..=row.end].partition_point(|&x| x <= x_max) + row.start)
                     .min(row.end);
                 if a < b {
-                    cx.draw_text_styled(
-                        line.chars[a..b].iter().collect::<String>(),
-                        Point::new(ox + line.xs[a], y),
-                        self.font_size,
-                        font.clone(),
-                        ink,
-                    );
+                    self.draw_run(cx, line, a..b, Point::new(ox, y), font, ink);
                 }
             }
         }
 
-        if focused && !self.read_only && !self.rows.is_empty() {
+        if focused && !self.read_only && !self.layout.rows.is_empty() {
             cx.fill_rect(self.caret_rect(bounds), theme.colors.text);
+        }
+    }
+
+    /// Draws the chars `range` of `line`, leaving out the tabs: what follows one starts at
+    /// its own offset. `origin` is where column 0 of the line is.
+    fn draw_run(
+        &self,
+        cx: &mut PaintCx<'_>,
+        line: &LineInfo,
+        range: std::ops::Range<usize>,
+        origin: Point,
+        font: &FontSpec,
+        color: Color,
+    ) {
+        let mut at = range.start;
+        for run in line.chars[range].split(|&c| c == '\t') {
+            if !run.is_empty() {
+                cx.draw_text_styled(
+                    run.iter().collect::<String>(),
+                    Point::new(origin.x + line.xs[at], origin.y),
+                    self.font_size,
+                    font.clone(),
+                    color,
+                );
+            }
+            at += run.len() + 1;
         }
     }
 }
@@ -974,7 +861,7 @@ impl Widget for MultiLineTextBoxWidget {
             let code = self.language.is_some() || self.line_numbers;
             let code_changed = std::mem::replace(&mut self.code, code) != code;
             if code_changed {
-                self.lines_key = None;
+                self.built = None;
                 self.char_widths.clear();
             }
             let wrap = self
@@ -1018,15 +905,15 @@ impl Widget for MultiLineTextBoxWidget {
             self.measured_scale = cx.dpi_scale();
             self.font_size = font_size;
             self.char_widths.clear();
-            self.lines_key = None;
+            self.built = None;
         }
         self.rebuild_lines(&|s, f| cx.measure_text_styled(s, font_size, f));
         let width = self.width.min(constraints.max.width);
         let height = match self.grow {
             Some((min, max)) => {
                 let wrap = self.view_w(Rect::new(0.0, 0.0, width, 0.0));
-                self.rebuild_rows(wrap);
-                let rows = self.rows.len().clamp(min, max) as f64;
+                self.layout.wrap(self.word_wrap.then_some(wrap));
+                let rows = self.layout.rows.len().clamp(min, max) as f64;
                 let bar = self.bottom_reserve(Rect::new(0.0, 0.0, width, 0.0));
                 (rows * self.line_height + self.padding.y_value() + bar)
                     .max(f64::from(input.height))
@@ -1091,7 +978,8 @@ impl Widget for MultiLineTextBoxWidget {
             let numbers_clip = Rect::new(bounds.x0 + 1.0, content.y0, text_clip.x0, content.y1);
             cx.with_clip(numbers_clip, |cx| {
                 let base_y = bounds.y0 + self.padding.y0 - self.scroll_y;
-                for (r, row) in self.rows.iter().enumerate() {
+                for r in self.visible_rows(bounds) {
+                    let row = self.layout.rows[r];
                     let y = base_y + r as f64 * self.line_height;
                     if row.start != 0 || y + self.line_height < bounds.y0 || y > bounds.y1 {
                         continue;

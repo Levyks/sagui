@@ -138,7 +138,7 @@ impl LineRuns {
 pub fn tokenize(lang: SyntaxLanguage, text: &str) -> Vec<Vec<Token>> {
     let chars: Vec<char> = text.chars().collect();
     let mut lines = match lang {
-        SyntaxLanguage::Xml => tokenize_xml(&chars),
+        SyntaxLanguage::Xml => tokenize_xml(&mut XmlState::default(), &chars),
         SyntaxLanguage::Plain => {
             let mut runs = LineRuns::new();
             for &c in &chars {
@@ -349,8 +349,10 @@ fn tokenize_code_line(lang: SyntaxLanguage, line: &[char]) -> Vec<Token> {
     runs.finish().swap_remove(0)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum XmlState {
+/// Where a line starts: what of an earlier line is still open. Only XML has such a state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum XmlState {
+    #[default]
     Text,
     Comment,
     CData,
@@ -392,11 +394,30 @@ fn entity_len(chars: &[char], i: usize) -> Option<usize> {
     None
 }
 
-/// Whole-document XML tokenizer whose state survives across lines.
-fn tokenize_xml(chars: &[char]) -> Vec<Vec<Token>> {
+/// Tokenizes one line (without its `\n`) that starts in `state`, and leaves in `state`
+/// where the next line starts. Line by line, this equals [`tokenize`].
+pub(crate) fn tokenize_line(
+    lang: SyntaxLanguage,
+    state: &mut XmlState,
+    line: &[char],
+) -> Vec<Token> {
+    let mut tokens = match lang {
+        SyntaxLanguage::Xml => tokenize_xml(state, line).swap_remove(0),
+        SyntaxLanguage::Plain => {
+            let mut runs = LineRuns::new();
+            runs.push_n(TokenKind::Plain, line.len());
+            runs.finish().swap_remove(0)
+        }
+        _ => tokenize_code_line(lang, line),
+    };
+    apply_placeholders(&mut tokens, line);
+    tokens
+}
+
+/// XML tokenizer whose state survives across lines.
+fn tokenize_xml(state: &mut XmlState, chars: &[char]) -> Vec<Vec<Token>> {
     use TokenKind as K;
     let mut runs = LineRuns::new();
-    let mut state = XmlState::Text;
     let mut i = 0;
     // Emits `n` chars with `kind`, honoring embedded newlines.
     let emit = |runs: &mut LineRuns, i: &mut usize, n: usize, kind: TokenKind| {
@@ -419,26 +440,26 @@ fn tokenize_xml(chars: &[char]) -> Vec<Vec<Token>> {
             i += 1;
             continue;
         }
-        match state {
+        match *state {
             XmlState::Text => {
                 if starts_with(chars, i, "<!--") {
                     emit(&mut runs, &mut i, 4, K::Comment);
-                    state = XmlState::Comment;
+                    *state = XmlState::Comment;
                 } else if starts_with(chars, i, "<![CDATA[") {
                     emit(&mut runs, &mut i, 9, K::CData);
-                    state = XmlState::CData;
+                    *state = XmlState::CData;
                 } else if starts_with(chars, i, "<?") {
                     emit(&mut runs, &mut i, 2, K::ProcessingInstruction);
-                    state = XmlState::Pi;
+                    *state = XmlState::Pi;
                 } else if starts_with(chars, i, "<!") {
                     emit(&mut runs, &mut i, 2, K::ProcessingInstruction);
-                    state = XmlState::Decl;
+                    *state = XmlState::Decl;
                 } else if starts_with(chars, i, "</") {
                     emit(&mut runs, &mut i, 2, K::Tag);
-                    state = XmlState::TagName;
+                    *state = XmlState::TagName;
                 } else if c == '<' {
                     emit(&mut runs, &mut i, 1, K::Tag);
-                    state = XmlState::TagName;
+                    *state = XmlState::TagName;
                 } else if c == '&' {
                     match entity_len(chars, i) {
                         Some(n) => emit(&mut runs, &mut i, n, K::Entity),
@@ -451,7 +472,7 @@ fn tokenize_xml(chars: &[char]) -> Vec<Vec<Token>> {
             XmlState::Comment => {
                 if starts_with(chars, i, "-->") {
                     emit(&mut runs, &mut i, 3, K::Comment);
-                    state = XmlState::Text;
+                    *state = XmlState::Text;
                 } else {
                     emit(&mut runs, &mut i, 1, K::Comment);
                 }
@@ -459,7 +480,7 @@ fn tokenize_xml(chars: &[char]) -> Vec<Vec<Token>> {
             XmlState::CData => {
                 if starts_with(chars, i, "]]>") {
                     emit(&mut runs, &mut i, 3, K::CData);
-                    state = XmlState::Text;
+                    *state = XmlState::Text;
                 } else {
                     emit(&mut runs, &mut i, 1, K::CData);
                 }
@@ -467,7 +488,7 @@ fn tokenize_xml(chars: &[char]) -> Vec<Vec<Token>> {
             XmlState::Pi => {
                 if starts_with(chars, i, "?>") {
                     emit(&mut runs, &mut i, 2, K::ProcessingInstruction);
-                    state = XmlState::Text;
+                    *state = XmlState::Text;
                 } else {
                     emit(&mut runs, &mut i, 1, K::ProcessingInstruction);
                 }
@@ -475,26 +496,26 @@ fn tokenize_xml(chars: &[char]) -> Vec<Vec<Token>> {
             XmlState::Decl => {
                 emit(&mut runs, &mut i, 1, K::ProcessingInstruction);
                 if c == '>' {
-                    state = XmlState::Text;
+                    *state = XmlState::Text;
                 }
             }
             XmlState::TagName => {
                 if is_xml_name_char(c) {
                     emit(&mut runs, &mut i, 1, K::Tag);
                 } else {
-                    state = XmlState::InTag;
+                    *state = XmlState::InTag;
                 }
             }
             XmlState::InTag => {
                 if c == '>' {
                     emit(&mut runs, &mut i, 1, K::Tag);
-                    state = XmlState::Text;
+                    *state = XmlState::Text;
                 } else if starts_with(chars, i, "/>") {
                     emit(&mut runs, &mut i, 2, K::Tag);
-                    state = XmlState::Text;
+                    *state = XmlState::Text;
                 } else if c == '"' || c == '\'' {
                     emit(&mut runs, &mut i, 1, K::AttrValue);
-                    state = XmlState::AttrValue(c);
+                    *state = XmlState::AttrValue(c);
                 } else if is_xml_name_char(c) {
                     emit(&mut runs, &mut i, 1, K::AttrName);
                 } else {
@@ -510,7 +531,7 @@ fn tokenize_xml(chars: &[char]) -> Vec<Vec<Token>> {
                 } else {
                     emit(&mut runs, &mut i, 1, K::AttrValue);
                     if c == q {
-                        state = XmlState::InTag;
+                        *state = XmlState::InTag;
                     }
                 }
             }

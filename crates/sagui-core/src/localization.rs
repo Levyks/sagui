@@ -19,6 +19,7 @@ pub enum Message {
     FileCancel,
     FileOpen,
     Undo,
+    Redo,
     Delete,
     SelectAll,
     /// Shown by a dropdown that has nothing to list.
@@ -145,7 +146,7 @@ pub enum Message {
 }
 
 impl Message {
-    pub const ALL: [Self; 80] = [
+    pub const ALL: [Self; 81] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -159,6 +160,7 @@ impl Message {
         Self::FileCancel,
         Self::FileOpen,
         Self::Undo,
+        Self::Redo,
         Self::Delete,
         Self::SelectAll,
         Self::NoItems,
@@ -233,6 +235,7 @@ impl Message {
     pub(crate) fn default_text(self) -> Option<&'static str> {
         match self {
             Self::Undo => Some("Undo"),
+            Self::Redo => Some("Redo"),
             Self::PageFailed => Some("This page could not be shown"),
             Self::Delete => Some("Delete"),
             Self::SelectAll => Some("Select all"),
@@ -601,6 +604,7 @@ pub mod packs {
                 (Copy, "Copy"),
                 (Paste, "Paste"),
                 (Undo, "Undo"),
+                (Redo, "Redo"),
                 (Delete, "Delete"),
                 (SelectAll, "Select all"),
                 (Required, "This field is required"),
@@ -738,6 +742,7 @@ pub mod packs {
                 (Copy, "Copiar"),
                 (Paste, "Colar"),
                 (Undo, "Desfazer"),
+                (Redo, "Refazer"),
                 (Delete, "Excluir"),
                 (SelectAll, "Selecionar tudo"),
                 (Required, "Este campo é obrigatório"),
@@ -878,6 +883,7 @@ pub mod packs {
                 (Copy, "Copiar"),
                 (Paste, "Pegar"),
                 (Undo, "Deshacer"),
+                (Redo, "Rehacer"),
                 (Delete, "Eliminar"),
                 (SelectAll, "Seleccionar todo"),
                 (Required, "Este campo es obligatorio"),
@@ -1011,6 +1017,7 @@ pub mod packs {
                 (Copy, "复制"),
                 (Paste, "粘贴"),
                 (Undo, "撤销"),
+                (Redo, "重做"),
                 (Delete, "删除"),
                 (SelectAll, "全选"),
                 (Required, "此字段为必填项"),
@@ -1147,6 +1154,7 @@ pub mod packs {
                 (Copy, "Kopieren"),
                 (Paste, "Einfügen"),
                 (Undo, "Rückgängig"),
+                (Redo, "Wiederholen"),
                 (Delete, "Löschen"),
                 (SelectAll, "Alles auswählen"),
                 (Required, "Dieses Feld ist erforderlich"),
@@ -1286,6 +1294,7 @@ pub mod packs {
                 (Copy, "Copier"),
                 (Paste, "Coller"),
                 (Undo, "Annuler"),
+                (Redo, "Rétablir"),
                 (Delete, "Supprimer"),
                 (SelectAll, "Tout sélectionner"),
                 (Required, "Ce champ est obligatoire"),
@@ -1421,6 +1430,7 @@ pub mod packs {
                 (Copy, "コピー"),
                 (Paste, "貼り付け"),
                 (Undo, "元に戻す"),
+                (Redo, "やり直し"),
                 (Delete, "削除"),
                 (SelectAll, "すべて選択"),
                 (Required, "この項目は必須です"),
