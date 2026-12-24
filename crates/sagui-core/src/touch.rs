@@ -49,6 +49,8 @@ enum State {
         start: Point,
         /// The touch stopped a fling, so lifting the finger must not click.
         stopped_fling: bool,
+        /// What was under the finger as it came down.
+        press: Option<Box<crate::tree::Press>>,
     },
     Panning {
         finger: u64,
@@ -128,6 +130,7 @@ impl TouchGesture {
                 finger,
                 start: pos,
                 stopped_fling,
+                press: tree.touch_press(pos).map(Box::new),
             };
             if !stopped_fling {
                 tree.arm_long_press(pos);
@@ -266,8 +269,17 @@ impl TouchGesture {
             State::Pressed {
                 start,
                 stopped_fling: false,
+                press: under,
                 ..
             } => {
+                // The tap goes to what the finger came down on, if that is still there.
+                let start = match under {
+                    Some(under) => match tree.pressed_point(&under) {
+                        Some(now) => now,
+                        None => return,
+                    },
+                    None => start,
+                };
                 let button = MouseButton::Left;
                 let clicks = self.taps.press(now, start, button, DOUBLE_TAP_DISTANCE);
                 press(tree, start, clicks, modifiers);
