@@ -130,20 +130,18 @@ impl Widget for DropDownButtonWidget {
                 button: MouseButton::Left,
                 ..
             } if state.contains(NodeFlags::HOVERED) => {
-                cx.open_popup(
-                    Point::new(bounds.x0, bounds.y1 + 2.0),
-                    popup_menu(self.items.clone()).min_width(bounds.width().max(150.0)),
-                );
+                cx.popup(popup_menu(self.items.clone()).min_width(bounds.width().max(150.0)))
+                    .gap(2.0)
+                    .open();
                 Propagation::Stop
             }
             Event::KeyDown {
                 key: Key::Enter | Key::Space,
                 ..
             } if state.contains(NodeFlags::FOCUSED) => {
-                cx.open_popup(
-                    Point::new(bounds.x0, bounds.y1 + 2.0),
-                    popup_menu(self.items.clone()).min_width(bounds.width().max(150.0)),
-                );
+                cx.popup(popup_menu(self.items.clone()).min_width(bounds.width().max(150.0)))
+                    .gap(2.0)
+                    .open();
                 Propagation::Stop
             }
             _ => Propagation::Continue,
@@ -157,6 +155,7 @@ impl Widget for DropDownButtonWidget {
         _state: NodeFlags,
     ) -> Option<sagui_core::accesskit::Node> {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Button);
+        node.set_has_popup(sagui_core::accesskit::HasPopup::Menu);
         node.set_label(self.label.clone());
         node.add_action(sagui_core::accesskit::Action::Click);
         Some(node)
@@ -334,10 +333,9 @@ impl Widget for SplitButtonWidget {
                 ..
             } if state.contains(NodeFlags::HOVERED) => {
                 if pos.x >= Self::divider_x(bounds) {
-                    cx.open_popup(
-                        Point::new(bounds.x0, bounds.y1 + 2.0),
-                        popup_menu(self.items.clone()).min_width(bounds.width().max(150.0)),
-                    );
+                    cx.popup(popup_menu(self.items.clone()).min_width(bounds.width().max(150.0)))
+                        .gap(2.0)
+                        .open();
                 } else if let Some(cb) = &mut self.on_click {
                     cb(cx);
                 }

@@ -100,36 +100,7 @@ impl UiTree {
                 .record_overflow(self.overflow.len() as u32, first);
         }
 
-        let overlay_count = self.overlays.len();
-        for i in 0..overlay_count {
-            let (node, origin) = (self.overlays[i].node, self.overlays[i].origin);
-            let desired = self.measure_node(node, BoxConstraints::loose(viewport));
-            // Keep popup inside the viewport; if it overflows the bottom, flip above the anchor
-            // when there is more room above than below so it doesn't cover the trigger input.
-            let x = origin
-                .x
-                .min((viewport.width - desired.width - 6.0).max(0.0))
-                .max(0.0);
-            let y = if origin.y + desired.height <= viewport.height - 4.0 {
-                origin.y.max(0.0)
-            } else {
-                // Flip around what the popup is anchored to: the opener when it
-                // drops below it, else the origin (a context menu). One beside
-                // its opener (a submenu) only slides up.
-                let opener = self.overlays[i].owner.and_then(|id| self.bounds(id));
-                let flipped = match opener {
-                    Some(a) if origin.y >= a.y1 - 0.5 => a.y0 - (origin.y - a.y1),
-                    Some(a) if origin.x >= a.x1 - 4.0 => f64::NEG_INFINITY,
-                    _ => origin.y,
-                } - desired.height;
-                if flipped >= 4.0 {
-                    flipped
-                } else {
-                    (viewport.height - desired.height - 4.0).max(0.0)
-                }
-            };
-            self.arrange_node(node, Rect::from_origin_size(Point::new(x, y), desired));
-        }
+        self.layout_popups(viewport);
         self.needs_layout = false;
         self.diagnostics
             .record_layout(layout_start.elapsed().as_secs_f64() * 1000.0, true);

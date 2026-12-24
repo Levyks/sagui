@@ -1,6 +1,7 @@
 //! Hit-testing, event routing, bubbling, and pending action execution for `UiTree`.
 
-use super::{Cx, ExternalPopupRequest, NodeFlags, PendingAction, UiTree, WindowCommand};
+use super::overlay::modal_floor;
+use super::{NodeFlags, PendingAction, UiTree, WindowCommand};
 use crate::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use crate::geometry::Point;
 use crate::id::NodeId;
@@ -15,8 +16,13 @@ impl UiTree {
     // Disabled widgets occlude anything behind them. Only passive events such
     // as scrolling or tooltip movement can continue to an enabled ancestor.
     fn visual_hit(&self, point: Point) -> Option<NodeId> {
-        self.hit_test_overlays(point)
-            .or_else(|| self.hit_test_node(self.root?, point))
+        self.hit_test_overlays(point).or_else(|| {
+            // Nothing behind a modal popup is under the pointer.
+            match modal_floor(&self.overlays) {
+                Some(_) => None,
+                None => self.hit_test_node(self.root?, point),
+            }
+        })
     }
 
     fn passive_hit(&self, point: Point) -> Option<NodeId> {
@@ -28,14 +34,14 @@ impl UiTree {
     }
 
     fn hit_test_overlays(&self, point: Point) -> Option<NodeId> {
-        (0..self.overlays.len())
+        (modal_floor(&self.overlays).unwrap_or(0)..self.overlays.len())
             .rev()
             .find_map(|index| self.hit_test_overlay_at(index, point))
     }
 
     /// A popup is a surface even when its content paints nothing, so a press on its
     /// empty space must not count as outside it. Passive bubbles opt out.
-    fn hit_test_overlay_at(&self, index: usize, point: Point) -> Option<NodeId> {
+    pub(super) fn hit_test_overlay_at(&self, index: usize, point: Point) -> Option<NodeId> {
         let id = self.overlays[index].node;
         self.hit_test_node(id, point).or_else(|| {
             let node = self.nodes.get(id)?;
@@ -194,59 +200,9 @@ impl UiTree {
                 }
             }
             Event::KeyDown { key, modifiers } => {
-                if key == Key::Escape && !self.overlays.is_empty() {
-                    self.trim_popups(self.popup_count().saturating_sub(1));
-                    self.process_reactive_updates();
-                    return;
-                }
-                if let crate::command::InputMapMatch::Matched(cmd_id) = self
-                    .input_map
-                    .feed(crate::command::KeyChord::new(key, modifiers))
-                    && self.command_router.execute(&cmd_id)
-                {
-                    self.process_reactive_updates();
-                    return;
-                }
-                let popups = self.popup_count();
-                if let Some(overlay) = self.overlays[..popups].last()
-                    && self.bubble_event(overlay.node, event) == Propagation::Stop
-                {
-                    self.process_reactive_updates();
-                    return;
-                }
-                let chord = crate::command::KeyChord::new(key, modifiers);
-                // Explicit command bindings win. Otherwise choose the first
-                // eligible owner in this focus scope, preferring the focused one.
-                if self.popup_count() == 0
-                    && let Some((_, action)) = self
-                        .action_bindings
-                        .iter()
-                        .filter(|(id, action)| {
-                            self.can_interact(*id)
-                                && self
-                                    .focus_scopes
-                                    .last()
-                                    .is_none_or(|(root, _)| self.is_descendant_of(*id, *root))
-                                && action.is_enabled()
-                                && action.key() == Some(chord)
-                        })
-                        .min_by_key(|(id, _)| Some(*id) != self.focused)
-                    && action.invoke()
-                {
-                    self.process_reactive_updates();
-                    return;
-                }
-                let start = self.focused.or(self.root);
-                let handled = start
-                    .map(|id| self.bubble_event(id, event) == Propagation::Stop)
-                    .unwrap_or(false);
-                if !handled && key == Key::Tab {
-                    if modifiers.contains(Modifiers::SHIFT) {
-                        self.focus_prev();
-                    } else {
-                        self.focus_next();
-                    }
-                }
+                self.in_key_event = true;
+                self.route_key(event, key, modifiers);
+                self.in_key_event = false;
             }
             Event::KeyUp { .. } | Event::TextInput(_) | Event::Ime(_) => {
                 if let Some(start) = self.focused.or(self.root) {
@@ -274,28 +230,46 @@ impl UiTree {
         self.process_reactive_updates();
     }
 
-    /// Closes the popups a press at `pos` is outside of. Returns whether the press
-    /// was used up doing so.
-    fn dismiss_popups_outside(&mut self, pos: Point) -> bool {
-        let count = self.popup_count();
-        let keep = (0..count)
-            .rev()
-            .find(|&i| self.hit_test_overlay_at(i, pos).is_some())
-            .map_or(0, |i| i + 1);
-        let mut blocking = self.overlays[keep..count].iter().any(|o| {
-            self.nodes[o.node]
-                .widget
-                .as_ref()
-                .is_some_and(|w| w.blocks_outside_press())
-        });
-        // A popup opened by the clicked popup itself (a submenu) lets the press
-        // through to its parent.
-        if blocking && keep > 0 {
-            blocking = self.overlays[keep].owner != Some(self.overlays[keep - 1].node);
+    fn route_key(&mut self, event: &Event, key: Key, modifiers: Modifiers) {
+        if key == Key::Escape && self.escape_popup() {
+            return;
         }
-        // Also dismisses a tooltip.
-        self.trim_popups(keep);
-        blocking
+        let chord = crate::command::KeyChord::new(key, modifiers);
+        if let crate::command::InputMapMatch::Matched(cmd_id) = self.input_map.feed(chord)
+            && self.command_router.execute(&cmd_id)
+        {
+            return;
+        }
+        let (mut handled, inside_popup) = self.popup_key(key, modifiers);
+        if !handled {
+            // Explicit command bindings win. Otherwise choose the first
+            // eligible owner in this focus scope, preferring the focused one.
+            if self.shortcuts_apply()
+                && let Some((_, action)) = self
+                    .action_bindings
+                    .iter()
+                    .filter(|(id, action)| {
+                        self.can_interact(*id)
+                            && self
+                                .focus_scopes
+                                .last()
+                                .is_none_or(|(root, _)| self.is_descendant_of(*id, *root))
+                            && action.is_enabled()
+                            && action.key() == Some(chord)
+                    })
+                    .min_by_key(|(id, _)| Some(*id) != self.focused)
+                && action.invoke()
+            {
+                return;
+            }
+            // A widget focused inside the popup has already seen the key.
+            if !inside_popup && let Some(start) = self.focused.or(self.root) {
+                handled = self.bubble_event(start, event) == Propagation::Stop;
+            }
+        }
+        if !handled && key == Key::Tab {
+            self.tab_focus(modifiers.contains(Modifiers::SHIFT));
+        }
     }
 
     /// Moves the hover to `hit`, telling every node that lost it.
@@ -325,12 +299,12 @@ impl UiTree {
             if !new_path.contains(&id) {
                 self.dispatch_direct(id, &Event::PointerLeave);
                 // A tooltip ends when the pointer leaves the widget showing it.
-                if self
-                    .overlays
-                    .last()
-                    .is_some_and(|o| o.passive && o.owner == Some(id))
+                if let Some(o) = self.overlays.last()
+                    && o.is_passive()
+                    && o.owner == Some(id)
                 {
-                    self.trim_popups(self.overlays.len() - 1);
+                    let handle = o.handle;
+                    self.close_popup(handle);
                 }
             }
         }
@@ -404,27 +378,8 @@ impl UiTree {
             (widget, node.bounds, node.flags)
         };
 
-        let popup_depth = self.popup_depth_of(id);
-        let mut pending_actions = Vec::new();
-        let mut requested_paint = false;
-        let mut requested_layout = false;
-        let prop = {
-            let mut cx = Cx {
-                interaction: Some(super::Interaction {
-                    nodes: &self.nodes,
-                    root: self.root,
-                    overlays: &self.overlays,
-                }),
-                needs_layout: &mut requested_layout,
-                needs_paint: &mut requested_paint,
-                close_requested: &mut self.close_requested,
-                pending_actions: &mut pending_actions,
-                clipboard: self.clipboard.as_mut(),
-                text_measurer: self.text_measurer.as_ref(),
-                popup_depth,
-            };
-            widget.event(&mut cx, event, bounds, flags)
-        };
+        let (prop, requested_layout, requested_paint, pending_actions) =
+            self.call_with_cx(id, |cx| widget.event(cx, event, bounds, flags));
 
         if let Some(node) = self.nodes.get_mut(id) {
             node.widget = Some(widget);
@@ -448,41 +403,12 @@ impl UiTree {
         } else if requested_paint {
             self.mark_node_paint_dirty(id);
         }
+        let mut popups = Vec::new();
         for action in pending_actions {
             match action {
-                PendingAction::Focus(target) => self.set_focus(target),
-                PendingAction::OpenPopup {
-                    origin,
-                    builder,
-                    keep_depth,
-                } => {
-                    if self.external_popups {
-                        self.external_popup_requests
-                            .push(ExternalPopupRequest::Open {
-                                keep_depth,
-                                origin,
-                                builder,
-                            });
-                    } else {
-                        let node = self.mount(builder);
-                        self.push_overlay(node, origin, Some(id), keep_depth);
-                    }
-                }
-                PendingAction::TrimPopups(depth) => {
-                    if self.external_popups {
-                        self.external_popup_requests
-                            .push(ExternalPopupRequest::Trim(depth));
-                    } else {
-                        self.trim_popups(depth);
-                    }
-                }
-                PendingAction::ClosePopups => {
-                    if self.external_popups {
-                        self.external_popup_requests
-                            .push(ExternalPopupRequest::CloseAll);
-                    } else {
-                        self.close_popups();
-                    }
+                PendingAction::Focus(target) => {
+                    let keyboard = self.in_key_event;
+                    self.set_focus_inner(target, keyboard);
                 }
                 PendingAction::Window(cmd) => {
                     if cmd == WindowCommand::Close {
@@ -493,8 +419,10 @@ impl UiTree {
                 PendingAction::OpenWindow(req) => {
                     self.new_window_requests.push(req);
                 }
+                popup => popups.push(popup),
             }
         }
+        self.apply_popup_actions(id, popups);
     }
 
     pub(super) fn bubble_event(&mut self, start: NodeId, event: &Event) -> Propagation {

@@ -32,8 +32,12 @@ impl UiTree {
         if let Some(old) = self.tooltip_ink.take() {
             self.add_dirty_rect(old);
         }
-        if self.overlays.is_empty()
-            && self.pressed.is_none()
+        // Only the topmost surface shows property tooltips.
+        if self.hovered.is_some_and(|id| {
+            self.overlays
+                .last()
+                .is_none_or(|o| self.is_descendant_of(id, o.node))
+        }) && self.pressed.is_none()
             && let Some(text) = self.hovered_tooltip().map(str::to_owned)
             && let Some(anchor) = self.hovered.and_then(|id| self.bounds(id))
         {

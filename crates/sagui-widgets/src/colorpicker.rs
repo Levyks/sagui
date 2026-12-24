@@ -113,18 +113,16 @@ impl View for ColorPicker {
 }
 
 impl ColorPickerWidget {
-    fn open_picker(&self, cx: &mut Cx<'_>, bounds: Rect) {
+    fn open_picker(&self, cx: &mut Cx<'_>) {
         let (h, s, v) = rgb_to_hsv(self.cached);
-        cx.open_popup(
-            Point::new(bounds.x0, bounds.y1 + 4.0),
-            ColorPopupWidget {
-                color: self.color,
-                hue: h,
-                sat: s,
-                val: v,
-                drag_mode: DragMode::None,
-            },
-        );
+        cx.popup(ColorPopupWidget {
+            color: self.color,
+            hue: h,
+            sat: s,
+            val: v,
+            drag_mode: DragMode::None,
+        })
+        .open();
     }
 }
 
@@ -193,14 +191,14 @@ impl Widget for ColorPickerWidget {
                 button: MouseButton::Left,
                 ..
             } if bounds.contains(pos) => {
-                self.open_picker(cx, bounds);
+                self.open_picker(cx);
                 Propagation::Stop
             }
             Event::KeyDown {
                 key: Key::Space | Key::Enter | Key::Down,
                 ..
             } if state.contains(NodeFlags::FOCUSED) => {
-                self.open_picker(cx, bounds);
+                self.open_picker(cx);
                 Propagation::Stop
             }
             _ => Propagation::Continue,
@@ -214,6 +212,7 @@ impl Widget for ColorPickerWidget {
         _state: NodeFlags,
     ) -> Option<sagui_core::accesskit::Node> {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::ColorWell);
+        node.set_has_popup(sagui_core::accesskit::HasPopup::Dialog);
         node.set_value(format_hex(self.cached));
         node.add_action(sagui_core::accesskit::Action::Click);
         Some(node)
@@ -224,11 +223,11 @@ impl Widget for ColorPickerWidget {
         &mut self,
         cx: &mut Cx<'_>,
         req: &sagui_core::accesskit::ActionRequest,
-        bounds: Rect,
+        _: Rect,
         _state: NodeFlags,
     ) {
         if req.action == sagui_core::accesskit::Action::Click {
-            self.open_picker(cx, bounds);
+            self.open_picker(cx);
         }
     }
 }

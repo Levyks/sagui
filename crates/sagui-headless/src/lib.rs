@@ -498,4 +498,7 @@ mod driver_tests;
 mod data_tests;
 
 #[cfg(all(test, feature = "a11y"))]
+mod dialog_tests;
+mod popup_layer_tests;
+mod popup_placement_tests;
 mod popup_tests;

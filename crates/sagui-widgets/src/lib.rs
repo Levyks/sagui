@@ -209,6 +209,7 @@ pub mod datepicker;
 pub mod decorators;
 #[cfg(feature = "devtools")]
 pub mod devtools;
+pub mod dialog;
 pub mod dock;
 pub mod dynamic;
 mod edit_command;
@@ -277,6 +278,7 @@ pub use datepicker::{DatePicker, SimpleDate, date_picker};
 pub use decorators::{ControlTemplate, ShadowDecorator, shadow_decorator};
 #[cfg(feature = "devtools")]
 pub use devtools::{DevToolsOverlay, dev_tools_overlay};
+pub use dialog::{Dialog, dialog};
 pub use dock::{DockExt, DockItem, DockPanel, dock_panel};
 pub use dynamic::{
     AdornerLayer, BusyIndicator, ContentTransitionKind, DynView, Either, ItemsControl,

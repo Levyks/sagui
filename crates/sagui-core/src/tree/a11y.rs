@@ -4,7 +4,8 @@
 //! `sagui` widget inspectable and drivable by automation tools (Inspect.exe, FlaUI, pywinauto)
 //! and screen readers.
 
-use super::{Cx, NodeFlags, UiTree};
+use super::overlay::modal_floor;
+use super::{NodeFlags, UiTree};
 use crate::id::NodeId;
 use accesskit::{
     Action, ActionRequest, Node as A11yNode, NodeId as A11yId, Rect as A11yRect, Role, TreeId,
@@ -98,12 +99,15 @@ impl UiTree {
         let mut nodes = Vec::new();
         let viewport =
             crate::geometry::Rect::from_origin_size(crate::geometry::Point::ORIGIN, self.viewport);
-        for root in self
-            .root
-            .into_iter()
-            .chain(self.overlays.iter().map(|o| o.node))
+        // Nothing behind a modal popup exists for queries or assistive technology.
+        let floor = modal_floor(&self.overlays);
+        if floor.is_none()
+            && let Some(root) = self.root
         {
-            self.collect_semantics(root, WINDOW_ROOT_ID, viewport, &mut nodes);
+            self.collect_semantics(root, WINDOW_ROOT_ID, viewport, false, &mut nodes);
+        }
+        for overlay in &self.overlays[floor.unwrap_or(0)..] {
+            self.collect_semantics(overlay.node, WINDOW_ROOT_ID, viewport, true, &mut nodes);
         }
         nodes
     }
@@ -113,6 +117,7 @@ impl UiTree {
         id: NodeId,
         parent: A11yId,
         clip: crate::geometry::Rect,
+        popup_root: bool,
         out: &mut Vec<SemanticNode>,
     ) {
         let Some(n) = self.nodes.get(id) else { return };
@@ -121,7 +126,10 @@ impl UiTree {
             return;
         }
         let mut semantic = w.accessibility(n.bounds, n.flags);
-        if semantic.is_none() && (n.props.test_id.is_some() || n.props.accessible_label.is_some()) {
+        // A popup needs a node for its opener to point at.
+        if semantic.is_none()
+            && (popup_root || n.props.test_id.is_some() || n.props.accessible_label.is_some())
+        {
             semantic = Some(A11yNode::new(Role::Group));
         }
         let mut parent = parent;
@@ -134,6 +142,16 @@ impl UiTree {
                 node.set_disabled();
             } else if n.flags.contains(NodeFlags::FOCUSABLE) {
                 node.add_action(Action::Focus);
+            }
+            let opened = self
+                .overlays
+                .iter()
+                .find(|o| !o.is_passive() && o.opener() == Some(id));
+            if let Some(popup) = opened {
+                node.set_expanded(true);
+                node.set_controls(vec![node_id_to_a11y(popup.node)]);
+            } else if node.has_popup().is_some() {
+                node.set_expanded(false);
             }
             let own = node_id_to_a11y(id);
             out.push(SemanticNode {
@@ -184,6 +202,7 @@ impl UiTree {
                 child,
                 parent,
                 child_clip.map_or(clip, |r| clip.intersect(r)),
+                false,
                 out,
             );
         }
@@ -270,31 +289,14 @@ impl UiTree {
             (widget, node.bounds, node.flags)
         };
 
-        let popup_depth = self.popup_depth_of(id);
-        let mut pending_actions = Vec::new();
-        let mut requested_paint = false;
-        let mut requested_layout = false;
-        {
-            let mut cx = Cx {
-                interaction: Some(super::Interaction {
-                    nodes: &self.nodes,
-                    root: self.root,
-                    overlays: &self.overlays,
-                }),
-                needs_layout: &mut requested_layout,
-                needs_paint: &mut requested_paint,
-                close_requested: &mut self.close_requested,
-                pending_actions: &mut pending_actions,
-                clipboard: self.clipboard.as_mut(),
-                text_measurer: self.text_measurer.as_ref(),
-                popup_depth,
-            };
-            if let Some(key) = target.key {
-                widget.on_child_action(&mut cx, &key, req.action);
-            } else {
-                widget.on_accessibility_action(&mut cx, req, bounds, flags);
-            }
-        }
+        let ((), requested_layout, requested_paint, pending_actions) =
+            self.call_with_cx(id, |cx| {
+                if let Some(key) = target.key {
+                    widget.on_child_action(cx, &key, req.action);
+                } else {
+                    widget.on_accessibility_action(cx, req, bounds, flags);
+                }
+            });
 
         if let Some(node) = self.nodes.get_mut(id) {
             node.widget = Some(widget);

@@ -75,7 +75,7 @@ impl Widget for Probe {
                 cx.open_window("Detail", Size::new(240., 160.), Self::Secondary);
             }
             (Self::Secondary, Event::PointerUp { .. }) => {
-                cx.open_popup(Point::new(4., 4.), Self::Popup)
+                cx.open_popup(Point::new(4., 4.), Self::Popup);
             }
             (Self::Popup, Event::PointerUp { .. }) => {
                 cx.open_window("From popup", Size::new(240., 160.), Self::Secondary);

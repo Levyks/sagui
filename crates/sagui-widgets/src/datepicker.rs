@@ -130,18 +130,16 @@ impl View for DatePicker {
 }
 
 impl DatePickerWidget {
-    fn open_calendar(&self, cx: &mut Cx<'_>, bounds: Rect) {
+    fn open_calendar(&self, cx: &mut Cx<'_>) {
         let current = self.cached;
-        cx.open_popup(
-            Point::new(bounds.x0, bounds.y1 + 4.0),
-            CalendarPopupWidget {
-                locale: self.locale.clone(),
-                date: self.date,
-                view_year: current.year,
-                view_month: current.month,
-                hovered_day: None,
-            },
-        );
+        cx.popup(CalendarPopupWidget {
+            locale: self.locale.clone(),
+            date: self.date,
+            view_year: current.year,
+            view_month: current.month,
+            hovered_day: None,
+        })
+        .open();
     }
 }
 
@@ -212,14 +210,14 @@ impl Widget for DatePickerWidget {
                 button: MouseButton::Left,
                 ..
             } if bounds.contains(pos) => {
-                self.open_calendar(cx, bounds);
+                self.open_calendar(cx);
                 Propagation::Stop
             }
             Event::KeyDown {
                 key: Key::Space | Key::Enter | Key::Down,
                 ..
             } if state.contains(NodeFlags::FOCUSED) => {
-                self.open_calendar(cx, bounds);
+                self.open_calendar(cx);
                 Propagation::Stop
             }
             _ => Propagation::Continue,
@@ -233,6 +231,7 @@ impl Widget for DatePickerWidget {
         _state: NodeFlags,
     ) -> Option<sagui_core::accesskit::Node> {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::DateInput);
+        node.set_has_popup(sagui_core::accesskit::HasPopup::Dialog);
         node.set_value(self.cached.format_localized(self.locale.formats()));
         node.add_action(sagui_core::accesskit::Action::Click);
         Some(node)
@@ -243,11 +242,11 @@ impl Widget for DatePickerWidget {
         &mut self,
         cx: &mut Cx<'_>,
         req: &sagui_core::accesskit::ActionRequest,
-        bounds: Rect,
+        _: Rect,
         _state: NodeFlags,
     ) {
         if req.action == sagui_core::accesskit::Action::Click {
-            self.open_calendar(cx, bounds);
+            self.open_calendar(cx);
         }
     }
 }
@@ -450,7 +449,7 @@ impl Widget for CalendarPopupWidget {
                 if let Some(day) = self.day_at(bounds, pos) {
                     self.date
                         .set(SimpleDate::new(self.view_year, self.view_month, day));
-                    cx.close_popup();
+                    cx.choose_popup();
                     return Propagation::Stop;
                 }
                 Propagation::Stop

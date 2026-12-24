@@ -6,7 +6,7 @@ use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive;
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{Cx, NodeFlags, PopupFocus, Side, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::{SmallVec, smallvec};
 
 use std::time::Duration;
@@ -59,8 +59,6 @@ struct ToolTipWidget {
     showing: bool,
     hover_since: Option<Duration>,
     last_now: Duration,
-    last_pos: Point,
-    last_bounds: Rect,
 }
 
 impl<C: View> ToolTip<C> {
@@ -82,8 +80,6 @@ impl<C: View> View for ToolTip<C> {
                     showing: false,
                     hover_since: None,
                     last_now: Duration::ZERO,
-                    last_pos: Point::ORIGIN,
-                    last_bounds: Rect::ZERO,
                 },
                 smallvec![child_id],
             )
@@ -93,14 +89,22 @@ impl<C: View> View for ToolTip<C> {
 }
 
 impl ToolTipWidget {
-    fn anchor_point(&self, bounds: Rect, cursor: Point) -> Point {
+    fn show(&self, cx: &mut Cx<'_>, cursor: Point) {
+        let text = self.text.clone();
+        let bubble = cx
+            .popup(ToolTipBubble { text })
+            .focus(PopupFocus::None)
+            .gap(6.0);
         match self.placement {
-            ToolTipPlacement::Bottom => Point::new(bounds.x0, bounds.y1 + 6.0),
-            ToolTipPlacement::Top => Point::new(bounds.x0, (bounds.y0 - 34.0).max(0.0)),
-            ToolTipPlacement::Left => Point::new((bounds.x0 - 120.0).max(0.0), bounds.y0),
-            ToolTipPlacement::Right => Point::new(bounds.x1 + 6.0, bounds.y0),
-            ToolTipPlacement::FollowCursor => Point::new(cursor.x + 12.0, cursor.y + 18.0),
+            ToolTipPlacement::Bottom => bubble.side(Side::Bottom),
+            ToolTipPlacement::Top => bubble.side(Side::Top),
+            ToolTipPlacement::Left => bubble.side(Side::Left),
+            ToolTipPlacement::Right => bubble.side(Side::Right),
+            ToolTipPlacement::FollowCursor => bubble
+                .anchor(Point::new(cursor.x + 12.0, cursor.y + 18.0))
+                .gap(0.0),
         }
+        .open();
     }
 }
 
@@ -118,7 +122,6 @@ impl Widget for ToolTipWidget {
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
-        self.last_bounds = bounds;
         if let Some(&c) = children.first() {
             cx.arrange_child(c, bounds);
         }
@@ -146,14 +149,11 @@ impl Widget for ToolTipWidget {
     ) -> Propagation {
         match *event {
             Event::PointerMove { pos, .. } => {
-                self.last_pos = pos;
                 if bounds.contains(pos) && !self.showing {
                     let since = *self.hover_since.get_or_insert(self.last_now);
                     if self.delay.is_zero() || self.last_now.saturating_sub(since) >= self.delay {
                         self.showing = true;
-                        let text = self.text.clone();
-                        let origin = self.anchor_point(bounds, pos);
-                        cx.open_popup(origin, ToolTipBubble { text });
+                        self.show(cx, pos);
                     }
                 }
             }

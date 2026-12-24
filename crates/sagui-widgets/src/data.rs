@@ -571,7 +571,7 @@ impl<T, K: Clone + Eq + Hash> Panel<T, K> {
         self.selected.set_if_changed(Some(key));
         self.ensure_visible(visual);
         if self.picker {
-            cx.close_popup();
+            cx.choose_popup();
         }
         cx.request_layout();
     }
@@ -1183,8 +1183,8 @@ impl<T, K: Clone + Eq + Hash> View for Select<T, K> {
     }
 }
 impl<T, K: Clone + Eq + Hash> Picker<T, K> {
-    fn open(&self, cx: &mut Cx<'_>, b: Rect) {
-        let mut options = Table {
+    fn open(&self, cx: &mut Cx<'_>) {
+        let options = Table {
             modifiers: Default::default(),
             source: self.source.clone(),
             columns: vec![],
@@ -1195,8 +1195,7 @@ impl<T, K: Clone + Eq + Hash> Picker<T, K> {
             headers: false,
             picker: true,
         };
-        options = options.width(b.width());
-        cx.open_popup(Point::new(b.x0, b.y1 + 2.), options);
+        cx.popup(options).gap(2.0).match_width().open();
     }
 }
 impl<T, K: Clone + Eq + Hash> Widget for Picker<T, K> {
@@ -1260,7 +1259,7 @@ impl<T, K: Clone + Eq + Hash> Widget for Picker<T, K> {
         });
         crate::icons::draw_chevron_down(cx, Point::new(b.x1 - 14., b.center().y), t.muted_text);
     }
-    fn event(&mut self, cx: &mut Cx<'_>, e: &Event, b: Rect, state: NodeFlags) -> Propagation {
+    fn event(&mut self, cx: &mut Cx<'_>, e: &Event, _: Rect, state: NodeFlags) -> Propagation {
         match *e {
             Event::PointerDown {
                 button: MouseButton::Left,
@@ -1272,13 +1271,14 @@ impl<T, K: Clone + Eq + Hash> Widget for Picker<T, K> {
             } if state.contains(NodeFlags::FOCUSED) => {}
             _ => return Propagation::Continue,
         }
-        self.open(cx, b);
+        self.open(cx);
         Propagation::Stop
     }
     #[cfg(feature = "a11y")]
     fn accessibility(&self, _: Rect, _: NodeFlags) -> Option<sagui_core::accesskit::Node> {
         use sagui_core::accesskit::{Action, Node, Role};
         let mut node = Node::new(Role::ComboBox);
+        node.set_has_popup(sagui_core::accesskit::HasPopup::Listbox);
         if let Some(text) = &self.shown {
             node.set_value(text.clone());
         }
@@ -1294,12 +1294,12 @@ impl<T, K: Clone + Eq + Hash> Widget for Picker<T, K> {
         &mut self,
         cx: &mut Cx<'_>,
         req: &sagui_core::accesskit::ActionRequest,
-        b: Rect,
+        _: Rect,
         _: NodeFlags,
     ) {
         use sagui_core::accesskit::Action;
         if matches!(req.action, Action::Click | Action::Expand) {
-            self.open(cx, b);
+            self.open(cx);
         }
     }
 }

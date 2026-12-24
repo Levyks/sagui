@@ -1,36 +1,88 @@
-//! Declarative standalone [`Popup`] widget bound to `is_open: RwSignal<bool>` with placement
-//! relative to an anchor view (equivalent to MewUI's `Controls/Popup`).
+//! Declarative standalone [`Popup`] widget bound to `is_open: RwSignal<bool>` and
+//! anchored to a view (equivalent to MewUI's `Controls/Popup`).
+//!
+//! To open a popup from an event handler instead, use `Cx::popup`. See `docs/popups.md`.
 
 use rustc_hash::FxHashSet;
-use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::event::{Key, Modifiers};
+use sagui_core::geometry::{BoxConstraints, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, RwSignal};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{
+    Align, Anchor, CloseReason, Cx, Dismiss, NodeFlags, PopupFocus, PopupHandle, PopupOptions,
+    Side, TreeLayoutCx, UiTree, View, Widget,
+};
 use smallvec::smallvec;
+use std::cell::RefCell;
+use std::rc::Rc;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PopupPlacement {
-    #[default]
-    Bottom,
-    Top,
-    Left,
-    Right,
+/// The side of its anchor a [`Popup`] prefers.
+pub type PopupPlacement = Side;
+
+type CloseHandler = Rc<dyn Fn(CloseReason)>;
+type KeyHandler = Rc<RefCell<dyn FnMut(&mut Cx<'_>, Key, Modifiers) -> bool>>;
+
+struct Settings {
+    side: Side,
+    align: Align,
+    offset: (f64, f64),
+    match_width: bool,
+    max_height: Option<f64>,
+    focus: PopupFocus,
+    dismiss: Dismiss,
+    modal: bool,
+    on_close: Option<CloseHandler>,
+    on_key: Option<KeyHandler>,
+}
+
+impl Settings {
+    fn options(&self) -> PopupOptions {
+        let (dx, dy) = self.offset;
+        let (gap, shift) = match self.side {
+            Side::Top | Side::Bottom => (dy, dx),
+            Side::Left | Side::Right => (dx, dy),
+        };
+        let mut options = PopupOptions::new()
+            .side(self.side)
+            .align(self.align)
+            .gap(gap)
+            .shift(shift)
+            .focus(self.focus)
+            .dismiss(self.dismiss);
+        if self.match_width {
+            options = options.match_width();
+        }
+        if let Some(height) = self.max_height {
+            options = options.max_height(height);
+        }
+        if self.modal {
+            options = options.modal();
+        }
+        if let Some(handler) = self.on_close.clone() {
+            options = options.on_close(move |reason| handler(reason));
+        }
+        if let Some(handler) = self.on_key.clone() {
+            options = options.on_key(move |cx, key, mods| (handler.borrow_mut())(cx, key, mods));
+        }
+        options
+    }
 }
 
 pub struct Popup<A, C> {
     modifiers: sagui_core::tree::Modifiers,
     is_open: RwSignal<bool>,
-    placement: PopupPlacement,
-    offset: Point,
+    settings: Settings,
     anchor: A,
-    content_builder: Box<dyn Fn() -> C>,
+    content_builder: Rc<dyn Fn() -> C>,
 }
 
 /// Creates a declarative `Popup` anchored to `anchor` that opens/closes reactively via `is_open`.
 ///
-/// Dismissing it any other way (Escape, an outside click, another popup replacing it)
-/// sets `is_open` to false. Opening it closes other popups, except those containing it.
+/// It follows the anchor, and closes when the anchor is scrolled out of view.
+/// Dismissing it any other way (Escape, an outside click, a sibling popup replacing
+/// it) sets `is_open` to false. Opening it closes other popups, except those
+/// containing it. Defaults: below the anchor, 4 DIP away, focus stays where it is.
 pub fn popup<A: View, C: View + 'static>(
     is_open: RwSignal<bool>,
     anchor: A,
@@ -39,28 +91,92 @@ pub fn popup<A: View, C: View + 'static>(
     Popup {
         modifiers: Default::default(),
         is_open,
-        placement: PopupPlacement::Bottom,
-        offset: Point::new(0.0, 4.0),
+        settings: Settings {
+            side: Side::Bottom,
+            align: Align::Start,
+            offset: (0.0, 4.0),
+            match_width: false,
+            max_height: None,
+            focus: PopupFocus::KeepOwner,
+            dismiss: Dismiss::Light,
+            modal: false,
+            on_close: None,
+            on_key: None,
+        },
         anchor,
-        content_builder: Box::new(content_builder),
+        content_builder: Rc::new(content_builder),
     }
 }
 
 impl<A, C> Popup<A, C> {
     pub fn placement(mut self, placement: PopupPlacement) -> Self {
-        self.placement = placement;
+        self.settings.side = placement;
         self
     }
 
+    /// Alignment along the anchor. Default: `Align::Start`.
+    pub fn align(mut self, align: Align) -> Self {
+        self.settings.align = align;
+        self
+    }
+
+    /// Offset from the placed position. The part pointing away from the anchor is the
+    /// gap to it and follows the popup when it flips. Default: `(0, 4)`.
     pub fn offset(mut self, dx: f64, dy: f64) -> Self {
-        self.offset = Point::new(dx, dy);
+        self.settings.offset = (dx, dy);
+        self
+    }
+
+    /// Make the popup exactly as wide as its anchor.
+    pub fn match_width(mut self) -> Self {
+        self.settings.match_width = true;
+        self
+    }
+
+    /// The tallest the popup may be. The window always limits it too.
+    pub fn max_height(mut self, height: f64) -> Self {
+        self.settings.max_height = Some(height);
+        self
+    }
+
+    /// Where focus and keys go. Default: `PopupFocus::KeepOwner`.
+    pub fn focus(mut self, focus: PopupFocus) -> Self {
+        self.settings.focus = focus;
+        self
+    }
+
+    /// What closes it. Default: `Dismiss::Light`.
+    pub fn dismiss(mut self, dismiss: Dismiss) -> Self {
+        self.settings.dismiss = dismiss;
+        self
+    }
+
+    /// Block everything behind the popup while it is open.
+    pub fn modal(mut self) -> Self {
+        self.settings.modal = true;
+        self
+    }
+
+    /// Runs each time the popup closes, with the reason.
+    pub fn on_close(mut self, handler: impl Fn(CloseReason) + 'static) -> Self {
+        self.settings.on_close = Some(Rc::new(handler));
+        self
+    }
+
+    /// The keys the popup takes while it is the topmost one: return `true` to take a
+    /// key. See `PopupOptions::on_key`.
+    pub fn on_key(
+        mut self,
+        handler: impl FnMut(&mut Cx<'_>, Key, Modifiers) -> bool + 'static,
+    ) -> Self {
+        self.settings.on_key = Some(Rc::new(RefCell::new(handler)));
         self
     }
 }
 
 /// Popup content that sets `is_open` back to false when its overlay is removed,
 /// whatever removed it.
-struct Dismissible<C>(C, RwSignal<bool>);
+struct Dismissible<C>(Rc<dyn Fn() -> C>, RwSignal<bool>);
 
 impl<C: View> View for Dismissible<C> {
     fn build(self, tree: &mut UiTree) -> NodeId {
@@ -71,7 +187,7 @@ impl<C: View> View for Dismissible<C> {
                     is_open.set_if_changed(false);
                 }
             });
-            content.build(tree)
+            content().build(tree)
         })
     }
 }
@@ -79,10 +195,10 @@ impl<C: View> View for Dismissible<C> {
 struct PopupWidget<C> {
     is_open: RwSignal<bool>,
     cached_open: bool,
-    placement: PopupPlacement,
-    offset: Point,
-    content_builder: Box<dyn Fn() -> C>,
-    last_bounds: Rect,
+    settings: Settings,
+    content_builder: Rc<dyn Fn() -> C>,
+    anchor: NodeId,
+    handle: Option<PopupHandle>,
 }
 
 impl<A: View, C: View + 'static> Popup<A, C> {
@@ -95,17 +211,17 @@ impl<A: View, C: View + 'static> View for Popup<A, C> {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
         let id = {
-            let anchor_id = self.anchor.build(tree);
+            let anchor = self.anchor.build(tree);
             tree.insert_widget(
                 PopupWidget {
                     is_open: self.is_open,
                     cached_open: false,
-                    placement: self.placement,
-                    offset: self.offset,
+                    settings: self.settings,
                     content_builder: self.content_builder,
-                    last_bounds: Rect::ZERO,
+                    anchor,
+                    handle: None,
                 },
-                smallvec![anchor_id],
+                smallvec![anchor],
             )
         };
         modifiers.apply(tree, id)
@@ -121,32 +237,21 @@ impl<C: View + 'static> Widget for PopupWidget<C> {
     }
 
     fn update_dynamic_children(&mut self, tree: &mut UiTree, self_id: NodeId) -> bool {
-        if self.cached_open {
-            let origin = match self.placement {
-                PopupPlacement::Bottom => Point::new(
-                    self.last_bounds.x0 + self.offset.x,
-                    self.last_bounds.y1 + self.offset.y,
-                ),
-                PopupPlacement::Top => Point::new(
-                    self.last_bounds.x0 + self.offset.x,
-                    (self.last_bounds.y0 - self.offset.y).max(0.0),
-                ),
-                PopupPlacement::Left => Point::new(
-                    (self.last_bounds.x0 - self.offset.x).max(0.0),
-                    self.last_bounds.y0 + self.offset.y,
-                ),
-                PopupPlacement::Right => Point::new(
-                    self.last_bounds.x1 + self.offset.x,
-                    self.last_bounds.y0 + self.offset.y,
-                ),
-            };
-            let view = Dismissible((self.content_builder)(), self.is_open);
-            tree.open_popup_for(Some(self_id), origin, view);
-            true
-        } else {
+        if !self.cached_open {
             tree.close_popup_for(self_id);
-            false
+            return false;
         }
+        if self.handle.is_some_and(|h| tree.is_popup_open(h)) {
+            return false;
+        }
+        let view = Dismissible(self.content_builder.clone(), self.is_open);
+        self.handle = Some(tree.show_popup(
+            Some(self_id),
+            Anchor::Node(self.anchor),
+            self.settings.options(),
+            view,
+        ));
+        true
     }
 
     fn measure(
@@ -162,7 +267,6 @@ impl<C: View + 'static> Widget for PopupWidget<C> {
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
-        self.last_bounds = bounds;
         if let Some(&c) = children.first() {
             cx.arrange_child(c, bounds);
         }
