@@ -27,10 +27,10 @@ mod win32 {
         D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
         D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_CAP_STYLE_FLAT,
         D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_SQUARE, D2D1_DASH_STYLE_CUSTOM, D2D1_DASH_STYLE_SOLID,
-        D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
-        D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_HWND_RENDER_TARGET_PROPERTIES,
-        D2D1_LINE_JOIN_BEVEL, D2D1_LINE_JOIN_MITER_OR_BEVEL, D2D1_LINE_JOIN_ROUND,
-        D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
+        D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
+        D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2,
+        D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LINE_JOIN_BEVEL, D2D1_LINE_JOIN_MITER_OR_BEVEL,
+        D2D1_LINE_JOIN_ROUND, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
         D2D1_QUADRATIC_BEZIER_SEGMENT, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
         D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT,
         D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE, D2D1CreateFactory,
@@ -38,10 +38,10 @@ mod win32 {
         ID2D1SolidColorBrush, ID2D1StrokeStyle,
     };
     use windows::Win32::Graphics::DirectWrite::{
-        DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-        DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        DWRITE_MEASURING_MODE_NATURAL, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory,
-        IDWriteFactory, IDWriteTextFormat,
+        DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_ITALIC,
+        DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL, DWRITE_WORD_WRAPPING_NO_WRAP,
+        DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
     };
     use windows::Win32::Graphics::Dxgi::Common::{
         DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
@@ -74,7 +74,7 @@ mod win32 {
         dwrite: &IDWriteFactory,
         family_name: &str,
         font_size: f32,
-        weight: FontWeight,
+        (weight, italic): (FontWeight, bool),
         language_tag: &str,
     ) -> Option<IDWriteTextFormat> {
         let family = HSTRING::from(family_name);
@@ -91,7 +91,12 @@ mod win32 {
                     &family,
                     None,
                     weight,
-                    DWRITE_FONT_STYLE_NORMAL,
+                    // DirectWrite slants a family with no italic face.
+                    if italic {
+                        DWRITE_FONT_STYLE_ITALIC
+                    } else {
+                        DWRITE_FONT_STYLE_NORMAL
+                    },
                     DWRITE_FONT_STRETCH_NORMAL,
                     font_size.max(1.0),
                     &locale,
@@ -104,12 +109,15 @@ mod win32 {
         Some(fmt)
     }
 
+    /// Family, size in tenths, weight and italic.
+    type FormatKey = (String, u32, (FontWeight, bool));
+
     /// `sagui_core::render::TextMeasurer` backed by DirectWrite (`IDWriteTextLayout`).
     pub struct D2dTextMeasurer {
         dwrite: Option<IDWriteFactory>,
         default_family: String,
         language_tag: String,
-        formats: RefCell<FxHashMap<(String, u32, FontWeight), IDWriteTextFormat>>,
+        formats: RefCell<FxHashMap<FormatKey, IDWriteTextFormat>>,
     }
 
     impl Default for D2dTextMeasurer {
@@ -149,7 +157,8 @@ mod win32 {
         }
 
         fn measure_text(&self, text: &str, font_size: f64) -> Size {
-            self.measure_with(text, font_size, &self.default_family, FontWeight::Normal)
+            let style = (FontWeight::Normal, false);
+            self.measure_with(text, font_size, &self.default_family, style)
         }
 
         fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
@@ -158,7 +167,7 @@ mod win32 {
                 FontFamily::Monospace => "Consolas",
                 FontFamily::Named(n) => n.as_ref(),
             };
-            self.measure_with(text, font_size, family, font.weight)
+            self.measure_with(text, font_size, family, (font.weight, font.italic))
         }
     }
 
@@ -168,7 +177,7 @@ mod win32 {
             text: &str,
             font_size: f64,
             family: &str,
-            weight: FontWeight,
+            style: (FontWeight, bool),
         ) -> Size {
             if text.is_empty() {
                 return Size::new(0.0, font_size * 1.3);
@@ -182,14 +191,14 @@ mod win32 {
             let key = (
                 family.to_owned(),
                 (font_size * 10.0).round().max(10.0) as u32,
-                weight,
+                style,
             );
             let fmt = {
                 let mut cache = self.formats.borrow_mut();
                 if let Some(existing) = cache.get(&key) {
                     existing.clone()
                 } else if let Some(created) =
-                    create_text_format(dwrite, family, font_size as f32, weight, &self.language_tag)
+                    create_text_format(dwrite, family, font_size as f32, style, &self.language_tag)
                 {
                     if cache.len() >= 128 {
                         cache.clear();
@@ -232,7 +241,7 @@ mod win32 {
         brush: Option<ID2D1SolidColorBrush>,
         default_family: String,
         language_tag: String,
-        formats: FxHashMap<(String, u32, FontWeight), IDWriteTextFormat>,
+        formats: FxHashMap<FormatKey, IDWriteTextFormat>,
         width: u32,
         height: u32,
         dpi_scale: f64,
@@ -383,18 +392,18 @@ mod win32 {
             &mut self,
             family: &str,
             font_size: f32,
-            weight: FontWeight,
+            style: (FontWeight, bool),
         ) -> Option<IDWriteTextFormat> {
             let key = (
                 family.to_owned(),
                 (font_size * 10.0).round().max(10.0) as u32,
-                weight,
+                style,
             );
             if let Some(fmt) = self.formats.get(&key) {
                 return Some(fmt.clone());
             }
             let created =
-                create_text_format(&self.dwrite, family, font_size, weight, &self.language_tag)?;
+                create_text_format(&self.dwrite, family, font_size, style, &self.language_tag)?;
             if self.formats.len() >= 128 {
                 self.formats.clear();
             }
@@ -892,8 +901,8 @@ mod win32 {
                             FontFamily::Monospace => "Consolas".to_owned(),
                             FontFamily::Named(n) => n.to_string(),
                         };
-                        let Some(fmt) =
-                            self.get_text_format(&family, *font_size as f32, font.weight)
+                        let style = (font.weight, font.italic);
+                        let Some(fmt) = self.get_text_format(&family, *font_size as f32, style)
                         else {
                             self.failure = Some(FrameError::Failed("DirectWrite text format"));
                             continue;
@@ -912,7 +921,13 @@ mod win32 {
                                 &fmt,
                                 &layout_rect,
                                 &brush,
-                                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                                // A leaning letter reaches past the left
+                                // edge of the layout box.
+                                if font.italic {
+                                    D2D1_DRAW_TEXT_OPTIONS_NONE
+                                } else {
+                                    D2D1_DRAW_TEXT_OPTIONS_CLIP
+                                },
                                 DWRITE_MEASURING_MODE_NATURAL,
                             );
                         }
@@ -1016,6 +1031,27 @@ mod tests {
             narrow.width
         );
         assert!(wide.height >= 14.0);
+    }
+
+    #[test]
+    fn directwrite_measures_italic_apart_from_normal_in_either_order() {
+        use sagui_core::style::FontSpec;
+        let normal = FontSpec::default();
+        let italic = normal.clone().italic();
+        let width = |m: &D2dTextMeasurer, spec: &FontSpec| {
+            m.measure_text_styled("The quick brown fox jumps over 0123456789", 40., spec)
+                .width
+        };
+        let (a, b) = (
+            width(&D2dTextMeasurer::new(), &normal),
+            width(&D2dTextMeasurer::new(), &italic),
+        );
+        assert!(a != b, "Segoe UI Italic has its own advances: {a}");
+        for (first, second) in [(&normal, &italic), (&italic, &normal)] {
+            let shared = D2dTextMeasurer::new();
+            width(&shared, first);
+            assert_eq!(width(&shared, second), if second.italic { b } else { a });
+        }
     }
 
     #[test]
