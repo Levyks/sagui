@@ -216,6 +216,15 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::fill_width(()));
             self
         }
+        /// The width of the parent up to `max_width`, in the middle of it.
+        pub fn centered(
+            mut self,
+            max_width: impl sagui_core::reactive::IntoReactive<f64>,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::centered((), max_width));
+            self
+        }
         pub fn hug_width(mut self) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::hug_width(()));
@@ -291,6 +300,7 @@ pub mod button;
 pub mod calendar;
 pub mod canvas;
 pub mod checkbox;
+mod clicks;
 mod collapse;
 pub mod colorpicker;
 pub mod custom_paint;
@@ -324,6 +334,7 @@ mod edit_command;
 mod engine;
 pub mod expander;
 pub mod extra_buttons;
+mod fit;
 pub mod form;
 mod list_reorder;
 pub mod reorder;
@@ -468,7 +479,7 @@ pub use tabs::{TabControl, TabItem, TabPlacement, tab_control, tab_factory_item,
 pub use tabs::{TabDrag, TabLink, TabMove, tab_link};
 pub use textbox::{TextBox, text_box};
 pub use timeinput::{TimeInput, time_input};
-pub use toast::{ToastId, ToastRef, Toasts, toasts};
+pub use toast::{ToastId, ToastPlacement, ToastRef, Toasts, toasts};
 pub use toggle::{ToggleSwitch, toggle_switch};
 pub use toolbar::{ToolBar, tool_bar, tool_bar_host};
 pub use tooltip::tooltip_view;

@@ -7,6 +7,7 @@ use crate::input::{
     logical_point, map_ime, map_key, map_mouse_button, map_touch_phase, typed_text,
     update_ime_area, wheel_lines,
 };
+use crate::recovery::Slot;
 use crate::{FrameSchedule, WinitAppHandler, drain_window_commands};
 use sagui_core::event::{ClickTracker, Event};
 use sagui_core::geometry::{Point, Rect, Size};
@@ -45,9 +46,9 @@ impl WinitAppHandler {
         req: NewWindowRequest,
     ) {
         let mut tree = self.tree.new_child_tree();
+        let assumed = self.active_backend();
         tree.set_text_measurer(
-            self.active_backend()
-                .create_text_measurer(self.font_family.as_deref(), self.font_bytes.clone()),
+            assumed.create_text_measurer(self.font_family.as_deref(), self.font_bytes.clone()),
         );
         tree.set_theme(self.tree.theme());
         #[cfg(not(target_arch = "wasm32"))]
@@ -87,6 +88,7 @@ impl WinitAppHandler {
         else {
             return;
         };
+        self.name_backend(&mut tree, assumed);
         self.show(&window, false);
         window.request_redraw();
         self.secondary_windows.push(SecondaryWindow {
@@ -152,7 +154,8 @@ impl WinitAppHandler {
             &sec.render_list,
             None,
         ) {
-            sec.schedule.failed(&error, &mut sec.tree);
+            let gave_up = sec.schedule.failed(&error, &mut sec.tree);
+            self.frame_failed(Slot::Secondary(idx), &error, gave_up);
             return;
         }
         sec.schedule.presented(animating || sec.tree.is_animating());
@@ -162,6 +165,7 @@ impl WinitAppHandler {
                 render_ms: render_start.elapsed().as_secs_f64() * 1000.0,
                 ..Default::default()
             });
+        self.frame_presented();
     }
 
     pub(crate) fn handle_secondary_window_event(

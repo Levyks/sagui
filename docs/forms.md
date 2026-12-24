@@ -193,6 +193,8 @@ fn json_editor(json: Signal<String>) -> impl View {
 
 Text, password and number inputs keep the height of their label, editor and message. When a grid row or a stretched stack is taller, the spare space stays below the message, so an error in one cell does not resize the editor beside it. `.height(..)` sets the height of the whole input, label and message included, and the editor takes what is left. Multiline editors fill the height they are given.
 
+A box with `.rows(min, max)` follows its text instead. One row of it is as high as an input at the theme's density, with the text on the same line as in a `text_input` beside it.
+
 ## Validation and events
 
 The form tracks text, password, number, multiline and checkbox inputs and controls wrapped in `form_field`, including those mounted later by `show`, `when`, `switch` or tabs. A control that is removed stops counting. `FormState` is a cloneable handle to one form. Clone the handle before passing it to `.state(...)` if other controls need it.

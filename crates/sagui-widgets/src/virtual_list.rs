@@ -337,6 +337,7 @@ struct VirtualPane {
     min_width: Option<f64>,
     gap: Option<f64>,
     version: u64,
+    overlay: bool,
     sized: Option<u64>,
     count: usize,
     row_height: f64,
@@ -391,14 +392,25 @@ impl Widget for VirtualPane {
         let theme = *cx.theme();
         self.row_height = f64::from(theme.row.height);
         let count = self.count;
+        self.rows.bar_room = if self.overlay {
+            0.
+        } else {
+            crate::chrome::scrollbar_gutter(&theme)
+        };
         if let Some(min_width) = self.min_width {
             let gap = self
                 .gap
                 .unwrap_or_else(|| f64::from(theme.metrics.gap_label));
             self.rows.gap = gap;
-            self.rows.lanes = (((bounds.width() + gap) / (min_width + gap)) as usize).max(1);
-            let height = self.length.unwrap_or(self.row_height);
-            self.rows.set_uniform(count, height + gap);
+            let height = self.length.unwrap_or(self.row_height) + gap;
+            let columns = |width: f64| (((width + gap) / (min_width + gap)) as usize).max(1);
+            // The columns beside the bar, unless everything fits without one.
+            let mut lanes = columns((bounds.width() - self.rows.bar_room).max(0.));
+            if count.div_ceil(lanes) as f64 * height - gap <= bounds.height() + 0.5 {
+                lanes = columns(bounds.width());
+            }
+            self.rows.lanes = lanes;
+            self.rows.set_uniform(count, height);
         } else {
             self.rows.gap = self.gap.unwrap_or(0.);
             match self.length {
@@ -515,6 +527,7 @@ struct Options {
     length: Option<f64>,
     min_width: Option<f64>,
     gap: Option<f64>,
+    overlay: bool,
     handle: Option<ScrollHandle>,
     status: StatusViews,
     find: Option<Find>,
@@ -537,6 +550,7 @@ fn build_pane(tree: &mut UiTree, model: Model, options: Options) -> NodeId {
             min_width: options.min_width,
             gap: options.gap,
             version: 1,
+            overlay: options.overlay,
             sized: None,
             count: 0,
             row_height: 1.,
@@ -586,6 +600,7 @@ pub fn virtual_list<S: VirtualItems, V: View + 'static>(
             length: None,
             min_width: None,
             gap: None,
+            overlay: false,
             handle: None,
             status: StatusViews::default(),
             find: None,
@@ -615,6 +630,13 @@ impl<S: VirtualItems> VirtualList<S> {
     /// Space between items (default 0).
     pub fn gap(mut self, gap: f64) -> Self {
         self.options.gap = Some(gap);
+        self
+    }
+
+    /// Draws the scrollbar over the items, which then take the whole width (the
+    /// height when horizontal). By default they end beside it while it is shown.
+    pub fn overlay_scrollbars(mut self, overlay: bool) -> Self {
+        self.options.overlay = overlay;
         self
     }
 
@@ -705,6 +727,12 @@ impl<S: VirtualItems> VirtualGrid<S> {
     /// Space between cells, both ways. Default: the theme's small gap.
     pub fn gap(mut self, gap: f64) -> Self {
         self.list = self.list.gap(gap);
+        self
+    }
+
+    /// See [`VirtualList::overlay_scrollbars`].
+    pub fn overlay_scrollbars(mut self, overlay: bool) -> Self {
+        self.list = self.list.overlay_scrollbars(overlay);
         self
     }
 

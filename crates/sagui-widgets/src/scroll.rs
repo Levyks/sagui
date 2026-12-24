@@ -537,6 +537,7 @@ pub struct ScrollViewer<C> {
     h_vis: ScrollBarVisibility,
     v_vis: ScrollBarVisibility,
     handle: Option<ScrollHandle>,
+    overlay: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -549,6 +550,9 @@ pub enum ScrollBarVisibility {
 }
 
 /// Scrollable viewport that clips its child and handles mouse-wheel + scrollbar dragging.
+///
+/// While a scrollbar is shown, the content gets the width (or height) beside it, so
+/// nothing lies under it. See [`overlay_scrollbars`](ScrollViewer::overlay_scrollbars).
 ///
 /// A control focused by keyboard or assistive technology is scrolled into view; one
 /// clicked is left where it is.
@@ -564,6 +568,7 @@ pub fn scroll_viewer<C: View>(child: C) -> ScrollViewer<C> {
         h_vis: ScrollBarVisibility::Disabled,
         v_vis: ScrollBarVisibility::Auto,
         handle: None,
+        overlay: false,
     }
 }
 
@@ -576,6 +581,13 @@ impl<C: View> ScrollViewer<C> {
     /// Lets the app read and move the position. See [`ScrollHandle`].
     pub fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
         self.handle = Some(handle);
+        self
+    }
+
+    /// Draws the scrollbars over the content, which then takes the whole view. For
+    /// pictures and other content that runs to the edges. Default `false`.
+    pub fn overlay_scrollbars(mut self, overlay: bool) -> Self {
+        self.overlay = overlay;
         self
     }
 
@@ -629,7 +641,12 @@ struct ScrollViewerWidget {
     /// Device pixels per DIP at the last layout.
     dpi: f64,
     content_size: Size,
+    /// The part of the view beside the bars.
     viewport_size: Size,
+    overlay: bool,
+    /// Room set aside for the bars: the width of the vertical one and the height of
+    /// the horizontal one.
+    room: Size,
     scrollbar: VScrollbar,
     h_scrollbar: Scrollbar,
 }
@@ -656,6 +673,8 @@ impl<C: View> View for ScrollViewer<C> {
                     link: ScrollLink::new(self.handle),
                     content_size: Size::ZERO,
                     viewport_size: Size::ZERO,
+                    overlay: self.overlay,
+                    room: Size::ZERO,
                     scrollbar: VScrollbar::default(),
                     h_scrollbar: Scrollbar::horizontal(),
                 },
@@ -762,14 +781,16 @@ impl ScrollViewerWidget {
         };
         let (v, h) = (shown(self.v_vis, max.y), shown(self.h_vis, max.x));
         let corner = if v && h { Scrollbar::HIT_WIDTH } else { 0.0 };
+        // The thumb works from its track's length, so the content is given as that
+        // much more than the range.
         [
             v.then(|| {
                 let track = Rect::new(bounds.x0, bounds.y0, bounds.x1, bounds.y1 - corner);
-                (track, self.content_size.height - corner)
+                (track, track.height() + max.y)
             }),
             h.then(|| {
                 let track = Rect::new(bounds.x0, bounds.y0, bounds.x1 - corner, bounds.y1);
-                (track, self.content_size.width - corner)
+                (track, track.width() + max.x)
             }),
         ]
     }
@@ -789,11 +810,101 @@ impl ScrollViewerWidget {
         on(&self.scrollbar, v, self.offset.y) || on(&self.h_scrollbar, h, self.offset.x)
     }
 
+    /// The room the bars need for `content` in a view of `limit`, when `room` is
+    /// what was set aside while measuring it.
+    fn needed(&self, content: Size, limit: Size, room: Size, gutter: f64) -> Size {
+        let bar = |vis, content: f64, view: f64| {
+            let shown = match vis {
+                ScrollBarVisibility::Visible => true,
+                ScrollBarVisibility::Auto => content > view + 0.5,
+                _ => false,
+            };
+            if shown { gutter } else { 0.0 }
+        };
+        Size::new(
+            bar(self.v_vis, content.height, limit.height - room.height),
+            bar(self.h_vis, content.width, limit.width - room.width),
+        )
+    }
+
+    /// Measures the content for a view of at most `limit`, beside the bars it needs.
+    fn fit(&mut self, cx: &mut TreeLayoutCx<'_>, child: NodeId, limit: Size) {
+        let gutter = if self.overlay {
+            0.0
+        } else {
+            crate::chrome::scrollbar_gutter(cx.theme())
+        };
+        let h = self.h_vis != ScrollBarVisibility::Disabled;
+        let v = self.v_vis != ScrollBarVisibility::Disabled;
+        let mut measure = |room: Size| {
+            let available = |scrolls, limit: f64, room: f64| {
+                if scrolls {
+                    f64::INFINITY
+                } else {
+                    (limit - room).max(0.0)
+                }
+            };
+            let size = Size::new(
+                available(h, limit.width, room.width),
+                available(v, limit.height, room.height),
+            );
+            cx.measure_child(child, BoxConstraints::loose(size))
+        };
+        if h && v {
+            // The content does not depend on the room. One bar can call for the other.
+            let content = measure(Size::ZERO);
+            let mut room = self.needed(content, limit, Size::ZERO, gutter);
+            room = self.needed(content, limit, room, gutter);
+            self.content_size = content;
+            self.room = room;
+            return;
+        }
+        // Try with the bar first: while content overflows, as it does whenever it
+        // is scrolled, it is then measured once and at one width.
+        let most = |vis, limit: f64| {
+            let possible = match vis {
+                ScrollBarVisibility::Visible => true,
+                ScrollBarVisibility::Auto => limit.is_finite(),
+                _ => false,
+            };
+            if possible { gutter } else { 0.0 }
+        };
+        let mut room = Size::new(
+            most(self.v_vis, limit.height),
+            most(self.h_vis, limit.width),
+        );
+        let mut content = measure(room);
+        let need = self.needed(content, limit, room, gutter);
+        if need != room {
+            content = measure(need);
+            let again = self.needed(content, limit, need, gutter);
+            // The bar stays if it is needed either with its room or without, so that
+            // content that overflows only without it does not flip between the two.
+            room = Size::new(need.width.max(again.width), need.height.max(again.height));
+            if room != need {
+                content = measure(room);
+            }
+        }
+        self.content_size = content;
+        self.room = room;
+    }
+
+    /// The part of `bounds` beside the bars.
+    fn beside_bars(&self, bounds: Rect) -> Rect {
+        Rect::new(
+            bounds.x0,
+            bounds.y0,
+            (bounds.x1 - self.room.width).max(bounds.x0),
+            (bounds.y1 - self.room.height).max(bounds.y0),
+        )
+    }
+
     fn place_content(&self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
         if let Some(&child) = children.first() {
+            let view = self.beside_bars(bounds);
             let size = Size::new(
-                self.content_size.width.max(bounds.width()),
-                self.content_size.height.max(bounds.height()),
+                self.content_size.width.max(view.width()),
+                self.content_size.height.max(view.height()),
             );
             let origin = Point::new(bounds.x0 - self.offset.x, bounds.y0 - self.offset.y);
             cx.arrange_child(child, Rect::from_origin_size(origin, size));
@@ -810,7 +921,8 @@ impl Widget for ScrollViewerWidget {
     }
     fn scroll_to_rect(&mut self, viewport: Rect, target: Rect) -> bool {
         let old = self.offset;
-        self.offset = self.clamped(reveal_offset(old, viewport, target));
+        let view = Rect::from_origin_size(viewport.origin(), self.viewport_size);
+        self.offset = self.clamped(reveal_offset(old, view, target));
         old != self.offset
     }
 
@@ -891,53 +1003,57 @@ impl Widget for ScrollViewerWidget {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        let avail_w = if self.h_vis != ScrollBarVisibility::Disabled {
-            f64::INFINITY
-        } else {
-            match self.fixed_width {
-                Some(fw) => fw.min(constraints.max.width),
-                None => constraints.max.width,
-            }
-        };
-        let avail_h = if self.v_vis != ScrollBarVisibility::Disabled {
-            f64::INFINITY
-        } else {
-            match self.fixed_height {
-                Some(fh) => fh.min(constraints.max.height),
-                None => constraints.max.height,
-            }
-        };
-        let child_constraints = BoxConstraints::loose(Size::new(avail_w, avail_h));
+        let limit = Size::new(
+            self.fixed_width
+                .map_or(constraints.max.width, |w| w.min(constraints.max.width)),
+            self.fixed_height
+                .map_or(constraints.max.height, |h| h.min(constraints.max.height)),
+        );
         let old_content_size = self.content_size;
-        self.content_size = children
-            .first()
-            .map(|&c| cx.measure_child(c, child_constraints))
-            .unwrap_or(Size::ZERO);
+        match children.first() {
+            Some(&child) => self.fit(cx, child, limit),
+            None => (self.content_size, self.room) = (Size::ZERO, Size::ZERO),
+        }
 
         if old_content_size != self.content_size {
             cx.request_paint();
         }
+        // A view that takes the size of its content has the bar's room on top.
         let w = if let Some(fw) = self.fixed_width {
             fw.min(constraints.max.width)
         } else if constraints.max.width.is_finite() {
             constraints.max.width
         } else {
-            self.content_size.width
+            self.content_size.width + self.room.width
         };
         let h = if let Some(fh) = self.fixed_height {
             fh.min(constraints.max.height)
-        } else if constraints.max.height.is_finite() {
-            constraints.max.height.min(self.content_size.height)
         } else {
-            self.content_size.height
+            constraints
+                .max
+                .height
+                .min(self.content_size.height + self.room.height)
         };
         Size::new(w, h)
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
-        self.viewport_size = bounds.size();
         let before = self.offset;
         self.dpi = cx.dpi_scale().max(0.01);
+        // Given another size than it was measured for, the view may gain or lose a bar.
+        if let Some(&child) = children.first() {
+            let gutter = if self.overlay {
+                0.0
+            } else {
+                crate::chrome::scrollbar_gutter(cx.theme())
+            };
+            let size = bounds.size();
+            if self.needed(self.content_size, size, self.room, gutter) != self.room {
+                self.fit(cx, child, size);
+            }
+        }
+        let view = self.beside_bars(bounds);
+        self.viewport_size = view.size();
         let first = self.link.restore(&mut self.offset);
         self.offset = self.snapped(self.offset);
         self.place_content(cx, children, bounds);
@@ -953,7 +1069,7 @@ impl Widget for ScrollViewerWidget {
         let next = self.link.requested(offset, max, |reveal| match reveal {
             Reveal::View(node) => cx
                 .descendant_bounds(node)
-                .map(|target| reveal_offset(offset, bounds, target)),
+                .map(|target| reveal_offset(offset, view, target)),
             Reveal::Key(_) => None,
         });
         if let Some(next) = next {

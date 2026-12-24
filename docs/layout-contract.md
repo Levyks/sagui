@@ -60,6 +60,12 @@ own additions where MewUI is silent (notably overflow diagnostics).
    overflow (scroll viewers, splitter panes) is containerized by contract and never
    counts. Popups/overlays are excluded. Use it as a lint: nonzero means either a
    missing `scroll_viewer`/`wrap_panel`, or a missing min-size constraint.
+   A control that draws its own parts counts the same way when they do not fit in
+   it: `segmented`, `radio_group`, `breadcrumbs` and the buttons of a `button_group` first give up space around
+   their texts, then end the texts in an ellipsis, and are reported (and draw
+   nothing outside themselves) only when not even the ellipses fit. A cut option
+   of a `segmented`, `radio_group` or `button_group` shows its whole text when the pointer rests
+   on it, and its accessible name is always the whole text.
 
 ## What can be hit
 
@@ -117,6 +123,9 @@ second panes are *preserved*, a deliberate deviation from MewUI (which rewrites
 both). Capture loss (`PointerCancel`) ends drags. Each pane is clip-painted to its
 own rect, so content never bleeds across the divider.
 
+`wrap_panel` puts the items of each line at its top; `.align(..)` places them
+across the line as it does in a stack.
+
 ## The diagnostics contract (DevTools)
 
 DevTools are pull-based and compile-time gated (`devtools` Cargo feature, on by
@@ -172,6 +181,27 @@ col![
 ```
 
 Scrolling is vertical by default. Use `.horizontal()` for a single horizontal axis or `.both_axes()` for a canvas. Each enabled scroll axis offers unlimited space to its child.
+
+While a scrollbar is shown, `scroll`, `virtual_list` and `virtual_grid` give their content the width (or height) beside it, and the full size while nothing overflows. `.overlay_scrollbars(true)` draws the bar over the content instead.
+
+### Placing a child across a column or row
+
+`.h_align(Alignment::Center)` (or `End`, `Start`) on a child of a column places it in the width of the column at its own size, whatever `.align(…)` the column has. A child that fills the width, with `.fill_width()` or because controls of its kind do, is given all of it and places itself inside, up to its maximum.
+
+In a row and in a line of a `wrap_panel`, `.v_align(…)` does the same up and down, and in a cell of a `grid` or `uniform_grid` both do.
+
+`.centered(560.)` is short for `.fill_width().max_width(560.).h_align(Alignment::Center)`: a centred page of at most 560, which takes the whole window when that is narrower.
+
+```rust
+scroll(
+    col![
+        col![text("Settings").heading(), text_input(name).label("Name")]
+            .gap(12)
+            .centered(560.)
+    ]
+    .padding(16),
+)
+```
 
 ## Reading and moving a scroll position
 

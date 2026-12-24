@@ -1336,7 +1336,11 @@ pub(crate) struct Floating<V> {
 
 impl<V: View + 'static> View for Floating<V> {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        let scroll = crate::scroll::scroll_viewer(self.content).build(tree);
+        // The panels are laid out for their width and pad themselves: the bar of a
+        // short window goes in that padding.
+        let scroll = crate::scroll::scroll_viewer(self.content)
+            .overlay_scrollbars(true)
+            .build(tree);
         tree.insert_widget(
             FloatingWidget { width: self.width },
             smallvec::smallvec![scroll],

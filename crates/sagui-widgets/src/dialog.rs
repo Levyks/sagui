@@ -220,7 +220,9 @@ impl<V: View> View for Content<V> {
             let column = vstack((heading, Built(body)))
                 .spacing(f64::from(metrics.gap_section))
                 .padding(Insets::uniform(metrics.window_padding.into()));
-            let scroll = scroll_viewer(column).build(tree);
+            // The column's padding is wider than a scrollbar, which goes in it: a
+            // tall dialog keeps the same room on both sides.
+            let scroll = scroll_viewer(column).overlay_scrollbars(true).build(tree);
             let surface = tree.insert_widget(
                 Surface {
                     title: self.title.or(offered),

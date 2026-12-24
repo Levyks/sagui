@@ -1,0 +1,22 @@
+[package]
+name = "my-app"
+version = "0.1.0"
+edition = "2024"
+
+# Android loads the library; the desktop program calls it.
+[lib]
+name = "my_app"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies.sagui]
+# Outside the sagui repository: version = "0.5"
+path = "../../crates/sagui"
+default-features = false
+features = ["android", "winit", "sw", "a11y", "locale-en"]
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[workspace]

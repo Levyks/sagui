@@ -1,0 +1,592 @@
+//! One sagui window in an Android view: the tree, its input and its frames. Nothing
+//! here calls Java, so it is tested on the desktop.
+
+use crate::encode::Encoder;
+use crate::text::{Fonts, SharedText};
+use sagui_core::color::{Brush, Color};
+use sagui_core::event::{ClickTracker, Event, Key, Modifiers, MouseButton};
+use sagui_core::geometry::{Point, Rect, Size};
+use sagui_core::id::NodeId;
+use sagui_core::platform::{AppConfig, Clipboard, RootBuilder, UiDispatcher};
+use sagui_core::reactive::{SignalObserver, observe_writes};
+use sagui_core::render::{RenderCommand, RenderList};
+use sagui_core::touch::{TouchGesture, TouchPhase};
+use sagui_core::tree::{TextInputKind, UiTree, WindowCommand};
+use std::ops::Range;
+use std::time::Duration;
+
+/// What the system lends to the application.
+pub struct System {
+    pub fonts: Box<dyn Fonts>,
+    pub clipboard: Box<dyn Clipboard>,
+    pub dispatcher: UiDispatcher,
+    /// Asks for [`Host::state`] to be looked at again.
+    pub wake: Box<dyn Fn()>,
+    pub dark: bool,
+    pub reduced_motion: bool,
+}
+
+/// What the view should do now. The bits are read in `SaguiView.java`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct State(pub u64);
+
+impl State {
+    pub const REDRAW: u64 = 1;
+    /// The Back gesture is ours: something is open that it closes.
+    pub const TAKES_BACK: u64 = 1 << 1;
+    /// The bars around the window need light icons.
+    pub const DARK: u64 = 1 << 2;
+    /// A text field has the focus.
+    pub const TYPING: u64 = 1 << 3;
+    /// The keyboard may read and correct the field's text.
+    pub const MIRRORED: u64 = 1 << 4;
+    /// The user tapped the focused field.
+    pub const SHOW_KEYBOARD: u64 = 1 << 5;
+    pub const CLOSE: u64 = 1 << 6;
+    const KIND_AT: u32 = 8;
+    /// Counts changes of the focused field.
+    const FIELD_AT: u32 = 16;
+    /// Milliseconds to the next timer, plus one.
+    const TIMER_AT: u32 = 32;
+}
+
+struct Boxed(Box<dyn Fonts>);
+
+impl Fonts for Boxed {
+    fn define(
+        &self,
+        id: u32,
+        family: Option<&str>,
+        mono: bool,
+        font: &sagui_core::style::FontSpec,
+    ) {
+        self.0.define(id, family, mono, font);
+    }
+    fn metrics(&self, id: u32, size: f32) -> (f32, f32) {
+        self.0.metrics(id, size)
+    }
+    fn width(&self, id: u32, size: f32, text: &str) -> f32 {
+        self.0.width(id, size, text)
+    }
+}
+
+struct SharedClipboard(Box<dyn Clipboard>);
+
+impl Clipboard for SharedClipboard {
+    fn get_text(&mut self) -> Option<String> {
+        self.0.get_text()
+    }
+    fn set_text(&mut self, text: &str) {
+        self.0.set_text(text);
+    }
+}
+
+pub struct Host {
+    pub(crate) tree: UiTree,
+    _writes: SignalObserver,
+    touch: TouchGesture,
+    list: RenderList,
+    encoder: Encoder,
+    background: Option<Color>,
+    edge: Color,
+    on_closing: Option<Box<dyn FnMut() -> bool>>,
+    pub(crate) title: String,
+    /// Logical, without the parts under bars and the keyboard.
+    size: Size,
+    now: Duration,
+    deadline: Option<Duration>,
+    clicks: ClickTracker,
+    /// Where the finger went down, while it may still be tapping.
+    tap: Option<Point>,
+    show_keyboard: bool,
+    reveal: bool,
+    closing: bool,
+    field: Option<(NodeId, TextInputKind)>,
+    field_changes: u8,
+    /// The text the view was last told of or changed itself.
+    told: Option<String>,
+}
+
+pub fn byte_at(text: &str, units: usize) -> usize {
+    let mut seen = 0;
+    for (at, c) in text.char_indices() {
+        if seen >= units {
+            return at;
+        }
+        seen += c.len_utf16();
+    }
+    text.len()
+}
+
+pub fn units_at(text: &str, byte: usize) -> usize {
+    let end = (0..=byte.min(text.len()))
+        .rev()
+        .find(|&at| text.is_char_boundary(at));
+    text[..end.unwrap_or(0)].encode_utf16().count()
+}
+
+impl Host {
+    pub fn new(config: AppConfig, build: Option<RootBuilder>, system: System) -> Self {
+        let mut tree = match (config.localization_signal, config.localization) {
+            (Some(signal), _) => UiTree::with_localization_signal(signal),
+            (None, Some(localization)) => UiTree::with_localization(localization),
+            (None, None) => UiTree::new(),
+        };
+        // A write from outside an event, such as in a timer, must wake the view.
+        let writes = observe_writes(system.wake);
+        tree.set_dispatcher(system.dispatcher.clone());
+        tree.set_reduced_motion(config.reduced_motion.unwrap_or(system.reduced_motion));
+        tree.set_backend_name("android");
+        let text = SharedText::new(Boxed(system.fonts));
+        tree.set_text_measurer(text.clone());
+        tree.set_clipboard(SharedClipboard(system.clipboard));
+        tree.set_theme_source(config.theme);
+        if let Some(mode) = config.theme_mode {
+            tree.set_theme_mode(mode);
+        }
+        tree.set_system_dark(Some(system.dark));
+        if let Some(ready) = config.on_dispatcher_ready {
+            ready(system.dispatcher);
+        }
+        if let Some(build) = build {
+            let root = build(&mut tree);
+            tree.set_root(root);
+        }
+        if let Some(mut told) = config.on_backend {
+            told("android", None);
+        }
+        Self {
+            tree,
+            _writes: writes,
+            touch: TouchGesture::new(),
+            list: RenderList::new(),
+            encoder: Encoder::new(text),
+            background: config.background,
+            edge: Color::TRANSPARENT,
+            on_closing: config.on_closing,
+            title: config.title,
+            size: Size::ZERO,
+            now: Duration::ZERO,
+            deadline: None,
+            clicks: ClickTracker::default(),
+            tap: None,
+            show_keyboard: false,
+            reveal: false,
+            closing: false,
+            field: None,
+            field_changes: 0,
+            told: None,
+        }
+    }
+
+    /// A new view took over: it has none of our images and knows no text.
+    pub fn attach(&mut self) {
+        self.encoder.reset();
+        self.told = None;
+        self.field_changes = self.field_changes.wrapping_add(1);
+        self.closing = false;
+        self.tree.invalidate_all_paint();
+    }
+
+    pub fn set_dark(&mut self, dark: bool) {
+        self.tree.set_system_dark(Some(dark));
+    }
+
+    /// The colour to continue behind the bars: the window's own, under whatever
+    /// fills the whole window, such as what a dialog dims it with.
+    pub fn edge_color(&self) -> Color {
+        self.edge
+    }
+
+    fn find_edge(&self) -> Color {
+        let mut edge = self.clear_color();
+        let mut clips = 0;
+        for command in self.list.commands() {
+            match command {
+                RenderCommand::PushClip(_) => clips += 1,
+                RenderCommand::PopClip => clips -= 1,
+                RenderCommand::FillRect {
+                    rect,
+                    brush: Brush::Solid(over),
+                } if clips == 0
+                    && rect.x0 <= 0.0
+                    && rect.y0 <= 0.0
+                    && rect.x1 >= self.size.width
+                    && rect.y1 >= self.size.height =>
+                {
+                    let mix = |a: u8, b: u8| {
+                        let alpha = u32::from(over.a);
+                        ((u32::from(a) * (255 - alpha) + u32::from(b) * alpha + 127) / 255) as u8
+                    };
+                    edge = Color::rgba(
+                        mix(edge.r, over.r),
+                        mix(edge.g, over.g),
+                        mix(edge.b, over.b),
+                        255,
+                    );
+                }
+                _ => {}
+            }
+        }
+        edge
+    }
+
+    /// What the window is cleared to before a frame.
+    pub fn clear_color(&self) -> Color {
+        self.background
+            .unwrap_or_else(|| self.tree.theme().colors.window)
+    }
+
+    /// Lays out and paints a frame of `width` by `height` physical pixels.
+    pub fn frame(&mut self, now: Duration, width: f64, height: f64, scale: f64) -> &[u32] {
+        self.now = now;
+        self.touch.tick(&mut self.tree, now);
+        self.tree.tick_animations(now);
+        self.tree.set_dpi_scale(scale);
+        let size = Size::new(width / scale, height / scale);
+        // The keyboard opened over the field, or a tap opened it.
+        let shrunk = size.height < self.size.height;
+        self.size = size;
+        self.tree.layout(size);
+        if (shrunk || std::mem::take(&mut self.reveal)) && self.typing().is_some() {
+            self.tree
+                .reveal_ime_caret(Rect::from_origin_size(Point::ORIGIN, size));
+            self.tree.layout(size);
+        }
+        self.tree.paint(&mut self.list);
+        self.edge = self.find_edge();
+        self.tree.take_dirty_region();
+        self.tree.finish_frame(Default::default());
+        self.encoder.encode(&self.list, scale)
+    }
+
+    /// Whether the last frame must be followed by another.
+    fn moving(&self) -> bool {
+        self.touch.is_flinging() || self.tree.is_animating()
+    }
+
+    fn typing(&self) -> Option<(NodeId, TextInputKind)> {
+        // Only text widgets have a caret to place a keyboard at.
+        self.tree.ime_cursor_area()?;
+        Some((self.tree.focused()?, self.tree.text_input_kind()))
+    }
+
+    pub fn state(&mut self, now: Duration) -> State {
+        self.now = now;
+        self.tree.process_reactive_updates();
+        self.deadline = self.tree.tick_timers(now);
+        let mut bits = 0;
+        let mut set = |on: bool, bit: u64| bits |= if on { bit } else { 0 };
+        for command in self.tree.take_window_commands() {
+            self.closing |= matches!(command, WindowCommand::Close);
+        }
+        if !self.tree.take_new_window_requests().is_empty() {
+            crate::warn("an Android application has one window; use a dialog instead");
+        }
+        self.closing |= self.tree.close_requested();
+        set(self.closing, State::CLOSE);
+        set(self.tree.needs_redraw() || self.moving(), State::REDRAW);
+        set(self.takes_back(), State::TAKES_BACK);
+        set(self.tree.theme().dark, State::DARK);
+        let field = self.typing();
+        if field != self.field {
+            self.field = field;
+            self.field_changes = self.field_changes.wrapping_add(1);
+            self.told = None;
+        }
+        let show = std::mem::take(&mut self.show_keyboard);
+        if let Some((_, kind)) = field {
+            set(true, State::TYPING);
+            set(self.tree.text_input_state().is_some(), State::MIRRORED);
+            set(show, State::SHOW_KEYBOARD);
+            let kind: u64 = match kind {
+                TextInputKind::Password => 1,
+                TextInputKind::Decimal => 2,
+                TextInputKind::Multiline => 3,
+                TextInputKind::Code => 4,
+                _ => 0,
+            };
+            bits |= kind << State::KIND_AT;
+        }
+        bits |= u64::from(self.field_changes) << State::FIELD_AT;
+        if let Some(at) = self.deadline {
+            let wait = at.saturating_sub(now).as_millis().min(0x7fff_fffe) as u64;
+            bits |= (wait + 1) << State::TIMER_AT;
+        }
+        State(bits)
+    }
+
+    fn takes_back(&self) -> bool {
+        self.tree.has_open_popups() || self.on_closing.is_some()
+    }
+
+    /// The Back gesture. Returns whether the application may be left.
+    pub fn back(&mut self) -> bool {
+        if self.tree.has_open_popups() {
+            self.key(Key::Escape, Modifiers::empty(), true);
+            return false;
+        }
+        self.on_closing.as_mut().is_none_or(|ask| ask())
+    }
+
+    pub fn touch(&mut self, phase: TouchPhase, finger: u64, pos: Point, now: Duration) {
+        self.now = now;
+        if phase == TouchPhase::Started {
+            self.tap = Some(pos);
+        }
+        self.touch
+            .touch(&mut self.tree, phase, finger, pos, now, Modifiers::empty());
+        // Asked before it is over, when the gesture still knows.
+        if self.touch.claim().is_some() && phase == TouchPhase::Moved {
+            self.tap = None;
+        }
+        if phase == TouchPhase::Ended
+            && self.tap.take().is_some()
+            && let Some((id, _)) = self.typing()
+            && self.tree.bounds(id).is_some_and(|b| b.contains(pos))
+        {
+            self.show_keyboard = true;
+            self.reveal = true;
+        }
+    }
+
+    /// A mouse or a trackpad.
+    pub fn pointer(&mut self, event: Pointer, pos: Point, modifiers: Modifiers, now: Duration) {
+        self.now = now;
+        let event = match event {
+            Pointer::Move => Event::PointerMove { pos, modifiers },
+            Pointer::Leave => Event::PointerLeave,
+            Pointer::Down(button) => Event::PointerDown {
+                pos,
+                button,
+                click_count: self.clicks.press(now, pos, button, 4.0),
+                modifiers,
+            },
+            Pointer::Up(button) => Event::PointerUp {
+                pos,
+                button,
+                modifiers,
+            },
+            Pointer::Wheel(delta_x, delta_y) => Event::PointerWheel {
+                pos,
+                delta_x,
+                delta_y,
+                modifiers,
+            },
+        };
+        self.tree.dispatch_event(&event);
+    }
+
+    pub fn key(&mut self, key: Key, modifiers: Modifiers, down: bool) {
+        self.tree.dispatch_event(&if down {
+            Event::KeyDown { key, modifiers }
+        } else {
+            Event::KeyUp { key, modifiers }
+        });
+    }
+
+    pub fn type_text(&mut self, text: String) {
+        self.tree.dispatch_event(&Event::TextInput(text));
+    }
+
+    /// The field's text if it is not what the view holds, and that the view holds
+    /// it from now on.
+    pub fn changed_text(&mut self) -> Option<String> {
+        let state = self.tree.text_input_state()?;
+        if self.told.as_deref() == Some(state.text) {
+            return None;
+        }
+        let text = state.text.to_owned();
+        self.told = Some(text.clone());
+        Some(text)
+    }
+
+    /// Anchor and caret in UTF-16 units.
+    pub fn selection(&self) -> (usize, usize) {
+        let Some(state) = self.tree.text_input_state() else {
+            return (0, 0);
+        };
+        let (anchor, caret) = state.selection;
+        (units_at(state.text, anchor), units_at(state.text, caret))
+    }
+
+    /// The keyboard replaced `range` by `text`, all in UTF-16 units. `selection` and
+    /// `composing` are places in the text afterwards.
+    pub fn replace(
+        &mut self,
+        range: Range<usize>,
+        text: String,
+        selection: (usize, usize),
+        composing: Option<Range<usize>>,
+    ) {
+        let Some(state) = self.tree.text_input_state() else {
+            return;
+        };
+        let old = state.text;
+        let start = byte_at(old, range.start);
+        let range = start..byte_at(old, range.end).max(start);
+        let mut new = old.to_owned();
+        new.replace_range(range.clone(), &text);
+        let at = |units| byte_at(&new, units);
+        let event = Event::ReplaceText {
+            range,
+            text,
+            selection: (at(selection.0), at(selection.1)),
+            composing: composing.map(|c| at(c.start)..at(c.end)),
+        };
+        self.told = Some(new);
+        self.tree.dispatch_event(&event);
+        self.reveal = true;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Pointer {
+    Move,
+    Leave,
+    Down(MouseButton),
+    Up(MouseButton),
+    /// Lines to the right and down.
+    Wheel(f64, f64),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::FakeFonts;
+    use sagui_core::platform::MemoryClipboard;
+    use sagui_core::reactive::{RwSignal, signal};
+    use sagui_core::tree::View;
+    use sagui_widgets::{button, text_box, vstack};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    fn ms(ms: u64) -> Duration {
+        Duration::from_millis(ms)
+    }
+
+    fn host<V: View + 'static>(build: impl FnOnce() -> V + 'static) -> Host {
+        let system = System {
+            fonts: Box::new(FakeFonts),
+            clipboard: Box::new(MemoryClipboard::new()),
+            dispatcher: UiDispatcher::new(|task| task()),
+            wake: Box::new(|| {}),
+            dark: false,
+            reduced_motion: true,
+        };
+        let root: RootBuilder = Box::new(move |tree| tree.mount(|tree| build().build(tree)));
+        let mut host = Host::new(AppConfig::default(), Some(root), system);
+        host.frame(ms(0), 800.0, 1600.0, 2.0);
+        host
+    }
+
+    fn tap(host: &mut Host, at: Point, now: u64) {
+        host.touch(TouchPhase::Started, 0, at, ms(now));
+        host.touch(TouchPhase::Ended, 0, at, ms(now + 50));
+        host.frame(ms(now + 60), 800.0, 1600.0, 2.0);
+    }
+
+    fn field() -> (Host, RwSignal<String>, Point) {
+        let text = signal(String::from("olá 😀"));
+        let mut host = host(move || vstack((button("Before"), text_box(text))));
+        // Tab goes to the button and then to the field.
+        host.key(Key::Tab, Modifiers::empty(), true);
+        host.key(Key::Tab, Modifiers::empty(), true);
+        let at = host.tree.center_of(host.tree.focused().unwrap()).unwrap();
+        host.tree.set_focus(None);
+        (host, text, at)
+    }
+
+    #[test]
+    fn a_tap_presses_and_a_tapped_field_asks_for_the_keyboard() {
+        let presses = Rc::new(Cell::new(0));
+        let count = presses.clone();
+        let mut host = host(move || button("Go").on_click(move || count.set(count.get() + 1)));
+        host.key(Key::Tab, Modifiers::empty(), true);
+        let at = host.tree.center_of(host.tree.focused().unwrap()).unwrap();
+        tap(&mut host, at, 100);
+        assert_eq!(presses.get(), 1);
+        assert_eq!(
+            host.state(ms(200)).0 & (State::TYPING | State::SHOW_KEYBOARD),
+            0
+        );
+
+        let (mut host, _, at) = field();
+        assert_eq!(host.state(ms(0)).0 & State::TYPING, 0);
+        tap(&mut host, at, 100);
+        let wanted = State::TYPING | State::MIRRORED | State::SHOW_KEYBOARD;
+        assert_eq!(host.state(ms(200)).0 & wanted, wanted);
+        // Asked once, not after every event.
+        assert_eq!(host.state(ms(200)).0 & State::SHOW_KEYBOARD, 0);
+    }
+
+    #[test]
+    fn the_keyboard_edits_in_utf16_and_is_not_told_its_own_edit() {
+        let (mut host, text, at) = field();
+        tap(&mut host, at, 100);
+        assert_eq!(host.changed_text().as_deref(), Some("olá 😀"));
+        assert_eq!(host.changed_text(), None);
+        // The emoji is units 4 to 6.
+        host.replace(4..6, "mundo".into(), (9, 9), Some(4..9));
+        assert_eq!(text.get(), "olá mundo");
+        assert_eq!(host.selection(), (9, 9));
+        assert_eq!(host.changed_text(), None);
+        // A change by the application is news.
+        text.set("é".into());
+        host.state(ms(300));
+        assert_eq!(host.changed_text().as_deref(), Some("é"));
+    }
+
+    #[test]
+    fn a_new_view_is_told_everything_again() {
+        let (mut host, text, at) = field();
+        tap(&mut host, at, 100);
+        host.replace(0..0, "x".into(), (1, 1), None);
+        let before = host.state(ms(200)).0;
+        host.attach();
+        assert_eq!(text.get(), "xolá 😀");
+        assert_eq!(host.changed_text().as_deref(), Some("xolá 😀"));
+        let after = host.state(ms(200)).0;
+        assert_ne!(
+            before >> State::FIELD_AT & 0xff,
+            after >> State::FIELD_AT & 0xff
+        );
+        assert_ne!(after & State::REDRAW, 0);
+    }
+
+    #[test]
+    fn what_dims_the_window_dims_its_edges() {
+        let open = signal(false);
+        let mut host = host(move || sagui_widgets::dialog(open, || button("Go")));
+        let window = host.clear_color();
+        assert_eq!(host.edge_color(), window);
+        open.set(true);
+        host.state(ms(10));
+        host.frame(ms(16), 800.0, 1600.0, 2.0);
+        assert!(host.edge_color().r < window.r);
+        assert_eq!(host.clear_color(), window);
+        // Back closes the dialog before it leaves the application.
+        assert_ne!(host.state(ms(20)).0 & State::TAKES_BACK, 0);
+        assert!(!host.back());
+        assert!(!open.get());
+        assert!(host.back());
+    }
+
+    #[test]
+    fn a_window_at_rest_asks_for_nothing() {
+        let mut host = host(|| button("Go"));
+        host.frame(ms(16), 800.0, 1600.0, 2.0);
+        let state = host.state(ms(20)).0;
+        assert_eq!(state & State::REDRAW, 0);
+        assert_eq!(state >> State::TIMER_AT, 0);
+        assert!(host.back());
+    }
+
+    #[test]
+    fn places_in_a_text_are_never_inside_a_character() {
+        assert_eq!(units_at("é😀a", 6), 3);
+        assert_eq!(units_at("é😀a", 4), 1);
+        assert_eq!(byte_at("é😀a", 3), 6);
+        assert_eq!(byte_at("é", 9), 2);
+    }
+}

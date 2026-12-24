@@ -3,13 +3,14 @@
 
 use crate::form::InputOptions;
 use crate::label::{IntoTextSource, TextSource};
+use crate::table::tip::Tip;
 use rustc_hash::FxHashSet;
 use sagui_core::animation::Transition;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{
-    self, Bind, Binding, IntoReactive, Memo, ReactiveProp, ReadSignal, RwSignal,
+    self, Bind, Binding, IntoReactive, Memo, ReactiveProp, ReadSignal, RwSignal, signal,
 };
 use sagui_core::render::{Icon, PaintCx};
 use sagui_core::style::Theme;
@@ -497,6 +498,12 @@ pub(crate) trait Look: 'static {
     ) -> Size;
     /// The area of option `index`, which the pointer and assistive technology use.
     fn item_rect(&self, bounds: Rect, index: usize) -> Rect;
+    /// Fits the options into `bounds`, cutting texts where they must be.
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, state: &ChoiceState, bounds: Rect);
+    /// Whether the text of option `index` is cut.
+    fn cut(&self, index: usize) -> bool;
+    /// How much narrower the control is than its options can be.
+    fn unfit_width(&self) -> f64;
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: &ChoiceState, flags: NodeFlags);
     #[cfg(feature = "a11y")]
     fn horizontal(&self) -> bool;
@@ -508,6 +515,10 @@ struct ChoiceWidget<T: 'static, L> {
     state: ChoiceState,
     look: L,
     layout_changed: bool,
+    /// The whole text of a cut option.
+    tip: Tip,
+    /// Written by the tip when its wait is over.
+    waker: RwSignal<u64>,
 }
 
 /// Mounts the control, with its caption and form registration when it has them.
@@ -522,7 +533,10 @@ pub(crate) fn insert_choices<T: Clone + PartialEq + Default + 'static, L: Look>(
         invalid: choices.invalid.clone(),
         ..Default::default()
     };
+    let waker = signal(0_u64);
     let widget = ChoiceWidget {
+        tip: Tip::new(move || waker.update(|n| *n += 1)),
+        waker,
         choices,
         items: Vec::new(),
         state,
@@ -573,6 +587,7 @@ impl<T: Clone + PartialEq + 'static, L: Look> Widget for ChoiceWidget<T, L> {
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         reactive::track_reads(|| {
+            self.waker.get();
             self.items = self.choices.items.eval();
             let items = &self.items;
             let labels: Vec<String> = items.iter().map(|t| (self.choices.label)(t)).collect();
@@ -610,6 +625,18 @@ impl<T: Clone + PartialEq + 'static, L: Look> Widget for ChoiceWidget<T, L> {
         constraints.constrain(self.look.measure(cx, &self.state, constraints))
     }
 
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, _children: &[NodeId], bounds: Rect) {
+        self.look.arrange(cx, &self.state, bounds);
+    }
+
+    fn unfit_width(&self) -> f64 {
+        self.look.unfit_width()
+    }
+
+    fn has_pending_change(&self) -> bool {
+        self.tip.is_due()
+    }
+
     fn paint_bounds(&self, bounds: Rect) -> Rect {
         bounds.inflate(crate::button::RING_ROOM, crate::button::RING_ROOM)
     }
@@ -625,6 +652,25 @@ impl<T: Clone + PartialEq + 'static, L: Look> Widget for ChoiceWidget<T, L> {
         bounds: Rect,
         flags: NodeFlags,
     ) -> Propagation {
+        match *event {
+            Event::PendingChange => {
+                self.tip.open(cx);
+                return Propagation::Stop;
+            }
+            // A disabled option can still be read.
+            Event::PointerMove { pos, .. } => {
+                let cut = self.item_at(bounds, pos).filter(|&i| self.look.cut(i));
+                let found = cut.map(|i| {
+                    let text = self.state.labels[i].clone();
+                    ((None, i), text, self.look.item_rect(bounds, i))
+                });
+                self.tip.over(cx, found);
+            }
+            Event::PointerLeave | Event::PointerDown { .. } | Event::KeyDown { .. } => {
+                self.tip.hide(cx);
+            }
+            _ => {}
+        }
         if flags.contains(NodeFlags::DISABLED) {
             return Propagation::Continue;
         }
@@ -800,6 +846,10 @@ struct RadioLook {
     /// Item areas from the origin of the group.
     items: Vec<Rect>,
     text_sizes: Vec<Size>,
+    /// The text of each option as shown.
+    shown: Vec<String>,
+    shown_sizes: Vec<Size>,
+    unfit: f64,
     scale: f64,
     /// One per option.
     hover: Vec<Transition>,
@@ -854,7 +904,83 @@ impl Look for RadioLook {
             .map_or(Rect::ZERO, |r| *r + bounds.origin().to_vec2())
     }
 
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, state: &ChoiceState, bounds: Rect) {
+        let theme = *cx.theme();
+        let font = f64::from(theme.typography.body.size);
+        let lead = f64::from(theme.check.size) + f64::from(theme.check.gap);
+        let mut spacing = f64::from(theme.metrics.gap_field);
+        let dots = cx.measure_text("...", font).width;
+        let natural: Vec<f64> = self.text_sizes.iter().map(|t| lead + t.width).collect();
+        let floor = vec![lead + dots; natural.len()];
+        let (widths, unfit) = if self.horizontal {
+            // The room between options gives way first.
+            let gaps = natural.len().saturating_sub(1) as f64;
+            if gaps > 0.0 {
+                let room = (bounds.width() - natural.iter().sum::<f64>()) / gaps;
+                spacing = spacing.min(room.max(f64::from(theme.metrics.gap_label)));
+            }
+            let between = spacing * gaps;
+            crate::fit::share(&natural, &floor, bounds.width() - between)
+        } else {
+            let widths = natural
+                .iter()
+                .zip(&floor)
+                .map(|(n, f)| n.min(bounds.width().max(*f)))
+                .collect();
+            let widest = natural.iter().zip(&floor).map(|(n, f)| n.min(*f));
+            let unfit = (widest.fold(0.0, f64::max) - bounds.width()).max(0.0);
+            (widths, unfit)
+        };
+        self.unfit = unfit;
+        let mut x = 0.0;
+        self.shown.clear();
+        for (i, width) in widths.into_iter().enumerate() {
+            let item = &mut self.items[i];
+            if self.horizontal {
+                *item = Rect::new(x, item.y0, x + width, item.y1);
+                x = item.x1 + spacing;
+            } else {
+                item.x1 = item.x0 + width;
+            }
+            let label = &state.labels[i];
+            self.shown.push(if width + 0.5 < natural[i] {
+                crate::rich_text::trim_line(
+                    label,
+                    width - lead,
+                    crate::rich_text::TextTrimming::CharacterEllipsis,
+                    &|s| cx.measure_text(s, font).width,
+                )
+            } else {
+                label.clone()
+            });
+        }
+        self.shown_sizes.clone_from(&self.text_sizes);
+        for i in 0..self.shown.len() {
+            if self.cut(i) {
+                self.shown_sizes[i].width = cx.measure_text(&self.shown[i], font).width;
+            }
+        }
+    }
+
+    fn cut(&self, index: usize) -> bool {
+        self.shown.get(index).is_some_and(|s| s.ends_with("..."))
+    }
+
+    fn unfit_width(&self) -> f64 {
+        self.unfit
+    }
+
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: &ChoiceState, flags: NodeFlags) {
+        if self.unfit > 0.5 {
+            cx.with_clip(bounds, |cx| self.draw(cx, bounds, state, flags));
+        } else {
+            self.draw(cx, bounds, state, flags);
+        }
+    }
+}
+
+impl RadioLook {
+    fn draw(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: &ChoiceState, flags: NodeFlags) {
         let theme = *cx.theme();
         let d = f64::from(theme.check.size);
         let font = f64::from(theme.typography.body.size);
@@ -862,7 +988,7 @@ impl Look for RadioLook {
             .contains(NodeFlags::FOCUS_VISIBLE)
             .then(|| state.cursor())
             .flatten();
-        for (i, text_size) in self.text_sizes.iter().enumerate().take(state.len()) {
+        for (i, text_size) in self.shown_sizes.iter().enumerate().take(state.len()) {
             let item = self.item_rect(bounds, i);
             let disabled = flags.contains(NodeFlags::DISABLED) || state.disabled[i];
             let over = state.hovered == Some(i);
@@ -885,7 +1011,7 @@ impl Look for RadioLook {
                 cx,
                 item,
                 d + f64::from(theme.check.gap),
-                &state.labels[i],
+                &self.shown[i],
                 *text_size,
                 font,
                 color,

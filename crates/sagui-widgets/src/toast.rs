@@ -1,10 +1,11 @@
-//! Short notifications stacked in the bottom right corner: [`toasts`] and [`toast_host`].
+//! Short notifications stacked in a corner or along an edge: [`toasts`] and [`toast_host`].
 
 use crate::chrome;
 use crate::rich_text::{TextWrapping, text_block};
+use sagui_core::animation::Transition;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
-use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, FxHashSet, RwSignal, signal};
@@ -12,7 +13,7 @@ use sagui_core::render::PaintCx;
 use sagui_core::timer::{Debounced, debounce};
 use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::{SmallVec, smallvec};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -177,14 +178,36 @@ impl ToastRef {
     }
 }
 
-/// Wraps a root view and stacks the notifications of `toasts` over its bottom right
-/// corner. See [`toasts`].
+/// Where a [`toast_host`] stacks its cards. A new one appears at the edge named
+/// and pushes the older ones away from it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToastPlacement {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    BottomLeft,
+    BottomCenter,
+    #[default]
+    BottomRight,
+}
+
+impl ToastPlacement {
+    fn at_top(self) -> bool {
+        matches!(self, Self::TopLeft | Self::TopCenter | Self::TopRight)
+    }
+}
+
+/// Wraps a root view and stacks the notifications of `toasts` over it, in its
+/// bottom right corner unless [`placed`](ToastHost::placement) elsewhere. See
+/// [`toasts`].
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn toast_host<V: View>(toasts: Toasts, child: V) -> ToastHost<V> {
     ToastHost {
         modifiers: Default::default(),
         toasts,
         max_visible: 3,
+        placement: ToastPlacement::default(),
+        inset: Insets::uniform(0.0),
         child,
     }
 }
@@ -193,6 +216,8 @@ pub struct ToastHost<V> {
     modifiers: sagui_core::tree::Modifiers,
     toasts: Toasts,
     max_visible: usize,
+    placement: ToastPlacement,
+    inset: Insets,
     child: V,
 }
 
@@ -200,6 +225,19 @@ impl<V: View> ToastHost<V> {
     /// How many are on screen at once; the rest wait their turn. Default 3.
     pub fn max_visible(mut self, count: usize) -> Self {
         self.max_visible = count.max(1);
+        self
+    }
+
+    /// The corner or edge the cards stack at. Default bottom right.
+    pub fn placement(mut self, placement: ToastPlacement) -> Self {
+        self.placement = placement;
+        self
+    }
+
+    /// Keeps the cards this much further from each edge, for example above the
+    /// buttons of a footer.
+    pub fn inset(mut self, inset: Insets) -> Self {
+        self.inset = inset;
         self
     }
 
@@ -217,8 +255,12 @@ impl<V: View> View for ToastHost<V> {
             Layer {
                 toasts: self.toasts,
                 max_visible: self.max_visible,
+                placement: self.placement,
+                inset: self.inset,
                 wanted: Vec::new(),
                 mounted: Vec::new(),
+                waiting: SmallVec::new(),
+                motion: Vec::new(),
             },
             SmallVec::new(),
         );
@@ -256,14 +298,52 @@ impl Widget for Host {
 struct Layer {
     toasts: Toasts,
     max_visible: usize,
+    placement: ToastPlacement,
+    inset: Insets,
     /// `(id, revision)` of the toasts that should be on screen, oldest first.
     wanted: Vec<(u64, u32)>,
     mounted: Vec<((u64, u32), NodeId)>,
+    /// The children that a modal popup leaves no room for.
+    waiting: SmallVec<[usize; 4]>,
+    /// One per card on screen, by the id of its toast.
+    motion: Vec<(u64, CardMotion)>,
+}
+
+/// How one card is coming in, or moving over to make or take room.
+#[derive(Default)]
+struct CardMotion {
+    /// Its place among the children.
+    child: usize,
+    /// How far it stands from the edge of the stack.
+    place: f64,
+    /// Whether that is the top edge.
+    top: bool,
+    /// Counts the changes of `place`, each of which is moved through.
+    moves: u32,
+    enter: Transition,
+    travel: Transition,
+    /// What to draw it moved by and how strongly.
+    dy: Cell<f64>,
+    alpha: Cell<f64>,
 }
 
 impl Widget for Layer {
     fn hit_test_visible(&self) -> bool {
         false
+    }
+
+    fn is_child_visible(&self, index: usize) -> bool {
+        !self.waiting.contains(&index)
+    }
+
+    fn child_paint_offset(&self, index: usize) -> f64 {
+        let card = self.motion.iter().find(|(_, m)| m.child == index);
+        card.map_or(0.0, |(_, m)| m.dy.get())
+    }
+
+    fn child_paint_alpha(&self, index: usize) -> f64 {
+        let card = self.motion.iter().find(|(_, m)| m.child == index);
+        card.map_or(1.0, |(_, m)| m.alpha.get())
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
@@ -302,7 +382,13 @@ impl Widget for Layer {
             return false;
         }
         self.mounted = next;
-        tree.replace_children(self_id, self.mounted.iter().map(|(_, id)| *id).collect());
+        // Keyboard and screen readers go from the top of the stack down.
+        let mut shown: Vec<NodeId> = self.mounted.iter().map(|(_, id)| *id).collect();
+        if self.placement.at_top() {
+            shown.reverse();
+        }
+        self.waiting.clear();
+        tree.replace_children(self_id, shown.into_iter().collect());
         true
     }
 
@@ -315,7 +401,8 @@ impl Widget for Layer {
         let theme = cx.theme();
         let widest = f64::from(theme.typography.body.size) * 26.0;
         let margin = f64::from(theme.container.padding);
-        let width = widest.min((constraints.max.width - margin * 2.0).max(0.0));
+        let room = constraints.max.width - margin * 2.0 - self.inset.x_value();
+        let width = widest.min(room.max(0.0));
         for &child in children {
             cx.measure_child(
                 child,
@@ -333,30 +420,137 @@ impl Widget for Layer {
         let widest = f64::from(theme.typography.body.size) * 26.0;
         let margin = f64::from(theme.container.padding);
         let gap = f64::from(theme.floating.padding) * 2.0;
-        let width = widest.min((bounds.width() - margin * 2.0).max(0.0));
-        let mut bottom = bounds.y1 - margin;
-        // The newest sits at the bottom.
-        for &child in children.iter().rev() {
-            let height = cx
-                .measure_child(
-                    child,
-                    BoxConstraints::new(Size::new(width, 0.0), Size::new(width, bounds.height())),
-                )
-                .height;
-            cx.arrange_child(
-                child,
-                Rect::new(
-                    bounds.x1 - margin - width,
-                    bottom - height,
-                    bounds.x1 - margin,
-                    bottom,
-                ),
-            );
-            bottom -= height + gap;
+        let inset = self.inset;
+        let room = bounds.width() - margin * 2.0 - inset.x_value();
+        let width = widest.min(room.max(0.0));
+        let left = bounds.x0 + margin + inset.x0;
+        let right = bounds.x1 - margin - inset.x1;
+        let x = match self.placement {
+            ToastPlacement::TopLeft | ToastPlacement::BottomLeft => left,
+            ToastPlacement::TopCenter | ToastPlacement::BottomCenter => {
+                (left + right - width) * 0.5
+            }
+            ToastPlacement::TopRight | ToastPlacement::BottomRight => right - width,
+        };
+        let count = children.len();
+        let heights: SmallVec<[f64; 4]> = children
+            .iter()
+            .map(|&child| {
+                let limits =
+                    BoxConstraints::new(Size::new(width, 0.0), Size::new(width, bounds.height()));
+                cx.measure_child(child, limits).height
+            })
+            .collect();
+        let low = bounds.y0 + margin + inset.y0;
+        let high = bounds.y1 - margin - inset.y1;
+        // The children are in visual order, the newest next to the stack's edge:
+        // `age` 0 is the oldest.
+        let mut top = self.placement.at_top();
+        let child_at = |top: bool, age: usize| if top { count - 1 - age } else { age };
+        let mut shown = 0..count;
+        if let Some(modal) = cx.modal_area() {
+            // As many as fit beside it, the oldest first; the others wait.
+            let mut length = -gap;
+            let fit = (0..count)
+                .take_while(|&age| {
+                    length += heights[child_at(top, age)] + gap;
+                    let (y0, y1) = if top {
+                        (low, low + length)
+                    } else {
+                        (high - length, high)
+                    };
+                    let met = modal.surface.intersect(Rect::new(x, y0, x + width, y1));
+                    y0 >= bounds.y0 && y1 <= bounds.y1 && !(met.width() > 0.0 && met.height() > 0.0)
+                })
+                .count();
+            shown = 0..fit;
+            if fit == 0 && count > 0 {
+                // The newest one, at the end where it hides less: never the whole
+                // of the focused control, then as few whole controls as can be.
+                shown = count - 1..count;
+                let newest = heights[child_at(top, count - 1)];
+                let cost = |at_top: bool| {
+                    let y = if at_top { low } else { high - newest };
+                    let card = Rect::new(x, y, x + width, y + newest);
+                    let hidden = |r: &Rect| r.intersect(card).area() >= r.area() - 0.5;
+                    (
+                        modal.focused.as_ref().is_some_and(hidden),
+                        modal.controls.iter().filter(|r| hidden(r)).count(),
+                        modal.surface.intersect(card).area(),
+                    )
+                };
+                let other = cost(!top);
+                if other.partial_cmp(&cost(top)) == Some(std::cmp::Ordering::Less) {
+                    top = !top;
+                }
+            }
+        }
+        let gone = |id: &u64| !self.mounted.iter().any(|(key, _)| key.0 == *id);
+        self.motion.retain(|(id, _)| !gone(id));
+        // `child_at` follows the order of the children, not the edge used now.
+        let newest_first = self.placement.at_top();
+        let mut edge = if top { low } else { high };
+        self.waiting.clear();
+        for age in (0..count).rev() {
+            let index = child_at(newest_first, age);
+            // The toast this child shows: they are in the order of the stack.
+            let toast = self.mounted[age].0.0;
+            if !shown.contains(&age) {
+                // It comes in again when there is room.
+                self.motion.retain(|(id, _)| *id != toast);
+                self.waiting.push(index);
+                cx.arrange_child(children[index], Rect::ZERO);
+                continue;
+            }
+            let height = heights[index];
+            let y = if top { edge } else { edge - height };
+            cx.arrange_child(children[index], Rect::new(x, y, x + width, y + height));
+            let place = if top { y - low } else { high - y - height };
+            let at = match self.motion.iter().position(|(id, _)| *id == toast) {
+                Some(at) => at,
+                None => {
+                    let card = CardMotion {
+                        place,
+                        top,
+                        ..Default::default()
+                    };
+                    // Out of sight until it is painted.
+                    card.enter.jump(0, 0.0);
+                    self.motion.push((toast, card));
+                    cx.request_paint();
+                    self.motion.len() - 1
+                }
+            };
+            let card = &mut self.motion[at].1;
+            if card.child != index || card.top != top || (card.place - place).abs() > 0.5 {
+                card.moves = card.moves.wrapping_add(u32::from(card.top == top));
+                (card.child, card.place, card.top) = (index, place, top);
+                cx.request_paint();
+            }
+            edge += if top { height + gap } else { -(height + gap) };
         }
     }
 
-    fn paint(&self, _: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {}
+    fn paint(&self, cx: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {
+        let theme = *cx.theme();
+        let slide = theme.motion.slide;
+        // How far off its place a card starts.
+        let from = f64::from(theme.metrics.control_height) * 0.5;
+        let mut moving = false;
+        for (_, card) in &self.motion {
+            let shown = card.enter.toward(cx, 1, 1.0, slide);
+            let place = card.travel.toward(cx, card.moves, card.place, slide);
+            // Away from the edge is down from the top, and up from the bottom.
+            let away = if card.top { 1.0 } else { -1.0 };
+            let dy = away * (place - card.place - (1.0 - shown) * from);
+            card.dy.set(dy);
+            card.alpha.set(shown);
+            moving |= card.enter.is_moving() || card.travel.is_moving();
+        }
+        if moving {
+            cx.move_and_fade_children();
+        }
+    }
 }
 
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
@@ -407,6 +601,7 @@ fn card(tree: &mut UiTree, toasts: Toasts, entry: Entry) -> NodeId {
             focused,
             cached_focused: false,
             hovered: false,
+            waiting: false,
             started: false,
             sizes: SmallVec::new(),
         },
@@ -421,6 +616,8 @@ struct Card {
     focused: RwSignal<bool>,
     cached_focused: bool,
     hovered: bool,
+    /// Off screen until there is room for it, its time stopped.
+    waiting: bool,
     started: bool,
     sizes: SmallVec<[Size; 3]>,
 }
@@ -429,7 +626,7 @@ impl Card {
     /// The countdown runs only while nobody is on the toast.
     fn countdown(&self) {
         if let Some(timer) = &self.timer {
-            if self.hovered || self.cached_focused {
+            if self.waiting || self.hovered || self.cached_focused {
                 timer.cancel();
             } else {
                 timer.call();
@@ -485,6 +682,12 @@ impl Widget for Card {
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        let waiting = bounds.height() <= 0.0;
+        if waiting != self.waiting {
+            self.waiting = waiting;
+            self.hovered = false;
+            self.countdown();
+        }
         let (pad, _, mark, gap) = Self::pad(cx.theme());
         let row = f64::from(cx.theme().metrics.control_height);
         let mid = bounds.center().y;
