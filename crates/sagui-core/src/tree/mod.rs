@@ -433,6 +433,12 @@ impl ChildClip {
     }
 }
 
+/// A node's position: the root it hangs from and the child indices down to it.
+struct FocusPlace {
+    root: NodeId,
+    path: Vec<usize>,
+}
+
 /// Core retained widget trait implemented by panels and controls.
 pub trait Widget: 'static {
     /// Refreshes widget-owned text and locale-sensitive state. Called on insertion and on
@@ -499,6 +505,29 @@ pub trait Widget: 'static {
     fn is_child_visible(&self, _index: usize) -> bool {
         true
     }
+
+    /// Whether the children are covered for now, as under a busy scrim: they are
+    /// still painted, and take no keys, focus or accessibility actions.
+    fn blocks_children(&self) -> bool {
+        false
+    }
+
+    /// Whether the widget scrolls with the keys and has something to scroll. It
+    /// is then a tab stop as long as nothing inside it can take the focus.
+    fn focus_to_scroll(&self) -> bool {
+        false
+    }
+
+    /// Whether [`Widget::decorate_content`] has something to say.
+    #[cfg(feature = "a11y")]
+    fn decorates_content(&self) -> bool {
+        false
+    }
+
+    /// Adds to the node of each focusable descendant, such as a name from a
+    /// field around it. `first` is set on the first one.
+    #[cfg(feature = "a11y")]
+    fn decorate_content(&self, _node: &mut accesskit::Node, _first: bool) {}
 
     /// Paint a child that [`Widget::is_child_visible`] reports as hidden, such
     /// as content that is closing. It stays out of input, focus and
@@ -628,6 +657,11 @@ pub trait Widget: 'static {
 
     #[cfg(feature = "a11y")]
     fn on_child_action(&mut self, _cx: &mut Cx<'_>, _key: &str, _action: accesskit::Action) {}
+
+    /// One of the custom actions that a [semantic child](Self::semantic_children)
+    /// offers, by its id.
+    #[cfg(feature = "a11y")]
+    fn on_child_custom_action(&mut self, _cx: &mut Cx<'_>, _key: &str, _id: i32) {}
 
     /// Handles an incoming accessibility action (e.g. `Action::Click` or `Action::SetValue` from UIA).
     #[cfg(feature = "a11y")]
@@ -807,6 +841,13 @@ pub struct UiTree {
     focus_chain: SmallVec<[NodeId; 16]>,
     /// Stack of `(scope_root, previous_focus)` for modal/toolbar focus scopes.
     focus_scopes: Vec<(NodeId, Option<NodeId>)>,
+    /// Where the focused node is, so that the place is known once it is gone.
+    focus_place: Option<FocusPlace>,
+    /// Set while nothing has the focus because what had it is gone: Tab goes on
+    /// from here.
+    focus_start: Option<FocusPlace>,
+    /// What had the focus before it was covered, to give it back.
+    covered_focus: Option<(NodeId, bool)>,
     /// Optional keyboard shortcut map + command router wired into `dispatch_event`.
     action_bindings: Vec<(NodeId, crate::command::UiAction)>,
     input_map: crate::command::InputMap,
@@ -973,6 +1014,9 @@ impl UiTree {
             focused: None,
             focus_chain: SmallVec::new(),
             focus_scopes: Vec::new(),
+            focus_place: None,
+            focus_start: None,
+            covered_focus: None,
             action_bindings: Vec::new(),
             input_map: crate::command::InputMap::new(),
             command_router: crate::command::CommandRouter::new(),
@@ -1508,17 +1552,48 @@ impl UiTree {
     /// lands somewhere, which may be back where it came from.
     fn drop_focus(&mut self) {
         let chain = std::mem::take(&mut self.focus_chain);
+        let place = self
+            .focused
+            .and_then(|id| self.place_of(id))
+            .or_else(|| self.focus_place.take());
         self.set_focus(None);
         self.focus_chain = chain;
+        self.focus_start = place;
+    }
+
+    /// The root `id` hangs from and the way down to it. `None` once any link on
+    /// the way is cut.
+    fn place_of(&self, mut id: NodeId) -> Option<FocusPlace> {
+        let mut path = Vec::new();
+        while let Some(parent) = self.nodes.get(id)?.parent {
+            let children = &self.nodes.get(parent)?.children;
+            path.push(children.iter().position(|&child| child == id)?);
+            id = parent;
+        }
+        path.reverse();
+        Some(FocusPlace { root: id, path })
+    }
+
+    /// Whether an ancestor covers `id`, see [`Widget::blocks_children`].
+    fn is_covered(&self, mut id: NodeId) -> bool {
+        while let Some(parent) = self.nodes.get(id).and_then(|n| n.parent) {
+            let widget = self.nodes.get(parent).and_then(|n| n.widget.as_ref());
+            if widget.is_some_and(|w| w.blocks_children()) {
+                return true;
+            }
+            id = parent;
+        }
+        false
     }
 
     fn set_focus_inner(&mut self, target: Option<NodeId>, keyboard_visible: bool) {
-        let target = target.filter(|&id| {
-            self.nodes
-                .get(id)
-                .is_some_and(|n| n.flags.contains(NodeFlags::FOCUSABLE))
-                && self.can_interact(id)
-        });
+        let target = target.filter(|&id| self.takes_focus(id) && self.can_interact(id));
+        // Wherever the focus goes, or is sent, the old place no longer counts.
+        self.focus_start = None;
+        if let Some(id) = target {
+            self.focus_place = self.place_of(id);
+            self.covered_focus = None;
+        }
 
         if self.focused == target {
             if let Some(id) = target {
@@ -1557,6 +1632,7 @@ impl UiTree {
         for id in left {
             self.dispatch_focus_left(id);
         }
+        self.tooltip_focus(target.filter(|&id| self.focused == Some(id) && keyboard_visible));
         self.needs_paint = true;
     }
 
@@ -1661,8 +1737,19 @@ impl UiTree {
             self.mark_node_paint_dirty(id);
             self.dispatch_direct(id, &Event::PointerLeave);
         }
-        if self.focused.is_some_and(|id| !self.can_interact(id)) {
+        if let Some(id) = self.focused.filter(|&id| !self.can_interact(id)) {
+            let covered = self
+                .is_covered(id)
+                .then(|| (id, self.nodes[id].flags.contains(NodeFlags::FOCUS_VISIBLE)));
             self.drop_focus();
+            self.covered_focus = covered;
+        } else if let Some((id, visible)) = self.covered_focus
+            && !self.is_covered(id)
+        {
+            self.covered_focus = None;
+            if self.focused.is_none() && self.can_interact(id) {
+                self.set_focus_inner(Some(id), visible);
+            }
         }
         self.close_orphaned_popups();
         self.check_tooltip();
@@ -1680,6 +1767,10 @@ impl UiTree {
     }
 
     fn process_reactive_pass(&mut self) {
+        // Taken before anything is rebuilt.
+        if let Some(place) = self.focused.and_then(|id| self.place_of(id)) {
+            self.focus_place = Some(place);
+        }
         reactive::flush_effects();
 
         if let Some(signal) = self.localization_signal {
