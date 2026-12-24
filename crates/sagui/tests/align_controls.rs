@@ -208,3 +208,21 @@ fn selects_switches_and_sliders() {
     });
     level(&ui, &["Engineer", "Sync", "Add"]);
 }
+
+#[test]
+fn switched_views_pass_their_control_on() {
+    let ui = app(Density::Comfortable, || {
+        row![
+            switch(signal(1u8), |_: &u8| {
+                text_input(signal("ada".to_string())).label("Name")
+            }),
+            dyn_view(
+                || 1,
+                |_| text_input(signal("oslo".to_string())).label("City")
+            ),
+            button("Add"),
+        ]
+        .align_controls()
+    });
+    level(&ui, &["ada", "oslo", "Add"]);
+}

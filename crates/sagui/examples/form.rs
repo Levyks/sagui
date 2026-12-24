@@ -101,7 +101,6 @@ fn build(status: Signal<String>, unsaved: Signal<bool>) -> impl View {
             date_picker(date).label("Start date").flex(1),
         ]
         .gap(12),
-        projects(),
         checkbox(
             "Subscribe to the team newsletter",
             field!(member.newsletter)
@@ -121,53 +120,6 @@ fn build(status: Signal<String>, unsaved: Signal<bool>) -> impl View {
         saved.set(snapshot());
         status.set(format!("Added {} to the team.", field!(member.name).get()));
     })
-}
-
-/// Fields of different heights with a button beside their boxes, not beside their
-/// labels or errors.
-fn projects() -> impl View {
-    let added = signal(Vec::<String>::new());
-    let name = signal(String::new());
-    let hours = signal(8u32);
-    let from = signal(SimpleDate::new(2026, 3, 1));
-    let named = move || name.with(|n| !n.trim().is_empty());
-    let add = move || {
-        if named() {
-            added.update(|all| all.push(name.get().trim().to_owned()));
-            name.set(String::new());
-        }
-    };
-    col![
-        row![
-            text_input(name).label("Project").on_submit(add).flex(1),
-            number_input(hours).label("Hours").range(1, 40).width(100),
-            date_picker(from).label("From").width(140),
-            button("Add").enabled(named).on_click(add),
-        ]
-        .gap(8)
-        .align_controls(),
-        show(
-            move || added.with(|all| !all.is_empty()),
-            text(move || added.with(|all| all.join(", ")))
-                .description()
-                .wrap(),
-        ),
-    ]
-    .gap(4)
-    .stretch()
-}
-
-#[cfg(all(test, feature = "headless"))]
-#[test]
-fn projects_are_added_from_their_row() {
-    let mut ui = sagui::headless::TestApp::builder()
-        .size(460, 520)
-        .mount(projects);
-    ui.button("Add").expect_disabled();
-    ui.input("Project").fill("Lamp");
-    ui.button("Add").click();
-    ui.expect_text("Lamp");
-    ui.input("Project").expect_value("");
 }
 
 #[cfg(all(test, feature = "headless"))]

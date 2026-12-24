@@ -244,6 +244,7 @@ struct DynViewWidget<K, V> {
     builder: Box<dyn Fn(&K) -> V>,
     cached_key: Option<K>,
     needs_rebuild: bool,
+    control: Option<(f64, f64)>,
 }
 
 impl<K: PartialEq + 'static, V: View + 'static> DynView<K, V> {
@@ -262,6 +263,7 @@ impl<K: PartialEq + 'static, V: View + 'static> View for DynView<K, V> {
                     builder: self.builder,
                     cached_key: None,
                     needs_rebuild: true,
+                    control: None,
                 },
                 SmallVec::new(),
             )
@@ -304,10 +306,15 @@ impl<K: PartialEq + 'static, V: View + 'static> Widget for DynViewWidget<K, V> {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        children
-            .first()
-            .map(|&c| cx.measure_child(c, constraints))
-            .unwrap_or(Size::ZERO)
+        let Some(&child) = children.first() else {
+            return Size::ZERO;
+        };
+        let size = cx.measure_child(child, constraints);
+        self.control = Some(cx.control_box(child, size));
+        size
+    }
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        self.control.unwrap_or((0.0, size.height))
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
