@@ -1032,6 +1032,7 @@ fn drawing() -> impl View {
 // ----- overlays ---------------------------------------------------------------
 
 fn overlays(toasts: Toasts, search: RwSignal<bool>) -> impl View {
+    let dropped = signal(String::from("Drop files here"));
     let asking = signal(false);
     let popped = signal(false);
     let browsing = signal(false);
@@ -1155,10 +1156,17 @@ fn overlays(toasts: Toasts, search: RwSignal<bool>) -> impl View {
         ),
         section(
             "Drop files",
-            drop_zone(card(text("Drop files here").muted()).padding(Insets::uniform(16.0)))
-                .on_files(move |files, _| {
-                    toasts.show(format!("{} files", files.len()));
-                })
+            drop_zone(
+                card(text(move || dropped.get()).muted().wrap()).padding(Insets::uniform(16.0))
+            )
+            .on_files(move |files, _| {
+                let names: Vec<_> = files
+                    .iter()
+                    .filter_map(|path| path.file_name())
+                    .map(|name| name.to_string_lossy())
+                    .collect();
+                dropped.set(format!("Dropped {}", names.join(", ")));
+            })
         ),
     ]
     .gap(16)
