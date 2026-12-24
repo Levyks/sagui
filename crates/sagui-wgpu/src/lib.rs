@@ -931,7 +931,9 @@ impl WgpuRenderer {
                     if color.a == 0 || *radius <= 0.0 || *sw <= 0.0 {
                         continue;
                     }
-                    let r = *radius as f32 * s;
+                    // The SDF stroke sits inside the quad. Extend the outer
+                    // radius by half a stroke to center it on the requested circle.
+                    let r = *radius as f32 * s + (*sw as f32 * s).max(1.0) * 0.5;
                     let sc = self.current_scissor(s, width, height);
                     self.push_instance(
                         QuadInstance {

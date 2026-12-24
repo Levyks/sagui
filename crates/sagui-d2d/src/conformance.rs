@@ -65,6 +65,26 @@ fn scene(step: usize) -> RenderList {
         color: GREEN,
         width: 1.5,
     });
+    list.push(Cmd::FillCircle {
+        center: Point::new(142., 90.),
+        radius: 6.,
+        color: Color::WHITE,
+    });
+    list.push(Cmd::StrokeCircle {
+        center: Point::new(142., 90.),
+        radius: 10.,
+        color: BLUE,
+        width: 3.,
+    });
+    list.push(Cmd::StrokeRect {
+        rect: Rect::new(161., 80., 179., 100.),
+        brush: GREEN.into(),
+        width: 3.,
+    });
+    list.push(Cmd::FillRect {
+        rect: Rect::new(141., 104., 167., 117.),
+        brush: Color::rgba(240, 0, 0, 128).into(),
+    });
     if step < 3 {
         let x = [8., 8., 50.][step];
         list.push(Cmd::FillRoundedRect {
@@ -134,6 +154,10 @@ fn probe(backend: &str, scale: f64, rgba: &[u8], step: usize) {
         (10., 20., BLACK),
         (102., 30., BLUE),
         (123., 50., BLACK),
+        (142., 90., Color::WHITE),
+        (152., 90., BLUE),
+        (162., 90., GREEN),
+        (150., 110., Color::rgb(120, 0, 0)),
         (
             16.,
             96.,
@@ -177,6 +201,37 @@ fn shared_frames_survive_hover_move_removal_and_dpi_change() {
     let mut sw = SoftwareRenderer::default();
     let mut gpu = WgpuRenderer::new_headless(W, H).unwrap();
     for scale in [1., 1.25] {
+        // Hold the DIP layout constant while exercising each real text service.
+        // Test ids must stay independent of measured text and native handles.
+        for measure in [
+            Box::new(sw.text_measurer()) as Box<dyn sagui_core::render::TextMeasurer>,
+            Box::new(gpu.text_measurer()),
+            Box::new(gdi.text_measurer()),
+            Box::new(super::D2dTextMeasurer::new()),
+        ] {
+            use sagui_core::{
+                accesskit::Role,
+                geometry::Size,
+                tree::{UiTree, View},
+            };
+            let mut tree = UiTree::new();
+            tree.set_text_measurer(measure);
+            tree.set_dpi_scale(scale);
+            let id = sagui_widgets::button("São João")
+                .test_id("save")
+                .build(&mut tree);
+            tree.set_root(id);
+            tree.layout(Size::new(128., 40.));
+            let node = tree
+                .semantics()
+                .into_iter()
+                .find(|n| n.node.role() == Role::Button)
+                .unwrap();
+            assert_eq!(node.test_id.as_deref(), Some("save"));
+            assert_eq!(node.name(), "São João");
+            assert_eq!(node.bounds, Rect::new(0., 0., 128., 40.));
+            assert_eq!(tree.hit_test(node.bounds.center()), Some(id));
+        }
         for step in 0..4 {
             let list = scene(step);
             let damage = Some(Rect::new(0., 78., 120., 122.));

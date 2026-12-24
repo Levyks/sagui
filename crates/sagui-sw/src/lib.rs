@@ -200,6 +200,36 @@ impl SoftwareRenderer {
             .fill_path(path, paint, rule, Transform::identity(), mask);
     }
 
+    // Rectangular strokes occupy the inside of the supplied bounds.
+    // tiny-skia strokes a centerline, so inset that path by half the width.
+    fn stroke_box(&mut self, rect: RoundedRect, brush: &Brush, width: f64, scale: f32) {
+        let bounds = rect.rect();
+        if width <= 0. || self.is_culled(bounds) {
+            return;
+        }
+        let width = (width as f32 * scale).max(1.);
+        let half = f64::from(width / scale) * 0.5;
+        let paint = brush_paint(brush, scale);
+        if bounds.width().min(bounds.height()) <= half * 4. {
+            if let Some(path) = rounded_rect_path(rect, scale) {
+                self.fill_clipped(&path, &paint, FillRule::Winding);
+            }
+            return;
+        }
+        let center =
+            RoundedRect::from_rect(bounds.inset(-half), (rect.radii().top_left - half).max(0.));
+        if let Some(path) = rounded_rect_path(center, scale) {
+            self.stroke_clipped(
+                &path,
+                &paint,
+                &Stroke {
+                    width,
+                    ..Default::default()
+                },
+            );
+        }
+    }
+
     fn stroke_clipped(&mut self, path: &Path, paint: &Paint<'_>, stroke: &Stroke) {
         // Sharp corners and square caps reach beyond half of the width.
         let reach = stroke.width * 0.5 * stroke.miter_limit.max(std::f32::consts::SQRT_2) + 1.0;
@@ -501,35 +531,10 @@ impl Renderer for SoftwareRenderer {
                     }
                 }
                 RenderCommand::StrokeRect { rect, brush, width } => {
-                    if self.is_culled(rect.inflate(*width, *width)) {
-                        continue;
-                    }
-                    if let Some(path) = rect_path(
-                        rect.x0 as f32 * s,
-                        rect.y0 as f32 * s,
-                        rect.width() as f32 * s,
-                        rect.height() as f32 * s,
-                    ) {
-                        let paint = brush_paint(brush, s);
-                        let stroke = Stroke {
-                            width: (*width as f32 * s).max(1.0),
-                            ..Stroke::default()
-                        };
-                        self.stroke_clipped(&path, &paint, &stroke);
-                    }
+                    self.stroke_box(RoundedRect::from_rect(*rect, 0.), brush, *width, s);
                 }
                 RenderCommand::StrokeRoundedRect { rect, brush, width } => {
-                    if self.is_culled(rect.rect().inflate(*width, *width)) {
-                        continue;
-                    }
-                    if let Some(path) = rounded_rect_path(*rect, s) {
-                        let paint = brush_paint(brush, s);
-                        let stroke = Stroke {
-                            width: (*width as f32 * s).max(1.0),
-                            ..Stroke::default()
-                        };
-                        self.stroke_clipped(&path, &paint, &stroke);
-                    }
+                    self.stroke_box(*rect, brush, *width, s);
                 }
                 RenderCommand::DrawLine {
                     p0,
@@ -1044,8 +1049,10 @@ mod text_tests {
         for (full, mask) in reference
             .pixmap()
             .pixels()
-            .chunks_exact(620)
-            .zip(clipped.pixmap().pixels().chunks_exact(620))
+            .as_chunks::<620>()
+            .0
+            .iter()
+            .zip(clipped.pixmap().pixels().as_chunks::<620>().0)
         {
             assert_eq!(mask[520..], full[520..]);
         }

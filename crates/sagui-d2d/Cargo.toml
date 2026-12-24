@@ -11,7 +11,7 @@ keywords.workspace = true
 categories.workspace = true
 
 [features]
-conformance = []
+conformance = ["sagui-core/a11y"]
 
 [lints]
 workspace = true
@@ -33,6 +33,7 @@ windows = { version = "0.101", features = [
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
 
+sagui-widgets = { workspace = true, features = ["a11y", "locale-en"] }
 sagui-gdi.workspace = true
 sagui-sw.workspace = true
 sagui-wgpu.workspace = true
