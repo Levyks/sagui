@@ -16,7 +16,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
 | Progress | 42/126 tasks. 0.4.1: 16/16, 0.5.0: 26/110 |
-| Next action | Widgets: look, select, inputs, table, tree and list, drag and drop, in parallel |
+| Next action | In parallel worktrees `.claude/worktrees/w-*`: controls (V01 V02 V08 I10-I12), inputs (V03 I01-I03 I05 I06 I13 I14), surfaces (V04 V06 V07 V09 V11 M06), table (T01-T18), tree (L01-L04), list (L05-L07). Then select (O), dates (I07-I09), drag and drop (M01-M04), V12, M05, M07-M09, E |
 | Last verified task | D05 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
