@@ -199,6 +199,8 @@ pub mod prelude {
         tab_item as tab, text_block as text, text_box as text_input, vstack as column,
     };
     pub use sagui_widgets::{layers as stack, spacer};
+    pub use sagui_widgets::{FormControl, ValidationReply, form_field};
+    pub use sagui_widgets::NumberValue;
 
     #[cfg(feature = "devtools")]
     pub use sagui_widgets::{DevToolsOverlay, dev_tools_overlay};

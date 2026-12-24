@@ -198,6 +198,8 @@ macro_rules! common_modifiers {
         }
     };
 }
+mod adornment;
+mod mask;
 pub mod border;
 pub mod button;
 pub mod calendar;
@@ -319,7 +321,7 @@ pub use multiline_textbox::{MultiLineTextBox, multi_line_text_box};
 pub use nav_view::{
     NavItem, NavigationView, PaneDisplayMode, nav_factory_item, nav_item, navigation_view,
 };
-pub use numeric::{NumericUpDown, numeric_up_down};
+pub use numeric::{NumberValue, NumericUpDown, numeric_up_down};
 pub use password::{PasswordBox, password_box};
 pub use popup::{Popup, PopupPlacement, popup};
 pub use progress::{ProgressBar, progress_bar};
@@ -347,3 +349,4 @@ pub use uniform_grid::{UniformGrid, uniform_grid};
 pub use viewbox::{Stretch, StretchDirection, Viewbox, viewbox};
 pub use window_drag::{WindowDragArea, window_drag_area};
 pub use wrap::{WrapPanel, wrap_panel};
+pub use form::{FormControl, ValidationReply, form_field};

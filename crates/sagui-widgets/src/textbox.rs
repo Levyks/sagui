@@ -1,27 +1,188 @@
+use crate::adornment::{Adornments, ButtonFace, FieldButton, Slots, adornment_methods};
 use crate::label::{IntoTextSource, TextSource};
-use crate::metrics::{CONTROL_FONT_SIZE, CONTROL_PADDING_Y};
+use crate::mask::Mask;
 use crate::text_edit::SingleLineEditor;
 use rustc_hash::FxHashSet;
-use sagui_core::event::{Event, MouseButton, Propagation};
-use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
+use sagui_core::event::{Event, Propagation};
+use sagui_core::geometry::{BoxConstraints, Insets, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
-use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp};
+use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal, signal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{
     CursorType, Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget,
 };
+use std::cell::Cell;
+use std::rc::Rc;
+use unicode_segmentation::UnicodeSegmentation;
+
+/// What the text and password inputs have in common.
+pub(crate) struct FieldSetup {
+    pub text: Binding<String>,
+    pub placeholder: TextSource,
+    pub placeholder_key: Option<Message>,
+    pub font_size: Option<f64>,
+    pub width: ReactiveProp<f64>,
+    pub around: Adornments,
+    pub read_only: ReactiveProp<bool>,
+    pub max_length: Option<usize>,
+    pub show_count: bool,
+    pub accept: Option<Rc<dyn Fn(char) -> bool>>,
+}
+
+/// The default width of a text field; `.width(..)` overrides it.
+const WIDTH: f64 = 240.0;
+
+impl FieldSetup {
+    pub fn new(text: impl Bind<String>) -> Self {
+        Self {
+            text: text.bind(),
+            placeholder: "".into_text_source(),
+            placeholder_key: None,
+            font_size: None,
+            width: WIDTH.into_reactive(),
+            around: Adornments::default(),
+            read_only: false.into_reactive(),
+            max_length: None,
+            show_count: false,
+            accept: None,
+        }
+    }
+
+    pub fn build(
+        mut self,
+        mut options: crate::form::InputOptions<String>,
+        tree: &mut UiTree,
+        mask: Option<Mask>,
+        clearable: ReactiveProp<bool>,
+        secret: Option<char>,
+    ) -> NodeId {
+        let mut editor = SingleLineEditor::new(self.text.clone(), 0.0, Insets::ZERO);
+        editor.mask = secret;
+        editor.buf.rules.accept = self.accept.take();
+        editor.buf.rules.max_length = self.max_length;
+        editor.buf.rules.mask = mask;
+        let invalid = Rc::new(Cell::new(false));
+        editor.invalid = Some(invalid.clone());
+        options.invalid = Some(invalid);
+        if self.show_count {
+            let (text, max) = (self.text.clone(), self.max_length);
+            let count = move || {
+                let length = text.with(|t| t.graphemes(true).count());
+                match max {
+                    Some(max) => format!("{length}/{max}"),
+                    None => length.to_string(),
+                }
+            };
+            options.counter = Some(count.into_text_source());
+        }
+        let focused = signal(false);
+        let revealed = secret.map(|_| signal(false));
+        let built_in = if let Some(revealed) = revealed {
+            Some(FieldButton::new(ButtonFace::Reveal(revealed), move || {
+                revealed.update(|v| *v = !*v);
+            }))
+        } else if matches!(clearable, ReactiveProp::Static(false)) {
+            None
+        } else {
+            let (text, read_only) = (self.text.clone(), self.read_only.clone());
+            let replace = editor.buf.replacer();
+            Some(
+                FieldButton::new(ButtonFace::Clear, move || replace("")).shown_when(move || {
+                    clearable.eval() && !read_only.eval() && text.with(|t| !t.is_empty())
+                }),
+            )
+        };
+        let (children, slots) = self.around.build(tree, focused, built_in);
+        let placeholder = match self.placeholder_key {
+            Some(key) => tree.localization().message(key).to_owned(),
+            None => String::new(),
+        };
+        let widget = TextBoxWidget {
+            editor,
+            placeholder_source: self.placeholder,
+            placeholder,
+            placeholder_key: self.placeholder_key,
+            font_size: self.font_size,
+            width_prop: self.width,
+            width: WIDTH,
+            read_only_prop: self.read_only,
+            slots,
+            focused,
+            secret: secret.zip(revealed).map(|(mask, revealed)| Secret {
+                mask,
+                revealed,
+                shown: false,
+                redact: false,
+            }),
+            layout_changed: false,
+            over_child: false,
+        };
+        options.insert_with_children(tree, self.text, widget, children)
+    }
+}
+
+/// Builder methods shared by the text and password inputs, over `self.field`.
+macro_rules! text_field_methods {
+    () => {
+        pub fn placeholder(mut self, text: impl crate::label::IntoTextSource) -> Self {
+            self.field.placeholder = text.into_text_source();
+            self.field.placeholder_key = None;
+            self
+        }
+
+        /// The text size in DIP. The default is the body size of the theme.
+        pub fn font_size(mut self, size: impl Into<f64>) -> Self {
+            self.field.font_size = Some(size.into());
+            self
+        }
+
+        /// The default is 240 DIP.
+        pub fn width(mut self, width: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
+            self.field.width = width.into_reactive();
+            self.hug_width()
+        }
+
+        /// The text can be focused, selected and copied, but not changed.
+        pub fn read_only(
+            mut self,
+            read_only: impl sagui_core::reactive::IntoReactive<bool>,
+        ) -> Self {
+            self.field.read_only = read_only.into_reactive();
+            self
+        }
+
+        /// The longest text that can be typed or pasted, counted in grapheme
+        /// clusters (what a user sees as one character). Longer text written by
+        /// the application is shown whole.
+        pub fn max_length(mut self, max: usize) -> Self {
+            self.field.max_length = Some(max);
+            self
+        }
+
+        /// Shows the number of characters under the field, with the limit of
+        /// [`max_length`](Self::max_length) if there is one.
+        pub fn show_count(mut self) -> Self {
+            self.field.show_count = true;
+            self
+        }
+
+        /// Drops typed and pasted characters for which `accept` returns false.
+        /// Text composed with an input method appears only once committed.
+        pub fn accept(mut self, accept: impl Fn(char) -> bool + 'static) -> Self {
+            self.field.accept = Some(std::rc::Rc::new(accept));
+            self
+        }
+    };
+}
+pub(crate) use text_field_methods;
 
 pub struct TextBox {
     modifiers: sagui_core::tree::Modifiers,
     options: crate::form::InputOptions<String>,
-    text: Binding<String>,
-    placeholder: TextSource,
-    placeholder_key: Option<Message>,
-    font_size: f64,
-    width: ReactiveProp<f64>,
-    padding: Insets,
+    field: FieldSetup,
     clearable: ReactiveProp<bool>,
+    mask: Option<String>,
 }
 
 /// Creates a single-line editable `TextBox` with caret, selection, undo/redo, clear button,
@@ -30,46 +191,69 @@ pub fn text_box(text: impl Bind<String>) -> TextBox {
     TextBox {
         modifiers: Default::default(),
         options: crate::form::InputOptions::single_line(),
-        text: text.bind(),
-        placeholder: "".into_text_source(),
-        placeholder_key: None,
-        font_size: CONTROL_FONT_SIZE,
-        width: 240.0.into_reactive(),
-        padding: Insets::new(10.0, CONTROL_PADDING_Y, 10.0, CONTROL_PADDING_Y),
+        field: FieldSetup::new(text),
         clearable: false.into_reactive(),
+        mask: None,
+    }
+}
+
+impl TextBox {
+    common_modifiers!();
+    common_height!();
+    common_size!();
+    text_field_methods!();
+
+    /// Sets placeholder text that follows the tree's active locale.
+    pub fn localized_placeholder(mut self, message: Message) -> Self {
+        self.field.placeholder_key = Some(message);
+        self
+    }
+
+    /// Shows a button that empties the field.
+    pub fn clearable(mut self, enabled: impl IntoReactive<bool>) -> Self {
+        self.clearable = enabled.into_reactive();
+        self
+    }
+
+    /// Types into a fixed format: `0` is a digit, `A` a letter, `*` either, and
+    /// any other character is shown as it is. The bound value holds only what was
+    /// entered, without those literals, so validation sees incomplete input as a
+    /// short value. The caret skips literals; pasted text may include them or not.
+    /// Characters of a value written by the application that do not fit are not
+    /// shown.
+    ///
+    /// ```ignore
+    /// text_input(cpf).mask("000.000.000-00")
+    ///     .validate(|v| if v.len() == 11 { Ok(()) } else { Err("Incomplete") })
+    /// ```
+    pub fn mask(mut self, pattern: impl Into<String>) -> Self {
+        self.mask = Some(pattern.into());
+        self
     }
 }
 
 impl TextBox {
     crate::form::input_methods!(String);
     crate::form::string_methods!();
-    pub fn placeholder(mut self, text: impl IntoTextSource) -> Self {
-        self.placeholder = text.into_text_source();
-        self.placeholder_key = None;
-        self
-    }
+    adornment_methods!(field.around);
+}
 
-    /// Sets placeholder text that follows the tree's active locale.
-    pub fn localized_placeholder(mut self, message: Message) -> Self {
-        self.placeholder_key = Some(message);
-        self
+impl View for TextBox {
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let mask = self.mask.as_deref().map(Mask::new);
+        let id = self
+            .field
+            .build(self.options, tree, mask, self.clearable, None);
+        modifiers.apply(tree, id)
     }
+}
 
-    pub fn font_size(mut self, size: impl Into<f64>) -> Self {
-        let size = size.into();
-        self.font_size = size;
-        self
-    }
-
-    pub fn width(mut self, width: impl IntoReactive<f64>) -> Self {
-        self.width = width.into_reactive();
-        self.hug_width()
-    }
-
-    pub fn clearable(mut self, enabled: impl IntoReactive<bool>) -> Self {
-        self.clearable = enabled.into_reactive();
-        self
-    }
+struct Secret {
+    mask: char,
+    revealed: RwSignal<bool>,
+    shown: bool,
+    redact: bool,
 }
 
 struct TextBoxWidget {
@@ -77,59 +261,48 @@ struct TextBoxWidget {
     placeholder_source: TextSource,
     placeholder: String,
     placeholder_key: Option<Message>,
+    font_size: Option<f64>,
     width_prop: ReactiveProp<f64>,
     width: f64,
-    clearable_prop: ReactiveProp<bool>,
-    clearable: bool,
+    read_only_prop: ReactiveProp<bool>,
+    slots: Slots,
+    focused: RwSignal<bool>,
+    /// A password field.
+    secret: Option<Secret>,
     layout_changed: bool,
+    /// The pointer is over a child outside of the text.
+    over_child: bool,
 }
-
-impl TextBox {
-    common_modifiers!();
-    common_height!();
-    common_size!();
-}
-impl View for TextBox {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
-        let id = {
-            let placeholder = match self.placeholder_key {
-                Some(key) => tree.localization().message(key).to_owned(),
-                None => String::new(),
-            };
-            std::mem::take(&mut self.options).insert(
-                tree,
-                self.text.clone(),
-                TextBoxWidget {
-                    editor: SingleLineEditor::new(self.text, self.font_size, self.padding),
-                    placeholder_source: self.placeholder,
-                    placeholder,
-                    placeholder_key: self.placeholder_key,
-                    width_prop: self.width,
-                    width: 240.0,
-                    clearable_prop: self.clearable,
-                    clearable: false,
-                    layout_changed: false,
-                },
-            )
-        };
-        modifiers.apply(tree, id)
-    }
-}
-
-const CLEAR_BUTTON_WIDTH: f64 = 24.0;
 
 impl TextBoxWidget {
-    fn clear_button_width(&self) -> f64 {
-        if self.clearable && !self.editor.cached_text().is_empty() {
-            CLEAR_BUTTON_WIDTH
-        } else {
-            0.0
+    fn apply_secret(&mut self) {
+        if let Some(secret) = &self.secret {
+            self.editor.mask = (secret.redact || !secret.shown).then_some(secret.mask);
+        }
+    }
+
+    fn replace_all(&mut self, cx: &mut Cx<'_>, bounds: Rect, text: &str) {
+        if !self.editor.read_only {
+            let outcome = self.editor.buf.replace_all(text);
+            self.editor.finish(cx, bounds, outcome);
         }
     }
 }
 
 impl Widget for TextBoxWidget {
+    fn set_sensitive_redaction(&mut self, enabled: bool) {
+        if let Some(secret) = &mut self.secret {
+            secret.redact = enabled;
+        }
+        self.apply_secret();
+    }
+    fn debug_name(&self) -> &'static str {
+        if self.secret.is_some() {
+            "PasswordBoxWidget"
+        } else {
+            "TextBoxWidget"
+        }
+    }
     fn prefers_fill_width(&self) -> bool {
         true
     }
@@ -152,48 +325,68 @@ impl Widget for TextBoxWidget {
     }
 
     fn cursor(&self) -> Option<CursorType> {
-        Some(CursorType::Text)
+        Some(if self.over_child {
+            CursorType::Default
+        } else {
+            CursorType::Text
+        })
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         let (text_changed, mut deps) = self.editor.update_reactive();
-        let mut changed = text_changed;
         let (prop_changed, pdeps) = reactive::track_reads(|| {
             let mut any = false;
             if self.placeholder_key.is_none() {
-                let next_ph = self.placeholder_source.eval();
-                if next_ph != self.placeholder {
-                    self.placeholder = next_ph;
+                let next = self.placeholder_source.eval();
+                if next != self.placeholder {
+                    self.placeholder = next;
                     any = true;
                 }
             }
-            let width_changed = self.width_prop.update(&mut self.width);
-            let clear_changed = self.clearable_prop.update(&mut self.clearable);
-            self.layout_changed = text_changed || width_changed;
-            any || width_changed || clear_changed
+            let width = self.width_prop.update(&mut self.width);
+            let read_only = self.read_only_prop.update(&mut self.editor.read_only);
+            let mut revealed = false;
+            if let Some(secret) = &mut self.secret {
+                let next = secret.revealed.get();
+                revealed = std::mem::replace(&mut secret.shown, next) != next;
+            }
+            self.layout_changed = text_changed || width || revealed;
+            any || width || read_only || revealed
         });
+        self.apply_secret();
         deps.extend(pdeps);
-        changed |= prop_changed;
-        (changed, deps)
+        (text_changed || prop_changed, deps)
     }
 
     fn measure(
         &mut self,
         cx: &mut TreeLayoutCx<'_>,
-        _children: &[NodeId],
+        children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        let font_size = self.editor.font_size;
+        let theme = cx.theme();
+        let input = theme.input;
+        let body = f64::from(theme.typography.body.size);
+        let (x, y) = (f64::from(input.padding_x), f64::from(input.padding_y));
+        self.editor.padding = Insets::new(x, y, x, y);
+        let font_size = self.font_size.unwrap_or(body);
+        self.editor.font_size = font_size;
         self.editor.measure(|s| cx.measure_text(s, font_size));
         let w = self.width.min(constraints.max.width);
         let h = (self.editor.line_height + self.editor.padding.y_value())
-            .max(f64::from(cx.theme().input.height));
+            .max(f64::from(input.height));
+        (self.editor.left_reserve, self.editor.right_reserve) =
+            self.slots.measure(cx, children, Size::new(w, h));
         Size::new(w, h)
     }
 
-    fn arrange(&mut self, _cx: &mut TreeLayoutCx<'_>, _children: &[NodeId], bounds: Rect) {
-        self.editor.right_reserve = self.clear_button_width();
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        self.slots.arrange(cx, children, bounds, 0.0);
         self.editor.arrange(bounds);
+    }
+
+    fn child_clip(&self, bounds: Rect, _: usize) -> Option<sagui_core::tree::ChildClip> {
+        Some(sagui_core::tree::ChildClip::rect(bounds))
     }
 
     fn tick(&mut self, now: std::time::Duration) -> (bool, bool) {
@@ -205,12 +398,7 @@ impl Widget for TextBoxWidget {
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
-        let box_rect = bounds;
-        self.editor.paint(cx, box_rect, state, &self.placeholder);
-        if self.clear_button_width() > 0.0 {
-            let c = Point::new(box_rect.x1 - 14.0, box_rect.center().y);
-            crate::icons::draw_close_x(cx, c, 4.0, cx.theme().colors.muted);
-        }
+        self.editor.paint(cx, bounds, state, &self.placeholder);
     }
 
     fn event(
@@ -220,21 +408,21 @@ impl Widget for TextBoxWidget {
         bounds: Rect,
         state: NodeFlags,
     ) -> Propagation {
-        let box_rect = bounds;
-        self.editor.right_reserve = self.clear_button_width();
-        if self.clear_button_width() > 0.0
-            && let Event::PointerDown {
-                pos,
-                button: MouseButton::Left,
-                ..
-            } = *event
-            && pos.x >= box_rect.x1 - CLEAR_BUTTON_WIDTH
-            && pos.y <= box_rect.y1
-        {
-            let outcome = self.editor.buf.replace_all("");
-            return self.editor.finish(cx, box_rect, outcome);
+        match *event {
+            Event::FocusGained => {
+                self.focused.set_if_changed(true);
+            }
+            Event::FocusLost => {
+                self.focused.set_if_changed(false);
+            }
+            Event::PointerMove { pos, .. } => {
+                let over = pos.x < bounds.x0 + self.editor.left_reserve
+                    || pos.x > bounds.x1 - self.editor.right_reserve;
+                self.over_child = over && !self.editor.buf.is_dragging();
+            }
+            _ => {}
         }
-        self.editor.handle_event(cx, event, box_rect, state)
+        self.editor.handle_event(cx, event, bounds, state)
     }
 
     #[cfg(feature = "a11y")]
@@ -243,12 +431,23 @@ impl Widget for TextBoxWidget {
         _bounds: Rect,
         _state: NodeFlags,
     ) -> Option<sagui_core::accesskit::Node> {
-        let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::TextInput);
+        use sagui_core::accesskit::{Action, Node, Role};
+        let mut node = Node::new(if self.secret.is_some() {
+            Role::PasswordInput
+        } else {
+            Role::TextInput
+        });
         if !self.placeholder.is_empty() {
             node.set_placeholder(self.placeholder.clone());
         }
-        node.set_value(self.editor.cached_text().to_owned());
-        node.add_action(sagui_core::accesskit::Action::SetValue);
+        if self.secret.is_none() {
+            node.set_value(self.editor.display_text());
+        }
+        if self.editor.read_only {
+            node.set_read_only();
+        } else {
+            node.add_action(Action::SetValue);
+        }
         Some(node)
     }
 
@@ -266,8 +465,7 @@ impl Widget for TextBoxWidget {
         if req.action == sagui_core::accesskit::Action::SetValue
             && let Some(sagui_core::accesskit::ActionData::Value(val)) = &req.data
         {
-            let outcome = self.editor.buf.replace_all(val);
-            self.editor.finish(cx, bounds, outcome);
+            self.replace_all(cx, bounds, val);
         }
     }
 }

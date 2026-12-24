@@ -29,6 +29,17 @@ pub(crate) fn focus_ring(cx: &mut PaintCx<'_>, bounds: Rect, radius: f32) {
 /// The box of an input, select or date field: background, outline, the stronger
 /// bottom edge of the Windows theme, and the focused, invalid and disabled looks.
 pub(crate) fn field(cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags, invalid: bool) {
+    field_with(cx, bounds, state, invalid, |_| {});
+}
+
+/// [`field`], with `inside` painting over the background and under the outline.
+pub(crate) fn field_with(
+    cx: &mut PaintCx<'_>,
+    bounds: Rect,
+    state: NodeFlags,
+    invalid: bool,
+    inside: impl FnOnce(&mut PaintCx<'_>),
+) {
     let theme = cx.theme();
     let (c, input) = (theme.colors, theme.input);
     let disabled = state.contains(NodeFlags::DISABLED);
@@ -50,6 +61,7 @@ pub(crate) fn field(cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags, invali
         () => (c.surface, c.field),
     };
     cx.fill_rounded_rect(shape, fill);
+    inside(cx);
     cx.stroke_rounded_rect(shape, edge, 1.0);
     if c.field_bottom != c.field && !disabled && !invalid {
         let inset = f64::from(input.radius) * 0.5;
