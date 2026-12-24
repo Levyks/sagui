@@ -29,6 +29,7 @@ mod mirror;
 mod motion;
 #[cfg(target_arch = "wasm32")]
 mod page_share;
+mod recovery;
 mod secondary;
 #[cfg(target_arch = "wasm32")]
 mod text_agent;
@@ -53,6 +54,7 @@ use win32::{
     install_win32_ctrl_c_handler,
 };
 
+use recovery::Slot;
 use sagui_core::color::Color;
 use sagui_core::event::{ClickTracker, Event, Key, Modifiers, MouseButton};
 use sagui_core::geometry::{Point, Rect, Size};
@@ -214,6 +216,9 @@ pub(crate) struct WinitAppHandler {
     #[cfg_attr(not(windows), allow(dead_code))]
     backdrop: WindowBackdrop,
     on_file_drop: Option<Box<dyn FnMut(PathBuf)>>,
+    on_backend: Option<sagui_core::platform::BackendCallback>,
+    /// Set while no backend of the fallback order can draw.
+    all_failed: bool,
     on_dispatcher_ready: Option<Box<dyn FnOnce(UiDispatcher)>>,
     dispatcher: UiDispatcher,
     min_size: Option<Size>,
@@ -289,12 +294,15 @@ struct FrameSchedule {
     occluded: bool,
     failures: u8,
     deadline: Option<Instant>,
+    /// When the renderer was last made anew after failing.
+    recreated: Option<Instant>,
 }
 
 impl FrameSchedule {
     fn reset(&mut self, tree: &mut UiTree, window: &Window, occluded: bool) {
         *self = Self {
             occluded,
+            recreated: self.recreated,
             ..Self::default()
         };
         if !occluded {
@@ -313,12 +321,14 @@ impl FrameSchedule {
         self.deadline = animating.then(|| Instant::now() + Duration::from_millis(8));
     }
 
-    fn failed(&mut self, error: &sagui_core::render::FrameError, tree: &mut UiTree) {
+    /// Whether the renderer gave up: it is out of retries, or has none.
+    fn failed(&mut self, error: &sagui_core::render::FrameError, tree: &mut UiTree) -> bool {
+        use sagui_core::render::FrameError;
         self.deadline = None;
         self.failures = self.failures.saturating_add(1);
-        if matches!(error, sagui_core::render::FrameError::Occluded) {
+        if matches!(error, FrameError::Occluded) {
             self.occluded = true;
-            return;
+            return false;
         }
         eprintln!("sagui: frame failed: {error}");
         if error.is_retryable() {
@@ -329,7 +339,10 @@ impl FrameSchedule {
                 let delay = 16_u64 << (self.failures - 1);
                 self.deadline = Some(Instant::now() + Duration::from_millis(delay));
             }
+            return self.failures > 3;
         }
+        // A frame which is wrong in itself would be wrong for any renderer.
+        matches!(error, FrameError::Failed(_))
     }
 
     fn wake(&mut self, window: &Window, now: Instant, next: &mut Option<Instant>) {
@@ -421,6 +434,8 @@ impl WinitAppHandler {
             icon_rgba: config.icon_rgba,
             backdrop: config.backdrop,
             on_file_drop: config.on_file_drop,
+            on_backend: config.on_backend,
+            all_failed: false,
             on_dispatcher_ready: config.on_dispatcher_ready,
             dispatcher,
             min_size: config.min_size,
@@ -655,12 +670,14 @@ impl WinitAppHandler {
             &self.render_list,
             Some(&mut frame_timings),
         ) {
-            self.schedule.failed(&error, &mut self.tree);
+            let gave_up = self.schedule.failed(&error, &mut self.tree);
+            self.frame_failed(Slot::Main, &error, gave_up);
             return;
         }
         self.schedule
             .presented(animating || self.tree.is_animating());
         self.tree.take_dirty_region();
+        self.frame_presented();
         let render_us = phase_start.elapsed().as_secs_f64() * 1e6;
 
         self.tree
@@ -772,7 +789,8 @@ impl WinitAppHandler {
             &popup.render_list,
             None,
         ) {
-            popup.schedule.failed(&error, &mut popup.tree);
+            let gave_up = popup.schedule.failed(&error, &mut popup.tree);
+            self.frame_failed(Slot::Popup(index), &error, gave_up);
             return;
         }
         popup
@@ -780,6 +798,19 @@ impl WinitAppHandler {
             .presented(animating || popup.tree.is_animating());
         popup.tree.take_dirty_region();
         popup.tree.finish_frame(Default::default());
+        self.frame_presented();
+    }
+
+    /// Tells a new window's tree which backend draws it. It was given the
+    /// measurer of `assumed` before the renderer was made.
+    fn name_backend(&self, tree: &mut UiTree, assumed: RenderBackend) {
+        let backend = self.active_backend();
+        if backend != assumed {
+            tree.set_text_measurer(
+                backend.create_text_measurer(self.font_family.as_deref(), self.font_bytes.clone()),
+            );
+        }
+        tree.set_backend_name(backend.name());
     }
 
     /// The backend actually in use: the resolved fallback winner once the
@@ -805,7 +836,7 @@ impl WinitAppHandler {
         let font_family = self.font_family.clone();
         let font_bytes = self.font_bytes.clone();
         if let Some(backend) = self.resolved_backend {
-            return WindowRenderer::create(
+            let made = WindowRenderer::create(
                 backend,
                 window,
                 width,
@@ -814,6 +845,9 @@ impl WinitAppHandler {
                 font_bytes,
                 None,
             );
+            // A later window keeps going: its first frame fails, which brings it
+            // into the recovery.
+            return Some(made.unwrap_or(WindowRenderer::Lost));
         }
         let chain = self.backend_chain.clone();
         let (backend, renderer) = WindowRenderer::create_with_fallback(
@@ -825,17 +859,19 @@ impl WinitAppHandler {
             font_bytes.clone(),
             None,
         )?;
+        let mut reason = None;
         if backend != chain[0] {
             let failed: Vec<&str> = chain
                 .iter()
                 .take_while(|&&b| b != backend)
                 .map(|b| b.name())
                 .collect();
+            let failed = format!("{} failed to initialize", failed.join(", "));
             eprintln!(
-                "sagui: render backend(s) {} failed to initialize; falling back to '{}'",
-                failed.join(", "),
+                "sagui: render backend(s) {failed}; falling back to '{}'",
                 backend.name()
             );
+            reason = Some(failed);
             self.tree.set_text_measurer(
                 backend.create_text_measurer(self.font_family.as_deref(), font_bytes),
             );
@@ -845,6 +881,7 @@ impl WinitAppHandler {
         }
         self.tree.set_backend_name(backend.name());
         self.resolved_backend = Some(backend);
+        self.report_backend(reason.as_deref());
         Some(renderer)
     }
 
@@ -858,9 +895,9 @@ impl WinitAppHandler {
         take_focus: bool,
     ) {
         let mut tree = self.tree.new_child_tree();
+        let assumed = self.active_backend();
         tree.set_text_measurer(
-            self.active_backend()
-                .create_text_measurer(self.font_family.as_deref(), self.font_bytes.clone()),
+            assumed.create_text_measurer(self.font_family.as_deref(), self.font_bytes.clone()),
         );
         tree.set_theme(self.tree.theme());
         tree.set_external_popups(true);
@@ -916,6 +953,7 @@ impl WinitAppHandler {
         ) else {
             return;
         };
+        self.name_backend(&mut tree, assumed);
 
         #[cfg(feature = "a11y")]
         let a11y_adapter = accesskit_winit::Adapter::with_event_loop_proxy(

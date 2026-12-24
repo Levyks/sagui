@@ -248,6 +248,7 @@ pub mod prelude {
 
     #[cfg(feature = "winit")]
     pub use crate::AppRunExt as _;
+    pub use sagui_core::platform::BackendCallback;
     #[cfg(feature = "chrono")]
     pub use sagui_widgets::InvalidDateTime;
     pub use sagui_widgets::ScrollBehavior;

@@ -451,6 +451,9 @@ fn disposing_owner_cancels_queued_timer_callback() {
 }
 
 /// Configuration for launching a `sagui` application window.
+/// See [`App::on_backend`](crate::app::App::on_backend).
+pub type BackendCallback = Box<dyn FnMut(&'static str, Option<&str>)>;
+
 pub struct AppConfig {
     pub benchmark: bool,
     pub console_shutdown: bool,
@@ -483,6 +486,8 @@ pub struct AppConfig {
     pub backdrop: crate::style::WindowBackdrop,
     /// Optional callback invoked when the user drops an OS file onto the window.
     pub on_file_drop: Option<Box<dyn FnMut(std::path::PathBuf)>>,
+    /// See [`App::on_backend`](crate::app::App::on_backend).
+    pub on_backend: Option<BackendCallback>,
     /// Optional callback invoked once the event loop's thread-safe `UiDispatcher` is ready.
     pub on_dispatcher_ready: Option<Box<dyn FnOnce(UiDispatcher)>>,
     /// Optional minimum window size constraint in logical DIPs.
@@ -523,6 +528,7 @@ impl Default for AppConfig {
             icon_rgba: None,
             backdrop: crate::style::WindowBackdrop::None,
             on_file_drop: None,
+            on_backend: None,
             on_dispatcher_ready: None,
             min_size: None,
             max_size: None,

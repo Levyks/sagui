@@ -264,7 +264,7 @@ fn shared_frames_survive_hover_move_removal_and_dpi_change() {
             }
             check!("sw", sw, sw.pixmap().data().to_vec());
             check!("gdi", gdi, rgba(gdi.pixels_bgra().to_vec()));
-            check!("d2d", d2d, rgba(d2d.capture_bgra()));
+            check!("d2d", d2d, rgba(d2d.pixels_bgra()));
             check!("wgpu", gpu, gpu.readback().unwrap());
         }
     }
@@ -311,6 +311,6 @@ fn italic_text_is_its_own_face_in_every_renderer_in_either_order() {
     }
     check!("sw", sw, sw.pixmap().data().to_vec());
     check!("gdi", gdi, gdi.pixels_bgra().to_vec());
-    check!("d2d", d2d, d2d.capture_bgra());
+    check!("d2d", d2d, d2d.pixels_bgra());
     check!("wgpu", gpu, gpu.readback().unwrap());
 }
