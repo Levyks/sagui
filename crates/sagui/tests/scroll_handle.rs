@@ -366,3 +366,90 @@ fn the_example_in_the_layout_contract() {
     ui.run_until_idle();
     assert_eq!(log.offset(), log.max_offset());
 }
+
+/// A horizontal view over 600 DIP of content in a 200 by 100 window.
+fn sideways(handle: ScrollHandle) -> impl View {
+    scroll(text("wide").frame_size(600, 40))
+        .horizontal()
+        .scroll_handle(handle)
+}
+
+#[test]
+fn the_horizontal_scrollbar_can_be_dragged() {
+    let handle = scroll_handle();
+    let mut ui = app(move || sideways(handle).frame_height(100));
+    let thumb = |ui: &TestApp| {
+        ui.commands().iter().find_map(|c| match c {
+            sagui::core::render::RenderCommand::FillRoundedRect { rect, .. } => Some(rect.rect()),
+            _ => None,
+        })
+    };
+    let rest = thumb(&ui).expect("a thumb");
+    let grab = rest.center();
+    ui.move_to(grab);
+    assert!(thumb(&ui).unwrap().height() > rest.height(), "hover");
+    ui.drag(grab, at(grab.x + 20., grab.y));
+    ui.run_until_idle();
+    assert!(handle.offset().x > 40., "{:?}", handle.offset());
+    // A release ends the drag.
+    let dropped = handle.offset();
+    ui.move_to(at(10., grab.y));
+    ui.run_until_idle();
+    assert_eq!(handle.offset(), dropped);
+    // A press on the track jumps there.
+    ui.click_at(at(195., grab.y));
+    ui.run_until_idle();
+    assert_eq!(handle.offset(), handle.max_offset());
+}
+
+#[test]
+fn a_finger_can_drag_the_horizontal_thumb() {
+    use sagui::core::touch::TouchPhase;
+    let handle = scroll_handle();
+    let mut ui = app(move || sideways(handle).frame_height(100));
+    ui.touch(TouchPhase::Started, 1, at(20., 94.));
+    ui.touch(TouchPhase::Moved, 1, at(40., 94.));
+    ui.touch(TouchPhase::Moved, 1, at(60., 94.));
+    ui.touch(TouchPhase::Ended, 1, at(60., 94.));
+    ui.run_until_idle();
+    // The thumb moved right, so the content went forward; panning would go back.
+    assert!(handle.offset().x > 40., "{:?}", handle.offset());
+}
+
+#[test]
+fn both_scrollbars_are_usable() {
+    let handle = scroll_handle();
+    let mut ui = app(move || {
+        scroll(text("big").frame_size(600, 400))
+            .both_axes()
+            .scroll_handle(handle)
+    });
+    // Each track stops short of the corner the other one uses.
+    ui.click_at(at(185., 94.));
+    ui.run_until_idle();
+    assert_eq!(handle.offset(), at(400., 0.));
+    ui.click_at(at(194., 85.));
+    ui.run_until_idle();
+    assert_eq!(handle.offset(), at(400., 300.));
+}
+
+#[test]
+fn a_position_survives_content_that_is_built_during_layout() {
+    let handle = scroll_handle();
+    let shown = signal(true);
+    let mut ui = app(move || {
+        when(shown, move || {
+            scroll(breakpoints(|| text("wide").frame_size(600, 40)))
+                .horizontal()
+                .scroll_handle(handle)
+        })
+    });
+    handle.set(at(150., 0.));
+    ui.run_until_idle();
+    assert_eq!(handle.offset(), at(150., 0.));
+    for state in [false, true] {
+        shown.set(state);
+        ui.run_until_idle();
+    }
+    assert_eq!(handle.offset(), at(150., 0.));
+}

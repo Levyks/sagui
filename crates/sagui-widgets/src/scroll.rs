@@ -63,7 +63,7 @@ enum Target {
     Top,
     Bottom,
     View(NodeRef),
-    Key(Rc<dyn Any>),
+    Key(Rc<dyn Any>, &'static str),
 }
 
 impl ScrollHandle {
@@ -101,9 +101,10 @@ impl ScrollHandle {
     }
 
     /// Scrolls to the row with `key` in a data widget that holds this handle, waiting
-    /// for the row to exist. A plain scroll view has no keys and ignores it.
+    /// for the row to exist. A plain scroll view has no keys and ignores it. `K` must be
+    /// the widget's key type exactly (`&str` is not `String`); debug builds warn if not.
     pub fn scroll_to_key<K: 'static>(self, key: K) {
-        self.ask(Target::Key(Rc::new(key)));
+        self.ask(Target::Key(Rc::new(key), std::any::type_name::<K>()));
     }
 
     fn ask(self, target: Target) {
@@ -117,9 +118,33 @@ impl ScrollHandle {
 /// A target that only the widget holding the content can place.
 pub(crate) enum Reveal<'a> {
     View(&'a NodeRef),
-    /// The key given to [`ScrollHandle::scroll_to_key`]; downcast it to the row key type.
-    /// Only data widgets, which have keys, read it.
-    Key(#[allow(dead_code)] &'a dyn Any),
+    /// The key given to [`ScrollHandle::scroll_to_key`]. Only data widgets have keys.
+    Key(#[allow(dead_code)] RowKey<'a>),
+}
+
+/// A requested row key, not yet known to have the widget's key type.
+pub(crate) struct RowKey<'a> {
+    key: &'a dyn Any,
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    given: &'static str,
+    warned: &'a mut bool,
+}
+
+impl<'a> RowKey<'a> {
+    /// The key as `K`. Warns once per request in debug builds if it is something else.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn get<K: 'static>(self) -> Option<&'a K> {
+        let key = self.key.downcast_ref::<K>();
+        if key.is_none() && !std::mem::replace(self.warned, true) {
+            #[cfg(debug_assertions)]
+            eprintln!(
+                "sagui: `scroll_to_key` was given a `{}`, but the rows are keyed by `{}`.",
+                self.given,
+                std::any::type_name::<K>()
+            );
+        }
+        key
+    }
 }
 
 /// The offset that shows `target` with the least movement, given both in window coordinates.
@@ -153,6 +178,8 @@ pub(crate) struct ScrollLink {
     pending: Option<Target>,
     restored: bool,
     published: Option<(Point, Point)>,
+    /// The waiting key was already reported as having the wrong type.
+    warned: bool,
 }
 
 impl ScrollLink {
@@ -176,18 +203,26 @@ impl ScrollLink {
                 }
                 self.seen = request.id;
                 self.pending = request.target.clone();
+                self.warned = false;
                 true
             })
         })
     }
 
-    /// On the first layout, takes the position the handle remembers.
-    pub(crate) fn restore(&mut self, offset: &mut Point) {
-        if !std::mem::replace(&mut self.restored, true)
-            && let Some(handle) = self.handle
-        {
+    /// On the first layout, takes the position the handle remembers. Returns whether
+    /// this was that layout.
+    pub(crate) fn restore(&mut self, offset: &mut Point) -> bool {
+        let first = !std::mem::replace(&mut self.restored, true);
+        if first && let Some(handle) = self.handle {
             *offset = handle.offset.get_untracked();
         }
+        first
+    }
+
+    /// Undoes `restore` when the content of that first layout is about to change, so the
+    /// position is not clamped against something that will not be painted.
+    pub(crate) fn restore_again(&mut self) {
+        self.restored = false;
     }
 
     /// The unclamped offset a waiting request asks for. `resolve` places a view or a key
@@ -206,7 +241,11 @@ impl ScrollLink {
             Target::Top => Point::new(offset.x, 0.),
             Target::Bottom => Point::new(offset.x, max.y),
             Target::View(node) => resolve(Reveal::View(node))?,
-            Target::Key(key) => resolve(Reveal::Key(key.as_ref()))?,
+            Target::Key(key, given) => resolve(Reveal::Key(RowKey {
+                key: key.as_ref(),
+                given,
+                warned: &mut self.warned,
+            }))?,
         };
         self.finish();
         Some(next)
@@ -581,6 +620,7 @@ struct ScrollViewerWidget {
     content_size: Size,
     viewport_size: Size,
     scrollbar: VScrollbar,
+    h_scrollbar: Scrollbar,
 }
 
 impl<C: View> ScrollViewer<C> {
@@ -606,6 +646,7 @@ impl<C: View> View for ScrollViewer<C> {
                     content_size: Size::ZERO,
                     viewport_size: Size::ZERO,
                     scrollbar: VScrollbar::default(),
+                    h_scrollbar: Scrollbar::horizontal(),
                 },
                 smallvec![child_id],
             )
@@ -658,6 +699,45 @@ impl ScrollViewerWidget {
         self.snapped(self.max_offset())
     }
 
+    /// Track and content length of each scrollbar that is drawn, vertical first. With
+    /// both, each track stops short of the corner; shortening the content by the same
+    /// amount keeps the range.
+    fn tracks(&self, bounds: Rect) -> [Option<(Rect, f64)>; 2] {
+        let max = self.max_offset();
+        let shown = |vis, max: f64| match vis {
+            ScrollBarVisibility::Auto => max > 0.5,
+            ScrollBarVisibility::Visible => true,
+            _ => false,
+        };
+        let (v, h) = (shown(self.v_vis, max.y), shown(self.h_vis, max.x));
+        let corner = if v && h { Scrollbar::HIT_WIDTH } else { 0.0 };
+        [
+            v.then(|| {
+                let track = Rect::new(bounds.x0, bounds.y0, bounds.x1, bounds.y1 - corner);
+                (track, self.content_size.height - corner)
+            }),
+            h.then(|| {
+                let track = Rect::new(bounds.x0, bounds.y0, bounds.x1 - corner, bounds.y1);
+                (track, self.content_size.width - corner)
+            }),
+        ]
+    }
+
+    /// Whether `pos` is on a scrollbar, or only on its thumb.
+    fn on_scrollbar(&self, bounds: Rect, pos: Point, thumb: bool) -> bool {
+        let [v, h] = self.tracks(bounds);
+        let on = |bar: &Scrollbar, track: Option<(Rect, f64)>, scroll: f64| {
+            track.is_some_and(|(track, content)| {
+                if thumb {
+                    bar.hit_thumb(track, pos, scroll, content)
+                } else {
+                    bar.hit_track(track, pos, scroll, content)
+                }
+            })
+        };
+        on(&self.scrollbar, v, self.offset.y) || on(&self.h_scrollbar, h, self.offset.x)
+    }
+
     fn place_content(&self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
         if let Some(&child) = children.first() {
             let size = Size::new(
@@ -685,12 +765,7 @@ impl Widget for ScrollViewerWidget {
         true
     }
     fn hit_test_overlay(&self, bounds: Rect, pos: Point) -> bool {
-        matches!(
-            self.v_vis,
-            ScrollBarVisibility::Auto | ScrollBarVisibility::Visible
-        ) && self
-            .scrollbar
-            .hit_track(bounds, pos, self.offset.y, self.content_size.height)
+        self.on_scrollbar(bounds, pos, false)
     }
 
     fn child_clip(&self, bounds: Rect, _child_index: usize) -> Option<sagui_core::tree::ChildClip> {
@@ -758,9 +833,14 @@ impl Widget for ScrollViewerWidget {
         self.viewport_size = bounds.size();
         let before = self.offset;
         self.dpi = cx.dpi_scale().max(0.01);
-        self.link.restore(&mut self.offset);
+        let first = self.link.restore(&mut self.offset);
         self.offset = self.snapped(self.offset);
         self.place_content(cx, children, bounds);
+        if first && cx.second_pass_requested() {
+            // Content still being built. Decide in the pass that gets painted.
+            self.link.restore_again();
+            return;
+        }
 
         // A request is resolved after placing the content: a view's position is only
         // known then.
@@ -791,45 +871,17 @@ impl Widget for ScrollViewerWidget {
     }
 
     fn paint_overlay(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
-        if matches!(
-            self.v_vis,
-            ScrollBarVisibility::Auto | ScrollBarVisibility::Visible
-        ) {
-            self.scrollbar
-                .paint(cx, bounds, self.offset.y, self.content_size.height);
+        let [v, h] = self.tracks(bounds);
+        if let Some((track, content)) = v {
+            self.scrollbar.paint(cx, track, self.offset.y, content);
         }
-        if matches!(
-            self.h_vis,
-            ScrollBarVisibility::Auto | ScrollBarVisibility::Visible
-        ) {
-            let max_x = self.max_offset().x;
-            if max_x > 0.5 || self.h_vis == ScrollBarVisibility::Visible {
-                let track_w = (bounds.width() - 16.0).max(1.0);
-                let ratio = (bounds.width() / self.content_size.width.max(1.0)).clamp(0.08, 1.0);
-                let thumb_w = (track_w * ratio).max(20.0).min(track_w);
-                let progress = if max_x > 0.0 {
-                    (self.offset.x / max_x).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                let thumb_x = bounds.x0 + 3.0 + (track_w - thumb_w) * progress;
-                let thumb_rect = Rect::from_origin_size(
-                    Point::new(thumb_x, bounds.y1 - 8.0),
-                    Size::new(thumb_w, 5.0),
-                );
-                cx.fill_rounded_rect(
-                    RoundedRect::from_rect(thumb_rect, 2.5),
-                    cx.theme().scrollbar_thumb,
-                );
-            }
+        if let Some((track, content)) = h {
+            self.h_scrollbar.paint(cx, track, self.offset.x, content);
         }
     }
 
     fn claims_touch_drag(&self, pos: Point, _dx: f64, _dy: f64, bounds: Rect) -> bool {
-        self.v_vis != ScrollBarVisibility::Disabled
-            && self
-                .scrollbar
-                .hit_thumb(bounds, pos, self.offset.y, self.content_size.height)
+        self.on_scrollbar(bounds, pos, true)
     }
 
     fn event(
@@ -839,16 +891,25 @@ impl Widget for ScrollViewerWidget {
         bounds: Rect,
         _state: NodeFlags,
     ) -> Propagation {
-        if self.v_vis != ScrollBarVisibility::Disabled {
-            match self.scrollbar.handle_event(
-                event,
-                bounds,
-                self.offset.y,
-                self.content_size.height,
-            ) {
-                ScrollbarOutcome::Consumed(Some(next)) => {
-                    if (next - self.offset.y).abs() > 0.01 {
-                        self.offset.y = next;
+        let tracks = self.tracks(bounds);
+        for (vertical, track) in [true, false].into_iter().zip(tracks) {
+            // A bar that went away still has to drop its hover and drag.
+            let (track, content) = track.unwrap_or((bounds, 0.0));
+            let (bar, scroll) = if vertical {
+                (&mut self.scrollbar, self.offset.y)
+            } else {
+                (&mut self.h_scrollbar, self.offset.x)
+            };
+            match bar.handle_event(event, track, scroll, content) {
+                ScrollbarOutcome::Consumed(next) => {
+                    if let Some(next) = next
+                        && (next - scroll).abs() > 0.01
+                    {
+                        if vertical {
+                            self.offset.y = next;
+                        } else {
+                            self.offset.x = next;
+                        }
                         self.link
                             .user_scrolled(self.snapped(self.offset), self.end());
                         cx.request_layout();
@@ -856,13 +917,7 @@ impl Widget for ScrollViewerWidget {
                     cx.request_paint();
                     return Propagation::Stop;
                 }
-                ScrollbarOutcome::Consumed(None) => {
-                    cx.request_paint();
-                    return Propagation::Stop;
-                }
-                ScrollbarOutcome::VisualChanged => {
-                    cx.request_paint();
-                }
+                ScrollbarOutcome::VisualChanged => cx.request_paint(),
                 ScrollbarOutcome::Ignored => {}
             }
         }
@@ -888,5 +943,31 @@ impl Widget for ScrollViewerWidget {
             }
         }
         Propagation::Continue
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_of_the_wrong_type_is_reported_and_keeps_waiting() {
+        let handle = scroll_handle();
+        let mut link = ScrollLink::new(Some(handle));
+        let ask = |link: &mut ScrollLink| {
+            link.requested(Point::ZERO, Point::ZERO, |reveal| match reveal {
+                Reveal::Key(key) => key.get::<String>().map(|_| Point::new(0., 7.)),
+                Reveal::View(_) => None,
+            })
+        };
+        handle.scroll_to_key("a");
+        assert!(link.poll().0);
+        assert_eq!(ask(&mut link), None);
+        assert!(link.warned);
+        handle.scroll_to_key(String::from("a"));
+        assert!(link.poll().0);
+        assert!(!link.warned);
+        assert_eq!(ask(&mut link), Some(Point::new(0., 7.)));
+        assert!(!link.warned);
     }
 }
