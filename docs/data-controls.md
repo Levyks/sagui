@@ -1,0 +1,88 @@
+# Keyed data controls
+
+Use one model for a list, table and dropdown. The source is a writable signal containing a `Vec<T>`. Items can be non-cloneable. The selection is a signal containing `Option<K>`, where `K` is the value returned by your key function. Keys implement `Clone + Eq + Hash + 'static`.
+
+| 0.3 API | 0.4 keyed alternative |
+| --- | --- |
+| `grid_view(columns, rows, selected_index)` | `table(rows, key).column_text(…).selected(selected_key)` |
+| `list_box(selected_index, labels)` | `list(rows, key).label(…).selected(selected_key)` |
+| `combo_box(selected_index, labels)` | `select(rows, key).label(…).selected(selected_key)` |
+| `SelectionSet` of indices | `signal(HashSet::<K>::new())` with `.multi_selection(…)` |
+| `tree_view(selected_id, roots)` | [Typed trees and checkboxes](tree.md) |
+
+The legacy constructors remain available for applications with index-based selection and for editable combo boxes.
+
+## One source, three presentations
+
+```rust
+use sagui::prelude::*;
+
+struct Product {
+    id: u64,
+    name: String,
+    count: u32,
+}
+
+fn inventory(products: Signal<Vec<Product>>) -> impl View {
+    let selected = signal(None::<u64>);
+    let available = signal(false);
+    col![
+        select(products, |p| p.id)
+            .label(|p| &p.name)
+            .accessible_label("Product")
+            .placeholder("Choose a product")
+            .selected(selected),
+        checkbox("In stock only", available),
+        table(products, |p| p.id)
+            .column_text("Product", |p| &p.name)
+            .column("Stock", |p| format!("{} units", p.count))
+            .column_width(120)
+            .sort_by(|a, b| a.count.cmp(&b.count))
+            .filter(move |p| !available.get() || p.count > 0)
+            .selected(selected)
+            .flex(1),
+        list(products, |p| p.id)
+            .format_label(|p| format!("{} ({})", p.name, p.count))
+            .height(140)
+            .selected(selected),
+    ]
+    .gap(12)
+}
+```
+
+- Choose immutable unique keys, such as a database ID. Duplicate keys panic with both source positions, even for filtered items. Display names may repeat.
+- A filter or a sort changes display order only. A filtered-out key remains selected, so clearing the filter restores its highlight. Removing a key from the source clears its selection. Reloading the source in a single update keeps matching keys.
+- Click a header to cycle through ascending, descending and original order. The default comparator orders numeric values before text and compares text case-insensitively. Use `.sort_by` after a column to compare actual model values. Drag a header divider to resize a column.
+- Use a `HashSet` signal with `.multi_selection` for Ctrl toggles and Shift ranges. Ranges follow the visible order. If you also bind `.selected`, it tracks the last addressed key.
+- Use `.label` and `.column_text` for borrowed strings. Use `.format_label` and `.column` for computed strings. A table's first column supplies its row name by default. Override the name with `.label`.
+
+## Interactive cells
+
+```rust
+use sagui::prelude::*;
+
+fn editable_names(names: Signal<Vec<(u64, String)>>, editing: Signal<Option<u64>>) -> impl View {
+    table(names, |item| item.0)
+        .column_text("Name", |item| &item.1)
+        .column_view("Action", move |item| {
+            let id = item.0;
+            button("Edit").on_click(move || editing.set(Some(id)))
+        })
+        .column_width(100)
+        .row_height(42)
+}
+```
+
+Use `.cell_view` after a text column to keep the formatted text for sorting and semantic queries while rendering a custom view. Use `.row` with a list to replace the row content. Cell and row builders borrow an item during construction. Capture its key for callbacks and look up the current model entry when the callback runs.
+
+Only visible custom cells are mounted. A source revision or scrolling an item out of view can unmount its content. Keep drafts and persistent state in a model keyed by identity. Selection and scrolling reuse the model index. A source change, header sort or filter dependency change rebuilds it.
+
+## Verification
+
+The [runnable example](../crates/sagui/examples/data_table.rs) exercises typed sorting, live filtering, insertion, removal and a detail pane. The [headless suite](../crates/sagui/tests/typed_data.rs) includes a 100,000-row model and checks that selection alone does not evaluate all the keys or rebuild realized cells.
+
+```powershell
+cargo run -p sagui --example data_table
+cargo test -p sagui --features headless --example data_table
+cargo test -p sagui --no-default-features --features "headless,locale-en" --test typed_data
+```

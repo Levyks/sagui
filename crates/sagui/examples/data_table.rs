@@ -1,8 +1,5 @@
-//! A realistic data table: sortable/resizable GridView columns over a
-//! signal-backed dataset, with selection, row mutation, and a detail pane —
-//! the canonical pattern for data-heavy sagui applications.
-//!
-//! Run with: cargo run --example data_table
+//! A keyed table over a borrowed domain model. Sort and filter without copying rows.
+//! Run with `cargo run -p sagui --example data_table`.
 
 use sagui::prelude::*;
 
@@ -15,148 +12,154 @@ fn main() {
         return;
     }
     App::new()
-        .title("sagui — Data Table")
-        .size(680.0, 520.0)
+        .title("Workspace crates")
+        .size(680, 520)
         .run(build);
 }
 
-fn build() -> impl View {
-    // Rows are plain Vec<Vec<String>> inside a signal: replacing the
-    // vector re-renders the grid, keyed reconciliation preserves what
-    // it can. Click column headers to sort; drag dividers to resize.
-    let rows = RwSignal::new(vec![
-        vec![
-            "sagui-core".into(),
-            "Core".into(),
-            "14".into(),
-            "stable".into(),
-        ],
-        vec![
-            "sagui-widgets".into(),
-            "Widgets".into(),
-            "22".into(),
-            "stable".into(),
-        ],
-        vec![
-            "sagui-headless".into(),
-            "Testing".into(),
-            "27".into(),
-            "stable".into(),
-        ],
-        vec![
-            "sagui-winit".into(),
-            "Host".into(),
-            "2".into(),
-            "stable".into(),
-        ],
-        vec![
-            "sagui-sw".into(),
-            "Backend".into(),
-            "1".into(),
-            "stable".into(),
-        ],
-        vec![
-            "sagui-wgpu".into(),
-            "Backend".into(),
-            "3".into(),
-            "experimental".into(),
-        ],
-        vec![
-            "tiny-gdi".into(),
-            "Win32".into(),
-            "1".into(),
-            "stable".into(),
-        ],
-        vec![
-            "sagui-gdi".into(),
-            "Backend".into(),
-            "2".into(),
-            "stable".into(),
-        ],
-    ]);
-    let selected = RwSignal::new(Some(0usize));
-    let filter = RwSignal::new(String::new());
+// A UI row can borrow data from the model even if the model is not Clone.
+struct Package {
+    id: u32,
+    name: String,
+    role: &'static str,
+    files: u32,
+    status: &'static str,
+}
 
-    let detail_rows = rows;
-    let detail_selected = selected;
+fn build() -> impl View {
+    let rows = signal(
+        [
+            ("sagui-core", "Core", 14, "Stable"),
+            ("sagui-widgets", "Widgets", 22, "Stable"),
+            ("sagui-headless", "Testing", 27, "Stable"),
+            ("sagui-winit", "Host", 2, "Stable"),
+            ("sagui-sw", "Backend", 1, "Stable"),
+            ("sagui-wgpu", "Backend", 3, "Preview"),
+            ("tiny-gdi", "Win32", 1, "Stable"),
+            ("sagui-gdi", "Backend", 2, "Stable"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (name, role, files, status))| Package {
+            id: i as u32,
+            name: name.into(),
+            role,
+            files,
+            status,
+        })
+        .collect::<Vec<_>>(),
+    );
+    let selected = signal(Some(0u32));
+    let search = signal(String::new());
+    let query = Memo::new(move || search.with(|s| s.trim().to_lowercase()));
+    let mut next_id = rows.with(|items| items.len()) as u32;
+    let add = move || {
+        let id = next_id;
+        next_id += 1;
+        rows.update(|items| {
+            items.push(Package {
+                id,
+                name: format!("crate-{}", id + 1),
+                role: "Custom",
+                files: 0,
+                status: "Preview",
+            })
+        });
+        search.set(String::new());
+        selected.set(Some(id));
+    };
+
+    let details = move || {
+        let Some(key) = selected.get() else {
+            return "No crate selected".to_owned();
+        };
+        rows.with(|rows| {
+            rows.iter()
+                .find(|row| row.id == key)
+                .map(|row| {
+                    format!(
+                        "{}\n{}\n{} files\n{}",
+                        row.name, row.role, row.files, row.status
+                    )
+                })
+                .unwrap_or_default()
+        })
+    };
+    let remove = move || {
+        if let Some(id) = selected.get() {
+            rows.update(|items| items.retain(|row| row.id != id));
+            // Removing the selected key clears the selection automatically.
+        }
+    };
 
     hsplitter(
-        RwSignal::new(0.62f64),
-        vstack((
-            hstack((
-                label("Filter:").font_size(13.5),
-                text_box(filter)
-                    .placeholder("Type to filter crate names…")
-                    .width(220.0),
-                button("Add row").on_click(move || {
-                    rows.update(|r| {
-                        let n = r.len() + 1;
-                        r.push(vec![
-                            format!("new-crate-{n}"),
-                            "Custom".into(),
-                            "0".into(),
-                            "experimental".into(),
-                        ]);
-                    });
-                }),
-            ))
-            .spacing(10.0)
-            .align(Alignment::Center),
-            grid_view(
-                vec![
-                    GridColumn::new("Crate", 141.0),
-                    GridColumn::new("Role", 82.0),
-                    GridColumn::new("Files", 52.0),
-                    GridColumn::new("Status", 110.0),
-                ],
-                detail_rows,
-                selected,
-            )
-            // The grid virtualizes rows: thousands of entries cost
-            // the same as dozens. Size it explicitly inside layouts
-            // that offer infinite height.
-            .size(430.0, 360.0),
-            label("Click a column header to sort · drag dividers to resize")
-                .font_size(12.0)
-                .muted(),
-        ))
-        .spacing(10.0)
-        .padding(12.0),
-        card(
-            vstack((
-                label("Selection").font_size(15.0).bold(),
-                // The detail pane derives entirely from signals — no
-                // event wiring beyond the selection itself.
-                text_block(move || match detail_selected.get() {
-                    Some(i) => detail_rows
-                        .get()
-                        .get(i)
-                        .map(|r| {
-                            format!(
-                                "Crate: {}\nRole: {}\nFiles: {}\nStatus: {}",
-                                r[0], r[1], r[2], r[3]
-                            )
-                        })
-                        .unwrap_or_else(|| "Row no longer exists".into()),
-                    None => "Nothing selected".into(),
-                })
-                .wrapping(TextWrapping::Wrap)
-                .font_size(13.0),
-                button("Remove selected").on_click(move || {
-                    if let Some(i) = detail_selected.get() {
-                        detail_rows.update(|r| {
-                            if i < r.len() {
-                                r.remove(i);
-                            }
-                        });
-                        detail_selected.set(None);
-                    }
-                }),
-            ))
-            .spacing(10.0)
-            .padding(14.0),
-        ),
+        signal(0.64),
+        col![
+            text("Workspace crates").heading(),
+            row![
+                text_input(search)
+                    .accessible_label("Filter crates")
+                    .placeholder("Filter by crate name")
+                    .clearable(true)
+                    .flex(1),
+                button("Add row").primary().on_click(add),
+            ]
+            .gap(8)
+            .align(Alignment::Center)
+            .fill_width(),
+            table(rows, |row| row.id)
+                .column_text("Crate", |row| &row.name)
+                .column_text("Role", |row| row.role)
+                .column_width(86)
+                .column("Files", |row| row.files.to_string())
+                .column_width(64)
+                .sort_by(|a, b| a.files.cmp(&b.files))
+                .column_text("Status", |row| row.status)
+                .column_width(80)
+                .selected(selected)
+                .filter(
+                    move |row| query.with(|q| q.is_empty() || row.name.to_lowercase().contains(q))
+                )
+                .flex(1),
+            text("Click a heading to sort. Drag a divider to resize.")
+                .caption()
+                .wrap(),
+        ]
+        .gap(12)
+        .padding(16),
+        col![
+            text("Selection").heading(),
+            text(details).wrap(),
+            button("Remove selected")
+                .danger()
+                .enabled(move || selected.get().is_some())
+                .on_click(remove),
+        ]
+        .gap(12)
+        .padding(16),
     )
-    .min_first(320.0)
-    .min_second(180.0)
+    .min_first(360.)
+    .min_second(180.)
+}
+
+#[cfg(all(test, feature = "headless"))]
+#[test]
+fn filter_sort_add_and_remove() {
+    use sagui::{core::accesskit::Role, headless::TestApp};
+    let mut ui = TestApp::builder().size(680, 520).mount(build);
+    ui.row("sagui-wgpu").select();
+    ui.by_role(Role::ColumnHeader).name("Files").click();
+    ui.row("sagui-wgpu").expect_selected();
+    ui.input("Filter crates").fill("gdi");
+    ui.row("sagui-wgpu").expect_hidden();
+    ui.by_role(Role::Row).expect_count(2);
+    ui.input("Filter crates").fill("");
+    ui.row("sagui-wgpu").expect_selected();
+    ui.button("Add row").click();
+    ui.row("crate-9").expect_selected();
+    ui.button("Remove selected").click();
+    ui.row("crate-9").expect_hidden();
+    ui.button("Remove selected").expect_disabled();
+    ui.expect_no_overflow();
+    ui.assert_accessible();
 }
