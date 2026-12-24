@@ -193,7 +193,7 @@ fn a_remote_source_reports_loaded_rows_when_asked_to() {
             ui.drag(ada, cyd + (0.0, 6.0));
             // A row still on its way has no key to name.
             ui.advance_time(Duration::from_secs(1));
-            ui.drag(ada, dee + (0.0, f64::from(dee.y - cyd.y)));
+            ui.drag(ada, dee + (0.0, dee.y - cyd.y));
             let expected: &[_] = if any {
                 &[moved(&["Ada"], "Cyd", DropEdge::After)]
             } else {
