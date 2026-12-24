@@ -5,6 +5,7 @@ pub mod text_service;
 mod vector;
 use crate::geometry::{Point, Rect, RoundedRect, Size};
 use crate::style::{FontFamily, FontSpec, FontWeight, Theme};
+use crate::tree::Widget;
 pub use icon::Icon;
 use std::sync::Arc;
 
@@ -549,7 +550,7 @@ impl RenderList {
     }
 
     /// Moves every command from index `start` on down by `dy`.
-    pub(crate) fn shift_down(&mut self, start: usize, dy: f64) {
+    fn shift_down(&mut self, start: usize, dy: f64) {
         for command in self.commands.iter_mut().skip(start) {
             command.shift_down(dy);
         }
@@ -670,6 +671,19 @@ pub struct PaintCx<'a> {
     /// The tree's time, or `None` where nothing moves.
     clock: Option<web_time::Duration>,
     moving: bool,
+    move_children: Option<MoveChild>,
+}
+
+/// Draws the child at `index`, whose commands start at `start`, as far down as
+/// its parent says, and returns that distance.
+pub(crate) type MoveChild = fn(&mut RenderList, usize, &dyn Widget, usize) -> f64;
+
+fn move_child(out: &mut RenderList, start: usize, parent: &dyn Widget, index: usize) -> f64 {
+    let dy = parent.child_paint_offset(index);
+    if dy != 0.0 {
+        out.shift_down(start, dy);
+    }
+    dy
 }
 
 impl<'a> PaintCx<'a> {
@@ -681,6 +695,7 @@ impl<'a> PaintCx<'a> {
             diagnostics: &EMPTY_STATS,
             clock: None,
             moving: false,
+            move_children: None,
         }
     }
 
@@ -693,6 +708,19 @@ impl<'a> PaintCx<'a> {
     /// Whether this paint asked for another frame.
     pub(crate) fn is_moving(&self) -> bool {
         self.moving
+    }
+
+    /// Says that some children are to be drawn away from where they were laid
+    /// out, so that [`Widget::child_paint_offset`](crate::tree::Widget) is asked
+    /// for each of them. Holds until the widget is painted again.
+    pub fn move_children(&mut self) {
+        // Handed over as a function, so that a program without such a widget
+        // does not carry the code that moves drawing commands.
+        self.move_children = Some(move_child);
+    }
+
+    pub(crate) fn moves_children(&self) -> Option<MoveChild> {
+        self.move_children
     }
 
     /// The time on the tree's clock. Zero with reduced motion.
@@ -721,6 +749,7 @@ impl<'a> PaintCx<'a> {
             diagnostics: &EMPTY_STATS,
             clock: None,
             moving: false,
+            move_children: None,
         }
     }
 

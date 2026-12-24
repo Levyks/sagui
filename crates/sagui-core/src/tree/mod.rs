@@ -137,6 +137,15 @@ impl<'a> Cx<'a> {
             .is_some_and(|cx| cx.can_interact(id))
     }
 
+    /// In [`Event::PointerMove`]: the pointer is where it was, so the user did
+    /// not move it. A list that opened or changed under a resting pointer must
+    /// not take that for a choice.
+    pub fn pointer_rested(&self) -> bool {
+        self.interaction
+            .as_ref()
+            .is_some_and(|cx| cx.pointer_rested)
+    }
+
     pub fn request_layout(&mut self) {
         *self.needs_layout = true;
         *self.needs_paint = true;
@@ -232,6 +241,23 @@ impl crate::animation::FrameClock for TreeLayoutCx<'_> {
 }
 
 impl<'a> TreeLayoutCx<'a> {
+    /// Moves focus that is in `child`, a popup of its views included, to this
+    /// widget. For a child that is about to stop taking input, which would
+    /// otherwise leave nothing focused. Returns whether focus was in it.
+    pub fn take_focus_from(&mut self, child: NodeId) -> bool {
+        let Some(focused) = self.tree.focused else {
+            return false;
+        };
+        if !self.tree.focus_chain.contains(&child) {
+            return false;
+        }
+        let keyboard = self.tree.nodes[focused]
+            .flags
+            .contains(NodeFlags::FOCUS_VISIBLE);
+        self.tree.set_focus_inner(Some(self.current), keyboard);
+        true
+    }
+
     /// Invalidate cached ink when a layout-derived value changes at fixed bounds.
     pub fn request_paint(&mut self) {
         self.tree.mark_node_paint_dirty(self.current);
@@ -266,8 +292,10 @@ impl<'a> TreeLayoutCx<'a> {
         if self.tree.reduced_motion || elapsed >= duration {
             return 1.0;
         }
-        if !self.tree.moving_layout.contains(&self.current) {
-            self.tree.moving_layout.push(self.current);
+        if !self.tree.moving_layout.iter().any(|m| m.0 == self.current) {
+            self.tree
+                .moving_layout
+                .push((self.current, UiTree::mark_layout_dirty));
         }
         elapsed.as_secs_f64() / duration.as_secs_f64()
     }
@@ -489,7 +517,6 @@ pub trait Widget: 'static {
         true
     }
 
-    /// Re-evaluates any reactive signal dependencies; returns `(changed, deps)`.
     /// Paint a child that [`Widget::is_child_visible`] reports as hidden, such
     /// as content that is closing. It stays out of input, focus and
     /// accessibility.
@@ -497,11 +524,13 @@ pub trait Widget: 'static {
         false
     }
     /// Draws a child and what is in it this far below where it was laid out,
-    /// without moving it for input or accessibility. Read after the widget's own
-    /// paint, inside [`Widget::child_clip`].
+    /// without moving it for input or accessibility. Only asked for when
+    /// [`Widget::paint`] last called [`PaintCx::move_children`], and applied
+    /// inside [`Widget::child_clip`].
     fn child_paint_offset(&self, _index: usize) -> f64 {
         0.0
     }
+    /// Re-evaluates any reactive signal dependencies; returns `(changed, deps)`.
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         (false, FxHashSet::default())
     }
@@ -731,10 +760,15 @@ struct Node {
     /// Per-node retained draw commands (regenerated only when `NEEDS_PAINT` is set).
     cached_paint: RenderList,
     cached_overlay: RenderList,
+    /// Set by the last paint of a widget that draws its children elsewhere.
+    move_children: Option<crate::render::MoveChild>,
     // Ink emitted by the last paint, including unclipped descendants.
     subtree_ink: Option<Rect>,
     scopes: Vec<ReactiveScope>,
 }
+
+/// [`UiTree::mark_layout_dirty`], as handed over by what needs it.
+type Relayout = fn(&mut UiTree, NodeId);
 
 /// Arena-backed widget tree that owns all nodes, bounds, focus, overlays, signal subscriptions, and input state.
 pub struct UiTree {
@@ -748,7 +782,9 @@ pub struct UiTree {
     /// Painted in the middle of a transition, so to be painted again.
     moving: Vec<NodeId>,
     /// Laid out in the middle of one, so to be laid out again.
-    moving_layout: Vec<NodeId>,
+    // Each with the way to do it, so that a program in which nothing sizes
+    // itself over time does not carry it.
+    moving_layout: Vec<(NodeId, Relayout)>,
     nodes: SlotMap<NodeId, Node>,
     root: Option<NodeId>,
     overlays: Vec<Overlay>,
@@ -767,6 +803,8 @@ pub struct UiTree {
     pressed: Option<NodeId>,
     /// Where the pointer was last seen.
     pointer: Point,
+    /// The last [`Event::PointerMove`] was where the pointer already was.
+    pointer_rested: bool,
     /// A press that may become a drag, or a drag under way.
     drag: Option<Box<dyn drag::Gesture>>,
     /// What the widget just asked about a drag answered.
@@ -941,6 +979,7 @@ impl UiTree {
             tooltips: Default::default(),
             pressed: None,
             pointer: Point::ORIGIN,
+            pointer_rested: false,
             drag: None,
             drop_allowed: None,
             keep_pointer: false,
@@ -1229,6 +1268,7 @@ impl UiTree {
             dependencies: Default::default(),
             cached_paint: RenderList::new(),
             cached_overlay: RenderList::new(),
+            move_children: None,
             subtree_ink: None,
             scopes: Vec::new(),
         });
@@ -1877,11 +1917,10 @@ impl UiTree {
     pub fn is_animating(&self) -> bool {
         self.moving
             .iter()
-            .chain(&self.moving_layout)
+            .chain(self.moving_layout.iter().map(|(id, _)| id))
             .any(|&id| self.nodes.contains_key(id))
     }
 
-    /// Advances all widget animations to `now`. Returns `true` if any animation is still active.
     /// Runs [`debounce`](crate::timer::debounce) callbacks that are due at `now`
     /// and returns the next deadline, on the same clock. A host that sleeps must
     /// call this before it does, and again at the returned time.
@@ -1900,6 +1939,7 @@ impl UiTree {
         }
     }
 
+    /// Advances all widget animations to `now`. Returns `true` if any animation is still active.
     pub fn tick_animations(&mut self, now: web_time::Duration) -> bool {
         self.tick_timers(now);
         // Worker writes may start or hide an animation while the host is asleep.
@@ -1915,10 +1955,8 @@ impl UiTree {
         for id in std::mem::take(&mut self.moving) {
             self.mark_node_paint_dirty(id);
         }
-        for id in std::mem::take(&mut self.moving_layout) {
-            if self.nodes.contains_key(id) {
-                self.mark_layout_dirty(id);
-            }
+        for (id, relayout) in std::mem::take(&mut self.moving_layout) {
+            relayout(self, id);
         }
         let mut any_active = self.gesture_tick(now);
         while let Some(id) = ids.pop() {

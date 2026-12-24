@@ -442,6 +442,7 @@ pub(super) fn modal_floor(overlays: &[Overlay]) -> Option<usize> {
 }
 
 pub(super) struct Interaction<'a> {
+    pub(super) pointer_rested: bool,
     pub(super) nodes: &'a SlotMap<NodeId, super::Node>,
     pub(super) root: Option<NodeId>,
     pub(super) overlays: &'a [Overlay],
@@ -501,6 +502,7 @@ impl UiTree {
             nodes: &self.nodes,
             root: self.root,
             overlays: &self.overlays,
+            pointer_rested: self.pointer_rested,
         }
     }
 
@@ -1251,6 +1253,7 @@ impl UiTree {
                 nodes: &self.nodes,
                 root: self.root,
                 overlays: &self.overlays,
+                pointer_rested: self.pointer_rested,
             }),
             needs_layout: &mut requested_layout,
             needs_paint: &mut requested_paint,

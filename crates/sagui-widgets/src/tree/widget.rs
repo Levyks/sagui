@@ -1,10 +1,12 @@
 //! What the tree keeps between frames: following the source and the signals,
 //! placing rows and handling input.
 
+use super::reorder::TreeReorder;
 use super::{
     CheckBehavior, CheckState, Options, ScrollBehavior,
     items::TreeItems,
     model::{Model, Note, RowData},
+    motion::{Motion, Toggle},
 };
 use crate::{
     engine::{Move, Status, step},
@@ -14,8 +16,9 @@ use crate::{
 };
 use rustc_hash::FxHashSet;
 use sagui_core::{
+    animation::RevealFrame,
     event::{Event, Key, Modifiers, MouseButton, Propagation},
-    geometry::{BoxConstraints, Point, Rect, Size},
+    geometry::{BoxConstraints, Point, Rect, Size, Vec2},
     host::ui_dispatcher,
     id::{NodeId, SignalId},
     localization::{Localization, Message},
@@ -120,12 +123,18 @@ impl Fitted {
 }
 
 /// What shortened labels depend on, besides the rows themselves.
-type Placed = (std::ops::Range<usize>, f64, f64, Geo);
+type Placed = (std::ops::Range<usize>, f64, f64, Geo, u64);
 
 struct Mounted {
     row: RowData,
     content: Option<NodeId>,
     trailing: Option<NodeId>,
+}
+
+impl Mounted {
+    fn views(&self) -> impl Iterator<Item = NodeId> {
+        [self.content, self.trailing].into_iter().flatten()
+    }
 }
 
 struct Seen {
@@ -142,6 +151,7 @@ pub(super) struct TreeWidget {
     /// Where a Shift range starts. This and every other index is an entry of the
     /// model, translated after each walk.
     anchor: Option<usize>,
+    reorder: Option<Box<dyn TreeReorder>>,
     next_ticket: u64,
     pub(super) model: Model,
     /// Branches opened or closed by hand while a filter lasts.
@@ -165,6 +175,11 @@ pub(super) struct TreeWidget {
     pub(super) bar: VScrollbar,
     link: ScrollLink,
     mounted: HashMap<usize, Mounted>,
+    pub(super) motion: Motion,
+    /// The row of each mounted view, kept while rows move.
+    view_rows: Vec<usize>,
+    /// Children from this one on are views of rows that are leaving.
+    leaving: usize,
     /// Set while the shortened labels are up to date.
     placed: Option<Placed>,
     /// Shortened labels of the realized rows.
@@ -183,6 +198,7 @@ pub(super) fn insert(
     items: Box<dyn TreeItems>,
     tree: &mut UiTree,
     modifiers: sagui_core::tree::Modifiers,
+    reorder: Option<Box<dyn TreeReorder>>,
 ) -> NodeId {
     let strings = tree
         .language_tag()
@@ -195,6 +211,7 @@ pub(super) fn insert(
             options,
             items,
             anchor: None,
+            reorder,
             next_ticket: 0,
             model: Model::default(),
             overrides: HashMap::new(),
@@ -211,6 +228,9 @@ pub(super) fn insert(
             height: 0.,
             bar: VScrollbar::default(),
             mounted: HashMap::new(),
+            motion: Motion::default(),
+            view_rows: Vec::new(),
+            leaving: usize::MAX,
             placed: None,
             fitted: HashMap::new(),
             hovered: None,
@@ -225,6 +245,11 @@ pub(super) fn insert(
 }
 
 impl TreeWidget {
+    /// Whether the row of `i` is drawn by a mounted view of the application.
+    pub(super) fn has_view(&self, i: usize) -> bool {
+        self.mounted.get(&i).is_some_and(|m| m.content.is_some())
+    }
+
     pub(super) fn has_checks(&self) -> bool {
         self.options.has_checks
     }
@@ -235,6 +260,7 @@ impl TreeWidget {
         self.items.collect(&mut self.model);
         let items = &self.items;
         let moved = |i| items.moved(i);
+        self.motion.moved(moved);
         self.current = self.current.and_then(moved);
         self.anchor = self.anchor.and_then(moved);
         self.overrides = std::mem::take(&mut self.overrides)
@@ -269,6 +295,9 @@ impl TreeWidget {
             top = self.seen.is_some();
         }
         let replaced = self.seen.as_ref().is_none_or(|s| s.source != source);
+        if typed || replaced {
+            self.motion.stop();
+        }
         if replaced {
             let new_rows = self.items.replaced();
             if self.seen.is_some() && new_rows {
@@ -294,6 +323,7 @@ impl TreeWidget {
         if relaid {
             self.placed = None;
             self.reflow_rows();
+            self.rows_changed();
         }
         let custom = self.options.custom_marks;
         if self.has_checks()
@@ -472,12 +502,108 @@ impl TreeWidget {
         });
     }
 
+    /// Remembers the rows as they are, so that the branch the user is about to
+    /// toggle can slide from them.
+    fn remember(&mut self, i: usize, open: bool, by_key: bool) {
+        // A key held down is faster than the rows.
+        if (by_key && self.motion.reveal.is_running()) || self.filtering.get() {
+            self.motion.stop();
+            return;
+        }
+        let flat = &self.model.flat;
+        let Ok(pos) = flat.binary_search(&i) else {
+            return;
+        };
+        let end = self.model.entries[i].end;
+        let below = flat.partition_point(|&j| j < end);
+        let bottom = self.scroll + self.height;
+        let leaving = if open {
+            Vec::new()
+        } else {
+            (pos + 1..below)
+                .take_while(|&p| self.top(p) < bottom)
+                .map(|p| flat[p])
+                .collect()
+        };
+        self.motion.toggle = Some(Toggle {
+            branch: i,
+            open,
+            rows: flat.len(),
+            after: flat.get(below).copied(),
+            leaving,
+        });
+    }
+
+    /// Starts the movement of a toggled branch once its rows are in. Any other
+    /// change of the rows jumps.
+    fn rows_changed(&mut self) {
+        let Some(toggle) = self.motion.toggle.take() else {
+            self.motion.stop();
+            return;
+        };
+        let flat = &self.model.flat;
+        let Ok(pos) = flat.binary_search(&toggle.branch) else {
+            self.motion.stop();
+            return;
+        };
+        let first = pos + 1;
+        let count = if toggle.open {
+            flat.len().checked_sub(toggle.rows)
+        } else {
+            toggle.rows.checked_sub(flat.len())
+        };
+        let entry = &self.model.entries[toggle.branch];
+        match count {
+            // The loading row is not there yet.
+            Some(0) if toggle.open && (entry.lazy || entry.loading) => {
+                self.motion.toggle = Some(toggle);
+            }
+            // One block of rows and nothing else came or went.
+            Some(count)
+                if count > 0
+                    && flat
+                        .get(first + if toggle.open { count } else { 0 })
+                        .copied()
+                        == toggle.after
+                    && self.scroll <= self.max_offset().y =>
+            {
+                let height = count as f64 * self.geo.row;
+                if !toggle.open {
+                    self.motion.ghosts = toggle.leaving;
+                }
+                self.motion
+                    .start(first, count, height, self.height, toggle.open);
+            }
+            _ => self.motion.stop(),
+        }
+    }
+
+    /// The rows out of the layout's sight that are drawn while rows move: those
+    /// that were in view before a branch above them opened.
+    pub(super) fn displaced(&self, frame: &RevealFrame) -> std::ops::Range<usize> {
+        if frame.count == 0 {
+            return 0..0;
+        }
+        let from = (frame.first + frame.count).max(self.range().end);
+        let rows = (self.height / self.geo.row).ceil() as usize + 1;
+        from..(frame.first + frame.count + rows)
+            .min(self.count())
+            .max(from)
+    }
+
     pub(super) fn set_open(&mut self, i: usize, open: bool) {
+        self.open_branch(i, open, false);
+    }
+
+    fn open_branch(&mut self, i: usize, open: bool, by_key: bool) {
         let e = &self.model.entries[i];
         if !e.branch(i) || !e.enabled {
             return;
         }
         let (end, lazy) = (e.end, e.lazy);
+        if e.open != open {
+            self.remember(i, open, by_key);
+        }
         if self.filtering.get() {
             self.overrides.insert(i, open);
             self.reflow.update(|n| *n += 1);
@@ -566,6 +692,11 @@ impl TreeWidget {
         self.geo.inset + pos as f64 * self.geo.row + groups as f64 * self.geo.gap
     }
 
+    /// Moving rows are drawn below here: the end of the toggled branch's row.
+    pub(super) fn moving_top(&self, b: Rect, frame: &RevealFrame) -> f64 {
+        b.y0 + self.top(frame.first.saturating_sub(1)) + self.geo.row - self.scroll
+    }
+
     /// The first row that ends below `y`.
     fn first_below(&self, y: f64) -> usize {
         let (mut low, mut high) = (0, self.count());
@@ -580,7 +711,7 @@ impl TreeWidget {
         low
     }
 
-    fn row_at(&self, b: Rect, y: f64) -> Option<usize> {
+    pub(super) fn row_at(&self, b: Rect, y: f64) -> Option<usize> {
         let y = y - b.y0 + self.scroll;
         let pos = self.first_below(y);
         (pos < self.count() && y >= self.top(pos)).then_some(pos)
@@ -593,7 +724,39 @@ impl TreeWidget {
         }
     }
 
-    fn max_offset(&self) -> Point {
+    pub(super) fn is_filtering(&self) -> bool {
+        self.filtering.get()
+    }
+
+    pub(super) fn on_scrollbar(&self, b: Rect, p: Point) -> bool {
+        self.bar.hit_track(b, p, self.scroll, self.content_height())
+    }
+
+    pub(super) fn scroll_by_user(&mut self, y: f64) -> bool {
+        let max = self.max_offset();
+        let y = y.clamp(0., max.y);
+        if y == self.scroll {
+            return false;
+        }
+        self.scroll = y;
+        self.link.user_scrolled(Point::new(0., y), max);
+        self.hovered = None;
+        true
+    }
+
+    /// What a plain click on a selected node does, once it was not a drag.
+    pub(super) fn click(&mut self, i: usize) {
+        self.anchor = Some(i);
+        self.items.select(i, false, None);
+        if self.options.toggle_on_label_click {
+            self.toggle_check(i);
+        }
+        if self.options.activate_on_click {
+            self.activate(i);
+        }
+    }
+
+    pub(super) fn max_offset(&self) -> Point {
         Point::new(0., (self.content_height() - self.height).max(0.))
     }
 
@@ -645,6 +808,54 @@ impl TreeWidget {
         }
     }
 
+    /// Shortens the label of `i` to `width`, or keeps the one from `before`.
+    fn fit_label(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        theme: &Theme,
+        i: usize,
+        width: f64,
+        before: &mut HashMap<usize, Fitted>,
+    ) {
+        let e = &self.model.entries[i];
+        let font = self.font(theme, e.depth);
+        let size = f64::from(theme.typography.body.size);
+        let fit = before.remove(&i).filter(|f| {
+            f.width == width && f.size == size && f.weight == font.weight && f.full == e.label
+        });
+        let fit = fit.unwrap_or_else(|| {
+            let measure = |s: &str| cx.measure_text_styled(s, size, &font).width;
+            Fitted {
+                shown: trim_line(&e.label, width, TextTrimming::CharacterEllipsis, &measure),
+                full: e.label.clone(),
+                weight: font.weight,
+                width,
+                size,
+            }
+        });
+        self.fitted.insert(i, fit);
+    }
+
+    /// Arranges the views of one row. Returns the room left for its label.
+    fn arrange_views(&self, cx: &mut TreeLayoutCx<'_>, mounted: &Mounted, parts: &Parts) -> Rect {
+        let mut label = parts.label;
+        if let Some(id) = mounted.trailing {
+            let max = Size::new(label.width(), parts.row.height());
+            let size = cx.measure_child(id, BoxConstraints::new(Size::ZERO, max));
+            let x = label.x1 - size.width;
+            let y = parts.row.center().y - size.height / 2.;
+            cx.arrange_child(id, Rect::from_origin_size((x, y), size));
+            if size.width > 0. {
+                label.x1 = (x - self.geo.label_gap).max(label.x0);
+            }
+        }
+        if let Some(id) = mounted.content {
+            cx.measure_child(id, BoxConstraints::tight(label.size()));
+            cx.arrange_child(id, label);
+        }
+        label
+    }
+
     /// Mounts the views of the rows in sight and fits their labels.
     fn place(&mut self, cx: &mut TreeLayoutCx<'_>, bounds: Rect) {
         let theme = *cx.theme();
@@ -652,7 +863,13 @@ impl TreeWidget {
         // Without views of its own a row only has its label to shorten, which a
         // new selection or a scroll within the same rows leaves as it is.
         let size = f64::from(theme.typography.body.size);
-        let placed = (self.range(), bounds.width(), size, self.geo);
+        let placed = (
+            self.range(),
+            bounds.width(),
+            size,
+            self.geo,
+            self.motion.run,
+        );
         if !views && self.placed.as_ref() == Some(&placed) {
             return;
         }
@@ -660,7 +877,26 @@ impl TreeWidget {
         let mut fitted = std::mem::take(&mut self.fitted);
         let mut realized = HashMap::new();
         let mut ids = Vec::new();
-        for pos in self.range() {
+        let frame = self.motion.painted();
+        self.view_rows.clear();
+        // Rows on their way out keep their views until they are there.
+        let ghosts = std::mem::take(&mut self.motion.ghosts);
+        let outgoing: Vec<_> = ghosts
+            .iter()
+            .enumerate()
+            .filter(|_| frame.is_some())
+            .filter_map(|(k, &i)| Some((k, i, self.mounted.remove(&i)?)))
+            .collect();
+        // First, so that the rows built below show where focus went.
+        for (i, mounted) in outgoing.iter().map(|(_, i, m)| (i, m)).chain(&self.mounted) {
+            if self.row_position(*i).is_none() && mounted.views().any(|id| cx.take_focus_from(id)) {
+                let entries = &self.model.entries;
+                self.current = std::iter::successors(entries[*i].parent, |&p| entries[p].parent)
+                    .find(|&p| self.model.flat.binary_search(&p).is_ok());
+            }
+        }
+        let displaced = frame.map_or(0..0, |frame| self.displaced(&frame));
+        for pos in self.range().chain(displaced) {
             let Some(&i) = self.model.flat.get(pos) else {
                 continue;
             };
@@ -683,57 +919,43 @@ impl TreeWidget {
                         }
                     }
                 };
-                if let Some(id) = mounted.trailing {
-                    let max = Size::new(label.width(), parts.row.height());
-                    let size = cx.measure_child(id, BoxConstraints::new(Size::ZERO, max));
-                    let x = label.x1 - size.width;
-                    let y = parts.row.center().y - size.height / 2.;
-                    cx.arrange_child(id, Rect::from_origin_size((x, y), size));
-                    if size.width > 0. {
-                        label.x1 = (x - self.geo.label_gap).max(label.x0);
+                label = self.arrange_views(cx, &mounted, &parts);
+                for id in mounted.views() {
+                    ids.push(id);
+                    if frame.is_some() {
+                        self.view_rows.push(pos);
                     }
                 }
-                if let Some(id) = mounted.content {
-                    cx.measure_child(id, BoxConstraints::tight(label.size()));
-                    cx.arrange_child(id, label);
-                }
-                ids.extend(mounted.content);
-                ids.extend(mounted.trailing);
                 realized.insert(i, mounted);
             }
             if !self.options.has_row {
-                let e = &self.model.entries[i];
-                let font = self.font(&theme, e.depth);
-                let width = label.width();
-                let fit = fitted.remove(&i).filter(|f| {
-                    f.width == width
-                        && f.size == size
-                        && f.weight == font.weight
-                        && f.full == e.label
-                });
-                let fit = fit.unwrap_or_else(|| {
-                    let measure = |s: &str| cx.measure_text_styled(s, size, &font).width;
-                    Fitted {
-                        shown: trim_line(
-                            &e.label,
-                            width,
-                            TextTrimming::CharacterEllipsis,
-                            &measure,
-                        ),
-                        full: e.label.clone(),
-                        weight: font.weight,
-                        width,
-                        size,
-                    }
-                });
-                self.fitted.insert(i, fit);
+                self.fit_label(cx, &theme, i, label.width(), &mut fitted);
             }
         }
+        self.leaving = ids.len();
+        // Their views stay where they were, and are drawn on their way.
+        let mut outgoing = outgoing.into_iter().peekable();
+        for (k, &i) in ghosts.iter().enumerate() {
+            let e = &self.model.entries[i];
+            let parent = frame.map_or(0, |frame| frame.first.saturating_sub(1));
+            let down = Vec2::new(0., (k + 1) as f64 * self.geo.row);
+            let parts = self.parts(bounds + down, parent, e.depth, e.icon.is_some());
+            let mut label = parts.label;
+            if let Some((_, _, mounted)) = outgoing.next_if(|row| row.0 == k) {
+                label = self.arrange_views(cx, &mounted, &parts);
+                ids.extend(mounted.views());
+                realized.insert(i, mounted);
+            }
+            if !self.options.has_row {
+                self.fit_label(cx, &theme, i, label.width(), &mut fitted);
+            }
+        }
+        self.motion.ghosts = ghosts;
         cx.realize(ids);
         self.mounted = realized;
     }
 
-    fn scroll_to_show(&mut self, pos: usize) {
+    pub(super) fn scroll_to_show(&mut self, pos: usize) {
         let top = self.top(pos);
         self.scroll = self
             .scroll
@@ -779,7 +1001,7 @@ impl TreeWidget {
                     self.select(p, modifiers);
                     self.activate(i);
                 }
-                Key::Left if open => self.set_open(i, false),
+                Key::Left if open => self.open_branch(i, false, true),
                 Key::Left => {
                     if let Some(parent) = parent {
                         p = self.model.flat.binary_search(&parent).unwrap_or(p);
@@ -787,7 +1009,7 @@ impl TreeWidget {
                 }
                 // A failed branch has no children: the note follows it.
                 Key::Right if open && failed => self.retry(Some(i + 1)),
-                Key::Right if branch && !open => self.set_open(i, true),
+                Key::Right if branch && !open => self.open_branch(i, true, true),
                 Key::Right if branch => {
                     p = (p + 1..self.model.flat.len())
                         .take_while(|&pos| self.model.flat[pos] < end)
@@ -819,9 +1041,33 @@ impl Widget for TreeWidget {
     fn localization_changed(&mut self, localization: &Localization) {
         self.strings = Strings::new(localization);
         self.retry_size = 0.;
+        if let Some(reorder) = &mut self.reorder {
+            reorder.localize(localization);
+        }
     }
-    fn child_clip(&self, b: Rect, _: usize) -> Option<ChildClip> {
-        Some(ChildClip::rect(b.inset(-1.)))
+    fn child_clip(&self, b: Rect, child: usize) -> Option<ChildClip> {
+        let mut clip = b.inset(-1.);
+        if let Some(frame) = self.motion.painted()
+            && (child >= self.leaving
+                || self.view_rows.get(child).is_some_and(|&p| p >= frame.first))
+        {
+            clip.y0 = clip.y0.max(self.moving_top(b, &frame));
+        }
+        Some(ChildClip::rect(clip))
+    }
+    fn child_paint_offset(&self, child: usize) -> f64 {
+        match (self.motion.painted(), self.view_rows.get(child)) {
+            (Some(frame), _) if child >= self.leaving => frame.ghost_offset(),
+            (Some(frame), Some(&pos)) => frame.offset(pos),
+            _ => 0.,
+        }
+    }
+    fn is_child_visible(&self, child: usize) -> bool {
+        child < self.leaving
+    }
+    // What is on its way out is drawn, but can no longer be reached.
+    fn paints_hidden_child(&self, child: usize) -> bool {
+        child >= self.leaving && self.motion.painted().is_some()
     }
     fn hit_test_overlay(&self, b: Rect, p: Point) -> bool {
         self.bar.hit_track(b, p, self.scroll, self.content_height())
@@ -832,7 +1078,13 @@ impl Widget for TreeWidget {
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         let (_, mut reads) = self.link.poll();
-        let ((), more) = reactive::track_reads(|| self.refresh());
+        let ((), more) = reactive::track_reads(|| {
+            self.refresh();
+            if let Some(mut reorder) = self.reorder.take() {
+                reorder.sync(self);
+                self.reorder = Some(reorder);
+            }
+        });
         reads.reserve(more.len() + self.deps.len());
         reads.extend(more);
         reads.extend(self.deps.iter().copied());
@@ -893,10 +1145,17 @@ impl Widget for TreeWidget {
 
     fn paint(&self, cx: &mut PaintCx<'_>, b: Rect, state: NodeFlags) {
         self.paint_rows(cx, b, state);
+        if let Some(reorder) = &self.reorder {
+            reorder.paint(self, cx, b);
+        }
     }
 
     fn paint_overlay(&self, cx: &mut PaintCx<'_>, b: Rect, _: NodeFlags) {
         self.bar.paint(cx, b, self.scroll, self.content_height());
+    }
+
+    fn has_pending_change(&self) -> bool {
+        self.reorder.as_ref().is_some_and(|r| r.unsettled())
     }
 
     fn event(&mut self, cx: &mut Cx<'_>, event: &Event, b: Rect, state: NodeFlags) -> Propagation {
@@ -906,6 +1165,9 @@ impl Widget for TreeWidget {
             .handle_event(event, b, self.scroll, self.content_height())
         {
             ScrollbarOutcome::Consumed(value) => {
+                if matches!(event, Event::PointerDown { .. }) {
+                    cx.keep_pointer();
+                }
                 if let Some(y) = value {
                     self.scroll = y;
                     self.link.user_scrolled(Point::new(0., y), max);
@@ -926,6 +1188,18 @@ impl Widget for TreeWidget {
                 self.hovered = None;
                 cx.request_layout();
                 return Propagation::Stop;
+            }
+        }
+        if let Some(mut reorder) = self.reorder.take() {
+            let taken = if matches!(event, Event::PendingChange) {
+                reorder.settle(self, cx);
+                Some(Propagation::Stop)
+            } else {
+                reorder.event(self, cx, event, b, state)
+            };
+            self.reorder = Some(reorder);
+            if let Some(taken) = taken {
+                return taken;
             }
         }
         match *event {

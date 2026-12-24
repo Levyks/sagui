@@ -119,6 +119,8 @@ impl UiTree {
     /// Routes an input event through hit-testing, focus/hover/press tracking, and bubbling.
     pub fn dispatch_event(&mut self, event: &Event) {
         self.prepare_dispatch();
+        self.pointer_rested =
+            matches!(*event, Event::PointerMove { pos, .. } if pos == self.pointer);
         if let Event::PointerMove { pos, .. }
         | Event::PointerDown { pos, .. }
         | Event::PointerUp { pos, .. } = *event

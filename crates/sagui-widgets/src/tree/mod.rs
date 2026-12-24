@@ -7,7 +7,9 @@
 
 mod items;
 mod model;
+mod motion;
 mod paint;
+mod reorder;
 mod widget;
 
 use crate::{
@@ -250,6 +252,9 @@ pub struct Tree<T: 'static, K: 'static> {
     row_height: Option<f64>,
     lines: bool,
     group_roots: bool,
+    reorder: Option<reorder::Make<K>>,
+    can_drop: Option<reorder::CanDrop<K>>,
+    reorder_any_view: bool,
 }
 
 /// A tree over `source`, a `Vec` signal, a memo or a [`remote`](crate::remote)
@@ -295,6 +300,9 @@ pub fn tree<T: 'static, K: Clone + Eq + Hash + 'static>(
         row_height: None,
         lines: true,
         group_roots: false,
+        reorder: None,
+        can_drop: None,
+        reorder_any_view: false,
     }
 }
 
@@ -384,6 +392,32 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
             });
             load(key, reply);
         }));
+        self
+    }
+
+    /// Lets nodes be moved, by drag (the whole selection, if the node is part of
+    /// it), by finger after a long press, and by keys: Alt+Up and Alt+Down among
+    /// siblings, Alt+Right into the sibling above and Alt+Left out after the
+    /// parent. The tree reports the move in keys and changes nothing itself.
+    ///
+    /// [`crate::DropEdge::Into`] is offered on branches, and on every node when
+    /// [`Tree::can_drop`] is set, so that it can say which. A node never goes
+    /// into itself or under itself.
+    ///
+    /// Nodes do not move while a filter hides some, nor in a remote tree. See
+    /// [`Tree::reorder_in_any_view`].
+    pub fn on_reorder(mut self, report: impl Fn(crate::Reorder<K>) + 'static) -> Self {
+        self.reorder = Some(reorder::plugin(Rc::new(report)));
+        self
+    }
+    /// Which moves `on_reorder` takes. Asked while dragging, so keep it quick.
+    pub fn can_drop(mut self, allow: impl Fn(&crate::Reorder<K>) -> bool + 'static) -> Self {
+        self.can_drop = Some(Rc::new(allow));
+        self
+    }
+    /// Lets `on_reorder` move nodes while filtered or remote too.
+    pub fn reorder_in_any_view(mut self, any: bool) -> Self {
+        self.reorder_any_view = any;
         self
     }
 
@@ -534,8 +568,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Tree<T, K> {
                 has_row: self.render.is_some(),
                 has_trailing: self.trailing.is_some(),
             };
+            let can_drop = self.can_drop.take();
+            let any_view = self.reorder_any_view;
+            let reorder = self
+                .reorder
+                .take()
+                .map(|make| make(tree, can_drop, any_view));
             let items = Box::new(items::Keyed::new(self, engine));
-            widget::insert(options, items, tree, modifiers)
+            widget::insert(options, items, tree, modifiers, reorder)
         })
     }
 }

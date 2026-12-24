@@ -307,7 +307,7 @@ impl Widget for ImageWidget {
         if self.border {
             let theme = *cx.theme();
             cx.stroke_rounded_rect(
-                RoundedRect::from_rect(bounds, 4.0),
+                RoundedRect::from_rect(bounds, f64::from(theme.metrics.radius)),
                 theme.colors.hairline,
                 1.0,
             );
