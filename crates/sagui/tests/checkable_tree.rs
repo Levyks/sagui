@@ -246,9 +246,32 @@ fn clear_while_loading_and_unmount() {
     assert!(!pending.borrow_mut().take().unwrap().complete(vec![]));
 }
 
+/// Times a 100,000 item tree, taking the median of several fresh trees:
+///
+/// cargo test --release -p sagui --features headless --test checkable_tree
+/// large_tree -- --ignored --nocapture
 #[test]
 #[ignore = "manual large-tree timing fixture"]
 fn large_tree_measurements() {
+    const ROUNDS: usize = 15;
+    let rounds: Vec<_> = (0..ROUNDS).map(|_| large_tree_round()).collect();
+    let median = |step: usize| {
+        let mut times: Vec<_> = rounds.iter().map(|round| round[step]).collect();
+        times.sort();
+        times[ROUNDS / 2]
+    };
+    eprintln!(
+        "100k items, 8 visible, median of {ROUNDS}, build {:?}, 1000 selections {:?}, \
+         100 wheel events {:?}, check {:?}, collapse {:?}",
+        median(0),
+        median(1),
+        median(2),
+        median(3),
+        median(4)
+    );
+}
+
+fn large_tree_round() -> [std::time::Duration; 5] {
     use std::time::Instant;
     let mut rows = items();
     rows[0].2 = (10..100_009).map(|i| Item(i, "leaf", vec![])).collect();
@@ -279,11 +302,7 @@ fn large_tree_measurements() {
     let check = then.elapsed();
     let then = Instant::now();
     ui.tree_item("Zeus NG").collapse();
-    let collapse = then.elapsed();
-    eprintln!(
-        "100k items, 8 visible, {} retained nodes, build {build:?}, 1000 selections {select:?}, 100 wheel events {scroll:?}, check {check:?}, collapse {collapse:?}",
-        ui.smoke_capture().node_count
-    );
+    [build, select, scroll, check, then.elapsed()]
 }
 
 #[test]
@@ -908,6 +927,21 @@ fn a_matching_lazy_branch_can_be_opened_while_filtering() {
     ui.pump_frame();
     assert_eq!(labels(&mut ui), ["Later"]);
     assert_eq!(expanded.get(), HashSet::new());
+}
+
+#[test]
+fn selected_rows_can_be_a_vec_in_the_order_of_choice() {
+    let many = signal(Vec::new());
+    let mut ui = TestApp::builder().size(400, 400).mount(|| {
+        model(signal(items()))
+            .expanded(signal(HashSet::from([1])))
+            .selected_many(many)
+    });
+    let odin = ui.tree_item("Odin F40").bounds().center();
+    let configuration = ui.tree_item("Configuration").bounds().center();
+    ui.click_at(odin);
+    ui.click_at_with_modifiers(configuration, Modifiers::CTRL);
+    assert_eq!(many.get(), [7, 2]);
 }
 
 /// Positions across and down.

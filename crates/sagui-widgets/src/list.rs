@@ -6,7 +6,9 @@
 
 use crate::{
     CheckState,
-    engine::{Engine, IntoSource, Move, Row, Selection, Selector, Status, TypeAhead, step},
+    engine::{
+        Engine, IntoSource, Move, Row, SelectedKeys, Selection, Selector, Status, TypeAhead, step,
+    },
     menu::{MenuItem, popup_menu},
     rich_text::{TextTrimming, trim_line},
     scroll::{RowKey, ScrollHandle},
@@ -1308,7 +1310,7 @@ pub struct List<T: 'static, K: 'static> {
     view: Option<RowView<T>>,
     heights: Option<Height<T>>,
     selected: Option<Binding<Option<K>>>,
-    many: Option<Binding<Vec<K>>>,
+    many: Option<Selection<K>>,
     disabled: Option<Predicate<T>>,
     filter: Option<Predicate<T>>,
     group: Option<Group<T>>,
@@ -1411,10 +1413,11 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
         self
     }
 
-    /// Several chosen keys, in the order they were chosen. With
+    /// Several chosen keys: a `Vec` keeps the order they were chosen in, a
+    /// `HashSet` does not. With
     /// [`selected`](Self::selected) too, that one follows the last chosen row.
-    pub fn selected_many(mut self, value: impl Bind<Vec<K>>) -> Self {
-        self.many = Some(value.bind());
+    pub fn selected_many<C: SelectedKeys<K>>(mut self, value: impl Bind<C>) -> Self {
+        self.many = Some(C::selection(value.bind()));
         self
     }
 
@@ -1504,7 +1507,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
             engine.set_group(self.group);
             engine.start();
             let (selection, last) = match (self.many, self.selected) {
-                (Some(many), last) => (Some(Selection::Ordered(many)), last),
+                (Some(many), last) => (Some(many), last),
                 (None, single) => (single.map(Selection::Single), None),
             };
             let mut data = ListData::new(engine, selection);
