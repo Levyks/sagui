@@ -19,6 +19,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - `min_width`, `max_width`, `min_height` and `max_height` on every view, and `.padding` on forms and tab controls.
 - `sagui-icons` (feature `icons`), an optional `chrono` conversion, and `sagui-webview`, which shows a web page inside a layout with the system's own engine on Windows, and in an `iframe` in the browser build. macOS is only compiled, never run. On Linux it offers to open the address in the system's browser.
 - The browser build can draw with the browser itself: feature `canvas`.
+- In the browser, input methods and on-screen keyboards type into text fields, with suggestions and correction, and the page around the application keeps the scrolling and the shortcuts the application does not use. Tried on Android, never on iPhone or Safari.
 
 **Look and behaviour**
 

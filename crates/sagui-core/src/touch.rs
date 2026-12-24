@@ -59,6 +59,7 @@ enum State {
         /// Which of (x, y) may scroll.
         axes: (bool, bool),
         samples: VecDeque<(Duration, Point)>,
+        scrolled: bool,
     },
     /// A widget claimed the drag and receives ordinary pointer events.
     Dragging { finger: u64, last: Point },
@@ -80,6 +81,18 @@ pub struct TouchGesture {
 impl TouchGesture {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Whether the finger that is down has turned out to be the application's: it
+    /// drags something, or has scrolled something. `None` while it has not moved
+    /// enough to tell. A host that shares the screen can give the others away.
+    pub fn claim(&self) -> Option<bool> {
+        match self.state {
+            State::Pressed { .. } => None,
+            State::Dragging { .. } => Some(true),
+            State::Panning { scrolled, .. } => Some(scrolled),
+            State::Idle | State::Flinging { .. } => Some(false),
+        }
     }
 
     /// `true` while momentum keeps scrolling and [`tick`](Self::tick) wants to be called.
@@ -204,6 +217,7 @@ impl TouchGesture {
                         dy.abs() * AXIS_LOCK_RATIO > dx.abs(),
                     ),
                     samples: VecDeque::new(),
+                    scrolled: false,
                 }
             } else {
                 State::Idle
@@ -220,6 +234,7 @@ impl TouchGesture {
                 last,
                 axes,
                 samples,
+                scrolled,
                 ..
             } if *last != pos => {
                 let dx = if axes.0 { pos.x - last.x } else { 0.0 };
@@ -232,7 +247,7 @@ impl TouchGesture {
                 {
                     samples.pop_front();
                 }
-                tree.dispatch_pan(*target, *start, dx, dy);
+                *scrolled |= tree.dispatch_pan(*target, *start, dx, dy);
             }
             _ => {}
         }

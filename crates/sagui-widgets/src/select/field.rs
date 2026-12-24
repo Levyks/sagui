@@ -4,6 +4,7 @@
 use super::{chips::Strip, search::Editor};
 use crate::rich_text::{TextTrimming, trim_line};
 use rustc_hash::FxHashSet;
+use sagui_core::tree::TextInputState;
 use sagui_core::{
     event::{Event, Key, Modifiers, MouseButton, Propagation},
     geometry::{BoxConstraints, Point, Rect, Size},
@@ -476,6 +477,10 @@ impl Widget for SelectField {
         (true, true)
     }
 
+    fn text_input_state(&self) -> Option<TextInputState<'_>> {
+        self.editor.as_ref()?.input_state()
+    }
+
     fn ime_cursor_area(&self, _: Rect) -> Option<Rect> {
         self.editor
             .as_ref()
@@ -580,6 +585,14 @@ impl Widget for SelectField {
                 Propagation::Stop
             }
             Event::Ime(_) if focused && self.editor.is_some() => self.edit(cx, event, state),
+            Event::ReplaceText { ref text, .. } if focused && self.editor.is_some() => {
+                let typed = !text.is_empty();
+                let taken = self.edit(cx, event, state);
+                if typed {
+                    self.show(cx);
+                }
+                taken
+            }
             Event::FocusLost => {
                 self.highlighted = None;
                 self.edit(cx, event, state);
