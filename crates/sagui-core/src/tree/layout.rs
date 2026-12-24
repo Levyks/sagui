@@ -158,7 +158,7 @@ impl UiTree {
     pub fn reveal_ime_caret(&mut self, visible: Rect) -> bool {
         let before = self.ime_cursor_area();
         if let (Some(id), Some(_)) = (self.focused, before) {
-            self.reveal(self.viewport, id, Some(visible));
+            self.reveal_around(self.viewport, id, Some(visible));
         }
         self.ime_cursor_area() != before
     }
@@ -166,11 +166,11 @@ impl UiTree {
     /// Scrolls every area around the focused `id` to show it, innermost first,
     /// laying out between them so that each sees where the last one left it.
     fn reveal_focused(&mut self, viewport: Size, id: NodeId) {
-        self.reveal(viewport, id, None);
+        self.reveal_around(viewport, id, None);
     }
 
     /// Shows the focused node, or with `visible` its caret within that.
-    fn reveal(&mut self, viewport: Size, id: NodeId, visible: Option<Rect>) {
+    fn reveal_around(&mut self, viewport: Size, id: NodeId, visible: Option<Rect>) {
         /// Room kept around the control, if the area has it to spare.
         const MARGIN: f64 = 8.0;
         fn inside(view: (f64, f64), span: (f64, f64)) -> bool {
