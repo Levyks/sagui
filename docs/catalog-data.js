@@ -186,7 +186,7 @@ tool_bar((
       {
         label: "Muted",
         slot: 10,
-        code: `label("Secondary helper text rendered with theme.muted_text.").muted()`
+        code: `label("Secondary helper text rendered with theme.colors.muted.").muted()`
       }
     ]
   },
@@ -567,7 +567,7 @@ image_view(img)
         label: "Default",
         slot: 32,
         code: `canvas(420.0, 140.0, |cx, bounds| {
-    let accent = cx.theme().accent;
+    let accent = cx.theme().colors.accent;
     cx.draw_line(
         Point::new(bounds.x0 + 20.0, bounds.y1 - 24.0),
         Point::new(bounds.x1 - 20.0, bounds.y0 + 24.0),

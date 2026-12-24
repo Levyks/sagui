@@ -1,0 +1,119 @@
+# Theming
+
+A `Theme` holds the colours, sizes and text styles of the application. It is a
+small `Copy` value, so you build one, pass it around and compare it.
+
+## Presets and modifiers
+
+| Constructor | Look |
+| --- | --- |
+| `Theme::indigo()` | The default: near-black main button, purple for what is checked, selected or focused |
+| `Theme::windows()` | Windows 11: blue main button, smaller corners, stronger input bottom edge |
+
+Both start light. Chain what you want to change, in any order:
+
+```rust,ignore
+let theme = Theme::indigo()
+    .dark()                  // or .light()
+    .accent(Accent::Blue)    // Indigo, Blue, Purple, Pink, Red, Orange,
+                             // Amber, Green, Teal, Cyan or Custom(color)
+    .radius(10.0)            // control corners; containers and checkboxes follow
+    .density(Density::Touch); // Compact 26, Comfortable 32, Touch 44 DIP
+```
+
+`.accent` replaces the accent, its text, selection, pill and focus colours in
+both modes; in the Windows theme the main button follows too. `Indigo` and
+`Blue` are tuned by hand. Other accents are derived so that text keeps a
+contrast of at least 4.5:1, so a very light colour is darkened in light mode and
+a very dark one is lightened in dark mode.
+
+## Applying it
+
+```rust,ignore
+// Follows the operating system's light/dark setting, also while running.
+App::new().theme(Theme::windows())
+
+// Always dark.
+App::new().theme(Theme::indigo()).theme_mode(ThemeMode::Dark)
+
+// The application decides: a signal, memo or closure is used as is.
+let dark = signal(false);
+App::new().theme(move || {
+    if dark.get() {
+        Theme::indigo().dark()
+    } else {
+        Theme::indigo()
+    }
+})
+```
+
+With a fixed `Theme`, `theme_mode` (default `ThemeMode::System`) chooses the
+colours, even if the theme you pass is already `.dark()`. A signal or closure
+always wins over the operating system. The native title bar follows the theme's
+`dark` flag.
+
+`theme_scope(theme, view)` restyles one part of the window.
+
+## Changing single values
+
+```rust,ignore
+let theme = Theme::indigo().configure(|t| {
+    t.button.radius = 0.0;
+    t.colors.window = Color::from_hex(0xF4F1EA);
+});
+```
+
+Nothing is recomputed from an edit, so put `configure` last. Changing between
+light and dark (by `.dark()`, `.light()` or by following the system) loads the
+colours of that mode again, which drops colour edits; size edits stay. If you
+need your own colours in both modes, pass a closure to `App::theme` and set them
+there according to `dark`.
+
+For one button, `.style` receives the finished style:
+
+```rust,ignore
+button("Flat").style(|style, _theme, _flags| ButtonStyle {
+    radius: 0.0,
+    ..style
+})
+```
+
+## Tokens
+
+- `theme.colors`: `window`, `surface`, `surface_raised`, `hover`, `pressed`,
+  `text`, `muted`, `disabled_text`, `disabled_fill`, `hairline` (containers),
+  `control` (checkbox, radio, switch outlines), `field` and `field_bottom`
+  (inputs), `accent`, `on_accent`, `accent_ink`, `selection`,
+  `selection_inactive`, `pill`, `on_pill`, `primary` (and `_hover`, `_pressed`),
+  `on_primary`, `danger`, `success`, `warning` (each with a `_soft` background),
+  `focus_ring`, `focus_soft`, `tree_line`, `track`, `scrollbar`, `shadow`,
+  `scrim`.
+- `theme.metrics`: shared heights, icon and checkbox size, corner radii, gaps
+  and window padding.
+- `theme.typography`: `title`, `heading`, `body`, `label`, `caption`, `code`,
+  each with size, line height and weight.
+- `theme.button`, `input`, `check`, `container`, `row`, `floating`: sizes that
+  belong to one kind of widget.
+
+`metrics` and the per-widget groups are filled together by the presets,
+`.radius` and `.density`. Editing one by hand does not change the other.
+
+## Text
+
+`label` and `text_block` take `.title()`, `.heading()`, `.field_label()`,
+`.description()`, `.caption()` and `.code()`, and the colours `.muted()`,
+`.danger()`, `.warning()` and `.success()`. They follow the theme when it
+changes. `.font_size`, `.font_weight` and `.color` override them.
+`text_block` and `markup_text_block` also take `.padding`.
+
+## Custom widgets
+
+`PaintCx::theme()` and `TreeLayoutCx::theme()` return the theme in effect,
+including any `theme_scope`:
+
+```rust,ignore
+fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
+    let theme = cx.theme();
+    cx.fill_rect(bounds, theme.colors.surface);
+}
+```

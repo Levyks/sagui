@@ -55,6 +55,7 @@ fn increments() {
 | [Getting started](docs/getting-started.md) | ten-minute tutorial: signals, memos, effects, keyed collections, layout rules |
 | [Migration to 0.4](docs/migration-0.4.md) | breaking changes, typed styles, shared actions and worker communication |
 | [Forms](docs/forms.md) | validation, reset, live field projections and optional derives |
+| [Theming](docs/theming.md) | presets, accent, density, system light/dark, tokens and text presets |
 | [Data controls](docs/data-controls.md) | typed tables, lists, selection and virtualization |
 | [Checkable trees](docs/tree.md) | mixed states, cascading, lazy loading and custom rows |
 | [Rendering](docs/rendering.md) | backend contracts, damage, supported operations and text limits |
