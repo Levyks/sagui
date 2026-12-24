@@ -3,6 +3,7 @@
 //! has, so that whatever a widget paints on its own account stands out.
 #![cfg(feature = "headless")]
 
+use sagui::core::command::KeyChord;
 use sagui::core::render::{Icon, PathGeometry, RenderCommand};
 use sagui::headless::TestApp;
 use sagui::prelude::*;
@@ -602,6 +603,15 @@ fn cases() -> Vec<Case> {
                 )]),
             )
             .frame_height(400.0)
+        }),
+        plain("command_palette", || {
+            command_palette()
+                .group(
+                    "File",
+                    [action("Save").shortcut(KeyChord::ctrl(Key::Char('s')))],
+                )
+                .actions([action("Off").enabled(false), action("Settings")])
+                .open(signal(true))
         }),
         plain("dev_tools_overlay", || {
             dev_tools_overlay(true, label("app")).frame_height(800.0)

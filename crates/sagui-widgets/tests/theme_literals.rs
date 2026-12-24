@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 /// Literals that are right as they are: file, what the line contains, and why.
 const ALLOWED: &[(&str, &str, &str)] = &[
+    // No colour at all.
+    ("button.rs", "Color::rgba(0, 0, 0, 0)", "transparent"),
     // Black or white, whichever reads on a fill: see `Theme::foreground_on`.
     ("button.rs", "if ink == Color::WHITE", "contrast ink"),
     ("button.rs", "Color::BLACK", "away from the ink"),
