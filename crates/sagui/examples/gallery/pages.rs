@@ -128,11 +128,7 @@ fn actions(toasts: Toasts, search: RwSignal<bool>) -> impl View {
             line![
                 toggle_button("Bold", bold),
                 toggle_button("Italic", italic),
-                button_group((
-                    button("Cut").quiet(),
-                    button("Copy").quiet(),
-                    button("Paste").quiet()
-                )),
+                button_group((button("Cut"), button("Copy"), button("Paste"))),
             ]
         ),
         section(
