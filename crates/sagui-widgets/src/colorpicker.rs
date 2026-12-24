@@ -1,3 +1,4 @@
+use crate::scroll::scroll_viewer;
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
@@ -115,14 +116,16 @@ impl View for ColorPicker {
 impl ColorPickerWidget {
     fn open_picker(&self, cx: &mut Cx<'_>) {
         let (h, s, v) = rgb_to_hsv(self.cached);
-        cx.popup(ColorPopupWidget {
+        // It scrolls in a window too short for it.
+        let panel = ColorPopupWidget {
             color: self.color,
             hue: h,
             sat: s,
             val: v,
             drag_mode: DragMode::None,
-        })
-        .open();
+        };
+        let width = ColorPopupWidget::WIDTH;
+        cx.popup(scroll_viewer(panel).frame_width(width)).open();
     }
 }
 
@@ -269,6 +272,7 @@ impl ColorPopupWidget {
     const SV_SIZE: f64 = 160.0;
     const HUE_H: f64 = 16.0;
     const SWATCH_H: f64 = 20.0;
+    const WIDTH: f64 = Self::PAD * 2.0 + Self::SV_SIZE;
 
     fn sv_rect(bounds: Rect) -> Rect {
         Rect::from_origin_size(
@@ -313,7 +317,7 @@ impl Widget for ColorPopupWidget {
         _constraints: BoxConstraints,
     ) -> Size {
         Size::new(
-            Self::PAD * 2.0 + Self::SV_SIZE,
+            Self::WIDTH,
             Self::PAD * 2.0 + Self::SV_SIZE + 8.0 + Self::HUE_H + 8.0 + Self::SWATCH_H,
         )
     }

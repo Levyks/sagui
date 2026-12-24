@@ -5,7 +5,7 @@ use sagui_core::accesskit::Role;
 use sagui_core::reactive::{RwSignal, signal};
 use sagui_widgets::{
     MenuItem, MessageButton, MessageButtonRole, PromptIconKind, SimpleDate, button, context_menu,
-    date_picker, dialog, message_box_view, select, text_box, vstack,
+    date_picker, dialog, dyn_view, message_box_view, select, show, text_box, vstack,
 };
 
 fn key(ui: &mut TestHarness, key: Key) {
@@ -148,7 +148,7 @@ fn pickers_inside_a_dialog_keep_it_open() {
     assert_eq!(chosen.get(), Some("Row 1"));
     assert!(open.get());
     ui.by_test_id("date").click();
-    assert_eq!(ui.tree.has_open_popups(), true);
+    assert!(ui.has_open_popups());
     key(&mut ui, Key::Escape);
     assert!(
         open.get() && ui.has_open_popups(),
@@ -222,4 +222,56 @@ fn dialog_is_usable_in_a_small_window() {
     ui.wheel_at(Point::new(160., 100.), 0., -100.);
     ui.by_role(Role::Button).name("last").click();
     assert!(done.get());
+}
+
+#[test]
+fn a_dialog_whose_view_is_hidden_or_removed_closes_cleanly() {
+    let (shown, mounted) = (signal(true), signal(true));
+    let open = signal(true);
+    let mut ui = TestHarness::new(vstack((
+        show(shown, dialog(open, || button("hidden one"))),
+        dyn_view(
+            move || mounted.get(),
+            move |&mounted| {
+                mounted.then(|| {
+                    // Both signals die with this view.
+                    let local = signal(true);
+                    let flags = signal((true, 0));
+                    let second = flags.slice(|f| &f.0, |f| &mut f.0);
+                    vstack((
+                        dialog(local, || button("local one")),
+                        dialog(second, || button("sliced one")),
+                    ))
+                })
+            },
+        ),
+    )))
+    .with_size(400., 300.);
+    ui.pump_frame();
+    mounted.set(false);
+    ui.pump_frame();
+    shown.set(false);
+    ui.pump_frame();
+    assert!(!ui.has_open_popups());
+    assert!(!open.get());
+}
+
+#[test]
+fn losing_window_focus_keeps_dialogs() {
+    let open = signal(true);
+    let rows = signal(vec!["Row 0", "Row 1"]);
+    let mut ui = TestHarness::new(vstack((dialog(open, move || {
+        select(rows, |r| *r).label(|r| *r).test_id("select")
+    }),)))
+    .with_size(400., 300.);
+    ui.pump_frame();
+    ui.by_test_id("select").click();
+    ui.by_role(Role::ListBoxOption)
+        .name("Row 0")
+        .expect_visible();
+    ui.tree.dismiss_popups();
+    ui.pump_frame();
+    ui.by_role(Role::ListBoxOption).expect_count(0);
+    assert!(open.get());
+    ui.by_role(Role::Dialog).expect_visible();
 }

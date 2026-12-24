@@ -1,3 +1,4 @@
+use crate::scroll::scroll_viewer;
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
@@ -132,14 +133,16 @@ impl View for DatePicker {
 impl DatePickerWidget {
     fn open_calendar(&self, cx: &mut Cx<'_>) {
         let current = self.cached;
-        cx.popup(CalendarPopupWidget {
+        // It scrolls in a window too short for it.
+        let calendar = CalendarPopupWidget {
             locale: self.locale.clone(),
             date: self.date,
             view_year: current.year,
             view_month: current.month,
             hovered_day: None,
-        })
-        .open();
+        };
+        let width = CalendarPopupWidget::WIDTH;
+        cx.popup(scroll_viewer(calendar).frame_width(width)).open();
     }
 }
 
@@ -270,6 +273,7 @@ impl CalendarPopupWidget {
     const HEADER_H: f64 = 28.0;
     const WEEKDAY_H: f64 = 20.0;
     const CELL: f64 = 28.0;
+    const WIDTH: f64 = Self::PAD * 2.0 + Self::CELL * 7.0;
 
     fn prev_month(&mut self) {
         if self.view_month == 1 {
@@ -330,7 +334,7 @@ impl Widget for CalendarPopupWidget {
         _constraints: BoxConstraints,
     ) -> Size {
         Size::new(
-            Self::PAD * 2.0 + Self::CELL * 7.0,
+            Self::WIDTH,
             Self::PAD * 2.0 + Self::HEADER_H + Self::WEEKDAY_H + Self::CELL * 6.0,
         )
     }

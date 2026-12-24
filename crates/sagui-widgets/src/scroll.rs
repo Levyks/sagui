@@ -389,6 +389,9 @@ impl ScrollViewerWidget {
 }
 
 impl Widget for ScrollViewerWidget {
+    fn scrolls_when_short(&self) -> bool {
+        true
+    }
     fn scroll_to_rect(&mut self, viewport: Rect, target: Rect) -> bool {
         fn delta(lo: f64, hi: f64, start: f64, end: f64) -> f64 {
             if start < lo {

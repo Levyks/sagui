@@ -692,6 +692,9 @@ impl<T, K: Clone + Eq + Hash> Panel<T, K> {
 }
 
 impl<T, K: Clone + Eq + Hash> Widget for Panel<T, K> {
+    fn scrolls_when_short(&self) -> bool {
+        true
+    }
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
     }

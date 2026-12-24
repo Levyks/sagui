@@ -8,7 +8,7 @@ use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, Bind, Binding};
+use sagui_core::reactive::{self, Bind, Binding, RwSignal, signal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{
     Cx, Dismiss, NodeFlags, PopupFocus, PopupHandle, PopupOptions, TreeLayoutCx, UiTree, View,
@@ -51,6 +51,8 @@ struct Handlers {
 
 pub struct Dialog<V> {
     open: Binding<bool>,
+    /// Lives as long as the scope that declared the dialog, and so `open`.
+    alive: RwSignal<()>,
     content: Rc<dyn Fn() -> V>,
     title: Option<TextSource>,
     width: f64,
@@ -78,6 +80,7 @@ pub fn dialog<V: View + 'static>(
 ) -> Dialog<V> {
     Dialog {
         open: open.bind(),
+        alive: signal(()),
         content: Rc::new(content),
         title: None,
         width: 360.0,
@@ -164,7 +167,14 @@ impl<V: View + 'static> Widget for Host<V> {
         if self.handle.is_some_and(|h| tree.is_popup_open(h)) {
             return false;
         }
+        let (open, alive) = (self.dialog.open.clone(), self.dialog.alive);
         let options = PopupOptions::new()
+            // Closed by anything else, such as its place being hidden.
+            .on_close(move |_| {
+                if alive.is_alive() && open.get() {
+                    open.set(false);
+                }
+            })
             .modal()
             .fill_window()
             .focus(PopupFocus::MoveInside)
@@ -205,12 +215,6 @@ impl View for Built {
 impl<V: View> View for Content<V> {
     fn build(self, tree: &mut UiTree) -> NodeId {
         tree.mount(|tree| {
-            let open = self.open.clone();
-            reactive::on_cleanup(move || {
-                if open.get() {
-                    open.set(false);
-                }
-            });
             let outer = BUILDING.replace(true);
             let outer_offer = OFFERED.take();
             let body = (self.content)().build(tree);

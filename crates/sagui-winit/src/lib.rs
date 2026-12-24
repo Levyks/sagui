@@ -1520,7 +1520,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             }
             WindowEvent::Focused(false) => {
                 if self.tree.has_open_popups() {
-                    self.tree.close_popups();
+                    self.tree.dismiss_popups();
                     if let Some(w) = &self.window {
                         w.request_redraw();
                     }

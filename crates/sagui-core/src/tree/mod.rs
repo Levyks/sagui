@@ -356,6 +356,13 @@ pub trait Widget: 'static {
         true
     }
 
+    /// Whether this widget scrolls its content when given less height than it wants.
+    /// A popup rooted at such a widget shrinks when neither side of its anchor has
+    /// room; other popups slide over the anchor instead of being cut off.
+    fn scrolls_when_short(&self) -> bool {
+        false
+    }
+
     /// Test foreground chrome painted over children before descending into them.
     fn hit_test_overlay(&self, _bounds: Rect, _position: Point) -> bool {
         false

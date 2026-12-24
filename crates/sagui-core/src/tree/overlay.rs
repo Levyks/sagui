@@ -533,6 +533,29 @@ impl UiTree {
         self.close_overlays(&mine, CloseReason::Closed);
     }
 
+    /// Closes what a press outside would: every popup with [`Dismiss::Light`] that
+    /// is not modal and holds no modal popup. Hosts call it when the window loses focus.
+    pub fn dismiss_popups(&mut self) {
+        let mut keep: SmallVec<[PopupHandle; 2]> = SmallVec::new();
+        for o in self.overlays.iter().rev() {
+            if o.options.modal || keep.contains(&o.handle) {
+                keep.extend(o.parent);
+            }
+        }
+        let light: SmallVec<[PopupHandle; 4]> = self
+            .overlays
+            .iter()
+            .filter(|o| {
+                !o.options.modal
+                    && !keep.contains(&o.handle)
+                    && (o.is_passive() || o.options.dismiss == Dismiss::Light)
+            })
+            .map(|o| o.handle)
+            .collect();
+        self.close_overlays(&light, CloseReason::OutsidePress);
+    }
+
+    /// Closes every popup, dialogs included.
     pub fn close_popups(&mut self) {
         let all: SmallVec<[PopupHandle; 4]> = self
             .overlays
@@ -819,6 +842,7 @@ impl UiTree {
 
         let max_w = (viewport.width - 2.0 * MARGIN).max(0.0);
         let max_h = (viewport.height - 2.0 * MARGIN).max(0.0);
+        let capped = o.max_height.is_some();
         let max_h = o.max_height.map_or(max_h, |h| h.min(max_h));
         let (min_w, max_w) = if o.match_width {
             let w = anchor.width().min(max_w);
@@ -850,19 +874,22 @@ impl UiTree {
             Side::Left => (Side::Right, before, after),
         };
         let vertical = matches!(side, Side::Bottom | Side::Top);
+        let scrolls = capped
+            || self.nodes[node]
+                .widget
+                .as_ref()
+                .is_some_and(|w| w.scrolls_when_short());
         let length = if vertical { size.height } else { size.width };
         if length > room + 0.5 {
             if length <= other + 0.5 {
                 side = opposite;
-            } else if vertical && !pointlike && room.max(other) >= MIN_SHRUNK {
+            } else if vertical && scrolls && !pointlike && room.max(other) >= MIN_SHRUNK {
                 if other > room {
                     side = opposite;
                 }
                 let shrunk =
                     BoxConstraints::new(Size::new(min_w, 0.0), Size::new(max_w, room.max(other)));
                 size = self.measure_node(node, shrunk);
-            } else if pointlike && vertical && other >= 0.0 {
-                side = opposite;
             }
         }
 

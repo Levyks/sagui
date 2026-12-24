@@ -7,7 +7,8 @@ use sagui_core::tree::{
     CloseReason, Cx, Dismiss, ExternalPopupRequest, PopupFocus, PopupHandle, Side, UiTree,
 };
 use sagui_widgets::{
-    MenuItem, PopupPlacement, button, context_menu, popup, scroll_viewer, text_box, tooltip, vstack,
+    MenuItem, PopupPlacement, SimpleDate, button, color_picker, context_menu, date_picker, popup,
+    scroll_viewer, text_box, tooltip, vstack,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -409,4 +410,25 @@ fn external_popups_are_requested_from_the_host() {
         tree.take_external_popup_requests()[..],
         [ExternalPopupRequest::Open { .. }]
     ));
+}
+
+#[test]
+fn fixed_pickers_scroll_in_a_small_window() {
+    let date = signal(SimpleDate::new(2026, 3, 10));
+    let mut ui = TestHarness::new(vstack((
+        date_picker(date).test_id("date"),
+        color_picker(signal(sagui_core::color::Color::WHITE)),
+    )))
+    .with_size(320., 200.);
+    ui.by_test_id("date").click();
+    let popup = ui.by_role(Role::ScrollView).bounds();
+    assert!(popup.y0 >= 0. && popup.y1 <= 200., "{popup:?}");
+    ui.wheel_at(popup.center(), 0., -100.);
+    // The last week is in view now; pick a day in it.
+    ui.click_at(Point::new(
+        popup.x0 + 10. + 28. * 1.5,
+        popup.y1 - 10. - 28. * 1.5,
+    ));
+    assert!(date.get().day > 20, "{:?}", date.get());
+    assert!(!ui.has_open_popups());
 }

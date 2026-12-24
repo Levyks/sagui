@@ -499,6 +499,12 @@ mod data_tests;
 
 #[cfg(all(test, feature = "a11y"))]
 mod dialog_tests;
+
+#[cfg(all(test, feature = "a11y"))]
 mod popup_layer_tests;
+
+#[cfg(all(test, feature = "a11y"))]
 mod popup_placement_tests;
+
+#[cfg(all(test, feature = "a11y"))]
 mod popup_tests;

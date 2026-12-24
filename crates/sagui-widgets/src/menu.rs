@@ -474,6 +474,9 @@ impl PopupMenuWidget {
 }
 
 impl Widget for PopupMenuWidget {
+    fn scrolls_when_short(&self) -> bool {
+        true
+    }
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         if !self.source_items.is_dynamic() {
             return (false, FxHashSet::default());
