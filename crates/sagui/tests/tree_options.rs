@@ -117,7 +117,7 @@ fn a_remote_tree_shows_the_applications_loading_and_failed_views() {
     assert_eq!(asked.borrow().len(), 1);
 }
 
-/// The recipe in docs/tree.md for a search with the application's own filter.
+/// The recipe in crates/sagui/docs/tree.md for a search with the application's own filter.
 #[test]
 fn an_effect_starts_a_new_search_at_the_top() {
     let query = signal(String::new());
