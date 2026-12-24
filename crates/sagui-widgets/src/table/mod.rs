@@ -27,7 +27,7 @@ pub use column::Column;
 pub use edit::CellEditor;
 pub use state::{TableSelection, TableState, table_state};
 
-use crate::engine::{Engine, IntoSource, Row};
+use crate::engine::{Engine, IntoSource, Row, SelectedKeys, Selection};
 use crate::scroll::{ScrollHandle, ScrollLink};
 use crate::{CheckState, MenuItem};
 use column::{Data, Kind, Spec};
@@ -53,7 +53,7 @@ pub struct Table<T: 'static, K: 'static> {
     columns: Vec<Column<T>>,
     state: Option<TableState>,
     single: Option<Binding<Option<K>>>,
-    multi: Option<Binding<HashSet<K>>>,
+    multi: Option<Selection<K>>,
     /// A function pointer, so that only `.selection()` links its code.
     matching: Option<MakePicks<T, K>>,
     filter: Option<Predicate<T>>,
@@ -169,8 +169,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
 
     /// Any number of rows. Ctrl toggles one, Shift takes a range in the order
     /// shown.
-    pub fn selected_many(mut self, value: impl Bind<HashSet<K>>) -> Self {
-        self.multi = Some(value.bind());
+    pub fn selected_many<C: SelectedKeys<K>>(mut self, value: impl Bind<C>) -> Self {
+        self.multi = Some(C::selection(value.bind()));
         self
     }
 
@@ -392,7 +392,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
                 None => {
                     // Check boxes need somewhere to keep several rows.
                     let multi = self.multi.or_else(|| {
-                        (has_check && self.single.is_none()).then(|| signal(HashSet::new()).bind())
+                        (has_check && self.single.is_none())
+                            .then(|| Selection::Set(signal(HashSet::new()).bind()))
                     });
                     Box::new(picks::Chosen::new(self.single, multi, || signal(None)))
                 }
