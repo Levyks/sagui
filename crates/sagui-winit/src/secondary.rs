@@ -67,6 +67,8 @@ impl WinitAppHandler {
         let Ok(window) = event_loop.create_window(attrs) else {
             return;
         };
+        self.follow_os_theme(window.theme());
+        tree.set_theme(self.tree.theme());
         let window = Arc::new(window);
         #[cfg(feature = "a11y")]
         let a11y_adapter = accesskit_winit::Adapter::with_event_loop_proxy(

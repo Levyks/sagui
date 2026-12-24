@@ -126,8 +126,16 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
         if app.initialized {
             return;
         }
+        // Without an `App::theme` signal the tree starts on the OS theme,
+        // whatever it held before the first window existed.
+        app.tree.set_theme(Theme {
+            window_bg: sagui_core::color::Color::from_hex(0x123456),
+            ..Theme::LIGHT
+        });
         app.resumed(el);
         let main = app.window.as_ref().expect("main window");
+        let os = main.theme().expect("Windows reports a theme");
+        assert_eq!(app.tree.theme(), builtin(os), "startup theme");
         assert_eq!(main.is_visible(), Some(false));
         let id = main.id();
         app.window_event(el, id, WindowEvent::RedrawRequested);
@@ -266,6 +274,12 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
         app.request_reactive_redraws();
         app.window_event(el, child, WindowEvent::RedrawRequested);
         assert_eq!(app.secondary_windows[0].tree.theme(), Theme::DARK);
+        // An OS change reaches every window, whichever one reports it.
+        for os in [winit::window::Theme::Light, winit::window::Theme::Dark] {
+            app.window_event(el, child, WindowEvent::ThemeChanged(os));
+            assert_eq!(app.tree.theme(), builtin(os));
+            assert_eq!(app.secondary_windows[0].tree.theme(), builtin(os));
+        }
 
         for id in [main, child] {
             let frame = |app: &WinitAppHandler| {
@@ -375,6 +389,29 @@ fn hidden_native_window_lifecycle() {
     assert!(fixture.completed);
     drop(fixture);
 
+    let custom = Theme {
+        window_bg: sagui_core::color::Color::from_hex(0x123456),
+        ..Theme::LIGHT
+    };
+    let theme = sagui_core::reactive::signal(custom);
+    let mut bound = BoundThemeCase {
+        app: WinitAppHandler::new(
+            AppConfig {
+                theme: Some(theme),
+                ..AppConfig::default()
+            },
+            Some(Box::new(|tree| Probe::Secondary.build(tree))),
+            vec![RenderBackend::Software],
+            event_loop.create_proxy(),
+        ),
+        theme,
+        completed: false,
+    };
+    bound.app.hidden = true;
+    event_loop.run_app_on_demand(&mut bound).unwrap();
+    assert!(bound.completed);
+    drop(bound);
+
     // The tray exit callback uses this exact dispatcher route, with no OS
     // tray icon or interactive dialog needed to test shutdown.
     let mut exit_case = ShutdownCase {
@@ -408,6 +445,64 @@ fn hidden_native_window_lifecycle() {
     windowless.app.hidden = true;
     event_loop.run_app_on_demand(&mut windowless).unwrap();
     assert!(windowless.app.initialized && windowless.app.window.is_none());
+}
+
+fn builtin(os: winit::window::Theme) -> Theme {
+    match os {
+        winit::window::Theme::Dark => Theme::DARK,
+        winit::window::Theme::Light => Theme::LIGHT,
+    }
+}
+
+/// An app that supplied `App::theme(signal)`.
+struct BoundThemeCase {
+    app: WinitAppHandler,
+    theme: RwSignal<Theme>,
+    completed: bool,
+}
+
+impl ApplicationHandler<TrayUserEvent> for BoundThemeCase {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        let app = &mut self.app;
+        if app.initialized {
+            return;
+        }
+        app.resumed(el);
+        app.spawn_secondary_window(
+            el,
+            sagui_core::tree::NewWindowRequest {
+                title: "Detail".into(),
+                size: Size::new(240., 160.),
+                builder: Box::new(|tree| Probe::Secondary.build(tree)),
+            },
+        );
+        app.spawn_popup_window(
+            el,
+            Box::new(|tree| Probe::Popup.build(tree)),
+            PhysicalPosition::new(1, 1),
+            false,
+            false,
+            false,
+        );
+        let main = app.window.as_ref().unwrap().id();
+        let check = |app: &WinitAppHandler, expected: Theme| {
+            assert_eq!(app.tree.theme(), expected, "main");
+            assert_eq!(app.secondary_windows[0].tree.theme(), expected, "secondary");
+            assert_eq!(app.tray_popups[0].tree.theme(), expected, "popup");
+        };
+        let child = app.secondary_windows[0].window.id();
+        let popup = app.tray_popups[0].window.id();
+        check(app, self.theme.get_untracked());
+        for os in [winit::window::Theme::Light, winit::window::Theme::Dark] {
+            for id in [main, child, popup] {
+                app.window_event(el, id, WindowEvent::ThemeChanged(os));
+                check(app, self.theme.get_untracked());
+            }
+        }
+        self.completed = true;
+        el.exit();
+    }
+    fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
 }
 
 struct ShutdownCase {
