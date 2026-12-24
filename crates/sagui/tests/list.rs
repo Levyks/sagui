@@ -1201,3 +1201,19 @@ fn a_header_the_keyboard_reaches_is_scrolled_into_sight() {
         Some(false)
     );
 }
+
+#[test]
+fn a_heading_that_closes_is_tall_enough_to_tap() {
+    use sagui::core::style::{Density, Theme};
+    let mut ui = TestApp::builder()
+        .size(300, 300)
+        .theme(Theme::indigo().density(Density::Touch))
+        .mount(|| {
+            list(people(6), |p| p.id)
+                .label(|p| &p.name)
+                .group_by(|p| p.team)
+                .collapsible_groups()
+        });
+    let header = ui.by_role(Role::Button).name("Red").bounds();
+    assert!(header.height() >= 44., "{header:?}");
+}

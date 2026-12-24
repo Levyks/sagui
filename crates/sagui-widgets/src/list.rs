@@ -361,6 +361,11 @@ impl ListPane {
         self.row_height = row_height;
         self.rows.header =
             f64::from(theme.typography.label.line_height + 2. * theme.metrics.gap_label);
+        if self.fold.is_some() {
+            // A heading that is clicked is a target like any row of a menu.
+            let target = f64::from(theme.floating.row_height);
+            self.rows.header = self.rows.header.max(target);
+        }
         self.rows.padding = f64::from(theme.row.padding_x);
         self.rows.lead = if self.model.checks() {
             Self::check_room(theme)
