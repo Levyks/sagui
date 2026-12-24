@@ -478,11 +478,12 @@ impl<V: View> View for FormField<V> {
             let marker = crate::label::localized_label(Message::RequiredMarker).muted();
             title = hstack((title, marker)).gap(gap).boxed();
         }
-        let id = vstack((title, Built(control)))
+        let mut column = vstack((title, Built(control)))
             .gap(gap)
             .stretch()
-            .fill_width()
-            .build(tree);
+            .fill_width();
+        column.control_child = Some(1);
+        let id = column.build(tree);
         self.modifiers.apply(tree, id)
     }
 }
@@ -569,16 +570,25 @@ impl<T: Clone + PartialEq + 'static, V: View> View for FormControl<T, V> {
                 self.control.bind_ref(root).build(tree)
             }
         };
-        let id = self
-            .options
-            .insert_with_children(tree, self.value, FieldBody, smallvec![child]);
+        let id = self.options.insert_with_children(
+            tree,
+            self.value,
+            FieldBody::default(),
+            smallvec![child],
+        );
         self.modifiers.apply(tree, id)
     }
 }
 
 /// The node around a custom control: it carries the field's semantics.
-struct FieldBody;
+#[derive(Default)]
+struct FieldBody {
+    control: Option<(f64, f64)>,
+}
 impl Widget for FieldBody {
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        self.control.unwrap_or((0.0, size.height))
+    }
     fn prefers_fill_width(&self) -> bool {
         true
     }
@@ -588,7 +598,13 @@ impl Widget for FieldBody {
         children: &[NodeId],
         c: BoxConstraints,
     ) -> Size {
-        cx.measure_child(children[0], c)
+        let size = cx.measure_child(children[0], c);
+        let (top, height) = cx.control_box(children[0], size);
+        // A view of several rows with no control of its own: its first row.
+        let row = f64::from(cx.theme().metrics.control_height);
+        let tall = top == 0. && height >= size.height && height > row;
+        self.control = Some((top, if tall { row } else { height }));
+        size
     }
     fn paint(&self, _: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {}
     #[cfg(feature = "a11y")]
@@ -1511,11 +1527,12 @@ impl<I: Widget + ?Sized> Widget for InputControl<I> {
         let mut size = self.inner.measure(cx, children, room(self.top));
         // Along a row nothing limits the width, and a message must not push the
         // neighbours away: it wraps under the control, or a little wider than it.
-        let offered = if c.max.width.is_finite() {
+        let offered = if c.max.width.is_finite() && !cx.in_line() {
             c.max.width
         } else {
             size.width
                 .max(5. * f64::from(cx.theme().metrics.control_height))
+                .min(c.max.width)
         };
         self.lines = match self.note() {
             Some((note, _)) => {
@@ -1568,6 +1585,11 @@ impl<I: Widget + ?Sized> Widget for InputControl<I> {
     }
     fn tick(&mut self, now: Duration) -> (bool, bool) {
         self.inner.tick(now)
+    }
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        let editor = self.editor_rect(Rect::from_origin_size(Point::ZERO, size));
+        let (top, height) = self.inner.control_box(editor.size());
+        (editor.y0 + top, height)
     }
     fn claims_touch_drag(&self, p: Point, dx: f64, dy: f64, b: Rect) -> bool {
         self.inner.claims_touch_drag(p, dx, dy, self.editor_rect(b))

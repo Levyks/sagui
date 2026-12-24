@@ -303,6 +303,7 @@ pub mod checkbox;
 mod clicks;
 mod collapse;
 pub mod colorpicker;
+mod control_line;
 pub mod custom_paint;
 mod fold;
 pub mod select;
