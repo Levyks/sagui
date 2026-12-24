@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 132/146 tasks. 0.4.1: 16/16, 0.5.0: 116/130 |
-| Next action | typing on a phone, then E04, E05 and E08 |
-| Last verified task | M03 |
+| Progress | 137/146 tasks. 0.4.1: 16/16, 0.5.0: 121/130 |
+| Next action | M23 to M28, then E04, E07, E08 |
+| Last verified task | E05 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -70,6 +70,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24, b75c1ae | M13 M18 | 11 alternating runs: GDI full frames equal to 0.4.1 (median difference -0.74 to +0.21 ms), Direct2D at parity, row hover 4 to 7 times cheaper; Japanese and Chinese forms drawn in software beside GDI | semibold CJK text in GDI is measured too narrow, being fixed; macOS and Linux font lists never run |
 | 2026-12-24, f408f3b | M20 | 20 new tests; Tab, typing and Escape tried in a real window; full check, size limits and unused features green | indentation on Enter and the middle click not tried with a real keyboard in the browser |
 | 2026-12-24, 09a5e1c | M03 | tried by the author in a real window on Windows: outline while hovering, one file and two files at once with their names | macOS and X11 report no pointer position, never run |
+| 2026-12-24, 2e1b782 | M19 M21 M22 B02 E05 | full check with 2,096 tests; phone typing and scrolling tried by the author on Android; Direct2D failing in a real window moves to GDI and software; comparison in docs/benchmarks.md and docs/binary-size.md | iPhone and Safari never tried; wgpu driver hang and binary size of the last merges being worked on |
 
 ## Decisions already made
 
@@ -196,7 +197,7 @@ What each widget lacks, and whether an application could add it with today's pub
 ### Baselines and size budget
 
 - [x] **B01** Capture the gallery, form, data table and permissions examples in light and dark, at 100% and 125%, on software and GDI. These are the "before" pictures.
-- [ ] **B02** Record sizes for the minimal GDI counter (1,008,128 bytes in 0.4.0), the permissions example and the license generator. Record clean and incremental build times.
+- [x] **B02** Record sizes for the minimal GDI counter (1,008,128 bytes in 0.4.0), the permissions example and the license generator. Record clean and incremental build times.
 - [x] **B03** Add a size check to CI with a limit per example. **The author wants size kept in mind and optimised, but 1 MiB is a guide, not a hard limit: a feature that is worth it may cross it.** The CI limits catch accidental growth and are raised on purpose, with a reason in the log. An app that does not use `select` search, icons or remote loading must not pay for them.
 - [x] **B04** Study the GDI path fallback, about 106 KiB. Icons, ticks and tree lines need paths, so test whether a smaller routine for short strokes can replace it in apps that use nothing else.
 
@@ -380,10 +381,10 @@ table(orders, |o| o.id)
 - [x] **M16** Move a tab from one tab strip to another (added by the author), for split groups, by dragging and with a keyboard equivalent.
 - [x] **M17** Split a `code_box` out of `MultiLineTextBox` (hard requirement of the author, 2026-12-24). The text box becomes a plain field without languages or line numbers; `code_box` has highlighting, line numbers and `.read_only(true)`, and replaces `SyntaxViewer`. Both share one engine, and a plain text box does not link the highlighter. Languages are values (`.language(syntax::JSON)`), can change at runtime and can be defined by the app; `SyntaxLanguage` goes away and a language nobody names is not in the binary. `{{placeholder}}` colouring is opt-in. A full code editor stays out of 0.5.0.
 - [x] **M18** Draw Chinese, Japanese, Korean, Thai and emoji in the software and wgpu renderers. They show empty boxes today, also for the zh-CN and ja-JP texts sagui ships, because only one font is loaded. Load a system font for missing characters on first need, at no cost to other text. Arabic and complex shaping stay out and are documented. Found on 2026-12-24.
-- [ ] **M19** Typing on phones and with input methods in the browser build (asked for by the author on 2026-12-24). A hidden text field opens the on-screen keyboard and takes composed text, since winit does not. Not done until the author has tried it on a real phone.
+- [x] **M19** Typing on phones and with input methods in the browser build (asked for by the author on 2026-12-24). A hidden text field opens the on-screen keyboard and takes composed text, since winit does not. Not done until the author has tried it on a real phone.
 - [x] **M20** `code_box` keeps the indentation on Enter and indents with Tab, with a keyboard way out, and a middle click closes a closable tab (reported by the author on 2026-12-24 from the documentation demo).
-- [ ] **M21** Fix what a real application found while moving to 0.5 (reported by the author on 2026-12-24): toasts that can be placed and inset, `segmented` that stays inside its bounds and reports overflow, suggestions that stay closed for a text that is already the suggestion, a one-row text area as tall as an input, files on the clipboard, `wrap_panel` alignment, `Memo::get_untracked` and `TestApp::radio`.
-- [ ] **M22** Move to the next renderer when Direct2D fails for good while the window is open, not only when it is created, with a way to test it and for the application to know which renderer is in use.
+- [x] **M21** Fix what a real application found while moving to 0.5 (reported by the author on 2026-12-24): toasts that can be placed and inset, `segmented` that stays inside its bounds and reports overflow, suggestions that stay closed for a text that is already the suggestion, a one-row text area as tall as an input, files on the clipboard, `wrap_panel` alignment, `Memo::get_untracked` and `TestApp::radio`.
+- [x] **M22** Move to the next renderer when Direct2D fails for good while the window is open, not only when it is created, with a way to test it and for the application to know which renderer is in use.
 - [ ] **M23** Fix what AI agents ran into while building with 0.5 (reported by the author on 2026-12-24): a click lost when leaving a field moves the button under the pointer, error text cut off under a checkbox, toasts over the buttons of a dialog in a small window. The empty line after a split word is fixed.
 - [ ] **M24** Scroll views leave room for their bar, a documented (or one step) way to centre a page of limited width, and names people look for: `memo(..)` is added.
 - [ ] **M25** Break long words after `/`, `-`, `.` and the like before splitting them at a letter, and Chinese, Japanese and Korean between characters.
@@ -397,7 +398,7 @@ table(orders, |o| o.id)
 - [x] **E02** Add a `select` example with local, multiple, grouped and slow remote sources, including failures. Test it without a window or a network.
 - [x] **E03** Run every control by keyboard only and by accessibility actions only.
 - [ ] **E04** Run the full matrix: four backends, WASM in a browser, minimum Rust version, Linux and macOS builds, minimal and headless-only consumers.
-- [ ] **E05** Compare size, build time, idle work, memory (also after long scrolling) and input delay with 0.4.0. Explain any growth and meet the B03 limits.
+- [x] **E05** Compare size, build time, idle work, memory (also after long scrolling) and input delay with 0.4.0. Explain any growth and meet the B03 limits.
 - [x] **E06** Migrate the license generator, or a copy, to 0.5.0. Record every workaround still needed and fix or schedule each one.
 - [ ] **E07** Write the 0.4 → 0.5 migration guide with compiled before and after examples, including every removed control. Update all guides and the web catalog.
 - [ ] **E08** Review open boxes and exceptions, check the packages in dependency order, set versions and tag locally. Pushing and publishing need the author's yes.
