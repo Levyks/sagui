@@ -180,6 +180,7 @@ pub mod prelude {
         window_drag_area, wrap_panel,
     };
     pub use sagui_widgets::{CheckBehavior, CheckSet, CheckState, Tree, TreeLoad, TreeRow, tree};
+    pub use sagui_widgets::{Choice, OptionState, Select, select, select_of};
     pub use sagui_widgets::{Dialog, dialog};
     pub use sagui_widgets::{
         Form, FormButton, FormField, FormState, field, reset_button, submit_button,
@@ -188,7 +189,7 @@ pub mod prelude {
     pub use sagui_widgets::{IntoSource, Query, Remote, Reply, Sort, remote};
     pub use sagui_widgets::{List, list};
     pub use sagui_widgets::{ScrollHandle, scroll_handle};
-    pub use sagui_widgets::{Select, Table, select, table};
+    pub use sagui_widgets::{Table, table};
     pub use sagui_widgets::{VirtualGrid, VirtualList, virtual_grid, virtual_list};
     pub use sagui_widgets::{breakpoints, responsive};
     pub use sagui_widgets::{
