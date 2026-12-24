@@ -10,6 +10,9 @@ homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[features]
+conformance = []
+
 [lints]
 workspace = true
 
@@ -29,3 +32,8 @@ windows = { version = "0.101", features = [
 
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
+
+sagui-gdi.workspace = true
+sagui-sw.workspace = true
+sagui-wgpu.workspace = true
+windows = { version = "0.101", features = ["Win32_Graphics_Imaging", "Win32_System_Com"] }

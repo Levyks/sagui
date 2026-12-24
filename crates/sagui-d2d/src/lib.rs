@@ -34,7 +34,9 @@ mod win32 {
     use windows::Win32::Graphics::Dxgi::Common::{
         DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
     };
-    use windows::core::HSTRING;
+    #[cfg(all(test, feature = "conformance"))]
+    use windows::Win32::Graphics::Imaging::IWICBitmap;
+    use windows::core::{HSTRING, Interface};
 
     #[inline]
     fn to_d2d_color(c: Color) -> D2D1_COLOR_F {
@@ -205,7 +207,9 @@ mod win32 {
         factory: ID2D1Factory,
         dwrite: IDWriteFactory,
         hwnd: HWND,
-        rt: Option<ID2D1HwndRenderTarget>,
+        rt: Option<windows::Win32::Graphics::Direct2D::ID2D1RenderTarget>,
+        #[cfg(all(test, feature = "conformance"))]
+        capture: Option<IWICBitmap>,
         brush: Option<ID2D1SolidColorBrush>,
         default_family: String,
         language_tag: String,
@@ -248,6 +252,8 @@ mod win32 {
                 dwrite,
                 hwnd: HWND(hwnd as *mut _),
                 rt: None,
+                #[cfg(all(test, feature = "conformance"))]
+                capture: None,
                 brush: None,
                 default_family: family.unwrap_or_else(|| "Segoe UI".to_owned()),
                 language_tag: language_tag.to_owned(),
@@ -274,6 +280,19 @@ mod win32 {
             self.rt = None;
         }
 
+        #[cfg(all(test, feature = "conformance"))]
+        pub(super) fn capture_bgra(&self) -> Vec<u8> {
+            let mut out = vec![0; self.width as usize * self.height as usize * 4];
+            unsafe {
+                self.capture
+                    .as_ref()
+                    .unwrap()
+                    .CopyPixels(std::ptr::null(), self.width * 4, &mut out)
+                    .unwrap();
+            }
+            out
+        }
+
         fn ensure_target(&mut self) -> Result<(), String> {
             if self.rt.is_some() {
                 return Ok(());
@@ -296,8 +315,40 @@ mod win32 {
                 },
                 presentOptions: D2D1_PRESENT_OPTIONS_NONE,
             };
-            let rt = unsafe { self.factory.CreateHwndRenderTarget(&rt_props, &hwnd_props) }
-                .map_err(|e| format!("CreateHwndRenderTarget failed: {e}"))?;
+            let window_target =
+                || -> Result<windows::Win32::Graphics::Direct2D::ID2D1RenderTarget, String> {
+                    let rt = unsafe { self.factory.CreateHwndRenderTarget(&rt_props, &hwnd_props) }
+                        .map_err(|e| format!("CreateHwndRenderTarget failed: {e}"))?;
+                    Ok(rt.into())
+                };
+            #[cfg(all(test, feature = "conformance"))]
+            let rt = if self.hwnd.0.is_null() {
+                use windows::Win32::{Graphics::Imaging::*, System::Com::*};
+                // Test target: same draw code, deterministic, no window capture.
+                let imaging: IWICImagingFactory = unsafe {
+                    CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
+                }
+                .map_err(|e| e.to_string())?;
+                let bitmap = unsafe {
+                    imaging.CreateBitmap(
+                        self.width,
+                        self.height,
+                        &GUID_WICPixelFormat32bppPBGRA,
+                        WICBitmapCacheOnLoad,
+                    )
+                }
+                .map_err(|e| e.to_string())?;
+                let mut props = rt_props;
+                props.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
+                let target = unsafe { self.factory.CreateWicBitmapRenderTarget(&bitmap, &props) }
+                    .map_err(|e| e.to_string())?;
+                self.capture = Some(bitmap);
+                target
+            } else {
+                window_target()?
+            };
+            #[cfg(not(all(test, feature = "conformance")))]
+            let rt = window_target()?;
             unsafe {
                 rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
                 rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
@@ -351,13 +402,15 @@ mod win32 {
             self.failure = None;
             if (self.width, self.height) != (w, h) {
                 if let Some(rt) = &self.rt
-                    && unsafe {
-                        rt.Resize(&D2D_SIZE_U {
-                            width: w,
-                            height: h,
+                    && rt
+                        .cast::<ID2D1HwndRenderTarget>()
+                        .and_then(|window| unsafe {
+                            window.Resize(&D2D_SIZE_U {
+                                width: w,
+                                height: h,
+                            })
                         })
-                    }
-                    .is_err()
+                        .is_err()
                 {
                     // Never draw a resized scene into the old, unusable target.
                     self.brush = None;
@@ -777,3 +830,6 @@ fn hidden_target_resizes_and_recovers_after_release() {
         DestroyWindow(hwnd);
     }
 }
+
+#[cfg(all(windows, test, feature = "conformance"))]
+mod conformance;
