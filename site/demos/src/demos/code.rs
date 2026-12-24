@@ -11,5 +11,6 @@ const ORDER: &str = r#"{
 }"#;
 
 pub fn view() -> impl View {
-    code_box(|| ORDER.to_owned()).language(syntax::JSON)
+    let order = signal(ORDER.to_owned());
+    code_box(order).language(syntax::JSON).accessible_label("Order")
 }
