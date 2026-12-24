@@ -3,6 +3,7 @@
 use crate::color::Color;
 use crate::reactive::{IntoReactive, ReactiveProp};
 use crate::style::{Density, FontWeight};
+use web_time::Duration;
 
 /// Colour tokens. `Theme::indigo()` and `Theme::windows()` fill them for light
 /// and dark.
@@ -111,6 +112,15 @@ pub struct Metrics {
     pub gap_section: f32,
     /// Space between the window edge and its content.
     pub window_padding: f32,
+}
+
+/// How long the short transitions take. Zero makes one instant.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MotionTokens {
+    /// A hover or press look fading out.
+    pub fade: Duration,
+    /// A switch thumb, tab underline, segment or disclosure arrow moving.
+    pub slide: Duration,
 }
 
 /// Size and weight of one text role.
@@ -298,6 +308,8 @@ pub struct Theme {
     pub row: RowTokens,
     /// Menu, popup and dialog sizes.
     pub floating: FloatingTokens,
+    /// Transition times.
+    pub motion: MotionTokens,
     preset: Preset,
     /// Light and dark colours of the chosen accent. Derived once in `accent`,
     /// so apps that never call it do not link the derivation.
@@ -322,6 +334,7 @@ impl PartialEq for Theme {
             container,
             row,
             floating,
+            motion,
             preset,
             accent_colors,
             pinned: _,
@@ -336,6 +349,7 @@ impl PartialEq for Theme {
             && container == other.container
             && row == other.row
             && floating == other.floating
+            && motion == other.motion
             && preset == other.preset
             && accent_colors == other.accent_colors
     }
@@ -432,6 +446,10 @@ impl Theme {
                 padding: 4.0,
                 row_height: 28.0,
                 row_radius: check_radius,
+            },
+            motion: MotionTokens {
+                fade: Duration::from_millis(100),
+                slide: Duration::from_millis(170),
             },
             preset,
             accent_colors: None,
