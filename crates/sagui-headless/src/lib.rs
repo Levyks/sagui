@@ -244,7 +244,14 @@ impl TestHarness {
         self.click_at(center);
     }
 
+    /// Deliver a raw event and commit a frame if the tree needs it.
+    pub fn dispatch(&mut self, event: Event) {
+        self.tree.dispatch_event(&event);
+        self.pump_frame();
+    }
+
     pub fn double_click_at(&mut self, pos: Point) {
+        self.click_at(pos);
         self.tree.dispatch_event(&Event::PointerDown {
             pos,
             button: MouseButton::Left,
@@ -463,3 +470,6 @@ mod touch_tests;
 
 #[cfg(test)]
 mod layout_regressions;
+
+#[cfg(test)]
+mod control_regressions;

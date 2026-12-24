@@ -252,7 +252,9 @@ impl Widget for CheckBoxWidget {
     ) -> Option<sagui_core::accesskit::Node> {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::CheckBox);
         node.set_label(self.text.clone());
-        node.set_toggled(if self.cached_checked {
+        node.set_toggled(if self.cached_indeterminate {
+            sagui_core::accesskit::Toggled::Mixed
+        } else if self.cached_checked {
             sagui_core::accesskit::Toggled::True
         } else {
             sagui_core::accesskit::Toggled::False

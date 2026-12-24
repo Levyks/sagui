@@ -1104,7 +1104,7 @@ fn window_drag_area_drags_double_click_maximizes_and_allows_child_buttons() {
     app.double_click_at(Point::new(40.0, 18.0));
     assert_eq!(
         app.take_window_commands(),
-        vec![WindowCommand::ToggleMaximize]
+        vec![WindowCommand::DragMove, WindowCommand::ToggleMaximize]
     );
 
     // Clicking child Minimize button -> Minimize (NOT DragMove!)

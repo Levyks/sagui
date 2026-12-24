@@ -192,7 +192,10 @@ impl UiTree {
         );
 
         let size = {
-            let mut cx = TreeLayoutCx { tree: self };
+            let mut cx = TreeLayoutCx {
+                tree: self,
+                current: id,
+            };
             widget.measure(&mut cx, &children, inner_constraints)
         };
 
@@ -291,7 +294,10 @@ impl UiTree {
         }
 
         {
-            let mut cx = TreeLayoutCx { tree: self };
+            let mut cx = TreeLayoutCx {
+                tree: self,
+                current: id,
+            };
             widget.arrange(&mut cx, &children, inner_bounds);
         }
 

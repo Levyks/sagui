@@ -8,8 +8,8 @@
 | --- | --- |
 | Baseline | `ccc0b797f49abdec7749047e07867c4cd088a1ea` on `main`, workspace 0.3.3, Rust 1.92 minimum |
 | Active release | 0.3.4 |
-| Next action | P10–P15 and P17–P18. Verify input, tabs and data widgets. |
-| Last verified task | P04 P05 P06 P07 P08 P09 P16 P19 |
+| Next action | P20. Validate bitmap boundaries and failed resize. |
+| Last verified task | P10 P11 P12 P13 P14 P15 P17 P18 |
 | Open blockers | None recorded. Record unavailable targets and unverified behavior here as discovered. |
 
 **After a context reset**, read this file, check `git status --short --branch` and `git log -3 --oneline`, and inspect the current diff before resuming. Preserve unrelated work. The initial checkout had untracked `design/`, `review/` and `framework-bench/`. The plan is self-contained. Older reviews describe earlier revisions. Recheck claims before acting. The optional `design/0.4/` renders and patches are experiments, never a patch queue to apply blindly.
@@ -23,6 +23,7 @@
 | Baseline 0.3.3 | Planning | Earlier isolated run passed 175 headless library tests. Probes exposed failures outside that coverage. | Reproduce on the working revision. |
 | 0.3.4 | P01 P02 P03 | Windows x64 Rust/Cargo 1.98.0, wasm32 and cross targets installed. 175 tests passed. Original ignored lock mixed windows 0.58/0.62 in wgpu-hal. Updated resolution to 0.62.2 locally, Clippy and rustdoc passed. scripts/capture-examples.ps1 saved eight Segoe UI software baselines at 125% in target/verify-033. scripts/check-consumer.ps1 compiled default/sw/gdi/headless against 0.3.3 and reproduced P16 at runtime. API baseline in git v0.3.3 and target/doc. | P04–P09 and P19. Six regression tests reproduced failures. |
 | 0.3.4 | P04 P05 P06 P07 P08 P09 P16 P19 | Six new failing regressions now pass. 181 headless tests green, standalone consumer sees the button, direct no-default harness checks. WASM baseline passed. | P10–P15 and P17–P18. Verify input, tabs and data widgets. |
+| 0.3.4 | P10 P11 P12 P13 P14 P15 P17 P18 | Reproduced eight control failures and a mixed-sort cycle. 189 headless and 11 widget tests pass including all tab placements, disabled controls, hidden IME, mixed checkbox and thumb refresh. | P20. Validate bitmap boundaries and failed resize. |
 
 ## 0.3.4 — Compatible corrections
 
@@ -44,18 +45,18 @@ Primary files include `sagui-core/src/tree/layout.rs`, `diagnostics.rs`, `sagui-
 - [x] **P07** Preserve the last layout's overflow result through paint-only frames. Hovering a button must leave an existing overflow visible. A subsequent layout that fixes it must clear it.
 - [x] **P08** Correct the existing 320 × 240 toolbar regression test. With the original deterministic metrics, 92 + 150 reaches 242 and must fail the fit assertion. Keep that negative control and a fitting 92 + 148 case. Do not weaken tolerances.
 - [x] **P09** Make card and border measurement, arrangement and painting agree on themed and explicit border widths, including zero and fractional widths. Check padding, child bounds and hit tests in nested cards.
-- [ ] **P10** Fix tab strip placement for top, bottom, left and right. Measure the correct axis and include close controls. Verify divider, active marker, focus, hit regions, disabled tabs and constrained sizes without introducing the new visual style yet.
+- [x] **P10** Fix tab strip placement for top, bottom, left and right. Measure the correct axis and include close controls. Verify divider, active marker, focus, hit regions, disabled tabs and constrained sizes without introducing the new visual style yet.
 
 ### Input, accessibility and existing controls
 
-- [ ] **P11** Require a matching press and eligible release for pointer activation. Cover release-only, drag out, capture cancellation, removed target, popup dismissal over a button and overlays. An outside click that dismisses a blocking popup must not activate the underlying control.
-- [ ] **P12** Separate disabled hit occlusion from eligibility to activate. A disabled child must not trigger a clickable ancestor or sibling behind it. Verify scroll routing and tooltip behavior separately.
-- [ ] **P13** Check focus, keyboard routing, IME, capture and accessibility when a focused control becomes hidden, disabled or unmounted. Verify Escape and focus restoration across popup dismissal and tab changes.
-- [ ] **P14** Make the harness deliver a complete double-click sequence. Preserve a low-level way to test individual events. Verify actual click counts, text selection and single activation where appropriate.
-- [ ] **P15** Report an indeterminate checkbox as mixed through AccessKit. Check checked, unchecked, mixed and disabled transitions with keyboard, pointer and accessibility actions.
+- [x] **P11** Require a matching press and eligible release for pointer activation. Cover release-only, drag out, capture cancellation, removed target, popup dismissal over a button and overlays. An outside click that dismisses a blocking popup must not activate the underlying control.
+- [x] **P12** Separate disabled hit occlusion from eligibility to activate. A disabled child must not trigger a clickable ancestor or sibling behind it. Verify scroll routing and tooltip behavior separately.
+- [x] **P13** Check focus, keyboard routing, IME, capture and accessibility when a focused control becomes hidden, disabled or unmounted. Verify Escape and focus restoration across popup dismissal and tab changes.
+- [x] **P14** Make the harness deliver a complete double-click sequence. Preserve a low-level way to test individual events. Verify actual click counts, text selection and single activation where appropriate.
+- [x] **P15** Report an indeterminate checkbox as mixed through AccessKit. Check checked, unchecked, mixed and disabled transitions with keyboard, pointer and accessibility actions.
 - [x] **P16** Fix facade feature forwarding so a minimal `sagui` consumer enabling only `headless` can see widget semantics, not just the synthetic window. Test in isolation to avoid workspace feature unification. Retain direct harness builds without accessibility.
-- [ ] **P17** Restore visible slider and progress tracks on dark cards. Compare inside and outside a card at empty, partial and full values, in light and dark themes.
-- [ ] **P18** Verify mixed numeric/text grid sorting has a consistent total order, including equal values and failed parses. Check selection after sort and scrollbar thumb updates when content changes at fixed bounds. Correct reproduced regressions without changing model types.
+- [x] **P17** Restore visible slider and progress tracks on dark cards. Compare inside and outside a card at empty, partial and full values, in light and dark themes.
+- [x] **P18** Verify mixed numeric/text grid sorting has a consistent total order, including equal values and failed parses. Check selection after sort and scrollbar thumb updates when content changes at fixed bounds. Correct reproduced regressions without changing model types.
 
 ### Capture, native boundaries and patch release
 

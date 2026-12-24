@@ -368,6 +368,15 @@ impl ScrollViewerWidget {
 }
 
 impl Widget for ScrollViewerWidget {
+    fn hit_test_overlay(&self, bounds: Rect, pos: Point) -> bool {
+        matches!(
+            self.v_vis,
+            ScrollBarVisibility::Auto | ScrollBarVisibility::Visible
+        ) && self
+            .scrollbar
+            .hit_track(bounds, pos, self.offset_y, self.content_size.height)
+    }
+
     fn child_clip(&self, bounds: Rect, _child_index: usize) -> Option<sagui_core::tree::ChildClip> {
         Some(sagui_core::tree::ChildClip::rect(bounds))
     }
@@ -403,11 +412,15 @@ impl Widget for ScrollViewerWidget {
             self.fixed_height.unwrap_or(constraints.max.height)
         };
         let child_constraints = BoxConstraints::loose(Size::new(avail_w, avail_h));
+        let old_content_size = self.content_size;
         self.content_size = children
             .first()
             .map(|&c| cx.measure_child(c, child_constraints))
             .unwrap_or(Size::ZERO);
 
+        if old_content_size != self.content_size {
+            cx.request_paint();
+        }
         let w = if let Some(fw) = self.fixed_width {
             fw.min(constraints.max.width)
         } else if constraints.max.width.is_finite() {
@@ -551,6 +564,7 @@ impl Widget for ScrollViewerWidget {
                 }
             }
             if changed {
+                cx.request_paint();
                 cx.request_layout();
                 return Propagation::Stop;
             }

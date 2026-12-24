@@ -217,10 +217,16 @@ impl<'a> Cx<'a> {
 
 /// Context passed into `Widget::measure` and `Widget::arrange`.
 pub struct TreeLayoutCx<'a> {
+    current: NodeId,
     tree: &'a mut UiTree,
 }
 
 impl<'a> TreeLayoutCx<'a> {
+    /// Invalidate cached ink when a layout-derived value changes at fixed bounds.
+    pub fn request_paint(&mut self) {
+        self.tree.mark_node_paint_dirty(self.current);
+    }
+
     pub fn measure_child(&mut self, child: NodeId, constraints: BoxConstraints) -> Size {
         self.tree.measure_node(child, constraints)
     }
@@ -309,6 +315,16 @@ pub trait Widget: 'static {
     /// different rectangle (MewUI: per-child `GetChildClip`).
     fn child_clip(&self, _bounds: Rect, _child_index: usize) -> Option<ChildClip> {
         None
+    }
+
+    /// Whether an outside pointer press is consumed while dismissing this popup.
+    fn blocks_outside_press(&self) -> bool {
+        true
+    }
+
+    /// Test foreground chrome painted over children before descending into them.
+    fn hit_test_overlay(&self, _bounds: Rect, _position: Point) -> bool {
+        false
     }
 
     /// Whether this node can itself be the target of hit-testing (children are still

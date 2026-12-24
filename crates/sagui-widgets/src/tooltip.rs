@@ -180,6 +180,12 @@ struct ToolTipBubbleWidget {
 }
 
 impl Widget for ToolTipBubbleWidget {
+    fn blocks_outside_press(&self) -> bool {
+        false
+    }
+    fn hit_test_visible(&self) -> bool {
+        false
+    }
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         reactive::track_reads(|| {
             let next = self.source_text.eval();

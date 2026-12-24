@@ -89,7 +89,7 @@ impl Theme {
         accent_pressed: Color::from_hex(0x2563EB),
         accent_text: Color::WHITE,
         focus_ring: Color::from_hex(0x93C5FD),
-        scrollbar_track: Color::from_hex(0x1E293B),
+        scrollbar_track: Color::from_hex(0x475569),
         scrollbar_thumb: Color::from_hex(0x64748B),
     };
 

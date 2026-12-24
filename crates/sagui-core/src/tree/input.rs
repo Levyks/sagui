@@ -9,13 +9,22 @@ use smallvec::SmallVec;
 impl UiTree {
     /// Hit-tests the deepest node containing `point` (checking overlays first, respecting clip rects).
     pub fn hit_test(&self, point: Point) -> Option<NodeId> {
-        for overlay in self.overlays.iter().rev() {
-            if let Some(hit) = self.hit_test_node(overlay.node, point) {
-                return Some(hit);
-            }
+        self.visual_hit(point).filter(|&id| self.can_interact(id))
+    }
+
+    // Disabled widgets occlude anything behind them. Only passive events such
+    // as scrolling or tooltip movement can continue to an enabled ancestor.
+    fn visual_hit(&self, point: Point) -> Option<NodeId> {
+        self.hit_test_overlays(point)
+            .or_else(|| self.hit_test_node(self.root?, point))
+    }
+
+    fn passive_hit(&self, point: Point) -> Option<NodeId> {
+        let mut hit = self.visual_hit(point)?;
+        while self.nodes[hit].flags.contains(NodeFlags::DISABLED) {
+            hit = self.nodes[hit].parent?;
         }
-        let root = self.root?;
-        self.hit_test_node(root, point)
+        Some(hit)
     }
 
     fn hit_test_overlays(&self, point: Point) -> Option<NodeId> {
@@ -29,8 +38,15 @@ impl UiTree {
 
     fn hit_test_node(&self, id: NodeId, point: Point) -> Option<NodeId> {
         let node = self.nodes.get(id)?;
-        if !node.props.cached_visible || node.flags.contains(NodeFlags::DISABLED) {
+        if !node.props.cached_visible {
             return None;
+        }
+        if node
+            .widget
+            .as_ref()
+            .is_some_and(|w| w.hit_test_overlay(node.bounds, point))
+        {
+            return Some(id);
         }
         // Children are traversed regardless of whether the point is inside this node's
         // own bounds: painting does not implicitly clip children, so hit-testing must
@@ -84,7 +100,7 @@ impl UiTree {
 
         match *event {
             Event::PointerMove { pos, .. } => {
-                let hit = self.hit_test(pos);
+                let hit = self.passive_hit(pos);
                 self.set_hovered(hit);
                 // If a node is currently pressed (pointer capture), route drags to it even outside its bounds.
                 if let Some(target) = self.pressed.or(hit) {
@@ -94,7 +110,17 @@ impl UiTree {
             Event::PointerDown { pos, button, .. } => {
                 // Clicking outside open popups dismisses them first.
                 if !self.overlays.is_empty() && self.hit_test_overlays(pos).is_none() {
+                    let blocking = self.overlays.iter().any(|o| {
+                        self.nodes[o.node]
+                            .widget
+                            .as_ref()
+                            .is_some_and(|w| w.blocks_outside_press())
+                    });
                     self.close_popups();
+                    if blocking {
+                        self.cancel_pointer_capture();
+                        return;
+                    }
                 }
                 let hit = self.hit_test(pos);
                 if button == MouseButton::Left {
@@ -136,7 +162,18 @@ impl UiTree {
                         self.mark_node_paint_dirty(old);
                         self.needs_paint = true;
                     }
-                    prev_pressed.or(hit)
+                    // A release never starts a new gesture. If another target
+                    // now covers the pressed point, cancel instead of activating.
+                    if let Some(old) = prev_pressed
+                        && hit != Some(old)
+                        && self.nodes[old].bounds.contains(pos)
+                    {
+                        self.pressed = Some(old);
+                        self.cancel_pointer_capture();
+                        None
+                    } else {
+                        prev_pressed
+                    }
                 } else {
                     hit
                 };
@@ -145,7 +182,7 @@ impl UiTree {
                 }
             }
             Event::PointerWheel { pos, .. } | Event::PointerPan { pos, .. } => {
-                if let Some(target) = self.hit_test(pos) {
+                if let Some(target) = self.passive_hit(pos) {
                     self.bubble_event(target, event);
                 }
             }

@@ -133,6 +133,7 @@ struct TabControlWidget {
     enabled: Vec<bool>,
     header_rects: Vec<Rect>,
     header_height: f64,
+    strip: Rect,
     hovered_tab: Option<usize>,
     placement: TabPlacement,
     closable: bool,
@@ -154,6 +155,7 @@ impl View for TabControl {
                 enabled: Vec::new(),
                 header_rects: Vec::new(),
                 header_height: 36.0,
+                strip: Rect::ZERO,
                 hovered_tab: None,
                 placement: self.placement,
                 closable: self.closable,
@@ -274,165 +276,177 @@ impl Widget for TabControlWidget {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        let mut strip_w = 0.0_f64;
-        for h in &self.headers {
-            strip_w += cx.measure_text(h, 14.0).width + 28.0 + 4.0;
-        }
-        let content_constraints = BoxConstraints::loose(Size::new(
-            constraints.max.width,
-            (constraints.max.height - self.header_height).max(0.0),
-        ));
-        let content_size = children
+        let horizontal = matches!(self.placement, TabPlacement::Top | TabPlacement::Bottom);
+        let extra = if self.closable { 16. } else { 0. };
+        let total = self
+            .headers
+            .iter()
+            .map(|h| cx.measure_text(h, 14.).width + 28. + extra)
+            .sum::<f64>();
+        let space = if horizontal {
+            Size::new(
+                constraints.max.width,
+                (constraints.max.height - self.header_height).max(0.),
+            )
+        } else {
+            Size::new(
+                (constraints.max.width - 128.0_f64.min(constraints.max.width * 0.4)).max(0.),
+                constraints.max.height,
+            )
+        };
+        let page = children
             .get(self.cached_selected)
-            .map(|&c| cx.measure_child(c, content_constraints))
+            .map(|&child| cx.measure_child(child, BoxConstraints::loose(space)))
             .unwrap_or(Size::ZERO);
-
-        Size::new(
-            content_size.width.max(strip_w),
-            self.header_height + content_size.height,
-        )
+        constraints.constrain(if horizontal {
+            Size::new(
+                page.width.max(total + 12.),
+                page.height + self.header_height,
+            )
+        } else {
+            Size::new(
+                page.width + 128.,
+                page.height.max(self.headers.len() as f64 * 34. + 8.),
+            )
+        })
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
-        self.header_rects.clear();
-        let extra_close = if self.closable { 16.0 } else { 0.0 };
-        let content_rect = match self.placement {
+        let h = self.header_height.min(bounds.height());
+        let w = 128.0_f64.min(bounds.width() * 0.4);
+        let mut page = bounds;
+        let mut strip = bounds;
+        match self.placement {
             TabPlacement::Top => {
-                let mut x = bounds.x0 + 8.0;
-                for h in &self.headers {
-                    let tw = cx.measure_text(h, 14.0).width + 24.0 + extra_close;
-                    self.header_rects.push(Rect::from_origin_size(
-                        Point::new(x, bounds.y0 + 4.0),
-                        Size::new(tw, self.header_height - 5.0),
-                    ));
-                    x += tw + 4.0;
-                }
-                Rect::new(
-                    bounds.x0,
-                    bounds.y0 + self.header_height,
-                    bounds.x1,
-                    bounds.y1.max(bounds.y0 + self.header_height),
-                )
+                strip.y1 = bounds.y0 + h;
+                page.y0 = strip.y1;
             }
             TabPlacement::Bottom => {
-                let strip_y = (bounds.y1 - self.header_height).max(bounds.y0);
-                let mut x = bounds.x0 + 8.0;
-                for h in &self.headers {
-                    let tw = cx.measure_text(h, 14.0).width + 24.0 + extra_close;
-                    self.header_rects.push(Rect::from_origin_size(
-                        Point::new(x, strip_y + 2.0),
-                        Size::new(tw, self.header_height - 5.0),
-                    ));
-                    x += tw + 4.0;
-                }
-                Rect::new(bounds.x0, bounds.y0, bounds.x1, strip_y)
+                strip.y0 = bounds.y1 - h;
+                page.y1 = strip.y0;
             }
             TabPlacement::Left => {
-                let strip_w = 128.0_f64.min(bounds.width() * 0.4);
-                let mut y = bounds.y0 + 6.0;
-                for _ in &self.headers {
-                    self.header_rects.push(Rect::from_origin_size(
-                        Point::new(bounds.x0 + 4.0, y),
-                        Size::new((strip_w - 8.0).max(20.0), 30.0),
-                    ));
-                    y += 34.0;
-                }
-                Rect::new(bounds.x0 + strip_w, bounds.y0, bounds.x1, bounds.y1)
+                strip.x1 = bounds.x0 + w;
+                page.x0 = strip.x1;
             }
             TabPlacement::Right => {
-                let strip_w = 128.0_f64.min(bounds.width() * 0.4);
-                let strip_x = (bounds.x1 - strip_w).max(bounds.x0);
-                let mut y = bounds.y0 + 6.0;
-                for _ in &self.headers {
-                    self.header_rects.push(Rect::from_origin_size(
-                        Point::new(strip_x + 4.0, y),
-                        Size::new((strip_w - 8.0).max(20.0), 30.0),
-                    ));
-                    y += 34.0;
-                }
-                Rect::new(bounds.x0, bounds.y0, strip_x, bounds.y1)
+                strip.x0 = bounds.x1 - w;
+                page.x1 = strip.x0;
             }
+        }
+        self.strip = strip;
+        self.header_rects.clear();
+        let extra = if self.closable { 16. } else { 0. };
+        let horizontal = matches!(self.placement, TabPlacement::Top | TabPlacement::Bottom);
+        let mut cursor = if horizontal {
+            strip.x0 + 8.
+        } else {
+            strip.y0 + 6.
         };
-        if let Some(&active) = children.get(self.cached_selected) {
-            cx.arrange_child(active, content_rect);
+        for title in &self.headers {
+            let rect = if horizontal {
+                let width = cx.measure_text(title, 14.).width + 24. + extra;
+                let y = strip.y0
+                    + if self.placement == TabPlacement::Top {
+                        4.
+                    } else {
+                        2.
+                    };
+                let rect = Rect::from_origin_size(
+                    Point::new(cursor, y),
+                    Size::new(width, (h - 5.).max(0.)),
+                );
+                cursor += width + 4.;
+                rect
+            } else {
+                let rect = Rect::from_origin_size(
+                    Point::new(strip.x0 + 4., cursor),
+                    Size::new((w - 8.).max(0.), 30.),
+                );
+                cursor += 34.;
+                rect
+            };
+            self.header_rects.push(rect.intersect(strip));
+        }
+        if let Some(&child) = children.get(self.cached_selected) {
+            cx.arrange_child(child, page);
         }
     }
 
-    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
+    fn paint(&self, cx: &mut PaintCx<'_>, _bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
-        let strip = Rect::new(
-            bounds.x0,
-            bounds.y0,
-            bounds.x1,
-            bounds.y0 + self.header_height,
-        );
+        let strip = self.strip;
+        let edge = |r: Rect, t: f64, inset: f64| match self.placement {
+            TabPlacement::Top => Rect::new(r.x0 + inset, r.y1 - t, r.x1 - inset, r.y1),
+            TabPlacement::Bottom => Rect::new(r.x0 + inset, r.y0, r.x1 - inset, r.y0 + t),
+            TabPlacement::Left => Rect::new(r.x1 - t, r.y0 + inset, r.x1, r.y1 - inset),
+            TabPlacement::Right => Rect::new(r.x0, r.y0 + inset, r.x0 + t, r.y1 - inset),
+        };
         cx.fill_rect(strip, theme.surface_alt_bg);
-        cx.fill_rect(
-            Rect::new(bounds.x0, strip.y1 - 1.0, bounds.x1, strip.y1),
-            theme.border,
-        );
+        cx.fill_rect(edge(strip, 1., 0.), theme.border);
+        cx.with_clip(strip, |cx| {
+            for (i, (label, &rect)) in self.headers.iter().zip(&self.header_rects).enumerate() {
+                if rect.width() < 16. || rect.height() < 16. {
+                    continue;
+                }
+                let active = i == self.cached_selected;
+                let hovered = self.hovered_tab == Some(i);
 
-        for (i, (label, &rect)) in self.headers.iter().zip(&self.header_rects).enumerate() {
-            let active = i == self.cached_selected;
-            let hovered = self.hovered_tab == Some(i);
+                if active {
+                    let rr = RoundedRect::from_rect(rect, 5.0);
+                    cx.fill_rounded_rect(rr, theme.surface_bg);
+                    cx.stroke_rounded_rect(rr, theme.border, 1.0);
+                    cx.fill_rect(edge(rect, 2.5, 8.), theme.accent);
+                } else if hovered {
+                    let hover_rect = Rect::new(rect.x0, rect.y0 + 1.0, rect.x1, rect.y1 - 2.0);
+                    cx.fill_rounded_rect(
+                        RoundedRect::from_rect(hover_rect, 5.0),
+                        sagui_core::color::Color::rgba(128, 128, 128, 28),
+                    );
+                }
 
-            if active {
-                let rr = RoundedRect::from_rect(rect, 5.0);
-                cx.fill_rounded_rect(rr, theme.surface_bg);
-                cx.stroke_rounded_rect(rr, theme.border, 1.0);
-                cx.fill_rect(
-                    Rect::new(rect.x0 + 8.0, rect.y1 - 2.5, rect.x1 - 8.0, rect.y1),
-                    theme.accent,
+                if active && state.contains(NodeFlags::FOCUS_VISIBLE) {
+                    cx.stroke_rounded_rect(
+                        RoundedRect::from_rect(rect.inset(-1.5), 6.0),
+                        theme.focus_ring,
+                        1.75,
+                    );
+                }
+
+                let text_color = if !self.enabled.get(i).copied().unwrap_or(false) {
+                    theme.muted_text
+                } else if active {
+                    theme.accent
+                } else {
+                    theme.text
+                };
+                // Tab header text is interior-clipped to its own header rect —
+                // squeezed tabs must not ink over neighboring tabs.
+                let close_reserve = if self.closable { 18.0 } else { 4.0 };
+                let text_clip = Rect::new(
+                    rect.x0 + 4.0,
+                    rect.y0,
+                    (rect.x1 - close_reserve).max(rect.x0 + 4.0),
+                    rect.y1,
                 );
-            } else if hovered {
-                let hover_rect = Rect::new(rect.x0, rect.y0 + 1.0, rect.x1, rect.y1 - 2.0);
-                cx.fill_rounded_rect(
-                    RoundedRect::from_rect(hover_rect, 5.0),
-                    sagui_core::color::Color::rgba(128, 128, 128, 28),
-                );
+                cx.with_clip(text_clip, |cx| {
+                    cx.draw_text(
+                        label.clone(),
+                        Point::new(rect.x0 + 12.0, rect.y0 + 6.5),
+                        14.0,
+                        text_color,
+                    );
+                });
+                if self.closable {
+                    crate::icons::draw_close_x(
+                        cx,
+                        Point::new(rect.x1 - 12.0, rect.center().y),
+                        3.5,
+                        theme.muted_text,
+                    );
+                }
             }
-
-            if active && state.contains(NodeFlags::FOCUS_VISIBLE) {
-                cx.stroke_rounded_rect(
-                    RoundedRect::from_rect(rect.inset(-1.5), 6.0),
-                    theme.focus_ring,
-                    1.75,
-                );
-            }
-
-            let text_color = if !self.enabled.get(i).copied().unwrap_or(false) {
-                theme.muted_text
-            } else if active {
-                theme.accent
-            } else {
-                theme.text
-            };
-            // Tab header text is interior-clipped to its own header rect —
-            // squeezed tabs must not ink over neighboring tabs.
-            let close_reserve = if self.closable { 18.0 } else { 4.0 };
-            let text_clip = Rect::new(
-                rect.x0 + 4.0,
-                rect.y0,
-                (rect.x1 - close_reserve).max(rect.x0 + 4.0),
-                rect.y1,
-            );
-            cx.with_clip(text_clip, |cx| {
-                cx.draw_text(
-                    label.clone(),
-                    Point::new(rect.x0 + 12.0, rect.y0 + 6.5),
-                    14.0,
-                    text_color,
-                );
-            });
-            if self.closable {
-                crate::icons::draw_close_x(
-                    cx,
-                    Point::new(rect.x1 - 12.0, rect.center().y),
-                    3.5,
-                    theme.muted_text,
-                );
-            }
-        }
+        });
     }
 
     fn event(
@@ -444,7 +458,10 @@ impl Widget for TabControlWidget {
     ) -> Propagation {
         match *event {
             Event::PointerMove { pos, .. } => {
-                let next = self.header_rects.iter().position(|r| r.contains(pos));
+                let next = self
+                    .header_rects
+                    .iter()
+                    .position(|r| r.width() >= 16. && r.height() >= 16. && r.contains(pos));
                 if next != self.hovered_tab {
                     self.hovered_tab = next;
                     cx.request_paint();
@@ -456,7 +473,14 @@ impl Widget for TabControlWidget {
                 button: MouseButton::Left,
                 ..
             } => {
-                if let Some(idx) = self.header_rects.iter().position(|r| r.contains(pos)) {
+                if let Some(idx) = self
+                    .header_rects
+                    .iter()
+                    .position(|r| r.width() >= 16. && r.height() >= 16. && r.contains(pos))
+                {
+                    if !self.enabled[idx] {
+                        return Propagation::Stop;
+                    }
                     if self.closable
                         && pos.x >= self.header_rects[idx].x1 - 22.0
                         && let Some(cb) = self.on_close.as_mut()
@@ -478,9 +502,10 @@ impl Widget for TabControlWidget {
                 if count == 0 {
                     return Propagation::Continue;
                 }
-                match key {
-                    Key::Right | Key::Left => {
-                        let forward = key == Key::Right;
+                let vertical = matches!(self.placement, TabPlacement::Left | TabPlacement::Right);
+                match (vertical, key) {
+                    (false, Key::Right | Key::Left) | (true, Key::Down | Key::Up) => {
+                        let forward = matches!(key, Key::Right | Key::Down);
                         for step in 1..=count {
                             let idx = if forward {
                                 (self.cached_selected + step) % count

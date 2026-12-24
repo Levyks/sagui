@@ -217,12 +217,14 @@ impl View for GridView {
 }
 
 fn compare_cells(a: &str, b: &str) -> Ordering {
-    if let (Ok(na), Ok(nb)) = (a.trim().parse::<f64>(), b.trim().parse::<f64>())
-        && let Some(ord) = na.partial_cmp(&nb)
-    {
-        return ord;
+    // Pick a category per value. Switching to lexical order only for
+    // mixed pairs would give cycles such as 2 < 10 < "1a" < 2.
+    match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
+        (Ok(a), Ok(b)) => a.total_cmp(&b),
+        (Ok(_), Err(_)) => Ordering::Less,
+        (Err(_), Ok(_)) => Ordering::Greater,
+        _ => a.to_lowercase().cmp(&b.to_lowercase()),
     }
-    a.to_lowercase().cmp(&b.to_lowercase())
 }
 
 impl GridViewWidget {
@@ -829,5 +831,20 @@ impl Widget for GridViewWidget {
     ) -> Option<sagui_core::accesskit::Node> {
         let node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Grid);
         Some(node)
+    }
+}
+
+#[test]
+fn mixed_sort_has_no_cycles() {
+    let values = ["10", "2", "1a", "02", "NaN", "inf", "", "a", "A", "-0", "0"];
+    for a in values {
+        for b in values {
+            assert_eq!(compare_cells(a, b), compare_cells(b, a).reverse());
+            for c in values {
+                if !compare_cells(a, b).is_gt() && !compare_cells(b, c).is_gt() {
+                    assert!(!compare_cells(a, c).is_gt(), "{a:?} <= {b:?} <= {c:?}");
+                }
+            }
+        }
     }
 }
