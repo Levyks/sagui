@@ -282,6 +282,24 @@ impl Widget for RepeatButtonWidget {
         node.add_action(sagui_core::accesskit::Action::Click);
         Some(node)
     }
+
+    #[cfg(feature = "a11y")]
+    fn on_accessibility_action(
+        &mut self,
+        cx: &mut Cx<'_>,
+        req: &sagui_core::accesskit::ActionRequest,
+        _bounds: Rect,
+        state: NodeFlags,
+    ) {
+        // One press, as from a key: there is no holding through this.
+        if req.action == sagui_core::accesskit::Action::Click
+            && !state.contains(NodeFlags::DISABLED)
+            && let Some(cb) = self.on_click.as_mut()
+        {
+            cb(cx);
+            cx.request_paint();
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

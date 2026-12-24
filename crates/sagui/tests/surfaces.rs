@@ -499,7 +499,7 @@ fn checked_items_toggle_and_show_a_mark_and_danger_items_are_red() {
     assert_ne!(colour_of(&ui, "Rename"), Some(red));
     let before = ui.commands().len();
     let item = |ui: &mut TestApp| {
-        ui.by_role(sagui::core::accesskit::Role::MenuItem)
+        ui.by_role(sagui::core::accesskit::Role::MenuItemCheckBox)
             .name("Wrap lines")
             .click()
     };

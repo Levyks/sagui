@@ -1,5 +1,5 @@
 #![cfg(feature = "headless")]
-use sagui::core::accesskit::Action;
+use sagui::core::accesskit::{Action, Role};
 use sagui::{headless::TestApp, prelude::*};
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
@@ -1007,4 +1007,332 @@ fn connectors_reach_the_check_box_of_a_leaf_and_stop_before_a_chevron() {
     let chevron = 4. + 4. + 24. + 12. - 4.;
     assert!((2. ..=4.).contains(&(chevron - branch)), "{branch}");
     assert!(leaf > branch);
+}
+
+fn ms(ms: u64) -> std::time::Duration {
+    std::time::Duration::from_millis(ms)
+}
+
+/// The tree of `items` with motion on and Zeus open.
+fn moving(expanded: RwSignal<HashSet<u32>>, height: f64) -> sagui::headless::TestApp {
+    TestApp::builder()
+        .size(400, height)
+        .reduced_motion(false)
+        .mount(move || model(signal(items())).expanded(expanded))
+}
+
+/// A movement cut short is over a tick later.
+fn at_rest(ui: &mut sagui::headless::TestApp) -> bool {
+    ui.advance_time(ms(1));
+    !ui.is_animating()
+}
+
+/// Where the label of each row is drawn, moved or not.
+fn drawn(ui: &sagui::headless::TestApp, label: &str) -> Vec<f64> {
+    use sagui_core::render::RenderCommand;
+    ui.commands()
+        .iter()
+        .filter_map(|c| match c {
+            RenderCommand::DrawText { text, origin, .. } if text == label => Some(origin.y),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_opened_branch_slides_out_from_under_its_row() {
+    let expanded = signal(HashSet::from([1]));
+    let mut ui = moving(expanded, 400.);
+    let before = drawn(&ui, "Diagnostics")[0];
+    ui.tree_item("Configuration").expand();
+    // Laid out and reachable where it ends up.
+    let laid = ui.tree_item("Diagnostics").bounds().y0;
+    assert_eq!(laid, 4. + 4. * 32.);
+    assert!(drawn(&ui, "Diagnostics")[0] < before + 1.);
+    ui.advance_time(ms(60));
+    let mid = drawn(&ui, "Diagnostics")[0];
+    assert!(mid > before && mid < before + 64., "{mid} from {before}");
+    assert!(ui.is_animating());
+    ui.advance_time(ms(300));
+    assert_eq!(drawn(&ui, "Diagnostics")[0], before + 64.);
+    assert!(!ui.is_animating());
+}
+
+#[test]
+fn a_closed_branch_slides_back_and_its_rows_stay_until_it_has() {
+    let expanded = signal(HashSet::from([1, 2]));
+    let mut ui = moving(expanded, 400.);
+    let row = drawn(&ui, "Write parameters")[0];
+    let after = drawn(&ui, "Diagnostics")[0];
+    ui.tree_item("Configuration").collapse();
+    ui.tree_item("Write parameters").expect_hidden();
+    ui.advance_time(ms(60));
+    let leaving = drawn(&ui, "Write parameters")[0];
+    let mid = drawn(&ui, "Diagnostics")[0];
+    assert!(leaving < row, "{leaving} from {row}");
+    assert!(mid < after && mid > after - 64.);
+    ui.advance_time(ms(300));
+    assert!(drawn(&ui, "Write parameters").is_empty());
+    assert_eq!(drawn(&ui, "Diagnostics")[0], after - 64.);
+    assert!(!ui.is_animating());
+}
+
+#[test]
+fn rows_in_view_before_a_tall_branch_opened_are_still_drawn() {
+    let expanded = signal(HashSet::from([1]));
+    // Room for five rows.
+    let mut ui = moving(expanded, 168.);
+    let before = drawn(&ui, "Odin F40")[0];
+    ui.tree_item("Configuration").expand();
+    assert_eq!(drawn(&ui, "Odin F40"), [before]);
+}
+
+#[test]
+fn keys_held_down_the_application_and_the_filter_do_not_slide() {
+    let expanded = signal(HashSet::from([1]));
+    let query = signal(String::new());
+    let mut ui = TestApp::builder()
+        .size(400, 400)
+        .reduced_motion(false)
+        .mount(move || model(signal(items())).expanded(expanded).filter_text(query));
+    // Set by the application.
+    expanded.set(HashSet::from([1, 2]));
+    ui.pump_frame();
+    assert!(at_rest(&mut ui));
+    // By key, then again while it still moves.
+    ui.tree_item("Configuration").select();
+    ui.press_key(Key::Left, Modifiers::empty());
+    assert!(ui.is_animating());
+    ui.press_key(Key::Right, Modifiers::empty());
+    assert!(at_rest(&mut ui));
+    // A new search cuts a movement short.
+    ui.press_key(Key::Left, Modifiers::empty());
+    query.set("read".into());
+    ui.pump_frame();
+    assert!(at_rest(&mut ui));
+    ui.tree_item("Configuration").collapse();
+    assert!(at_rest(&mut ui));
+}
+
+#[test]
+fn a_lazy_branch_slides_in_its_loading_row() {
+    let pending = Rc::new(RefCell::new(vec![]));
+    let out = pending.clone();
+    let mut ui = TestApp::builder()
+        .size(400, 300)
+        .reduced_motion(false)
+        .mount(move || {
+            model(signal(vec![
+                Item(1, "Lazy", vec![]),
+                Item(2, "Next", vec![]),
+            ]))
+            .lazy(|i| i.0 == 1, move |_, load| out.borrow_mut().push(load))
+        });
+    let before = drawn(&ui, "Next")[0];
+    ui.tree_item("Lazy").expand();
+    ui.advance_time(ms(60));
+    let mid = drawn(&ui, "Next")[0];
+    assert!(mid > before && mid < before + 32., "{mid} from {before}");
+    let load = pending.borrow_mut().pop().unwrap();
+    assert!(load.complete(vec![Item(3, "Child", vec![])]));
+    ui.pump_frame();
+    assert_eq!(drawn(&ui, "Next")[0], before + 32.);
+    assert!(at_rest(&mut ui));
+}
+
+#[test]
+fn a_view_in_a_row_slides_with_its_row() {
+    let expanded = signal(HashSet::from([1]));
+    let mut ui = TestApp::builder()
+        .size(400, 400)
+        .reduced_motion(false)
+        .mount(move || {
+            model(signal(items()))
+                .expanded(expanded)
+                .trailing(|row| text(format!("about {}", row.label)))
+        });
+    let gap = |ui: &sagui::headless::TestApp| {
+        drawn(ui, "about Diagnostics")[0] - drawn(ui, "Diagnostics")[0]
+    };
+    let before = gap(&ui);
+    ui.tree_item("Configuration").expand();
+    ui.advance_time(ms(60));
+    assert!(
+        (gap(&ui) - before).abs() < 0.01,
+        "{} and {before}",
+        gap(&ui)
+    );
+    ui.advance_time(ms(300));
+    assert!((gap(&ui) - before).abs() < 0.01);
+}
+
+/// What a tree with a button on every row saw, mounted with motion on and
+/// Zeus and Configuration open.
+struct Views {
+    ui: TestApp,
+    expanded: RwSignal<HashSet<u32>>,
+    items: RwSignal<Vec<Item>>,
+    pressed: Rc<RefCell<Vec<String>>>,
+    built: Rc<RefCell<Vec<String>>>,
+    selected: RwSignal<Option<u32>>,
+    shown: RwSignal<bool>,
+}
+
+/// The button is the whole row (`row`) or its `trailing` view. Pressing it
+/// closes the branch `close` names, if any.
+fn button_rows(custom: bool, close: Option<u32>) -> Views {
+    let expanded = signal(HashSet::from([1, 2]));
+    let selected = signal(None);
+    let shown = signal(true);
+    let rows = signal(items());
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    let built = Rc::new(RefCell::new(Vec::new()));
+    let (seen, made) = (pressed.clone(), built.clone());
+    let ui = TestApp::builder()
+        .size(400, 400)
+        .reduced_motion(false)
+        .mount(move || {
+            when(shown, move || {
+                let (seen, made) = (seen.clone(), made.clone());
+                let view = move |row: TreeRow<u32>| {
+                    made.borrow_mut().push(row.label.clone());
+                    let (seen, name) = (seen.clone(), row.label.clone());
+                    button(format!("view {}", row.label)).on_click(move || {
+                        seen.borrow_mut().push(name.clone());
+                        if let Some(branch) = close {
+                            expanded.update(|open| {
+                                open.remove(&branch);
+                            });
+                        }
+                    })
+                };
+                let tree = model(rows).expanded(expanded).selected(selected);
+                if custom {
+                    tree.row(view)
+                } else {
+                    tree.trailing(view)
+                }
+            })
+        });
+    Views {
+        ui,
+        expanded,
+        items: rows,
+        pressed,
+        built,
+        selected,
+        shown,
+    }
+}
+
+/// The names screen readers are told.
+fn named(ui: &TestApp) -> Vec<String> {
+    ui.accessibility_tree()
+        .nodes
+        .iter()
+        .filter_map(|(_, n)| n.label().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn views_of_leaving_rows_are_drawn_and_nothing_else() {
+    for custom in [true, false] {
+        let mut v = button_rows(custom, None);
+        let view = "view Write parameters";
+        let at = drawn(&v.ui, view)[0];
+        let point = v.ui.button(view).bounds().center();
+        v.ui.tree_item("Configuration").collapse();
+        v.ui.advance_time(ms(60));
+        let mid = drawn(&v.ui, view);
+        assert_eq!(mid.len(), 1, "custom {custom}: gone mid-slide");
+        assert!(mid[0] < at, "custom {custom}: {mid:?} from {at}");
+        if custom {
+            assert!(drawn(&v.ui, "Write parameters").is_empty(), "plain label");
+        }
+        assert!(
+            !named(&v.ui).iter().any(|n| n == view),
+            "custom {custom}: read"
+        );
+        let moved = point + sagui_core::geometry::Vec2::new(0., mid[0] - at);
+        v.ui.click_at(moved);
+        for _ in 0..16 {
+            v.ui.press_key(Key::Tab, Modifiers::empty());
+            v.ui.press_key(Key::Enter, Modifiers::empty());
+        }
+        let pressed = v.pressed.borrow();
+        assert!(
+            !pressed.iter().any(|n| n == "Write parameters"),
+            "custom {custom}: {pressed:?}"
+        );
+        drop(pressed);
+        v.ui.advance_time(ms(300));
+        assert!(
+            drawn(&v.ui, view).is_empty(),
+            "custom {custom}: still there"
+        );
+        assert!(!v.ui.is_animating());
+    }
+}
+
+#[test]
+fn focus_in_a_leaving_view_moves_to_the_branch_row() {
+    for custom in [true, false] {
+        // Its own press closes the branch it is in, or a screen reader does.
+        for close in [Some(2), None] {
+            let mut v = button_rows(custom, close);
+            v.ui.button("view Write parameters").click();
+            if close.is_none() {
+                v.ui.button("view Write parameters").expect_focused();
+                v.ui.tree_item("Configuration").collapse();
+            }
+            v.ui.by_role(Role::Tree).expect_focused();
+            v.ui.press_key(Key::Enter, Modifiers::empty());
+            assert_eq!(v.selected.get(), Some(2), "custom {custom} {close:?}");
+        }
+    }
+}
+
+#[test]
+fn reopening_while_closing_keeps_the_views() {
+    for custom in [true, false] {
+        let mut v = button_rows(custom, None);
+        let builds = |v: &Views| {
+            let built = v.built.borrow();
+            built.iter().filter(|n| *n == "Write parameters").count()
+        };
+        let once = builds(&v);
+        v.ui.tree_item("Configuration").collapse();
+        v.ui.advance_time(ms(60));
+        v.ui.tree_item("Configuration").expand();
+        v.ui.advance_time(ms(30));
+        assert_eq!(builds(&v), once, "custom {custom}");
+        v.ui.button("view Write parameters").click();
+        assert_eq!(v.pressed.borrow().len(), 1);
+    }
+}
+
+#[test]
+fn a_slide_survives_its_row_or_its_tree_going_away() {
+    for custom in [true, false] {
+        let mut v = button_rows(custom, None);
+        v.ui.tree_item("Configuration").collapse();
+        v.ui.advance_time(ms(60));
+        v.items.update(|items| {
+            items[0].2[0].2.remove(0);
+        });
+        v.ui.advance_time(ms(1));
+        assert!(drawn(&v.ui, "view Write parameters").is_empty());
+        v.ui.advance_time(ms(300));
+        assert!(!v.ui.is_animating());
+
+        let mut v = button_rows(custom, None);
+        v.ui.tree_item("Configuration").collapse();
+        v.ui.advance_time(ms(60));
+        v.shown.set(false);
+        v.ui.advance_time(ms(1));
+        v.expanded.set(HashSet::new());
+        v.ui.advance_time(ms(300));
+        assert!(drawn(&v.ui, "view Write parameters").is_empty());
+        assert!(!v.ui.is_animating());
+    }
 }

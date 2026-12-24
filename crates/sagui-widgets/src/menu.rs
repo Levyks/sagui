@@ -845,6 +845,7 @@ impl Widget for PopupMenuWidget {
                             node.set_keyboard_shortcut(self.shortcut_text(shortcut));
                         }
                         if let Some(value) = checked {
+                            node.set_role(Role::MenuItemCheckBox);
                             node.set_toggled(if value.get() {
                                 Toggled::True
                             } else {
@@ -1198,6 +1199,8 @@ struct MenuBarWidget {
     item_rects: Vec<Rect>,
     signature: Vec<String>,
     hovered: Option<usize>,
+    /// The menu the keyboard is on.
+    active: usize,
 }
 
 impl MenuBar {
@@ -1216,6 +1219,7 @@ impl View for MenuBar {
                     item_rects: Vec::new(),
                     signature: Vec::new(),
                     hovered: None,
+                    active: 0,
                 },
                 SmallVec::new(),
             )
@@ -1224,7 +1228,21 @@ impl View for MenuBar {
     }
 }
 
+impl MenuBarWidget {
+    fn open(&self, cx: &mut Cx<'_>, index: usize) {
+        if let Some(&rect) = self.item_rects.get(index) {
+            cx.popup(popup_menu(self.menus[index].1.clone()))
+                .anchor(rect)
+                .open();
+        }
+    }
+}
+
 impl Widget for MenuBarWidget {
+    fn initial_flags(&self) -> NodeFlags {
+        NodeFlags::FOCUSABLE
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         reactive::track_reads(|| {
             let mut next = Vec::new();
@@ -1252,7 +1270,10 @@ impl Widget for MenuBarWidget {
                 let mut node = Node::new(Role::MenuItem);
                 node.set_label(title.eval());
                 node.add_action(Action::Click);
-                sagui_core::tree::SemanticChild::new(i.to_string(), rect, node)
+                node.set_has_popup(sagui_core::accesskit::HasPopup::Menu);
+                let mut child = sagui_core::tree::SemanticChild::new(i.to_string(), rect, node);
+                child.current = i == self.active;
+                child
             })
             .collect()
     }
@@ -1265,11 +1286,8 @@ impl Widget for MenuBarWidget {
     ) {
         if action == sagui_core::accesskit::Action::Click
             && let Ok(index) = key.parse::<usize>()
-            && let Some(&rect) = self.item_rects.get(index)
         {
-            cx.popup(popup_menu(self.menus[index].1.clone()))
-                .anchor(rect)
-                .open();
+            self.open(cx, index);
         }
     }
 
@@ -1324,8 +1342,8 @@ impl Widget for MenuBarWidget {
         }
     }
 
-    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
-        let theme = cx.theme();
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
+        let theme = *cx.theme();
         cx.fill_rect(bounds, theme.colors.surface);
         cx.fill_rect(
             Rect::new(bounds.x0, bounds.y1 - 1.0, bounds.x1, bounds.y1),
@@ -1347,6 +1365,9 @@ impl Widget for MenuBarWidget {
                 theme.typography.body,
                 theme.colors.text,
             );
+            if i == self.active && state.contains(NodeFlags::FOCUS_VISIBLE) {
+                chrome::focus_ring(cx, rect, theme.floating.row_radius);
+            }
         }
     }
 
@@ -1355,9 +1376,25 @@ impl Widget for MenuBarWidget {
         cx: &mut Cx<'_>,
         event: &Event,
         _bounds: Rect,
-        _state: NodeFlags,
+        state: NodeFlags,
     ) -> Propagation {
         match *event {
+            Event::KeyDown { key, .. } if state.contains(NodeFlags::FOCUSED) => {
+                let count = self.menus.len();
+                if count == 0 {
+                    return Propagation::Continue;
+                }
+                match key {
+                    Key::Left => self.active = (self.active + count - 1) % count,
+                    Key::Right => self.active = (self.active + 1) % count,
+                    Key::Home => self.active = 0,
+                    Key::End => self.active = count - 1,
+                    Key::Enter | Key::Space | Key::Down => self.open(cx, self.active),
+                    _ => return Propagation::Continue,
+                }
+                cx.request_paint();
+                Propagation::Stop
+            }
             Event::PointerMove { pos, .. } => {
                 let next = self.item_rects.iter().position(|r| r.contains(pos));
                 if next != self.hovered {
@@ -1372,9 +1409,8 @@ impl Widget for MenuBarWidget {
                 ..
             } => {
                 if let Some(idx) = self.item_rects.iter().position(|r| r.contains(pos)) {
-                    let rect = self.item_rects[idx];
-                    let items = self.menus[idx].1.clone();
-                    cx.popup(popup_menu(items)).anchor(rect).open();
+                    self.active = idx;
+                    self.open(cx, idx);
                     return Propagation::Stop;
                 }
                 Propagation::Continue
@@ -1439,18 +1475,29 @@ impl Widget for ContextMenuWidget {
         &mut self,
         cx: &mut Cx<'_>,
         event: &Event,
-        _bounds: Rect,
+        bounds: Rect,
         _state: NodeFlags,
     ) -> Propagation {
-        if let Event::PointerDown {
-            pos,
-            button: MouseButton::Right,
-            ..
-        } = *event
-        {
-            cx.open_popup(pos, popup_menu(self.items.clone()));
-            return Propagation::Stop;
+        match *event {
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Right,
+                ..
+            } => {
+                cx.open_popup(pos, popup_menu(self.items.clone()));
+                Propagation::Stop
+            }
+            // From whatever has the focus inside: the menu key, or Shift+F10.
+            Event::KeyDown { key, modifiers }
+                if key == Key::ContextMenu
+                    || key == Key::F(10) && modifiers.contains(Modifiers::SHIFT) =>
+            {
+                cx.popup(popup_menu(self.items.clone()))
+                    .anchor(bounds)
+                    .open();
+                Propagation::Stop
+            }
+            _ => Propagation::Continue,
         }
-        Propagation::Continue
     }
 }
