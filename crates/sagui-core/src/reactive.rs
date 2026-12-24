@@ -141,10 +141,15 @@ thread_local! {
     static RUNTIME: RefCell<ReactiveRuntime> = RefCell::new(ReactiveRuntime::default());
 }
 
+// The Rc marker keeps arena identities on their owning thread without storing
+// or cloning any Rc. Preserve the variance of the handle's payload.
+type LocalRead<T> = PhantomData<(Rc<()>, fn() -> T)>;
+type LocalWrite<T> = PhantomData<(Rc<()>, fn(T))>;
+
 /// A lightweight `Copy` read/write handle to a reactive value stored in the thread-local runtime.
 pub struct RwSignal<T: 'static> {
     id: SignalId,
-    _marker: PhantomData<(Rc<()>, fn() -> T)>,
+    _marker: LocalRead<T>,
 }
 
 impl<T: 'static> Clone for RwSignal<T> {
@@ -173,7 +178,7 @@ impl<T: 'static> std::fmt::Debug for RwSignal<T> {
 /// A lightweight `Copy` read-only handle to a reactive value.
 pub struct ReadSignal<T: 'static> {
     id: SignalId,
-    _marker: PhantomData<(Rc<()>, fn() -> T)>,
+    _marker: LocalRead<T>,
 }
 
 impl<T: 'static> Clone for ReadSignal<T> {
@@ -202,7 +207,7 @@ impl<T: 'static> std::fmt::Debug for ReadSignal<T> {
 /// A lightweight `Copy` write-only handle to a reactive value.
 pub struct WriteSignal<T: 'static> {
     id: SignalId,
-    _marker: PhantomData<(Rc<()>, fn(T))>,
+    _marker: LocalWrite<T>,
 }
 
 impl<T: 'static> Clone for WriteSignal<T> {
@@ -231,7 +236,7 @@ impl<T: 'static> std::fmt::Debug for WriteSignal<T> {
 /// A cached, derived reactive value that recomputes lazily only when its upstream dependencies change.
 pub struct Memo<T: 'static> {
     id: SignalId,
-    _marker: PhantomData<(Rc<()>, fn() -> T)>,
+    _marker: LocalRead<T>,
 }
 
 impl<T: 'static> Clone for Memo<T> {
