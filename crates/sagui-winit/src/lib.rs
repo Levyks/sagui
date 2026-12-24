@@ -1906,7 +1906,7 @@ impl WinitAppHandler {
         for event in agent.take() {
             self.tree.dispatch_event(&event);
         }
-        agent.sync(&self.tree);
+        agent.sync(&mut self.tree);
         if self.tree.needs_redraw()
             && let Some(window) = &self.window
         {

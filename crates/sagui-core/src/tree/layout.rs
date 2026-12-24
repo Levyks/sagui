@@ -151,9 +151,26 @@ impl UiTree {
             .record_layout(layout_start.elapsed().as_secs_f64() * 1000.0, true);
     }
 
+    /// Scrolls the areas around the focused field until its caret is within
+    /// `visible`, the part of the window that can be seen, for example above an
+    /// on-screen keyboard. What no area can bring there is left to the host.
+    /// Returns whether the caret moved.
+    pub fn reveal_ime_caret(&mut self, visible: Rect) -> bool {
+        let before = self.ime_cursor_area();
+        if let (Some(id), Some(_)) = (self.focused, before) {
+            self.reveal(self.viewport, id, Some(visible));
+        }
+        self.ime_cursor_area() != before
+    }
+
     /// Scrolls every area around the focused `id` to show it, innermost first,
     /// laying out between them so that each sees where the last one left it.
     fn reveal_focused(&mut self, viewport: Size, id: NodeId) {
+        self.reveal(viewport, id, None);
+    }
+
+    /// Shows the focused node, or with `visible` its caret within that.
+    fn reveal(&mut self, viewport: Size, id: NodeId, visible: Option<Rect>) {
         /// Room kept around the control, if the area has it to spare.
         const MARGIN: f64 = 8.0;
         fn inside(view: (f64, f64), span: (f64, f64)) -> bool {
@@ -179,9 +196,21 @@ impl UiTree {
         let mut child = id;
         while let Some(parent) = self.nodes.get(child).and_then(|n| n.parent) {
             child = parent;
-            let at = self.nodes[id].bounds;
+            let at = match visible {
+                Some(_) => match self.ime_cursor_area() {
+                    Some(caret) => caret,
+                    None => return,
+                },
+                None => self.nodes[id].bounds,
+            };
             let node = &mut self.nodes[parent];
-            let view = node.bounds;
+            let view = match visible {
+                Some(visible) => node.bounds.intersect(visible),
+                None => node.bounds,
+            };
+            if view.width() <= 0.0 || view.height() <= 0.0 {
+                continue;
+            }
             let (across, down) = ((view.x0, view.x1), (view.y0, view.y1));
             if inside(across, (at.x0, at.x1)) && inside(down, (at.y0, at.y1)) {
                 continue;

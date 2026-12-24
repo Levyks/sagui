@@ -12,7 +12,7 @@
 
 use crate::mirror::{Mirror, byte_at, units_at};
 use sagui_core::event::{Event, ImeEvent};
-use sagui_core::geometry::{Point, Rect};
+use sagui_core::geometry::{Point, Rect, Vec2};
 use sagui_core::id::NodeId;
 use sagui_core::tree::{TextInputKind, TextInputState, UiTree};
 use std::cell::{Cell, RefCell};
@@ -46,6 +46,9 @@ struct Shared {
     taken: Cell<bool>,
     /// The focus is moving between our own elements.
     quiet: Cell<bool>,
+    /// The part of the page that can be seen changed size, as when a keyboard
+    /// opens or closes.
+    resized: Cell<bool>,
     /// What the focused field holds, `None` while that is [`FILLER`].
     mirror: RefCell<Option<Mirror>>,
     /// The text the keyboard is composing.
@@ -56,7 +59,7 @@ struct Shared {
 
 /// A listener to take off again: where it is, on what event, and its closure.
 type Listener = (
-    HtmlElement,
+    web_sys::EventTarget,
     &'static str,
     Closure<dyn FnMut(web_sys::Event)>,
 );
@@ -68,6 +71,9 @@ pub(crate) struct TextAgent {
     node: Option<NodeId>,
     kind: TextInputKind,
     place: Option<Rect>,
+    /// The focused node, its selection and its text's length when the caret was
+    /// last brought into view: it moves then, not as the user scrolls.
+    seen: Option<(Option<NodeId>, (usize, usize), usize)>,
     /// Where a finger went down, and whether a field already had the keyboard.
     touch: Option<(Point, bool)>,
     reopen: bool,
@@ -121,6 +127,16 @@ fn describe(field: &HtmlElement, kind: TextInputKind) {
     ] {
         let _ = field.set_attribute(name, value);
     }
+}
+
+/// The part of the page that shows, in the coordinates of the canvas's bounding
+/// rectangle: what an on-screen keyboard leaves of the window.
+fn visible_part(canvas: &HtmlCanvasElement) -> Option<Rect> {
+    let window = canvas.owner_document()?.default_view()?;
+    let view = js_sys::Reflect::get(&window, &"visualViewport".into()).ok()?;
+    let number = |name: &str| js_sys::Reflect::get(&view, &name.into()).ok()?.as_f64();
+    let (x, y) = (number("offsetLeft")?, number("offsetTop")?);
+    Some(Rect::new(x, y, x + number("width")?, y + number("height")?))
 }
 
 fn focused(element: &Element) -> bool {
@@ -419,7 +435,8 @@ impl TextAgent {
                     "style",
                     "position:absolute;left:0;top:0;width:1px;height:1em;margin:0;padding:0;\
                      border:0;outline:0;opacity:0;resize:none;overflow:hidden;\
-                     pointer-events:none;caret-color:transparent;font-size:16px",
+                     pointer-events:none;caret-color:transparent;font-size:16px;\
+                     scroll-margin:24px 8px",
                 )
                 .ok()?;
             parent
@@ -438,6 +455,7 @@ impl TextAgent {
             dropped: Cell::new(false),
             taken: Cell::new(false),
             quiet: Cell::new(false),
+            resized: Cell::new(false),
             mirror: RefCell::default(),
             composed: RefCell::default(),
             middle: Cell::new(false),
@@ -448,6 +466,7 @@ impl TextAgent {
             node: None,
             kind: TextInputKind::Text,
             place: None,
+            seen: None,
             touch: None,
             reopen: false,
             listeners: Vec::new(),
@@ -538,17 +557,30 @@ impl TextAgent {
                 });
             }
         }
+        if let Some(window) = document.default_view()
+            && let Ok(view) = js_sys::Reflect::get(&window, &"visualViewport".into())
+            && let Ok(view) = view.dyn_into::<web_sys::EventTarget>()
+        {
+            let holder = shared.clone();
+            agent.listen(&view, "resize", false, move |_| {
+                if holder.field().is_some() {
+                    holder.resized.set(true);
+                    (holder.wake)();
+                }
+            });
+        }
         Some(agent)
     }
 
     fn listen(
         &mut self,
-        target: &HtmlElement,
+        target: &web_sys::EventTarget,
         kind: &'static str,
         capture: bool,
         handler: impl FnMut(web_sys::Event) + 'static,
     ) {
         let closure = Closure::<dyn FnMut(web_sys::Event)>::new(handler);
+        let target: &web_sys::EventTarget = target;
         let _ = target.add_event_listener_with_callback_and_bool(
             kind,
             closure.as_ref().unchecked_ref(),
@@ -578,7 +610,7 @@ impl TextAgent {
     /// Gives the keyboard to the right element for what has the focus in `tree`.
     /// Called while the browser's event is still being handled, which iOS needs
     /// before it shows a keyboard.
-    pub(crate) fn sync(&mut self, tree: &UiTree) {
+    pub(crate) fn sync(&mut self, tree: &mut UiTree) {
         let reopen = std::mem::take(&mut self.reopen);
         let held = self.shared.field().cloned();
         let area = tree.ime_cursor_area();
@@ -645,6 +677,48 @@ impl TextAgent {
             self.fill(&field, state);
         }
         self.place(&field, area);
+        self.follow(tree, &field);
+    }
+
+    /// Brings the caret into view when it moved or the keyboard opened: with the
+    /// application's own scrolling first, then the page's.
+    fn follow(&mut self, tree: &mut UiTree, field: &HtmlElement) {
+        // A finger is down: it may be scrolling.
+        let Some(area) = tree.ime_cursor_area() else {
+            return;
+        };
+        if self.touch.is_some() {
+            return;
+        }
+        let (selection, length) = match tree.text_input_state() {
+            Some(state) => (state.selection, state.text.len()),
+            // All that is known of a password is where its caret is.
+            None => ((area.x0 as usize, 0), 0),
+        };
+        let now = Some((self.node, selection, length));
+        let resized = self.shared.resized.take();
+        if self.seen == now && !resized {
+            return;
+        }
+        self.seen = now;
+        let canvas = self.shared.canvas.get_bounding_client_rect();
+        let Some(visible) = visible_part(&self.shared.canvas) else {
+            return;
+        };
+        let visible = visible - Vec2::new(canvas.left(), canvas.top());
+        if tree.reveal_ime_caret(visible)
+            && let Some(area) = tree.ime_cursor_area()
+        {
+            self.place(field, area);
+        }
+        if let Some(area) = tree.ime_cursor_area()
+            && (area.y0 < visible.y0 - 0.5 || area.y1 > visible.y1 + 0.5)
+        {
+            let options = web_sys::ScrollIntoViewOptions::new();
+            options.set_block(web_sys::ScrollLogicalPosition::Nearest);
+            options.set_inline(web_sys::ScrollLogicalPosition::Nearest);
+            field.scroll_into_view_with_scroll_into_view_options(&options);
+        }
     }
 
     /// Writes the field anew: the text around the caret, or the filler.
