@@ -1152,8 +1152,10 @@ impl Widget for ListPane {
             Event::PointerMove { pos, .. } => {
                 let hover = self.rows.item_at(pos);
                 if hover != self.hover {
+                    for row in self.hover.into_iter().chain(hover) {
+                        cx.request_paint_in(self.rows.item_rect(row));
+                    }
                     self.hover = hover;
-                    cx.request_paint();
                 }
                 // In a dropdown the pointer moves the highlight, but only by moving.
                 let row = hover.filter(|&row| picker && self.model.enabled(row));

@@ -61,6 +61,14 @@ bitflags! {
     }
 }
 
+/// The area of a request to redraw all that a node paints.
+const EVERYWHERE: Rect = Rect::new(
+    f64::NEG_INFINITY,
+    f64::NEG_INFINITY,
+    f64::INFINITY,
+    f64::INFINITY,
+);
+
 /// Window-level chrome command requested by widgets (for custom title bars and window controls).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowCommand {
@@ -105,6 +113,8 @@ pub struct Cx<'a> {
     interaction: Option<Interaction<'a>>,
     needs_layout: &'a mut bool,
     needs_paint: &'a mut bool,
+    /// What [`request_paint_in`](Self::request_paint_in) asked for.
+    paint_area: Option<Rect>,
     close_requested: &'a mut bool,
     pending_actions: &'a mut Vec<PendingAction>,
     clipboard: &'a mut dyn Clipboard,
@@ -128,6 +138,7 @@ impl<'a> Cx<'a> {
             interaction: None,
             needs_layout,
             needs_paint,
+            paint_area: None,
             close_requested,
             pending_actions,
             clipboard,
@@ -160,6 +171,18 @@ impl<'a> Cx<'a> {
 
     pub fn request_paint(&mut self) {
         *self.needs_paint = true;
+    }
+
+    /// [`request_paint`](Self::request_paint) when only `area` looks different,
+    /// given in the coordinates of the bounds the widget is given. The widget
+    /// paints as usual, but the window may redraw no more than the part of
+    /// `area` inside its paint bounds, so everything that changes must be in it.
+    pub fn request_paint_in(&mut self, area: Rect) {
+        self.paint_area = Some(self.paint_area.map_or(area, |a| a.union(area)));
+        // Outside an event nobody reads the area.
+        if self.node.is_none() {
+            *self.needs_paint = true;
+        }
     }
 
     pub fn close_window(&mut self) {
@@ -1263,14 +1286,23 @@ impl UiTree {
     }
 
     fn mark_node_paint_dirty(&mut self, id: NodeId) {
+        self.mark_node_area_dirty(id, EVERYWHERE);
+    }
+
+    /// Records the node's commands again, and redraws what of `area` it paints.
+    fn mark_node_area_dirty(&mut self, id: NodeId, area: Rect) {
         if let Some(node) = self.nodes.get_mut(id) {
             node.flags.insert(NodeFlags::NEEDS_PAINT);
             let rect = node.widget.as_ref().map_or_else(
                 || node.bounds.inflate(4., 4.),
                 |w| w.paint_bounds(node.bounds),
             );
+            let rect = rect.intersect(area);
             if rect.width() > 0.0 && rect.height() > 0.0 {
                 self.add_dirty_rect(rect);
+            } else if area != EVERYWHERE {
+                // A frame without damage is a whole one.
+                return;
             }
         }
         self.needs_paint = true;
