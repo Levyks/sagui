@@ -1,6 +1,6 @@
 # Running sagui in a browser
 
-The browser host mounts one canvas in `#sagui-root` and draws it with one of two renderers: the software renderer (`sw`) or the browser's Canvas 2D context (`canvas`). The [component catalog](../crates/sagui-wasm-demo/src/catalog.rs) uses the same controls and retained layout as desktop apps. Generated JavaScript bindings and the WASM module are build products.
+The browser host mounts one canvas in `#sagui-root` and draws it with one of two renderers: the software renderer (`sw`) or the browser's Canvas 2D context (`canvas`). The [component catalog](../../sagui-wasm-demo/src/catalog.rs) uses the same controls and retained layout as desktop apps. Generated JavaScript bindings and the WASM module are build products.
 
 ## Build and serve the catalog
 
@@ -12,11 +12,11 @@ cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo
 $packages = (cargo metadata --format-version 1 | ConvertFrom-Json).packages
 $version = ($packages | Where-Object name -eq wasm-bindgen | Select-Object -First 1).version
 cargo install wasm-bindgen-cli --version $version --locked
-./crates/sagui-wasm-demo/build.ps1
+./crates/sagui-wasm-demo/build.ps1   # -Software for the software renderer
 python -m http.server 8080 --bind 127.0.0.1 --directory docs
 ```
 
-Visit [the local catalog](http://127.0.0.1:8080/). The script stages the pinned Inter face and its [license](../tests/consumer/fonts/Inter-LICENSE) with the generated bindings. The Pages workflow uses the same assets.
+Visit [the local catalog](http://127.0.0.1:8080/). The catalog draws with Canvas 2D, as a default build does, and so does the Pages workflow. With `-Software` the script also stages the pinned Inter face and its [license](../../../tests/consumer/fonts/Inter-LICENSE), which that renderer needs.
 
 ## Choose a renderer
 
@@ -27,9 +27,9 @@ Visit [the local catalog](http://127.0.0.1:8080/). The script stages the pinned 
 | Font | The system UI font; `App::font_bytes` is optional | `App::font_bytes` is required |
 | Pixels | Differ between browsers and machines | The same everywhere, for pixel tests |
 
-Choose `canvas` unless the page must look the same on every machine or you compare pixels. With both features enabled, `canvas` is used. The demo builds with it through `--no-default-features --features canvas`.
+Choose `canvas` unless the page must look the same on every machine or you compare pixels. With both features enabled, `canvas` is used. The demo does; `--no-default-features --features sw` builds it with the software renderer.
 
-Release builds of this repository's catalog and of the small [counter](../crates/sagui-wasm-demo/examples/web_counter.rs), in bytes, before and after gzip. JavaScript glue (about 70 KB, 12 KB gzipped) is not included.
+Release builds of this repository's catalog and of the small [counter](../../sagui-wasm-demo/examples/web_counter.rs), in bytes, before and after gzip. JavaScript glue (about 70 KB, 12 KB gzipped) is not included.
 
 | | `canvas` | `sw` |
 | --- | --- | --- |
@@ -49,7 +49,7 @@ sagui = "0.5"
 wasm-bindgen = "0.2"
 ```
 
-Export a startup function with `#[wasm_bindgen]`. With `sw`, supply font bytes to `App::font_bytes` before starting the application; see [fonts](#fonts) for `canvas`. See [the demo bridge](../crates/sagui-wasm-demo/src/lib.rs) and [its JavaScript caller](app.js). Set the CSS dimensions of the canvas explicitly. The backing bitmap follows the CSS size and device scale. A 680 × 320 canvas needs 850 × 400 physical pixels at 125% scaling.
+Export a startup function with `#[wasm_bindgen]`. With `sw`, supply font bytes to `App::font_bytes` before starting the application; see [fonts](#fonts) for `canvas`. See [the demo bridge](../../sagui-wasm-demo/src/lib.rs) and [its JavaScript caller](../../../docs/app.js). Set the CSS dimensions of the canvas explicitly. The backing bitmap follows the CSS size and device scale. A 680 × 320 canvas needs 850 × 400 physical pixels at 125% scaling.
 
 ## Put it on a page
 
@@ -66,7 +66,8 @@ A WebAssembly instance runs one application. A second `App::run` panics. To show
 The page around the canvas keeps what the application has no use for, without an option:
 
 - The wheel scrolls the application while something under the pointer can still scroll that way, and otherwise the page, with the browser's own scrolling. A gesture stays where it began until it pauses, so reaching the end of a list does not throw the page away. Ctrl and wheel, which is also a pinch on a touchpad, zooms the page unless a widget takes it. The built-in scrolling widgets leave it alone here; a widget of your own that zooms returns `Propagation::Stop` for it.
-- A finger works the same way: it scrolls, drags or slides in the application, and pans the page where there is nothing for it to do there. Taps are unchanged. Pinch and double-tap zoom stay off over the canvas.
+- A finger works the same way: it scrolls, drags or slides in the application, and pans the page where there is nothing for it to do there. Taps are unchanged. Double-tap zoom stays off over the canvas.
+- Two fingers zoom the page, unless the first one is already dragging or scrolling something. While zoomed in, one finger that the application has no use for pans the page. Zoom magnifies the pixels already drawn, so text gets soft. No widget uses two fingers, and widgets are told of one only. A page whose own script needs both turns zoom off over the canvas with `#app canvas { touch-action: pan-x pan-y !important }`, where `#app` is the element the application is mounted in.
 - Browser shortcuts the application does not use (F5, Ctrl+L, Ctrl+R and the like) reach the browser. The browser never gives a page some of them, such as Ctrl+T and Ctrl+W.
 - A canvas with nothing to scroll around it (no larger page, scrolling element or frame) keeps every gesture, so pulling down does not reload the page.
 
@@ -113,14 +114,14 @@ With Chrome installed, use the generated catalog for a headless browser smoke te
 ```powershell
 npm install --prefix target/web-tools --ignore-scripts --no-audit --no-fund playwright-core
 New-Item -ItemType Directory -Force target/web-tools/demo | Out-Null
-Copy-Item docs/*.html,docs/*.js,docs/*.css,docs/font.ttf -Destination target/web-tools/demo
+Copy-Item docs/*.html,docs/*.js,docs/*.css -Destination target/web-tools/demo
 Copy-Item docs/pkg -Destination target/web-tools/demo -Recurse -Force
 node scripts/browser-smoke.mjs
 ```
 
-The script starts an ephemeral loopback server, tests focus, typing, tree interaction, theme changes, idle behavior and partial presentation at 100% and 125%, compares partial redraws with full ones, then closes its browser and server. Pass `--renderer=canvas` when the staged build uses it, and `--browser=firefox` to run in an installed Firefox, which gets a temporary profile under `target/`. Set `FIREFOX` if it is not in the default Windows location.
+The script starts an ephemeral loopback server, tests focus, typing, tree interaction, theme changes, idle behavior and partial presentation at 100% and 125%, compares partial redraws with full ones, then closes its browser and server. Pass `--renderer=sw` when the staged build uses it, which also needs `docs/font.ttf` beside the page, and `--browser=firefox` to run in an installed Firefox, which gets a temporary profile under `target/`. Set `FIREFOX` if it is not in the default Windows location.
 
-Typing has its own check, on a [page with one field of each kind](../crates/sagui-wasm-demo/examples/web_fields.html):
+Typing has its own check, on a [page with one field of each kind](../../sagui-wasm-demo/examples/web_fields.html):
 
 ```powershell
 cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo --example web_fields

@@ -1,6 +1,6 @@
 //! A guided tour of sagui's layout & overflow contract.
 //!
-//! Every panel demonstrates one rule from `docs/layout-contract.md`.
+//! Every panel demonstrates one rule from `crates/sagui/docs/layout-contract.md`.
 //! Open the DevTools overlay (top-right checkbox) and resize the window
 //! narrower: the overflow counter lights up when content escapes its
 //! container without clipping — exactly the situations this tour explains.

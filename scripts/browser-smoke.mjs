@@ -1,5 +1,5 @@
 // Serve only the staged catalog. Install playwright-core into target/web-tools.
-//   node scripts/browser-smoke.mjs [--renderer=sw|canvas] [--browser=chrome|firefox]
+//   node scripts/browser-smoke.mjs [--renderer=canvas|sw] [--browser=chrome|firefox]
 // --renderer says which one the staged build uses.
 import {writeFile, mkdir} from 'node:fs/promises';
 import assert from 'node:assert/strict';
@@ -8,7 +8,7 @@ import {serve} from './serve.mjs';
 
 const option = (name, value) =>
     process.argv.find(a => a.startsWith(`--${name}=`))?.split('=')[1] ?? value;
-const renderer = option('renderer', 'sw');
+const renderer = option('renderer', 'canvas');
 const browser = option('browser', 'chrome');
 const shots = option('shots', 'target/web-tools/shots');
 await mkdir(shots, {recursive: true});
