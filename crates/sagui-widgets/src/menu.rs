@@ -835,7 +835,7 @@ impl PopupMenuWidget {
         (self.closer(idx).is_some() && pos.x >= self.item_rects[idx].x1 - width).then_some(idx)
     }
 
-    /// What a menu which closes its entries does with `event` before anything else;
+    /// What a menu which closes its entries does with `event` before its entries;
     /// `None` leaves it to the menu.
     fn closing_event(
         &mut self,
@@ -1237,11 +1237,6 @@ impl Widget for PopupMenuWidget {
             self.aim_edge = None;
             cx.request_paint();
         }
-        if let Some(closing) = self.closing()
-            && let Some(done) = (closing.event)(self, cx, event, bounds)
-        {
-            return done;
-        }
         match self
             .scrollbar
             .handle_event(event, bounds, self.scroll, self.content_height)
@@ -1263,6 +1258,12 @@ impl Widget for PopupMenuWidget {
             // The row under the pointer changed.
             self.hovered = None;
             return Propagation::Stop;
+        }
+        // After the scrollbar, which lies over the crosses.
+        if let Some(closing) = self.closing()
+            && let Some(done) = (closing.event)(self, cx, event, bounds)
+        {
+            return done;
         }
         match *event {
             Event::KeyDown { key, modifiers } => {
