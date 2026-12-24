@@ -162,7 +162,12 @@ fn page(build: fn(&mut UiTree) -> sagui::core::id::NodeId, scale: f64) -> Vec<Fr
         down = step(&mut tree, wheel(dy));
     }
     let up = step(&mut tree, wheel(-dy));
+    // A button's worth of the page drawn again, over the panel behind it.
+    let small = (full.0.commands().to_vec(), Rect::new(400., 400., 500., 432.));
+    let mut list = RenderList::new();
+    small.0.into_iter().for_each(|command| list.push(command));
     vec![
+        ("small", vec![(list, Some(small.1))]),
         ("full", vec![full]),
         ("scroll", vec![down, up]),
         ("hover", vec![one, other]),
@@ -212,7 +217,7 @@ fn chart() -> Vec<Frames> {
     full.1 = None;
     vec![
         ("full", vec![full]),
-        ("hover", vec![button(0xdadae2), button(0xeaeaef)]),
+        ("small", vec![button(0xdadae2), button(0xeaeaef)]),
     ]
 }
 
