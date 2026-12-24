@@ -365,3 +365,41 @@ fn skeletons_and_empty_states_lay_out_from_the_theme() {
     let add = ui.button("Add").bounds();
     assert!((add.center().x - 200.0).abs() < 1.0, "{add:?}");
 }
+
+#[test]
+fn surfaces_follow_oversized_metrics_and_type() {
+    let theme = Theme::indigo().configure(|t| {
+        t.metrics.control_height = 60.0;
+        t.metrics.row_height = 70.0;
+        t.floating.row_height = 66.0;
+        t.typography.body.size = 28.0;
+        t.typography.label.size = 28.0;
+        t.typography.caption.size = 24.0;
+    });
+    let mut ui = TestApp::builder().size(900, 700).theme(theme).mount(|| {
+        vstack((
+            breadcrumbs(vec![crumb("Home"), crumb("Here")]),
+            tab_control(signal(0), vec![tab_item("Tab", label("page")).badge("9")]),
+            context_menu(button("Area"), vec![MenuItem::action("Item", |_| {})]),
+        ))
+    });
+    assert_eq!(
+        ui.by_role(sagui::core::accesskit::Role::Tab)
+            .name("Tab")
+            .bounds()
+            .height(),
+        60.0
+    );
+    let at = ui.button("Area").bounds().center();
+    ui.right_click_at(at);
+    let item = ui
+        .by_role(sagui::core::accesskit::Role::MenuItem)
+        .name("Item")
+        .bounds();
+    assert_eq!(item.height(), 66.0);
+    // Every line of text these widgets drew is in the large type. The button's own
+    // label is not one of them.
+    for run in ui.text_runs() {
+        assert!(run.text == "Area" || run.bounds.height() >= 24.0, "{run:?}");
+    }
+}

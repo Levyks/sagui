@@ -1139,3 +1139,24 @@ impl Widget for BusyIndicatorWidget {
         }
     }
 }
+/// Remount the child on each false-to-true transition.
+pub fn when<V: View + 'static>(
+    condition: impl IntoReactive<bool>,
+    build: impl Fn() -> V + 'static,
+) -> impl View {
+    let condition = condition.into_reactive();
+    let visible = condition.clone();
+    dyn_view(
+        move || condition.eval(),
+        move |visible| visible.then(&build),
+    )
+    .visible(visible)
+}
+
+pub fn switch<K: Clone + PartialEq + 'static, V: View + 'static>(
+    key: impl IntoReactive<K>,
+    build: impl Fn(&K) -> V + 'static,
+) -> impl View {
+    let key = key.into_reactive();
+    dyn_view(move || key.eval(), build)
+}

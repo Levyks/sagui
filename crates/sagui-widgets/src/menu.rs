@@ -638,7 +638,8 @@ impl PopupMenuWidget {
         let mut typed = self.typed.borrow_mut();
         typed.extend(c.to_lowercase());
         self.forget.call();
-        let repeated = typed.chars().all(|x| Some(x) == typed.chars().next());
+        let first = typed.chars().next();
+        let repeated = typed.chars().all(|x| Some(x) == first);
         let wanted = if repeated {
             typed.chars().take(1).collect()
         } else {

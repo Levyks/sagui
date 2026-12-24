@@ -439,23 +439,30 @@ impl TabControlWidget {
             icon.paint(cx, square, tint);
             x += look.icon + look.gap;
         }
-        chrome::text(
-            cx,
-            self.headers[i].clone(),
-            x,
-            mid,
-            theme.typography.label,
-            color,
-        );
+        // The title stops short of what follows it.
+        let mut end = rect.x1 - look.pad;
+        if self.closable {
+            end -= look.icon + look.gap;
+        }
+        let badge = self.badge_widths[i];
+        let title_end = if badge > 0.0 {
+            end - badge - look.gap
+        } else {
+            end
+        };
+        cx.with_clip(Rect::new(x, rect.y0, title_end.max(x), rect.y1), |cx| {
+            chrome::text(
+                cx,
+                self.headers[i].clone(),
+                x,
+                mid,
+                theme.typography.label,
+                color,
+            );
+        });
         if !self.badges[i].is_empty() {
-            // Measured at layout: what is left before the padding and the close square.
-            let mut end = rect.x1 - look.pad;
-            if self.closable {
-                end -= look.icon + look.gap;
-            }
-            let width = self.badge_widths[i];
             let pill = Rect::new(
-                end - width,
+                end - badge,
                 mid - look.icon * 0.5,
                 end,
                 mid + look.icon * 0.5,
@@ -684,6 +691,16 @@ impl Widget for TabControlWidget {
         }
         self.strip = strip;
         let horizontal = !self.vertical();
+        // A header longer than what is left beside the overflow button is shortened,
+        // so that its close square stays in view.
+        let length = widths.iter().map(|w| w + look.space).sum::<f64>() + look.space;
+        let mut widths = widths;
+        if horizontal && length > strip.width() {
+            let longest = (strip.width() - look.button - look.space * 2.0).max(0.0);
+            for width in &mut widths {
+                *width = width.min(longest);
+            }
+        }
         let half = look.space * 0.5;
         self.full_rects.clear();
         let mut cursor = if horizontal {

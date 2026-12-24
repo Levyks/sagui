@@ -469,6 +469,8 @@ impl Widget for NavigationViewWidget {
             c.text,
         );
 
+        // One icon column for all, so that the names line up.
+        let icons = self.items.iter().any(|item| item.icon.is_some());
         for (i, title) in self.titles.iter().enumerate() {
             let rect = self.item_rect(bounds, i);
             let enabled = self.enabled.get(i).copied().unwrap_or(false);
@@ -491,10 +493,12 @@ impl Widget for NavigationViewWidget {
             };
             if let Some(icon) = &self.items[i].icon {
                 icon.paint(cx, square, tint);
-                x += look.icon + look.gap;
             } else if self.collapsed {
                 let initial: String = title.chars().take(1).collect();
                 chrome::text(cx, initial, x, mid, theme.typography.label, tint);
+            }
+            if icons {
+                x += look.icon + look.gap;
             }
             if self.collapsed || self.display_mode == PaneDisplayMode::LeftCompact {
                 continue;

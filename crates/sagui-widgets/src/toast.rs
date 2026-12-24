@@ -425,8 +425,10 @@ impl Card {
         }
     }
 
-    fn pad(theme: &sagui_core::style::Theme) -> (f64, f64, f64) {
+    /// Padding at the sides and above and below, the mark's size and the gap after it.
+    fn pad(theme: &sagui_core::style::Theme) -> (f64, f64, f64, f64) {
         (
+            f64::from(theme.container.padding),
             f64::from(theme.floating.padding) * 2.0,
             f64::from(theme.metrics.icon_size),
             f64::from(theme.check.gap),
@@ -451,7 +453,7 @@ impl Widget for Card {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        let (pad, mark, gap) = Self::pad(cx.theme());
+        let (pad, pad_y, mark, gap) = Self::pad(cx.theme());
         let row = f64::from(cx.theme().metrics.control_height);
         let width = constraints.max.width;
         self.sizes.clear();
@@ -467,11 +469,11 @@ impl Widget for Card {
             BoxConstraints::loose(Size::new(room, constraints.max.height)),
         );
         self.sizes.insert(0, text);
-        constraints.constrain(Size::new(width, text.height.max(row) + pad * 2.0))
+        constraints.constrain(Size::new(width, text.height.max(row) + pad_y * 2.0))
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
-        let (pad, mark, gap) = Self::pad(cx.theme());
+        let (pad, _, mark, gap) = Self::pad(cx.theme());
         let row = f64::from(cx.theme().metrics.control_height);
         let mid = bounds.center().y;
         let text = self.sizes[0];
@@ -496,7 +498,7 @@ impl Widget for Card {
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         chrome::floating(cx, bounds);
-        let (pad, mark, _) = Self::pad(cx.theme());
+        let (pad, _, mark, _) = Self::pad(cx.theme());
         let c = cx.theme().colors;
         let center = Point::new(bounds.x0 + pad + mark * 0.5, bounds.center().y);
         let color = match self.level {
