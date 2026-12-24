@@ -66,6 +66,26 @@ pub(crate) fn order(
     (!order.iter().copied().eq(0..len)).then_some(order)
 }
 
+/// Whether the source now shows a reported move: the positions of the moved items,
+/// in the order reported, and of the target. Returns the position of the first.
+pub(crate) fn landed(
+    moved: &[Option<usize>],
+    target: Option<usize>,
+    edge: DropEdge,
+) -> Option<usize> {
+    let target = target?;
+    let first = match edge {
+        DropEdge::Before => target.checked_sub(moved.len())?,
+        DropEdge::After => target + 1,
+        DropEdge::Into => return None,
+    };
+    let there = moved
+        .iter()
+        .enumerate()
+        .all(|(i, at)| *at == Some(first + i));
+    (there && !moved.is_empty()).then_some(first)
+}
+
 /// Where one step of the keyboard takes `moved` (ascending): before the item above
 /// them, or after the one below. Rows that are apart are gathered together.
 pub(crate) fn step(len: usize, moved: &[usize], forward: bool) -> Option<(usize, DropEdge)> {
@@ -91,7 +111,6 @@ pub(crate) fn step(len: usize, moved: &[usize], forward: bool) -> Option<(usize,
 }
 
 /// A keyboard move of one tree node.
-#[allow(dead_code)] // For the tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TreeStep {
     Up,
@@ -103,7 +122,6 @@ pub(crate) enum TreeStep {
 }
 
 /// Where `step` takes node `at`, among `len` nodes numbered in preorder.
-#[allow(dead_code)] // For the tree.
 pub(crate) fn tree_step(
     len: usize,
     at: usize,
@@ -120,7 +138,6 @@ pub(crate) fn tree_step(
 }
 
 /// Whether `node` is one of `moved` or under one, where nothing may be dropped.
-#[allow(dead_code)] // For the tree.
 pub(crate) fn within(
     node: usize,
     moved: &[usize],
@@ -134,17 +151,48 @@ pub(crate) fn within(
 pub(crate) struct MoveWords {
     one: String,
     many: String,
+    unnamed: String,
+    into: String,
+    many_into: String,
 }
 
 impl MoveWords {
     pub(crate) fn localize(&mut self, localization: &Localization) {
         self.one = localization.message(Message::ReorderMoved).to_owned();
         self.many = localization.message(Message::ReorderMovedMany).to_owned();
+        self.unnamed = localization
+            .message(Message::ReorderMovedUnnamed)
+            .to_owned();
+        self.into = localization.message(Message::ReorderMovedInto).to_owned();
+        self.many_into = localization
+            .message(Message::ReorderMovedManyInto)
+            .to_owned();
     }
 
-    /// `position` counts from one. `name` is used when a single item moved.
+    /// For a move into another item, in a tree.
+    pub(crate) fn moved_into(&self, name: &str, count: usize, target: &str) -> String {
+        let template = if count == 1 {
+            &self.into
+        } else {
+            &self.many_into
+        };
+        // The target last, so that braces in a name are left as they are.
+        let (before, after) = template.split_once("{target}").unwrap_or((template, ""));
+        let fill = |part: &str| {
+            part.replace("{count}", &count.to_string())
+                .replace("{name}", name)
+        };
+        format!("{}{target}{}", fill(before), fill(after))
+    }
+
+    /// `position` counts from one. `name` is used when a single item moved, and
+    /// may be empty for one without a text.
     pub(crate) fn moved(&self, name: &str, count: usize, position: usize, total: usize) -> String {
-        let template = if count == 1 { &self.one } else { &self.many };
+        let template = match count {
+            1 if name.is_empty() => &self.unnamed,
+            1 => &self.one,
+            _ => &self.many,
+        };
         template
             .replace("{count}", &count.to_string())
             .replace("{position}", &position.to_string())
@@ -176,6 +224,19 @@ mod tests {
         assert_eq!(order(3, &[], 1, After), None);
         assert_eq!(order(3, &[0], 3, After), None);
         assert_eq!(order(3, &[0], 1, Into), None);
+    }
+
+    #[test]
+    fn a_move_has_landed_when_the_items_sit_next_to_the_target() {
+        assert_eq!(landed(&[Some(3)], Some(2), After), Some(3));
+        assert_eq!(landed(&[Some(0), Some(1)], Some(2), Before), Some(0));
+        assert_eq!(landed(&[Some(3), Some(4)], Some(2), After), Some(3));
+        // Ignored, applied elsewhere, gathered in another order, or gone.
+        assert_eq!(landed(&[Some(0)], Some(2), After), None);
+        assert_eq!(landed(&[Some(4), Some(3)], Some(2), After), None);
+        assert_eq!(landed(&[None], Some(2), After), None);
+        assert_eq!(landed(&[Some(1)], None, Before), None);
+        assert_eq!(landed(&[Some(0)], Some(0), Before), None);
     }
 
     #[test]

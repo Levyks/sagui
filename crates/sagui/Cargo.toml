@@ -35,6 +35,7 @@ dialogs = ["sagui-winit?/dialogs"]
 headless = ["dep:sagui-headless", "sagui-headless/a11y", "sagui-widgets/a11y"]
 tray = ["winit", "sagui-winit/tray"]
 devtools = ["sagui-widgets/devtools"]
+chrono = ["sagui-widgets/chrono"]
 
 [dependencies]
 sagui-derive = { workspace = true, optional = true }
@@ -52,6 +53,11 @@ sagui-headless = { workspace = true, optional = true }
 [[example]]
 name = "bench_app"
 required-features = ["winit"]
+
+[[example]]
+name = "command_palette"
+required-features = ["winit"]
+test = true
 
 [[example]]
 name = "counter"

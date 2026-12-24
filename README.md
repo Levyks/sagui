@@ -90,6 +90,7 @@ fn increments() {
 | `headless` | command recorder, virtual clock and semantic test driver |
 | `pixels` | headless testing with software pixels and PNG comparisons |
 | `derive` | optional Store and Form procedural macros |
+| `chrono` | `SimpleDate` and `SimpleTime` convert to and from `chrono`'s `NaiveDate` and `NaiveTime` |
 | `locale-en` (default) + `locale-pt-br/es-es/zh-cn/de-de/fr-fr/ja-jp` | built-in widget localization catalogs |
 
 Minimal footprint builds disable everything optional:

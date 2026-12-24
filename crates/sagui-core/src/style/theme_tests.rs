@@ -99,6 +99,33 @@ fn every_preset_mode_and_accent_is_readable() {
 }
 
 #[test]
+fn a_hovered_row_shows_on_every_dark_surface() {
+    for base in [Theme::indigo(), Theme::windows()] {
+        let c = base.dark().colors;
+        let name = base.preset;
+        for (on, bg) in [
+            ("window", c.window),
+            ("surface", c.surface),
+            ("surface_raised", c.surface_raised),
+        ] {
+            let ratio = Theme::contrast(c.hover, bg);
+            assert!(ratio >= 1.2, "{name:?}: hover on {on} is only {ratio:.3}");
+        }
+        let step = Theme::contrast(c.pressed, c.hover);
+        assert!(
+            step >= 1.12,
+            "{name:?}: pressed over hover is only {step:.3}"
+        );
+        for (on, bg) in [("hover", c.hover), ("pressed", c.pressed)] {
+            for (ink, color) in [("text", c.text), ("muted", c.muted)] {
+                let ratio = Theme::contrast(color, bg);
+                assert!(ratio >= 4.5, "{name:?}: {ink} on {on} is {ratio:.2}");
+            }
+        }
+    }
+}
+
+#[test]
 fn modifiers_give_the_same_theme_in_any_order() {
     for base in [Theme::indigo(), Theme::windows()] {
         let a = base
