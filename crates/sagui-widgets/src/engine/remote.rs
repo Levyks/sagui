@@ -189,6 +189,7 @@ pub struct Remote<T: 'static> {
     debounce: Duration,
     min_chars: usize,
     preload: bool,
+    total_into: Option<RwSignal<Option<usize>>>,
 }
 
 impl<T> Clone for Remote<T> {
@@ -199,6 +200,7 @@ impl<T> Clone for Remote<T> {
             debounce: self.debounce,
             min_chars: self.min_chars,
             preload: self.preload,
+            total_into: self.total_into,
         }
     }
 }
@@ -225,6 +227,7 @@ pub fn remote<T>(load: impl Fn(Query, Reply<T>) + 'static) -> Remote<T> {
         debounce: Duration::from_millis(250),
         min_chars: 0,
         preload: false,
+        total_into: None,
     }
 }
 
@@ -246,6 +249,16 @@ impl<T> Remote<T> {
     /// short lists: the chosen item then shows its own label from the start.
     pub fn preload(mut self) -> Self {
         self.preload = true;
+        self
+    }
+
+    /// Writes into `total` how many rows match the query, for a count beside
+    /// the table. It comes from [`page_of`](Reply::page_of) and is `None` before
+    /// the first answer and for a source that answers with
+    /// [`page`](Reply::page), which says nothing about it. The old number stays
+    /// while a new query is on its way.
+    pub fn total_into(mut self, total: RwSignal<Option<usize>>) -> Self {
+        self.total_into = Some(total);
         self
     }
 
@@ -448,6 +461,7 @@ struct Shared {
     debounce: Duration,
     min_chars: usize,
     preload: bool,
+    total_into: Option<RwSignal<Option<usize>>>,
     state: RefCell<State>,
     reload: RwSignal<u64>,
     version: RwSignal<u64>,
@@ -455,6 +469,10 @@ struct Shared {
 
 impl Shared {
     fn changed(&self) {
+        if let Some(total) = self.total_into {
+            let now = self.state.borrow().total;
+            total.set_if_changed(now);
+        }
         self.version.update(|v| *v += 1);
     }
 
@@ -586,6 +604,7 @@ impl<T: 'static> RemoteSource<T> {
             source.debounce,
             source.min_chars,
             source.preload,
+            source.total_into,
         );
         Self { mail, control }
     }
@@ -602,6 +621,7 @@ impl<T> Driver<T> for RemoteSource<T> {
 }
 
 impl Controller {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         mail: Rc<dyn Mail>,
         receiver: usize,
@@ -609,6 +629,7 @@ impl Controller {
         delay: Duration,
         min_chars: usize,
         preload: bool,
+        total_into: Option<RwSignal<Option<usize>>>,
     ) -> Self {
         let shared = Rc::new(Shared {
             mail,
@@ -616,6 +637,7 @@ impl Controller {
             debounce: delay,
             min_chars,
             preload,
+            total_into,
             state: RefCell::new(State {
                 idle: true,
                 ..State::default()

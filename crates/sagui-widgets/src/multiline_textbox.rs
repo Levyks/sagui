@@ -36,6 +36,7 @@ pub struct MultiLineTextBox {
     line_numbers: ReactiveProp<bool>,
     language: ReactiveProp<Option<SyntaxLanguage>>,
     read_only: ReactiveProp<bool>,
+    options: crate::form::InputOptions<String>,
 }
 
 /// Creates a multi-line editable `MultiLineTextBox` with newline support, arrow navigation,
@@ -55,10 +56,26 @@ pub fn multi_line_text_box(text: impl Bind<String>) -> MultiLineTextBox {
         line_numbers: false.into_reactive(),
         language: ReactiveProp::Static(None),
         read_only: false.into_reactive(),
+        options: Default::default(),
     }
 }
 
 impl MultiLineTextBox {
+    crate::form::field_methods!(String);
+    crate::form::string_methods!();
+
+    /// Called for user edits, including accessibility writes. Application writes
+    /// and transient input method composition are excluded.
+    pub fn on_change(self, mut handler: impl FnMut(String) + 'static) -> Self {
+        self.on_change_with(move |value, _| handler(value))
+    }
+
+    /// Like [`on_change`](Self::on_change), with the context.
+    pub fn on_change_with(mut self, handler: impl FnMut(String, &mut Cx<'_>) + 'static) -> Self {
+        self.options.change = Some(Box::new(handler));
+        self
+    }
+
     pub fn placeholder(mut self, text: impl IntoTextSource) -> Self {
         self.placeholder = text.into_text_source();
         self
@@ -222,7 +239,7 @@ impl View for MultiLineTextBox {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
         let invalid = Rc::new(Cell::new(false));
-        let mut options = crate::form::InputOptions::default();
+        let mut options = std::mem::take(&mut self.options);
         options.invalid = Some(invalid.clone());
         if self.show_count {
             let (text, max) = (self.text.clone(), self.max_length);

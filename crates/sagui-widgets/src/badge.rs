@@ -5,11 +5,30 @@ use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, IntoReactive};
+use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
 use sagui_core::render::{Icon, PaintCx};
 use sagui_core::style::Theme;
 use sagui_core::tree::{NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
+
+/// The colours of a [`Badge`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BadgeTone {
+    /// Grey, for a state that needs no attention. The default.
+    #[default]
+    Neutral,
+    /// The accent of the theme.
+    Accent,
+    Success,
+    Warning,
+    Danger,
+}
+
+impl IntoReactive<BadgeTone> for BadgeTone {
+    fn into_reactive(self) -> ReactiveProp<BadgeTone> {
+        ReactiveProp::Static(self)
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tone {
@@ -44,7 +63,7 @@ pub struct Badge {
     modifiers: sagui_core::tree::Modifiers,
     text: TextSource,
     icon: Option<Icon>,
-    tone: Tone,
+    tone: ReactiveProp<BadgeTone>,
     /// Whether the text is a count, whose zero is shown muted.
     count: bool,
 }
@@ -60,7 +79,7 @@ pub fn badge(text: impl IntoTextSource) -> Badge {
         modifiers: Default::default(),
         text: text.into_text_source(),
         icon: None,
-        tone: Tone::Neutral,
+        tone: ReactiveProp::Static(BadgeTone::Neutral),
         count: false,
     }
 }
@@ -70,28 +89,30 @@ pub fn badge(text: impl IntoTextSource) -> Badge {
 pub fn count_pill(count: impl IntoReactive<usize>) -> Badge {
     let count = count.into_reactive();
     Badge {
-        tone: Tone::Accent,
+        tone: ReactiveProp::Static(BadgeTone::Accent),
         count: true,
         ..badge(move || count.eval().to_string())
     }
 }
 
 impl Badge {
-    pub fn accent(mut self) -> Self {
-        self.tone = Tone::Accent;
+    /// The colours, as a value or a signal, for a status that changes while the
+    /// badge is shown. Default: `BadgeTone::Neutral`.
+    pub fn tone(mut self, tone: impl IntoReactive<BadgeTone>) -> Self {
+        self.tone = tone.into_reactive();
         self
     }
-    pub fn success(mut self) -> Self {
-        self.tone = Tone::Success;
-        self
+    pub fn accent(self) -> Self {
+        self.tone(BadgeTone::Accent)
     }
-    pub fn warning(mut self) -> Self {
-        self.tone = Tone::Warning;
-        self
+    pub fn success(self) -> Self {
+        self.tone(BadgeTone::Success)
     }
-    pub fn danger(mut self) -> Self {
-        self.tone = Tone::Danger;
-        self
+    pub fn warning(self) -> Self {
+        self.tone(BadgeTone::Warning)
+    }
+    pub fn danger(self) -> Self {
+        self.tone(BadgeTone::Danger)
     }
     /// An icon before the text. It is decorative: the text is what is read.
     pub fn icon(mut self, icon: Icon) -> Self {
@@ -109,6 +130,7 @@ struct BadgeWidget {
     source: Badge,
     text: String,
     text_size: Size,
+    shown_tone: BadgeTone,
 }
 
 impl View for Badge {
@@ -119,6 +141,7 @@ impl View for Badge {
                 source: self,
                 text: String::new(),
                 text_size: Size::ZERO,
+                shown_tone: BadgeTone::Neutral,
             },
             SmallVec::new(),
         );
@@ -131,7 +154,13 @@ impl BadgeWidget {
         if self.source.count && self.text == "0" {
             Tone::Empty
         } else {
-            self.source.tone
+            match self.shown_tone {
+                BadgeTone::Neutral => Tone::Neutral,
+                BadgeTone::Accent => Tone::Accent,
+                BadgeTone::Success => Tone::Success,
+                BadgeTone::Warning => Tone::Warning,
+                BadgeTone::Danger => Tone::Danger,
+            }
         }
     }
 }
@@ -149,8 +178,10 @@ impl Widget for BadgeWidget {
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         reactive::track_reads(|| {
             let next = self.source.text.eval();
-            let changed = next != self.text;
+            let tone = self.source.tone.eval();
+            let changed = next != self.text || tone != self.shown_tone;
             self.text = next;
+            self.shown_tone = tone;
             changed
         })
     }

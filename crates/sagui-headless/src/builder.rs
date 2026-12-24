@@ -166,8 +166,9 @@ impl TestHarness {
     }
 
     /// Advance at most two seconds of virtual time. Posted tasks run, and a
-    /// debounced callback due within the budget fires. Continuous animations
-    /// should be sampled with advance_time instead.
+    /// debounced callback due within the budget fires. Panics if something is
+    /// still moving, such as a spinner, which never stops: sample those with
+    /// advance_time instead.
     #[track_caller]
     pub fn run_until_idle(&mut self) {
         self.run_until_idle_for(Duration::from_secs(2));
@@ -197,8 +198,14 @@ impl TestHarness {
             let remaining = budget.saturating_sub(self.clock.now() - start);
             assert!(
                 !remaining.is_zero(),
-                "UI still active after {budget:?}, animation owners {:?}, fling {}, pending frame {}",
-                self.tree.animation_owners(),
+                "UI still active after {budget:?}. Spinners and other endless animations never \
+                 settle: sample them with advance_time. Animating: [{}], fling {}, pending frame {}",
+                self.tree
+                    .animation_owners()
+                    .iter()
+                    .map(|&id| self.tree.node_path(id))
+                    .collect::<Vec<_>>()
+                    .join(", "),
                 self.is_flinging(),
                 self.tree.needs_redraw()
             );
