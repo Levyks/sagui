@@ -44,7 +44,8 @@ Release builds of this repository's catalog and of the small [counter](../crates
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-sagui = { version = "0.4.1", default-features = false, features = ["winit", "canvas", "locale-en"] }
+# The default features draw with Canvas 2D in the browser.
+sagui = "0.5"
 wasm-bindgen = "0.2"
 ```
 

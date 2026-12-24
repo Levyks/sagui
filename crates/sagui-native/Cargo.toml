@@ -1,0 +1,27 @@
+[package]
+name = "sagui-native"
+description = "Implementation detail of sagui: the renderers of its `native` feature, chosen by target. Depend on `sagui` instead."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true
+
+# Cargo cannot make a feature depend on the target, and a crate cannot name one
+# dependency twice. So the choice is made here, by dependencies alone.
+[target.'cfg(windows)'.dependencies]
+sagui-d2d.workspace = true
+sagui-gdi.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+sagui-canvas.workspace = true
+
+[target.'cfg(not(any(windows, target_arch = "wasm32")))'.dependencies]
+sagui-sw.workspace = true

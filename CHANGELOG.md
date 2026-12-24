@@ -4,6 +4,12 @@
 
 A new look and new data controls, with breaking changes. Read [Migrating from 0.4](docs/migrating-to-0.5.md) before upgrading.
 
+**Default renderers**
+
+- `cargo add sagui` gives the best setup of each platform, through the new default feature `native`: Direct2D with GDI behind it on Windows, Canvas 2D in the browser, software on Linux and macOS. A default Windows or browser build no longer compiles the software renderer.
+- **Breaking:** a default Windows application moves from software drawing to Direct2D, so text looks different and it uses more memory. See [default renderers](docs/migrating-to-0.5.md#default-renderers).
+- **Breaking:** `winit` without any renderer feature is now a compile error which names them.
+
 **New controls**
 
 - `select`: search that ignores case and accents, several choices as chips, groups, disabled items, items made from typed text, your own rows, and remote sources with paging, loading, errors and retry. `select_of` takes any type that implements `Choice`.

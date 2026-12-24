@@ -78,7 +78,7 @@ pub(super) fn cases(event_loop: &mut EventLoop<TrayUserEvent>) {
     permanent_failure_moves_on(event_loop);
     all_backends_failing(event_loop);
     later_window_which_cannot_be_made(event_loop);
-    #[cfg(feature = "d2d")]
+    #[cfg(has_d2d)]
     direct2d(event_loop);
 }
 
@@ -267,7 +267,7 @@ fn later_window_which_cannot_be_made(event_loop: &mut EventLoop<TrayUserEvent>) 
 
 /// The real Direct2D target is made a second time on the same window, then
 /// left for GDI.
-#[cfg(feature = "d2d")]
+#[cfg(has_d2d)]
 fn direct2d(event_loop: &mut EventLoop<TrayUserEvent>) {
     let reports = Reports::default();
     run(

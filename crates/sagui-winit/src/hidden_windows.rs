@@ -505,11 +505,11 @@ fn hidden_native_window_lifecycle() {
     services.app.hidden = true;
     event_loop.run_app_on_demand(&mut services).unwrap();
 
-    #[cfg(feature = "gdi")]
+    #[cfg(has_gdi)]
     recovery::cases(&mut event_loop);
 }
 
-#[cfg(feature = "gdi")]
+#[cfg(has_gdi)]
 mod recovery;
 
 struct ServicesCase {
