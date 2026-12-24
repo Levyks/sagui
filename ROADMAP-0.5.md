@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 127/136 tasks. 0.4.1: 16/16, 0.5.0: 111/120 |
-| Next action | E01 approval by the author, then E04, E05 and E08 |
-| Last verified task | M17 |
+| Progress | 128/136 tasks. 0.4.1: 16/16, 0.5.0: 112/120 |
+| Next action | merge the last branches, then E04, E05, E07 and E08 |
+| Last verified task | E01 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -66,6 +66,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24, ed19f96 | M12 | full check green with 1,706 tests; catalog checks pass in Chrome and Firefox with canvas and software after the merge | Safari not tried |
 | 2026-12-24, f8a23f2 | M16 | 26 new tests, full check green after the merge, key delivery checked in a real window | a tab drag in a real window, in the final round |
 | 2026-12-24, afc9798 | M14 M15 M17 | full check green after the merge; typing in 50,000 lines 48 ms to 1.1 ms; no highlighter symbols in a plain text box (link map) | monospace bold in software and wgpu, and glyph fallback, are being looked at |
+| 2026-12-24, b4c0abf | E01 | permissions, form and gallery against the mockups in light and dark at 100% and 125%; approved by the author on 2026-12-24, on condition that the theme is not named after a colour (now Theme::sagui) | radio groups to the same row height, highlight clear of the scroll bar in select and list popups |
 
 ## Decisions already made
 
@@ -379,7 +380,7 @@ table(orders, |o| o.id)
 
 ### Verification and release
 
-- [ ] **E01** Rebuild the permissions, form and gallery examples to match the mockups. Compare against B01 at 100% and 125%, in light and dark, and have the author approve the pictures.
+- [x] **E01** Rebuild the permissions, form and gallery examples to match the mockups. Compare against B01 at 100% and 125%, in light and dark, and have the author approve the pictures.
 - [x] **E02** Add a `select` example with local, multiple, grouped and slow remote sources, including failures. Test it without a window or a network.
 - [x] **E03** Run every control by keyboard only and by accessibility actions only.
 - [ ] **E04** Run the full matrix: four backends, WASM in a browser, minimum Rust version, Linux and macOS builds, minimal and headless-only consumers.
