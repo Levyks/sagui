@@ -47,6 +47,8 @@ pub(super) struct Geo {
     pub label_gap: f64,
     pub pad: f64,
     pub check: f64,
+    /// Room for the scrollbar while the rows scroll.
+    pub gutter: f64,
 }
 
 impl Geo {
@@ -61,6 +63,7 @@ impl Geo {
             gap: inset * 2. + 1.,
             label_gap: f64::from(m.gap_label),
             pad: f64::from(theme.row.padding_x),
+            gutter: crate::chrome::scrollbar_gutter(theme),
             check: f64::from(theme.check.size),
         }
     }
@@ -797,7 +800,12 @@ impl TreeWidget {
     pub(super) fn parts(&self, b: Rect, pos: usize, depth: usize, icon: bool) -> Parts {
         let g = self.geo;
         let y = b.y0 + self.top(pos) - self.scroll;
-        let row = Rect::new(b.x0 + g.inset, y, b.x1 - g.inset, y + g.row);
+        let room = if self.content_height() > self.height + 0.5 {
+            g.gutter
+        } else {
+            0.
+        };
+        let row = Rect::new(b.x0 + g.inset, y, b.x1 - g.inset - room, y + g.row);
         let column = |x: f64, shown: bool| {
             let width = if shown { g.slot } else { 0. };
             Rect::new(x, row.y0, x + width, row.y1)

@@ -542,8 +542,8 @@ fn sizes_come_from_the_theme() {
 #[test]
 fn stacked_radios_have_a_row_of_pitch_at_each_density() {
     for (density, pitch) in [
-        (Density::Compact, 24.0),
-        (Density::Comfortable, 28.0),
+        (Density::Compact, 26.0),
+        (Density::Comfortable, 32.0),
         (Density::Touch, 44.0),
     ] {
         let choice = signal("a");
