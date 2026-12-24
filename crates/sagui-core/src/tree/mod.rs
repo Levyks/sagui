@@ -246,6 +246,13 @@ impl<'a> Cx<'a> {
         self.clipboard.set_text(text);
     }
 
+    /// Puts files on the clipboard, to be pasted in a file manager, a mail or a
+    /// chat. `false` if that could not be done, as in a browser, and for an empty
+    /// list.
+    pub fn clipboard_set_files(&mut self, paths: &[std::path::PathBuf]) -> bool {
+        !paths.is_empty() && self.clipboard.set_files(paths)
+    }
+
     pub fn measure_text(&self, text: &str, font_size: f64) -> Size {
         self.text_measurer.measure_text(text, font_size)
     }
