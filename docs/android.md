@@ -36,22 +36,22 @@ use sagui::prelude::*;
 sagui::android_main!(run);
 
 pub fn run() {
-    # if false {
     App::new().title("Hello").run(|| text("Hello"));
-    # }
 }
 ```
 
 `android_main!` names the function that Android calls, once per process. `App::run` returns at once there, so do nothing after it that must wait for the window. On the desktop the macro does nothing, and `main` calls `run`.
 
-Enable the `android` feature of sagui next to `winit` and a desktop renderer. Each is ignored on the other's systems. Use `Density::Touch` in the theme for finger-sized controls, and [`responsive`](theming.md) for narrow windows.
+Enable the `android` feature of sagui next to `winit` and a desktop renderer. Each is ignored on the other's systems. Use `Density::Touch` in the theme for finger-sized controls. [Views for phones](phone.md) has pages, sheets, a bottom bar and gestures.
 
 ## What the host does
 
 - The application gets the part of the window that no bar, notch or keyboard covers. Its background, and what a dialog dims it with, continue behind the bars.
 - Tapping a text field opens the keyboard. Suggestions, corrections and deletion work on the field's text. The field scrolls into view. Passwords and code are not suggested from.
-- Back closes the topmost popup or dialog. With none open it leaves the application, after asking `App::on_closing`.
-- Light and dark, rotation, split screen and the "remove animations" setting are followed live.
+- Holding a word selects it, with handles, the system's magnifier and a bar with Cut, Copy and Paste. Holding anything else opens its context menu.
+- Back closes the topmost popup or dialog, then the top page of a `page_stack`, then whatever `.on_back(..)` asks for. With nothing to close it leaves the application, after asking `App::on_closing`.
+- Light and dark, the text size, rotation and split screen are followed live. "Remove animations" is read when the view is made.
+- Content pulled past its end stretches, and the phone vibrates when something is held, armed or moved step by step.
 - The application keeps its state while its process lives, also when Android makes a new activity. Save what must outlive the process yourself.
 - With the `a11y` feature, screen readers get the same information as on the desktop, through [AccessKit](https://accesskit.dev).
 - `ui_dispatcher()` works from any thread, and the clipboard holds text. A mouse and a hardware keyboard work as on the desktop.
@@ -62,8 +62,7 @@ Enable the `android` feature of sagui next to `winit` and a desktop renderer. Ea
 ## Limits
 
 - One window: `Cx::open_window` does nothing. Tray icons, native file dialogs, web views, file drops and window options such as `size` do not apply.
-- Selecting text by touch has no handles and no floating Cut, Copy and Paste bar.
-- The user's font size setting is not followed.
+- The user's text size changes the sizes of the theme. A size you give to one view, or a theme you give to `theme_scope`, stays as it is.
 - The keyboard is given the whole text of a field on every change, so very long documents will type slowly.
 - AccessKit's Android adapter has [open issues](https://github.com/AccessKit/accesskit/issues), such as changes of check boxes that TalkBack does not say.
 - `App::font_bytes` is ignored. `App::font_family` takes a family installed on the device.

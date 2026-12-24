@@ -66,6 +66,8 @@ fn increments() {
 | [Reactivity matrix](docs/reactivity.md) | binding API reference and invalidation contracts |
 | [Headless testing](docs/headless-testing.md) | deterministic windowless UI tests with `TestHarness` + `VirtualClock` |
 | [WebAssembly](docs/wasm.md) | build and run sagui in the browser |
+| [Android](docs/android.md) | build and run sagui on a phone |
+| [Views for phones](docs/phone.md) | pages, sheets, a bottom bar and gestures |
 | [Accessibility](docs/accessibility.md) | UIA/screen-reader integration — what works, what doesn't yet |
 | [Localization](docs/localization.md) | live locale switching, custom catalogs, formatting rules |
 | [Benchmarks](docs/benchmarks.md) | full tables + measurement methodology |
@@ -78,6 +80,7 @@ fn increments() {
 | Windows | primary, fully supported; UIA accessibility, tray, native dialogs | Direct2D, and GDI if it cannot | software (`sw`), wgpu (`wgpu`) |
 | Linux / macOS | core rendering, input and accessibility; native integration (tray, OS dialogs) is Windows-first | software (`winit` + `softbuffer`) | wgpu (`wgpu`) |
 | Web (`wasm32`) | full widget, reactivity and layout stack, see [docs/wasm.md](docs/wasm.md) | Canvas 2D | software (`sw`) |
+| Android | new: widgets, touch, keyboards and accessibility, tried on an emulator and one phone; see [docs/android.md](docs/android.md) | Android's own Canvas (feature `android`) | |
 | Headless | any platform, no window | none: `sagui-headless` records commands | software pixels (`pixels`) |
 
 - Smallest Windows build: `default-features = false, features = ["winit", "gdi", "locale-en"]`.

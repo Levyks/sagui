@@ -34,6 +34,15 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - The browser build can draw with the browser itself: feature `canvas`.
 - In the browser, input methods and on-screen keyboards type into text fields, with suggestions and correction, and the page around the application keeps the scrolling and the shortcuts the application does not use. Tried on Android, never on iPhone or Safari.
 
+**Android and phones**
+
+- Applications run on Android: feature `android`, `sagui::android_main!` and a Gradle template in `templates/android`. The system's own Canvas draws them. See [Running sagui on Android](docs/android.md).
+- `page_stack`, `bottom_sheet`, `pull_to_refresh`, `swipe_actions`, `zoomable` and `navigation_view(..).bottom_bar()`, on every platform. See [Views for phones](docs/phone.md).
+- In a narrow window with touch density, dialogs, selects and pickers open from the bottom edge.
+- `.on_back(..)` on a view handles the Back gesture. `Event::Pinch`, `Event::PanEnd`, `Cx::capture_pan` and `Cx::haptic` are for widgets of your own.
+- A finger moves a tab at once where all tabs fit. Before, it had to be held first. What it drags shows above the finger.
+- A scroll view whose content is not a whole number of pixels tall lets go at its end, so what is around it scrolls on.
+
 **Look and behaviour**
 
 - `Theme::sagui()` is the default and `Theme::windows()` the Windows look, each in light and dark, with accent, corner and density options. Every control reads its colours, corners, sizes and text from the theme. `App::theme_mode` switches between system, light and dark while the app runs.
