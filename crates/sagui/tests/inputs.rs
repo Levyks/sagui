@@ -1,0 +1,581 @@
+#![cfg(feature = "headless")]
+//! Text, number and multiline inputs, and the form contract.
+
+use sagui::widgets::form::{FormState, submit_button};
+use sagui::{
+    core::{
+        accesskit::{Action, Invalid, Role},
+        localization::{Localization, Message, packs},
+    },
+    headless::TestApp,
+    prelude::*,
+};
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+const CTRL: Modifiers = Modifiers::CTRL;
+
+fn select_all(ui: &mut TestApp) {
+    ui.press_key(Key::Char('a'), CTRL);
+}
+
+/// Typed characters go to whatever has the focus, one event each.
+fn type_into(ui: &mut TestApp, label: &str, text: &str) {
+    ui.input(label).click();
+    select_all(ui);
+    ui.press_key(Key::Backspace, Modifiers::empty());
+    for c in text.chars() {
+        ui.type_text(&c.to_string());
+    }
+}
+
+fn leave(ui: &mut TestApp) {
+    ui.press_key(Key::Tab, Modifiers::empty());
+}
+
+fn description(ui: &mut TestApp, label: &str) -> Option<String> {
+    ui.input(label)
+        .resolve()
+        .node
+        .description()
+        .map(str::to_owned)
+}
+
+fn is_invalid(ui: &mut TestApp, label: &str) -> bool {
+    ui.input(label).resolve().node.invalid() == Some(Invalid::True)
+}
+
+fn run_x(ui: &TestApp, text: &str) -> (f64, f64) {
+    let runs = ui.text_runs();
+    let run = runs
+        .iter()
+        .find(|r| r.text == text)
+        .unwrap_or_else(|| panic!("{text:?} is not drawn"));
+    (run.bounds.x0, run.bounds.x1)
+}
+
+// --- I01 ---
+
+#[test]
+fn decorations_sit_beside_the_text_and_pass_clicks_to_the_editor() {
+    let price = signal(String::from("123"));
+    let mut ui = TestApp::builder()
+        .size(400, 100)
+        .mount(|| col![text_input(price).label("Price").prefix("R$").suffix("kg")]);
+    let (_, prefix_end) = run_x(&ui, "R$");
+    let (value_start, value_end) = run_x(&ui, "123");
+    let (suffix_start, _) = run_x(&ui, "kg");
+    assert!(prefix_end < value_start && value_end < suffix_start);
+
+    // A press on the prefix focuses the editor with the caret before the text.
+    ui.input("Price").click();
+    let (start, end) = run_x(&ui, "R$");
+    let y = ui.input("Price").bounds().center().y;
+    ui.click_at(Point::new((start + end) * 0.5, y));
+    ui.input("Price").expect_focused();
+    ui.type_text("0");
+    assert_eq!(price.get(), "0123");
+}
+
+#[test]
+fn a_button_inside_a_field_takes_its_own_clicks() {
+    let text = signal(String::from("abc"));
+    let presses = signal(0);
+    let mut ui = TestApp::builder().size(400, 100).mount(|| {
+        col![
+            text_input(text)
+                .label("Code")
+                .end(button("Scan").on_click(move || presses.update(|n| *n += 1)))
+        ]
+    });
+    ui.button("Scan").click();
+    assert_eq!((presses.get(), text.get()), (1, "abc".to_owned()));
+    ui.button("Scan").expect_focused();
+}
+
+#[test]
+fn clear_and_show_are_named_buttons_and_clearing_is_a_user_edit() {
+    let text = signal(String::from("abc"));
+    let secret = signal(String::from("hunter2"));
+    let changes = signal(Vec::new());
+    let mut ui = TestApp::builder().size(400, 200).mount(|| {
+        col![
+            text_input(text)
+                .label("Search")
+                .clearable(true)
+                .on_change(move |v| changes.update(|c| c.push(v))),
+            password_input(secret).label("Password"),
+        ]
+    });
+    ui.button("Clear").click();
+    assert_eq!(text.get(), "");
+    assert_eq!(changes.get(), [""]);
+    ui.input("Search").expect_focused();
+    assert!(!ui.drawn_texts().contains(&"hunter2"));
+    ui.button("Show").click();
+    // Secrets are redacted in recorded frames, so the button name tells the state.
+    ui.button("Hide").expect_visible();
+    ui.input("Password").expect_focused();
+    ui.button("Hide").click();
+    ui.button("Show").expect_visible();
+}
+
+// --- I02 ---
+
+#[test]
+fn read_only_text_can_be_copied_but_not_changed() {
+    let text = signal(String::from("fixed"));
+    let mut ui = TestApp::builder().mount(|| {
+        col![
+            text_input(text)
+                .label("Id")
+                .read_only(true)
+                .clearable(true)
+        ]
+    });
+    assert!(ui.input("Id").resolve().node.is_read_only());
+    ui.input("Id").click();
+    ui.input("Id").expect_focused();
+    select_all(&mut ui);
+    ui.type_text("x");
+    ui.press_key(Key::Backspace, Modifiers::empty());
+    ui.press_key(Key::Char('x'), CTRL);
+    assert_eq!(text.get(), "fixed");
+}
+
+#[test]
+fn length_is_counted_in_graphemes_and_shown() {
+    let text = signal(String::new());
+    let mut ui =
+        TestApp::builder().mount(|| col![text_input(text).label("Tag").max_length(3).show_count()]);
+    ui.input("Tag").click();
+    // A family emoji is one character to the user.
+    ui.type_text("a👨‍👩‍👧b");
+    ui.type_text("c");
+    assert_eq!(text.get(), "a👨‍👩‍👧b");
+    assert!(ui.drawn_texts().contains(&"3/3"));
+    // A long paste is cut, and a full field keeps its selection usable.
+    select_all(&mut ui);
+    ui.type_text("123456");
+    assert_eq!(text.get(), "123");
+}
+
+#[test]
+fn rejected_characters_are_dropped() {
+    let text = signal(String::new());
+    let mut ui = TestApp::builder().mount(|| {
+        col![
+            text_input(text)
+                .label("Hex")
+                .accept(|c| c.is_ascii_hexdigit())
+        ]
+    });
+    ui.input("Hex").click();
+    ui.type_text("a-1-zz-F");
+    assert_eq!(text.get(), "a1F");
+    select_all(&mut ui);
+    // Nothing acceptable: the selection is not deleted.
+    ui.type_text("z");
+    assert_eq!(text.get(), "a1F");
+}
+
+// --- I03 ---
+
+#[test]
+fn a_mask_shows_literals_and_binds_only_what_was_typed() {
+    let cpf = signal(String::new());
+    let mut ui = TestApp::builder().size(400, 200).mount(|| {
+        col![
+            text_input(cpf)
+                .label("CPF")
+                .mask("000.000.000-00")
+                .validate(|v| if v.len() == 11 {
+                    Ok(())
+                } else {
+                    Err("Incomplete")
+                }),
+            text_input(signal(String::new())).label("Other"),
+        ]
+    });
+    type_into(&mut ui, "CPF", "1114");
+    assert_eq!(cpf.get(), "1114");
+    assert!(ui.drawn_texts().contains(&"111.4"));
+    assert!(is_invalid(&mut ui, "CPF"), "incomplete input is visible");
+    // Deleting next to a literal removes the digit before it.
+    ui.press_key(Key::Left, Modifiers::empty());
+    ui.press_key(Key::Backspace, Modifiers::empty());
+    assert_eq!(cpf.get(), "114");
+    ui.press_key(Key::Char('z'), CTRL);
+    assert_eq!(cpf.get(), "1114");
+
+    // Formatted and raw pastes give the same value.
+    for pasted in ["111.444.777-35", "11144477735"] {
+        select_all(&mut ui);
+        ui.type_text(pasted);
+        assert_eq!(cpf.get(), "11144477735", "{pasted}");
+    }
+    assert!(ui.drawn_texts().contains(&"111.444.777-35"));
+    assert!(!is_invalid(&mut ui, "CPF"));
+    ui.type_text("9");
+    assert_eq!(cpf.get(), "11144477735", "the mask is full");
+
+    cpf.set("123".into());
+    ui.pump_frame();
+    assert!(ui.drawn_texts().contains(&"123"));
+}
+
+// --- I05 ---
+
+#[test]
+fn integers_have_no_range_unless_one_is_set() {
+    let port = signal(8080_u16);
+    let level = signal(3_u8);
+    let mut ui = TestApp::builder().size(400, 300).mount(|| {
+        col![
+            number_input(port).label("Port").grouping(false),
+            number_input(level).label("Level"),
+        ]
+    });
+    assert!(ui.drawn_texts().contains(&"8080"));
+    type_into(&mut ui, "Port", "65000");
+    assert_eq!(port.get(), 65000);
+    type_into(&mut ui, "Level", "300");
+    leave(&mut ui);
+    assert_eq!(level.get(), 30, "what fits while typing");
+    assert!(is_invalid(&mut ui, "Level"));
+    assert_eq!(
+        description(&mut ui, "Level").as_deref(),
+        Some("Must be at most 255")
+    );
+    assert!(ui.drawn_texts().contains(&"300"), "nothing is clamped");
+}
+
+#[test]
+fn only_an_optional_number_can_be_left_empty() {
+    let age = signal(Some(30_i32));
+    let count = signal(7_i64);
+    let mut ui = TestApp::builder().size(400, 300).mount(|| {
+        col![
+            number_input(age).label("Age"),
+            number_input(count).label("Count"),
+        ]
+    });
+    type_into(&mut ui, "Age", "");
+    leave(&mut ui);
+    assert_eq!(age.get(), None);
+    ui.input("Age").expect_value("");
+    type_into(&mut ui, "Count", "");
+    leave(&mut ui);
+    assert_eq!(count.get(), 7);
+    ui.input("Count").expect_value("7");
+}
+
+#[test]
+fn a_typed_number_out_of_range_is_an_error_and_the_buttons_clamp() {
+    let size = signal(5_i32);
+    let saved = signal(0);
+    let state = FormState::new();
+    let mut ui = TestApp::builder().size(400, 300).mount(|| {
+        form![
+            number_input(size).label("Size").range(1, 50),
+            submit_button("Save"),
+        ]
+        .state(state.clone())
+        .on_submit(move || saved.update(|n| *n += 1))
+    });
+    type_into(&mut ui, "Size", "90");
+    ui.button("Save").click();
+    assert_eq!((size.get(), saved.get()), (90, 0));
+    assert!(!state.is_valid());
+    assert_eq!(
+        description(&mut ui, "Size").as_deref(),
+        Some("Must be at most 50")
+    );
+    ui.input("Size").perform(Action::Increment);
+    assert_eq!(size.get(), 50);
+    ui.button("Save").click();
+    assert_eq!(saved.get(), 1);
+}
+
+#[test]
+fn numbers_follow_the_separators_of_the_locale() {
+    let price = signal(1_234_567.5_f64);
+    let mut ui = TestApp::builder()
+        .size(400, 200)
+        .locale(packs::brazilian_portuguese())
+        .mount(|| {
+            col![
+                number_input(price).label("Price").decimals(2).prefix("R$"),
+                button("next"),
+            ]
+        });
+    assert!(ui.drawn_texts().contains(&"1.234.567,50"));
+    ui.input("Price").click();
+    assert!(
+        ui.drawn_texts().contains(&"1234567,50"),
+        "plain while editing"
+    );
+    type_into(&mut ui, "Price", "2.000,25");
+    leave(&mut ui);
+    assert_eq!(price.get(), 2000.25);
+    assert!(ui.drawn_texts().contains(&"2.000,25"));
+}
+
+#[test]
+fn a_misplaced_thousands_separator_is_not_read_as_a_number() {
+    let value = signal(3.0_f64);
+    let mut ui = TestApp::builder().mount(|| col![number_input(value).label("N").decimals(1)]);
+    type_into(&mut ui, "N", "1,5");
+    leave(&mut ui);
+    assert_ne!(value.get(), 15.0);
+}
+
+// --- I06 ---
+
+#[test]
+fn a_multiline_box_grows_between_its_row_limits() {
+    let notes = signal(String::new());
+    let mut ui = TestApp::builder().size(400, 600).mount(|| {
+        col![
+            multi_line_text_box(notes)
+                .rows(2, 4)
+                .max_length(20)
+                .show_count()
+                .accessible_label("Notes")
+        ]
+    });
+    let height = |ui: &mut TestApp| {
+        ui.by_role(Role::MultilineTextInput)
+            .name("Notes")
+            .bounds()
+            .height()
+    };
+    let two = height(&mut ui);
+    notes.set("1\n2\n3".into());
+    ui.pump_frame();
+    let three = height(&mut ui);
+    notes.set("1\n2\n3\n4\n5\n6".into());
+    ui.pump_frame();
+    let six = height(&mut ui);
+    assert!(two < three && three < six);
+    assert!(
+        ((six - two) - 2.0 * (three - two)).abs() < 0.01,
+        "capped at 4"
+    );
+    assert!(ui.drawn_texts().contains(&"11/20"));
+}
+
+// --- I13 ---
+
+/// A custom control made of public views only.
+fn stars(value: RwSignal<u8>) -> impl View {
+    button("Add a star").on_click(move || value.update(|n| *n += 1))
+}
+
+#[test]
+fn a_custom_control_joins_a_form() {
+    let rating = signal(0_u8);
+    let saved = signal(0);
+    let state = FormState::new();
+    let mut ui = TestApp::builder().size(400, 400).mount(|| {
+        form![
+            form_field(rating, stars(rating))
+                .label("Rating")
+                .required_when(|n| *n == 0),
+            submit_button("Save"),
+        ]
+        .state(state.clone())
+        .on_submit(move || saved.update(|n| *n += 1))
+    });
+    assert!(!state.is_valid());
+    ui.button("Save").click();
+    ui.button("Add a star").expect_focused();
+    ui.expect_text("This field is required");
+    ui.button("Add a star").click();
+    assert!(state.dirty());
+    ui.button("Save").click();
+    assert_eq!(saved.get(), 1);
+    state.reset();
+    ui.pump_frame();
+    assert_eq!(rating.get(), 0);
+    assert!(!state.dirty());
+}
+
+#[test]
+fn a_form_finds_controls_mounted_later_and_forgets_removed_ones() {
+    let extra = signal(false);
+    let company = signal(String::new());
+    let name = signal(String::new());
+    let saved = signal(0);
+    let state = FormState::new();
+    let mut ui = TestApp::builder().size(400, 500).mount(|| {
+        form![
+            when(extra, move || text_input(company)
+                .label("Company")
+                .required()),
+            text_input(name).label("Name").required(),
+            submit_button("Save"),
+        ]
+        .state(state.clone())
+        .on_submit(move || saved.update(|n| *n += 1))
+    });
+    name.set("Ada".into());
+    ui.pump_frame();
+    assert!(state.is_valid());
+
+    extra.set(true);
+    ui.pump_frame();
+    assert!(!state.is_valid());
+    assert!(!is_invalid(&mut ui, "Company"), "not touched yet");
+    name.set(String::new());
+    ui.pump_frame();
+    ui.button("Save").click();
+    // Declared order follows what is on screen, not when it joined.
+    ui.input("Company").expect_focused();
+    assert_eq!(saved.get(), 0);
+    ui.input("Company").fill("Sagui");
+    assert!(state.dirty());
+
+    extra.set(false);
+    name.set("Ada".into());
+    ui.pump_frame();
+    assert!(state.is_valid());
+    ui.button("Save").click();
+    assert_eq!(saved.get(), 1);
+}
+
+#[test]
+fn a_checkbox_without_decorations_joins_late_too() {
+    let extra = signal(false);
+    let agreed = signal(false);
+    let state = FormState::new();
+    let mut ui = TestApp::builder().size(400, 300).mount(|| {
+        form![when(extra, move || checkbox("Agree", agreed))].state(state.clone())
+    });
+    extra.set(true);
+    ui.pump_frame();
+    ui.checkbox("Agree").check();
+    assert!(state.dirty());
+}
+
+// --- I14 ---
+
+#[test]
+fn built_in_and_message_errors_follow_the_locale() {
+    let mut ui = TestApp::builder()
+        .size(400, 300)
+        .locale(packs::brazilian_portuguese())
+        .mount(|| {
+            col![
+                text_input(signal(String::new()))
+                    .label("Nome")
+                    .validate(|_| Err(Message::Required)),
+                text_input(signal(String::new()))
+                    .label("Código")
+                    .validate(|_| Err(ValidationError::localized(|l: &Localization| {
+                        format!("locale {}", l.formats().language_tag)
+                    }))),
+            ]
+        });
+    ui.expect_text("Este campo é obrigatório");
+    ui.expect_text("locale pt-BR");
+}
+
+#[test]
+fn required_is_marked_in_words() {
+    let mut ui = TestApp::builder().mount(|| {
+        col![
+            text_input(signal(String::new()))
+                .label("Name")
+                .required()
+        ]
+    });
+    ui.expect_text("Name");
+    ui.expect_text("(required)");
+    assert!(ui.input("Name").resolve().node.is_required());
+}
+
+type Replies = Rc<RefCell<Vec<(String, ValidationReply)>>>;
+
+#[test]
+fn an_async_check_is_debounced_blocks_submit_and_ignores_stale_answers() {
+    let name = signal(String::new());
+    let saved = signal(0);
+    let replies: Replies = Rc::default();
+    let state = FormState::new();
+    let asked = replies.clone();
+    let mut ui = TestApp::builder().size(400, 300).mount(|| {
+        form![
+            text_input(name)
+                .label("Name")
+                .required()
+                .validate_async(move |value, reply| {
+                    asked.borrow_mut().push((value.clone(), reply));
+                }),
+            submit_button("Save"),
+        ]
+        .state(state.clone())
+        .on_submit(move || saved.update(|n| *n += 1))
+    });
+    let settle = Duration::from_millis(400);
+    ui.input("Name").click();
+    ui.type_text("a");
+    ui.type_text("d");
+    assert!(replies.borrow().is_empty(), "debounced");
+    assert!(state.pending());
+    ui.expect_text("Checking…");
+    ui.advance_time(settle);
+    assert_eq!(replies.borrow().len(), 1);
+    let (value, first) = replies.borrow_mut().remove(0);
+    assert_eq!(value, "ad");
+
+    ui.type_text("a");
+    ui.advance_time(settle);
+    first.fail("Name taken");
+    ui.advance_time(Duration::ZERO);
+    assert!(state.pending(), "the answer is about an old value");
+    ui.button("Save").click();
+    assert_eq!(saved.get(), 0);
+
+    let (_, second) = replies.borrow_mut().remove(0);
+    second.fail("Name taken");
+    ui.advance_time(Duration::ZERO);
+    assert!(!state.pending());
+    assert_eq!(description(&mut ui, "Name").as_deref(), Some("Name taken"));
+    ui.button("Save").click();
+    assert_eq!(saved.get(), 0);
+
+    type_into(&mut ui, "Name", "grace");
+    // Submission does not wait for the delay.
+    ui.button("Save").click();
+    let (value, third) = replies.borrow_mut().pop().expect("checked at once");
+    assert_eq!(value, "grace");
+    third.ok();
+    ui.advance_time(Duration::ZERO);
+    ui.button("Save").click();
+    assert_eq!(saved.get(), 1);
+}
+
+// --- V03 / N05 ---
+
+#[test]
+fn inputs_take_their_sizes_from_the_theme() {
+    let theme = Theme::indigo().configure(|t| {
+        t.input.height = 60.0;
+        t.input.padding_x = 30.0;
+        t.typography.body.size = 20.0;
+        t.typography.label.line_height = 40.0;
+        t.metrics.gap_label = 12.0;
+    });
+    let mut ui = TestApp::builder().size(600, 600).theme(theme).mount(|| {
+        col![
+            text_input(signal(String::from("one"))).label("A"),
+            password_input(signal(String::new())),
+            number_input(signal(1)),
+        ]
+    });
+    let field = ui.input("A").bounds();
+    assert_eq!(field.height(), 40.0 + 12.0 + 60.0);
+    let runs = ui.text_runs();
+    let text = runs.iter().find(|r| r.text == "one").unwrap();
+    assert_eq!(text.bounds.x0, field.x0 + 30.0);
+}

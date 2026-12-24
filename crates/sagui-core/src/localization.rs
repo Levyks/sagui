@@ -39,14 +39,10 @@ pub enum Message {
     NumberTooLarge,
     /// Accessible name of the clear button.
     ClearText,
-    /// Accessible name of the plus button of a number input.
-    Increase,
-    /// Accessible name of the minus button of a number input.
-    Decrease,
 }
 
 impl Message {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 24] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -71,8 +67,6 @@ impl Message {
         Self::NumberTooSmall,
         Self::NumberTooLarge,
         Self::ClearText,
-        Self::Increase,
-        Self::Decrease,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -91,8 +85,6 @@ impl Message {
             Self::NumberTooSmall => Some("Must be at least {value}"),
             Self::NumberTooLarge => Some("Must be at most {value}"),
             Self::ClearText => Some("Clear"),
-            Self::Increase => Some("Increase"),
-            Self::Decrease => Some("Decrease"),
             _ => None,
         }
     }
@@ -365,8 +357,6 @@ pub mod packs {
                 (NumberTooSmall, "Must be at least {value}"),
                 (NumberTooLarge, "Must be at most {value}"),
                 (ClearText, "Clear"),
-                (Increase, "Increase"),
-                (Decrease, "Decrease"),
             ],
             None,
         )
@@ -433,8 +423,6 @@ pub mod packs {
                 (NumberTooSmall, "Deve ser no mínimo {value}"),
                 (NumberTooLarge, "Deve ser no máximo {value}"),
                 (ClearText, "Limpar"),
-                (Increase, "Aumentar"),
-                (Decrease, "Diminuir"),
             ],
             None,
         )
@@ -501,8 +489,6 @@ pub mod packs {
                 (NumberTooSmall, "Debe ser como mínimo {value}"),
                 (NumberTooLarge, "Debe ser como máximo {value}"),
                 (ClearText, "Borrar"),
-                (Increase, "Aumentar"),
-                (Decrease, "Disminuir"),
             ],
             None,
         )
@@ -558,8 +544,6 @@ pub mod packs {
                 (NumberTooSmall, "不能小于 {value}"),
                 (NumberTooLarge, "不能大于 {value}"),
                 (ClearText, "清除"),
-                (Increase, "增加"),
-                (Decrease, "减少"),
             ],
             None,
         )
@@ -625,8 +609,6 @@ pub mod packs {
                 (NumberTooSmall, "Muss mindestens {value} sein"),
                 (NumberTooLarge, "Darf höchstens {value} sein"),
                 (ClearText, "Löschen"),
-                (Increase, "Erhöhen"),
-                (Decrease, "Verringern"),
             ],
             None,
         )
@@ -692,8 +674,6 @@ pub mod packs {
                 (NumberTooSmall, "Doit être au moins {value}"),
                 (NumberTooLarge, "Doit être au plus {value}"),
                 (ClearText, "Effacer"),
-                (Increase, "Augmenter"),
-                (Decrease, "Diminuer"),
             ],
             None,
         )
@@ -749,8 +729,6 @@ pub mod packs {
                 (NumberTooSmall, "{value} 以上にしてください"),
                 (NumberTooLarge, "{value} 以下にしてください"),
                 (ClearText, "クリア"),
-                (Increase, "増やす"),
-                (Decrease, "減らす"),
             ],
             None,
         )

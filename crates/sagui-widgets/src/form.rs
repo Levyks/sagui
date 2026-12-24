@@ -163,22 +163,31 @@ impl FormState {
         fields.retain(|f| f.strong_count() > 0);
         fields.iter().filter_map(Weak::upgrade).collect()
     }
-    /// Puts a field that joined late before the first one that is shown after it.
-    fn place(&self, field: &Rc<Registration>) {
+    /// Moves each field that joined late before the first one shown after it.
+    /// Done on submission, when every field has been laid out where it is.
+    fn place_late_fields(&self) {
+        let late: Vec<_> = self
+            .fields()
+            .into_iter()
+            .filter(|f| f.unplaced.get())
+            .collect();
         let mut fields = self.0.fields.borrow_mut();
-        fields.retain(|f| f.strong_count() > 0 && f.as_ptr() != Rc::as_ptr(field));
-        let at = field.bounds.get();
-        let after = |other: Rect| {
-            other.y0 > at.y0 + 0.5 || (other.y0 > at.y0 - 0.5 && other.x0 > at.x0 + 0.5)
-        };
-        let index = fields
-            .iter()
-            .position(|f| {
-                f.upgrade()
-                    .is_some_and(|f| !f.unplaced.get() && after(f.bounds.get()))
-            })
-            .unwrap_or(fields.len());
-        fields.insert(index, Rc::downgrade(field));
+        for field in late {
+            fields.retain(|f| f.as_ptr() != Rc::as_ptr(&field));
+            let at = field.bounds.get();
+            let after = |other: Rect| {
+                other.y0 > at.y0 + 0.5 || (other.y0 > at.y0 - 0.5 && other.x0 > at.x0 + 0.5)
+            };
+            let index = fields
+                .iter()
+                .position(|f| {
+                    f.upgrade()
+                        .is_some_and(|f| !f.unplaced.get() && after(f.bounds.get()))
+                })
+                .unwrap_or(fields.len());
+            fields.insert(index, Rc::downgrade(&field));
+            field.unplaced.set(false);
+        }
     }
     /// True while an asynchronous validator of a mounted field is waiting or
     /// running. Submission is refused meanwhile.
@@ -216,6 +225,7 @@ impl FormState {
     pub fn submit(&self, cx: &mut Cx<'_>) -> bool {
         let mut first = None;
         let mut pending = false;
+        self.place_late_fields();
         for field in self.fields() {
             if let Some(id) = field.id.get()
                 && cx.can_interact(id)
@@ -1202,11 +1212,6 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
         if let Some(registration) = &self.registration {
             registration.bounds.set(bounds);
-            if registration.unplaced.replace(false)
-                && let Some(form) = current()
-            {
-                form.place(registration);
-            }
         }
         self.inner.arrange(cx, children, self.editor_rect(bounds));
     }
