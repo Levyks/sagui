@@ -1433,9 +1433,10 @@ impl Widget for TableWidget {
     fn claims_touch_drag(&self, p: Point, _: f64, _: f64, _: Rect) -> bool {
         let inner = &self.inner;
         let body = inner.core.body;
-        inner
-            .vbar
-            .hit_thumb(body, p, inner.core.scroll.y, inner.core.height_of_content())
+        super::header::divider_at(&inner.core, p).is_some()
+            || inner
+                .vbar
+                .hit_thumb(body, p, inner.core.scroll.y, inner.core.height_of_content())
             || inner.hbar.hit_thumb(
                 body,
                 p,
