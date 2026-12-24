@@ -349,6 +349,137 @@ fn ids(specs: &[Spec]) -> Vec<String> {
     ids
 }
 
+/// Makes the reorder plugin, which needs the tree.
+type MakeReorder<'a> = dyn FnMut(&mut UiTree) -> Box<dyn Plugin> + 'a;
+
+/// The parts of a table that do not know the item and key types.
+struct Parts {
+    modifiers: sagui_core::tree::Modifiers,
+    specs: Vec<Spec>,
+    state: Option<TableState>,
+    has_footer: bool,
+    editing: Option<fn() -> Box<dyn Plugin>>,
+    copy: Option<fn(bool) -> Box<dyn Plugin>>,
+    copy_headers: bool,
+    menu: Option<fn() -> Box<dyn Plugin>>,
+    configurable: Option<fn(usize) -> Box<dyn Plugin>>,
+    scroll: Option<ScrollHandle>,
+    cell_navigation: bool,
+    row_lines: bool,
+    row_height: Option<f64>,
+    slots: Slots,
+    marks: Rc<Cell<column::Marks>>,
+}
+
+/// Builds the widget around the model: everything here exists once in a program.
+/// `reorder` and `start` are the two steps that need the engine.
+fn assemble(
+    tree: &mut UiTree,
+    parts: Parts,
+    mut model: Box<dyn model::Model>,
+    start: &dyn Fn(),
+    reorder: Option<&mut MakeReorder<'_>>,
+) -> NodeId {
+    let specs = parts.specs;
+    let has_footer = parts.has_footer;
+    let marks = parts.marks;
+    let ids = ids(&specs);
+    let state = parts.state.unwrap_or_else(table_state);
+    sagui_core::reactive::untracked(|| {
+        if state.saved.with(|s| s.0.hidden.is_none()) {
+            let hidden = specs
+                .iter()
+                .zip(&ids)
+                .filter(|(spec, _)| spec.hidden)
+                .map(|(_, id)| id.clone())
+                .collect();
+            state.set_hidden(hidden);
+        }
+    });
+    if tree.language_tag().is_some() {
+        marks.set(column::Marks::of(tree.localization()));
+    }
+
+    let columns = specs.len();
+    let mut core = Core {
+        id: Rc::new(Cell::new(NodeId::default())),
+        titles: vec![String::new(); columns],
+        specs,
+        ids,
+        state,
+        saved: Default::default(),
+        shown: Vec::new(),
+        columns: Default::default(),
+        auto: vec![None; columns],
+        fit: None,
+        look: Default::default(),
+        words: Words::default(),
+        scroll: Point::ZERO,
+        link: ScrollLink::new(parts.scroll),
+        lines: Default::default(),
+        display: None,
+        groups: Vec::new(),
+        collapsed: Default::default(),
+        expanded: Default::default(),
+        detail_heights: Default::default(),
+        wrapped: Default::default(),
+        rows: 0,
+        total: None,
+        status: crate::engine::Status::Ready,
+        has_more: false,
+        revision: 0,
+        header_check: CheckState::Unchecked,
+        has_footer,
+        footers: Vec::new(),
+        group_footers: Vec::new(),
+        slot_width: 0.,
+        cursor: None,
+        column: 0,
+        header_cursor: None,
+        cell_navigation: parts.cell_navigation,
+        row_lines: parts.row_lines,
+        row_height: parts.row_height,
+        hover: Default::default(),
+        resizing: None,
+        pressed_header: None,
+        bounds: Rect::ZERO,
+        header: Rect::ZERO,
+        body: Rect::ZERO,
+        bar_room: 0.,
+        strip: Rect::ZERO,
+        marks,
+        footer: Rect::ZERO,
+    };
+    core.saved = sagui_core::reactive::untracked(|| state.saved.with(|s| s.0.clone()));
+    grid::apply_sort(&mut core, &mut *model);
+    start();
+
+    let waker = signal(0);
+    let mut plugins: Vec<Box<dyn Plugin>> = Vec::new();
+    if let Some(editing) = parts.editing {
+        plugins.push(editing());
+    }
+    if let Some(copy) = parts.copy {
+        plugins.push(copy(parts.copy_headers));
+    }
+    if let Some(menu) = parts.menu {
+        plugins.push(menu());
+    }
+    if let Some(configure) = parts.configurable {
+        plugins.push(configure(columns));
+    }
+    if let Some(reorder) = reorder {
+        plugins.push(reorder(tree));
+    }
+    plugins.push(Box::new(tip::Tip::new(move || waker.update(|n| *n += 1))));
+
+    let id = core.id.clone();
+    let inner = Inner::new(core, model, parts.slots, waker);
+    let node = tree.insert_widget(TableWidget { inner, plugins }, Default::default());
+    id.set(node);
+    parts.modifiers.apply(tree, node)
+}
+
 impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         tree.mount(move |tree| {
@@ -367,19 +498,6 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
                 specs.push(column.spec);
                 data.push(column.data);
             }
-            let ids = ids(&specs);
-            let state = self.state.unwrap_or_else(table_state);
-            sagui_core::reactive::untracked(|| {
-                if state.saved.with(|s| s.0.hidden.is_none()) {
-                    let hidden = specs
-                        .iter()
-                        .zip(&ids)
-                        .filter(|(spec, _)| spec.hidden)
-                        .map(|(_, id)| id.clone())
-                        .collect();
-                    state.set_hidden(hidden);
-                }
-            });
             let has_check = specs.iter().any(|s| s.kind == Kind::Check);
             let has_footer = data.iter().any(|d| d.footer.is_some());
             let name_column = specs.iter().zip(&data).position(|(spec, d)| {
@@ -412,89 +530,39 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
                 None => (None, None),
             };
             model.row_menu = row_menu;
-            let marks = model.marks.clone();
-            if tree.language_tag().is_some() {
-                marks.set(column::Marks::of(tree.localization()));
-            }
-
-            let columns = specs.len();
-            let mut core = Core {
-                id: Rc::new(Cell::new(NodeId::default())),
-                titles: vec![String::new(); columns],
+            let parts = Parts {
+                modifiers: self.modifiers,
                 specs,
-                ids,
-                state,
-                saved: Default::default(),
-                shown: Vec::new(),
-                columns: Default::default(),
-                auto: vec![None; columns],
-                fit: None,
-                look: Default::default(),
-                words: Words::default(),
-                scroll: Point::ZERO,
-                link: ScrollLink::new(self.scroll),
-                lines: Default::default(),
-                display: None,
-                groups: Vec::new(),
-                collapsed: Default::default(),
-                expanded: Default::default(),
-                detail_heights: Default::default(),
-                wrapped: Default::default(),
-                rows: 0,
-                total: None,
-                status: crate::engine::Status::Ready,
-                has_more: false,
-                revision: 0,
-                header_check: CheckState::Unchecked,
+                state: self.state,
                 has_footer,
-                footers: Vec::new(),
-                group_footers: Vec::new(),
-                slot_width: 0.,
-                cursor: None,
-                column: 0,
-                header_cursor: None,
+                editing,
+                copy: self.copy,
+                copy_headers: self.copy_headers,
+                menu: menu_plugin,
+                configurable: self.configurable,
+                scroll: self.scroll,
                 cell_navigation: self.cell_navigation,
                 row_lines: self.row_lines,
                 row_height: self.row_height,
-                hover: Default::default(),
-                resizing: None,
-                pressed_header: None,
-                bounds: Rect::ZERO,
-                header: Rect::ZERO,
-                body: Rect::ZERO,
-                bar_room: 0.,
-                strip: Rect::ZERO,
-                marks,
-                footer: Rect::ZERO,
+                slots: self.slots,
+                marks: model.marks.clone(),
             };
-            core.saved = sagui_core::reactive::untracked(|| state.saved.with(|s| s.0.clone()));
-            grid::apply_sort(&mut core, &mut model);
-            engine.start();
-
-            let waker = signal(0);
-            let mut plugins: Vec<Box<dyn Plugin>> = Vec::new();
-            if let Some(editing) = editing {
-                plugins.push(editing());
-            }
-            if let Some(copy) = self.copy {
-                plugins.push(copy(self.copy_headers));
-            }
-            if let Some(menu) = menu_plugin {
-                plugins.push(menu());
-            }
-            if let Some(configure) = self.configurable {
-                plugins.push(configure(columns));
-            }
-            if let Some(reorder) = self.reorder {
-                plugins.push(reorder(tree, engine.clone(), self.reorder_any_view));
-            }
-            plugins.push(Box::new(tip::Tip::new(move || waker.update(|n| *n += 1))));
-
-            let id = core.id.clone();
-            let inner = Inner::new(core, Box::new(model), self.slots, waker);
-            let node = tree.insert_widget(TableWidget { inner, plugins }, Default::default());
-            id.set(node);
-            self.modifiers.apply(tree, node)
+            let any_view = self.reorder_any_view;
+            let mut reorder = self.reorder.map(|make| {
+                let engine = engine.clone();
+                let mut make = Some(make);
+                move |tree: &mut UiTree| {
+                    let make = make.take().expect("plugins are built once");
+                    make(tree, engine.clone(), any_view)
+                }
+            });
+            assemble(
+                tree,
+                parts,
+                Box::new(model),
+                &|| engine.start(),
+                reorder.as_mut().map(|make| make as &mut MakeReorder<'_>),
+            )
         })
     }
 }
