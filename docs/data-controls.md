@@ -223,7 +223,7 @@ fn priority(value: Signal<Option<Priority>>) -> impl View {
 
 ### Remote items
 
-A `remote` source gets the search text in `Query::text` and answers through a `Reply`, from any thread. It waits `.debounce` after typing, asks nothing below `.min_chars`, ignores late answers and loads the next page as the end comes near. A dropped reply is a failure, shown with a Retry button (Enter presses it). Keys must be unique across pages.
+A `remote` source gets the search text in `Query::text` and answers through a `Reply`, from any thread. It waits `.debounce` after typing, asks nothing below `.min_chars`, ignores late answers and loads the next page as the end comes near. A dropped reply is a failure, shown with a Retry button (Enter presses it). A key that comes again on a later page updates the row it already has.
 
 ```rust
 use sagui::{

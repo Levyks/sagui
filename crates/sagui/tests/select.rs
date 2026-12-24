@@ -547,6 +547,9 @@ fn a_remote_source_is_searched_paged_and_retried() {
         ui.by_role(Role::ListBoxOption).name("Item 118").bounds(),
         top
     );
+    // The second page repeats a key: it is one row, not two.
+    let row = ui.by_role(Role::ListBoxOption).name("Item 118").resolve();
+    assert_eq!(row.node.size_of_set(), Some(30));
     ui.press_key(Key::End, NONE);
     ui.press_key(Key::Escape, NONE);
 
@@ -739,4 +742,27 @@ fn several_open_at_the_first_chosen() {
     ui.by_role(Role::ListBoxOption)
         .name("Item 120")
         .expect_visible();
+}
+
+#[test]
+fn pasted_text_searches() {
+    let value = signal(None);
+    let mut ui = TestApp::builder().size(320, 480).mount(|| {
+        col![
+            select_of(countries())
+                .field_label("Country")
+                .search()
+                .selected(value)
+        ]
+    });
+    ui.set_clipboard_text("BRAZ");
+    ui.press_key(Key::Tab, NONE);
+    // Into the closed field it opens the list, like typing.
+    ui.press_key(Key::Char('v'), Modifiers::CTRL);
+    assert!(expanded(&mut ui));
+    assert_eq!(options(&mut ui), ["Brazil"]);
+    ui.set_clipboard_text("tome");
+    ui.press_key(Key::Char('a'), Modifiers::CTRL);
+    ui.press_key(Key::Char('v'), Modifiers::CTRL);
+    assert_eq!(options(&mut ui), ["São Tomé"]);
 }
