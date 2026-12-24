@@ -111,8 +111,10 @@ impl<K: Clone + Eq + Hash + 'static> RowDrag<K> {
         let moved = Self::with(rows, row);
         let keys: Vec<K> = moved.iter().filter_map(|&r| rows.key(r)).collect();
         let mut label = rows.name(row);
-        if keys.len() > 1 {
-            label = format!("{label} +{}", keys.len() - 1);
+        match keys.len() {
+            1 => {}
+            n if label.is_empty() => label = n.to_string(),
+            n => label = format!("{label} +{}", n - 1),
         }
         let held = Held {
             owner: self.owner.clone(),

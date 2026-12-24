@@ -154,17 +154,26 @@ pub(crate) fn within(
 pub(crate) struct MoveWords {
     one: String,
     many: String,
+    unnamed: String,
 }
 
 impl MoveWords {
     pub(crate) fn localize(&mut self, localization: &Localization) {
         self.one = localization.message(Message::ReorderMoved).to_owned();
         self.many = localization.message(Message::ReorderMovedMany).to_owned();
+        self.unnamed = localization
+            .message(Message::ReorderMovedUnnamed)
+            .to_owned();
     }
 
-    /// `position` counts from one. `name` is used when a single item moved.
+    /// `position` counts from one. `name` is used when a single item moved, and
+    /// may be empty for one without a text.
     pub(crate) fn moved(&self, name: &str, count: usize, position: usize, total: usize) -> String {
-        let template = if count == 1 { &self.one } else { &self.many };
+        let template = match count {
+            1 if name.is_empty() => &self.unnamed,
+            1 => &self.one,
+            _ => &self.many,
+        };
         template
             .replace("{count}", &count.to_string())
             .replace("{position}", &position.to_string())

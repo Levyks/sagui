@@ -119,10 +119,12 @@ pub enum Message {
     ReorderMoved,
     /// Said after several items are moved; `{count}`, `{position}` and `{total}`.
     ReorderMovedMany,
+    /// Said after one item without a text is moved; `{position}` and `{total}`.
+    ReorderMovedUnnamed,
 }
 
 impl Message {
-    pub const ALL: [Self; 64] = [
+    pub const ALL: [Self; 65] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -187,6 +189,7 @@ impl Message {
         Self::ToggleNavigation,
         Self::ReorderMoved,
         Self::ReorderMovedMany,
+        Self::ReorderMovedUnnamed,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -245,6 +248,7 @@ impl Message {
             Self::ToggleNavigation => Some("Toggle navigation"),
             Self::ReorderMoved => Some("Moved {name} to position {position} of {total}"),
             Self::ReorderMovedMany => Some("Moved {count} items to position {position} of {total}"),
+            Self::ReorderMovedUnnamed => Some("Moved the item to position {position} of {total}"),
             _ => None,
         }
     }
@@ -562,6 +566,10 @@ pub mod packs {
                     ReorderMovedMany,
                     "Moved {count} items to position {position} of {total}",
                 ),
+                (
+                    ReorderMovedUnnamed,
+                    "Moved the item to position {position} of {total}",
+                ),
                 (PasswordShow, "Show"),
                 (PasswordHide, "Hide"),
                 (FileHome, "Home"),
@@ -679,6 +687,10 @@ pub mod packs {
                 (
                     ReorderMovedMany,
                     "{count} itens movidos para a posição {position} de {total}",
+                ),
+                (
+                    ReorderMovedUnnamed,
+                    "Item movido para a posição {position} de {total}",
                 ),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
@@ -802,6 +814,10 @@ pub mod packs {
                     ReorderMovedMany,
                     "{count} elementos movidos a la posición {position} de {total}",
                 ),
+                (
+                    ReorderMovedUnnamed,
+                    "El elemento se ha movido a la posición {position} de {total}",
+                ),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Inicio"),
@@ -908,6 +924,10 @@ pub mod packs {
                 (
                     ReorderMovedMany,
                     "已将 {count} 项移到第 {position} 位，共 {total} 项",
+                ),
+                (
+                    ReorderMovedUnnamed,
+                    "已将该项移到第 {position} 位，共 {total} 项",
                 ),
                 (PasswordShow, "显示"),
                 (PasswordHide, "隐藏"),
@@ -1032,6 +1052,10 @@ pub mod packs {
                     ReorderMovedMany,
                     "{count} Elemente an Position {position} von {total} verschoben",
                 ),
+                (
+                    ReorderMovedUnnamed,
+                    "Element an Position {position} von {total} verschoben",
+                ),
                 (PasswordShow, "Anzeigen"),
                 (PasswordHide, "Ausblenden"),
                 (FileHome, "Persönlicher Ordner"),
@@ -1149,6 +1173,10 @@ pub mod packs {
                     ReorderMovedMany,
                     "{count} éléments déplacés à la position {position} sur {total}",
                 ),
+                (
+                    ReorderMovedUnnamed,
+                    "Élément déplacé à la position {position} sur {total}",
+                ),
                 (PasswordShow, "Afficher"),
                 (PasswordHide, "Masquer"),
                 (FileHome, "Dossier personnel"),
@@ -1255,6 +1283,10 @@ pub mod packs {
                 (
                     ReorderMovedMany,
                     "{count} 件を {total} 件中 {position} 番目に移動しました",
+                ),
+                (
+                    ReorderMovedUnnamed,
+                    "項目を {total} 件中 {position} 番目に移動しました",
                 ),
                 (PasswordShow, "表示"),
                 (PasswordHide, "非表示"),
