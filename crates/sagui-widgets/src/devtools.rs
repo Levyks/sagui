@@ -7,8 +7,7 @@
 //! what makes the numbers live; while hidden it costs nothing.
 
 use rustc_hash::FxHashSet;
-use sagui_core::color::Color;
-use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
+use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
@@ -16,8 +15,14 @@ use sagui_core::style::{FontFamily, FontSpec, FontWeight};
 use sagui_core::tree::{NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
 
-const HUD_WIDTH: f64 = 250.0;
-const HUD_HEIGHT: f64 = 130.0;
+/// The size of the panel: a title and five lines of caption text.
+fn hud_size(theme: &sagui_core::style::Theme) -> Size {
+    let caption = theme.typography.caption;
+    Size::new(
+        f64::from(caption.size) * 28.0,
+        f64::from(caption.line_height) * 6.0 + f64::from(theme.floating.padding) * 4.0,
+    )
+}
 
 /// Wraps `content` and renders a live floating DevTools HUD (FPS, frame ms, draw commands,
 /// node count) whenever `visible` is `true`. `visible` accepts a static `bool` or any
@@ -115,13 +120,12 @@ impl Widget for DevToolsOverlayWidget {
             cx.arrange_child(c, bounds);
         }
         if let Some(&hud) = children.get(1) {
-            let x = (bounds.x1 - HUD_WIDTH - 10.0).max(bounds.x0 + 6.0);
+            let size = hud_size(cx.theme());
+            let margin = f64::from(cx.theme().floating.padding) * 2.0;
+            let x = (bounds.x1 - size.width - margin).max(bounds.x0 + margin);
             cx.arrange_child(
                 hud,
-                Rect::from_origin_size(
-                    Point::new(x, bounds.y0 + 10.0),
-                    Size::new(HUD_WIDTH, HUD_HEIGHT),
-                ),
+                Rect::from_origin_size(Point::new(x, bounds.y0 + margin), size),
             );
         }
     }
@@ -153,11 +157,11 @@ impl Widget for DevToolsHudWidget {
 
     fn measure(
         &mut self,
-        _cx: &mut TreeLayoutCx<'_>,
+        cx: &mut TreeLayoutCx<'_>,
         _children: &[NodeId],
         _constraints: BoxConstraints,
     ) -> Size {
-        Size::new(HUD_WIDTH, HUD_HEIGHT)
+        hud_size(cx.theme())
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
@@ -182,33 +186,26 @@ impl Widget for DevToolsHudWidget {
         ];
         let overflow_count = s.overflow_count;
         let first = s.first_overflow;
+        let theme = *cx.theme();
+        let c = theme.colors;
         let overflow_color = if overflow_count > 0 {
-            Color::from_hex(0xF87171)
+            c.danger
         } else {
-            Color::from_hex(0x4ADE80)
+            c.success
         };
-        let hud = Rect::from_origin_size(bounds.origin(), Size::new(HUD_WIDTH, HUD_HEIGHT));
-        let rr = RoundedRect::from_rect(hud, 8.0);
-        cx.fill_rounded_rect(rr, Color::rgba(15, 23, 42, 230));
-        cx.stroke_rounded_rect(rr, Color::rgba(148, 163, 184, 140), 1.0);
+        let hud = Rect::from_origin_size(bounds.origin(), hud_size(&theme));
+        crate::chrome::floating(cx, hud);
 
+        let caption = theme.typography.caption;
+        let size = f64::from(caption.size);
+        let line_height = f64::from(caption.line_height);
+        let pad = f64::from(theme.floating.padding) * 2.0;
+        let at = |row: f64| Point::new(hud.x0 + pad, hud.y0 + pad + row * line_height);
         let mono = FontSpec::new(FontFamily::Monospace, FontWeight::Normal);
         let bold = FontSpec::new(FontFamily::Monospace, FontWeight::Bold);
-        cx.draw_text_styled(
-            "sagui DevTools",
-            Point::new(hud.x0 + 10.0, hud.y0 + 8.0),
-            12.0,
-            bold,
-            Color::from_hex(0x38BDF8),
-        );
+        cx.draw_text_styled("sagui DevTools", at(0.0), size, bold, c.accent_ink);
         for (i, line) in lines.into_iter().enumerate() {
-            cx.draw_text_styled(
-                line,
-                Point::new(hud.x0 + 10.0, hud.y0 + 28.0 + i as f64 * 18.0),
-                11.0,
-                mono.clone(),
-                Color::from_hex(0xE2E8F0),
-            );
+            cx.draw_text_styled(line, at(1.0 + i as f64), size, mono.clone(), c.text);
         }
         // Overflow warnings are a sagui addition MewUI does not have: visible children
         // escaping non-clipping parents. Red when present, green when clean.
@@ -217,10 +214,13 @@ impl Widget for DevToolsHudWidget {
                 || format!("overflow: {overflow_count}"),
                 |(id, x, y)| format!("{overflow_count} overflow {id:?} +{x:.1}×{y:.1}"),
             ),
-            Point::new(hud.x0 + 10.0, hud.y0 + 28.0 + 4.0 * 18.0),
-            11.0,
+            at(5.0),
+            size,
             mono,
             overflow_color,
         );
+    }
+    fn paint_bounds(&self, bounds: Rect) -> Rect {
+        bounds.inflate(crate::chrome::SHADOW, crate::chrome::SHADOW)
     }
 }

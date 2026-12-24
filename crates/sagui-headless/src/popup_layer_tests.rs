@@ -399,7 +399,9 @@ fn siblings_replace_each_other_and_children_go_with_their_parent() {
 #[test]
 fn tooltip_over_a_menu_leaves_it_open() {
     let mut ui = TestHarness::new(vstack((
-        tooltip(button("help"), "Helpful tip").test_id("help"),
+        tooltip(button("help"), "Helpful tip")
+            .delay(std::time::Duration::ZERO)
+            .test_id("help"),
         context_menu(
             button("area").frame_height(100.),
             vec![MenuItem::action("row", |_| {})],

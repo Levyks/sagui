@@ -173,7 +173,7 @@ What each widget lacks, and whether an application could add it with today's pub
 
 - [x] **B01** Capture the gallery, form, data table and permissions examples in light and dark, at 100% and 125%, on software and GDI. These are the "before" pictures.
 - [ ] **B02** Record sizes for the minimal GDI counter (1,008,128 bytes in 0.4.0), the permissions example and the license generator. Record clean and incremental build times.
-- [x] **B03** Add a size check to CI with a limit per example. **Target: the minimal counter stays under 1 MiB**, which leaves about 40 KB of growth. An app that does not use `select` search, icons or remote loading must not pay for them.
+- [x] **B03** Add a size check to CI with a limit per example. **The author wants size kept in mind and optimised, but 1 MiB is a guide, not a hard limit: a feature that is worth it may cross it.** The CI limits catch accidental growth and are raised on purpose, with a reason in the log. An app that does not use `select` search, icons or remote loading must not pay for them.
 - [x] **B04** Study the GDI path fallback, about 106 KiB. Icons, ticks and tree lines need paths, so test whether a smaller routine for short strokes can replace it in apps that use nothing else.
 
 ### Theme and text

@@ -164,7 +164,7 @@ pub fn build_animations_showcase() -> impl View {
 
 pub fn build_full_app_demo() -> impl View {
     let nav_page = RwSignal::new(0usize);
-    let toast_msg: RwSignal<Option<String>> = RwSignal::new(None);
+    let toast_msg = toasts();
     let deploying = RwSignal::new(false);
     let deploy_prog = RwSignal::new(100.0f64);
 
@@ -222,14 +222,16 @@ pub fn build_full_app_demo() -> impl View {
             vec![
                 MenuItem::action("New Service", move |_| {
                     svc_name.set("new-service".into());
-                    toast_msg.set(Some("Created new service draft".into()));
+                    toast_msg.show("Created new service draft");
                 }),
                 MenuItem::action("Trigger Rollout", move |_| {
                     deploying.set(true);
-                    toast_msg.set(Some(format!("Deploying {}...", svc_name.get())));
+                    toast_msg.show(format!("Deploying {}...", svc_name.get()));
                 }),
                 MenuItem::separator(),
-                MenuItem::action("Clear Toast", move |_| toast_msg.set(None)),
+                MenuItem::action("Warn", move |_| {
+                    toast_msg.warning("Disk almost full");
+                }),
             ],
         ),
         (
@@ -246,7 +248,7 @@ pub fn build_full_app_demo() -> impl View {
         button("Deploy Now").on_click(move || {
             let next = !deploying.get();
             deploying.set(next);
-            toast_msg.set(Some(if next {
+            toast_msg.show(if next {
                 format!(
                     "Rolling out {} ({:.0} replicas)...",
                     svc_name.get(),
@@ -254,7 +256,7 @@ pub fn build_full_app_demo() -> impl View {
                 )
             } else {
                 format!("{} rollout completed.", svc_name.get())
-            }));
+            });
         }),
         vseparator(),
         toggle_button("Rollout Active", deploying),
@@ -263,10 +265,10 @@ pub fn build_full_app_demo() -> impl View {
             "Export",
             vec![
                 MenuItem::action("Export YAML Manifest", move |_| {
-                    toast_msg.set(Some("Exported service.yaml".into()));
+                    toast_msg.show("Exported service.yaml");
                 }),
                 MenuItem::action("Copy CLI Command", move |_| {
-                    toast_msg.set(Some("Copied deploy command".into()));
+                    toast_msg.show("Copied deploy command");
                 }),
             ],
         ),

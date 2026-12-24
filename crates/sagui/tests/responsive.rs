@@ -325,7 +325,9 @@ fn responsive_content_is_right_on_the_first_frame_and_after_a_resize() {
     let mut ui = app(1000, move || {
         col![
             probe,
-            hsplitter(signal(0.5), responsive(label_for), text("side")).frame_height(100),
+            hsplitter(signal(0.5), responsive(label_for), text("side"))
+                .bar_thickness(6.0)
+                .frame_height(100),
         ]
     });
     assert!(painted(&ui, "w=497 h=100"), "{:?}", ui.drawn_texts());

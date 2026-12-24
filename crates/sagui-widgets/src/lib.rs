@@ -199,6 +199,7 @@ macro_rules! common_modifiers {
     };
 }
 pub mod border;
+pub mod breadcrumbs;
 pub mod button;
 pub mod calendar;
 pub mod canvas;
@@ -209,6 +210,8 @@ pub mod custom_paint;
 pub mod data;
 pub use data::{Select, Table, select, table};
 pub use engine::Row;
+pub mod empty_state;
+pub mod skeleton;
 pub use engine::{IntoSource, Query, Remote, Reply, Sort, remote};
 pub mod datepicker;
 pub mod decorators;
@@ -285,6 +288,7 @@ pub mod window_drag;
 pub mod wrap;
 
 pub use border::{Border, border, card};
+pub use breadcrumbs::{Breadcrumbs, Crumb, breadcrumbs, crumb};
 pub use button::{Button, button, localized_button};
 pub use calendar::{Calendar, CalendarMode, calendar};
 pub use canvas::{Canvas, CanvasExt, CanvasItem, CanvasSlot, canvas};
@@ -297,12 +301,14 @@ pub use decorators::{ControlTemplate, ShadowDecorator, shadow_decorator};
 #[cfg(feature = "devtools")]
 pub use devtools::{DevToolsOverlay, dev_tools_overlay};
 pub use dialog::{Dialog, dialog};
+pub use dialog::{DialogButtons, dialog_buttons};
 pub use dock::{DockExt, DockItem, DockPanel, dock_panel};
 pub use dynamic::{
     AdornerLayer, BusyIndicator, ContentTransitionKind, DynView, Either, ItemsControl,
     ItemsPresenterMode, Show, TransitionContent, adorner_layer, busy_indicator, dyn_view, either,
     for_each, for_each_keyed, items_control, show, transition_content,
 };
+pub use empty_state::{EmptyState, empty_state};
 pub use expander::{Expander, expander};
 pub use extra_buttons::{ButtonGroup, RepeatButton, button_group, repeat_button};
 pub use glyph::{Glyph, GlyphKind, PromptIcon, PromptIconKind, glyph, prompt_icon};
@@ -317,6 +323,7 @@ pub use label::{IntoTextSource, Label, label};
 pub use listbox::{ListBox, list_box};
 pub use managed_dialogs::{MessageButton, MessageButtonRole, file_dialog_view, message_box_view};
 pub use menu::{ContextMenu, MenuBar, MenuItem, PopupMenu, context_menu, menu_bar, popup_menu};
+pub use menu::{IntoItemIcon, ItemIcon};
 pub use misc::{
     GroupBox, ProgressRing, SegmentedControl, Separator, ToastHost, ToggleButton, group_box,
     hseparator, progress_ring, segmented_control, toast_host, toggle_button, vseparator,
@@ -337,6 +344,7 @@ pub use rich_text::{
 };
 pub use scroll::{ScrollBarVisibility, ScrollHandle, ScrollViewer, scroll_handle, scroll_viewer};
 pub use shapes::{Shape, path_shape, shape_ellipse, shape_line, shape_rect};
+pub use skeleton::{Skeleton, skeleton, skeleton_text};
 pub use slider::{Slider, slider};
 pub use split_button::{DropDownButton, SplitButton, drop_down_button, split_button};
 pub use splitter::{Splitter, hsplitter, hsplitter_lengths, vsplitter, vsplitter_lengths};
@@ -345,8 +353,10 @@ pub use syntax::{SyntaxLanguage, Token, TokenKind, token_color, tokenize};
 pub use syntax_viewer::{SyntaxViewer, syntax_viewer};
 pub use tabs::{TabControl, TabItem, TabPlacement, tab_control, tab_factory_item, tab_item};
 pub use textbox::{TextBox, text_box};
+pub use toast::{ToastId, ToastRef, Toasts, toasts};
 pub use toggle::{ToggleSwitch, toggle_switch};
 pub use toolbar::{ToolBar, tool_bar, tool_bar_host};
+pub use tooltip::tooltip_view;
 pub use tooltip::{ToolTip, ToolTipPlacement, tooltip};
 pub use treeview::{TreeLoadCompletion, TreeNode, TreeView, tree_view};
 pub use uniform_grid::{UniformGrid, uniform_grid};

@@ -6,7 +6,7 @@ use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, RwSignal};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{CursorType, Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
 
 /// How the two panes of a splitter size themselves along the split axis.
@@ -49,7 +49,7 @@ pub fn hsplitter<A: View, B: View>(ratio: RwSignal<f64>, first: A, second: B) ->
         min_second: 0.0,
         max_first: f64::INFINITY,
         max_second: f64::INFINITY,
-        bar_thickness: 6.0,
+        bar_thickness: 1.0,
         first,
         second,
     }
@@ -67,7 +67,7 @@ pub fn vsplitter<A: View, B: View>(ratio: RwSignal<f64>, first: A, second: B) ->
         min_second: 0.0,
         max_first: f64::INFINITY,
         max_second: f64::INFINITY,
-        bar_thickness: 6.0,
+        bar_thickness: 1.0,
         first,
         second,
     }
@@ -99,7 +99,7 @@ pub fn hsplitter_lengths<A: View, B: View>(
         min_second: 0.0,
         max_first: f64::INFINITY,
         max_second: f64::INFINITY,
-        bar_thickness: 6.0,
+        bar_thickness: 1.0,
         first,
         second,
     }
@@ -126,7 +126,7 @@ pub fn vsplitter_lengths<A: View, B: View>(
         min_second: 0.0,
         max_first: f64::INFINITY,
         max_second: f64::INFINITY,
-        bar_thickness: 6.0,
+        bar_thickness: 1.0,
         first,
         second,
     }
@@ -139,8 +139,10 @@ impl<A, B> Splitter<A, B> {
         self
     }
 
+    /// Width the divider takes between the panes, default 1 DIP. The pointer can
+    /// grab it from a few DIPs further on each side.
     pub fn bar_thickness(mut self, px: f64) -> Self {
-        self.bar_thickness = px.max(2.0);
+        self.bar_thickness = px.max(1.0);
         self
     }
 
@@ -188,6 +190,8 @@ struct SplitterWidget {
     max_first: f64,
     max_second: f64,
     bar_thickness: f64,
+    /// How wide the grabbable strip is, from the theme.
+    grab: f64,
     dragging: bool,
     hovered_bar: bool,
 }
@@ -219,6 +223,7 @@ impl<A: View, B: View> View for Splitter<A, B> {
                     max_first: self.max_first,
                     max_second: self.max_second,
                     bar_thickness: self.bar_thickness,
+                    grab: 0.0,
                     dragging: false,
                     hovered_bar: false,
                 },
@@ -324,6 +329,16 @@ impl SplitterWidget {
         (s1, s2)
     }
 
+    /// The divider plus its invisible grab margin.
+    fn grab_rect(&self, bounds: Rect) -> Rect {
+        let (_, bar, _) = self.split_rects(bounds);
+        let extra = ((self.grab - self.bar_thickness) * 0.5).max(0.0);
+        match self.orientation {
+            Orientation::Horizontal => bar.inset((extra, 0.0)),
+            Orientation::Vertical => bar.inset((0.0, extra)),
+        }
+    }
+
     fn split_rects(&self, bounds: Rect) -> (Rect, Rect, Rect) {
         match self.orientation {
             Orientation::Horizontal => {
@@ -388,6 +403,24 @@ impl SplitterWidget {
         }
     }
 
+    /// The divider as painted: `width` wide, centred on it, on whole device pixels.
+    fn line(&self, cx: &PaintCx<'_>, bounds: Rect, width: f64) -> Rect {
+        let (_, mut bar, _) = self.split_rects(bounds);
+        let scale = cx.dpi_scale();
+        let start = |center: f64| ((center - width * 0.5) * scale).floor() / scale;
+        match self.orientation {
+            Orientation::Horizontal => {
+                bar.x0 = start(bar.center().x);
+                bar.x1 = bar.x0 + width;
+            }
+            Orientation::Vertical => {
+                bar.y0 = start(bar.center().y);
+                bar.y1 = bar.y0 + width;
+            }
+        }
+        bar
+    }
+
     fn update_ratio_from_pos(&mut self, pos: Point, bounds: Rect) {
         let (px, avail) = match self.orientation {
             Orientation::Horizontal => {
@@ -440,6 +473,7 @@ impl Widget for SplitterWidget {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
+        self.grab = f64::from(cx.theme().metrics.control_height) * 0.3;
         let horizontal = self.orientation == Orientation::Horizontal;
         let (main_max, cross_max) = if horizontal {
             (constraints.max.width, constraints.max.height)
@@ -534,20 +568,32 @@ impl Widget for SplitterWidget {
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
-        let theme = *cx.theme();
-        let (_, bar, _) = self.split_rects(bounds);
-        let color = if self.dragging {
-            theme.colors.accent
-        } else if self.hovered_bar {
-            theme.colors.muted
-        } else {
-            theme.colors.hairline
-        };
-        cx.fill_rect(bar, color);
+        let color = cx.theme().colors.hairline;
+        cx.fill_rect(self.line(cx, bounds, self.bar_thickness), color);
+    }
+
+    // Above the panes, so that the accent line is not half covered.
+    fn paint_overlay(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
+        if self.dragging || self.hovered_bar || state.contains(NodeFlags::FOCUS_VISIBLE) {
+            let theme = cx.theme();
+            let width = self.bar_thickness.max(theme.button.focus_width.into());
+            cx.fill_rect(self.line(cx, bounds, width), theme.colors.accent);
+        }
+    }
+
+    fn hit_test_overlay(&self, bounds: Rect, position: Point) -> bool {
+        self.grab_rect(bounds).contains(position)
+    }
+
+    fn cursor(&self) -> Option<CursorType> {
+        (self.dragging || self.hovered_bar).then_some(match self.orientation {
+            Orientation::Horizontal => CursorType::ResizeEW,
+            Orientation::Vertical => CursorType::ResizeNS,
+        })
     }
 
     fn claims_touch_drag(&self, pos: Point, _dx: f64, _dy: f64, bounds: Rect) -> bool {
-        self.split_rects(bounds).1.contains(pos)
+        self.grab_rect(bounds).contains(pos)
     }
 
     fn event(
@@ -557,7 +603,7 @@ impl Widget for SplitterWidget {
         bounds: Rect,
         state: NodeFlags,
     ) -> Propagation {
-        let (_, bar, _) = self.split_rects(bounds);
+        let grab = self.grab_rect(bounds);
         match *event {
             // Capture-loss must end the drag (MewUI: losing IsMouseCaptured ends the
             // thumb drag) — otherwise the divider would keep following the pointer.
@@ -606,7 +652,7 @@ impl Widget for SplitterWidget {
                     cx.request_layout();
                     return Propagation::Stop;
                 }
-                let hov = bar.contains(pos);
+                let hov = grab.contains(pos);
                 if hov != self.hovered_bar {
                     self.hovered_bar = hov;
                     cx.request_paint();
@@ -617,7 +663,7 @@ impl Widget for SplitterWidget {
                 pos,
                 button: MouseButton::Left,
                 ..
-            } if bar.contains(pos) => {
+            } if grab.contains(pos) => {
                 self.dragging = true;
                 cx.request_paint();
                 Propagation::Stop
