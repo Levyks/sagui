@@ -8,7 +8,7 @@ use sagui::{
     },
     headless::TestApp,
     prelude::*,
-    widgets::{Reply, remote},
+    widgets::{Query, Reply, remote},
 };
 use std::{cell::Cell, cell::RefCell, collections::VecDeque, rc::Rc};
 
@@ -678,4 +678,189 @@ fn scroll_to_key_reveals_items_of_virtual_views() {
     ui.pump_frame();
     ui.expect_text("Item 4000");
     ui.expect_text("Cell 3000");
+}
+
+mod folding {
+    use super::*;
+
+    const TALL: f64 = 600.;
+
+    fn teams(
+        selected: RwSignal<Option<u32>>,
+        rows: RwSignal<Vec<Person>>,
+        hide: RwSignal<bool>,
+    ) -> TestApp {
+        TestApp::builder().size(300, TALL as u32).mount(move || {
+            list(rows, |p| p.id)
+                .label(|p| &p.name)
+                .group_by(|p| p.team)
+                .collapsible_groups()
+                .filter(move |p| !hide.get() || p.id % 2 == 0)
+                .selected(selected)
+        })
+    }
+
+    fn app() -> TestApp {
+        teams(signal(None), people(6), signal(false))
+    }
+
+    fn header(ui: &mut TestApp, name: &str) -> bool {
+        ui.by_role(Role::Button)
+            .name(name)
+            .resolve()
+            .node
+            .is_expanded()
+            .expect("an expanded state")
+    }
+
+    fn click(ui: &mut TestApp, name: &str) {
+        ui.by_role(Role::Button).name(name).click();
+    }
+
+    const RED: [&str; 3] = ["Person 0", "Person 1", "Person 2"];
+    const BLUE: [&str; 3] = ["Person 3", "Person 4", "Person 5"];
+
+    #[test]
+    fn a_header_click_closes_and_opens_its_group() {
+        let mut ui = app();
+        assert!(
+            header(&mut ui, "Red") && header(&mut ui, "Blue"),
+            "open at start"
+        );
+        click(&mut ui, "Red");
+        assert!(!header(&mut ui, "Red"));
+        assert_eq!(options(&mut ui), BLUE);
+        click(&mut ui, "Blue");
+        assert_eq!(options(&mut ui), [""; 0]);
+        assert!(
+            !header(&mut ui, "Blue"),
+            "headers stay with nothing to list"
+        );
+        assert!(ui.text_runs().iter().all(|run| run.text != "No items"));
+        click(&mut ui, "Red");
+        assert_eq!(options(&mut ui), RED);
+        ui.assert_accessible();
+    }
+
+    #[test]
+    fn headers_are_reached_and_folded_from_the_keyboard() {
+        let selected = signal(None);
+        let mut ui = teams(selected, people(6), signal(false));
+        ui.press_key(Key::Tab, NONE);
+        ui.press_key(Key::Down, NONE);
+        ui.press_key(Key::Home, NONE);
+        ui.press_key(Key::Left, NONE);
+        assert!(!header(&mut ui, "Red"), "Home is the first header");
+        ui.press_key(Key::Left, NONE);
+        assert!(!header(&mut ui, "Red"));
+        ui.press_key(Key::Right, NONE);
+        assert!(header(&mut ui, "Red"));
+        ui.press_key(Key::Enter, NONE);
+        assert!(!header(&mut ui, "Red"));
+        // Down from a closed header is the next one, then its rows.
+        ui.press_key(Key::Down, NONE);
+        ui.press_key(Key::Space, NONE);
+        assert!(!header(&mut ui, "Blue"));
+        ui.press_key(Key::Space, NONE);
+        ui.press_key(Key::Down, NONE);
+        assert_eq!(selected.get(), Some(3));
+        ui.press_key(Key::Up, NONE);
+        ui.press_key(Key::Up, NONE);
+        ui.press_key(Key::Enter, NONE);
+        assert!(header(&mut ui, "Red"));
+        assert_eq!(selected.get(), Some(3), "headers do not select");
+        ui.press_key(Key::Down, NONE);
+        assert_eq!(selected.get(), Some(0));
+        // Past the last row of a group is the next header.
+        for _ in 0..3 {
+            ui.press_key(Key::Down, NONE);
+        }
+        assert_eq!(selected.get(), Some(2));
+        ui.press_key(Key::Left, NONE);
+        assert!(!header(&mut ui, "Blue"));
+    }
+
+    #[test]
+    fn the_state_follows_the_group_name_and_keeps_the_selection() {
+        let selected = signal(Some(1));
+        let rows = people(6);
+        let hide = signal(false);
+        let mut ui = teams(selected, rows, hide);
+        click(&mut ui, "Red");
+        assert_eq!(selected.get(), Some(1), "a hidden row stays selected");
+        // A filter and new items leave it closed.
+        hide.set(true);
+        ui.pump_frame();
+        assert!(!header(&mut ui, "Red"));
+        assert_eq!(options(&mut ui), ["Person 4"]);
+        hide.set(false);
+        rows.update(|rows| rows.reverse());
+        ui.pump_frame();
+        assert!(!header(&mut ui, "Red"));
+        click(&mut ui, "Red");
+        let row = ui.by_role(Role::ListBoxOption).name("Person 1").resolve();
+        assert_eq!(row.node.is_selected(), Some(true));
+    }
+
+    #[test]
+    fn a_stuck_header_folds_and_stays_put() {
+        let mut ui = TestApp::builder().size(300, 200).mount(|| {
+            list(people(100), |p| p.id)
+                .label(|p| &p.name)
+                .group_by(|p| p.team)
+                .collapsible_groups()
+        });
+        ui.wheel_at(Point::new(100., 100.), 0., -20.);
+        ui.pump_frame();
+        let stuck = ui.by_role(Role::Button).name("Red").bounds();
+        assert!(stuck.y0 < 10., "stuck at the top: {stuck:?}");
+        ui.by_role(Role::Button).name("Red").click();
+        assert_eq!(ui.by_role(Role::Button).name("Red").bounds(), stuck);
+        let below = ui.by_role(Role::Button).name("Blue").bounds();
+        assert_eq!(below.y0, stuck.y1, "the next group follows at once");
+        assert!(options(&mut ui).contains(&"Person 50".to_owned()));
+    }
+
+    #[test]
+    fn without_the_option_headers_are_only_headings() {
+        let ui = TestApp::builder().size(300, 600).mount(|| {
+            list(people(6), |p| p.id)
+                .label(|p| &p.name)
+                .group_by(|p| p.team)
+        });
+        assert!(ui.semantics().iter().all(|n| n.node.role() != Role::Button));
+    }
+
+    #[test]
+    fn a_header_with_the_keyboard_is_what_assistive_technology_follows() {
+        let mut ui = app();
+        ui.press_key(Key::Tab, NONE);
+        ui.press_key(Key::Down, NONE);
+        let header = ui.by_role(Role::Button).name("Red").resolve().id;
+        assert_eq!(ui.accessibility_tree().focus, header);
+    }
+
+    #[test]
+    fn a_closed_group_of_a_remote_source_asks_for_no_more() {
+        type Asked = Rc<RefCell<VecDeque<(Query, Reply<u32>)>>>;
+        let asked: Asked = Rc::default();
+        let log = asked.clone();
+        let mut ui = TestApp::builder().size(300, 320).mount(|| {
+            let source =
+                remote(move |query, reply| log.borrow_mut().push_back((query, reply))).page_size(4);
+            list(source, |n| *n)
+                .label(|_| "x")
+                .group_by(|n| if *n < 2 { "Low" } else { "High" })
+                .collapsible_groups()
+        });
+        let (_, reply) = asked.borrow_mut().pop_front().expect("a first page");
+        reply.page(vec![0, 1, 2, 3], false);
+        ui.run_tasks();
+        ui.by_role(Role::Button).name("High").click();
+        ui.pump_frame();
+        assert_eq!(options(&mut ui).len(), 2);
+        assert!(asked.borrow().is_empty());
+        ui.by_role(Role::Button).name("High").click();
+        assert_eq!(options(&mut ui).len(), 4);
+    }
 }

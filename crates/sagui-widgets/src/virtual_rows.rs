@@ -133,6 +133,7 @@ pub(crate) struct VirtualRows {
     /// Items with a place on screen or in the overscan.
     pub realized: Range<usize>,
     reveal: Option<usize>,
+    reveal_group: Option<usize>,
     dpi: f64,
 }
 
@@ -164,6 +165,7 @@ impl VirtualRows {
             mounted: FxHashMap::default(),
             realized: 0..0,
             reveal: None,
+            reveal_group: None,
             dpi: 1.,
         }
     }
@@ -300,13 +302,18 @@ impl VirtualRows {
     /// one pushes it out.
     pub fn headers(&self) -> Vec<(usize, Rect)> {
         let mut shown = Vec::new();
-        if self.groups.is_empty() || self.count == 0 {
+        if self.groups.is_empty() {
             return shown;
         }
-        let mut current = self.headers_through(self.line_at(self.scroll)).max(1) - 1;
-        // The line under the top edge may belong to the group before this header.
-        if current > 0 && self.header_start(current) > self.scroll {
-            current -= 1;
+        // The last group that starts above the top edge. Groups may be empty.
+        let (mut current, mut above) = (0, self.groups.len());
+        while current + 1 < above {
+            let mid = current + (above - current) / 2;
+            if self.header_start(mid) <= self.scroll {
+                current = mid;
+            } else {
+                above = mid;
+            }
         }
         let end = self.scroll + self.view_length();
         for group in current..self.groups.len() {
@@ -326,6 +333,11 @@ impl VirtualRows {
             ));
         }
         shown
+    }
+
+    /// Brings the header of a group into sight at the next layout.
+    pub fn reveal_group(&mut self, group: usize) {
+        self.reveal_group = Some(group);
     }
 
     /// The part of the viewport items are seen through: below a header that is
@@ -489,6 +501,10 @@ impl VirtualRows {
         let reveal = self.reveal.take().filter(|&item| item < self.count);
 
         let mut ids = Vec::new();
+        // A header that was stuck over its rows stays where it was.
+        if let Some(group) = self.reveal_group.take().filter(|&g| g < self.groups.len()) {
+            self.scroll = self.scroll.min(self.header_start(group));
+        }
         // Measuring changes sizes, which can change what is in sight.
         for _ in 0..4 {
             if let Some(item) = reveal {

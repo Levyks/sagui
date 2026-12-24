@@ -266,6 +266,7 @@ pub mod button;
 pub mod calendar;
 pub mod canvas;
 pub mod checkbox;
+mod collapse;
 pub mod colorpicker;
 pub mod combobox;
 pub mod custom_paint;

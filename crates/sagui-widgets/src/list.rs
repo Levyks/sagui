@@ -6,6 +6,7 @@
 
 use crate::{
     CheckState,
+    collapse::{Closed, Headers, Step},
     engine::{Engine, IntoSource, Move, Row, Selection, Selector, Status, TypeAhead, step},
     menu::{MenuItem, popup_menu},
     rich_text::{TextTrimming, trim_line},
@@ -24,7 +25,7 @@ use sagui_core::{
     style::{FontSpec, Theme},
     tree::{AnyView, ChildClip, Cx, NodeFlags, TreeLayoutCx, UiTree, View, ViewExt, Widget},
 };
-use std::{cell::Cell, hash::Hash, ops::Range, rc::Rc};
+use std::{cell::Cell, cell::RefCell, hash::Hash, ops::Range, rc::Rc};
 
 type Label<T> = Rc<dyn Fn(&T) -> String>;
 /// Builds a row's own view. The key is for state that follows it.
@@ -39,6 +40,7 @@ type RowView<T> = Rc<dyn Fn(Row<T>) -> AnyView>;
 type Height<T> = Rc<dyn Fn(&T) -> f64>;
 type Activate<K> = Rc<dyn Fn(&K)>;
 type Group<T> = Rc<dyn Fn(&T) -> String>;
+type MakeHeaders<T, K> = fn(Engine<T, K>) -> Box<dyn Headers>;
 
 /// Identity of a key for the parts of the list that are not generic over it.
 pub(crate) fn key_id(key: &impl Hash) -> u64 {
@@ -196,6 +198,9 @@ pub(crate) struct ListPane {
     /// Sequence number of the last typed character handled.
     typed_seen: u32,
     opened: bool,
+    /// Set for collapsible groups.
+    headers: Option<Box<dyn Headers>>,
+    hover_header: Option<usize>,
 }
 
 impl ListPane {
@@ -206,8 +211,11 @@ impl ListPane {
         style: PaneStyle,
         views: StatusViews,
         handle: Option<ScrollHandle>,
+        headers: Option<Box<dyn Headers>>,
     ) -> NodeId {
         let pane = ListPane {
+            headers,
+            hover_header: None,
             model,
             rows: VirtualRows::new(false, handle),
             style,
@@ -331,6 +339,7 @@ impl ListPane {
 
     /// Moves the highlight. In a list, the selection goes with it.
     fn go(&mut self, row: usize, modifiers: Modifiers) {
+        self.leave_header();
         let range = modifiers.contains(Modifiers::SHIFT);
         let keep = modifiers.intersects(Modifiers::CTRL | Modifiers::META);
         if self.style.picker.is_none() && !(self.model.multiple() && keep && !range) {
@@ -339,6 +348,69 @@ impl ListPane {
         self.model.set_cursor(row);
         self.keyboard = true;
         self.rows.reveal(row);
+    }
+
+    fn leave_header(&mut self) {
+        if let Some(headers) = &mut self.headers {
+            headers.focus(None);
+        }
+    }
+
+    /// The header that has the keyboard.
+    fn current_header(&self) -> Option<usize> {
+        self.headers.as_ref()?.current(&self.groups)
+    }
+
+    fn header_at(&self, pos: Point) -> Option<usize> {
+        self.headers.as_ref()?;
+        let headers = self.rows.headers();
+        let found = headers.iter().find(|(_, rect)| rect.contains(pos));
+        found.map(|(group, _)| *group)
+    }
+
+    fn focus_header(&mut self, group: usize) {
+        if let Some(headers) = &mut self.headers {
+            headers.focus(Some(self.groups[group].1.clone()));
+            self.rows.reveal_group(group);
+        }
+    }
+
+    fn toggle_group(&mut self, group: usize) {
+        self.focus_header(group);
+        if let Some(headers) = &mut self.headers {
+            headers.toggle(&self.groups[group].1);
+        }
+    }
+
+    /// Keys that move onto a header or act on one.
+    fn header_key(&mut self, key: Key, by: Option<Move>, modifiers: Modifiers) -> bool {
+        if self.headers.is_none() {
+            return false;
+        }
+        let stepped = by.and_then(|by| self.step_to(by));
+        let Some(headers) = &self.headers else {
+            return false;
+        };
+        let model = &self.model;
+        let step = headers.key(
+            key,
+            &self.groups,
+            model.len(),
+            model.cursor(),
+            stepped,
+            &|row| model.enabled(row),
+        );
+        match step {
+            Step::Pass => return false,
+            Step::Taken => {}
+            Step::Row(row) => self.go(row, modifiers),
+            Step::Header(group) => {
+                self.focus_header(group);
+                self.keyboard = true;
+            }
+            Step::Toggle(group) => self.toggle_group(group),
+        }
+        true
     }
 
     /// The row a dropdown highlights when nothing else does.
@@ -387,6 +459,9 @@ impl ListPane {
             && matches!(key, Key::Home | Key::End)
         {
             return false;
+        }
+        if self.header_key(key, by, modifiers) {
+            return true;
         }
         if let Some(by) = by {
             if let Some(row) = self.step_to(by) {
@@ -563,14 +638,12 @@ impl Widget for ListPane {
         let viewport = bounds.inset(-padding);
         self.configure(&theme);
         let model = &self.model;
-        self.status.prepare(
-            cx,
-            &mut self.rows,
-            viewport,
-            model.status(),
-            model.len(),
-            || model.retry(),
-        );
+        // Closed groups are not "no items".
+        let listed = model.len() + self.headers.as_ref().map_or(0, |_| self.groups.len());
+        self.status
+            .prepare(cx, &mut self.rows, viewport, model.status(), listed, || {
+                model.retry()
+            });
         let model: &mut dyn ListModel = &mut *self.model;
         let mut ids = self.rows.layout(cx, viewport, model);
         self.status.place(cx, &self.rows, &mut ids);
@@ -645,7 +718,10 @@ impl Widget for ListPane {
         let ring = !picker && state.contains(NodeFlags::FOCUS_VISIBLE) || picker && self.keyboard;
         let size = f64::from(typography.body.size);
         let padding = f64::from(theme.row.padding_x);
-        let cursor = self.model.cursor();
+        let cursor = self
+            .model
+            .cursor()
+            .filter(|_| self.current_header().is_none());
         cx.with_clip(self.rows.clip(), |cx| {
             for row in self.rows.realized.clone() {
                 let rect = self.rows.item_rect(row);
@@ -757,7 +833,7 @@ impl Widget for ListPane {
         self.status.paint(cx, &self.rows);
     }
 
-    fn paint_overlay(&self, cx: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {
+    fn paint_overlay(&self, cx: &mut PaintCx<'_>, _: Rect, state: NodeFlags) {
         let theme = *cx.theme();
         let (colors, label) = (theme.colors, theme.typography.label);
         let surface = if self.style.picker.is_some() {
@@ -766,9 +842,33 @@ impl Widget for ListPane {
             colors.surface
         };
         let padding = f64::from(theme.row.padding_x);
+        let current = self.current_header();
+        let ring = self.keyboard && state.contains(NodeFlags::FOCUSED);
         cx.with_clip(self.rows.viewport, |cx| {
             for (group, rect) in self.rows.headers() {
                 cx.fill_rect(rect, surface);
+                let mut x = rect.x0 + padding;
+                if let Some(headers) = &self.headers {
+                    if self.hover_header == Some(group) {
+                        cx.fill_rect(rect, colors.hover);
+                    }
+                    let size = f64::from(theme.check.size);
+                    let center = Point::new(x + size * 0.5, rect.center().y);
+                    let open = headers.is_open(&self.groups[group].1);
+                    crate::icons::disclosure(cx, center, open, colors.muted);
+                    x += size + f64::from(theme.check.gap);
+                    if ring && current == Some(group) {
+                        let width = f64::from(theme.button.focus_width);
+                        cx.stroke_rounded_rect(
+                            RoundedRect::from_rect(
+                                rect.inset(-width * 0.5),
+                                f64::from(theme.row.radius),
+                            ),
+                            colors.focus_ring,
+                            width,
+                        );
+                    }
+                }
                 if group > 0 {
                     cx.fill_rect(
                         Rect::new(rect.x0, rect.y0, rect.x1, rect.y0 + 1.),
@@ -777,10 +877,7 @@ impl Widget for ListPane {
                 }
                 cx.draw_text_styled(
                     self.groups[group].1.to_string(),
-                    Point::new(
-                        rect.x0 + padding,
-                        rect.center().y - f64::from(label.line_height) * 0.5,
-                    ),
+                    Point::new(x, rect.center().y - f64::from(label.line_height) * 0.5),
                     f64::from(label.size),
                     FontSpec::new(Default::default(), label.weight),
                     colors.muted,
@@ -798,6 +895,11 @@ impl Widget for ListPane {
         let picker = self.style.picker.is_some();
         match *event {
             Event::PointerMove { pos, .. } => {
+                let header = self.header_at(pos);
+                if header != self.hover_header {
+                    self.hover_header = header;
+                    cx.request_paint();
+                }
                 let hover = self.rows.item_at(pos);
                 if hover != self.hover {
                     self.hover = hover;
@@ -811,8 +913,20 @@ impl Widget for ListPane {
             }
             Event::PointerLeave => {
                 self.hover = None;
+                self.hover_header = None;
                 cx.request_paint();
                 return Propagation::Continue;
+            }
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } if self.header_at(pos).is_some() => {
+                if let Some(group) = self.header_at(pos) {
+                    self.keyboard = false;
+                    self.toggle_group(group);
+                    cx.request_layout();
+                }
             }
             Event::PointerDown {
                 pos,
@@ -827,6 +941,7 @@ impl Widget for ListPane {
                     return Propagation::Stop;
                 }
                 self.keyboard = false;
+                self.leave_header();
                 self.model.set_cursor(row);
                 if button == MouseButton::Right {
                     if !self.model.selected(row) {
@@ -902,6 +1017,19 @@ impl Widget for ListPane {
         let total = self.model.total();
         let clip = self.rows.clip();
         let headers = self.rows.headers();
+        let current = self.current_header();
+        if let Some(folding) = &self.headers {
+            for (group, rect) in &headers {
+                let mut node = Node::new(Role::Button);
+                let name = &self.groups[*group].1;
+                node.set_label(name.to_string());
+                node.set_expanded(folding.is_open(name));
+                node.add_action(Action::Click);
+                let mut child = SemanticChild::new(format!("head:{group}"), *rect, node);
+                child.current = current == Some(*group);
+                nodes.push(child);
+            }
+        }
         // The group of the last option listed, and where its node is.
         let mut open: Option<(usize, usize)> = None;
         for row in self.rows.realized.clone() {
@@ -936,7 +1064,7 @@ impl Widget for ListPane {
                 node.set_disabled();
             }
             let mut child = SemanticChild::new(format!("row:{}", self.model.id(row)), rect, node);
-            child.current = cursor == Some(row);
+            child.current = current.is_none() && cursor == Some(row);
             child.parent = group.map(|group| format!("group:{group}"));
             nodes.push(child);
         }
@@ -956,6 +1084,13 @@ impl Widget for ListPane {
         action: sagui_core::accesskit::Action,
     ) {
         if action != sagui_core::accesskit::Action::Click {
+            return;
+        }
+        if let Some(group) = key.strip_prefix("head:").and_then(|g| g.parse().ok())
+            && group < self.groups.len()
+        {
+            self.toggle_group(group);
+            cx.request_layout();
             return;
         }
         let Some(id) = key
@@ -1274,6 +1409,7 @@ pub struct List<T: 'static, K: 'static> {
     filter: Option<Predicate<T>>,
     group: Option<Group<T>>,
     separators: bool,
+    collapsible: Option<MakeHeaders<T, K>>,
     on_activate: Option<Activate<K>>,
     menu: Option<Menu<T>>,
     status: StatusViews,
@@ -1317,6 +1453,7 @@ pub fn list<T: 'static, K: Clone + Eq + Hash + 'static>(
         filter: None,
         group: None,
         separators: false,
+        collapsible: None,
         on_activate: None,
         menu: None,
         status: StatusViews::default(),
@@ -1393,6 +1530,18 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
         self
     }
 
+    /// Lets the headings of [`group_by`](Self::group_by) close their group, by
+    /// click, or from the keyboard: Up and Down reach them, Left closes, Right
+    /// opens, Enter and Space toggle. All groups start open. Which are closed is
+    /// kept here by group name, and selected rows in a closed group stay
+    /// selected. Ctrl+A and Shift leave closed rows out. A remote source hides
+    /// the loaded rows of a closed group; rows still to come show until they
+    /// arrive.
+    pub fn collapsible_groups(mut self) -> Self {
+        self.collapsible = Some(collapsible::<T, K>);
+        self
+    }
+
     /// Hairlines between rows.
     pub fn separators(mut self) -> Self {
         self.separators = true;
@@ -1456,6 +1605,20 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     }
 }
 
+/// Only `.collapsible_groups()` links this.
+fn collapsible<T: 'static, K: Clone + Eq + Hash + 'static>(
+    engine: Engine<T, K>,
+) -> Box<dyn Headers> {
+    let closed: Rc<RefCell<Closed>> = Rc::default();
+    let state = closed.clone();
+    let refresh = move || {
+        let closed = state.clone();
+        engine.set_hidden_groups(Some(Rc::new(move |name| closed.borrow().contains(name))));
+    };
+    refresh();
+    crate::collapse::headers(closed, Box::new(refresh))
+}
+
 impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
     fn build(self, tree: &mut UiTree) -> NodeId {
         tree.mount(move |tree| {
@@ -1463,6 +1626,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
             engine.set_filter(self.filter);
             engine.set_disabled(self.disabled.clone());
             engine.set_group(self.group);
+            let headers = self.collapsible.map(|make| make(engine.clone()));
             engine.start();
             let (selection, last) = match (self.many, self.selected) {
                 (Some(many), last) => (Some(Selection::Ordered(many)), last),
@@ -1482,7 +1646,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
                 picker: None,
                 separators: self.separators,
             };
-            let id = ListPane::insert(tree, Box::new(data), style, self.status, self.handle);
+            let id = ListPane::insert(
+                tree,
+                Box::new(data),
+                style,
+                self.status,
+                self.handle,
+                headers,
+            );
             self.modifiers.apply(tree, id)
         })
     }
@@ -1510,7 +1681,14 @@ mod tests {
                 picker: Some(Picker::new(8)),
                 separators: false,
             };
-            ListPane::insert(tree, Box::new(data), style, StatusViews::default(), None)
+            ListPane::insert(
+                tree,
+                Box::new(data),
+                style,
+                StatusViews::default(),
+                None,
+                None,
+            )
         });
         tree.set_root(root);
         tree.process_reactive_updates();
@@ -1571,7 +1749,14 @@ mod tests {
                 picker: Some(Picker::new(8)),
                 separators: false,
             };
-            ListPane::insert(tree, Box::new(data), style, StatusViews::default(), None)
+            ListPane::insert(
+                tree,
+                Box::new(data),
+                style,
+                StatusViews::default(),
+                None,
+                None,
+            )
         });
         tree.set_root(root);
         tree.layout(Size::new(300., 300.));

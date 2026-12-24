@@ -40,6 +40,8 @@ type Predicate<T> = Rc<dyn Fn(&T) -> bool>;
 /// Gets the item and the search text in lower case.
 type Matcher<T> = Rc<dyn Fn(&T, &str) -> bool>;
 type GroupOf<T> = Rc<dyn Fn(&T) -> String>;
+/// Whether the group of this name is closed.
+type Hidden = Rc<dyn Fn(&str) -> bool>;
 
 enum Backend<T: 'static> {
     Local(Local<T>),
@@ -64,6 +66,8 @@ struct Core<T: 'static, K> {
     matched: Option<(String, Vec<u32>)>,
     disabled: Option<Predicate<T>>,
     group: Option<GroupOf<T>>,
+    /// Groups whose rows are left out, by name.
+    hidden: Option<Hidden>,
     sorters: Rc<Vec<Sorter<T>>>,
     /// Bumped with `sorters`, to force a sort.
     sorters_revision: u64,
@@ -127,6 +131,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
             matched: None,
             disabled: None,
             group: None,
+            hidden: None,
             sorters: Rc::default(),
             sorters_revision: 0,
             sorted_revision: 0,
@@ -329,6 +334,13 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
         self.refilter(|core| core.group = group);
     }
 
+    /// Leaves out the rows of these groups, keeping their headings. Call again
+    /// when the answer changes. Rows of a remote source that are not loaded
+    /// stay.
+    pub fn set_hidden_groups(&self, hidden: Option<Hidden>) {
+        self.refilter(|core| core.hidden = hidden);
+    }
+
     /// The search text: filters local items, or asks a remote source again.
     pub fn set_text(&self, text: &str) {
         match &*self.backend {
@@ -395,9 +407,23 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
 
     /// Asks for whatever is missing to show these rows.
     pub fn ensure_range(&self, range: std::ops::Range<usize>) {
-        if let Backend::Remote(driver) = &*self.backend {
-            driver.ensure_range(range);
-        }
+        let Backend::Remote(driver) = &*self.backend else {
+            return;
+        };
+        let core = self.core.borrow();
+        let range = if core.hidden.is_some() {
+            // The source counts the rows that are left out too.
+            let slot = |row: usize| core.visible.rows.get(row).map(|&slot| slot as usize);
+            let (Some(start), Some(end)) = (slot(range.start), slot(range.end.wrapping_sub(1)))
+            else {
+                return;
+            };
+            start..end + 1
+        } else {
+            range
+        };
+        drop(core);
+        driver.ensure_range(range);
     }
 
     pub fn retry(&self) {
@@ -579,6 +605,17 @@ impl<T: 'static, K: Clone + Eq + Hash> Core<T, K> {
                 }
                 (rows, groups)
             }
+        };
+        let (rows, groups) = match &self.hidden {
+            Some(hidden) if !groups.is_empty() => {
+                // A remote row still to come is in no group yet.
+                let unloaded = |slot: u32| {
+                    matches!(backend, Backend::Remote(_))
+                        && self.rows.get(slot as usize).is_none_or(Option::is_none)
+                };
+                order::hide(rows, groups, &**hidden, &unloaded)
+            }
+            _ => (rows, groups),
         };
         if !previous.is_empty() && previous != rows {
             self.changed.moved = true;

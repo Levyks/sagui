@@ -174,7 +174,7 @@ pub(crate) struct Core {
     /// Lines of a grouped table. Without groups, line = row.
     pub display: Option<Vec<Line>>,
     pub groups: Vec<(usize, Rc<str>)>,
-    pub collapsed: FxHashSet<Rc<str>>,
+    pub collapsed: crate::collapse::Closed,
     pub expanded: FxHashSet<u64>,
     pub detail_heights: FxHashMap<u64, f64>,
     pub wrapped: FxHashMap<u64, f64>,
@@ -277,9 +277,7 @@ impl Core {
 
     pub fn toggle_group(&mut self, group: usize) {
         let name = self.groups[group].1.clone();
-        if !self.collapsed.remove(&name) {
-            self.collapsed.insert(name);
-        }
+        self.collapsed.toggle(&name);
         self.rebuild_display();
     }
 

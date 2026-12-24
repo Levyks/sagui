@@ -183,3 +183,30 @@ pub(crate) fn group(
     }
     (rows, groups)
 }
+
+/// The first row and name of each group.
+type Headings = Vec<(usize, Rc<str>)>;
+
+/// Leaves out the rows of the groups `hidden` names, unless `keep` wants one.
+/// Their headings stay.
+pub(super) fn hide(
+    rows: Vec<u32>,
+    groups: Headings,
+    hidden: &dyn Fn(&str) -> bool,
+    keep: &dyn Fn(u32) -> bool,
+) -> (Vec<u32>, Headings) {
+    let mut shown = Vec::with_capacity(rows.len());
+    shown.extend_from_slice(&rows[..groups[0].0]);
+    let mut headings = Vec::with_capacity(groups.len());
+    for (at, (start, name)) in groups.iter().enumerate() {
+        let end = groups.get(at + 1).map_or(rows.len(), |next| next.0);
+        headings.push((shown.len(), name.clone()));
+        let rows = &rows[*start..end];
+        if !name.is_empty() && hidden(name) {
+            shown.extend(rows.iter().copied().filter(|&slot| keep(slot)));
+        } else {
+            shown.extend_from_slice(rows);
+        }
+    }
+    (shown, headings)
+}

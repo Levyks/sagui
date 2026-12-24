@@ -354,6 +354,7 @@ fn devices(rows: Signal<Vec<Device>>, picked: Signal<Vec<u64>>) -> impl View {
 - Up, Down, Page Up, Page Down, Home and End move the selection. Shift extends it, Ctrl moves without choosing, Space toggles, Ctrl+A selects all. Enter or a double click calls `.on_activate`. The menu key or Shift+F10 opens `.row_menu`.
 - Rows take the theme's row height, or the height of their view. `.row_height` sets it per item and is called for every item when the data changes.
 - `.group_by` headings stay at the top while their group scrolls.
+- `.group_by(..)` adds sticky headings. `.collapsible_groups()` lets them close their group: click a heading, or reach it with Up and Down and use Left, Right, Enter or Space. All start open, the list keeps which are closed by group name, and rows selected inside stay selected. A `.filter(..)` leaves closed groups closed.
 - A `remote` source loads the next page as the end comes near. `.empty`, `.loading` and `.failed` replace the localized defaults.
 - `.scroll_handle` reads and moves the position, and `scroll_to_key` reveals an item.
 

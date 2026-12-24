@@ -353,7 +353,7 @@ fn build_pane<T: 'static, K: Clone + Eq + Hash + 'static>(
         loading: config.loading.clone(),
         failed: config.failed.clone(),
     };
-    ListPane::insert(tree, model, style, views, None)
+    ListPane::insert(tree, model, style, views, None, None)
 }
 
 fn wrap(
