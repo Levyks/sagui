@@ -59,6 +59,17 @@ impl<T: 'static> Binding<T> {
     {
         self.with(Clone::clone)
     }
+    /// [`with`](Self::with) without registering a reactive dependency.
+    pub fn with_untracked<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        super::untracked(|| self.with(f))
+    }
+    /// Reads the value without registering a reactive dependency.
+    pub fn get_untracked(&self) -> T
+    where
+        T: Clone,
+    {
+        super::untracked(|| self.get())
+    }
     pub fn set(&self, value: T) {
         match &self.source {
             Source::Signal(signal) => signal.set(value),

@@ -115,6 +115,8 @@ impl TestHarness {
     }
     named!(button, Button);
     named!(checkbox, CheckBox);
+    // An option of a radio group or of a segmented control.
+    named!(radio, RadioButton);
     named!(tab, Tab);
     named!(tree_item, TreeItem);
     named!(dialog, Dialog);

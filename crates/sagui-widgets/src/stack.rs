@@ -107,7 +107,8 @@ impl<C> StackPanel<C> {
     /// label or its error. Labels stand above, messages hang below, the row is as
     /// tall as all of that needs, and a message that appears moves nothing beside
     /// it. A view without a control of its own counts as a whole. Takes the place
-    /// of [`align`](Self::align); a column is not affected.
+    /// of [`align`](Self::align); a view with its own `v_align` is placed by that
+    /// instead. A column is not affected.
     pub fn align_controls(mut self) -> Self {
         self.align_controls = true;
         self
@@ -130,7 +131,7 @@ struct StackPanelWidget {
     align_controls: bool,
     control_child: Option<usize>,
     /// Each child's control, when the row lines them up, and the line they make.
-    controls: Vec<(f64, f64)>,
+    controls: Vec<(Alignment, (f64, f64))>,
     line: ControlLine,
     /// What [`Widget::control_box`] answers, if not the whole panel.
     control: Option<(f64, f64)>,
@@ -311,8 +312,15 @@ impl Widget for StackPanelWidget {
             let size = self.child_sizes.get(idx).copied().unwrap_or(Size::ZERO);
             let child_rect = match self.orientation {
                 Orientation::Vertical => {
-                    let align = if !self.explicit_alignment && cx.preferred_fill_width(child) {
+                    // A child that fills the width gets all of it and places itself
+                    // inside, up to its maximum. One that asked for a side gets it
+                    // at its own size, whatever the column does with the others.
+                    let fills = cx.preferred_fill_width(child);
+                    let (own, _) = cx.alignment(child);
+                    let align = if fills && !self.explicit_alignment {
                         Alignment::Stretch
+                    } else if !fills && own != Alignment::Stretch {
+                        own
                     } else {
                         self.align
                     };
@@ -329,7 +337,13 @@ impl Widget for StackPanelWidget {
                     r
                 }
                 Orientation::Horizontal => {
-                    let (cy0, ch) = match self.align {
+                    let (_, own) = cx.alignment(child);
+                    let align = if own != Alignment::Stretch {
+                        own
+                    } else {
+                        self.align
+                    };
+                    let (cy0, ch) = match align {
                         Alignment::Start => (y, size.height),
                         Alignment::Center => {
                             (y + (inner_h - size.height).max(0.0) * 0.5, size.height)
@@ -360,9 +374,10 @@ impl StackPanelWidget {
         self.line = ControlLine::default();
         for (&child, &size) in children.iter().zip(&self.child_sizes) {
             let control = cx.control_box(child, size);
-            self.controls.push(control);
+            let own = cx.alignment(child).1;
+            self.controls.push((own, control));
             if cx.participates(child) {
-                self.line.add(size.height, control);
+                self.line.add(own, size.height, control);
             }
         }
         let (top, height) = self.line.control_box();
@@ -379,8 +394,12 @@ impl StackPanelWidget {
                 continue;
             }
             let size = self.child_sizes.get(idx).copied().unwrap_or(Size::ZERO);
-            let control = self.controls.get(idx).copied().unwrap_or_default();
-            let at = Point::new(x, y + self.line.offset(control));
+            let (own, control) = self
+                .controls
+                .get(idx)
+                .copied()
+                .unwrap_or((Alignment::Stretch, (0.0, size.height)));
+            let at = Point::new(x, y + self.line.offset(own, size.height, control));
             cx.arrange_child(child, Rect::from_origin_size(at, size));
             x += size.width + self.spacing;
         }
@@ -477,6 +496,37 @@ impl Widget for LayerPanel {
     fn hit_test_visible(&self) -> bool {
         false
     }
+}
+
+/// The part of `cell` for a child of a grid. It fills the cell, except along an
+/// axis it asks for a side on, where it has its own size. A child that fills the
+/// width gets all of it and places itself inside, as in a column.
+pub(crate) fn aligned_in_cell(cx: &mut TreeLayoutCx<'_>, child: NodeId, cell: Rect) -> Rect {
+    let (h, v) = cx.alignment(child);
+    let h = if cx.preferred_fill_width(child) {
+        Alignment::Stretch
+    } else {
+        h
+    };
+    if h == Alignment::Stretch && v == Alignment::Stretch {
+        return cell;
+    }
+    let own = cx.measure_child(child, BoxConstraints::loose(cell.size()));
+    let place = |align, start: f64, end: f64, own: f64| {
+        let own = own.min(end - start);
+        match align {
+            Alignment::Stretch => (start, end),
+            Alignment::Start => (start, start + own),
+            Alignment::Center => {
+                let from = start + (end - start - own) * 0.5;
+                (from, from + own)
+            }
+            Alignment::End => (end - own, end),
+        }
+    };
+    let (x0, x1) = place(h, cell.x0, cell.x1, own.width);
+    let (y0, y1) = place(v, cell.y0, cell.y1, own.height);
+    Rect::new(x0, y0, x1, y1)
 }
 
 /// Puts `padding` around `child`, for a container that has no insets of its own.

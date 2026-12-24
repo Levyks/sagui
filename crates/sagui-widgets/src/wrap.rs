@@ -5,6 +5,7 @@ use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
+use sagui_core::style::Alignment;
 use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, ViewTuple, Widget};
 
 pub struct WrapPanel<C> {
@@ -14,6 +15,7 @@ pub struct WrapPanel<C> {
     padding: ReactiveProp<Insets>,
     background: ReactiveProp<Option<Color>>,
     align_controls: bool,
+    align: ReactiveProp<Alignment>,
     children: C,
 }
 
@@ -26,6 +28,7 @@ pub fn wrap_panel<C: ViewTuple>(children: C) -> WrapPanel<C> {
         padding: ReactiveProp::Static(Insets::ZERO),
         background: ReactiveProp::Static(None),
         align_controls: false,
+        align: ReactiveProp::Static(Alignment::Start),
         children,
     }
 }
@@ -53,9 +56,16 @@ impl<C> WrapPanel<C> {
 
     /// Places the views of each line so that the middles of their controls line up,
     /// as [`align_controls`](crate::stack::StackPanel::align_controls) does for a
-    /// row.
+    /// row. Takes the place of [`align`](Self::align).
     pub fn align_controls(mut self) -> Self {
         self.align_controls = true;
+        self
+    }
+
+    /// Where the items of a line stand across it, as in a stack. Default
+    /// [`Alignment::Start`], at its top.
+    pub fn align(mut self, align: impl IntoReactive<Alignment>) -> Self {
+        self.align = align.into_reactive();
         self
     }
 
@@ -70,6 +80,8 @@ struct WrapPanelWidget {
     source_v_spacing: ReactiveProp<f64>,
     source_padding: ReactiveProp<Insets>,
     source_background: ReactiveProp<Option<Color>>,
+    source_align: ReactiveProp<Alignment>,
+    align: Alignment,
     h_spacing: f64,
     v_spacing: f64,
     padding: Insets,
@@ -77,7 +89,7 @@ struct WrapPanelWidget {
     child_sizes: Vec<Size>,
     align_controls: bool,
     /// Each child's control, when the lines are aligned by them.
-    controls: Vec<(f64, f64)>,
+    controls: Vec<(Alignment, (f64, f64))>,
 }
 
 impl<C: ViewTuple> WrapPanel<C> {
@@ -99,6 +111,8 @@ impl<C: ViewTuple> View for WrapPanel<C> {
                     source_background: self.background,
                     align_controls: self.align_controls,
                     controls: Vec::new(),
+                    source_align: self.align,
+                    align: Alignment::Start,
                     h_spacing: 0.0,
                     v_spacing: 0.0,
                     padding: Insets::ZERO,
@@ -123,6 +137,7 @@ impl Widget for WrapPanelWidget {
                 | self.source_v_spacing.update(&mut self.v_spacing)
                 | self.source_padding.update(&mut self.padding)
                 | self.source_background.update(&mut self.background)
+                | self.source_align.update(&mut self.align)
         })
     }
 
@@ -185,33 +200,45 @@ impl Widget for WrapPanelWidget {
             return self.arrange_controls(cx, children, bounds);
         }
         let max_w = (bounds.width() - self.padding.x_value()).max(0.0);
+        let size = |i: usize| self.child_sizes.get(i).copied().unwrap_or(Size::ZERO);
         let origin_x = bounds.x0 + self.padding.x0;
-        let mut x = origin_x;
         let mut y = bounds.y0 + self.padding.y0;
-        let mut line_h = 0.0_f64;
-        let mut items_on_line = 0usize;
-
-        for (i, &child) in children.iter().enumerate() {
-            let size = self.child_sizes.get(i).copied().unwrap_or(Size::ZERO);
-            let next_x = if items_on_line > 0 {
-                x + self.h_spacing
-            } else {
-                x
-            };
-
-            if items_on_line > 0 && (next_x - origin_x) + size.width > max_w {
-                y += line_h + self.v_spacing;
-                x = origin_x;
-                line_h = 0.0;
-                items_on_line = 0;
-            } else {
-                x = next_x;
+        let mut start = 0;
+        while start < children.len() {
+            // A line is known whole before its items are placed in it.
+            let mut end = start + 1;
+            let mut width = size(start).width;
+            let mut line_h = size(start).height;
+            while end < children.len() && width + self.h_spacing + size(end).width <= max_w {
+                width += self.h_spacing + size(end).width;
+                line_h = line_h.max(size(end).height);
+                end += 1;
             }
-
-            cx.arrange_child(child, Rect::from_origin_size(Point::new(x, y), size));
-            x += size.width;
-            line_h = line_h.max(size.height);
-            items_on_line += 1;
+            let mut x = origin_x;
+            for (i, &child) in children.iter().enumerate().take(end).skip(start) {
+                let mut item = size(i);
+                let room = line_h - item.height;
+                // The item's own setting goes before the panel's.
+                let (_, own) = cx.alignment(child);
+                let align = if own != Alignment::Stretch {
+                    own
+                } else {
+                    self.align
+                };
+                let down = match align {
+                    Alignment::Start => 0.0,
+                    Alignment::Center => room * 0.5,
+                    Alignment::End => room,
+                    Alignment::Stretch => {
+                        item.height = line_h;
+                        0.0
+                    }
+                };
+                cx.arrange_child(child, Rect::from_origin_size(Point::new(x, y + down), item));
+                x += item.width + self.h_spacing;
+            }
+            y += line_h + self.v_spacing;
+            start = end;
         }
     }
 
@@ -240,7 +267,8 @@ impl WrapPanelWidget {
     fn line(&self, items: std::ops::Range<usize>) -> ControlLine {
         let mut line = ControlLine::default();
         for i in items {
-            line.add(self.child_sizes[i].height, self.controls[i]);
+            let (own, control) = self.controls[i];
+            line.add(own, self.child_sizes[i].height, control);
         }
         line
     }
@@ -255,7 +283,7 @@ impl WrapPanelWidget {
         self.controls = children
             .iter()
             .zip(&self.child_sizes)
-            .map(|(&child, &size)| cx.control_box(child, size))
+            .map(|(&child, &size)| (cx.alignment(child).1, cx.control_box(child, size)))
             .collect();
         let (mut first, mut height) = (0, 0.0);
         while first < children.len() {
@@ -279,8 +307,8 @@ impl WrapPanelWidget {
             let placed = self.child_sizes[first..end]
                 .iter()
                 .zip(&self.controls[first..end]);
-            for (&child, (&size, &control)) in children[first..end].iter().zip(placed) {
-                let at = Point::new(x, y + line.offset(control));
+            for (&child, (&size, &(own, control))) in children[first..end].iter().zip(placed) {
+                let at = Point::new(x, y + line.offset(own, size.height, control));
                 cx.arrange_child(child, Rect::from_origin_size(at, size));
                 x += size.width + self.h_spacing;
             }

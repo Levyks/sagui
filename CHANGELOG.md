@@ -15,6 +15,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - `text_handle` reads and sets the selection of a text box, inserts, replaces, scrolls and undoes. Undo stores changes instead of copies, and typing in long texts is many times faster.
 - Tabs move between strips connected with `tab_link` and `.linked`, by dragging or with Ctrl+Alt+PageUp and PageDown.
 - `memo(..)`, short for `Memo::new(..)`.
+- `toast_host(..).placement(..)` and `.inset(..)`, `cx.clipboard_set_files(..)`, `wrap_panel(..).align(..)`, and readers such as `get_untracked` where `Memo`, `ReadSignal` and `Binding` lacked them.
 - Italic text: `.italic()` on labels, text blocks and markup runs, in every renderer.
 - `min_width`, `max_width`, `min_height` and `max_height` on every view, and `.padding` on forms and tab controls.
 - `sagui-icons` (feature `icons`), an optional `chrono` conversion, and `sagui-webview`, which shows a web page inside a layout with the system's own engine on Windows, and in an `iframe` in the browser build. macOS is only compiled, never run. On Linux it offers to open the address in the system's browser.
@@ -41,6 +42,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Fixed and maximum sizes win over the minimum of a parent, and text is measured at the width it gets, so it no longer loses its last line.
 - A click is no longer lost when the press itself moves the button, for example because leaving a field showed an error above it.
 - Errors and hints under a check box, switch or other narrow control wrap in the width of the form instead of being cut.
+- Toasts wait instead of covering an open dialog. `segmented`, a row of radio buttons and `breadcrumbs` shorten their texts when there is little room instead of drawing outside. Suggestions no longer open only to repeat the text, and a text box of one row is as tall as an input.
 - In wrapped text, a word too long for a line is split wherever it stands, without leaving an empty line after it.
 
 **Breaking**
@@ -53,7 +55,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 
 **Tests**
 
-- `ui.select(..)` drives a select by name. `expect_text` fails when text is only painted and no semantic node carries it. Reduced motion is on by default.
+- `ui.select(..)` drives a select by name. `ui.radio(..)` does it for radio groups and `segmented`. `expect_text` fails when text is only painted and no semantic node carries it. Reduced motion is on by default.
 
 ## 0.4.1
 

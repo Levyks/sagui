@@ -92,6 +92,9 @@ impl UiTree {
                     continue;
                 }
                 let parent_bounds = node.bounds;
+                if node.widget.as_ref().is_some_and(|w| w.unfit_width() > 0.5) {
+                    self.overflow.push((id, id));
+                }
                 for (idx, &child) in node.children.iter().enumerate() {
                     if node
                         .widget

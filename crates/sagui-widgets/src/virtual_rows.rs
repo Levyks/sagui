@@ -130,6 +130,11 @@ pub(crate) struct VirtualRows {
     /// Taken off the right of every item of a vertical list: while it scrolls,
     /// and while it does not.
     pub gutter: (f64, f64),
+    /// Room taken across the axis from everything while the content scrolls, so
+    /// that the bar lies beside the views and not over them.
+    pub bar_room: f64,
+    /// The `bar_room` in effect at the last layout.
+    taken: f64,
     bar: Scrollbar,
     link: ScrollLink,
     mounted: FxHashMap<u64, Slot>,
@@ -159,6 +164,8 @@ impl VirtualRows {
             scroll: 0.,
             viewport: Rect::ZERO,
             gutter: (0., 0.),
+            bar_room: 0.,
+            taken: 0.,
             bar: if horizontal {
                 Scrollbar::horizontal()
             } else {
@@ -249,11 +256,12 @@ impl VirtualRows {
     }
 
     fn cross_length(&self) -> f64 {
-        if self.horizontal {
+        let cross = if self.horizontal {
             self.viewport.height()
         } else {
             self.viewport.width()
-        }
+        };
+        (cross - self.taken).max(0.)
     }
 
     pub fn max_scroll(&self) -> f64 {
@@ -515,16 +523,19 @@ impl VirtualRows {
         }
         let reveal = self.reveal.take().filter(|&item| item < self.count);
 
-        let mut ids = Vec::new();
-        // Measuring changes sizes, which can change what is in sight.
-        for _ in 0..4 {
-            if let Some(item) = reveal {
-                self.scroll = self.offset_showing(item);
-            }
-            self.scroll = self.snapped(self.scroll);
-            ids = self.build(cx, views);
-            if !self.measure(cx, views) {
-                break;
+        // Try with the bar first: a long list is then measured once. If it all fits,
+        // take the room back, and keep the bar should it not fit after all.
+        let asked = self.scroll;
+        self.taken = if self.count > 0 { self.bar_room } else { 0. };
+        let mut ids = self.settle(cx, views, reveal);
+        if self.taken > 0. && self.max_scroll() <= 0.5 {
+            self.taken = 0.;
+            self.scroll = asked;
+            ids = self.settle(cx, views, reveal);
+            if self.max_scroll() > 0.5 {
+                self.taken = self.bar_room;
+                self.scroll = asked;
+                ids = self.settle(cx, views, reveal);
             }
         }
         if let Some(item) = reveal {
@@ -540,6 +551,28 @@ impl VirtualRows {
         }
         if before != (self.scroll, self.realized.clone(), self.viewport) {
             cx.request_paint();
+        }
+        ids
+    }
+
+    /// Builds and measures what is in sight until the sizes hold still.
+    fn settle(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        views: &mut dyn RowViews,
+        reveal: Option<usize>,
+    ) -> Vec<NodeId> {
+        let mut ids = Vec::new();
+        // Measuring changes sizes, which can change what is in sight.
+        for _ in 0..4 {
+            if let Some(item) = reveal {
+                self.scroll = self.offset_showing(item);
+            }
+            self.scroll = self.snapped(self.scroll);
+            ids = self.build(cx, views);
+            if !self.measure(cx, views) {
+                break;
+            }
         }
         ids
     }

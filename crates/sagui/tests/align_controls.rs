@@ -226,3 +226,31 @@ fn switched_views_pass_their_control_on() {
     });
     level(&ui, &["ada", "oslo", "Add"]);
 }
+
+#[test]
+fn a_view_with_its_own_v_align_is_placed_by_it() {
+    for wrapped in [false, true] {
+        let ui = app(Density::Comfortable, move || {
+            let views = (
+                text_input(signal("ada".to_string()))
+                    .label("Name")
+                    .hint("As on the card"),
+                button("Top").v_align(Alignment::Start),
+                button("End").v_align(Alignment::End),
+                button("Add"),
+            );
+            col![
+                if wrapped {
+                    wrap_panel(views).spacing(8.0).align_controls().boxed()
+                } else {
+                    hstack(views).gap(8).align_controls().boxed()
+                },
+                label("below"),
+            ]
+        });
+        level(&ui, &["ada", "Add"]);
+        assert!(middle(&ui, "Top") < middle(&ui, "ada") - 10.0, "{wrapped}");
+        assert!(middle(&ui, "End") > middle(&ui, "ada") + 10.0, "{wrapped}");
+        assert!(middle(&ui, "End") < middle(&ui, "below"), "{wrapped}");
+    }
+}

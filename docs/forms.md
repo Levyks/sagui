@@ -193,6 +193,8 @@ fn json_editor(json: Signal<String>) -> impl View {
 
 Text, password and number inputs keep the height of their label, editor and message. When a grid row or a stretched stack is taller, the spare space stays below the message, so an error in one cell does not resize the editor beside it. `.height(..)` sets the height of the whole input, label and message included, and the editor takes what is left. Multiline editors fill the height they are given.
 
+A box with `.rows(min, max)` follows its text instead. One row of it is as high as an input at the theme's density, with the text on the same line as in a `text_input` beside it.
+
 ## Fields and buttons on one row
 
 A field is taller than a button: it has a label above the box, and a hint or an error below it. `.align_controls()` on a row places its views so that the middles of their boxes line up. Labels stand above, messages hang below, the row is as tall as all of that needs, and an error that appears moves nothing beside it, only what is under the row.
@@ -217,7 +219,7 @@ fn add_line(
 }
 ```
 
-It works with checkboxes, switches, sliders, selects, `field(..)` and `form_field(..)` too. A group of radio buttons, and a custom control made of several rows, lines up by its first row. A view without a box of its own, such as a plain column, counts as a whole. `wrap_panel(..).align_controls()` does the same for each of its lines.
+It works with checkboxes, switches, sliders, selects, `field(..)` and `form_field(..)` too. A group of radio buttons, and a custom control made of several rows, lines up by its first row. A view without a box of its own, such as a plain column, counts as a whole. `wrap_panel(..).align_controls()` does the same for each of its lines. A view with its own `v_align` is placed by that, not by its box.
 
 ## Validation and events
 
