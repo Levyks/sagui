@@ -7,12 +7,59 @@ use super::{
     widget::{Parts, TreeWidget},
 };
 use sagui_core::{
+    animation::RevealFrame,
     color::{Color, StrokeStyle},
-    geometry::{Point, Rect},
+    geometry::{Point, Rect, Vec2},
     render::{Icon, PaintCx, PathGeometry, PathOp},
     style::FontSpec,
     tree::NodeFlags,
 };
+
+/// Where in the layout a painted row is.
+#[derive(Clone, Copy)]
+struct Place {
+    /// The pointer is on the row, and whether on its check box.
+    hovered: Option<bool>,
+    /// The share of its branch that shows, while that moves.
+    turning: Option<f64>,
+}
+
+/// What rows painted together leave to be drawn over all of them.
+struct Pass {
+    /// The lines of all rows are one path, so their number costs nothing.
+    lines: PathGeometry,
+    ring: Option<Rect>,
+}
+
+impl Pass {
+    fn new(lines: bool, rows: usize) -> Self {
+        let mut pass = Self {
+            lines: PathGeometry::new(),
+            ring: None,
+        };
+        if lines {
+            // A branch and a few levels above it, for each row.
+            pass.lines.ops.reserve(rows * 6);
+        }
+        pass
+    }
+
+    fn finish(self, cx: &mut PaintCx<'_>) {
+        let t = *cx.theme();
+        if !self.lines.ops.is_empty() {
+            cx.stroke_path(self.lines, t.colors.tree_line, StrokeStyle::solid(1.));
+        }
+        // After the lines, which cross the edge of a row.
+        if let Some(row) = self.ring {
+            let width = f64::from(t.button.focus_width);
+            cx.stroke_rounded_rect(
+                crate::chrome::rounded(row.inset(-width / 2.), t.row.radius),
+                t.colors.focus_ring,
+                width,
+            );
+        }
+    }
+}
 
 // Chevrons on the 24 unit icon grid, in tenths.
 const CLOSED: Icon = Icon::from_data(&[0, 90, 60, 1, 150, 120, 1, 90, 180]);
@@ -25,95 +72,144 @@ impl TreeWidget {
         cx.fill_rounded_rect(frame, t.colors.surface);
         cx.stroke_rounded_rect(frame, t.colors.hairline, 1.);
         cx.with_clip(b.inset(-1.), |cx| {
-            // The lines of all rows are one path, so their number costs nothing.
-            let mut lines = PathGeometry::new();
-            if self.options.lines {
-                // A branch and a few levels above it, for each row.
-                lines.ops.reserve(self.range().len() * 6);
+            let frame = self.motion.reveal.frame(cx);
+            // Rows that move are drawn after the others, under one clip.
+            let still = frame.map_or(usize::MAX, |frame| frame.first);
+            let mut pass = Pass::new(self.options.lines, self.range().len());
+            for pos in self.range().take_while(|&pos| pos < still) {
+                self.paint_row(cx, b, state, pos, frame, &mut pass);
             }
-            let mut ring = None;
-            for pos in self.range() {
-                let Some(&i) = self.model.flat.get(pos) else {
-                    if let Some(note) = &self.footer {
-                        self.paint_note(cx, self.parts(b, pos, 0, false), note);
-                    }
-                    continue;
-                };
-                let entry = &self.model.entries[i];
-                let parts = self.parts(b, pos, entry.depth, entry.icon.is_some());
-                if self.model.dividers.binary_search(&pos).is_ok() {
-                    let y = (parts.row.y0 - self.geo.gap / 2.).floor();
-                    let x = self.geo.inset;
-                    cx.fill_rect(
-                        Rect::new(parts.row.x0 + x, y, parts.row.x1 - x, y + 1.),
-                        t.colors.hairline,
-                    );
+            pass.finish(cx);
+            let Some(frame) = frame else {
+                return;
+            };
+            let mut clip = b.inset(-1.);
+            clip.y0 = clip.y0.max(self.moving_top(b, &frame));
+            cx.with_clip(clip, |cx| {
+                let mut pass = Pass::new(self.options.lines, self.range().len());
+                let rows = self.range().chain(self.displaced(&frame));
+                for pos in rows.filter(|&pos| pos >= frame.first) {
+                    let moved = b + Vec2::new(0., frame.offset(pos));
+                    self.paint_row(cx, moved, state, pos, Some(frame), &mut pass);
                 }
-                let disabled = !entry.enabled || state.contains(NodeFlags::DISABLED);
-                let selected = entry.note.is_none() && self.items.is_selected(i);
-                let hovered = self.hovered.filter(|h| h.0 == pos);
-                crate::chrome::row(
-                    cx,
-                    parts.row,
-                    state.contains(NodeFlags::FOCUSED),
-                    selected,
-                    hovered.is_some() && entry.enabled,
-                );
-                if self.options.lines {
-                    self.add_lines(cx.dpi_scale(), t.row.radius, &parts, i, &mut lines);
+                // Rows that have left, from where they were below their parent.
+                let parent = frame.first.saturating_sub(1);
+                for (k, &i) in self.motion.ghosts.iter().enumerate() {
+                    let y = (k + 1) as f64 * self.geo.row + frame.ghost_offset();
+                    let e = &self.model.entries[i];
+                    let parts = self.parts(b + Vec2::new(0., y), parent, e.depth, e.icon.is_some());
+                    self.paint_item(cx, state, i, parts, None, &mut pass);
                 }
-                if let Some(note) = &entry.note {
-                    self.paint_note(cx, parts, note);
-                    continue;
-                }
-                if state.contains(NodeFlags::FOCUS_VISIBLE) && self.current == Some(i) {
-                    ring = Some(parts.row);
-                }
-                let ink = if disabled {
-                    t.colors.disabled_text
-                } else {
-                    t.colors.muted
-                };
-                if entry.branch(i) {
+                pass.finish(cx);
+            });
+        });
+    }
+
+    /// The row at `pos` of the layout, `b` being moved if the row is.
+    fn paint_row(
+        &self,
+        cx: &mut PaintCx<'_>,
+        b: Rect,
+        state: NodeFlags,
+        pos: usize,
+        frame: Option<RevealFrame>,
+        pass: &mut Pass,
+    ) {
+        let Some(&i) = self.model.flat.get(pos) else {
+            if let Some(note) = &self.footer {
+                self.paint_note(cx, self.parts(b, pos, 0, false), note);
+            }
+            return;
+        };
+        let t = *cx.theme();
+        let entry = &self.model.entries[i];
+        let parts = self.parts(b, pos, entry.depth, entry.icon.is_some());
+        if self.model.dividers.binary_search(&pos).is_ok() {
+            let y = (parts.row.y0 - self.geo.gap / 2.).floor();
+            let x = self.geo.inset;
+            cx.fill_rect(
+                Rect::new(parts.row.x0 + x, y, parts.row.x1 - x, y + 1.),
+                t.colors.hairline,
+            );
+        }
+        // How open the branch above the moving rows is.
+        let turning = frame
+            .filter(|frame| pos + 1 == frame.first && self.motion.travel > 0.)
+            .map(|frame| frame.shown / self.motion.travel);
+        let hovered = self.hovered.filter(|h| h.0 == pos).map(|h| h.1);
+        let at = Place { hovered, turning };
+        self.paint_item(cx, state, i, parts, Some(at), pass);
+    }
+
+    /// The item `i` in `parts`. Without `at` it has left the layout.
+    fn paint_item(
+        &self,
+        cx: &mut PaintCx<'_>,
+        state: NodeFlags,
+        i: usize,
+        parts: Parts,
+        at: Option<Place>,
+        pass: &mut Pass,
+    ) {
+        let t = *cx.theme();
+        let entry = &self.model.entries[i];
+        let disabled = !entry.enabled || state.contains(NodeFlags::DISABLED);
+        let selected = entry.note.is_none() && self.items.is_selected(i);
+        let hovered = at.and_then(|at| at.hovered);
+        crate::chrome::row(
+            cx,
+            parts.row,
+            state.contains(NodeFlags::FOCUSED),
+            selected,
+            hovered.is_some() && entry.enabled,
+        );
+        if self.options.lines {
+            self.add_lines(cx.dpi_scale(), t.row.radius, &parts, i, &mut pass.lines);
+        }
+        if let Some(note) = &entry.note {
+            self.paint_note(cx, parts, note);
+            return;
+        }
+        if at.is_some() && state.contains(NodeFlags::FOCUS_VISIBLE) && self.current == Some(i) {
+            pass.ring = Some(parts.row);
+        }
+        let ink = if disabled {
+            t.colors.disabled_text
+        } else {
+            t.colors.muted
+        };
+        if entry.branch(i) {
+            match at.and_then(|at| at.turning) {
+                Some(open) => crate::icons::disclosure_turning(cx, parts.arrow.center(), open, ink),
+                None => {
                     let icon = if entry.open { OPEN } else { CLOSED };
                     cx.draw_icon(icon, self.square(parts.arrow), ink);
                 }
-                if let Some(value) = self.mark(i) {
-                    let over = hovered.is_some_and(|h| h.1) && !disabled;
-                    crate::chrome::check_box(cx, parts.check.center(), value, disabled, over);
-                }
-                if let Some(icon) = entry.icon {
-                    cx.draw_icon(icon, self.square(parts.icon), ink);
-                }
-                if !self.options.has_row {
-                    // A label that changed without a layout is drawn whole.
-                    let text = self
-                        .fitted
-                        .get(&i)
-                        .filter(|fit| fit.matches(&entry.label))
-                        .map_or(&entry.label, |fit| &fit.shown);
-                    let color = if disabled {
-                        t.colors.disabled_text
-                    } else {
-                        t.colors.text
-                    };
-                    let font = self.font(&t, entry.depth);
-                    self.paint_text(cx, parts.label, text.clone(), font, color);
-                }
             }
-            if !lines.ops.is_empty() {
-                cx.stroke_path(lines, t.colors.tree_line, StrokeStyle::solid(1.));
-            }
-            // After the lines, which cross the edge of a row.
-            if let Some(row) = ring {
-                let width = f64::from(t.button.focus_width);
-                cx.stroke_rounded_rect(
-                    crate::chrome::rounded(row.inset(-width / 2.), t.row.radius),
-                    t.colors.focus_ring,
-                    width,
-                );
-            }
-        });
+        }
+        if let Some(value) = self.mark(i) {
+            let over = hovered.is_some_and(|on_check| on_check) && !disabled;
+            crate::chrome::check_box(cx, parts.check.center(), value, disabled, over);
+        }
+        if let Some(icon) = entry.icon {
+            cx.draw_icon(icon, self.square(parts.icon), ink);
+        }
+        // A row of the application's own that has left is drawn as its label.
+        if !self.options.has_row || at.is_none() {
+            // A label that changed without a layout is drawn whole.
+            let text = self
+                .fitted
+                .get(&i)
+                .filter(|fit| fit.matches(&entry.label))
+                .map_or(&entry.label, |fit| &fit.shown);
+            let color = if disabled {
+                t.colors.disabled_text
+            } else {
+                t.colors.text
+            };
+            let font = self.font(&t, entry.depth);
+            self.paint_text(cx, parts.label, text.clone(), font, color);
+        }
     }
 
     fn square(&self, slot: Rect) -> Rect {

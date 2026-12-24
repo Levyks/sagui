@@ -5,6 +5,7 @@ use super::{
     CheckBehavior, CheckState, Options, ScrollBehavior,
     items::TreeItems,
     model::{Model, Note, RowData},
+    motion::{Motion, Toggle},
 };
 use crate::{
     engine::{Move, Status, step},
@@ -14,6 +15,7 @@ use crate::{
 };
 use rustc_hash::FxHashSet;
 use sagui_core::{
+    animation::RevealFrame,
     event::{Event, Key, Modifiers, MouseButton, Propagation},
     geometry::{BoxConstraints, Point, Rect, Size},
     host::ui_dispatcher,
@@ -120,7 +122,7 @@ impl Fitted {
 }
 
 /// What shortened labels depend on, besides the rows themselves.
-type Placed = (std::ops::Range<usize>, f64, f64, Geo);
+type Placed = (std::ops::Range<usize>, f64, f64, Geo, u64);
 
 struct Mounted {
     row: RowData,
@@ -165,6 +167,9 @@ pub(super) struct TreeWidget {
     pub(super) bar: VScrollbar,
     link: ScrollLink,
     mounted: HashMap<usize, Mounted>,
+    pub(super) motion: Motion,
+    /// The row of each mounted view, kept while rows move.
+    view_rows: Vec<usize>,
     /// Set while the shortened labels are up to date.
     placed: Option<Placed>,
     /// Shortened labels of the realized rows.
@@ -211,6 +216,8 @@ pub(super) fn insert(
             height: 0.,
             bar: VScrollbar::default(),
             mounted: HashMap::new(),
+            motion: Motion::default(),
+            view_rows: Vec::new(),
             placed: None,
             fitted: HashMap::new(),
             hovered: None,
@@ -235,6 +242,7 @@ impl TreeWidget {
         self.items.collect(&mut self.model);
         let items = &self.items;
         let moved = |i| items.moved(i);
+        self.motion.moved(moved);
         self.current = self.current.and_then(moved);
         self.anchor = self.anchor.and_then(moved);
         self.overrides = std::mem::take(&mut self.overrides)
@@ -269,6 +277,9 @@ impl TreeWidget {
             top = self.seen.is_some();
         }
         let replaced = self.seen.as_ref().is_none_or(|s| s.source != source);
+        if typed || replaced {
+            self.motion.stop();
+        }
         if replaced {
             let new_rows = self.items.replaced();
             if self.seen.is_some() && new_rows {
@@ -294,6 +305,7 @@ impl TreeWidget {
         if relaid {
             self.placed = None;
             self.reflow_rows();
+            self.rows_changed();
         }
         let custom = self.options.custom_marks;
         if self.has_checks()
@@ -472,12 +484,108 @@ impl TreeWidget {
         });
     }
 
+    /// Remembers the rows as they are, so that the branch the user is about to
+    /// toggle can slide from them.
+    fn remember(&mut self, i: usize, open: bool, by_key: bool) {
+        // A key held down is faster than the rows.
+        if (by_key && self.motion.reveal.is_running()) || self.filtering.get() {
+            self.motion.stop();
+            return;
+        }
+        let flat = &self.model.flat;
+        let Ok(pos) = flat.binary_search(&i) else {
+            return;
+        };
+        let end = self.model.entries[i].end;
+        let below = flat.partition_point(|&j| j < end);
+        let bottom = self.scroll + self.height;
+        let leaving = if open {
+            Vec::new()
+        } else {
+            (pos + 1..below)
+                .take_while(|&p| self.top(p) < bottom)
+                .map(|p| flat[p])
+                .collect()
+        };
+        self.motion.toggle = Some(Toggle {
+            branch: i,
+            open,
+            rows: flat.len(),
+            after: flat.get(below).copied(),
+            leaving,
+        });
+    }
+
+    /// Starts the movement of a toggled branch once its rows are in. Any other
+    /// change of the rows jumps.
+    fn rows_changed(&mut self) {
+        let Some(toggle) = self.motion.toggle.take() else {
+            self.motion.stop();
+            return;
+        };
+        let flat = &self.model.flat;
+        let Ok(pos) = flat.binary_search(&toggle.branch) else {
+            self.motion.stop();
+            return;
+        };
+        let first = pos + 1;
+        let count = if toggle.open {
+            flat.len().checked_sub(toggle.rows)
+        } else {
+            toggle.rows.checked_sub(flat.len())
+        };
+        let entry = &self.model.entries[toggle.branch];
+        match count {
+            // The loading row is not there yet.
+            Some(0) if toggle.open && (entry.lazy || entry.loading) => {
+                self.motion.toggle = Some(toggle);
+            }
+            // One block of rows and nothing else came or went.
+            Some(count)
+                if count > 0
+                    && flat
+                        .get(first + if toggle.open { count } else { 0 })
+                        .copied()
+                        == toggle.after
+                    && self.scroll <= self.max_offset().y =>
+            {
+                let height = count as f64 * self.geo.row;
+                if !toggle.open {
+                    self.motion.ghosts = toggle.leaving;
+                }
+                self.motion
+                    .start(first, count, height, self.height, toggle.open);
+            }
+            _ => self.motion.stop(),
+        }
+    }
+
+    /// The rows out of the layout's sight that are drawn while rows move: those
+    /// that were in view before a branch above them opened.
+    pub(super) fn displaced(&self, frame: &RevealFrame) -> std::ops::Range<usize> {
+        if frame.count == 0 {
+            return 0..0;
+        }
+        let from = (frame.first + frame.count).max(self.range().end);
+        let rows = (self.height / self.geo.row).ceil() as usize + 1;
+        from..(frame.first + frame.count + rows)
+            .min(self.count())
+            .max(from)
+    }
+
     pub(super) fn set_open(&mut self, i: usize, open: bool) {
+        self.open_branch(i, open, false);
+    }
+
+    fn open_branch(&mut self, i: usize, open: bool, by_key: bool) {
         let e = &self.model.entries[i];
         if !e.branch(i) || !e.enabled {
             return;
         }
         let (end, lazy) = (e.end, e.lazy);
+        if e.open != open {
+            self.remember(i, open, by_key);
+        }
         if self.filtering.get() {
             self.overrides.insert(i, open);
             self.reflow.update(|n| *n += 1);
@@ -566,6 +674,11 @@ impl TreeWidget {
         self.geo.inset + pos as f64 * self.geo.row + groups as f64 * self.geo.gap
     }
 
+    /// Moving rows are drawn below here: the end of the toggled branch's row.
+    pub(super) fn moving_top(&self, b: Rect, frame: &RevealFrame) -> f64 {
+        b.y0 + self.top(frame.first.saturating_sub(1)) + self.geo.row - self.scroll
+    }
+
     /// The first row that ends below `y`.
     fn first_below(&self, y: f64) -> usize {
         let (mut low, mut high) = (0, self.count());
@@ -645,6 +758,34 @@ impl TreeWidget {
         }
     }
 
+    /// Shortens the label of `i` to `width`, or keeps the one from `before`.
+    fn fit_label(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        theme: &Theme,
+        i: usize,
+        width: f64,
+        before: &mut HashMap<usize, Fitted>,
+    ) {
+        let e = &self.model.entries[i];
+        let font = self.font(theme, e.depth);
+        let size = f64::from(theme.typography.body.size);
+        let fit = before.remove(&i).filter(|f| {
+            f.width == width && f.size == size && f.weight == font.weight && f.full == e.label
+        });
+        let fit = fit.unwrap_or_else(|| {
+            let measure = |s: &str| cx.measure_text_styled(s, size, &font).width;
+            Fitted {
+                shown: trim_line(&e.label, width, TextTrimming::CharacterEllipsis, &measure),
+                full: e.label.clone(),
+                weight: font.weight,
+                width,
+                size,
+            }
+        });
+        self.fitted.insert(i, fit);
+    }
+
     /// Mounts the views of the rows in sight and fits their labels.
     fn place(&mut self, cx: &mut TreeLayoutCx<'_>, bounds: Rect) {
         let theme = *cx.theme();
@@ -652,7 +793,13 @@ impl TreeWidget {
         // Without views of its own a row only has its label to shorten, which a
         // new selection or a scroll within the same rows leaves as it is.
         let size = f64::from(theme.typography.body.size);
-        let placed = (self.range(), bounds.width(), size, self.geo);
+        let placed = (
+            self.range(),
+            bounds.width(),
+            size,
+            self.geo,
+            self.motion.run,
+        );
         if !views && self.placed.as_ref() == Some(&placed) {
             return;
         }
@@ -660,7 +807,10 @@ impl TreeWidget {
         let mut fitted = std::mem::take(&mut self.fitted);
         let mut realized = HashMap::new();
         let mut ids = Vec::new();
-        for pos in self.range() {
+        let frame = self.motion.painted();
+        self.view_rows.clear();
+        let displaced = frame.map_or(0..0, |frame| self.displaced(&frame));
+        for pos in self.range().chain(displaced) {
             let Some(&i) = self.model.flat.get(pos) else {
                 continue;
             };
@@ -697,37 +847,27 @@ impl TreeWidget {
                     cx.measure_child(id, BoxConstraints::tight(label.size()));
                     cx.arrange_child(id, label);
                 }
-                ids.extend(mounted.content);
-                ids.extend(mounted.trailing);
+                for id in [mounted.content, mounted.trailing].into_iter().flatten() {
+                    ids.push(id);
+                    if frame.is_some() {
+                        self.view_rows.push(pos);
+                    }
+                }
                 realized.insert(i, mounted);
             }
             if !self.options.has_row {
-                let e = &self.model.entries[i];
-                let font = self.font(&theme, e.depth);
-                let width = label.width();
-                let fit = fitted.remove(&i).filter(|f| {
-                    f.width == width
-                        && f.size == size
-                        && f.weight == font.weight
-                        && f.full == e.label
-                });
-                let fit = fit.unwrap_or_else(|| {
-                    let measure = |s: &str| cx.measure_text_styled(s, size, &font).width;
-                    Fitted {
-                        shown: trim_line(
-                            &e.label,
-                            width,
-                            TextTrimming::CharacterEllipsis,
-                            &measure,
-                        ),
-                        full: e.label.clone(),
-                        weight: font.weight,
-                        width,
-                        size,
-                    }
-                });
-                self.fitted.insert(i, fit);
+                self.fit_label(cx, &theme, i, label.width(), &mut fitted);
             }
+        }
+        // Rows on their way out keep their shortened labels.
+        for k in 0..self.motion.ghosts.len() {
+            let i = self.motion.ghosts[k];
+            let e = &self.model.entries[i];
+            let width = self
+                .parts(bounds, 0, e.depth, e.icon.is_some())
+                .label
+                .width();
+            self.fit_label(cx, &theme, i, width, &mut fitted);
         }
         cx.realize(ids);
         self.mounted = realized;
@@ -779,7 +919,7 @@ impl TreeWidget {
                     self.select(p, modifiers);
                     self.activate(i);
                 }
-                Key::Left if open => self.set_open(i, false),
+                Key::Left if open => self.open_branch(i, false, true),
                 Key::Left => {
                     if let Some(parent) = parent {
                         p = self.model.flat.binary_search(&parent).unwrap_or(p);
@@ -787,7 +927,7 @@ impl TreeWidget {
                 }
                 // A failed branch has no children: the note follows it.
                 Key::Right if open && failed => self.retry(Some(i + 1)),
-                Key::Right if branch && !open => self.set_open(i, true),
+                Key::Right if branch && !open => self.open_branch(i, true, true),
                 Key::Right if branch => {
                     p = (p + 1..self.model.flat.len())
                         .take_while(|&pos| self.model.flat[pos] < end)
@@ -820,8 +960,20 @@ impl Widget for TreeWidget {
         self.strings = Strings::new(localization);
         self.retry_size = 0.;
     }
-    fn child_clip(&self, b: Rect, _: usize) -> Option<ChildClip> {
-        Some(ChildClip::rect(b.inset(-1.)))
+    fn child_clip(&self, b: Rect, child: usize) -> Option<ChildClip> {
+        let mut clip = b.inset(-1.);
+        if let Some(frame) = self.motion.painted()
+            && self.view_rows.get(child).is_some_and(|&p| p >= frame.first)
+        {
+            clip.y0 = clip.y0.max(self.moving_top(b, &frame));
+        }
+        Some(ChildClip::rect(clip))
+    }
+    fn child_paint_offset(&self, child: usize) -> f64 {
+        match (self.motion.painted(), self.view_rows.get(child)) {
+            (Some(frame), Some(&pos)) => frame.offset(pos),
+            _ => 0.,
+        }
     }
     fn hit_test_overlay(&self, b: Rect, p: Point) -> bool {
         self.bar.hit_track(b, p, self.scroll, self.content_height())

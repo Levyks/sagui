@@ -993,3 +993,134 @@ fn connectors_reach_the_check_box_of_a_leaf_and_stop_before_a_chevron() {
     assert!((2. ..=4.).contains(&(chevron - branch)), "{branch}");
     assert!(leaf > branch);
 }
+
+fn ms(ms: u64) -> std::time::Duration {
+    std::time::Duration::from_millis(ms)
+}
+
+/// The tree of `items` with motion on and Zeus open.
+fn moving(expanded: RwSignal<HashSet<u32>>, height: f64) -> sagui::headless::TestApp {
+    TestApp::builder()
+        .size(400, height)
+        .reduced_motion(false)
+        .mount(move || model(signal(items())).expanded(expanded))
+}
+
+/// A movement cut short is over a tick later.
+fn at_rest(ui: &mut sagui::headless::TestApp) -> bool {
+    ui.advance_time(ms(1));
+    !ui.is_animating()
+}
+
+/// Where the label of each row is drawn, moved or not.
+fn drawn(ui: &sagui::headless::TestApp, label: &str) -> Vec<f64> {
+    use sagui_core::render::RenderCommand;
+    ui.commands()
+        .iter()
+        .filter_map(|c| match c {
+            RenderCommand::DrawText { text, origin, .. } if text == label => Some(origin.y),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_opened_branch_slides_out_from_under_its_row() {
+    let expanded = signal(HashSet::from([1]));
+    let mut ui = moving(expanded, 400.);
+    let before = drawn(&ui, "Diagnostics")[0];
+    ui.tree_item("Configuration").expand();
+    // Laid out and reachable where it ends up.
+    let laid = ui.tree_item("Diagnostics").bounds().y0;
+    assert_eq!(laid, 4. + 4. * 32.);
+    assert!(drawn(&ui, "Diagnostics")[0] < before + 1.);
+    ui.advance_time(ms(60));
+    let mid = drawn(&ui, "Diagnostics")[0];
+    assert!(mid > before && mid < before + 64., "{mid} from {before}");
+    assert!(ui.is_animating());
+    ui.advance_time(ms(300));
+    assert_eq!(drawn(&ui, "Diagnostics")[0], before + 64.);
+    assert!(!ui.is_animating());
+}
+
+#[test]
+fn a_closed_branch_slides_back_and_its_rows_stay_until_it_has() {
+    let expanded = signal(HashSet::from([1, 2]));
+    let mut ui = moving(expanded, 400.);
+    let row = drawn(&ui, "Write parameters")[0];
+    let after = drawn(&ui, "Diagnostics")[0];
+    ui.tree_item("Configuration").collapse();
+    ui.tree_item("Write parameters").expect_hidden();
+    ui.advance_time(ms(60));
+    let leaving = drawn(&ui, "Write parameters")[0];
+    let mid = drawn(&ui, "Diagnostics")[0];
+    assert!(leaving < row, "{leaving} from {row}");
+    assert!(mid < after && mid > after - 64.);
+    ui.advance_time(ms(300));
+    assert!(drawn(&ui, "Write parameters").is_empty());
+    assert_eq!(drawn(&ui, "Diagnostics")[0], after - 64.);
+    assert!(!ui.is_animating());
+}
+
+#[test]
+fn rows_in_view_before_a_tall_branch_opened_are_still_drawn() {
+    let expanded = signal(HashSet::from([1]));
+    // Room for five rows.
+    let mut ui = moving(expanded, 168.);
+    let before = drawn(&ui, "Odin F40")[0];
+    ui.tree_item("Configuration").expand();
+    assert_eq!(drawn(&ui, "Odin F40"), [before]);
+}
+
+#[test]
+fn keys_held_down_the_application_and_the_filter_do_not_slide() {
+    let expanded = signal(HashSet::from([1]));
+    let query = signal(String::new());
+    let mut ui = TestApp::builder()
+        .size(400, 400)
+        .reduced_motion(false)
+        .mount(move || model(signal(items())).expanded(expanded).filter_text(query));
+    // Set by the application.
+    expanded.set(HashSet::from([1, 2]));
+    ui.pump_frame();
+    assert!(at_rest(&mut ui));
+    // By key, then again while it still moves.
+    ui.tree_item("Configuration").select();
+    ui.press_key(Key::Left, Modifiers::empty());
+    assert!(ui.is_animating());
+    ui.press_key(Key::Right, Modifiers::empty());
+    assert!(at_rest(&mut ui));
+    // A new search cuts a movement short.
+    ui.press_key(Key::Left, Modifiers::empty());
+    query.set("read".into());
+    ui.pump_frame();
+    assert!(at_rest(&mut ui));
+    ui.tree_item("Configuration").collapse();
+    assert!(at_rest(&mut ui));
+}
+
+#[test]
+fn a_lazy_branch_slides_in_its_loading_row() {
+    let pending = Rc::new(RefCell::new(vec![]));
+    let out = pending.clone();
+    let mut ui = TestApp::builder()
+        .size(400, 300)
+        .reduced_motion(false)
+        .mount(move || {
+            model(signal(vec![
+                Item(1, "Lazy", vec![]),
+                Item(2, "Next", vec![]),
+            ]))
+            .lazy(|i| i.0 == 1, move |_, load| out.borrow_mut().push(load))
+        });
+    let before = drawn(&ui, "Next")[0];
+    ui.tree_item("Lazy").expand();
+    ui.advance_time(ms(60));
+    let mid = drawn(&ui, "Next")[0];
+    assert!(mid > before && mid < before + 32., "{mid} from {before}");
+    let load = pending.borrow_mut().pop().unwrap();
+    assert!(load.complete(vec![Item(3, "Child", vec![])]));
+    ui.pump_frame();
+    assert_eq!(drawn(&ui, "Next")[0], before + 32.);
+    assert!(at_rest(&mut ui));
+}

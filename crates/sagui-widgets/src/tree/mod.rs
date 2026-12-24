@@ -7,6 +7,7 @@
 
 mod items;
 mod model;
+mod motion;
 mod paint;
 mod widget;
 
