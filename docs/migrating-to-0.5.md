@@ -361,6 +361,7 @@ A rule may return any error that converts into `ValidationError`: a `&str`, a `S
 | Popups | | Tab goes from the anchor into a popup that has something to focus; past its end the popup closes |
 | Tooltips on focus | pointer only | also shown when the control gets focus from the keyboard; Escape hides it |
 | Animation | | hover, switches, expanders and tree branches move. `App::reduced_motion(true)` stops it; Windows, macOS and the web follow the system. |
+| Where lines break | at spaces, or at any letter in a long word | also after a hyphen between letters; in a long path or address after `/ \ _ . : ? & = ,`; between Chinese characters and kana, keeping punctuation with its word; never at a no-break space. A long word in a wrapped table cell or field message is broken instead of cut. Pictures with such text change. |
 
 In tests:
 

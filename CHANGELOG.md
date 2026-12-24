@@ -56,7 +56,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - The menu of tabs that do not fit can close them, by the cross, a middle click or Delete.
 - A double click does nothing if another row came under the pointer between the two clicks.
 - Toasts fade and slide in, and the others move over.
-- In wrapped text, a word too long for a line is split wherever it stands, without leaving an empty line after it.
+- In wrapped text, a word too long for a line is split wherever it stands, without leaving an empty line after it. Lines also break after hyphens, inside paths and web addresses, and between Chinese and Japanese characters.
 
 **Breaking**
 
