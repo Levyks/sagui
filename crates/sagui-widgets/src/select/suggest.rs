@@ -177,12 +177,12 @@ fn build_pane<T: Choice>(
     query: RwSignal<String>,
     picked: RwSignal<Option<String>>,
 ) -> NodeId {
-    let mut data = ListData::new(engine.clone(), None);
-    data.label = Some(Rc::new(|item: &T| item.label().into_owned()));
-    data.disabled = Some(Rc::new(T::disabled));
-    data.description = Some(Rc::new(|item: &T| {
-        item.description().map(|d| d.into_owned())
-    }));
+    let mut data = ListData::new(&engine, None);
+    data.set_label(&engine, Rc::new(|item: &T| item.label().into_owned()));
+    data.set_description(
+        &engine,
+        Rc::new(|item: &T| item.description().map(|d| d.into_owned())),
+    );
     data.query = Some(query);
     data.mark = Some(crate::fold::find);
     data.keep_missing = true;

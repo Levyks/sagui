@@ -12,7 +12,8 @@
 //! ```
 //!
 //! Enable `headless` for semantic queries, `pixels` for software snapshots and
-//! `derive` for optional typed model helpers. The default desktop backend is software.
+//! `derive` for optional typed model helpers. The default feature `native` draws with
+//! Direct2D (then GDI) on Windows, Canvas 2D in the browser and software elsewhere.
 
 pub use sagui_core as core;
 pub use sagui_widgets as widgets;

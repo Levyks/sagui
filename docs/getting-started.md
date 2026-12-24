@@ -1,4 +1,4 @@
-# Your first sagui 0.4 application
+# Your first sagui 0.5 application
 
 Build a counter, keep its last five changes, then test the same view without opening a window.
 
@@ -7,10 +7,32 @@ Build a counter, keep its last five changes, then test the same view without ope
 ```powershell
 cargo new hello-sagui
 cd hello-sagui
-cargo add sagui@0.4
+cargo add sagui
 ```
 
-The default desktop build uses the software renderer. Automatic backend selection tries enabled, supported backends in order of Direct2D, GDI, wgpu and software. Use `run_with_backend` to choose explicitly. See the [feature table](../README.md#feature-flags) for minimal configurations.
+Put this in `src/main.rs` and `cargo run`. There is nothing to configure.
+
+```rust
+use sagui::prelude::*;
+
+fn main() {
+    App::new().title("Hello").run(|| text("Hello from sagui"));
+}
+```
+
+A plain dependency takes the best renderers of the platform it is built for:
+
+| Built for | Draws with |
+| --- | --- |
+| Windows | Direct2D, and GDI if Direct2D cannot |
+| Linux and macOS | the software renderer |
+| The browser (`wasm32`) | Canvas 2D, see [the browser guide](wasm.md) |
+
+- Smallest Windows build: `default-features = false, features = ["winit", "gdi", "locale-en"]`.
+- Without a GPU: the feature `gdi` on Windows, `sw` anywhere, chosen with `default-features = false` or `run_with_backend`.
+- Browser: the same dependency, built for `wasm32-unknown-unknown`.
+
+[Rendering](rendering.md) says what each renderer does, and the [feature table](../README.md#feature-flags) lists the rest.
 
 ## Build the view
 
@@ -76,7 +98,7 @@ See the [layout contract](layout-contract.md) for unbounded layout, min/max cons
 Enable the test driver for development.
 
 ```powershell
-cargo add sagui@0.4 --dev --features headless
+cargo add sagui --dev --features headless
 ```
 
 Append this test to the same file and run `cargo test`.

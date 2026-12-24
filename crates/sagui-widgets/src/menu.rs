@@ -370,6 +370,7 @@ pub(crate) struct Entries {
     /// The item of the selected tab, if it is in the menu.
     pub current: Option<usize>,
     /// What screen readers call closing.
+    #[cfg_attr(not(feature = "a11y"), allow(dead_code))]
     pub close_name: String,
 }
 

@@ -63,17 +63,18 @@ for the first time adds its code once. Then each further page adds:
 |---|---:|---:|
 | text, a check box and two buttons | 10 KiB | 4 KiB |
 | a form of five fields with its own struct | 22 KiB | 10 KiB |
-| a table of an item type used before | 11 KiB | 5 KiB |
-| a table of a new item type | 85 KiB | 36 KiB |
-| a list of a new item type | 50 KiB | 28 KiB |
+| a table of an item type used before | 10 KiB | 5 KiB |
+| a table of a new item type | 73 KiB | 30 KiB |
+| a list of a new item type | 42 KiB | 22 KiB |
 | a tree of a new item type | 39 KiB | 21 KiB |
-| a select of a new item type | 70 KiB | 38 KiB |
+| a select of a new item type | 51 KiB | 27 KiB |
 
 Growth is linear in the number of pages. Measure it for your toolchain with
 `python benchmarks/growth.py --profiles stock abort`.
 
 The data widgets are generic over your item and key types, and the compiler
-makes a copy of part of them for every new pair. What you can do, if size
+makes a copy of the part that reads items for every new item type; the part
+that needs only keys is compiled once for each key type. What you can do, if size
 matters to you:
 
 - Give several tables or lists the same item type. A common small row struct
