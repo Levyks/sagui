@@ -11,8 +11,9 @@ use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
     CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateRectRgn, DIB_RGB_COLORS, DT_LEFT,
     DT_NOPREFIX, DT_SINGLELINE, DT_TOP, DeleteDC, DeleteObject, DrawTextW, FF_SWISS, FW_BOLD,
-    FW_NORMAL, GetDC, GetTextExtentPoint32W, HBITMAP, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS,
-    RGBQUAD, ReleaseDC, SRCCOPY, SelectClipRgn, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    FW_NORMAL, GdiFlush, GetDC, GetTextExtentPoint32W, HBITMAP, HDC, HFONT, HGDIOBJ,
+    OUT_DEFAULT_PRECIS, RGBQUAD, ReleaseDC, SRCCOPY, SelectClipRgn, SelectObject, SetBkMode,
+    SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::Graphics::GdiPlus::{
     CombineModeReplace, CompositingModeSourceCopy, CompositingModeSourceOver, FillModeAlternate,
@@ -123,6 +124,20 @@ pub struct GdiCanvas {
     font_cache: HashMap<(String, i32, bool), HFONT>,
 }
 
+// DIB headers and GDI+ stride are signed, and the DIB byte count must fit
+// both a DWORD and a Rust slice. Validate before creating native resources.
+fn bitmap_layout(w: u32, h: u32) -> Option<(i32, usize)> {
+    if w == 0 || h == 0 || h > i32::MAX as u32 {
+        return None;
+    }
+    let stride = w.checked_mul(4)?;
+    let len = stride.checked_mul(h)? as usize;
+    if len > isize::MAX as usize {
+        return None;
+    }
+    Some((i32::try_from(stride).ok()?, len))
+}
+
 impl GdiCanvas {
     /// Creates a new offscreen GDI/GDI+ canvas with physical dimensions `(width, height)`.
     pub fn new(width: u32, height: u32, dpi_scale: f32) -> Result<Self, GdiError> {
@@ -181,8 +196,7 @@ impl GdiCanvas {
     }
 
     fn allocate(&mut self, width: u32, height: u32) -> Result<(), GdiError> {
-        self.release_surface();
-
+        let (_, len) = bitmap_layout(width, height).ok_or(GdiError::AllocationFailed)?;
         let mem_dc = unsafe { CreateCompatibleDC(null_mut()) };
         if mem_dc.is_null() {
             return Err(GdiError::AllocationFailed);
@@ -196,7 +210,7 @@ impl GdiCanvas {
                 biPlanes: 1,
                 biBitCount: 32,
                 biCompression: BI_RGB,
-                biSizeImage: 0,
+                biSizeImage: len as u32,
                 biXPelsPerMeter: 0,
                 biYPelsPerMeter: 0,
                 biClrUsed: 0,
@@ -219,6 +233,13 @@ impl GdiCanvas {
         }
 
         let old_bitmap = unsafe { SelectObject(mem_dc, bitmap) };
+        if old_bitmap.is_null() || old_bitmap as isize == -1 {
+            unsafe {
+                DeleteObject(bitmap);
+                DeleteDC(mem_dc);
+            }
+            return Err(GdiError::AllocationFailed);
+        }
 
         let mut graphics: *mut GpGraphics = null_mut();
         let status = unsafe { GdipCreateFromHDC(mem_dc, &mut graphics) };
@@ -237,6 +258,9 @@ impl GdiCanvas {
             GdipSetCompositingMode(graphics, CompositingModeSourceOver);
         }
 
+        // Commit only after the new bitmap and graphics context both exist.
+        self.release_surface();
+        self.clip_stack.clear();
         self.mem_dc = mem_dc;
         self.bitmap = bitmap;
         self.old_bitmap = old_bitmap;
@@ -251,12 +275,12 @@ impl GdiCanvas {
     pub fn resize(&mut self, width: u32, height: u32, dpi_scale: f32) -> Result<bool, GdiError> {
         let width = width.max(1);
         let height = height.max(1);
-        self.dpi_scale = dpi_scale.max(0.5);
-        if self.width == width && self.height == height {
-            return Ok(false);
+        let changed = self.width != width || self.height != height;
+        if changed {
+            self.allocate(width, height)?;
         }
-        self.allocate(width, height)?;
-        Ok(true)
+        self.dpi_scale = dpi_scale.max(0.5);
+        Ok(changed)
     }
 
     #[inline]
@@ -279,7 +303,12 @@ impl GdiCanvas {
         if self.pixels.is_null() {
             return &[];
         }
-        let len = (self.width as usize) * (self.height as usize) * 4;
+        let (_, len) = bitmap_layout(self.width, self.height).expect("validated DIB");
+        if !self.sync_pixels() {
+            return &[];
+        }
+        // SAFETY: the checked top-down 32bpp DIB has exactly this stride
+        // and remains owned by self. Drawing and resize require exclusive access.
         unsafe { std::slice::from_raw_parts(self.pixels, len) }
     }
 
@@ -528,11 +557,14 @@ impl GdiCanvas {
         if img_w == 0 || img_h == 0 || rect.width <= 0.0 || rect.height <= 0.0 {
             return;
         }
-        if rgba.len() < (img_w as usize) * (img_h as usize) * 4 {
+        let Some((stride, len)) = bitmap_layout(img_w, img_h) else {
+            return;
+        };
+        if rgba.len() < len {
             return;
         }
         // Convert RGBA -> BGRA for GDI+ PixelFormat32bppARGB (0x26200A).
-        let mut bgra = vec![0u8; (img_w as usize) * (img_h as usize) * 4];
+        let mut bgra = vec![0u8; len];
         for (dst, src) in bgra
             .as_chunks_mut::<4>()
             .0
@@ -545,7 +577,6 @@ impl GdiCanvas {
             dst[3] = src[3];
         }
         let r = self.to_px_rect(rect);
-        let stride = (img_w * 4) as i32;
         const PIXEL_FORMAT_32BPP_ARGB: i32 = 0x0026_200A;
         let mut bmp: *mut GpBitmap = null_mut();
         unsafe {
@@ -628,13 +659,16 @@ impl GdiCanvas {
         }
     }
 
-    /// Flushes any pending GDI+ commands to the backing DIBSection.
-    pub fn flush(&mut self) {
+    fn sync_pixels(&self) -> bool {
         unsafe {
-            if !self.graphics.is_null() {
-                GdipFlush(self.graphics, FlushIntentionSync);
-            }
+            let ok = self.graphics.is_null() || GdipFlush(self.graphics, FlushIntentionSync) == 0;
+            GdiFlush() != 0 && ok
         }
+    }
+
+    /// Flush both GDI+ and batched GDI drawing to the DIB.
+    pub fn flush(&mut self) {
+        self.sync_pixels();
     }
 
     /// Blits the offscreen surface (or just `dirty_px`) to a Win32 `HWND` via `BitBlt`.
@@ -779,4 +813,27 @@ impl Drop for GdiTextMeasurer {
             self.mem_dc = null_mut();
         }
     }
+}
+
+#[test]
+fn checked_bitmap_extents_and_transactional_resize() {
+    assert_eq!(bitmap_layout(2, 3), Some((8, 24)));
+    for pair in [
+        (u32::MAX, 1),
+        (1, u32::MAX),
+        (1 << 29, 1),
+        (65536, 65536),
+        (0, 0),
+    ] {
+        assert!(bitmap_layout(pair.0, pair.1).is_none());
+    }
+    let mut canvas = GdiCanvas::new(8, 8, 1.).unwrap();
+    canvas.clear(Rgba::rgb(12, 34, 56));
+    let before = canvas.pixels_bgra().to_vec();
+    assert_eq!(&before[..3], &[56, 34, 12]);
+    assert!(canvas.resize(u32::MAX, 3, 2.).is_err());
+    assert_eq!(canvas.dpi_scale(), 1.);
+    assert_eq!(canvas.pixels_bgra(), before);
+    assert!(canvas.resize(20, 10, 2.).unwrap());
+    assert_eq!(canvas.pixels_bgra().len(), 800);
 }

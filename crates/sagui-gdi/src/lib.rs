@@ -103,6 +103,7 @@ impl TextMeasurer for GdiTextMeasurer {
 /// `sagui` renderer backed by an offscreen `tiny-gdi` DIBSection + GDI+ canvas.
 pub struct GdiRenderer {
     canvas: Option<GdiCanvas>,
+    frame_ready: bool,
     dpi_scale: f32,
     default_family: String,
     last_dirty_px: Option<(i32, i32, i32, i32)>,
@@ -122,6 +123,7 @@ impl GdiRenderer {
     pub fn with_default_family(family: Option<String>) -> Self {
         Self {
             canvas: None,
+            frame_ready: false,
             dpi_scale: 1.0,
             default_family: family.unwrap_or_else(|| "Segoe UI".to_owned()),
             last_dirty_px: None,
@@ -134,6 +136,9 @@ impl GdiRenderer {
 
     /// Blits the rendered frame (or just the dirty region from the last frame) to a Win32 `HWND`.
     pub fn present_to_hwnd(&mut self, hwnd: isize) -> bool {
+        if !self.frame_ready {
+            return false;
+        }
         if let Some(canvas) = &mut self.canvas {
             canvas.present_to_hwnd(hwnd, self.last_dirty_px)
         } else {
@@ -166,10 +171,13 @@ impl Renderer for GdiRenderer {
         let w = width.max(1);
         let h = height.max(1);
         let scale = dpi_scale.max(0.5) as f32;
-        self.dpi_scale = scale;
+        self.frame_ready = false;
 
         let reallocated = match &mut self.canvas {
-            Some(c) => c.resize(w, h, scale).unwrap_or(false),
+            Some(c) => match c.resize(w, h, scale) {
+                Ok(changed) => changed,
+                Err(_) => return,
+            },
             None => {
                 self.canvas = GdiCanvas::new(w, h, scale).ok();
                 true
@@ -179,6 +187,8 @@ impl Renderer for GdiRenderer {
         let Some(canvas) = &mut self.canvas else {
             return;
         };
+        self.frame_ready = true;
+        self.dpi_scale = scale;
         canvas.reset_clip();
 
         if !reallocated && let Some(dirty_rect) = dirty {
@@ -197,6 +207,9 @@ impl Renderer for GdiRenderer {
     }
 
     fn replay(&mut self, list: &RenderList) {
+        if !self.frame_ready {
+            return;
+        }
         let Some(canvas) = &mut self.canvas else {
             return;
         };

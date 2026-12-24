@@ -24,7 +24,11 @@ pub enum ImageOrientation {
 
 /// Applies `orientation` to an RGBA [`ImageData`] buffer.
 pub fn orient_image(src: &ImageData, orientation: ImageOrientation) -> ImageData {
-    if orientation == ImageOrientation::Normal {
+    if orientation == ImageOrientation::Normal
+        || src.width == 0
+        || src.height == 0
+        || src.pixels().is_none()
+    {
         return src.clone();
     }
     let (w, h) = (src.width as usize, src.height as usize);
@@ -61,7 +65,8 @@ pub struct WriteableBitmap {
 
 impl WriteableBitmap {
     pub fn new(width: u32, height: u32, fill: Color) -> Self {
-        let mut buf = vec![0u8; (width as usize) * (height as usize) * 4];
+        let mut buf =
+            vec![0u8; ImageData::byte_len(width, height).expect("bitmap dimensions overflow")];
         for px in buf.as_chunks_mut::<4>().0 {
             px[0] = fill.r;
             px[1] = fill.g;
@@ -99,8 +104,11 @@ pub fn decode_bmp(bytes: &[u8]) -> Option<ImageData> {
         return None;
     }
     let data_offset = u32::from_le_bytes(bytes[10..14].try_into().ok()?) as usize;
-    let w = i32::from_le_bytes(bytes[18..22].try_into().ok()?) as usize;
+    let w = usize::try_from(i32::from_le_bytes(bytes[18..22].try_into().ok()?)).ok()?;
     let h_raw = i32::from_le_bytes(bytes[22..26].try_into().ok()?);
+    if data_offset < 54 || h_raw == i32::MIN || bytes[30..34] != [0; 4] {
+        return None;
+    }
     let top_down = h_raw < 0;
     let h = h_raw.unsigned_abs() as usize;
     let bpp = u16::from_le_bytes(bytes[28..30].try_into().ok()?) as usize;
@@ -108,11 +116,11 @@ pub fn decode_bmp(bytes: &[u8]) -> Option<ImageData> {
         return None;
     }
     let bytes_per_px = bpp / 8;
-    let row_stride = (w * bytes_per_px).div_ceil(4) * 4;
-    if data_offset + row_stride * h > bytes.len() {
+    let row_stride = w.checked_mul(bytes_per_px)?.div_ceil(4).checked_mul(4)?;
+    if data_offset.checked_add(row_stride.checked_mul(h)?)? > bytes.len() {
         return None;
     }
-    let mut out = vec![0u8; w * h * 4];
+    let mut out = vec![0u8; ImageData::byte_len(w as u32, h as u32)?];
     for row in 0..h {
         let src_row = if top_down { row } else { h - 1 - row };
         let src_off = data_offset + src_row * row_stride;
@@ -301,4 +309,29 @@ impl Widget for ImageWidget {
             sagui_core::accesskit::Role::Image,
         ))
     }
+}
+
+#[test]
+fn truncated_or_invalid_images_are_rejected_before_processing() {
+    let img = ImageData::from_rgba(2, 2, vec![0; 4]);
+    assert_eq!(orient_image(&img, ImageOrientation::Rotate90), img);
+    assert_eq!(
+        sagui_core::render::apply_image_filter(
+            &img,
+            &sagui_core::render::ImageFilter::Blur { radius: 1 }
+        ),
+        img
+    );
+    let mut bmp = [0u8; 58];
+    bmp[..2].copy_from_slice(b"BM");
+    bmp[10] = 54;
+    bmp[14] = 40;
+    bmp[18] = 1;
+    bmp[22] = 1;
+    bmp[26] = 1;
+    bmp[28] = 24;
+    assert!(decode_bmp(&bmp).is_some());
+    assert!(decode_bmp(&bmp[..57]).is_none());
+    bmp[18..22].copy_from_slice(&(-1i32).to_le_bytes());
+    assert!(decode_bmp(&bmp).is_none());
 }

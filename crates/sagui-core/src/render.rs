@@ -169,7 +169,7 @@ pub enum ImageFilter {
 /// Applies an [`ImageFilter`] to an RGBA [`ImageData`] buffer.
 pub fn apply_image_filter(src: &ImageData, filter: &ImageFilter) -> ImageData {
     let (w, h) = (src.width as usize, src.height as usize);
-    if w == 0 || h == 0 {
+    if w == 0 || h == 0 || src.pixels().is_none() {
         return src.clone();
     }
     match filter {
@@ -351,6 +351,19 @@ pub struct ImageData {
 }
 
 impl ImageData {
+    /// Byte length of tightly packed RGBA8 pixels, if representable by a slice.
+    pub fn byte_len(width: u32, height: u32) -> Option<usize> {
+        (width as usize)
+            .checked_mul(height as usize)?
+            .checked_mul(4)
+            .filter(|&len| len <= isize::MAX as usize)
+    }
+
+    /// Validate public dimensions even for values constructed via a struct literal.
+    pub fn pixels(&self) -> Option<&[u8]> {
+        self.rgba.get(..Self::byte_len(self.width, self.height)?)
+    }
+
     pub fn from_rgba(width: u32, height: u32, rgba: impl Into<Arc<[u8]>>) -> Self {
         Self {
             width,

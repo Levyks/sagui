@@ -8,8 +8,8 @@
 | --- | --- |
 | Baseline | `ccc0b797f49abdec7749047e07867c4cd088a1ea` on `main`, workspace 0.3.3, Rust 1.92 minimum |
 | Active release | 0.3.4 |
-| Next action | P20. Validate bitmap boundaries and failed resize. |
-| Last verified task | P10 P11 P12 P13 P14 P15 P17 P18 |
+| Next action | P21–P24. Finish guides, package checks and release verification. |
+| Last verified task | P20 |
 | Open blockers | None recorded. Record unavailable targets and unverified behavior here as discovered. |
 
 **After a context reset**, read this file, check `git status --short --branch` and `git log -3 --oneline`, and inspect the current diff before resuming. Preserve unrelated work. The initial checkout had untracked `design/`, `review/` and `framework-bench/`. The plan is self-contained. Older reviews describe earlier revisions. Recheck claims before acting. The optional `design/0.4/` renders and patches are experiments, never a patch queue to apply blindly.
@@ -24,6 +24,7 @@
 | 0.3.4 | P01 P02 P03 | Windows x64 Rust/Cargo 1.98.0, wasm32 and cross targets installed. 175 tests passed. Original ignored lock mixed windows 0.58/0.62 in wgpu-hal. Updated resolution to 0.62.2 locally, Clippy and rustdoc passed. scripts/capture-examples.ps1 saved eight Segoe UI software baselines at 125% in target/verify-033. scripts/check-consumer.ps1 compiled default/sw/gdi/headless against 0.3.3 and reproduced P16 at runtime. API baseline in git v0.3.3 and target/doc. | P04–P09 and P19. Six regression tests reproduced failures. |
 | 0.3.4 | P04 P05 P06 P07 P08 P09 P16 P19 | Six new failing regressions now pass. 181 headless tests green, standalone consumer sees the button, direct no-default harness checks. WASM baseline passed. | P10–P15 and P17–P18. Verify input, tabs and data widgets. |
 | 0.3.4 | P10 P11 P12 P13 P14 P15 P17 P18 | Reproduced eight control failures and a mixed-sort cycle. 189 headless and 11 widget tests pass including all tab placements, disabled controls, hidden IME, mixed checkbox and thumb refresh. | P20. Validate bitmap boundaries and failed resize. |
+| 0.3.4 | P20 | Malformed-image regression failed before validation. 25 tests passed across widgets, tiny-gdi, GDI, Direct2D and software. GDI readback survived rejected resize. | P21–P24. Finish guides, package checks and release verification. |
 
 ## 0.3.4 — Compatible corrections
 
@@ -61,7 +62,7 @@ Primary files include `sagui-core/src/tree/layout.rs`, `diagnostics.rs`, `sagui-
 ### Capture, native boundaries and patch release
 
 - [x] **P19** Reject unequal RGBA buffer lengths and incomplete pixels in `diff_rgba` without changing its signature. Document the invalid-input behavior. Test tolerance boundaries, alpha-only differences, empty buffers and the old one-pixel versus two-pixel false pass.
-- [ ] **P20** Check bitmap dimensions, signed native conversions, row strides, buffer lengths and multiplication before native operations or slice creation. Preserve a valid GDI canvas on failed resize. Verify GDI and GDI+ synchronization before CPU readback. Test validation helpers without allocating oversized buffers.
+- [x] **P20** Check bitmap dimensions, signed native conversions, row strides, buffer lengths and multiplication before native operations or slice creation. Preserve a valid GDI canvas on failed resize. Verify GDI and GDI+ synchronization before CPU readback. Test validation helpers without allocating oversized buffers.
 - [ ] **P21** Correct the Windows backend comment in `hello_world.rs` and audit quick starts. Distinguish the default `sw` feature from priority among multiple compiled backends. Document current scrolling and wrapping behavior, unsupported transforms and unused built-in style classes.
 - [ ] **P22** Correct `docs/headless-testing.md`. Describe the command-only smoke capture, potentially clipped recorded text, real constructor signatures and virtual-clock limits. Compile the examples and test their assertions.
 - [ ] **P23** Run the patch verification matrix below, repeat P03 consumers unchanged and inspect visual changes. Record regression tests, remaining limitations and any target that was unavailable.

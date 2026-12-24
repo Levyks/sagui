@@ -843,17 +843,17 @@ impl Renderer for SoftwareRenderer {
                     if self.is_culled(*rect) || image.width == 0 || image.height == 0 {
                         continue;
                     }
-                    let expected = (image.width as usize) * (image.height as usize) * 4;
-                    if image.rgba.len() < expected {
+                    let Some(pixels) = image.pixels() else {
                         continue;
-                    }
+                    };
+                    let expected = pixels.len();
                     // Premultiply straight RGBA for tiny-skia Pixmap.
                     let mut premul = vec![0u8; expected];
                     for (dst, src) in premul
                         .as_chunks_mut::<4>()
                         .0
                         .iter_mut()
-                        .zip(image.rgba[..expected].as_chunks::<4>().0)
+                        .zip(pixels.as_chunks::<4>().0)
                     {
                         let a = src[3] as u32;
                         dst[0] = ((src[0] as u32 * a) / 255) as u8;
