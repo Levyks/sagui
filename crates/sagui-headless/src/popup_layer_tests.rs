@@ -475,15 +475,14 @@ fn fixed_pickers_scroll_in_a_small_window() {
         color_picker(signal(sagui_core::color::Color::WHITE)),
     )))
     .with_size(320., 200.);
-    ui.by_test_id("date").click();
+    ui.by_role(Role::Button).name("Open calendar").click();
     let popup = ui.by_role(Role::ScrollView).bounds();
     assert!(popup.y0 >= 0. && popup.y1 <= 200., "{popup:?}");
     ui.wheel_at(popup.center(), 0., -100.);
     // The last week is in view now; pick a day in it.
-    ui.click_at(Point::new(
-        popup.x0 + 10. + 28. * 1.5,
-        popup.y1 - 10. - 28. * 1.5,
-    ));
+    ui.by_role(Role::GridCell)
+        .name("Tuesday, 31 March 2026")
+        .click();
     assert!(date.get().day > 20, "{:?}", date.get());
     assert!(!ui.has_open_popups());
 }

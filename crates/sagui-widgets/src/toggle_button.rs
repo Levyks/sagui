@@ -30,6 +30,7 @@ pub fn toggle_button(text: impl IntoTextSource, checked: impl Bind<bool>) -> Tog
 }
 
 struct ToggleButtonWidget {
+    fade: crate::button::Fade,
     text_source: TextSource,
     text: String,
     checked: Binding<bool>,
@@ -50,6 +51,7 @@ impl View for ToggleButton {
         let modifiers = std::mem::take(&mut self.modifiers);
         let checked = self.checked.clone();
         let view = ToggleButtonWidget {
+            fade: Default::default(),
             text_source: self.text,
             text: String::new(),
             checked: self.checked,
@@ -133,7 +135,9 @@ impl Widget for ToggleButtonWidget {
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
-        let style = colors(&theme, self.cached_checked, state);
+        let style = self
+            .fade
+            .style(cx, state, &|s| colors(&theme, self.cached_checked, s));
         crate::button::paint_surface(cx, bounds, &style);
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
             crate::chrome::focus_ring(cx, bounds, theme.button.radius);

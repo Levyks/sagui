@@ -2,12 +2,17 @@
 //! host and the tree's timers.
 use crate::{platform::UiDispatcher, timer::Timers};
 use std::cell::RefCell;
+use std::rc::Rc;
+
+/// Reads the current date: year, month (1 to 12) and day of the month.
+pub type TodaySource = Rc<dyn Fn() -> (i32, u8, u8)>;
 
 /// What a tree offers while one of its views is being built.
 #[derive(Clone)]
 pub(crate) struct Host {
     pub dispatcher: Option<UiDispatcher>,
     pub timers: Timers,
+    pub today: Option<TodaySource>,
 }
 
 thread_local! {
@@ -30,6 +35,42 @@ pub(crate) fn enter(host: Host) -> Entered {
 
 pub(crate) fn timers() -> Option<Timers> {
     CURRENT.with(|current| current.borrow().as_ref().map(|host| host.timers.clone()))
+}
+
+/// Where the tree that is mounting the current view reads today's date.
+///
+/// Call it while a view is built and keep the result; calling that reads the
+/// date at that moment. A host or a test replaces it with
+/// [`UiTree::set_today_source`](crate::tree::UiTree::set_today_source). The
+/// default is the system clock in UTC, which is a day off for part of the day
+/// away from Greenwich.
+pub fn today_source() -> TodaySource {
+    CURRENT
+        .with(|current| {
+            current
+                .borrow()
+                .as_ref()
+                .and_then(|host| host.today.clone())
+        })
+        .unwrap_or_else(|| Rc::new(utc_today))
+}
+
+fn utc_today() -> (i32, u8, u8) {
+    let seconds = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    // The proleptic Gregorian calendar in eras of 400 years, starting in March.
+    let z = (seconds / 86_400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_from_march = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_from_march + 2) / 5 + 1;
+    let month = (month_from_march + 2) % 12 + 1;
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year as i32, month as u8, day as u8)
 }
 
 /// The dispatcher of the tree that is mounting the current view.

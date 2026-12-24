@@ -437,6 +437,17 @@ impl UiTree {
         prop
     }
 
+    pub(super) fn dispatch_focus_left(&mut self, id: NodeId) {
+        let Some(mut widget) = self.nodes.get_mut(id).and_then(|n| n.widget.take()) else {
+            return;
+        };
+        let ((), layout, paint, actions) = self.call_with_cx(id, |cx| widget.focus_left(cx));
+        if let Some(node) = self.nodes.get_mut(id) {
+            node.widget = Some(widget);
+        }
+        self.finish_dispatch(id, layout, paint, actions);
+    }
+
     pub(super) fn finish_dispatch(
         &mut self,
         id: NodeId,

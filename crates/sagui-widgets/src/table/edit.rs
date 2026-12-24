@@ -22,7 +22,9 @@ type Done = Box<dyn FnOnce()>;
 /// be the view itself, not a layout around it, so that it can take the focus.
 ///
 /// Enter commits. Tab and Shift+Tab commit and move to the next or previous
-/// editable cell. Escape cancels. A press elsewhere in the table commits.
+/// editable cell. Escape cancels. A press elsewhere in the table commits. An
+/// input that uses Enter itself, such as a check box, commits with Tab or a
+/// press elsewhere.
 ///
 /// ```
 /// use sagui_core::reactive::{signal, RwSignal};
@@ -337,6 +339,14 @@ impl Plugin for Editing {
             table.wake();
             cx.request_second_pass();
         }
+    }
+
+    #[cfg(feature = "a11y")]
+    fn cell_of(&self, node: NodeId) -> Option<(u64, usize)> {
+        self.active
+            .as_ref()
+            .filter(|a| a.node == Some(node))
+            .map(|a| (a.token, a.column))
     }
 
     fn has_pending(&self) -> bool {

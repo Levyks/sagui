@@ -1,8 +1,5 @@
 //! Run with cargo run -p sagui --example permissions.
-use sagui::core::{
-    geometry::{Point, RoundedRect},
-    render::Icon,
-};
+use sagui::core::render::Icon;
 use sagui::prelude::*;
 use std::collections::HashSet;
 
@@ -27,6 +24,11 @@ const DONE: Icon = Icon::from_data(&[
     120, 30, 3, 170, 30, 210, 70, 210, 120, 0, 80, 120, 1, 110, 150, 1, 160, 95,
 ]);
 
+const SEARCH: Icon = Icon::from_data(&[
+    0, 180, 110, 3, 180, 149, 149, 180, 110, 180, 3, 71, 180, 40, 149, 40, 110, 3, 40, 71, 71, 40,
+    110, 40, 3, 149, 40, 180, 71, 180, 110, 0, 160, 160, 1, 210, 210,
+]);
+
 #[cfg(feature = "sw")]
 mod support;
 fn main() {
@@ -45,31 +47,19 @@ fn main() {
         .run(move || permissions(pt));
 }
 
-/// "1 de 4", on a pill once something is checked.
-// PILL: replace with the badge widget when it lands.
+/// "1 de 4", on a pill once something is checked, and muted without one before.
+/// `count_pill` shows a single number, so this is the badge with text.
 fn count(checked: usize, total: usize, pt: bool) -> impl View {
     let text = format!("{checked} {} {total}", if pt { "de" } else { "of" });
-    let width = text.chars().count() as f64 * 6. + 16.;
-    custom_paint(width, 18., move |cx, b| {
-        let theme = *cx.theme();
-        let ink = if checked > 0 {
-            cx.fill_rounded_rect(
-                RoundedRect::from_rect(b, b.height() / 2.),
-                theme.colors.pill,
-            );
-            theme.colors.on_pill
-        } else {
-            theme.colors.muted
-        };
-        let style = theme.typography.caption;
-        let y = b.center().y - f64::from(style.line_height) / 2.;
-        cx.draw_text(
-            text.clone(),
-            Point::new(b.x0 + 8., y),
-            f64::from(style.size),
-            ink,
-        );
-    })
+    if checked > 0 {
+        badge(text).accent().boxed()
+    } else {
+        // The badge's side padding, so both kinds of count line up.
+        row![label(text).muted().font_size(12), label("")]
+            .gap(8)
+            .align(Alignment::Center)
+            .boxed()
+    }
 }
 
 fn permissions(pt: bool) -> impl View {
@@ -120,8 +110,8 @@ fn permissions(pt: bool) -> impl View {
             .wrap(),
         ]
         .gap(2),
-        // SEARCH ICON: add a leading icon once inputs take one.
         text_input(query)
+            .icon(SEARCH)
             .placeholder(tr("Search device or action", "Buscar dispositivo ou ação"))
             .accessible_label(tr("Search device or action", "Buscar dispositivo ou ação")),
         tree(devices, |device| device.id.clone())

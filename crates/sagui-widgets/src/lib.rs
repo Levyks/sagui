@@ -269,14 +269,17 @@ pub mod checkbox;
 pub mod colorpicker;
 pub mod combobox;
 pub mod custom_paint;
-pub mod data;
-pub use data::{Select, select};
+mod fold;
+pub mod select;
 pub use engine::Row;
 pub mod empty_state;
 mod mask;
 pub mod skeleton;
 pub use engine::{IntoSource, Query, Remote, Reply, Sort, remote};
+mod date;
+pub use select::{Choice, OptionState, Select, SelectValue, select, select_of};
 pub mod datepicker;
+pub mod daterange;
 pub mod decorators;
 #[cfg(feature = "devtools")]
 pub mod devtools;
@@ -285,6 +288,7 @@ pub mod dock;
 pub mod drag;
 pub mod drop_zone;
 pub mod dynamic;
+pub mod timeinput;
 // Not yet used by the widgets: select, table and list move onto it next.
 mod edit_command;
 #[allow(dead_code, unused_imports)]
@@ -307,6 +311,7 @@ pub mod image;
 pub mod items;
 pub mod label;
 mod list;
+mod status;
 pub use list::{List, list};
 mod virtual_list;
 mod virtual_rows;
@@ -365,7 +370,9 @@ pub use checkbox::{CheckBox, checkbox};
 pub use colorpicker::{ColorPicker, color_picker};
 pub use combobox::{ComboBox, combo_box};
 pub use custom_paint::{CustomPaint, custom_paint};
+pub use date::{DateValue, SimpleTime};
 pub use datepicker::{DatePicker, SimpleDate, date_picker};
+pub use daterange::{DateRangePicker, date_range_picker};
 pub use decorators::{ControlTemplate, ShadowDecorator, shadow_decorator};
 #[cfg(feature = "devtools")]
 pub use devtools::{DevToolsOverlay, dev_tools_overlay};
@@ -429,6 +436,7 @@ pub use syntax_viewer::{SyntaxViewer, syntax_viewer};
 pub use table::{CellEditor, Column, Table, TableSelection, TableState, table, table_state};
 pub use tabs::{TabControl, TabItem, TabPlacement, tab_control, tab_factory_item, tab_item};
 pub use textbox::{TextBox, text_box};
+pub use timeinput::{TimeInput, time_input};
 pub use toast::{ToastId, ToastRef, Toasts, toasts};
 pub use toggle::{ToggleSwitch, toggle_switch};
 pub use toolbar::{ToolBar, tool_bar, tool_bar_host};
@@ -440,3 +448,11 @@ pub use uniform_grid::{UniformGrid, uniform_grid};
 pub use viewbox::{Stretch, StretchDirection, Viewbox, viewbox};
 pub use window_drag::{WindowDragArea, window_drag_area};
 pub use wrap::{WrapPanel, wrap_panel};
+
+#[cfg(feature = "a11y")]
+pub(crate) fn semantic_key(key: &impl std::hash::Hash) -> String {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hash::hash(key, &mut h);
+    format!("row:{}", h.finish())
+}

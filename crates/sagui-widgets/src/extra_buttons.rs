@@ -76,6 +76,7 @@ fn label_font(variant: ButtonVariant) -> FontSpec {
 }
 
 struct RepeatButtonWidget {
+    fade: crate::button::Fade,
     text_source: TextSource,
     cached_text: String,
     on_click: Option<crate::button::ClickHandler>,
@@ -101,6 +102,7 @@ impl View for RepeatButton {
         let id = {
             tree.insert_widget(
                 RepeatButtonWidget {
+                    fade: Default::default(),
                     text_source: self.text_source,
                     cached_text: String::new(),
                     on_click: self.on_click,
@@ -194,10 +196,13 @@ impl Widget for RepeatButtonWidget {
         } else {
             state
         };
-        let mut style = crate::button::colors(&theme, self.variant, false, held);
-        if state.contains(NodeFlags::DISABLED) {
-            crate::button::disable(&theme, &mut style);
-        }
+        let style = self.fade.style(cx, held, &|s| {
+            let mut style = crate::button::colors(&theme, self.variant, false, s);
+            if s.contains(NodeFlags::DISABLED) {
+                crate::button::disable(&theme, &mut style);
+            }
+            style
+        });
         crate::button::paint_surface(cx, bounds, &style);
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
             crate::chrome::focus_ring(cx, bounds, theme.button.radius);

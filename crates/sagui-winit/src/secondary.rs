@@ -149,7 +149,7 @@ impl WinitAppHandler {
             sec.schedule.failed(&error, &mut sec.tree);
             return;
         }
-        sec.schedule.presented(animating);
+        sec.schedule.presented(animating || sec.tree.is_animating());
         sec.tree.take_dirty_region();
         sec.tree
             .finish_frame(sagui_core::diagnostics::HostFrameTimings {

@@ -107,7 +107,7 @@ pub mod prelude {
     pub use crate::form;
     pub use crate::{column as col, dock, grid, row, stack};
     pub use sagui_core::animation::{
-        AnimatedValue, DiscreteKeyframeTrack, Easing, Keyframe, KeyframeTrack, Lerp,
+        AnimatedValue, DiscreteKeyframeTrack, Easing, Keyframe, KeyframeTrack, Lerp, Transition,
     };
     pub use sagui_core::app::App;
     pub use sagui_core::channel::{SendError, UiSender};
@@ -144,7 +144,8 @@ pub mod prelude {
     pub use sagui_core::style::{
         Accent, Alignment, ButtonTokens, CheckTokens, Colors, ContainerTokens, Density, Dock,
         FloatingTokens, FontFamily, FontSpec, FontWeight, InputTokens, IntoThemeSource, Metrics,
-        RowTokens, TextStyle, Theme, ThemeMode, ThemeSource, Typography, WindowBackdrop,
+        MotionTokens, RowTokens, TextStyle, Theme, ThemeMode, ThemeSource, Typography,
+        WindowBackdrop,
     };
     pub use sagui_core::timer::{Debounced, debounce};
     pub use sagui_core::tree::DragSource;
@@ -189,6 +190,7 @@ pub mod prelude {
         CellEditor, Column, Table, TableSelection, TableState, table, table_state,
     };
     pub use sagui_widgets::{CheckBehavior, CheckSet, CheckState, Tree, TreeLoad, TreeRow, tree};
+    pub use sagui_widgets::{Choice, OptionState, Select, select, select_of};
     pub use sagui_widgets::{Dialog, dialog};
     pub use sagui_widgets::{DialogButtons, dialog_buttons};
     pub use sagui_widgets::{DropEdge, drop_edge, paint_drop_mark};
@@ -203,7 +205,6 @@ pub mod prelude {
     pub use sagui_widgets::{IntoSource, Query, Remote, Reply, Sort, remote};
     pub use sagui_widgets::{List, list};
     pub use sagui_widgets::{ScrollHandle, scroll_handle};
-    pub use sagui_widgets::{Select, select};
     pub use sagui_widgets::{Skeleton, skeleton, skeleton_text};
     pub use sagui_widgets::{ToastId, ToastRef, Toasts, toasts};
     pub use sagui_widgets::{VirtualGrid, VirtualList, virtual_grid, virtual_list};
@@ -235,6 +236,9 @@ pub mod prelude {
     ))]
     pub use crate::AppRunExt as _;
     pub use sagui_widgets::ScrollBehavior;
+    pub use sagui_widgets::{DateRangePicker, date_range_picker};
+    pub use sagui_widgets::{DateValue, SimpleTime};
+    pub use sagui_widgets::{TimeInput, time_input};
     #[cfg(feature = "winit")]
     pub use sagui_winit::RenderBackend;
     #[cfg(all(feature = "winit", feature = "dialogs", not(target_arch = "wasm32")))]

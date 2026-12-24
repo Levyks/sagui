@@ -299,6 +299,8 @@ struct TabControlWidget {
     more: Option<Rect>,
     more_name: String,
     hovered_more: bool,
+    /// Both ends of the underline, along the strip.
+    marker: [sagui_core::animation::Transition; 2],
     hovered_close: bool,
     /// Sizes taken from the theme at the last measure.
     look: TabLook,
@@ -345,6 +347,7 @@ impl<K: 'static> View for TabControl<K> {
                     more: None,
                     more_name: String::new(),
                     hovered_more: false,
+                    marker: Default::default(),
                     hovered_close: false,
                     look: TabLook::default(),
                     strip: Rect::ZERO,
@@ -864,17 +867,8 @@ impl Widget for TabControlWidget {
                 }
                 if active && self.enabled[i] {
                     match self.style {
-                        TabStyle::Underline => {
-                            let mut marker = edge(strip, 2.);
-                            if self.vertical() {
-                                marker.y0 = rect.y0 + look.space;
-                                marker.y1 = rect.y1 - look.space;
-                            } else {
-                                marker.x0 = rect.x0 + look.pad;
-                                marker.x1 = (rect.x1 - look.pad).max(marker.x0);
-                            }
-                            cx.fill_rect(marker, c.accent);
-                        }
+                        // Drawn once, after the headers: it slides between them.
+                        TabStyle::Underline => {}
                         TabStyle::Pill => cx.fill_rounded_rect(pill, c.selection),
                         TabStyle::Card => {
                             // A card open towards the page it belongs to.
@@ -903,6 +897,30 @@ impl Widget for TabControlWidget {
                 }
                 // A squeezed header must not ink over its neighbours.
                 cx.with_clip(rect, |cx| self.paint_header(cx, i, rect));
+            }
+            let chosen = self.cached_selected;
+            if self.style == TabStyle::Underline
+                && let Some(&rect) = self.full_rects.get(chosen)
+                && self.enabled[chosen]
+            {
+                let mut marker = edge(strip, 2.);
+                let origin = if self.vertical() { strip.y0 } else { strip.x0 };
+                let (near, far) = if self.vertical() {
+                    (rect.y0 + look.space, rect.y1 - look.space)
+                } else {
+                    let near = rect.x0 + look.pad;
+                    (near, (rect.x1 - look.pad).max(near))
+                };
+                let [near, far] = [(0, near), (1, far)].map(|(end, at)| {
+                    let slide = theme.motion.slide;
+                    origin + self.marker[end].toward(cx, chosen as u32, at - origin, slide)
+                });
+                if self.vertical() {
+                    (marker.y0, marker.y1) = (near, far);
+                } else {
+                    (marker.x0, marker.x1) = (near, far);
+                }
+                cx.fill_rect(marker, c.accent);
             }
         });
         if let Some(reorder) = &self.reorder {

@@ -595,6 +595,9 @@ pub struct PaintCx<'a> {
     dpi_scale: f64,
     theme: &'a Theme,
     diagnostics: &'a crate::diagnostics::FramePerformanceStats,
+    /// The tree's time, or `None` where nothing moves.
+    clock: Option<web_time::Duration>,
+    moving: bool,
 }
 
 impl<'a> PaintCx<'a> {
@@ -604,7 +607,38 @@ impl<'a> PaintCx<'a> {
             dpi_scale,
             theme: &DEFAULT_THEME,
             diagnostics: &EMPTY_STATS,
+            clock: None,
+            moving: false,
         }
+    }
+
+    /// The tree's time and whether it lets things move.
+    pub(crate) fn with_clock(mut self, now: web_time::Duration, motion: bool) -> Self {
+        self.clock = motion.then_some(now);
+        self
+    }
+
+    /// Whether this paint asked for another frame.
+    pub(crate) fn is_moving(&self) -> bool {
+        self.moving
+    }
+
+    /// The time on the tree's clock. Zero with reduced motion.
+    pub fn now(&self) -> web_time::Duration {
+        self.clock.unwrap_or_default()
+    }
+
+    /// How far a movement that started at `since` and lasts `duration` has got,
+    /// from 0 to 1. Below 1 the widget is painted again on the next frame. It is
+    /// always 1 with reduced motion. See [`Transition`](crate::animation::Transition).
+    pub fn progress(&mut self, since: web_time::Duration, duration: web_time::Duration) -> f64 {
+        let Some(now) = self.clock else { return 1.0 };
+        let elapsed = now.saturating_sub(since);
+        if elapsed >= duration {
+            return 1.0;
+        }
+        self.moving = true;
+        elapsed.as_secs_f64() / duration.as_secs_f64()
     }
 
     pub fn with_theme(list: &'a mut RenderList, dpi_scale: f64, theme: &'a Theme) -> Self {
@@ -613,6 +647,8 @@ impl<'a> PaintCx<'a> {
             dpi_scale,
             theme,
             diagnostics: &EMPTY_STATS,
+            clock: None,
+            moving: false,
         }
     }
 

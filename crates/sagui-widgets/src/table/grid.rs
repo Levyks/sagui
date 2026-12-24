@@ -1,5 +1,6 @@
 //! The table widget: state shared by its parts, and how the pieces react to
 //! the source, the layout and input. Not generic.
+use super::column::Marks;
 use super::column::{Kind, Spec, Width};
 use super::layout::{Columns, Lines, Wish, Zone};
 use super::model::{Model, Mounted};
@@ -92,7 +93,6 @@ pub(crate) struct Words {
     pub empty: String,
     pub loading: String,
     pub failed: String,
-    pub retry: String,
     #[cfg_attr(not(feature = "a11y"), allow(dead_code))]
     pub select_all: String,
 }
@@ -104,7 +104,6 @@ impl Words {
             empty: text(Message::NoItems),
             loading: text(Message::Loading),
             failed: text(Message::LoadFailed),
-            retry: text(Message::Retry),
             select_all: text(Message::SelectAll),
         }
     }
@@ -116,7 +115,7 @@ pub(crate) struct Slots {
     pub empty: Option<Rc<dyn Fn() -> AnyView>>,
     pub loading: Option<Rc<dyn Fn() -> AnyView>>,
     #[allow(clippy::type_complexity)]
-    pub error: Option<Rc<dyn Fn(String, Rc<dyn Fn()>) -> AnyView>>,
+    pub failed: Option<Rc<dyn Fn(String, Rc<dyn Fn()>) -> AnyView>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -188,8 +187,8 @@ pub(crate) struct Core {
     pub has_footer: bool,
     pub footers: Vec<Total>,
     pub group_footers: Vec<Vec<Total>>,
-    /// Widths of the built-in texts over an empty body: message and retry.
-    pub slot_widths: (f64, f64),
+    /// Width of the built-in text over an empty body.
+    pub slot_width: f64,
 
     pub cursor: Option<At>,
     /// The declared column of the cell cursor.
@@ -208,6 +207,9 @@ pub(crate) struct Core {
     pub bounds: Rect,
     pub header: Rect,
     pub body: Rect,
+    /// Under the rows, for a later page that failed.
+    pub strip: Rect,
+    pub marks: Rc<std::cell::Cell<Marks>>,
     pub footer: Rect,
 }
 
@@ -487,18 +489,6 @@ impl Core {
             _ => None,
         }
     }
-
-    /// The strip over the last rows that reports a failed page.
-    pub fn failure_strip(&self) -> Option<Rect> {
-        (self.rows > 0 && self.failure().is_some()).then(|| {
-            Rect::new(
-                self.body.x0,
-                (self.body.y1 - self.look.row).max(self.body.y0),
-                self.body.x1,
-                self.body.y1,
-            )
-        })
-    }
 }
 
 /// Behaviour that a table only has when asked for, so that applications that do
@@ -524,6 +514,11 @@ pub(crate) trait Plugin {
     fn paint(&self, _table: &Inner, _cx: &mut PaintCx<'_>) {}
     #[cfg(feature = "a11y")]
     fn semantics(&self, _table: &Inner, _nodes: &mut Vec<sagui_core::tree::SemanticChild>) {}
+    /// The cell a view this plugin mounted is in.
+    #[cfg(feature = "a11y")]
+    fn cell_of(&self, _node: NodeId) -> Option<(u64, usize)> {
+        None
+    }
     fn has_pending(&self) -> bool {
         false
     }
@@ -758,19 +753,26 @@ impl Inner {
         });
     }
 
-    fn areas(&mut self, bounds: Rect) {
+    fn areas(&mut self, bounds: Rect, slot_height: f64) {
         let core = &mut self.core;
         let inner = bounds.inset(-1.);
         let inset = core.look.inset.min(inner.width() / 2.);
         let top = (inner.y0 + core.look.header).min(inner.y1);
-        let footer = if core.has_footer {
+        // Totals of no rows are only an empty strip.
+        let footer = if core.has_footer && core.rows > 0 {
             (inner.y1 - core.look.row).max(top)
         } else {
             inner.y1
         };
+        let strip = if core.rows > 0 && slot_height > 0. {
+            (footer - slot_height - 2. * core.look.pad).max(top)
+        } else {
+            footer
+        };
         core.bounds = bounds;
         core.header = Rect::new(inner.x0 + inset, inner.y0, inner.x1 - inset, top);
-        core.body = Rect::new(inner.x0 + inset, top, inner.x1 - inset, footer);
+        core.body = Rect::new(inner.x0 + inset, top, inner.x1 - inset, strip);
+        core.strip = Rect::new(inner.x0 + inset, strip, inner.x1 - inset, footer);
         core.footer = Rect::new(inner.x0 + inset, footer, inner.x1 - inset, inner.y1);
     }
 
@@ -1053,13 +1055,15 @@ impl Inner {
         self.retained = kept;
     }
 
-    fn arrange_slot(&mut self, cx: &mut TreeLayoutCx<'_>) {
-        let state = self.core.slot();
-        let body = self.core.body;
+    /// Mounts and measures the view that stands for the state, if there is one.
+    fn prepare_slot(&mut self, cx: &mut TreeLayoutCx<'_>, bounds: Rect) -> Option<(NodeId, Size)> {
+        // Rows that are there stay; a later page that failed goes under them.
+        let state = self.core.slot().or_else(|| {
+            matches!(self.core.status, Status::Failed(_))
+                .then(|| SlotState::Failed(self.core.failure().unwrap_or_default()))
+        });
         let previous = self.slot_view.take();
-        let Some(state) = state else {
-            return;
-        };
+        let state = state?;
         let node = match previous {
             Some((old, node)) if old == state => Some(node),
             _ => match &state {
@@ -1071,24 +1075,42 @@ impl Inner {
                     let view = view.clone();
                     cx.mount_child(|| view())
                 }),
-                SlotState::Failed(_) => self.slots.error.as_ref().map(|view| {
-                    let view = view.clone();
+                SlotState::Failed(_) => {
+                    let view = self.slots.failed.clone();
                     let message = self.core.failure().unwrap_or_default();
-                    let retry = self.core.state;
-                    cx.mount_child(|| view(message, Rc::new(move || retry.retry())))
-                }),
+                    let table = self.core.state;
+                    let retry: Rc<dyn Fn()> = Rc::new(move || table.retry());
+                    let gap = f64::from(cx.theme().metrics.gap_label);
+                    Some(match view {
+                        Some(view) => cx.mount_child(|| view(message, retry)),
+                        None => {
+                            cx.mount_child(|| crate::status::default_failed(message, retry, gap))
+                        }
+                    })
+                }
             },
+        }?;
+        let size = cx.measure_child(node, BoxConstraints::loose(bounds.size()));
+        self.slot_view = Some((state, node));
+        Some((node, size))
+    }
+
+    fn arrange_slot(&mut self, cx: &mut TreeLayoutCx<'_>, slot: Option<(NodeId, Size)>) {
+        let Some((node, size)) = slot else {
+            return;
         };
-        if let Some(node) = node {
-            let size = cx.measure_child(node, BoxConstraints::loose(body.size()));
-            let origin = Point::new(
-                body.center().x - size.width / 2.,
-                body.center().y - size.height / 2.,
-            );
-            cx.arrange_child(node, Rect::from_origin_size(origin, size));
-            self.children.push((node, body));
-            self.slot_view = Some((state, node));
-        }
+        // In the body, or in the strip below the rows.
+        let area = if self.core.rows == 0 {
+            self.core.body
+        } else {
+            self.core.strip
+        };
+        let origin = Point::new(
+            area.center().x - size.width / 2.,
+            area.center().y - size.height / 2.,
+        );
+        cx.arrange_child(node, Rect::from_origin_size(origin, size));
+        self.children.push((node, area));
     }
 
     /// Whether the built-in text for an empty body is drawn.
@@ -1100,7 +1122,7 @@ impl Inner {
         let text = match &state {
             SlotState::Empty => self.core.words.empty.clone(),
             SlotState::Loading => self.core.words.loading.clone(),
-            SlotState::Failed(_) => self.core.failure().unwrap_or_default(),
+            SlotState::Failed(_) => return None,
         };
         Some((state, text))
     }
@@ -1143,15 +1165,9 @@ impl Inner {
         {
             *width = cx.measure_text_styled(text, core.look.font, &font).width;
         }
-        let message = self
-            .slot_text()
-            .map(|(_, text)| text)
-            .or_else(|| self.core.failure());
-        self.core.slot_widths = (
-            message.map_or(0., |t| cx.measure_text(&t, self.core.look.font).width),
-            cx.measure_text(&self.core.words.retry, self.core.look.font)
-                .width,
-        );
+        let message = self.slot_text().map(|(_, text)| text);
+        self.core.slot_width =
+            message.map_or(0., |t| cx.measure_text(&t, self.core.look.font).width);
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, bounds: Rect) {
@@ -1166,7 +1182,8 @@ impl Inner {
             self.core.auto.iter_mut().for_each(|w| *w = None);
         }
         self.core.look.text = probe.height;
-        self.areas(bounds);
+        let slot = self.prepare_slot(cx, bounds);
+        self.areas(bounds, slot.map_or(0., |(_, size)| size.height));
         let before = self.core.scroll;
         let restored = self.core.link.restore(&mut self.core.scroll);
         let reanchor = self.reanchor;
@@ -1205,7 +1222,7 @@ impl Inner {
         }
         self.save_position();
         self.headings(cx);
-        self.arrange_slot(cx);
+        self.arrange_slot(cx, slot);
         self.measure_extras(cx);
         self.want_rows();
         let max = self.core.max_offset();
@@ -1406,6 +1423,8 @@ impl Widget for TableWidget {
 
     fn localization_changed(&mut self, localization: &Localization) {
         self.inner.core.words = Words::read(localization);
+        self.inner.core.marks.set(Marks::of(localization));
+        self.inner.fitted.clear();
     }
 
     fn child_clip(&self, _: Rect, index: usize) -> Option<ChildClip> {
@@ -1418,10 +1437,9 @@ impl Widget for TableWidget {
     fn hit_test_overlay(&self, _: Rect, p: Point) -> bool {
         let inner = &self.inner;
         let body = inner.core.body;
-        inner.core.failure_strip().is_some_and(|r| r.contains(p))
-            || inner
-                .vbar
-                .hit_track(body, p, inner.core.scroll.y, inner.core.height_of_content())
+        inner
+            .vbar
+            .hit_track(body, p, inner.core.scroll.y, inner.core.height_of_content())
             || inner.hbar.hit_track(
                 body,
                 p,
@@ -1537,6 +1555,20 @@ impl Widget for TableWidget {
             plugin.semantics(&self.inner, &mut nodes);
         }
         nodes
+    }
+
+    #[cfg(feature = "a11y")]
+    fn semantic_parent(&self, child: NodeId) -> Option<String> {
+        let cell = self
+            .inner
+            .mounted
+            .iter()
+            .find_map(|(&cell, mounted)| (mounted.node == child).then_some(cell))
+            .or_else(|| self.plugins.iter().find_map(|p| p.cell_of(child)));
+        cell.map(|(token, column)| match column {
+            DETAIL => format!("r:{token}"),
+            column => format!("r:{token}/{column}"),
+        })
     }
 
     #[cfg(feature = "a11y")]
