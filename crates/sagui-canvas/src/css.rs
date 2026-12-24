@@ -23,12 +23,21 @@ pub fn system_families(family: Option<&str>, app_font: Option<&str>) -> String {
 }
 
 /// A CSS `font` shorthand.
-pub fn font(system: &str, family: &FontFamily, weight: FontWeight, size: f64) -> String {
+pub fn font(
+    system: &str,
+    family: &FontFamily,
+    weight: FontWeight,
+    italic: bool,
+    size: f64,
+) -> String {
     let weight = match weight {
         FontWeight::Normal => 400,
         FontWeight::Semibold => 600,
         FontWeight::Bold => 700,
     };
+    // The browser slants a family with no italic face.
+    let style = if italic { "italic " } else { "" };
+    let weight = format_args!("{style}{weight}");
     match family {
         FontFamily::System => format!("{weight} {size}px {system}"),
         FontFamily::Monospace => format!("{weight} {size}px {MONO}"),
@@ -128,7 +137,7 @@ mod tests {
 
     #[test]
     fn font_shorthand_carries_weight_size_and_family() {
-        let shorthand = |family: &FontFamily, weight, size| font("x", family, weight, size);
+        let shorthand = |family: &FontFamily, weight, size| font("x", family, weight, false, size);
         assert_eq!(
             shorthand(&FontFamily::System, FontWeight::Semibold, 13.5),
             "600 13.5px x"
@@ -141,6 +150,13 @@ mod tests {
             shorthand(&FontFamily::named("A \"B\""), FontWeight::Normal, 10.0),
             "400 10px \"A \\\"B\\\"\",x"
         );
+    }
+
+    #[test]
+    fn italic_leads_the_shorthand_and_keeps_weight_and_family() {
+        let font = |italic| font("x", &FontFamily::System, FontWeight::Bold, italic, 12.0);
+        assert_eq!(font(true), "italic 700 12px x");
+        assert_eq!(font(false), "700 12px x");
     }
 
     #[test]

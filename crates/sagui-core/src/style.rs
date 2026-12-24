@@ -34,16 +34,31 @@ impl FontFamily {
     }
 }
 
-/// Combined font family + weight specification.
+/// Combined font family, weight and italic specification.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct FontSpec {
     pub family: FontFamily,
     pub weight: FontWeight,
+    /// Slanted text. Default `false`. A backend uses the family's italic face,
+    /// or slants the upright one when there is none. The slant may reach a
+    /// little past the measured advance, so custom widgets that draw it should
+    /// leave room at the end.
+    pub italic: bool,
 }
 
 impl FontSpec {
     pub const fn new(family: FontFamily, weight: FontWeight) -> Self {
-        Self { family, weight }
+        Self {
+            family,
+            weight,
+            italic: false,
+        }
+    }
+
+    /// The same font, slanted.
+    pub const fn italic(mut self) -> Self {
+        self.italic = true;
+        self
     }
 }
 

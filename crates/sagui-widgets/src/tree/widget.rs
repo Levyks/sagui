@@ -826,10 +826,7 @@ impl TreeWidget {
         } else {
             theme.typography.body.weight
         };
-        FontSpec {
-            weight,
-            ..Default::default()
-        }
+        FontSpec::new(Default::default(), weight)
     }
 
     /// Shortens the label of `i` to `width`, or keeps the one from `before`.

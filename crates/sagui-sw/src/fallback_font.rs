@@ -14,6 +14,7 @@ pub(crate) fn draw_fallback_text(
     dpi_scale: f64,
     clip: (i32, i32, i32, i32),
     color: Color,
+    italic: bool,
 ) {
     let adv_logical = char_advance(font_size);
     let px_size = (font_size * dpi_scale).max(7.0);
@@ -38,11 +39,17 @@ pub(crate) fn draw_fallback_text(
             if mask == 0 {
                 continue;
             }
+            // One pixel to the right for every five up.
+            let lean = if italic {
+                (6 - ry as i32) * cell / 5
+            } else {
+                0
+            };
             for rx in 0..5 {
                 if (mask & (1 << (4 - rx))) == 0 {
                     continue;
                 }
-                let px0 = gx + rx * cell;
+                let px0 = gx + rx * cell + lean;
                 let py0 = base_y + ry as i32 * cell;
                 for dy in 0..cell {
                     let py = py0 + dy;
