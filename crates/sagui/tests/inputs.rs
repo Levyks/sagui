@@ -43,6 +43,14 @@ fn description(ui: &mut TestApp, label: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Goes into the field and out again: "required" waits for that outside a form.
+#[cfg(feature = "locale-pt-br")]
+fn visit(ui: &mut TestApp, label: &str) {
+    ui.input(label).click();
+    // A press on the empty space under the fields.
+    ui.click_at(Point::new(5.0, 250.0));
+}
+
 fn is_invalid(ui: &mut TestApp, label: &str) -> bool {
     ui.input(label).resolve().node.invalid() == Some(Invalid::True)
 }
@@ -475,6 +483,7 @@ fn built_in_and_message_errors_follow_the_locale() {
                     }))),
             ]
         });
+    visit(&mut ui, "Nome");
     ui.expect_text("Este campo é obrigatório");
     ui.expect_text("locale pt-BR");
 }
@@ -594,6 +603,7 @@ fn the_derived_required_rule_follows_the_locale() {
                     .validation_error(move || account.with(|a| a.field_error("name")))
             ]
         });
+    visit(&mut ui, "Nome");
     ui.expect_text("Este campo é obrigatório");
 }
 
@@ -713,6 +723,7 @@ fn a_validated_signal_can_name_a_message() {
     let mut ui = TestApp::builder()
         .locale(packs::brazilian_portuguese())
         .mount(|| col![text_input(&name).label("Nome")]);
+    visit(&mut ui, "Nome");
     ui.expect_text("Este campo é obrigatório");
 }
 
