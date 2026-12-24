@@ -340,6 +340,8 @@ A rule may return any error that converts into `ValidationError`: a `&str`, a `S
 | `PaneDisplayMode::Auto`, `LeftMinimal`, `LeftCompact` | | `Auto` shows the pane beside the page when wide, icons when medium and only the pane button when narrow; then the pane opens over the page, as in `LeftMinimal`. The button of `LeftCompact` unfolds the pane. |
 | Removed focus | Tab started again from the top | nothing is focused, and Tab goes on from where the control was |
 | Scrolling | | a `scroll_viewer` with nothing focusable inside is a Tab stop; arrows, Page keys, Home and End scroll it |
+| `.h_align(…)` on a child of a column | no effect unless the column stretched it | places the child in the width of the column at its own size, also in a column with another `.align(…)` |
+| Scroll bars | drawn over the content | while a bar is shown, `scroll_viewer`, `virtual_list` and `virtual_grid` give their content the width (or height) beside it, so it wraps and aligns there and a grid may show one column less; a view as large as its content grows by the bar. Remove room you left by hand. `.overlay_scrollbars(true)` keeps the old layout, for pictures and other content that runs to the edges. Lists, tables, trees and text boxes are unchanged. |
 | Closable tabs | | Delete closes the selected one, and a middle click the one whose header is under the pointer |
 | Removing the selected tab | the first tab was selected | the tab that took its place is selected, or the last if it was at the end; a selection you set in the same update wins |
 | Popups | | Tab goes from the anchor into a popup that has something to focus; past its end the popup closes |
@@ -644,3 +646,7 @@ fn lazy() -> impl View {
 - **Editable combo box.** `.editable(true)` chose an item whose name was typed in full when the field lost focus. `select(…).search()` chooses only on Enter or a click.
 - **`sagui_widgets::metrics`.** Its `CONTROL_FONT_SIZE` and `CONTROL_PADDING_Y` served the old controls. Take sizes from the theme: `theme.metrics.control_height` and `theme.typography`.
 - **Tabs.** `tab_control` is not a data control and stays.
+- **Toasts over dialogs.** While a modal popup is open, toasts that would lie over it now wait until there is room.
+- **Suggestions.** `.suggestions(..)` no longer opens when the only suggestion is exactly the text.
+- **Growing boxes.** A `.rows(..)` box has less room above and below its text; one row is as high as an input.
+- **Too narrow.** `segmented`, a horizontal `radio_group`, `button_group` and `breadcrumbs` given less width than their texts cut them with an ellipsis; 0.4 drew past their edge. `expect_no_overflow()` now fails for one too narrow even for that.

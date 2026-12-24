@@ -1,5 +1,5 @@
-//! The whole text of a cell or header that was cut short, shown after the
-//! pointer rests on it.
+//! The whole text of a cell, header or option that was cut short, shown after
+//! the pointer rests on it.
 use super::column::Kind;
 use super::grid::{Inner, Line, Plugin};
 use super::header;
@@ -67,7 +67,40 @@ impl Tip {
         })
     }
 
-    fn hide(&mut self, cx: &mut Cx<'_>) {
+    /// The pointer is on `found`, a cut text and where it is, or on none.
+    pub fn over(&mut self, cx: &mut Cx<'_>, found: Option<((Option<usize>, usize), String, Rect)>) {
+        match found {
+            Some((at, text, anchor)) => {
+                if self.at != Some(at) {
+                    self.hide(cx);
+                    self.at = Some(at);
+                    self.text = text;
+                    self.anchor = anchor;
+                    self.wait.call();
+                }
+            }
+            None => self.hide(cx),
+        }
+    }
+
+    /// The wait is over and [`open`](Self::open) has not been called.
+    pub fn is_due(&self) -> bool {
+        self.due.get()
+    }
+
+    pub fn open(&mut self, cx: &mut Cx<'_>) {
+        if self.due.take() && self.at.is_some() {
+            let popup = cx
+                .popup(TipText(self.text.clone()))
+                .anchor(Anchor::Rect(self.anchor))
+                .side(Side::Bottom)
+                .focus(PopupFocus::None)
+                .open();
+            self.open = Some(popup);
+        }
+    }
+
+    pub fn hide(&mut self, cx: &mut Cx<'_>) {
         self.at = None;
         self.due.set(false);
         self.wait.cancel();
@@ -86,18 +119,7 @@ impl Plugin for Tip {
         _: NodeFlags,
     ) -> Option<Propagation> {
         match *event {
-            Event::PointerMove { pos, .. } => match Self::find(table, pos) {
-                Some((at, text, anchor)) => {
-                    if self.at != Some(at) {
-                        self.hide(cx);
-                        self.at = Some(at);
-                        self.text = text;
-                        self.anchor = anchor;
-                        self.wait.call();
-                    }
-                }
-                None => self.hide(cx),
-            },
+            Event::PointerMove { pos, .. } => self.over(cx, Self::find(table, pos)),
             Event::PointerLeave
             | Event::PointerDown { .. }
             | Event::PointerWheel { .. }
@@ -108,19 +130,11 @@ impl Plugin for Tip {
     }
 
     fn has_pending(&self) -> bool {
-        self.due.get()
+        self.is_due()
     }
 
     fn pending(&mut self, _: &mut Inner, cx: &mut Cx<'_>) {
-        if self.due.take() && self.at.is_some() {
-            let popup = cx
-                .popup(TipText(self.text.clone()))
-                .anchor(Anchor::Rect(self.anchor))
-                .side(Side::Bottom)
-                .focus(PopupFocus::None)
-                .open();
-            self.open = Some(popup);
-        }
+        self.open(cx);
     }
 }
 

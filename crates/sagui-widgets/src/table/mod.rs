@@ -22,7 +22,7 @@ mod search;
 #[cfg(feature = "a11y")]
 mod semantics;
 mod state;
-mod tip;
+pub(crate) mod tip;
 
 pub use column::Column;
 pub use edit::CellEditor;
@@ -501,7 +501,14 @@ fn assemble(
 
     let id = core.id.clone();
     let inner = Inner::new(core, model, parts.slots, waker);
-    let node = tree.insert_widget(TableWidget { inner, plugins }, Default::default());
+    let node = tree.insert_widget(
+        TableWidget {
+            inner,
+            plugins,
+            clicks: Default::default(),
+        },
+        Default::default(),
+    );
     id.set(node);
     parts.modifiers.apply(tree, node)
 }

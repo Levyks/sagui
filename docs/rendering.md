@@ -1,13 +1,30 @@
-# Rendering in sagui 0.4
+# Rendering in sagui 0.5
 
-The default desktop build uses software rendering. Enable only the backends you intend to ship. When multiple are enabled, automatic selection tries Canvas (in the browser), Direct2D, GDI, wgpu, then software, skipping unavailable targets. An explicit `run_with_backend` request tries only that backend. Check the renderer actually selected with `UiTree::backend_name()` in the running host. Renderer creation and fallback failures are reported by the host.
+The default desktop build uses software rendering. Enable only the backends you intend to ship. When multiple are enabled, automatic selection tries Canvas (in the browser), Direct2D, GDI, wgpu, then software, skipping unavailable targets. An explicit `run_with_backend` request tries only that backend.
+
+## When a backend fails
+
+A backend which cannot start is skipped. One which stops working while the app runs, after a driver reset or in a remote session, gets three retries of the frame and is then made anew for that window. If it gives up again within 30 seconds, every window moves on to the next backend of the order, with that backend's text measurer. The app is not rebuilt, so focus, scroll positions, open popups and a text composition stay. Layout can shift a little, since fonts measure differently. The host never goes back to an earlier backend. When all have failed, it tries one every two seconds, and whenever the window has to be drawn after a resize. An explicit `run_with_backend` backend is made anew and then retried in the same way.
+
+Log this with `App::on_backend`. It is called at start with the backend in use, again on each change with the reason, once when every backend has failed, and when drawing works again. The host also writes to stderr, which nobody sees in a program built with `windows_subsystem = "windows"`.
+
+```rust
+use sagui::prelude::*;
+
+let app = App::new().on_backend(|backend, reason| match reason {
+    Some(reason) => eprintln!("drawing with {backend}: {reason}"),
+    None => eprintln!("drawing with {backend}"),
+});
+```
+
+A widget's event handler can read the same name with `Cx::backend_name`.
 
 | Feature | Targets | Presentation and capture |
 | --- | --- | --- |
 | `sw` | Windows, Linux, macOS and browser canvas | Retained CPU pixmap. Copies changed pixels when the destination has the preceding frame. The portable reference for snapshots. |
 | `canvas` | Browser (`wasm32`) | The browser's Canvas 2D context. Clips to the damaged area and skips commands outside it; a resize redraws everything. Text is measured and drawn by the browser. See [the browser guide](wasm.md). |
 | `gdi` | Windows | Retained DIB, GDI+ shapes, native ClearType text. `pixels_bgra()` flushes pending drawing. Treat the spare byte of opaque window pixels as unspecified. |
-| `d2d` | Windows | Direct2D and DirectWrite. Replays the complete list because the window target can discard its contents. |
+| `d2d` | Windows | Direct2D and DirectWrite. Replays the complete list because the window target can discard its contents. To render without a window, enable `d2d-offscreen` and use `D2dRenderer::offscreen` and `pixels_bgra()`. |
 | `wgpu` | Supported desktop adapters | Full-frame GPU rendering. For windowless tests, `WgpuRenderer::new_headless` and `readback()` return an offscreen target and tightly packed premultiplied RGBA8 pixels. Readback waits for GPU completion. |
 | `headless` | Windowless | Command recording and semantic queries. Enable `pixels` for software PNG output. |
 
@@ -36,9 +53,9 @@ A frame with these settings has a 320 × 160 logical viewport. A native presente
 - `Invalid` identifies malformed input such as an unpaired clip or truncated RGBA buffer. Correct the command stream.
 - `Unsupported` identifies a capability or size limit. For instance, an individual GPU texture must fit the adapter's maximum 2D dimension.
 - `Retry` requests a full repaint after a transient failure.
-- `TargetLost` requires a new target. The window host discards the old wgpu device and surface and rebuilds them on the next submission. An outdated swap chain only needs reconfiguration.
+- `TargetLost` requires a new target. The window host discards the old wgpu device and surface and rebuilds them on the next submission. An outdated swap chain only needs reconfiguration. A target which stays lost counts as [a failed backend](#when-a-backend-fails).
 - `Occluded` means the host should wait for visibility before trying again.
-- `Failed` indicates a failure that retrying the same frame alone cannot resolve.
+- `Failed` indicates a failure that retrying the same frame alone cannot resolve. The window host makes the renderer anew at once.
 
 Custom renderers may implement `FrameRenderer` directly. Low-level recorders and drawing contexts implementing `Renderer` receive a blanket implementation which validates a frame before `begin_frame_dirty`, `replay`, `end_frame` and `frame_status`. Calling the phases manually bypasses validation.
 

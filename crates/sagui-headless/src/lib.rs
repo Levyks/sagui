@@ -1,6 +1,9 @@
 //! Headless test harness, deterministic virtual clock, and command-stream recorder for `sagui`.
 
 mod builder;
+mod clipboard;
+#[doc(hidden)]
+pub use clipboard::set_files_on;
 #[cfg(feature = "a11y")]
 mod query;
 #[cfg(feature = "a11y")]
@@ -17,6 +20,7 @@ pub type TestApp = TestHarness;
 #[cfg(feature = "pixels")]
 mod pixels;
 
+use clipboard::TestClipboard;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, Modifiers, MouseButton};
 use sagui_core::geometry::{Point, Rect, Size};
@@ -117,7 +121,9 @@ impl TaskQueue {
 
 impl TestHarness {
     pub fn new(root: impl View) -> Self {
-        Self::with_tree(root, UiTree::new())
+        let mut tree = UiTree::new();
+        tree.set_clipboard(TestClipboard::default());
+        Self::with_tree(root, tree)
     }
 
     /// Builds and renders a view using an explicit locale.
@@ -503,6 +509,19 @@ impl TestHarness {
 
     pub fn clipboard_text(&mut self) -> Option<String> {
         self.tree.clipboard_mut().get_text()
+    }
+
+    /// The files last put on the clipboard with `Cx::clipboard_set_files`, if
+    /// they are still there.
+    pub fn clipboard_files(&mut self) -> Vec<std::path::PathBuf> {
+        let data = self.tree.clipboard_mut().get_data();
+        let names = data.get_bytes(clipboard::FILES);
+        names.map_or_else(Vec::new, |names| {
+            names
+                .split(|&b| b == 0)
+                .map(|name| String::from_utf8_lossy(name).into_owned().into())
+                .collect()
+        })
     }
 
     pub fn set_clipboard_text(&mut self, text: &str) {

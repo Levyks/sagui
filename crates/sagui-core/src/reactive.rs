@@ -712,6 +712,15 @@ pub fn observe_writes(callback: impl Fn() + 'static) -> SignalObserver {
 }
 
 impl<T: 'static> ReadSignal<T> {
+    /// Tracked revision for detecting changes without cloning the value.
+    pub fn revision(self) -> u64 {
+        self.with(|_| RUNTIME.with(|rt| rt.borrow().signals[self.id].version))
+    }
+
+    pub fn is_alive(self) -> bool {
+        RUNTIME.with(|rt| rt.borrow().signals.contains_key(self.id))
+    }
+
     /// Registers a callback for writes to this state signal. The callback runs synchronously
     /// after releasing the runtime borrow, so it can wake a waiting event loop. The returned
     /// guard must be retained to keep observing the signal.
@@ -819,6 +828,23 @@ impl<T: 'static> Memo<T> {
         T: Clone,
     {
         self.with(Clone::clone)
+    }
+
+    /// Reads the value without registering a reactive dependency.
+    pub fn get_untracked(self) -> T
+    where
+        T: Clone,
+    {
+        untracked(|| self.get())
+    }
+
+    /// Tracked revision for detecting changes without cloning the value.
+    pub fn revision(self) -> u64 {
+        self.with(|_| RUNTIME.with(|rt| rt.borrow().signals[self.id].version))
+    }
+
+    pub fn is_alive(self) -> bool {
+        RUNTIME.with(|rt| rt.borrow().signals.contains_key(self.id))
     }
 }
 

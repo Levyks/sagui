@@ -1056,3 +1056,162 @@ fn mixed_numbers_and_text_have_no_sort_cycles() {
         }
     }
 }
+
+/// Inserts, removals, refills, renames, filtering, searching, sorting and
+/// selection in a random order, checked after each step against doing the same
+/// to a plain list.
+#[test]
+fn random_changes_agree_with_a_plain_list() {
+    for seed in 1..=40u64 {
+        random_changes(seed);
+    }
+}
+
+fn random_changes(seed: u64) {
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let mut below = move |n: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % n) as usize
+    };
+    let mut host = Host::new();
+    let model = signal(items(&["b", "a", "d", "ab"]));
+    let engine = engine(&mut host, model);
+    let chosen = signal(HashSet::<u32>::new());
+    let mut selector = Selector::new(Selection::Set(chosen.bind()));
+    engine.set_matcher(Some(Rc::new(|i: &Item, text: &str| i.name.contains(text))));
+    engine.set_disabled(Some(Rc::new(|i: &Item| i.name.starts_with('d'))));
+    let _ = engine.take_changes();
+
+    let (mut filter, mut text, mut sort) = (false, "", None::<bool>);
+    let mut expected_chosen = HashSet::<u32>::new();
+    let mut known: HashSet<u32> = (1..=4).collect();
+    let mut next = 5u32;
+    // A list filled from empty lists nothing as inserted: nothing is mounted.
+    let mut emptied = false;
+    let name = |n: usize| ["a", "b", "c", "d", "ab", "bc", "da", "cab"][n];
+    for step in 0..120 {
+        let at = model.with(Vec::len);
+        let what = below(11);
+        match what {
+            0 | 1 => {
+                let new = item(next, name(below(8)));
+                next += 1;
+                let to = below(at as u64 + 1);
+                model.update(|m| m.insert(to, new));
+            }
+            2 if at > 0 => {
+                let from = below(at as u64);
+                model.update(|m| drop(m.remove(from)));
+            }
+            // A refill that keeps some items and brings others.
+            3 => {
+                let mut new: Vec<Item> =
+                    model.with(|m| m.iter().filter(|_| below(2) == 0).cloned().collect());
+                for _ in 0..below(4) {
+                    new.push(item(next, name(below(8))));
+                    next += 1;
+                }
+                if below(2) == 0 {
+                    new.reverse();
+                }
+                model.set(new);
+            }
+            4 if at > 0 => {
+                let (which, to) = (below(at as u64), name(below(8)));
+                model.update(|m| m[which].name = to.to_owned());
+            }
+            5 => {
+                filter = !filter;
+                engine.set_filter(
+                    filter.then(|| Rc::new(|i: &Item| i.name != "a") as Rc<dyn Fn(&Item) -> bool>),
+                );
+            }
+            6 => {
+                text = ["", "a", "b", "ab"][below(4)];
+                engine.set_text(text);
+            }
+            7 => {
+                sort = [None, Some(false), Some(true)][below(3)];
+                engine.set_sort(sort.map_or_else(Vec::new, |descending| {
+                    vec![sorter("name", descending, by_name(&Rc::new(Cell::new(0))))]
+                }));
+            }
+            8 | 9 => {
+                let rows = engine.with(|rows| rows.len());
+                if rows > 0 {
+                    let row = below(rows as u64);
+                    engine.with(|rows| selector.choose(&rows, row, what == 8, false));
+                    let (id, enabled) =
+                        engine.with(|rows| (*rows.key(row).unwrap(), rows.is_enabled(row)));
+                    if enabled {
+                        if what == 9 {
+                            expected_chosen.clear();
+                            expected_chosen.insert(id);
+                        } else if !expected_chosen.remove(&id) {
+                            expected_chosen.insert(id);
+                        }
+                    }
+                }
+            }
+            _ => {
+                engine.with(|rows| selector.select_all(&rows));
+                expected_chosen.extend(engine.with(|rows| {
+                    (0..rows.len())
+                        .filter(|&row| rows.is_enabled(row))
+                        .map(|row| *rows.key(row).unwrap())
+                        .collect::<Vec<_>>()
+                }));
+            }
+        }
+        host.run();
+        engine.prune(&selector);
+
+        let source = model.get();
+        let mut shown: Vec<&Item> = source
+            .iter()
+            .filter(|i| (!filter || i.name != "a") && i.name.contains(text))
+            .collect();
+        if let Some(descending) = sort {
+            shown.sort_by(|a, b| {
+                let order = a.name.cmp(&b.name);
+                if descending { order.reverse() } else { order }
+            });
+        }
+        let at = format!("seed {seed}, step {step}, operation {what}");
+        engine.with(|rows| {
+            let ids: Vec<u32> = (0..rows.len()).map(|r| *rows.key(r).unwrap()).collect();
+            let wanted: Vec<u32> = shown.iter().map(|i| i.id).collect();
+            assert_eq!(ids, wanted, "{at}");
+            for (row, item) in shown.iter().enumerate() {
+                assert_eq!(rows.item(row).unwrap().name, item.name, "{at}");
+                assert_eq!(rows.position(&item.id), Some(row), "{at}");
+                assert_eq!(rows.is_enabled(row), !item.name.starts_with('d'), "{at}");
+            }
+            for item in &source {
+                assert_eq!(rows.item_of(&item.id).unwrap().name, item.name, "{at}");
+            }
+        });
+        let now: HashSet<u32> = source.iter().map(|i| i.id).collect();
+        emptied |= now.is_empty();
+        expected_chosen.retain(|id| now.contains(id));
+        assert_eq!(chosen.get(), expected_chosen, "{at}");
+        // Now and then, as a widget does: what is new and gone since last time.
+        if below(3) == 0 {
+            let changed = engine.take_changes();
+            let new: HashSet<u32> = changed.inserted.iter().copied().collect();
+            let gone: HashSet<u32> = changed.removed.iter().copied().collect();
+            // At least the net difference: what came and went again in
+            // between may be listed too, but never on the wrong side.
+            if !emptied {
+                assert!(now.difference(&known).all(|id| new.contains(id)), "{at}");
+            }
+            assert!(new.is_subset(&now), "{at}");
+            assert!(known.difference(&now).all(|id| gone.contains(id)), "{at}");
+            assert!(gone.is_disjoint(&now), "{at}");
+            emptied = now.is_empty();
+            known = now;
+        }
+    }
+}

@@ -228,6 +228,16 @@ impl UiTree {
                 }
                 // After a press already under way, if any, was given up.
                 self.press = press;
+                let mut event = event.clone();
+                if let Some(press) = &self.press
+                    && let Event::PointerDown { click_count, .. } = &mut event
+                {
+                    if *click_count > 1 {
+                        *click_count = self.click_count(press, *click_count);
+                    }
+                    self.last_click = Some((press.clone(), *click_count));
+                }
+                let event = &event;
                 if let Some(native) = self.native.take() {
                     native.press(self, hit);
                 }

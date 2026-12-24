@@ -1379,6 +1379,9 @@ impl<I: Widget + ?Sized> Widget for InputControl<I> {
     fn scrolls_when_short(&self) -> bool {
         self.inner.scrolls_when_short()
     }
+    fn unfit_width(&self) -> f64 {
+        self.inner.unfit_width()
+    }
     fn hit_test_overlay(&self, b: Rect, p: Point) -> bool {
         self.inner.hit_test_overlay(self.editor_rect(b), p)
     }
@@ -1486,9 +1489,25 @@ impl<I: Widget + ?Sized> Widget for InputControl<I> {
         };
         let caption = f64::from(typography.caption.size);
         let note_line = f64::from(typography.caption.line_height);
+        // Above and below the editor it is left what the label and the message do not take.
+        let room = |extra: f64| {
+            BoxConstraints::new(
+                Size::new(c.min.width, (c.min.height - extra).max(0.)),
+                Size::new(c.max.width, (c.max.height - extra).max(0.)),
+            )
+        };
+        let mut size = self.inner.measure(cx, children, room(self.top));
+        // Along a row nothing limits the width, and a message must not push the
+        // neighbours away: it wraps under the control, or a little wider than it.
+        let offered = if c.max.width.is_finite() {
+            c.max.width
+        } else {
+            size.width
+                .max(5. * f64::from(cx.theme().metrics.control_height))
+        };
         self.lines = match self.note() {
             Some((note, _)) => {
-                let mut width = c.max.width;
+                let mut width = offered;
                 if !self.counter.is_empty() {
                     width -= self.counter_width + gap;
                 }
@@ -1503,11 +1522,9 @@ impl<I: Widget + ?Sized> Widget for InputControl<I> {
             gap + rows as f64 * note_line
         };
         let extra = self.top + self.bottom;
-        let inner = BoxConstraints::new(
-            Size::new(c.min.width, (c.min.height - extra).max(0.)),
-            Size::new(c.max.width, (c.max.height - extra).max(0.)),
-        );
-        let size = self.inner.measure(cx, children, inner);
+        if self.bottom > 0. && c.max.height.is_finite() {
+            size = self.inner.measure(cx, children, room(extra));
+        }
         // A message under a narrow editor takes the width on offer. The field grows
         // for it, not the editor.
         let beside = if self.counter.is_empty() {
@@ -1520,7 +1537,7 @@ impl<I: Widget + ?Sized> Widget for InputControl<I> {
             .iter()
             .map(|s| cx.measure_text(s, caption).width + beside)
             .fold(0., f64::max)
-            .min(c.max.width);
+            .min(offered);
         let width = size.width.max(note_width);
         self.narrowed = (width > size.width + 0.5).then_some((size.width, width));
         // Height the app asked for (`height`, `min_size`) goes to the editor, as does a
@@ -1761,6 +1778,9 @@ mod forwarding {
         fn scrolls_when_short(&self) -> bool {
             true
         }
+        fn unfit_width(&self) -> f64 {
+            7.0
+        }
         fn hit_test_overlay(&self, _: Rect, _: Point) -> bool {
             true
         }
@@ -1839,6 +1859,7 @@ mod forwarding {
         assert!(control.child_clip(area, 0).is_some());
         assert!(!control.blocks_outside_press());
         assert!(control.scrolls_when_short());
+        assert_eq!(control.unfit_width(), 7.0);
         assert!(control.hit_test_overlay(area, Point::ZERO));
         assert!(!control.hit_test_visible());
         assert_eq!(control.debug_name(), "Probe");

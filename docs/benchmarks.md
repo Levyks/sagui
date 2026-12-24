@@ -1,58 +1,122 @@
 # Benchmarks and methodology
 
-## 0.3.4 versus the 0.4 overhaul
+## 0.4.0 versus 0.5
 
-The final paired run used the corrected local tag at `9f13086`. Measured on 24 December 2026 on Windows x64 with a Ryzen 7 8700F and Rust 1.98.0. These are **development measurements** against the tagged 0.3.4 source, taken while other builds were active. Expect scheduler noise. Repeat on a quiet machine before setting a hard performance budget.
+Measured on 24 December 2026 on Windows x64 with a Ryzen 7 8700F and Rust
+1.98.0, against the `v0.4.0` tag. Both versions were built in release mode with
+fat LTO, one codegen unit and stripped binaries. **Other builds were running**,
+so treat small differences as noise and repeat on a quiet machine before setting
+a budget.
 
-Both builds used release mode with fat LTO, one codegen unit and stripped binaries. The counter and renderer benchmark enabled only `winit,gdi`. The separate consumer probe enabled only `headless,locale-en`. We alternated five fresh processes per version. Each pair below is the median of five per-run p50s and the median of five per-run p95s.
+In short: 0.5 starts and replaces text about as fast or faster, selects in a
+large tree thousands of times faster and idles without using the processor. A
+selection change, a wheel step and a click in a long list are slower, idle pumps
+cost more, clean release builds take longer and programs are larger.
 
-| Operation | 0.3.4 p50 / p95 | 0.4 p50 / p95 |
+### Speed
+
+A headless probe and the GDI benchmark, p50 / p95.
+
+| Operation | 0.4.0 | 0.5 |
 | --- | ---: | ---: |
-| 1,000 idle harness pumps | 0.9 / 0.9 µs | 0.8 / 1.3 µs |
-| Checkbox click and resulting frame | 1.6 / 1.7 µs | 1.6 / 1.8 µs |
-| Select all and replace about 8 KiB of text | 2,036 / 2,504 µs | 170 / 211 µs |
-| Change list selection, 100,000 items | 2.3 / 3.2 µs | 3.0 / 3.5 µs |
-| Change tree selection, 100,000 leaves | 20,805 / 25,094 µs | 3.4 / 6.7 µs |
-| Replace a dynamic subtree with 4 KiB of local state | 1.8 / 3.4 µs | 1.8 / 2.4 µs |
-| Replay retained paint commands | 3 / 3 µs | 3 / 4 µs |
-| GDI offscreen full frame | 1.584 / 2.075 ms | 1.890 / 2.443 ms |
-| GDI offscreen dirty 120 × 36 DIP region | 0.469 / 0.541 ms | 0.476 / 0.550 ms |
+| First frame of the probe | 117 µs | 140 µs |
+| Process start to first frame reported | 24.3 ms | 23.2 ms |
+| 1,000 idle harness pumps | 1.0 / 1.4 µs | 3.3 / 6.1 µs |
+| Checkbox click and resulting frame | 2.6 / 3.0 µs | 2.6 / 4.2 µs |
+| Select all and replace about 8 KiB of text | 241 / 336 µs | 177 / 305 µs |
+| Change list selection, 100,000 items | 2.5 / 4.5 µs | 14.3 / 15.5 µs |
+| Change tree selection, 100,000 leaves | 26,344 / 30,832 µs | 4.2 / 8.6 µs |
+| Replace a dynamic subtree | 2.0 / 3.4 µs | 2.1 / 3.5 µs |
+| Replay retained paint commands | 4 / 5 µs | 4 / 5 µs |
+| GDI offscreen full frame | 2.35 / 3.26 ms | 2.29 / 3.23 ms |
+| GDI offscreen dirty 120 × 36 region | 0.59 / 0.81 ms | 0.56 / 0.81 ms |
 
-| Per-process measurement | 0.3.4 | 0.4 |
+No idle pump drew a frame in either version.
+
+A list of 100,000 rows, fastest of 30 alternating runs of a headless test:
+
+| Operation | 0.4.0 | 0.5 |
 | --- | ---: | ---: |
-| Minimal GDI counter | 850,432 bytes | 1,008,128 bytes |
-| Process start to first headless frame reported | 15.63 ms | 16.86 ms |
-| Initial two-control build, layout and command recording alone | 73 µs | 108 µs |
-| Extra frames from 100,000 idle pumps | 0 | 0 |
-| Private memory growth during 2,000 dynamic replacements | 7.30 MiB | 0.16 MiB |
-| Working set growth during 2,000 dynamic replacements | 7.40 MiB | 0.15 MiB |
-| Live 4 KiB state buffers after the replacements | 2,001 | 1 |
-| Live state buffers after dropping the tree | 2,001 | 0 |
+| Create and show the list | 2.2 ms | 1.6 ms |
+| One wheel step | 3 µs | 10 µs |
+| One click on a row | 3 µs | 11 µs |
+| Change one row and show it | 2.6 ms | 0.2 ms |
 
-### What changed
+Why the slower ones are slower:
 
-- The new tree reuses its model index during selection. The test changes a visible selection through a string key and records a new frame. It excludes initial indexing, cascading and loading. See [the tree measurements](tree.md) for those separate costs.
-- The list now supports selection by a stable application key. The candidate includes allocating the selected string key while the previous list used a plain index. Allow for the observed 0.7 µs p50 increase when comparing those different operations.
-- Bounding prefix measurement reduced repeated work on long text. The probe uses the harness's approximate metrics, so native shaping and raster costs are outside this timing.
-- In the lifetime fixture each new subtree allocates a fresh signal with a 4 KiB buffer. The same implicit allocation pattern retains earlier buffers on 0.3.4. Explicit ownership was available there. The 0.4 mount owns and disposes the state automatically. The live counts use a drop sentinel, since the allocator can keep freed pages.
-- The minimal counter grew by 154 KiB. This comparison includes the example migration to the new text and layout APIs. In an earlier intermediate build, bypassing the new GDI vector fallback reduced the binary from 973,824 to 865,280 bytes, about 106 KiB. The fallback implements paths, dashes and gradients. This reduced build does not implement that contract and is unsuitable for distribution.
-- The GDI benchmark uses 780 × 560 logical units at 125% scale, or 975 × 700 physical pixels. It runs 200 full and 200 dirty frames per process after warmup. The standard widget scene now emits 67 commands instead of 65. The full-frame p50 rose 19%. In an additional three-run comparison, removing vector fallback did not recover the lost full-frame time. The dirty-region p50 was similar but its p95 rose.
+- **List selection, wheel and click:** the 0.5 list is a new widget on the data
+  engine that tables and trees share. It selects by key, keeps a keyboard cursor
+  that follows the selection and draws rows with more states. The cost is
+  microseconds for each event, far below a frame.
+- **Idle pumps:** each one now also looks for a due tooltip, native views and a
+  long press. It is 3 ns a pump.
 
-The process-start figures include Windows startup and pipe synchronization. They span roughly 13–59 ms and the OS file cache was warm. They cannot establish a meaningful speedup in cold window presentation. Idle checks count additional rendered frames and do not measure desktop CPU or GPU utilization. No interactive windows were opened for this comparison.
+### Memory and idle processor time
+
+Private bytes / working set in MiB a few seconds after start, the range of two
+runs.
+
+| Program | Renderer | 0.4.0 | 0.5 |
+| --- | --- | ---: | ---: |
+| counter | GDI | 3.3–3.5 / 18.1–20.9 | 3.3–3.4 / 18.2–18.5 |
+| counter | software | 7.4 / 21.0–22.1 | 7.5–8.9 / 22.1–22.3 |
+| data_table | GDI | 4.4–4.5 / 19.3–22.3 | 4.3–4.4 / 19.7–20.4 |
+| data_table | software | 9.3–10.2 / 23.9–24.4 | 10.3 / 24.5–26.0 |
+
+The data page of the 0.5 gallery, after start and after 800 scroll steps (0.4.0
+has no way to open that page from a script, so there is nothing to compare):
+
+| Renderer | After start | After 800 steps |
+| --- | ---: | ---: |
+| GDI | 9.2 / 28.2 | 9.2 / 28.3 |
+| software | 17.0 / 34.8 | 17.0 / 34.9 |
+
+Replacing 80,000 subtrees leaves memory flat in both versions: 0.4.0 stays at
+24.98 MiB and 0.5 at 19.12 MiB.
+
+**Idle processor time** over 10 seconds was 0 ms for every 0.5 run. 0.4.0 also
+measured 0 ms except in two GDI runs, 109 ms for the counter and 47 ms for
+data_table, which did not repeat.
+
+### Build times
+
+Two runs, in seconds.
+
+| Profile | Build | 0.4.0 | 0.5 |
+| --- | --- | ---: | ---: |
+| dev | clean | 41–56 | 31–63 |
+| dev | after an edit | 2.1–2.5 | 1.8–4.2 |
+| release | clean | 75–105 | 141–143 |
+| release | after an edit | 31–48 | 54–69 |
+
+**Clean release builds take about 1.4 to 1.9 times as long.** Release builds
+after an edit are slower too. Dev builds are too noisy to call.
+
+### Sizes
+
+Programs are larger. [Binary size](binary-size.md) has the sizes of the examples
+in both versions, the reasons and what you can do about it.
 
 ### Reproduce on Windows
 
-Use PowerShell 7 with cached dependencies for both revisions. The [driver](../scripts/compare-releases.ps1) builds the same [headless probe](../scripts/headless_probe.rs) twice and copies each version's GDI benchmark into `target/perf`. The comparison needs a clean baseline source directory and the current repository checkout.
+Use PowerShell 7 with cached dependencies for both revisions. The
+[driver](../scripts/compare-releases.ps1) builds the same
+[headless probe](../scripts/headless_probe.rs) twice and copies each version's
+GDI benchmark into `target/perf`. It needs a clean baseline source directory and
+the current repository checkout.
 
 ```powershell
-$baseline = Join-Path $env:TEMP ("sagui-034-" + [guid]::NewGuid())
+$baseline = Join-Path $env:TEMP ("sagui-040-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $baseline | Out-Null
-git archive v0.3.4 -o "$baseline/source.tar"
+git archive v0.4.0 -o "$baseline/source.tar"
 tar -xf "$baseline/source.tar" -C $baseline
 ./scripts/compare-releases.ps1 -Baseline $baseline -Runs 5
 ```
 
-Raw measurements are in `target/perf/baseline.txt` and `target/perf/candidate.txt`. Add `-SummarizeOnly` to recompute the medians from these files.
+Raw measurements are in `target/perf/baseline.txt` and
+`target/perf/candidate.txt`. Add `-SummarizeOnly` to recompute the medians from
+these files. The list, memory and build-time figures come from separate one-off
+scripts.
 
 ## Historical measurements
 

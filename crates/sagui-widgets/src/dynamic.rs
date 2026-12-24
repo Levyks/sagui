@@ -659,6 +659,26 @@ impl<T, V> ItemsControl<T, V> {
         )
     }
 
+    /// The space between items, keeping the way they are laid out (a column by
+    /// default, 6 apart).
+    pub fn gap(self, gap: impl IntoReactive<f64>) -> Self {
+        let gap = gap.into_reactive();
+        let presenter = self.presenter.clone();
+        self.presenter(move || {
+            let gap = gap.eval();
+            match presenter.eval() {
+                ItemsPresenterMode::Stack { orientation, .. } => ItemsPresenterMode::Stack {
+                    orientation,
+                    spacing: gap,
+                },
+                ItemsPresenterMode::Wrap { .. } => ItemsPresenterMode::Wrap {
+                    h_spacing: gap,
+                    v_spacing: gap,
+                },
+            }
+        })
+    }
+
     pub fn wrap(
         self,
         h_spacing: impl IntoReactive<f64>,

@@ -77,8 +77,39 @@ impl AppRunExt for App {
     }
 }
 
+/// Files on the clipboard, for [`Cx`](sagui_core::tree::Cx). It is apart from the
+/// rest of `Cx` so that only an application that calls it carries the code.
+pub trait ClipboardFiles {
+    /// Puts files on the clipboard, to be pasted in a file manager, a mail or a
+    /// chat. `false` if that could not be done, as in a browser, and for an empty
+    /// list.
+    fn clipboard_set_files(&mut self, paths: &[std::path::PathBuf]) -> bool;
+}
+
+impl ClipboardFiles for sagui_core::tree::Cx<'_> {
+    fn clipboard_set_files(&mut self, paths: &[std::path::PathBuf]) -> bool {
+        if paths.is_empty() {
+            return false;
+        }
+        let Some(clipboard) = self.clipboard_any() else {
+            return false;
+        };
+        #[cfg(feature = "headless")]
+        if let Some(done) = sagui_headless::set_files_on(clipboard, paths) {
+            return done;
+        }
+        #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+        if let Some(done) = sagui_winit::set_files_on(clipboard, paths) {
+            return done;
+        }
+        let _ = clipboard;
+        false
+    }
+}
+
 /// Imports for implementing custom widgets and renderers.
 pub mod widget_prelude {
+    pub use crate::ClipboardFiles;
     pub use crate::prelude::*;
     pub use sagui_core::{
         event::{Event, Propagation},
@@ -89,6 +120,7 @@ pub mod widget_prelude {
 }
 
 pub mod prelude {
+    pub use crate::ClipboardFiles;
     pub use crate::form;
     pub use crate::{column as col, dock, grid, row, stack};
     pub use sagui_core::animation::{
@@ -195,7 +227,7 @@ pub mod prelude {
     pub use sagui_widgets::{Skeleton, skeleton, skeleton_text};
     pub use sagui_widgets::{TabDrag, TabLink, TabMove, tab_link};
     pub use sagui_widgets::{TextHandle, text_handle};
-    pub use sagui_widgets::{ToastId, ToastRef, Toasts, toasts};
+    pub use sagui_widgets::{ToastId, ToastPlacement, ToastRef, Toasts, toasts};
     pub use sagui_widgets::{VirtualGrid, VirtualList, virtual_grid, virtual_list};
     pub use sagui_widgets::{badge, count_pill, icon_button, radio_group, range_slider};
     pub use sagui_widgets::{breakpoints, responsive};
@@ -216,6 +248,7 @@ pub mod prelude {
 
     #[cfg(feature = "winit")]
     pub use crate::AppRunExt as _;
+    pub use sagui_core::platform::BackendCallback;
     #[cfg(feature = "chrono")]
     pub use sagui_widgets::InvalidDateTime;
     pub use sagui_widgets::ScrollBehavior;
