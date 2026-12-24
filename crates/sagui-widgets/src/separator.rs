@@ -1,7 +1,7 @@
 //! Horizontal and vertical `Separator` divider widgets.
 
 use crate::stack::Orientation;
-use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::geometry::{BoxConstraints, Rect, Size};
 use sagui_core::id::NodeId;
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
@@ -11,7 +11,7 @@ pub struct Separator {
     modifiers: sagui_core::tree::Modifiers,
     orientation: Orientation,
     thickness: f64,
-    margin: f64,
+    margin: Option<f64>,
 }
 
 /// Horizontal 1px divider line.
@@ -20,7 +20,7 @@ pub fn hseparator() -> Separator {
         modifiers: Default::default(),
         orientation: Orientation::Horizontal,
         thickness: 1.0,
-        margin: 4.0,
+        margin: None,
     }
 }
 
@@ -30,7 +30,7 @@ pub fn vseparator() -> Separator {
         modifiers: Default::default(),
         orientation: Orientation::Vertical,
         thickness: 1.0,
-        margin: 4.0,
+        margin: None,
     }
 }
 
@@ -41,7 +41,7 @@ impl Separator {
     }
 
     pub fn line_margin(mut self, px: f64) -> Self {
-        self.margin = px.max(0.0);
+        self.margin = Some(px.max(0.0));
         self
     }
 }
@@ -49,7 +49,7 @@ impl Separator {
 struct SeparatorWidget {
     orientation: Orientation,
     thickness: f64,
-    margin: f64,
+    margin: Option<f64>,
 }
 
 impl Separator {
@@ -78,17 +78,19 @@ impl View for Separator {
 impl Widget for SeparatorWidget {
     fn measure(
         &mut self,
-        _cx: &mut TreeLayoutCx<'_>,
+        cx: &mut TreeLayoutCx<'_>,
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        let cross = self.thickness + self.margin * 2.0;
+        let theme = cx.theme();
+        let margin = self.margin.unwrap_or(theme.metrics.gap_label.into());
+        let cross = self.thickness + margin * 2.0;
         match self.orientation {
             Orientation::Horizontal => {
                 let w = if constraints.max.width.is_finite() {
                     constraints.max.width
                 } else {
-                    120.0
+                    f64::from(theme.metrics.control_height) * 4.0
                 };
                 Size::new(w, cross)
             }
@@ -96,7 +98,7 @@ impl Widget for SeparatorWidget {
                 let h = if constraints.max.height.is_finite() {
                     constraints.max.height
                 } else {
-                    24.0
+                    f64::from(theme.metrics.control_height)
                 };
                 Size::new(cross, h)
             }
@@ -105,25 +107,19 @@ impl Widget for SeparatorWidget {
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let color = cx.theme().colors.hairline;
-        match self.orientation {
+        let scale = cx.dpi_scale();
+        // Start on a device pixel so a hairline stays one crisp pixel wide.
+        let snap = |v: f64| (v * scale).floor() / scale;
+        let line = match self.orientation {
             Orientation::Horizontal => {
-                let y = bounds.y0 + bounds.height() * 0.5;
-                cx.draw_line(
-                    Point::new(bounds.x0, y),
-                    Point::new(bounds.x1, y),
-                    color,
-                    self.thickness,
-                );
+                let y = snap(bounds.y0 + (bounds.height() - self.thickness) * 0.5);
+                Rect::new(bounds.x0, y, bounds.x1, y + self.thickness)
             }
             Orientation::Vertical => {
-                let x = bounds.x0 + bounds.width() * 0.5;
-                cx.draw_line(
-                    Point::new(x, bounds.y0),
-                    Point::new(x, bounds.y1),
-                    color,
-                    self.thickness,
-                );
+                let x = snap(bounds.x0 + (bounds.width() - self.thickness) * 0.5);
+                Rect::new(x, bounds.y0, x + self.thickness, bounds.y1)
             }
-        }
+        };
+        cx.fill_rect(line, color);
     }
 }
