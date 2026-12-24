@@ -285,6 +285,7 @@ pub(crate) struct WinitAppHandler {
     build_root: Option<RootBuilder>,
     initialized: bool,
     pending_tray: Option<TrayIconConfig>,
+    #[cfg(any(feature = "a11y", all(feature = "tray", not(target_arch = "wasm32"))))]
     proxy: EventLoopProxy<TrayUserEvent>,
     wake_pending: Rc<Cell<bool>>,
     _write_observer: sagui_core::reactive::SignalObserver,
@@ -511,6 +512,7 @@ impl WinitAppHandler {
             build_root,
             initialized: false,
             pending_tray: config.tray,
+            #[cfg(any(feature = "a11y", all(feature = "tray", not(target_arch = "wasm32"))))]
             proxy,
             wake_pending,
             _write_observer: write_observer,
