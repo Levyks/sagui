@@ -5,9 +5,11 @@
 //! source, sorting follows keys and sort values, and the visible rows follow
 //! both plus the filter. Selecting an item touches none of them.
 //!
-//! An application pays for the item and key types only in [`Core`] and the
-//! thin handles over it. The memos, the sort, the screen order and the remote
-//! paging are compiled once and reach the items through [`Model`].
+//! Most of it needs only the keys: [`Core`] and the [`Keyed`] handle are
+//! compiled once for each key type, which applications have few of. What reads
+//! the items is in [`Typed`], once for each item type, behind [`Items`]. Its
+//! methods are whole passes over the rows, so that no loop calls through an
+//! object for each item.
 
 mod diff;
 mod navigation;
@@ -112,14 +114,22 @@ impl View {
     }
 }
 
-struct Core<T: 'static, K> {
-    backend: Rc<Backend<T>>,
-    key: KeyOf<T, K>,
+/// The part of the engine's state that knows keys but no items.
+struct Core<K: 'static> {
+    items: Rc<RefCell<dyn Items<K>>>,
     keys: Keys<K>,
-    /// Loaded rows of a remote source, by slot.
-    rows: Vec<Option<T>>,
     view: View,
     changed: diff::Changed<K>,
+    /// Closed groups, see [`Engine::set_fold`].
+    fold: Option<Fold>,
+}
+
+/// The items, and what the application said about them.
+struct Typed<T: 'static, K> {
+    backend: Rc<Backend<T>>,
+    key: KeyOf<T, K>,
+    /// Loaded rows of a remote source, by slot.
+    rows: Vec<Option<T>>,
     filter: Option<Predicate<T>>,
     matcher: Option<Matcher<T>>,
     /// A longer text only removes matches, see [`Engine::set_narrowing`].
@@ -129,14 +139,53 @@ struct Core<T: 'static, K> {
     matched: Option<(String, Vec<u32>)>,
     disabled: Option<Predicate<T>>,
     group: Option<Grouping<T>>,
-    /// Closed groups, see [`Engine::set_fold`].
-    fold: Option<Fold>,
     sorters: Rc<Vec<Sorter<T>>>,
     /// The sort, installed by the first `set_sort` with a column in it: an
     /// application that sorts nothing links none of it.
     sort_items: Option<SortItems<T>>,
     /// A remote source with a known total, where pages land at their offset.
     sparse: bool,
+}
+
+/// Whether the row of a slot is loaded and not disabled.
+type Enabled<'a> = &'a dyn Fn(usize) -> bool;
+
+/// What [`Core`] and [`Keyed`] ask of the items.
+trait Items<K> {
+    /// [`Model::take`].
+    fn take(&mut self, keys: &mut Keys<K>, changed: &mut Changed<K>, view: &mut View) -> bool;
+    /// [`Model::sort`].
+    fn sort(&mut self, view: &mut View, slots: usize) -> bool;
+    /// The slots the filter and the search leave, in screen order, grouped.
+    fn shown(&mut self, view: &View) -> (Vec<u32>, Headings);
+    /// Whether the slot is of a remote row still to come.
+    fn unloaded(&self, slot: usize) -> bool;
+    /// Whether no sort and no grouping was asked for.
+    fn plain(&self) -> bool;
+    /// Gives `f` the test for enabled rows, by slot, while the items are read.
+    fn with_enabled(&self, f: &mut dyn FnMut(Enabled<'_>));
+}
+
+/// The loading of the source, whatever its items are.
+trait Loading {
+    fn control(&self) -> Option<&dyn remote::Control>;
+    fn source_id(&self) -> Option<SignalId>;
+}
+
+impl<T: 'static> Loading for Backend<T> {
+    fn control(&self) -> Option<&dyn remote::Control> {
+        match self {
+            Backend::Local(_) => None,
+            Backend::Remote(driver) => Some(driver.control()),
+        }
+    }
+
+    fn source_id(&self) -> Option<SignalId> {
+        match self {
+            Backend::Local(local) => Some(local.id),
+            Backend::Remote(_) => None,
+        }
+    }
 }
 
 /// What the memos ask of the typed state.
@@ -218,115 +267,77 @@ fn bump(input: RwSignal<u64>) {
     input.update(|n| *n += 1);
 }
 
-pub(crate) struct Engine<T: 'static, K: 'static> {
-    backend: Rc<Backend<T>>,
-    core: Rc<RefCell<Core<T, K>>>,
+/// The rows of an engine as far as their keys go. Every [`Engine`] is one.
+pub(crate) struct Keyed<K: 'static> {
+    source: Rc<dyn Loading>,
+    core: Rc<RefCell<Core<K>>>,
     signals: Signals,
 }
 
 /// Another handle to the same rows.
-impl<T: 'static, K: 'static> Clone for Engine<T, K> {
+impl<K: 'static> Clone for Keyed<K> {
     fn clone(&self) -> Self {
         Self {
-            backend: self.backend.clone(),
+            source: self.source.clone(),
             core: self.core.clone(),
             signals: self.signals,
         }
     }
 }
 
+pub(crate) struct Engine<T: 'static, K: 'static> {
+    keyed: Keyed<K>,
+    backend: Rc<Backend<T>>,
+    typed: Rc<RefCell<Typed<T, K>>>,
+}
+
+/// Another handle to the same rows.
+impl<T: 'static, K: 'static> Clone for Engine<T, K> {
+    fn clone(&self) -> Self {
+        Self {
+            keyed: self.keyed.clone(),
+            backend: self.backend.clone(),
+            typed: self.typed.clone(),
+        }
+    }
+}
+
+impl<T: 'static, K: 'static> std::ops::Deref for Engine<T, K> {
+    type Target = Keyed<K>;
+
+    fn deref(&self) -> &Keyed<K> {
+        &self.keyed
+    }
+}
+
 impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
     /// Create inside a mounted view, which owns the engine's memos. Set the
-    /// initial sort and filters, then call [`Engine::start`].
+    /// initial sort and filters, then call [`Keyed::start`].
     pub fn new(source: impl IntoSource<T>, key: impl Fn(&T) -> K + 'static) -> Self {
         let backend = Rc::new(match source.into_source().0 {
             Kind::Local(local) => Backend::Local(local),
             Kind::Remote(connect) => Backend::Remote(connect()),
         });
-        let core = Rc::new(RefCell::new(Core {
+        let typed = Rc::new(RefCell::new(Typed {
             backend: backend.clone(),
             key: Rc::new(key),
-            keys: Keys::default(),
             rows: Vec::new(),
-            view: View::default(),
-            changed: Default::default(),
             filter: None,
             matcher: None,
             narrows: false,
             matched: None,
             disabled: None,
             group: None,
-            fold: None,
             sorters: Rc::default(),
             sort_items: None,
             sparse: false,
         }));
-        let signals = connect(core.clone());
+        let keyed = Keyed::new(backend.clone(), typed.clone());
         Self {
+            keyed,
             backend,
-            core,
-            signals,
+            typed,
         }
-    }
-
-    /// Begins loading a remote source. Does nothing for local items.
-    pub fn start(&self) {
-        if let Backend::Remote(driver) = &*self.backend {
-            driver.control().start(false);
-        }
-    }
-
-    /// [`start`](Self::start) for rows that are not on screen yet: a remote
-    /// source is asked at the first [`want`](Self::want), unless it preloads.
-    pub fn start_lazy(&self) {
-        if let Backend::Remote(driver) = &*self.backend {
-            driver.control().start(true);
-        }
-    }
-
-    /// The rows of a lazy engine are about to be shown. `now` sends text that
-    /// is still waiting for typing to pause.
-    pub fn want(&self, now: bool) {
-        if let Backend::Remote(driver) = &*self.backend {
-            driver.control().want(now);
-        }
-    }
-
-    /// Forgets search text a remote source was not sent yet.
-    pub fn cancel_text(&self) {
-        if let Backend::Remote(driver) = &*self.backend {
-            driver.control().cancel_text();
-        }
-    }
-
-    /// Whether the rows on screen are the source's, all of them and in its order:
-    /// local, unsorted, ungrouped and with nothing filtered out. Tracked.
-    pub fn in_source_order(&self) -> bool {
-        let _ = self.signals.view.get();
-        let core = self.core.borrow();
-        !self.is_remote()
-            && core.sorters.is_empty()
-            && core.group.is_none()
-            && core.view.visible.rows.len() == core.keys.by_key.len()
-    }
-
-    pub fn is_remote(&self) -> bool {
-        matches!(*self.backend, Backend::Remote(_))
-    }
-
-    /// The signal behind a local source, to tell whether it was written since a
-    /// request was made. `None` for a remote source.
-    pub fn source_id(&self) -> Option<SignalId> {
-        match &*self.backend {
-            Backend::Local(local) => Some(local.id),
-            Backend::Remote(_) => None,
-        }
-    }
-
-    /// Changes whenever the rows, their content or the loading state do. Reading
-    /// it subscribes the caller.
-    pub fn revision(&self) -> u64 {
-        self.signals.view.get()
     }
 
     /// Reads the current rows. Tracked, like a signal. Do not call back into the
@@ -342,25 +353,20 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
     fn read(&self, f: &mut dyn FnMut(Rows<'_, T, K>)) {
         let _ = self.signals.view.get();
         let core = self.core.borrow();
+        let typed = self.typed.borrow();
         match &*self.backend {
             Backend::Local(local) => local.with(|items| {
                 f(Rows {
                     core: &core,
+                    typed: &typed,
                     local: Some(items),
                 })
             }),
             Backend::Remote(_) => f(Rows {
                 core: &core,
+                typed: &typed,
                 local: None,
             }),
-        }
-    }
-
-    /// Drops selected keys that were deleted from a local source. A remote source
-    /// never prunes, and a widget that keeps missing keys does not call this.
-    pub fn prune(&self, selector: &Selector<K>) {
-        if !self.is_remote() {
-            self.with(|rows| selector.prune(&rows));
         }
     }
 
@@ -377,6 +383,168 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
         })
     }
 
+    fn refilter(&self, change: impl FnOnce(&mut Typed<T, K>)) {
+        change(&mut self.typed.borrow_mut());
+        bump(self.signals.view_input);
+    }
+
+    /// Hides local items the predicate rejects. Signals it reads are tracked.
+    /// A remote source is never filtered.
+    pub fn set_filter(&self, filter: Option<Predicate<T>>) {
+        self.refilter(|typed| {
+            typed.matched = None;
+            typed.filter = filter;
+        });
+    }
+
+    /// How [`Keyed::set_text`] matches local items.
+    pub fn set_matcher(&self, matcher: Option<Matcher<T>>) {
+        self.refilter(|typed| {
+            typed.matched = None;
+            typed.narrows = false;
+            typed.matcher = matcher;
+        });
+    }
+
+    /// Says that the matcher looks for the text inside the item's, so that a
+    /// text extending the last one only has to look at what that one matched.
+    /// Not true of a rule in general. Call after [`set_matcher`](Self::set_matcher).
+    pub fn set_narrowing(&self) {
+        self.typed.borrow_mut().narrows = true;
+    }
+
+    pub fn set_disabled(&self, disabled: Option<Predicate<T>>) {
+        self.refilter(|typed| typed.disabled = disabled);
+    }
+
+    /// Puts rows with the same label together. Remote rows keep their order and
+    /// get a heading wherever the label changes.
+    pub fn set_group(&self, group: Option<Grouping<T>>) {
+        self.refilter(|typed| typed.group = group);
+    }
+
+    /// Orders by the first entry, then the next ones. Empty restores source
+    /// order.
+    pub fn set_sort(&self, sorters: Vec<Sorter<T>>) {
+        let query = sorters.iter().map(|s| s.sort.clone()).collect();
+        {
+            let mut typed = self.typed.borrow_mut();
+            if !sorters.is_empty() {
+                typed.sort_items = Some(order::sort_items);
+            }
+            typed.sorters = Rc::new(sorters);
+        }
+        self.core.borrow_mut().view.sorters_revision += 1;
+        match &*self.backend {
+            Backend::Local(_) => bump(self.signals.sort_input),
+            Backend::Remote(driver) => driver.control().set_sort(query),
+        }
+    }
+}
+
+impl<K: Clone + Eq + Hash + 'static> Keyed<K> {
+    fn new(source: Rc<dyn Loading>, items: Rc<RefCell<dyn Items<K>>>) -> Self {
+        let core = Rc::new(RefCell::new(Core {
+            items,
+            keys: Keys::default(),
+            view: View::default(),
+            changed: Default::default(),
+            fold: None,
+        }));
+        let signals = connect(core.clone());
+        Self {
+            source,
+            core,
+            signals,
+        }
+    }
+
+    /// Begins loading a remote source. Does nothing for local items.
+    pub fn start(&self) {
+        if let Some(control) = self.source.control() {
+            control.start(false);
+        }
+    }
+
+    /// [`start`](Self::start) for rows that are not on screen yet: a remote
+    /// source is asked at the first [`want`](Self::want), unless it preloads.
+    pub fn start_lazy(&self) {
+        if let Some(control) = self.source.control() {
+            control.start(true);
+        }
+    }
+
+    /// The rows of a lazy engine are about to be shown. `now` sends text that
+    /// is still waiting for typing to pause.
+    pub fn want(&self, now: bool) {
+        if let Some(control) = self.source.control() {
+            control.want(now);
+        }
+    }
+
+    /// Forgets search text a remote source was not sent yet.
+    pub fn cancel_text(&self) {
+        if let Some(control) = self.source.control() {
+            control.cancel_text();
+        }
+    }
+
+    /// Whether the rows on screen are the source's, all of them and in its order:
+    /// local, unsorted, ungrouped and with nothing filtered out. Tracked.
+    pub fn in_source_order(&self) -> bool {
+        let _ = self.signals.view.get();
+        let core = self.core.borrow();
+        !self.is_remote()
+            && core.items.borrow().plain()
+            && core.view.visible.rows.len() == core.keys.by_key.len()
+    }
+
+    pub fn is_remote(&self) -> bool {
+        self.source.control().is_some()
+    }
+
+    /// The signal behind a local source, to tell whether it was written since a
+    /// request was made. `None` for a remote source.
+    pub fn source_id(&self) -> Option<SignalId> {
+        self.source.source_id()
+    }
+
+    /// Changes whenever the rows, their content or the loading state do. Reading
+    /// it subscribes the caller.
+    pub fn revision(&self) -> u64 {
+        self.signals.view.get()
+    }
+
+    /// The rows without their items, so that what only needs keys is compiled
+    /// once for each key type. Tracked. Do not call back into the engine from
+    /// `f`.
+    pub(crate) fn with_keys(&self, f: &mut dyn FnMut(&RowKeys<'_, K>)) {
+        let _ = self.signals.view.get();
+        let core = self.core.borrow();
+        core.items.borrow().with_enabled(&mut |enabled| {
+            let enabled = |row: usize| {
+                core.view
+                    .visible
+                    .rows
+                    .get(row)
+                    .is_some_and(|&slot| enabled(slot as usize))
+            };
+            f(&RowKeys {
+                visible: &core.view.visible,
+                keys: &core.keys,
+                enabled: &enabled,
+            })
+        });
+    }
+
+    /// Drops selected keys that were deleted from a local source. A remote source
+    /// never prunes, and a widget that keeps missing keys does not call this.
+    pub fn prune(&self, selector: &Selector<K>) {
+        if !self.is_remote() {
+            self.with_keys(&mut |rows| selector.prune_keys(rows));
+        }
+    }
+
     /// The changes since the last call.
     pub fn take_changes(&self) -> Changed<K> {
         let _ = self.signals.view.get();
@@ -389,98 +557,40 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
         changed
     }
 
-    fn refilter(&self, change: impl FnOnce(&mut Core<T, K>)) {
-        change(&mut self.core.borrow_mut());
-        bump(self.signals.view_input);
-    }
-
-    /// Hides local items the predicate rejects. Signals it reads are tracked.
-    /// A remote source is never filtered.
-    pub fn set_filter(&self, filter: Option<Predicate<T>>) {
-        self.refilter(|core| {
-            core.matched = None;
-            core.filter = filter;
-        });
-    }
-
-    /// How [`Engine::set_text`] matches local items.
-    pub fn set_matcher(&self, matcher: Option<Matcher<T>>) {
-        self.refilter(|core| {
-            core.matched = None;
-            core.narrows = false;
-            core.matcher = matcher;
-        });
-    }
-
-    /// Says that the matcher looks for the text inside the item's, so that a
-    /// text extending the last one only has to look at what that one matched.
-    /// Not true of a rule in general. Call after [`set_matcher`](Self::set_matcher).
-    pub fn set_narrowing(&self) {
-        self.core.borrow_mut().narrows = true;
-    }
-
-    pub fn set_disabled(&self, disabled: Option<Predicate<T>>) {
-        self.refilter(|core| core.disabled = disabled);
-    }
-
-    /// Puts rows with the same label together. Remote rows keep their order and
-    /// get a heading wherever the label changes.
-    pub fn set_group(&self, group: Option<Grouping<T>>) {
-        self.refilter(|core| core.group = group);
-    }
-
     /// Leaves rows of closed groups out, keeping their headings. Call again
     /// when what is closed changes.
     pub fn set_fold(&self, fold: Option<Fold>) {
-        self.refilter(|core| core.fold = fold);
+        self.core.borrow_mut().fold = fold;
+        bump(self.signals.view_input);
     }
 
     /// The search text: filters local items, or asks a remote source again.
     pub fn set_text(&self, text: &str) {
-        match &*self.backend {
-            Backend::Local(_) => {
+        match self.source.control() {
+            None => {
                 let text = text.to_lowercase();
                 if self.core.borrow().view.text != text {
-                    self.refilter(|core| core.view.text = text);
+                    self.core.borrow_mut().view.text = text;
+                    bump(self.signals.view_input);
                 }
             }
-            Backend::Remote(driver) => driver.control().set_text(text),
-        }
-    }
-
-    /// Orders by the first entry, then the next ones. Empty restores source
-    /// order.
-    pub fn set_sort(&self, sorters: Vec<Sorter<T>>) {
-        let query = sorters.iter().map(|s| s.sort.clone()).collect();
-        {
-            let mut core = self.core.borrow_mut();
-            if !sorters.is_empty() {
-                core.sort_items = Some(order::sort_items);
-            }
-            core.sorters = Rc::new(sorters);
-            core.view.sorters_revision += 1;
-        }
-        match &*self.backend {
-            Backend::Local(_) => bump(self.signals.sort_input),
-            Backend::Remote(driver) => driver.control().set_sort(query),
+            Some(control) => control.set_text(text),
         }
     }
 
     pub fn status(&self) -> Status {
         let _ = self.signals.view.get();
-        match &*self.backend {
-            Backend::Local(_) => Status::Ready,
-            Backend::Remote(driver) => driver.control().status(),
-        }
+        self.source
+            .control()
+            .map_or(Status::Ready, |control| control.status())
     }
 
     /// Rows matching the current query, if that is known.
     pub fn total(&self) -> Option<usize> {
         let _ = self.signals.view.get();
-        match &*self.backend {
-            Backend::Local(_) => Some(self.core.borrow().view.visible.rows.len()),
-            Backend::Remote(driver) => {
-                let control = driver.control();
+        match self.source.control() {
+            None => Some(self.core.borrow().view.visible.rows.len()),
+            Some(control) => {
                 control.total().or_else(|| {
                     // The last page told how long the list is.
                     (!control.has_more() && control.status() == Status::Ready)
@@ -492,22 +602,21 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
 
     pub fn has_more(&self) -> bool {
         let _ = self.signals.keys.get();
-        match &*self.backend {
-            Backend::Local(_) => false,
-            Backend::Remote(driver) => driver.control().has_more(),
-        }
+        self.source
+            .control()
+            .is_some_and(|control| control.has_more())
     }
 
     /// Asks for the next page, unless one is on its way or the last one failed.
     pub fn load_more(&self) {
-        if let Backend::Remote(driver) = &*self.backend {
-            driver.control().load_more();
+        if let Some(control) = self.source.control() {
+            control.load_more();
         }
     }
 
     /// Asks for whatever is missing to show these rows.
     pub fn ensure_range(&self, range: std::ops::Range<usize>) {
-        let Backend::Remote(driver) = &*self.backend else {
+        let Some(control) = self.source.control() else {
             return;
         };
         let core = self.core.borrow();
@@ -523,26 +632,31 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
             range
         };
         drop(core);
-        driver.control().ensure_range(range);
+        control.ensure_range(range);
     }
 
     pub fn retry(&self) {
-        if let Backend::Remote(driver) = &*self.backend {
-            driver.control().retry();
+        if let Some(control) = self.source.control() {
+            control.retry();
         }
     }
 }
 
-impl<T: 'static, K: Clone + Eq + Hash> Core<T, K> {
-    fn take_remote(&mut self, deliveries: Vec<Delivery<T>>) -> bool {
+impl<T: 'static, K: Clone + Eq + Hash> Typed<T, K> {
+    fn take_remote(
+        &mut self,
+        deliveries: Vec<Delivery<T>>,
+        keys: &mut Keys<K>,
+        changed: &mut Changed<K>,
+    ) -> bool {
         let mut any = false;
         for delivery in deliveries {
             any = true;
             match delivery {
                 Delivery::Clear => {
                     self.rows.clear();
-                    let old = std::mem::take(&mut self.keys);
-                    self.keys.note_changes(old, &mut self.changed);
+                    let old = std::mem::take(keys);
+                    keys.note_changes(old, changed);
                 }
                 Delivery::Page {
                     reset,
@@ -550,7 +664,17 @@ impl<T: 'static, K: Clone + Eq + Hash> Core<T, K> {
                     items,
                     total,
                     more,
-                } => self.place(reset, offset, items, total, more),
+                } => {
+                    let page = Page {
+                        reset,
+                        offset,
+                        len: items.len(),
+                        total,
+                        more,
+                        sparse: false,
+                    };
+                    self.place(page, items, keys, changed)
+                }
             }
         }
         any
@@ -558,32 +682,22 @@ impl<T: 'static, K: Clone + Eq + Hash> Core<T, K> {
 
     fn place(
         &mut self,
-        reset: bool,
-        offset: usize,
+        mut page: Page,
         items: Vec<T>,
-        total: Option<usize>,
-        more: bool,
+        keys: &mut Keys<K>,
+        changed: &mut Changed<K>,
     ) {
-        let old = reset.then(|| {
+        let old = page.reset.then(|| {
             self.rows.clear();
-            std::mem::take(&mut self.keys)
+            std::mem::take(keys)
         });
         // With a total the list is sparse and pages land where they were asked
         // for. Without one it only grows.
-        self.sparse = total.is_some() || self.sparse && !reset;
-        let page = Page {
-            reset,
-            offset,
-            len: items.len(),
-            total,
-            more,
-            sparse: self.sparse,
-        };
+        self.sparse = page.total.is_some() || self.sparse && !page.reset;
+        page.sparse = self.sparse;
         let key = &self.key;
-        let slots = self
-            .keys
-            .place(&page, &|i| key(&items[i]), &mut self.changed);
-        self.rows.resize_with(self.keys.slots.len(), || None);
+        let slots = keys.place(&page, &|i| key(&items[i]), changed);
+        self.rows.resize_with(keys.slots.len(), || None);
         for (item, slot) in items.into_iter().zip(slots) {
             if let Some(slot) = slot {
                 self.rows[slot as usize] = Some(item);
@@ -591,46 +705,44 @@ impl<T: 'static, K: Clone + Eq + Hash> Core<T, K> {
         }
         match old {
             Some(old) if !old.by_key.is_empty() => {
-                self.changed.moved = true;
-                self.changed.updated = true;
-                self.keys.note_changes(old, &mut self.changed);
+                changed.moved = true;
+                changed.updated = true;
+                keys.note_changes(old, changed);
             }
             _ => {}
         }
     }
 }
 
-impl<T: 'static, K: Clone + Eq + Hash> Model for Core<T, K> {
-    fn take(&mut self) -> bool {
+impl<T: 'static, K: Clone + Eq + Hash> Items<K> for Typed<T, K> {
+    fn take(&mut self, keys: &mut Keys<K>, changed: &mut Changed<K>, view: &mut View) -> bool {
         let backend = self.backend.clone();
         match &*backend {
             Backend::Local(local) => {
-                self.changed.updated |= self.view.read_source(local.id);
+                changed.updated |= view.read_source(local.id);
                 // Any write to the items: what matched before says nothing now.
                 self.matched = None;
                 let key = &self.key;
                 local.with(|items| {
-                    let same = items.len() == self.keys.slots.len()
+                    let same = items.len() == keys.slots.len()
                         && items
                             .iter()
-                            .zip(&self.keys.slots)
+                            .zip(&keys.slots)
                             .all(|(item, old)| old.as_ref() == Some(&key(item)));
                     if !same {
-                        self.keys
-                            .assign(items.len(), &|i| key(&items[i]), &mut self.changed);
+                        keys.assign(items.len(), &|i| key(&items[i]), changed);
                     }
                     !same
                 })
             }
             Backend::Remote(driver) => {
                 let _ = driver.control().version();
-                self.take_remote(driver.drain())
+                self.take_remote(driver.drain(), keys, changed)
             }
         }
     }
 
-    fn sort(&mut self) -> bool {
-        let view = &mut self.view;
+    fn sort(&mut self, view: &mut View, slots: usize) -> bool {
         match &*self.backend {
             Backend::Local(local) if !self.sorters.is_empty() => {
                 let sort_items = self.sort_items.expect("set with the sorters");
@@ -647,15 +759,13 @@ impl<T: 'static, K: Clone + Eq + Hash> Model for Core<T, K> {
             }
             _ => {
                 view.sorted_revision = 0;
-                view.sorted.reset(self.keys.slots.len())
+                view.sorted.reset(slots)
             }
         }
     }
 
-    fn show(&mut self) {
-        let len = self.keys.slots.len();
-        let view = &mut self.view;
-        let (rows, groups) = match &*self.backend {
+    fn shown(&mut self, view: &View) -> (Vec<u32>, Headings) {
+        match &*self.backend {
             Backend::Local(local) => local.with(|items| {
                 let search = self.matcher.as_ref().filter(|_| !view.text.is_empty());
                 // A filter reads what it likes, so it always sees every item.
@@ -689,25 +799,65 @@ impl<T: 'static, K: Clone + Eq + Hash> Model for Core<T, K> {
                 });
                 (view.sorted.rows.clone(), groups)
             }
+        }
+    }
+
+    fn unloaded(&self, slot: usize) -> bool {
+        matches!(&*self.backend, Backend::Remote(_))
+            && self.rows.get(slot).is_none_or(Option::is_none)
+    }
+
+    fn plain(&self) -> bool {
+        self.sorters.is_empty() && self.group.is_none()
+    }
+
+    fn with_enabled(&self, f: &mut dyn FnMut(Enabled<'_>)) {
+        let test = |item: Option<&T>| {
+            item.is_some_and(|item| self.disabled.as_ref().is_none_or(|off| !off(item)))
         };
+        match &*self.backend {
+            Backend::Local(local) => {
+                local.with(|items| f(&|slot| test(items.get(slot))));
+            }
+            Backend::Remote(_) => {
+                f(&|slot| test(self.rows.get(slot).and_then(Option::as_ref)));
+            }
+        }
+    }
+}
+
+impl<K: Clone + Eq + Hash> Model for Core<K> {
+    fn take(&mut self) -> bool {
+        let items = self.items.clone();
+        items
+            .borrow_mut()
+            .take(&mut self.keys, &mut self.changed, &mut self.view)
+    }
+
+    fn sort(&mut self) -> bool {
+        let slots = self.keys.slots.len();
+        self.items.borrow_mut().sort(&mut self.view, slots)
+    }
+
+    fn show(&mut self) {
+        let (rows, groups) = self.items.borrow_mut().shown(&self.view);
         let (rows, groups) = match &self.fold {
             Some(fold) if !groups.is_empty() => {
                 // A remote row still to come is in no group yet.
-                let unloaded = |slot: u32| {
-                    matches!(&*self.backend, Backend::Remote(_))
-                        && self.rows.get(slot as usize).is_none_or(Option::is_none)
-                };
-                fold(rows, groups, &unloaded)
+                let items = self.items.borrow();
+                fold(rows, groups, &|slot| items.unloaded(slot as usize))
             }
             _ => (rows, groups),
         };
-        self.changed.moved |= view.show(rows, groups, len);
+        let len = self.keys.slots.len();
+        self.changed.moved |= self.view.show(rows, groups, len);
     }
 }
 
 /// The rows as a widget sees them. Row numbers are positions on screen.
-pub(crate) struct Rows<'a, T: 'static, K> {
-    core: &'a Core<T, K>,
+pub(crate) struct Rows<'a, T: 'static, K: 'static> {
+    core: &'a Core<K>,
+    typed: &'a Typed<T, K>,
     local: Option<&'a [T]>,
 }
 
@@ -719,7 +869,7 @@ impl<'a, T, K: Eq + Hash> Rows<'a, T, K> {
     fn slot_item(&self, slot: usize) -> Option<&'a T> {
         match self.local {
             Some(items) => items.get(slot),
-            None => self.core.rows.get(slot)?.as_ref(),
+            None => self.typed.rows.get(slot)?.as_ref(),
         }
     }
 
@@ -760,7 +910,7 @@ impl<'a, T, K: Eq + Hash> Rows<'a, T, K> {
     /// Loaded and not disabled: it can be highlighted and chosen.
     pub fn is_enabled(&self, row: usize) -> bool {
         self.item(row)
-            .is_some_and(|item| self.core.disabled.as_ref().is_none_or(|off| !off(item)))
+            .is_some_and(|item| self.typed.disabled.as_ref().is_none_or(|off| !off(item)))
     }
 
     /// The first row and label of each group.
