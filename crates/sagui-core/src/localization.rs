@@ -115,10 +115,16 @@ pub enum Message {
     KeyPageDown,
     /// Names the button that folds and unfolds a navigation pane.
     ToggleNavigation,
+    /// Names the command palette for screen readers.
+    CommandPalette,
+    /// The hint in the search box of the command palette.
+    SearchCommands,
+    /// Shown by the command palette when nothing matches.
+    NoCommands,
 }
 
 impl Message {
-    pub const ALL: [Self; 62] = [
+    pub const ALL: [Self; 65] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -181,6 +187,9 @@ impl Message {
         Self::KeyPageUp,
         Self::KeyPageDown,
         Self::ToggleNavigation,
+        Self::CommandPalette,
+        Self::SearchCommands,
+        Self::NoCommands,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -237,6 +246,9 @@ impl Message {
             Self::KeyPageUp => Some("PgUp"),
             Self::KeyPageDown => Some("PgDn"),
             Self::ToggleNavigation => Some("Toggle navigation"),
+            Self::CommandPalette => Some("Command palette"),
+            Self::SearchCommands => Some("Search commands"),
+            Self::NoCommands => Some("No matching commands"),
             _ => None,
         }
     }
@@ -546,6 +558,9 @@ pub mod packs {
                 (RangeMinimum, "Minimum"),
                 (RangeMaximum, "Maximum"),
                 (ToggleNavigation, "Toggle navigation"),
+                (CommandPalette, "Command palette"),
+                (SearchCommands, "Search commands"),
+                (NoCommands, "No matching commands"),
                 (PasswordShow, "Show"),
                 (PasswordHide, "Hide"),
                 (FileHome, "Home"),
@@ -656,6 +671,9 @@ pub mod packs {
                 (RangeMinimum, "Mínimo"),
                 (RangeMaximum, "Máximo"),
                 (ToggleNavigation, "Alternar navegação"),
+                (CommandPalette, "Paleta de comandos"),
+                (SearchCommands, "Pesquisar comandos"),
+                (NoCommands, "Nenhum comando encontrado"),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Início"),
@@ -770,6 +788,9 @@ pub mod packs {
                 (RangeMinimum, "Mínimo"),
                 (RangeMaximum, "Máximo"),
                 (ToggleNavigation, "Mostrar u ocultar navegación"),
+                (CommandPalette, "Paleta de comandos"),
+                (SearchCommands, "Buscar comandos"),
+                (NoCommands, "No hay comandos que coincidan"),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Inicio"),
@@ -869,6 +890,9 @@ pub mod packs {
                 (RangeMinimum, "最小值"),
                 (RangeMaximum, "最大值"),
                 (ToggleNavigation, "切换导航"),
+                (CommandPalette, "命令面板"),
+                (SearchCommands, "搜索命令"),
+                (NoCommands, "没有匹配的命令"),
                 (PasswordShow, "显示"),
                 (PasswordHide, "隐藏"),
                 (FileHome, "主目录"),
@@ -984,6 +1008,9 @@ pub mod packs {
                 (RangeMinimum, "Minimum"),
                 (RangeMaximum, "Maximum"),
                 (ToggleNavigation, "Navigation ein- oder ausblenden"),
+                (CommandPalette, "Befehlspalette"),
+                (SearchCommands, "Befehle suchen"),
+                (NoCommands, "Keine passenden Befehle"),
                 (PasswordShow, "Anzeigen"),
                 (PasswordHide, "Ausblenden"),
                 (FileHome, "Persönlicher Ordner"),
@@ -1093,6 +1120,9 @@ pub mod packs {
                 (RangeMinimum, "Minimum"),
                 (RangeMaximum, "Maximum"),
                 (ToggleNavigation, "Afficher ou masquer la navigation"),
+                (CommandPalette, "Palette de commandes"),
+                (SearchCommands, "Rechercher une commande"),
+                (NoCommands, "Aucune commande trouvée"),
                 (PasswordShow, "Afficher"),
                 (PasswordHide, "Masquer"),
                 (FileHome, "Dossier personnel"),
@@ -1192,6 +1222,9 @@ pub mod packs {
                 (RangeMinimum, "最小値"),
                 (RangeMaximum, "最大値"),
                 (ToggleNavigation, "ナビゲーションの切り替え"),
+                (CommandPalette, "コマンドパレット"),
+                (SearchCommands, "コマンドを検索"),
+                (NoCommands, "一致するコマンドがありません"),
                 (PasswordShow, "表示"),
                 (PasswordHide, "非表示"),
                 (FileHome, "ホーム"),

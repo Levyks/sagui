@@ -55,6 +55,11 @@ name = "bench_app"
 required-features = ["winit"]
 
 [[example]]
+name = "command_palette"
+required-features = ["winit"]
+test = true
+
+[[example]]
 name = "counter"
 required-features = ["winit"]
 
