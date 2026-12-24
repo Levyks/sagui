@@ -2,10 +2,13 @@
 
 #[cfg(feature = "a11y")]
 mod a11y;
+mod drag;
 mod input;
 mod layout;
 mod overlay;
 mod paint;
+pub(crate) use drag::DragProps;
+pub use drag::DragSource;
 pub use overlay::{
     Align, Anchor, CloseReason, Dismiss, ExternalPopupRequest, PopupBuilder, PopupFocus,
     PopupHandle, PopupOptions, PopupRequest, Side,
@@ -78,6 +81,14 @@ pub enum PendingAction {
     ClosePopups,
     Window(WindowCommand),
     OpenWindow(NewWindowRequest),
+    /// [`Cx::start_drag`].
+    StartDrag(drag::LateStart),
+    /// [`Cx::allow_drop`].
+    AllowDrop(crate::event::DragDropEffects),
+    /// [`Cx::keep_pointer`].
+    KeepPointer,
+    /// [`Cx::announce`].
+    Announce(String),
 }
 
 /// Context passed into widget `event` and user event callbacks.
@@ -683,6 +694,21 @@ pub struct UiTree {
     hovered: Option<NodeId>,
     tooltip_ink: Option<Rect>,
     pressed: Option<NodeId>,
+    /// Where the pointer was last seen.
+    pointer: Point,
+    /// A press that may become a drag, or a drag under way.
+    drag: Option<Box<dyn drag::Gesture>>,
+    /// What the widget just asked about a drag answered.
+    drop_allowed: Option<crate::event::DragDropEffects>,
+    keep_pointer: bool,
+    /// Where a finger rests and since when its long press is due.
+    long_press: Option<(Point, Option<web_time::Duration>)>,
+    /// The node files hovering over the window would go to.
+    file_target: Option<NodeId>,
+    drop_ink: Option<Rect>,
+    /// What screen readers were last told to say, and how many times they were told.
+    #[cfg(feature = "a11y")]
+    announcement: Option<(u32, String)>,
     focused: Option<NodeId>,
     /// Stack of `(scope_root, previous_focus)` for modal/toolbar focus scopes.
     focus_scopes: Vec<(NodeId, Option<NodeId>)>,
@@ -823,6 +849,15 @@ impl UiTree {
             hovered: None,
             tooltip_ink: None,
             pressed: None,
+            pointer: Point::ORIGIN,
+            drag: None,
+            drop_allowed: None,
+            keep_pointer: false,
+            long_press: None,
+            file_target: None,
+            drop_ink: None,
+            #[cfg(feature = "a11y")]
+            announcement: None,
             focused: None,
             focus_scopes: Vec::new(),
             action_bindings: Vec::new(),
@@ -1261,6 +1296,13 @@ impl UiTree {
 
     /// Returns the OS cursor requested by the currently hovered node (or its nearest ancestor).
     pub fn active_cursor(&self) -> CursorType {
+        if let Some(drag) = self.drag.as_ref().and_then(|d| d.showing()) {
+            return if drag.allowed {
+                CursorType::Grabbing
+            } else {
+                CursorType::NotAllowed
+            };
+        }
         let mut cur = self.hovered;
         while let Some(id) = cur {
             let Some(node) = self.nodes.get(id) else {
@@ -1418,6 +1460,19 @@ impl UiTree {
         for child in children {
             self.update_effective_enabled(child, disabled);
         }
+    }
+
+    /// Has screen readers say `text`. See [`Cx::announce`].
+    pub fn announce(&mut self, text: impl Into<String>) {
+        #[cfg(feature = "a11y")]
+        {
+            let count = self.announcement.as_ref().map_or(0, |(n, _)| *n);
+            self.announcement = Some((count.wrapping_add(1), text.into()));
+            self.needs_a11y = true;
+            self.needs_paint = true;
+        }
+        #[cfg(not(feature = "a11y"))]
+        let _ = text;
     }
 
     fn cancel_pointer_capture(&mut self) {
@@ -1669,7 +1724,11 @@ impl UiTree {
         if !self.timers.is_idle() && reactive::current_epoch() > self.last_reactive_epoch {
             self.process_reactive_updates();
         }
-        self.timers.tick(now)
+        let next = self.timers.tick(now);
+        match self.tick_long_press(now) {
+            Some(at) => Some(next.map_or(at, |n| n.min(at))),
+            None => next,
+        }
     }
 
     pub fn tick_animations(&mut self, now: web_time::Duration) -> bool {
@@ -1684,7 +1743,7 @@ impl UiTree {
             .chain(self.overlays.iter().map(|o| o.node))
             .collect();
         self.active_animations.clear();
-        let mut any_active = false;
+        let mut any_active = self.gesture_tick(now);
         while let Some(id) = ids.pop() {
             let (changed, active) = {
                 let Some(node) = self.nodes.get_mut(id) else {

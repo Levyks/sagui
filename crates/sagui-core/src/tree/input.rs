@@ -55,7 +55,7 @@ impl UiTree {
         })
     }
 
-    fn hit_test_node(&self, id: NodeId, point: Point) -> Option<NodeId> {
+    pub(super) fn hit_test_node(&self, id: NodeId, point: Point) -> Option<NodeId> {
         let node = self.nodes.get(id)?;
         if !node.props.cached_visible {
             return None;
@@ -99,6 +99,7 @@ impl UiTree {
         // bounds (children above may still be hit outside them). A widget that paints
         // nothing opts out, unless the node carries a cursor or tooltip of its own.
         let passes_through = node.widget.as_ref().is_some_and(|w| !w.hit_test_visible())
+            && node.props.drag.is_none()
             && node.props.cursor.is_none()
             && node.props.tooltip_text.is_none();
         if passes_through || !node.bounds.contains(point) {
@@ -108,7 +109,7 @@ impl UiTree {
     }
 
     /// Applies pending reactive and layout changes, so input hits what is current.
-    fn prepare_dispatch(&mut self) {
+    pub(super) fn prepare_dispatch(&mut self) {
         self.process_reactive_updates();
         if self.needs_layout && self.viewport != crate::geometry::Size::ZERO {
             self.layout(self.viewport);
@@ -118,6 +119,16 @@ impl UiTree {
     /// Routes an input event through hit-testing, focus/hover/press tracking, and bubbling.
     pub fn dispatch_event(&mut self, event: &Event) {
         self.prepare_dispatch();
+        if let Event::PointerMove { pos, .. }
+        | Event::PointerDown { pos, .. }
+        | Event::PointerUp { pos, .. } = *event
+        {
+            self.pointer = pos;
+        }
+        if self.gesture_event(event) {
+            self.process_reactive_updates();
+            return;
+        }
 
         match *event {
             Event::PointerMove { pos, .. } => {
@@ -160,8 +171,12 @@ impl UiTree {
                     // Keyboard shortcuts must act on what the context menu acts on.
                     self.set_focus(Some(focusable));
                 }
+                self.keep_pointer = false;
                 if let Some(target) = hit {
                     self.bubble_event(target, event);
+                }
+                if button == MouseButton::Left && !self.keep_pointer {
+                    self.arm_at(pos);
                 }
             }
             Event::PointerUp { pos, button, .. } => {
@@ -212,13 +227,29 @@ impl UiTree {
             Event::PointerCancel => self.cancel_pointer_capture(),
             // The pointer left the window, or a finger was lifted.
             Event::PointerLeave => self.set_hovered(None),
-            Event::PendingChange | Event::FocusGained | Event::FocusLost | Event::DragLeave => {}
-            Event::DragStart { pos, .. }
-            | Event::DragOver { pos, .. }
-            | Event::Drop { pos, .. } => {
-                if let Some(target) = self.hit_test(pos) {
-                    self.bubble_event(target, event);
+            // Sent by the tree itself, to the widgets concerned.
+            Event::PendingChange
+            | Event::FocusGained
+            | Event::FocusLost
+            | Event::DragStart
+            | Event::DragOver(_)
+            | Event::Drop(_)
+            | Event::DragEnd { .. }
+            | Event::DragScroll { .. }
+            | Event::LongPress { .. } => {}
+            Event::DragLeave => self.end_files(),
+            Event::FilesHovered { pos, .. } => {
+                self.route_files(pos, event);
+            }
+            Event::FilesDropped { pos, ref paths } => {
+                if !self.route_files(pos, event)
+                    && let Some(root) = self.root
+                {
+                    for path in paths.iter() {
+                        self.dispatch_direct(root, &Event::FileDropped(path.clone()));
+                    }
                 }
+                self.end_files();
             }
             Event::FileDropped(_) => {
                 if let Some(root) = self.root {
@@ -273,7 +304,7 @@ impl UiTree {
     }
 
     /// Moves the hover to `hit`, telling every node that lost it.
-    fn set_hovered(&mut self, hit: Option<NodeId>) {
+    pub(super) fn set_hovered(&mut self, hit: Option<NodeId>) {
         if hit == self.hovered {
             return;
         }
@@ -343,7 +374,7 @@ impl UiTree {
         })
     }
 
-    fn ancestor_path(&self, start: NodeId) -> SmallVec<[NodeId; 16]> {
+    pub(super) fn ancestor_path(&self, start: NodeId) -> SmallVec<[NodeId; 16]> {
         let mut path = SmallVec::new();
         let mut cur = Some(start);
         while let Some(id) = cur {
@@ -419,6 +450,10 @@ impl UiTree {
                 PendingAction::OpenWindow(req) => {
                     self.new_window_requests.push(req);
                 }
+                PendingAction::StartDrag(start) => start(self, id),
+                PendingAction::AllowDrop(effect) => self.drop_allowed = Some(effect),
+                PendingAction::KeepPointer => self.keep_pointer = true,
+                PendingAction::Announce(text) => self.announce(text),
                 popup => popups.push(popup),
             }
         }
