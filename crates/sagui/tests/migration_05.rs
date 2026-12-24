@@ -331,3 +331,135 @@ mod tree_control {
         ui.tree_item("root/leaf").expect_visible();
     }
 }
+
+mod other_changes {
+    use super::*;
+
+    fn theming() {
+        let theme = signal(Theme::indigo().dark().accent(Accent::Teal));
+        let _ = App::new().theme(theme);
+        theme.update(|t| {
+            t.colors.window = t.colors.hover;
+            t.colors.on_accent = t.colors.accent;
+            t.metrics.radius = 4.0;
+            t.typography.body.size = 16.0;
+            t.metrics.control_height = 28.0;
+        });
+        let _ = Theme::indigo().dark();
+        let _ = Theme::indigo().light();
+    }
+
+    fn styled() -> impl View {
+        button("Flat").style(|_, theme, _flags| ButtonStyle {
+            background: theme.colors.surface,
+            foreground: theme.colors.danger,
+            border: None,
+            radius: 0.0,
+        })
+    }
+
+    fn toast(messages: Toasts) -> impl View {
+        toast_host(
+            messages,
+            button("Save").on_click(move || {
+                messages.success("Saved");
+            }),
+        )
+    }
+
+    fn view_switch(period: Signal<usize>) -> impl View {
+        const NAMES: [&str; 3] = ["Day", "Week", "Month"];
+        segmented([0, 1, 2], period).label(|i| NAMES[*i])
+    }
+
+    fn volume(value: Signal<f64>) -> impl View {
+        number_input(value).range(0.0, 100.0)
+    }
+
+    fn name_field(name: Signal<String>) -> impl View {
+        text_input(name).label("Name").validate(|s| {
+            if s.is_empty() {
+                Err("Enter a name")
+            } else {
+                Ok(())
+            }
+        })
+    }
+
+    #[test]
+    fn the_new_forms_work() {
+        theming();
+        let _ = styled();
+
+        let mut ui = TestApp::new(toast(toasts()));
+        ui.button("Save").click();
+        ui.by_text("Saved").expect_visible();
+
+        let period = signal(0);
+        let mut ui = TestApp::new(view_switch(period));
+        ui.by_role(Role::RadioButton).name("Week").click();
+        assert_eq!(period.get(), 1);
+
+        let value = signal(250.0);
+        let _ui = TestApp::new(volume(value));
+        assert_eq!(value.get(), 250.0, "the value is left as it was");
+
+        let mut ui = TestApp::new(name_field(signal("a".to_string())));
+        ui.input("Name").fill("");
+        ui.press_key(sagui::core::event::Key::Tab, Modifiers::default());
+        ui.by_text("Enter a name").expect_visible();
+    }
+}
+
+mod kept {
+    use super::*;
+
+    fn columns(many: Signal<HashSet<u32>>) -> impl View {
+        table(fruits(), |f| f.id)
+            .columns([
+                Column::text("Name", |f: &Fruit| &f.name)
+                    .width(60)
+                    .sort_by(|a, b| a.id.cmp(&b.id)),
+                Column::view("Size", |row: Row<Fruit>| {
+                    label(move || row.with(|f| f.big).to_string())
+                }),
+            ])
+            .selected_many(many)
+    }
+
+    fn with_text() -> impl View {
+        table(fruits(), |f| f.id).columns([Column::view("Name", |row: Row<Fruit>| {
+            label(move || row.with(|f| f.name.clone())).bold()
+        })
+        .as_text(|f| f.name.clone())])
+    }
+
+    fn rows() -> impl View {
+        list(fruits(), |f| f.id)
+            .label(|f| &f.name)
+            .item(|row| label(move || row.with(|f| f.name.clone())))
+    }
+
+    fn chosen(value: Signal<Option<u32>>) -> impl View {
+        select(fruits(), |f| f.id)
+            .label(|f| &f.name)
+            .selected(value)
+    }
+
+    #[test]
+    fn the_new_columns_and_rows_show_the_items() {
+        let mut ui = TestApp::new(columns(signal(HashSet::new())));
+        ui.cell("Apple").expect_visible();
+        ui.by_text("true").expect_visible();
+
+        let mut ui = TestApp::new(with_text());
+        ui.cell("Cherry").expect_visible();
+
+        let mut ui = TestApp::new(rows());
+        ui.by_text("Banana").expect_visible();
+
+        let value = signal(Some(2));
+        let _ui = TestApp::new(chosen(value));
+        assert_eq!(value.get(), Some(2));
+    }
+}

@@ -70,7 +70,7 @@ softbuffer = "0.4"
 swash = "0.2"
 tray-icon = "0.27"
 muda = "0.22"
-arboard = "3"
+arboard = { version = "3", default-features = false }
 rfd = "0.18"
 
 # Windows native bindings (used by tiny-gdi)

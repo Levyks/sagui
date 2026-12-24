@@ -52,16 +52,17 @@ impl Timers {
             return None;
         }
         self.stamp(now);
-        let mut due: Vec<(Duration, Rc<Timer>)> = self
-            .0
-            .borrow()
-            .iter()
-            .filter_map(|timer| match timer.arm.get() {
-                Arm::At(at) if at <= now => Some((at, timer.clone())),
-                _ => None,
-            })
-            .collect();
-        due.sort_by_key(|(at, _)| *at);
+        // Earliest first, ties in call order. Inserted by hand: there are only a
+        // few timers, and a sort would be compiled for this alone.
+        let mut due: Vec<(Duration, Rc<Timer>)> = Vec::new();
+        for timer in self.0.borrow().iter() {
+            if let Arm::At(at) = timer.arm.get()
+                && at <= now
+            {
+                let after = due.partition_point(|(other, _)| *other <= at);
+                due.insert(after, (at, timer.clone()));
+            }
+        }
         for (at, timer) in due {
             // An earlier callback may have cancelled or restarted this one.
             if matches!(timer.arm.get(), Arm::At(current) if current == at) {
