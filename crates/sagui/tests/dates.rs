@@ -105,7 +105,7 @@ fn days_are_named_in_full_and_show_what_is_selected_and_disabled() {
     // Days of the next month are there and can be chosen.
     day(&mut ui, "Friday, 1 January 2027");
     assert_eq!(date.get(), SimpleDate::new(2027, 1, 1));
-    assert!(shows(&ui, "Jan 2027"), "{:?}", ui.drawn_texts());
+    assert!(shows(&ui, "January 2027"), "{:?}", ui.drawn_texts());
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn the_keyboard_passes_over_disabled_days_and_stops_at_limits() {
 fn the_title_opens_months_and_then_years() {
     let date = signal(SimpleDate::new(2026, 12, 10));
     let mut ui = mount(move || calendar(date));
-    ui.by_role(Role::Button).name("Dec 2026").click();
+    ui.by_role(Role::Button).name("December 2026").click();
     ui.by_role(Role::Button).name("2026").click();
     day(&mut ui, "2028");
     day(&mut ui, "February");
@@ -209,13 +209,13 @@ fn a_date_outside_the_limits_is_reported_in_the_locale() {
     retype(&mut ui, "4/2/2026");
     key(&mut ui, Key::Enter);
     assert!(
-        shows(&ui, "Must be on or before 03/31/2026"),
+        shows(&ui, "Choose a date on or before 03/31/2026"),
         "{:?}",
         ui.drawn_texts()
     );
     retype(&mut ui, "2/2/2026");
     key(&mut ui, Key::Enter);
-    assert!(shows(&ui, "Must be on or after 03/01/2026"));
+    assert!(shows(&ui, "Choose a date on or after 03/01/2026"));
 }
 
 #[test]
@@ -462,4 +462,20 @@ fn home_and_end_go_to_the_ends_of_the_week_of_the_locale() {
     ui.press_key(Key::PageDown, Modifiers::CTRL);
     key(&mut ui, Key::Enter);
     assert_eq!(date.get(), SimpleDate::new(2027, 12, 26));
+}
+
+#[test]
+fn a_day_is_chosen_on_release_and_not_after_sliding_off() {
+    let date = signal(SimpleDate::new(2026, 12, 10));
+    let mut ui = mount(move || calendar(date));
+    let at = |ui: &mut TestApp, name: &str| ui.by_role(Role::GridCell).name(name).bounds().center();
+    let fifteenth = at(&mut ui, "Tuesday, 15 December 2026");
+    let sixteenth = at(&mut ui, "Wednesday, 16 December 2026");
+    ui.press_at(fifteenth);
+    assert_eq!(date.get().day, 10);
+    ui.release_at(sixteenth);
+    assert_eq!(date.get().day, 10);
+    ui.press_at(fifteenth);
+    ui.release_at(fifteenth);
+    assert_eq!(date.get().day, 15);
 }

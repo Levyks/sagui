@@ -4,7 +4,7 @@
 use crate::calendar::Floating;
 use crate::chrome;
 use rustc_hash::FxHashSet;
-use sagui_core::color::Color;
+use sagui_core::color::{Brush, Color, GradientStop, LinearGradient};
 use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
@@ -339,6 +339,36 @@ fn from_hsv([h, s, v]: [f64; 3], alpha: u8) -> Color {
     Color::rgba(channel(5.0), channel(3.0), channel(1.0), alpha)
 }
 
+/// Evenly spaced `colors` from the left of `rect` to its right.
+fn across(rect: Rect, colors: &[Color]) -> Brush {
+    gradient(
+        Point::new(rect.x0, rect.y0),
+        Point::new(rect.x1, rect.y0),
+        colors,
+    )
+}
+
+/// Evenly spaced `colors` from the top of `rect` to its bottom.
+fn down(rect: Rect, colors: &[Color]) -> Brush {
+    gradient(
+        Point::new(rect.x0, rect.y0),
+        Point::new(rect.x0, rect.y1),
+        colors,
+    )
+}
+
+fn gradient(start: Point, end: Point, colors: &[Color]) -> Brush {
+    let last = colors.len().saturating_sub(1).max(1) as f32;
+    let stops = colors.iter().enumerate();
+    Brush::LinearGradient(LinearGradient {
+        start,
+        end,
+        stops: stops
+            .map(|(i, &color)| GradientStop::new(i as f32 / last, color))
+            .collect(),
+    })
+}
+
 struct Popup {
     color: Binding<Color>,
     pick: RwSignal<Option<Color>>,
@@ -642,36 +672,14 @@ impl Widget for Strip {
         let radius = theme.check.radius;
         let [hue, sat, val] = self.shown;
         let focused = state.contains(NodeFlags::FOCUS_VISIBLE);
-        // Equal slices of `bounds`, overlapping a little so no seam shows.
-        let slices = |cx: &mut PaintCx<'_>, count: usize, color: &dyn Fn(f64) -> Color| {
-            let w = bounds.width() / count as f64;
-            // Opaque slices overlap so that no seam shows between them.
-            let extra = if self.kind == Kind::Alpha { 0.0 } else { 1.0 };
-            for i in 0..count {
-                let x = bounds.x0 + i as f64 * w;
-                let slice = Rect::new(x, bounds.y0, (x + w + extra).min(bounds.x1), bounds.y1);
-                cx.fill_rect(slice, color((i as f64 + 0.5) / count as f64));
-            }
-        };
         match self.kind {
             Kind::Area => {
-                let (columns, rows) = (32, 24);
-                let w = bounds.width() / columns as f64;
-                let h = bounds.height() / rows as f64;
-                for i in 0..columns * rows {
-                    let (column, row) = (i % columns, i / columns);
-                    let s = (column as f64 + 0.5) / columns as f64;
-                    let v = 1.0 - (row as f64 + 0.5) / rows as f64;
-                    let x = bounds.x0 + column as f64 * w;
-                    let y = bounds.y0 + row as f64 * h;
-                    let cell = Rect::new(
-                        x,
-                        y,
-                        (x + w + 1.0).min(bounds.x1),
-                        (y + h + 1.0).min(bounds.y1),
-                    );
-                    cx.fill_rect(cell, from_hsv([hue, s, v], 255));
-                }
+                // White to the pure hue gives the saturation, and black
+                // fading in from the top the brightness.
+                let pure = from_hsv([hue, 1.0, 1.0], 255);
+                let black = Color::rgba(0, 0, 0, 0);
+                cx.fill_rect(bounds, across(bounds, &[Color::WHITE, pure]));
+                cx.fill_rect(bounds, down(bounds, &[black, Color::BLACK]));
                 cx.stroke_rect(bounds, c.hairline, 1.0);
                 let at = Point::new(
                     bounds.x0 + sat * bounds.width(),
@@ -680,7 +688,9 @@ impl Widget for Strip {
                 self.thumb(cx, at);
             }
             Kind::Hue => {
-                slices(cx, 48, &|t| from_hsv([t * 360.0, 1.0, 1.0], 255));
+                let wheel: [Color; 7] =
+                    std::array::from_fn(|i| from_hsv([i as f64 * 60.0, 1.0, 1.0], 255));
+                cx.fill_rect(bounds, across(bounds, &wheel));
                 cx.stroke_rect(bounds, c.hairline, 1.0);
                 let x = bounds.x0 + hue / 359.0 * bounds.width();
                 self.thumb(cx, Point::new(x, bounds.center().y));
@@ -688,10 +698,8 @@ impl Widget for Strip {
             Kind::Alpha => {
                 let color = self.current();
                 checkerboard(cx, bounds);
-                slices(cx, 32, &|t| Color {
-                    a: (t * 255.0) as u8,
-                    ..color
-                });
+                let ends = [Color { a: 0, ..color }, Color { a: 255, ..color }];
+                cx.fill_rect(bounds, across(bounds, &ends));
                 cx.stroke_rect(bounds, c.hairline, 1.0);
                 let x = bounds.x0 + f64::from(color.a) / 255.0 * bounds.width();
                 self.thumb(cx, Point::new(x, bounds.center().y));

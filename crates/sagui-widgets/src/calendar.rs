@@ -11,7 +11,7 @@ use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::Localization;
 #[cfg(feature = "a11y")]
 use sagui_core::localization::Message;
-use sagui_core::reactive::{self, ReactiveProp, RwSignal, signal};
+use sagui_core::reactive::{self, Bind, Binding, ReactiveProp, RwSignal, signal};
 use sagui_core::render::PaintCx;
 use sagui_core::style::Theme;
 use sagui_core::tree::{Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
@@ -114,7 +114,7 @@ pub(crate) struct Source {
 
 pub struct Calendar {
     modifiers: sagui_core::tree::Modifiers,
-    selected: RwSignal<SimpleDate>,
+    selected: Binding<SimpleDate>,
     mode: CalendarMode,
     limits: Limits,
 }
@@ -125,10 +125,10 @@ pub struct Calendar {
 /// and Page Down, by year with Shift or Ctrl added, and to the ends of the week
 /// with Home and End. Enter or Space chooses. The title opens a grid of months,
 /// and there a grid of years.
-pub fn calendar(selected: RwSignal<SimpleDate>) -> Calendar {
+pub fn calendar(selected: impl Bind<SimpleDate>) -> Calendar {
     Calendar {
         modifiers: Default::default(),
-        selected,
+        selected: selected.bind(),
         mode: CalendarMode::Month,
         limits: Limits::default(),
     }
@@ -151,7 +151,7 @@ impl Calendar {
 impl View for Calendar {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
-        let (read, write) = (self.selected, self.selected);
+        let (read, write) = (self.selected.clone(), self.selected);
         let source = Source {
             value: Rc::new(move || {
                 let date = read.get();
@@ -261,6 +261,8 @@ impl View for Panel {
                 view,
                 mode,
                 text: String::new(),
+                short: String::new(),
+                brief: false,
                 width: 0.0,
                 press,
             };
@@ -291,13 +293,10 @@ impl View for Panel {
         };
         add(tree, Face::Previous, Box::new(step(-1)));
         for index in 0..2u8 {
-            add(
-                tree,
-                Face::Title(index, !self.popup),
-                Box::new(title(index)),
-            );
+            add(tree, Face::Title(index), Box::new(title(index)));
         }
         add(tree, Face::Next, Box::new(step(1)));
+        let has_presets = !self.presets.is_empty();
         for (label, (from, to)) in self.presets {
             let choose = self.source.choose.clone();
             add(
@@ -316,6 +315,7 @@ impl View for Panel {
             range: self.range,
             max_months: self.months,
             popup: self.popup,
+            has_presets,
             geometry: Geometry::default(),
             view,
             mode,
@@ -327,6 +327,7 @@ impl View for Panel {
             cursor,
             anchor: None,
             hover: None,
+            pressed: None,
             keys: false,
             today,
             widths: Widths::default(),
@@ -350,6 +351,7 @@ struct CalendarWidget {
     range: bool,
     max_months: u8,
     popup: bool,
+    has_presets: bool,
     geometry: Geometry,
     view: RwSignal<(i32, u8)>,
     mode: RwSignal<CalendarMode>,
@@ -364,6 +366,8 @@ struct CalendarWidget {
     /// The first end of a range being chosen.
     anchor: Option<SimpleDate>,
     hover: Option<SimpleDate>,
+    /// The cell under a press that has not been released.
+    pressed: Option<Spot>,
     /// A key was pressed since the last click, so the cursor is shown.
     keys: bool,
     today: TodaySource,
@@ -373,7 +377,7 @@ struct CalendarWidget {
 }
 
 /// One clickable place in a grid.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Spot {
     Day(SimpleDate),
     Month(u8),
@@ -396,6 +400,14 @@ impl CalendarWidget {
             bounds.x0 + g.width() - g.pad,
             y + self.weekday_height(theme) + g.cell_h * 6.0,
         )
+    }
+
+    /// The rule between the grid and the presets, across the whole surface.
+    fn presets_line(&self, theme: &Theme, bounds: Rect) -> Option<Rect> {
+        let y = self.grid(theme, bounds).y1 + f64::from(theme.metrics.gap_label) * 2.0;
+        let right = bounds.x0 + self.geometry.width();
+        self.has_presets
+            .then(|| Rect::new(bounds.x0, y, right, y + 1.0))
     }
 
     /// Every cell on show: what it stands for, where it is and the month it
@@ -617,6 +629,8 @@ impl CalendarWidget {
         let allowed = self.source.limits.allows(date);
         if end {
             cx.fill_rounded_rect(chrome::rounded(square, radius), c.accent);
+        } else if self.pressed == Some(Spot::Day(date)) && allowed {
+            cx.fill_rounded_rect(chrome::rounded(square, radius), c.pressed);
         } else if self.hover == Some(date) && allowed {
             cx.fill_rounded_rect(chrome::rounded(square, radius), c.hover);
         }
@@ -776,11 +790,15 @@ impl Widget for CalendarWidget {
             };
             cx.measure_child(child, BoxConstraints::tight(size));
         }
-        let mut height =
-            g.pad * 2.0 + header + spacing + self.weekday_height(&theme) + g.cell_h * 6.0;
+        let mut height = g.pad + header + spacing + self.weekday_height(&theme) + g.cell_h * 6.0;
         if children.len() > 4 {
-            let rows = preset_places(cx, &children[4..], g.width() - g.pad * 2.0, header, spacing);
-            height += spacing + rows.last().map_or(0.0, |r| r.y1);
+            // A hairline with the padding above and below it, then the padding
+            // under the buttons: all the full one, however narrow the grid got.
+            let pad = spacing * 2.0;
+            let rows = preset_places(cx, &children[4..], g.width() - pad * 2.0, header, spacing);
+            height += pad * 3.0 + 1.0 + rows.last().map_or(0.0, |r| r.y1);
+        } else {
+            height += g.pad;
         }
         constraints.constrain(Size::new(g.width(), height))
     }
@@ -808,10 +826,13 @@ impl Widget for CalendarWidget {
             cx.arrange_child(children[usize::from(month) + 1], rect);
         }
         if children.len() > 4 {
-            let top = self.grid(&theme, bounds).y1 + spacing;
-            let places = preset_places(cx, &children[4..], right - left, header, spacing);
+            let pad = spacing * 2.0;
+            let top = self.grid(&theme, bounds).y1 + pad * 2.0 + 1.0;
+            let width = g.width() - pad * 2.0;
+            let places = preset_places(cx, &children[4..], width, header, spacing);
             for (&child, place) in children[4..].iter().zip(places) {
-                cx.arrange_child(child, place + sagui_core::geometry::Vec2::new(left, top));
+                let origin = sagui_core::geometry::Vec2::new(bounds.x0 + pad, top);
+                cx.arrange_child(child, place + origin);
             }
         }
     }
@@ -835,6 +856,9 @@ impl Widget for CalendarWidget {
             );
             cx.fill_rounded_rect(shape, c.surface);
             cx.stroke_rounded_rect(shape, c.hairline, 1.0);
+        }
+        if let Some(line) = self.presets_line(theme, bounds) {
+            cx.fill_rect(line, c.hairline);
         }
         let focused = state.contains(NodeFlags::FOCUSED)
             && (self.keys || state.contains(NodeFlags::FOCUS_VISIBLE));
@@ -883,6 +907,8 @@ impl Widget for CalendarWidget {
             let shape = chrome::rounded(square, theme.metrics.radius);
             if selected {
                 cx.fill_rounded_rect(shape, c.accent);
+            } else if self.pressed == Some(cell) {
+                cx.fill_rounded_rect(shape, c.pressed);
             }
             let center = square.center();
             let ink = if selected { c.on_accent } else { c.text };
@@ -929,11 +955,28 @@ impl Widget for CalendarWidget {
                 ..
             } => {
                 self.keys = false;
-                if let Some(cell) = self.hit(bounds, pos) {
+                // Chosen on release, so that a finger can still scroll the
+                // popup and a pointer can slide off.
+                self.pressed = self.hit(bounds, pos);
+                cx.request_paint();
+                Propagation::Stop
+            }
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                let pressed = self.pressed.take();
+                if let Some(cell) = self.hit(bounds, pos).filter(|&c| Some(c) == pressed) {
                     self.activate(cx, cell);
                 }
                 cx.request_paint();
                 Propagation::Stop
+            }
+            Event::PointerCancel => {
+                self.pressed = None;
+                cx.request_paint();
+                Propagation::Continue
             }
             Event::KeyDown { key, modifiers }
                 if state.contains(NodeFlags::FOCUSED) && !modifiers.contains(Modifiers::ALT) =>
@@ -1077,8 +1120,8 @@ type Press = Box<dyn FnMut(&mut Cx<'_>)>;
 enum Face {
     Previous,
     Next,
-    /// The title of a month, and whether the month is abbreviated.
-    Title(u8, bool),
+    /// The title of a month, abbreviated when the whole name does not fit.
+    Title(u8),
     Preset(TextSource),
 }
 
@@ -1089,6 +1132,9 @@ struct NavButton {
     view: RwSignal<(i32, u8)>,
     mode: RwSignal<CalendarMode>,
     text: String,
+    /// The abbreviated form of a title, and whether it is the one that fits.
+    short: String,
+    brief: bool,
     width: f64,
     press: Press,
 }
@@ -1113,14 +1159,10 @@ impl Widget for NavButton {
     }
     fn localization_changed(&mut self, localization: &Localization) {
         self.locale = localization.clone();
-        if let Face::Title(month, abbreviated) = self.face {
-            self.text = title(
-                localization,
-                self.view.get_untracked(),
-                self.mode.get_untracked(),
-                month,
-                abbreviated,
-            );
+        if let Face::Title(month) = self.face {
+            let (view, mode) = (self.view.get_untracked(), self.mode.get_untracked());
+            self.text = title(localization, view, mode, month, false);
+            self.short = title(localization, view, mode, month, true);
         }
     }
     fn initial_flags(&self) -> NodeFlags {
@@ -1131,19 +1173,20 @@ impl Widget for NavButton {
     }
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         reactive::track_reads(|| {
-            let next = match &self.face {
-                Face::Title(month, abbreviated) => title(
-                    &self.locale,
-                    self.view.get(),
-                    self.mode.get(),
-                    *month,
-                    *abbreviated,
-                ),
-                Face::Preset(label) => label.eval(),
+            let (next, short) = match &self.face {
+                Face::Title(month) => {
+                    let (view, mode) = (self.view.get(), self.mode.get());
+                    (
+                        title(&self.locale, view, mode, *month, false),
+                        title(&self.locale, view, mode, *month, true),
+                    )
+                }
+                Face::Preset(label) => (label.eval(), String::new()),
                 _ => return false,
             };
-            let changed = next != self.text;
+            let changed = next != self.text || short != self.short;
             self.text = next;
+            self.short = short;
             changed
         })
     }
@@ -1160,6 +1203,10 @@ impl Widget for NavButton {
             f64::from(theme.input.padding_x),
         );
         self.width = chrome::measure(cx, &self.text, label).width;
+        self.brief = !self.short.is_empty() && self.width > constraints.max.width;
+        if self.brief {
+            self.width = chrome::measure(cx, &self.short, label).width;
+        }
         constraints.constrain(Size::new(self.width + padding * 2.0, height))
     }
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
@@ -1185,8 +1232,9 @@ impl Widget for NavButton {
             _ => {
                 let x = center.x - self.width * 0.5;
                 let label = theme.typography.label;
+                let shown = if self.brief { &self.short } else { &self.text };
                 cx.with_clip(bounds, |cx| {
-                    chrome::text(cx, self.text.clone(), x, center.y, label, ink);
+                    chrome::text(cx, shown.clone(), x, center.y, label, ink);
                 });
             }
         }

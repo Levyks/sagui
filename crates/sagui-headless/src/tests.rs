@@ -1571,7 +1571,7 @@ fn brazilian_portuguese_localizes_controls_and_accessibility_values() {
         "31/12/2026",
         "1,25",
         "Mostrar senha",
-        "dez. de 2026",
+        "dezembro de 2026",
         "sáb.",
     ] {
         assert!(app.drawn_texts().contains(&text), "missing {text}");
@@ -1699,7 +1699,7 @@ fn live_locale_updates_open_menus_and_preserves_focus_and_edits() {
         "Abrir documento selecionado",
         "1,25",
         "31/12/2026",
-        "dez. de 2026",
+        "dezembro de 2026",
         "Ocultar",
         "••••••",
     ] {

@@ -221,6 +221,7 @@ impl FieldSpec {
         let mut editor = SingleLineEditor::new(RwSignal::new(String::new()), 0.0, Insets::ZERO);
         editor.invalid = Some(invalid);
         editor.read_only = self.range;
+        editor.plain = true;
         let separator = tree.localization().formats().date_separator;
         editor.buf.rules.accept = Some(Rc::new(move |c: char| {
             c.is_ascii_digit() || matches!(c, '/' | '-' | '.' | ' ') || c == separator
