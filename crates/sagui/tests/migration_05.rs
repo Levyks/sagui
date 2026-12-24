@@ -264,8 +264,18 @@ mod grid {
     }
 
     /// Columns are fixed when a table is built. To change the set, build the
-    /// table again; what must survive lives in the state and the selection.
-    fn changing_columns(headers: Signal<Vec<String>>, state: TableState) -> impl View {
+    /// table again. The state keeps sort, widths and order, the scroll handle
+    /// keeps the position, and the selection is your own signal.
+    fn changing_columns(
+        headers: Signal<Vec<String>>,
+        state: TableState,
+        scroll: ScrollHandle,
+    ) -> impl View {
+        let rows = signal(
+            (0..100)
+                .map(|n| vec![format!("row {n:02}"), n.to_string()])
+                .collect::<Vec<_>>(),
+        );
         dyn_view(
             move || headers.get(),
             move |headers| {
@@ -273,26 +283,32 @@ mod grid {
                     Column::computed(title.clone(), move |row: &Vec<String>| row[at].clone())
                         .id(title.clone())
                 });
-                table(signal(rows()), |row| row[0].clone())
+                table(rows, |row| row[0].clone())
                     .columns(columns)
                     .state(state)
+                    .scroll_handle(scroll)
                     .size(320, 200)
             },
         )
     }
 
     #[test]
-    fn a_new_set_of_columns_keeps_the_sort() {
+    fn a_new_set_of_columns_keeps_the_sort_and_the_position() {
         let headers = signal(vec!["Name".to_owned()]);
-        let state = table_state();
-        let mut ui = TestApp::new(changing_columns(headers, state));
+        let (state, scroll) = (table_state(), scroll_handle());
+        let mut ui = TestApp::new(changing_columns(headers, state, scroll));
         ui.by_role(Role::ColumnHeader).name("Name").click();
+        scroll.set(Point::new(0.0, 400.0));
+        ui.pump_frame();
         headers.set(vec!["Name".into(), "Count".into()]);
         ui.pump_frame();
         ui.by_role(Role::ColumnHeader)
             .name("Count")
             .expect_visible();
         assert_eq!(state.sort().len(), 1);
+        assert_eq!(scroll.offset().y, 400.0);
+        // What is on screen, not only the number.
+        assert!(ui.text_runs().iter().all(|run| run.text != "row 00"));
     }
 
     /// The nearest thing to `enabled(false)`: a width that cannot change.
