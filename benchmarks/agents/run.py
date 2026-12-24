@@ -5,7 +5,7 @@
   python run.py score <work> [task ...]        hidden tests, pictures and build log
   python run.py check <work> [task ...]        the same for the reference solutions
 """
-import concurrent.futures as cf, json, os, re, shutil, subprocess, sys
+import concurrent.futures as cf, json, os, re, shutil, subprocess, sys, zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -88,6 +88,8 @@ def again(work, name):
 def grade(work, task, reference):
     kind = "check" if reference else "score"
     src = work / "runs" / task
+    # Of the round that is kept elsewhere: python run.py score <kept>, with WARM=<work>/warm.
+    warm = Path(os.environ.get("WARM", work / "warm"))
     dst = work / kind / task
     if dst.exists():
         shutil.rmtree(dst)
@@ -101,16 +103,17 @@ def grade(work, task, reference):
         original = HERE / "tasks" / task / "data.rs"
         if original.exists():
             shutil.copy(original, dst / "src")
-    # A name of its own: with the same one, the tasks overwrite each other's programs.
+    # A name of its own: with the same one, tasks and rounds run each other's programs.
+    own = f"{kind}-{task}-{zlib.crc32(str(dst).encode()):08x}"
     manifest = (dst / "Cargo.toml").read_text("utf8")
-    manifest = re.sub(r'name = "task"', f'name = "{kind}-{task}"', manifest, count=1) + '\n[lib]\nname = "task"\n'
+    manifest = re.sub(r'name = "task"', f'name = "{own}"', manifest, count=1) + '\n[lib]\nname = "task"\n'
     (dst / "Cargo.toml").write_text(manifest, "utf8")
-    shutil.copy(work / "warm/Cargo.lock", dst)
+    shutil.copy(warm / "Cargo.lock", dst)
     (dst / "tests").mkdir()
     shutil.copy(HERE / "hidden/common.rs", dst / "tests/common.rs")
     shutil.copy(HERE / "hidden" / task / "tests.rs", dst / "tests/hidden.rs")
     # Shared: only the code of the task is built again.
-    env = dict(os.environ, SHOTS=str(dst / "shots"), CARGO_TARGET_DIR=str(work / "warm/target"))
+    env = dict(os.environ, SHOTS=str(dst / "shots"), CARGO_TARGET_DIR=str(warm / "target"))
     r = subprocess.run(["cargo", "test", "--test", "hidden", "--no-fail-fast"], cwd=dst, env=env, text=True,
                        encoding="utf8", errors="replace", capture_output=True)
     out = r.stdout + r.stderr
@@ -122,6 +125,8 @@ def grade(work, task, reference):
     if tests and len(tests) != written:
         raise SystemExit(f"{task}: {len(tests)} tests ran, {written} are written")
     row["tests"] = written
+    flaws = dst / "shots/flaws.txt"
+    row["cut_off"] = sorted({re.sub(r"^[\w-]+: ", "", l) for l in flaws.read_text("utf8").splitlines()}) if flaws.exists() else []
     log = src / "log.jsonl"
     if not reference and log.exists():
         runs = [json.loads(l) for l in log.read_text("utf8").splitlines()]
@@ -145,7 +150,7 @@ def main():
         rows = list(pool.map(lambda t: grade(work, t, cmd == "check"), tasks))
     for r in rows:
         print(json.dumps(r))
-    (work / f"{cmd}.json").write_text(json.dumps(rows, indent=1), "utf8")
+    if len(tasks) == len(TASKS): (work / f"{cmd}.json").write_text(json.dumps(rows, indent=1), "utf8")
 
 
 main()

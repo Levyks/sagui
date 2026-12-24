@@ -16,5 +16,5 @@ Build a dashboard. It must work and look good from 360x560 to 1200x800.
 - At 1200 wide the cards are in one row. At 360 wide they are in one or two columns
   and nothing is cut off.
 - Below, "Recent activity": 20 rows, "Order #1001" to "Order #1020", each with its
-  amount at the right: $12.50 for the first and $12.50 more for every next one. This
-  part scrolls by itself. The title stays in view.
+  amount at the right: $12.50 for the first and $12.50 more for every next one. The
+  user can scroll this part on its own. The title stays in view.

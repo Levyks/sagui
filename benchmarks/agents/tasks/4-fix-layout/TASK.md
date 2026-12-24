@@ -7,6 +7,6 @@ good from 360x480 to 800x600.
 - Keep all texts, buttons and rows, and what they do.
 - The description must be readable in full.
 - All three buttons must be reachable without scrolling the page sideways.
-- The list of steps scrolls by itself. Title, description and buttons stay in view.
+- The user can scroll the list of steps on its own. Title, description and buttons stay in view.
 - The status at the end of a step row stays at the right edge and is never cut off.
   A step's name may end in "..." when there is no room.

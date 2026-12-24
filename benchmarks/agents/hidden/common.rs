@@ -15,9 +15,25 @@ pub fn shots(sizes: [(f64, f64); 2], act: impl Fn(&mut TestApp)) {
         let theme = if dark { Theme::default().dark() } else { Theme::default() };
         let mut ui = TestApp::builder().size(w, h).theme(theme).pixels().mount(task::view);
         ui.save_png(dir.join(format!("{name}.png"))).unwrap();
+        flaws(&ui, &dir, name);
         act(&mut ui);
         ui.run_until_idle();
         ui.save_png(dir.join(format!("{name}-used.png"))).unwrap();
+        flaws(&ui, &dir, name);
+    }
+}
+
+/// Notes text that is cut off at the side, which no assertion of sagui reports. It is
+/// not a test: some pages may cut on purpose.
+fn flaws(ui: &TestApp, dir: &std::path::Path, name: &str) {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("flaws.txt")).unwrap();
+    for t in ui.text_runs() {
+        let over = (t.bounds.x1 - t.clip.x1).max(t.clip.x0 - t.bounds.x0);
+        let seen = t.clip.height() > 0.0 && t.bounds.y0 < t.clip.y1 && t.bounds.y1 > t.clip.y0;
+        if over > 1.0 && seen && !t.text.trim().is_empty() {
+            writeln!(file, "{name}: {:?} cut off by {over:.0} DIP", t.text).unwrap();
+        }
     }
 }
 
