@@ -40,6 +40,18 @@ impl UiTree {
         );
     }
 
+    // A hidden ancestor may be much smaller than its descendants' ink.
+    // Invalidate the previous union once, then leave the inactive branch asleep.
+    fn hide_subtree(&mut self, id: NodeId) {
+        if let Some(old) = self
+            .nodes
+            .get_mut(id)
+            .and_then(|node| node.subtree_ink.take())
+        {
+            self.add_dirty_rect(old);
+        }
+    }
+
     fn paint_node_cached(
         &mut self,
         id: NodeId,
@@ -47,18 +59,17 @@ impl UiTree {
         dpi_scale: f64,
         theme: Theme,
         diagnostics: &crate::diagnostics::FramePerformanceStats,
-    ) {
+    ) -> Option<Rect> {
         let theme = self
             .nodes
             .get(id)
             .and_then(|n| n.props.scoped_theme)
             .unwrap_or(theme);
-        let (children, child_clips, visible_mask, paint_deps) = {
-            let Some(node) = self.nodes.get_mut(id) else {
-                return;
-            };
+        let (children, child_clips, visible_mask, paint_deps, mut ink) = {
+            let node = self.nodes.get_mut(id)?;
             if !node.props.cached_visible {
-                return;
+                self.hide_subtree(id);
+                return None;
             }
             let paint_deps = if node.flags.contains(NodeFlags::NEEDS_PAINT) {
                 let ((), deps) = reactive::track_reads(|| {
@@ -100,9 +111,21 @@ impl UiTree {
             let visible_mask: SmallVec<[bool; 8]> = (0..node.children.len())
                 .map(|i| node.widget.as_ref().is_none_or(|w| w.is_child_visible(i)))
                 .collect();
-            (node.children.clone(), child_clips, visible_mask, paint_deps)
+            let own = if node.cached_paint.is_empty() && node.cached_overlay.is_empty() {
+                None
+            } else {
+                node.widget.as_ref().map(|w| w.paint_bounds(node.bounds))
+            };
+            (
+                node.children.clone(),
+                child_clips,
+                visible_mask,
+                paint_deps,
+                own,
+            )
         };
 
+        let repainted = paint_deps.is_some();
         if let Some(deps) = paint_deps {
             self.replace_signal_dependencies(id, ReactivePhase::Paint, deps);
         }
@@ -111,6 +134,7 @@ impl UiTree {
         let mut open_clip: Option<Rect> = None;
         for (idx, child) in children.into_iter().enumerate() {
             if !visible_mask[idx] {
+                self.hide_subtree(child);
                 continue;
             }
             let want = child_clips.get(idx).copied().flatten();
@@ -123,15 +147,31 @@ impl UiTree {
                 }
                 open_clip = want;
             }
-            self.paint_node_cached(child, out, dpi_scale, theme, diagnostics);
+            if let Some(r) = self.paint_node_cached(child, out, dpi_scale, theme, diagnostics) {
+                let clipped = want.map_or(r, |clip| clip.intersect(r));
+                if clipped.area() > 0. {
+                    ink = Some(ink.map_or(clipped, |acc| acc.union(clipped)));
+                }
+            }
         }
         if open_clip.is_some() {
             out.push(crate::render::RenderCommand::PopClip);
         }
 
-        if let Some(node) = self.nodes.get(id) {
-            out.extend_from(&node.cached_overlay);
+        let node = self.nodes.get_mut(id)?;
+        out.extend_from(&node.cached_overlay);
+        let previous = std::mem::replace(&mut node.subtree_ink, ink);
+        // A changed local clip can expose or cover a descendant that was
+        // never itself dirty. Unchanged ancestors only propagate the union.
+        if previous != ink && (repainted || previous.is_none()) {
+            if let Some(old) = previous {
+                self.add_dirty_rect(old);
+            }
+            if let Some(new) = ink {
+                self.add_dirty_rect(new);
+            }
         }
+        ink
     }
 }
 

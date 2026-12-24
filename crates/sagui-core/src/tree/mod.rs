@@ -621,6 +621,8 @@ struct Node {
     /// Per-node retained draw commands (regenerated only when `NEEDS_PAINT` is set).
     cached_paint: RenderList,
     cached_overlay: RenderList,
+    // Ink emitted by the last paint, including unclipped descendants.
+    subtree_ink: Option<Rect>,
     scopes: Vec<ReactiveScope>,
 }
 
@@ -1096,6 +1098,7 @@ impl UiTree {
             dependencies: Default::default(),
             cached_paint: RenderList::new(),
             cached_overlay: RenderList::new(),
+            subtree_ink: None,
             scopes: Vec::new(),
         });
 

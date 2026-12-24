@@ -743,6 +743,9 @@ fn to_sk_color(c: Color) -> SkColor {
 
 fn brush_paint(brush: &Brush, s: f32) -> Paint<'static> {
     let mut paint = Paint {
+        // Masked and unmasked edge coverage use different rounding in the
+        // low precision pipeline. Keep partial and complete replays identical.
+        force_hq_pipeline: true,
         anti_alias: true,
         ..Paint::default()
     };
