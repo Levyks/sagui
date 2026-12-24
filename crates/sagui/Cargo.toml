@@ -96,6 +96,11 @@ name = "localization"
 required-features = ["winit", "locale-en", "locale-pt-br"]
 
 [[example]]
+name = "orders"
+test = true
+required-features = ["winit", "icons"]
+
+[[example]]
 name = "parity_showcase"
 required-features = ["winit", "devtools"]
 
