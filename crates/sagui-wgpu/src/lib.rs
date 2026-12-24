@@ -3,6 +3,8 @@
 //! Renders antialiased SDF rounded rectangles, strokes, and `swash`-rasterized
 //! `R8Unorm` glyph atlas quads in a single instanced pipeline with scissor-rect batching.
 
+mod instance;
+
 use bytemuck::{Pod, Zeroable};
 use rustc_hash::FxHashMap;
 use sagui_core::color::Color;
@@ -285,6 +287,46 @@ pub struct WgpuRenderer {
     clip_stack: Vec<Rect>,
 }
 
+/// A window which surfaces of several instances can be made for, one after the
+/// other.
+enum SharedTarget {
+    Window(Arc<dyn wgpu::DisplayAndWindowHandle>),
+    /// Anything else, which only the first instance can be asked about.
+    Once(std::cell::RefCell<Option<wgpu::SurfaceTarget<'static>>>),
+}
+
+impl SharedTarget {
+    fn new(target: wgpu::SurfaceTarget<'static>) -> Self {
+        match target {
+            wgpu::SurfaceTarget::DisplayAndWindow(window) => Self::Window(window.into()),
+            other => Self::Once(Some(other).into()),
+        }
+    }
+
+    fn get(&self) -> Result<wgpu::SurfaceTarget<'static>, String> {
+        match self {
+            Self::Window(window) => Ok(window.clone().into()),
+            Self::Once(target) => target
+                .borrow_mut()
+                .take()
+                .ok_or_else(|| "no surface for this target".to_owned()),
+        }
+    }
+}
+
+fn device(adapter: &wgpu::Adapter, label: &str) -> Result<(wgpu::Device, wgpu::Queue), String> {
+    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some(label),
+        required_features: wgpu::Features::empty(),
+        required_limits:
+            wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
+        memory_hints: wgpu::MemoryHints::MemoryUsage,
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        trace: wgpu::Trace::Off,
+    }))
+    .map_err(|e| format!("wgpu request_device failed: {e}"))
+}
+
 impl WgpuRenderer {
     /// Creates a windowed `wgpu` renderer targeting `window` (e.g. `Arc<winit::window::Window>`).
     pub fn new(
@@ -302,27 +344,21 @@ impl WgpuRenderer {
         height: u32,
         font_bytes: Option<Arc<[u8]>>,
     ) -> Result<Self, String> {
-        let instance = wgpu::Instance::default();
-        let surface = instance
-            .create_surface(window)
-            .map_err(|e| format!("wgpu create_surface failed: {e}"))?;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-        }))
-        .map_err(|e| format!("no compatible wgpu adapter found: {e}"))?;
-
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("sagui_wgpu_device"),
-            required_features: wgpu::Features::empty(),
-            required_limits:
-                wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
-            experimental_features: wgpu::ExperimentalFeatures::disabled(),
-            trace: wgpu::Trace::Off,
-        }))
-        .map_err(|e| format!("wgpu request_device failed: {e}"))?;
+        let target = SharedTarget::new(window.into());
+        let (surface, adapter, device, queue) = instance::connect(|instance| {
+            let surface = instance
+                .create_surface(target.get()?)
+                .map_err(|e| format!("wgpu create_surface failed: {e}"))?;
+            let adapter =
+                pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::LowPower,
+                    compatible_surface: Some(&surface),
+                    force_fallback_adapter: false,
+                }))
+                .map_err(|e| format!("no compatible wgpu adapter found: {e}"))?;
+            let (device, queue) = device(&adapter, "sagui_wgpu_device")?;
+            Ok((surface, adapter, device, queue))
+        })?;
 
         let caps = surface.get_capabilities(&adapter);
         // Prefer a non-sRGB BGRA/RGBA format if available, otherwise fall back to caps.formats[0].
@@ -365,31 +401,19 @@ impl WgpuRenderer {
 
     /// Creates an offscreen headless `wgpu` renderer (useful for GPU tests without a window).
     pub fn new_headless(width: u32, height: u32) -> Result<Self, String> {
-        let instance = wgpu::Instance::default();
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: None,
-            force_fallback_adapter: false,
-        }))
-        .or_else(|_| {
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::LowPower,
-                compatible_surface: None,
-                force_fallback_adapter: true,
-            }))
-        })
-        .map_err(|e| format!("no wgpu adapter found: {e}"))?;
-
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("sagui_wgpu_headless"),
-            required_features: wgpu::Features::empty(),
-            required_limits:
-                wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
-            experimental_features: wgpu::ExperimentalFeatures::disabled(),
-            trace: wgpu::Trace::Off,
-        }))
-        .map_err(|e| format!("wgpu request_device failed: {e}"))?;
+        let (device, queue) = instance::connect(|instance| {
+            let request = |force_fallback_adapter| {
+                pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::LowPower,
+                    compatible_surface: None,
+                    force_fallback_adapter,
+                }))
+            };
+            let adapter = request(false)
+                .or_else(|_| request(true))
+                .map_err(|e| format!("no wgpu adapter found: {e}"))?;
+            device(&adapter, "sagui_wgpu_headless")
+        })?;
 
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let w = width.max(1);
@@ -1464,5 +1488,23 @@ mod conformance {
             unreachable!()
         };
         assert_eq!((texture.width(), texture.height()), (19, 23));
+    }
+}
+
+/// Making an instance loads the drivers of every API it is asked about, and
+/// AMD's OpenGL driver hangs or faults when a later thread ends.
+#[cfg(all(test, windows))]
+#[test]
+fn a_direct3d_12_machine_loads_no_opengl_driver() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleA(name: *const u8) -> *const std::ffi::c_void;
+    }
+    let _renderer = WgpuRenderer::new_headless(8, 8).unwrap();
+    // The system's opengl32.dll is linked in. These are what it loads to serve.
+    for driver in [c"atio6axx.dll", c"atioglxx.dll", c"nvoglv64.dll"] {
+        // SAFETY: the name is a terminated string and the handle is only compared.
+        let loaded = unsafe { GetModuleHandleA(driver.as_ptr().cast()) };
+        assert!(loaded.is_null(), "{driver:?} was loaded");
     }
 }
