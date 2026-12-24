@@ -1,5 +1,8 @@
 #![cfg(feature = "headless")]
-use sagui::{headless::TestHarness, prelude::*};
+use sagui::{
+    headless::{TestApp, TestHarness},
+    prelude::*,
+};
 
 #[test]
 fn order_and_composition() {
@@ -398,4 +401,22 @@ fn common_state_modifiers_follow_call_order() {
     ui.checkbox("One").expect_enabled();
     ui.checkbox("Two").expect_disabled();
     ui.input("Note").expect_disabled();
+}
+
+#[test]
+fn gap_spaces_the_items_of_a_dynamic_list_whatever_way_they_run() {
+    let item = |label: &'static str| text(label).frame_size(20, 20);
+    let mut ui = TestApp::builder().size(200, 200).mount(move || {
+        col![
+            for_each_keyed(vec!["a", "b"], |s| *s, move |_, s| item(s.get_untracked())).gap(30),
+            for_each(vec!["c", "d"], move |_, s| item(s))
+                .horizontal(4)
+                .gap(10),
+        ]
+        .gap(0)
+    });
+    ui.run_until_idle();
+    assert_eq!(ui.by_text("b").bounds().y0, 50.);
+    let (c, d) = (ui.by_text("c").bounds(), ui.by_text("d").bounds());
+    assert_eq!((d.x0 - c.x1, d.y0), (10., c.y0));
 }

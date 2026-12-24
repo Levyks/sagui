@@ -510,3 +510,34 @@ mod handle {
         assert_eq!(json.get(), "{\"a\":1,\n\"b\":2}");
     }
 }
+
+/// docs/layout-contract.md and docs/getting-started.md
+mod centred_page {
+    use sagui::headless::TestApp;
+    use sagui::prelude::*;
+
+    fn page(name: Signal<String>) -> impl View {
+        scroll(
+            col![
+                col![text("Settings").heading(), text_input(name).label("Name")]
+                    .gap(12)
+                    .fill_width()
+                    .max_width(560.)
+                    .h_align(Alignment::Center)
+            ]
+            .padding(16),
+        )
+    }
+
+    #[test]
+    fn the_page_is_centred_and_takes_a_narrow_window() {
+        for (window, expected) in [(900., (170., 730.)), (400., (16., 384.))] {
+            let name = signal(String::new());
+            let mut ui = TestApp::builder()
+                .size(window, 400)
+                .mount(move || page(name));
+            let field = ui.input("Name").bounds();
+            assert_eq!((field.x0, field.x1), expected, "window {window}");
+        }
+    }
+}

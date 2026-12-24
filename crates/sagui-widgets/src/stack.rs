@@ -266,8 +266,15 @@ impl Widget for StackPanelWidget {
             let size = self.child_sizes.get(idx).copied().unwrap_or(Size::ZERO);
             let child_rect = match self.orientation {
                 Orientation::Vertical => {
-                    let align = if !self.explicit_alignment && cx.preferred_fill_width(child) {
+                    // A child that fills the width gets all of it and places itself
+                    // inside, up to its maximum. One that asked for a side gets it
+                    // at its own size, whatever the column does with the others.
+                    let fills = cx.preferred_fill_width(child);
+                    let (own, _) = cx.alignment(child);
+                    let align = if fills && !self.explicit_alignment {
                         Alignment::Stretch
+                    } else if !fills && own != Alignment::Stretch {
+                        own
                     } else {
                         self.align
                     };
