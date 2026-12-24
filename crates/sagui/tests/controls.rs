@@ -314,7 +314,7 @@ fn value_controls_bind_to_model_fields_report_changes_and_reset_with_the_form() 
             toggle_switch("Alerts", field!(settings.alerts)).on_change(move |_| a()),
             toggle_button("Bold", field!(settings.bold)).on_change(move |_| b()),
             checkbox("Agree", field!(settings.agree))
-                .validate(|agreed| agreed.then_some(()).ok_or_else(|| "Required".into()))
+                .validate(|agreed| agreed.then_some(()).ok_or_else(|| "Required".to_string()))
                 .on_change(move |_| c()),
             slider(field!(settings.volume), 0.0, 100.0)
                 .label("Volume")
