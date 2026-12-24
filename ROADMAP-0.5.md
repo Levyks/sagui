@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 97/126 tasks. 0.4.1: 16/16, 0.5.0: 81/110 |
+| Progress | 99/126 tasks. 0.4.1: 16/16, 0.5.0: 83/110 |
 | Next action | Tree and date follow-ups, then reordering, transitions, removing the old controls and the size work. |
-| Last verified task | T18 |
+| Last verified task | V05 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -52,6 +52,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24 / 0.5.0 | V11 M01 M04 | tests/surfaces.rs, tests/controls.rs, drag_tests.rs (22), docs/drag-and-drop.md. 684 tests pass on b4f6979. A panic in the navigation keyboard after destinations went away was found in review and fixed with a test (d407539). | M03 stays open until a real file drop is tried in a window. V06 waits for the calendar merge. Drag adds about 20 KB to apps that never drag: with the size work. |
 | 2026-12-24 / 0.5.0 | O01 O02 O03 O04 O06 O07 O08 O09 O12 O13 E02 | tests/select.rs, guides.rs selects module, examples/select.rs. 719 tests pass on 3386bd1. Most tests were written after the code. | Held open: O05 paste test, O10 compiled async example, O11 unique keys across pages, O14 keystroke time and guides still using combo_box. Opening a select must highlight the chosen item. |
 | 2026-12-24 / 0.5.0 | T02 T10 T17 T18 | tests/table.rs, 728 tests pass on 91c2107. 100,000 rows x 50 columns, release, headless without real text: open 2.2-2.4 ms, sort 8.1-8.6 ms, scroll frame 0.12 ms, select 0.09 ms, change one item 2.7-3.8 ms. | T13 stays open for a date column, once the date types are merged. A first commit of this merge (c8720aa) held conflict markers; it was removed before anyone used it. |
+| 2026-12-24 / 0.5.0 | C09 V05 | tests/checkable_tree.rs, tests/list.rs, tests/table.rs, tests/scroll_handle.rs. 731 tests pass on 410c9be. Connector lines end 4 DIP before the check box, icon or label, tested. | A second tree over another type adds 142 KB (was 263). The new tree is slower than the old one at 100,000 rows (build 21.3 -> 28.7 ms, check 3.9 -> 6.1 ms): being profiled. |
 
 ## Decisions already made
 
@@ -204,7 +205,7 @@ What each widget lacks, and whether an application could add it with today's pub
 - [x] **C06** Decide whether popups may leave the window. Today they are limited to it, except in the tray. If separate popup windows are too risky for 0.5.0, record the limit and make small windows work well.
 - [x] **C07** Add `dialog(open, || view)`: dimmed background, trapped focus, default and cancel buttons, a close guard for unsaved changes, and correct semantics. Use the core's existing focus scopes.
 - [x] **C08** Add a debounce helper based on the app clock, so tests control time and an idle app does no work.
-- [ ] **C09** Give `scroll` and the data widgets a scroll handle: read, set, scroll to a key or view, and go to the top. Restore the position when a view comes back.
+- [x] **C09** Give `scroll` and the data widgets a scroll handle: read, set, scroll to a key or view, and go to the top. Restore the position when a view comes back.
 - [x] **C10** Let a view choose its layout from its available width, for example `responsive(|size| …)`. Prevent layout loops and test sizes around the switching point.
 
 ### Data engine
@@ -223,7 +224,7 @@ Build this once, before `select` and the table. Prove it with one small list bef
 - [x] **V02** Checkbox, radio, switch and slider with the new sizes, `control` outline and accent fill. Keep tick and dash crisp at 100%, 125%, 150% and 200%.
 - [x] **V03** Inputs: `field` border, soft focus ring, error state, Semibold label and the new gaps. Windows gets the stronger bottom edge.
 - [x] **V04** Cards, group boxes, separators, splitters, expanders and scrollbars with the quiet `hairline`.
-- [ ] **V05** Tree, list and table rows: soft selection with rounded corners, a separate look when unfocused, optional tree lines, and dividers between top-level groups.
+- [x] **V05** Tree, list and table rows: soft selection with rounded corners, a separate look when unfocused, optional tree lines, and dividers between top-level groups.
 - [ ] **V06** Menus, tooltips, popups, calendar and dialogs with the shared floating surface and shadow.
 - [x] **V07** Tabs and navigation: underline, optional icon and badge, and the pill and card variants.
 - [x] **V08** Add `badge` with neutral, accent, success, warning and danger. Add the count pill used in the tree mockup.
