@@ -17,7 +17,7 @@
 pub use sagui_core as core;
 pub use sagui_widgets as widgets;
 
-/// Lucide icon constants for [`prelude::icon`]. See `docs/icons.md`.
+/// Lucide icon constants for [`icon()`](prelude::icon()). See `docs/icons.md`.
 #[cfg(feature = "icons")]
 pub use sagui_icons as icons;
 
