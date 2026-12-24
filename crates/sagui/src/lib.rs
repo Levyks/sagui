@@ -174,6 +174,7 @@ pub mod prelude {
     pub use sagui_widgets::{
         Form, FormButton, FormField, FormState, field, reset_button, submit_button,
     };
+    pub use sagui_widgets::{IntoSource, Query, Remote, Reply, Sort, remote};
     pub use sagui_widgets::{List, Select, Table, list, select, table};
     pub use sagui_widgets::{
         button::{ButtonStyle, ButtonVariant},
