@@ -10,6 +10,7 @@ mod chips;
 mod choice;
 mod field;
 mod search;
+pub(crate) mod suggest;
 
 pub use choice::Choice;
 

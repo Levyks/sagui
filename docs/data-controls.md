@@ -277,6 +277,21 @@ ui.select("Tags").remove("design").expect_values(&["docs"]);
 
 The [runnable example](../crates/sagui/examples/select.rs) has all four shapes and tests a slow source that fails.
 
+## Suggestions under a text input
+
+`.suggestions(source)` on `text_input` lists matching items while the user types. The text stays free: the value is the text, not a key. The source is what `select_of` takes, so strings or a `Choice`, local or `remote`.
+
+```rust
+use sagui::prelude::*;
+
+fn address(city: Signal<String>) -> impl View {
+    let cities = signal(vec!["Porto", "Recife", "Santos"]);
+    text_input(city).label("City").suggestions(cities)
+}
+```
+
+Arrow keys enter the list and Enter or a click takes the suggestion, which counts as the user's change and can be undone. With nothing highlighted, Enter submits as usual. Escape closes the list and keeps the text; Tab moves on without taking anything. Down opens a closed list. Give a remote source `.min_chars(1)` unless it should be asked for the empty text at mount.
+
 ## Interactive cells
 
 ```rust
