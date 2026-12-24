@@ -29,12 +29,12 @@ Visit [the local catalog](http://127.0.0.1:8080/). The script stages the pinned 
 
 Choose `canvas` unless the page must look the same on every machine or you compare pixels. With both features enabled, `canvas` is used. The demo builds with it through `--no-default-features --features canvas`.
 
-Release builds of this repository's catalog and of the small [counter](../crates/sagui-wasm-demo/examples/web_counter.rs), in bytes, before and after gzip. JavaScript glue (about 50 KB, 10 KB gzipped) is not included.
+Release builds of this repository's catalog and of the small [counter](../crates/sagui-wasm-demo/examples/web_counter.rs), in bytes, before and after gzip. JavaScript glue (about 60 KB, 11 KB gzipped) is not included.
 
 | | `canvas` | `sw` |
 | --- | --- | --- |
-| Catalog | 2,436,173 / 844,653 | 3,618,764 / 1,262,428 |
-| Counter and text field | 965,806 / 356,966 | 2,083,861 / 733,145 |
+| Catalog | 2,341,704 / 833,073 | 3,526,897 / 1,249,480 |
+| Counter and text field | 1,000,168 / 369,246 | 2,126,984 / 750,273 |
 | Font the page must also load | none | 310,252 / 146,635 (Inter Regular) |
 
 ## Build your own application
@@ -53,6 +53,12 @@ Export a startup function with `#[wasm_bindgen]`. With `sw`, supply font bytes t
 ## Put it on a page
 
 The canvas is appended to the element with id `sagui-root`, or to the element named by `App::mount_id`, or else to the page body. Clicking it gives it the keyboard without scrolling the page.
+
+The keyboard is with the canvas or, while a text field has the focus, with a hidden field next to it (see [typing](#typing)). To ask whether the application has the focus, do not compare with the canvas. Ask the element it is mounted in:
+
+```js
+mount.contains(document.activeElement)
+```
 
 A WebAssembly instance runs one application. A second `App::run` panics. To show two applications on one page, load two instances, each with its own `mount_id`: two bundles, or one bundle imported twice under different URLs (`./pkg/app.js?first` and `./pkg/app.js?second`), each initialized with `init()`.
 
@@ -75,7 +81,18 @@ With `canvas`, text uses the system UI font and `FontFamily::Monospace` the syst
 
 Caret and selection positions come from measuring the text before them, so accents, emoji and CJK line up. sagui has no bidirectional layout: the browser draws Arabic and Hebrew correctly, but the caret and the selection inside a right-to-left run are in the wrong place.
 
-Mouse, wheel, keyboard and touch events use the shared tree. There is no input method or on-screen keyboard support: winit 0.30 does not implement either on the web. Chinese and Japanese composition does not work, and touching a text field on a phone or tablet does not open a keyboard. Browser clipboard permissions and input behavior may differ from desktop. Native OS dialogs, tray integration, desktop backends and a screen-reader DOM mirror are unavailable in this host. See [rendering](rendering.md) for text support and limitations.
+## Typing
+
+Input methods and on-screen keyboards work. winit 0.30 implements neither on the web, so the host keeps a hidden `<textarea>`, and an `<input type="password">` for password fields, next to the canvas. While a text field of the application has the focus, one of them has the keyboard. Keys go on to the application as before. Text that arrives without a key, compositions and the deletions of an on-screen keyboard are handed to the focused field.
+
+- A tap on a text field opens the keyboard. A read-only or disabled field opens none.
+- The hidden field never holds the text of your field. So the keyboard cannot correct or suggest from what is already there, and autocorrect, capitalization and spell checking are switched off.
+- A password is typed into a password field, also while the application shows it. Browsers ignore `autocomplete="off"` when deciding what a password manager may do, but the field holds no password for it to save.
+- `numeric_up_down` asks for the decimal keyboard when its range has no negative values. Multiline and code fields get an Enter key, the others a Done key. A widget of your own says what it takes with `Widget::text_input_kind`.
+- The browser scrolls the page so that the hidden field, which sits at the caret, stays visible above the keyboard. The application is not told how much of it the keyboard covers.
+- Tried in Chrome and Firefox on Windows, with touch and input methods simulated. No real phone, input method or Safari has been tried.
+
+Copy, cut and paste by keyboard use the application's own clipboard, not the system's. Browser input behavior may differ from desktop. Native OS dialogs, tray integration, desktop backends and a screen-reader DOM mirror are unavailable in this host. See [rendering](rendering.md) for text support and limitations.
 
 ## Check the browser integration
 
@@ -91,4 +108,13 @@ node scripts/browser-smoke.mjs
 
 The script starts an ephemeral loopback server, tests focus, typing, tree interaction, theme changes, idle behavior and partial presentation at 100% and 125%, compares partial redraws with full ones, then closes its browser and server. Pass `--renderer=canvas` when the staged build uses it, and `--browser=firefox` to run in an installed Firefox, which gets a temporary profile under `target/`. Set `FIREFOX` if it is not in the default Windows location.
 
-Both renderers pass it in Chrome 159 and Firefox 162 on Windows. Safari has not been tried.
+Typing has its own check, on a [page with one field of each kind](../crates/sagui-wasm-demo/examples/web_fields.html):
+
+```powershell
+cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo --example web_fields
+wasm-bindgen --target web --no-typescript --out-dir target/web-tools/fields target/wasm32-unknown-unknown/release/examples/web_fields.wasm
+Copy-Item crates/sagui-wasm-demo/examples/web_fields.html target/web-tools/fields/index.html
+node scripts/ime-smoke.mjs
+```
+
+Both renderers pass both checks in Chrome 159 and Firefox 162 on Windows. Safari has not been tried.
