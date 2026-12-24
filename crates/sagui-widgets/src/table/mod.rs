@@ -393,7 +393,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
                     // Check boxes need somewhere to keep several rows.
                     let multi = self.multi.or_else(|| {
                         (has_check && self.single.is_none())
-                            .then(|| Selection::Set(signal(HashSet::new()).bind()))
+                            .then(|| Selection::Several(Box::new(signal(HashSet::new()).bind())))
                     });
                     Box::new(picks::Chosen::new(self.single, multi, || signal(None)))
                 }
