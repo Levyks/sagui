@@ -300,7 +300,7 @@ fn build_pane<T: 'static, K: Clone + Eq + Hash + 'static>(
     let config = &shared.config;
     let mut data = ListData::new(
         shared.engine.clone(),
-        Some(Selection::Ordered(shared.mirror.bind())),
+        Some(Selection::Several(Box::new(shared.mirror.bind()))),
     );
     data.single = !shared.many;
     data.keep_missing = true;

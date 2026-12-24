@@ -1508,7 +1508,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> ListModel for ListData<T, K> {
         }
         let single = match &self.selector.selection {
             Selection::Single(value) => Some(value.with(Clone::clone)),
-            Selection::Ordered(value) if self.single => Some(value.with(|v| v.first().cloned())),
+            Selection::Several(keys) if self.single => keys.first(),
             _ => None,
         };
         if let Some(now) = single {
@@ -2082,7 +2082,7 @@ mod tests {
         let root = tree.mount(|tree| {
             let engine = Engine::new(source, |n: &u32| *n);
             engine.start();
-            let data = ListData::new(engine, Some(Selection::Ordered(many.bind())));
+            let data = ListData::new(engine, Some(Selection::Several(Box::new(many.bind()))));
             let style = PaneStyle {
                 picker: Some(Picker::new(8)),
                 separators: false,

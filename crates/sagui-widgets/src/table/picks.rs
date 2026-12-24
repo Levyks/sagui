@@ -135,12 +135,12 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Picks<T, K> for Chosen<K> {
 
     fn state(&self, rows: &Rows<'_, T, K>) -> CheckState {
         match &self.selector.selection {
-            // One read of the set for every row.
-            Selection::Set(set) => set.with(|set| state_of(rows, |k| set.contains(k))),
-            Selection::Ordered(keys) => keys.with(|keys| {
-                let set: HashSet<&K> = keys.iter().collect();
-                state_of(rows, |k| set.contains(k))
-            }),
+            // One read of the collection for every row.
+            Selection::Several(keys) => {
+                let mut state = CheckState::Unchecked;
+                keys.test(&mut |contains| state = state_of(rows, contains));
+                state
+            }
             Selection::Single(_) => state_of(rows, |k| self.selector.contains(k)),
         }
     }
