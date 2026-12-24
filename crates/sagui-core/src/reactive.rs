@@ -535,6 +535,20 @@ pub fn signal<T: 'static>(value: T) -> RwSignal<T> {
 }
 pub type Signal<T> = RwSignal<T>;
 
+/// A value computed from signals, computed again only when one of them changes. The
+/// short form of [`Memo::new`].
+///
+/// ```
+/// use sagui_core::reactive::{memo, signal};
+/// let price = signal(3);
+/// let doubled = memo(move || price.get() * 2);
+/// price.set(5);
+/// assert_eq!(doubled.get(), 10);
+/// ```
+pub fn memo<T: PartialEq + 'static>(compute: impl FnMut() -> T + 'static) -> Memo<T> {
+    Memo::new(compute)
+}
+
 /// Coalesce effects through the outermost batch, even for nested batches.
 pub fn batch<R>(f: impl FnOnce() -> R) -> R {
     BATCH.set(BATCH.get() + 1);
