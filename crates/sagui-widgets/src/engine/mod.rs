@@ -191,7 +191,30 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
     /// Begins loading a remote source. Does nothing for local items.
     pub fn start(&self) {
         if let Backend::Remote(driver) = &*self.backend {
-            driver.start();
+            driver.start(false);
+        }
+    }
+
+    /// [`start`](Self::start) for rows that are not on screen yet: a remote
+    /// source is asked at the first [`want`](Self::want), unless it preloads.
+    pub fn start_lazy(&self) {
+        if let Backend::Remote(driver) = &*self.backend {
+            driver.start(true);
+        }
+    }
+
+    /// The rows of a lazy engine are about to be shown. `now` sends text that
+    /// is still waiting for typing to pause.
+    pub fn want(&self, now: bool) {
+        if let Backend::Remote(driver) = &*self.backend {
+            driver.want(now);
+        }
+    }
+
+    /// Forgets search text a remote source was not sent yet.
+    pub fn cancel_text(&self) {
+        if let Backend::Remote(driver) = &*self.backend {
+            driver.cancel_text();
         }
     }
 

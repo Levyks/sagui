@@ -774,7 +774,7 @@ fn prose_wraps_and_code_does_not() {
 mod suggestions {
     use sagui::{
         core::{
-            accesskit::Role,
+            accesskit::{Action, ActionData, ActionRequest, Role, TreeId},
             event::{Key, Modifiers},
         },
         headless::TestApp,
@@ -904,5 +904,138 @@ mod suggestions {
         ui.press_key(Key::Down, NONE);
         ui.press_key(Key::Enter, NONE);
         assert_eq!(text.get(), "Abadia");
+    }
+
+    type Asked = Rc<RefCell<Vec<(Query, Reply<String>)>>>;
+
+    fn wait(ui: &mut TestApp) {
+        ui.advance_time(std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_remote_source_is_not_asked_until_the_user_wants_it() {
+        let asked: Asked = Rc::default();
+        let log = asked.clone();
+        let text = signal(String::new());
+        let mut ui = TestApp::builder().size(320, 480).mount(|| {
+            let source = remote(move |query, reply| log.borrow_mut().push((query, reply)));
+            col![text_input(text).label("City").suggestions(source)]
+        });
+        let texts = || -> Vec<String> { asked.borrow().iter().map(|a| a.0.text.clone()).collect() };
+        wait(&mut ui);
+        ui.press_key(Key::Tab, NONE);
+        wait(&mut ui);
+        assert!(texts().is_empty(), "mount and focus ask nothing");
+
+        // Typed and taken back before the pause: still nothing.
+        ui.type_text("a");
+        ui.press_key(Key::Backspace, NONE);
+        wait(&mut ui);
+        assert!(texts().is_empty(), "empty text asks nothing");
+
+        ui.type_text("a");
+        ui.type_text("b");
+        wait(&mut ui);
+        assert_eq!(texts(), ["ab"], "one request once typing pauses");
+        let reply = asked.borrow_mut().pop().unwrap().1;
+        reply.page(vec!["Abadia".into()], false);
+        ui.run_tasks();
+        assert_eq!(options(&mut ui), ["Abadia"]);
+
+        // Closing and opening again shows what was loaded.
+        ui.press_key(Key::Escape, NONE);
+        ui.press_key(Key::Down, NONE);
+        wait(&mut ui);
+        assert_eq!(options(&mut ui), ["Abadia"]);
+        assert!(texts().is_empty());
+
+        // Emptied, the list closes without a request; Down asks for everything.
+        ui.press_key(Key::Backspace, NONE);
+        ui.press_key(Key::Backspace, NONE);
+        wait(&mut ui);
+        assert!(texts().is_empty());
+        assert!(!ui.has_open_popups());
+        ui.press_key(Key::Down, NONE);
+        assert!(ui.has_open_popups());
+        assert_eq!(texts(), [""], "at once");
+    }
+
+    fn set_value(ui: &mut TestApp, name: &str, value: &str) {
+        let target = ui.by_role(Role::TextInput).name(name).resolve().id;
+        ui.perform_accessibility_action(ActionRequest {
+            action: Action::SetValue,
+            target_tree: TreeId::ROOT,
+            target_node: target,
+            data: Some(ActionData::Value(value.into())),
+        });
+        ui.pump_frame();
+    }
+
+    #[test]
+    fn assistive_technology_sets_the_text_without_opening_the_list() {
+        let text = signal(String::new());
+        let sent: Rc<RefCell<Vec<String>>> = Rc::default();
+        let mut ui = app(text, sent.clone());
+        set_value(&mut ui, "City", "San");
+        assert_eq!(text.get(), "San");
+        assert_eq!(sent.borrow().last().unwrap(), "San");
+        assert!(!ui.has_open_popups());
+        // An open list would be about other text: it closes.
+        ui.press_key(Key::Tab, NONE);
+        ui.press_key(Key::Down, NONE);
+        assert!(ui.has_open_popups());
+        set_value(&mut ui, "City", "Rec");
+        assert_eq!(text.get(), "Rec");
+        assert!(!ui.has_open_popups());
+    }
+
+    #[test]
+    fn a_disabled_or_read_only_input_offers_nothing() {
+        let disabled = signal(false);
+        let read_only = signal(false);
+        let text = signal("Po".to_owned());
+        let asked: Asked = Rc::default();
+        let log = asked.clone();
+        let mut ui = TestApp::builder().size(320, 480).mount(|| {
+            let source = remote(move |query, reply| log.borrow_mut().push((query, reply)));
+            col![
+                text_input(text)
+                    .label("City")
+                    .suggestions(signal(vec!["Porto"]))
+                    .disabled(disabled)
+                    .read_only(read_only),
+                text_input(signal(String::new()))
+                    .label("Server")
+                    .suggestions(source)
+                    .disabled(true),
+                text_input(signal(String::new()))
+                    .label("Fixed")
+                    .suggestions(signal(vec!["Porto"]))
+                    .read_only(true),
+            ]
+        });
+        // The disabled one cannot be reached, so its source is never asked.
+        wait(&mut ui);
+        assert!(asked.borrow().is_empty());
+        ui.by_role(Role::TextInput).name("Fixed").click();
+        ui.press_key(Key::Down, NONE);
+        assert!(!ui.has_open_popups());
+
+        // Turned read only or disabled with the list open: nothing is taken.
+        for turn in [read_only, disabled] {
+            ui.by_role(Role::TextInput).name("City").click();
+            ui.press_key(Key::Down, NONE);
+            assert!(ui.has_open_popups());
+            turn.set(true);
+            ui.pump_frame();
+            if ui.has_open_popups() {
+                ui.press_key(Key::Down, NONE);
+                ui.press_key(Key::Enter, NONE);
+            }
+            assert_eq!(text.get(), "Po");
+            ui.press_key(Key::Escape, NONE);
+            turn.set(false);
+            ui.pump_frame();
+        }
     }
 }

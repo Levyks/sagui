@@ -244,8 +244,12 @@ impl TextBox {
     /// a remote source gets the text in its query. Nothing is highlighted until
     /// an arrow key is pressed, so Enter still submits. Enter or a click takes
     /// a suggestion, Escape closes the list and keeps the text, Tab moves on.
-    /// Down opens a closed list. The items' labels must be unique, and a remote
-    /// source is asked for the empty text at mount unless it has `min_chars`.
+    /// Down opens a closed list. The items' labels must be unique.
+    ///
+    /// A remote source is asked once something is typed and typing pauses, and
+    /// for empty text only when Down opens the list. Reopening for the same
+    /// text shows what was loaded. [`preload`](crate::Remote::preload) asks at
+    /// mount instead.
     ///
     /// ```
     /// use sagui_core::reactive::signal;
@@ -401,7 +405,7 @@ impl Widget for TextBoxWidget {
             let (text, read) = reactive::track_reads(|| suggest.take());
             picked = read;
             // As if typed: it can be undone and counts as the user's change.
-            if let Some(text) = text {
+            if let Some(text) = text.filter(|_| !self.editor.read_only) {
                 (self.editor.buf.replacer())(&text);
             }
         }
@@ -562,6 +566,10 @@ impl Widget for TextBoxWidget {
             && let Some(sagui_core::accesskit::ActionData::Value(val)) = &req.data
         {
             self.replace_all(cx, bounds, val);
+            // An open list would be about other text.
+            if let Some(suggest) = &mut self.suggest {
+                suggest.close(cx);
+            }
         }
     }
 }

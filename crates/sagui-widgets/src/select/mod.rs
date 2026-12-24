@@ -239,6 +239,15 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Model for Values<T, K> {
         self.shared.engine.set_text(text);
     }
 
+    fn end_search(&mut self) {
+        // A remote source is asked again at the next opening, not now.
+        if self.shared.engine.is_remote() {
+            self.shared.engine.cancel_text();
+        } else {
+            self.shared.engine.set_text("");
+        }
+    }
+
     fn busy(&self) -> bool {
         matches!(
             self.shared.engine.status(),
@@ -248,6 +257,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Model for Values<T, K> {
 
     fn pane(&self, link: Link, searching: bool) -> Box<dyn FnOnce(&mut UiTree) -> NodeId> {
         let shared = self.shared.clone();
+        let text = reactive::untracked(|| link.query.get());
+        shared.engine.set_text(&text);
+        shared.engine.want(text.is_empty());
         Box::new(move |tree| tree.mount(move |tree| build_pane(tree, shared, link, searching)))
     }
 
@@ -526,6 +538,10 @@ pub struct Select<T: 'static, K: 'static, V: 'static = Option<K>, R = NoRules> {
 /// Give it [`label`](Select::label) and [`selected`](Select::selected). The
 /// chosen key stays when its item is not among the current items, shown with the
 /// label it had, or [`missing_label`](Select::missing_label).
+///
+/// A [`remote`](crate::remote) source is asked at the first opening or typing,
+/// not before, unless it [`preload`](crate::Remote::preload)s. A chosen key
+/// shows [`missing_label`](Select::missing_label) until its item arrives.
 ///
 /// Enter, Space, an arrow, Alt+Down or F4 open it, and typing opens it at the
 /// item that starts with what was typed. Tab closes it and moves on.
@@ -907,7 +923,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R: 'static> 
                 }
                 editor = Some((search.editor)(query));
             }
-            engine.start();
+            engine.start_lazy();
             let binding = self.value.unwrap_or_else(|| signal(V::default()).bind());
             let keys = reactive::untracked(|| binding.get().keys().to_vec());
             let many = self.chips.is_some();

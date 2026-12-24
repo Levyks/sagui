@@ -799,3 +799,100 @@ fn a_longer_search_only_looks_at_what_the_shorter_one_found() {
     ui.type_text("5");
     assert_eq!(options(&mut ui)[0], "Item 5");
 }
+
+#[test]
+fn a_remote_select_asks_nothing_until_it_is_opened() {
+    let requests: Requests = Rc::default();
+    let log = requests.clone();
+    let value = signal(Some(7u32));
+    let mut ui = TestApp::builder().size(320, 480).mount(|| {
+        let source = remote(move |query, reply| log.borrow_mut().push_back((query, reply)));
+        select(source, |n| *n)
+            .format_label(|n| format!("Item {n}"))
+            .field_label("Number")
+            .search()
+            .missing_label(|n| format!("Number {n}"))
+            .selected(value)
+    });
+    let wait = |ui: &mut TestApp| ui.advance_time(std::time::Duration::from_secs(1));
+    wait(&mut ui);
+    ui.press_key(Key::Tab, NONE);
+    wait(&mut ui);
+    ui.select("Number").expect_value("Number 7");
+    assert_eq!(requests.borrow().len(), 0, "mount and focus ask nothing");
+
+    ui.press_key(Key::Down, NONE);
+    assert_eq!(requests.borrow().len(), 1, "opening asks at once");
+    let (query, reply) = requests.borrow_mut().pop_front().unwrap();
+    assert_eq!(query.text, "");
+    reply.page(vec![7, 8], false);
+    ui.run_tasks();
+    ui.press_key(Key::Escape, NONE);
+    ui.press_key(Key::Down, NONE);
+    wait(&mut ui);
+    assert_eq!(
+        requests.borrow().len(),
+        0,
+        "reopening shows what was loaded"
+    );
+    assert_eq!(options(&mut ui), ["Item 7", "Item 8"]);
+
+    // Closing after a search asks nothing; the next open wants every item again.
+    ui.type_text("8");
+    wait(&mut ui);
+    requests
+        .borrow_mut()
+        .pop_front()
+        .unwrap()
+        .1
+        .page(vec![8], false);
+    ui.run_tasks();
+    ui.press_key(Key::Escape, NONE);
+    wait(&mut ui);
+    assert_eq!(requests.borrow().len(), 0, "closing asks nothing");
+    ui.press_key(Key::Down, NONE);
+    assert_eq!(requests.borrow().len(), 1);
+    assert_eq!(requests.borrow()[0].0.text, "");
+}
+
+#[test]
+fn typing_on_a_closed_select_sends_one_search() {
+    let requests: Requests = Rc::default();
+    let log = requests.clone();
+    let mut ui = TestApp::builder().size(320, 480).mount(|| {
+        let source = remote(move |query, reply| log.borrow_mut().push_back((query, reply)));
+        select(source, |n| *n)
+            .format_label(|n| format!("Item {n}"))
+            .field_label("Number")
+            .search()
+            .selected(signal(None))
+    });
+    ui.press_key(Key::Tab, NONE);
+    ui.type_text("4");
+    ui.type_text("2");
+    assert!(ui.by_role(Role::ComboBox).resolve().node.is_busy());
+    ui.advance_time(std::time::Duration::from_secs(1));
+    let texts: Vec<String> = requests.borrow().iter().map(|r| r.0.text.clone()).collect();
+    assert_eq!(texts, ["42"]);
+}
+
+#[test]
+fn a_preloading_source_is_asked_at_mount() {
+    let requests: Requests = Rc::default();
+    let log = requests.clone();
+    let value = signal(Some(7u32));
+    let mut ui = TestApp::builder().size(320, 480).mount(|| {
+        let source =
+            remote(move |query, reply| log.borrow_mut().push_back((query, reply))).preload();
+        select(source, |n| *n)
+            .format_label(|n| format!("Item {n}"))
+            .field_label("Number")
+            .selected(value)
+    });
+    let (_, reply) = requests.borrow_mut().pop_front().expect("a request");
+    reply.page(vec![7, 8], false);
+    ui.run_tasks();
+    ui.select("Number").expect_value("Item 7");
+    ui.select("Number").open();
+    assert!(requests.borrow().is_empty());
+}
