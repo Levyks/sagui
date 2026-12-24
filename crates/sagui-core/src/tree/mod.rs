@@ -14,7 +14,7 @@ pub use overlay::{
     Align, Anchor, CloseReason, Dismiss, ExternalPopupRequest, PopupBuilder, PopupFocus,
     PopupHandle, PopupOptions, PopupRequest, Side,
 };
-use overlay::{Interaction, Overlay};
+use overlay::{Interaction, Overlay, PopupLayer};
 pub use paint::TextRun;
 pub use tooltip::{Tooltip, TooltipPlacement};
 pub mod props;
@@ -31,9 +31,9 @@ use crate::geometry::{BoxConstraints, Point, Rect, Size};
 use crate::id::{NodeId, SignalId};
 use crate::localization::Localization;
 use crate::platform::{Clipboard, MemoryClipboard, UiDispatcher};
-use crate::reactive::{self, IntoReactive, ReactiveProp, ReactiveScope, ReadSignal};
+use crate::reactive::{self, IntoReactive, ReactiveProp, ReactiveScope, ReadSignal, RwSignal};
 use crate::render::{ApproximateTextMeasurer, PaintCx, RenderList, TextMeasurer};
-use crate::style::Theme;
+use crate::style::{Theme, ThemeMode, ThemeSource};
 use crate::timer::Timers;
 use bitflags::bitflags;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -137,6 +137,15 @@ impl<'a> Cx<'a> {
             .is_some_and(|cx| cx.can_interact(id))
     }
 
+    /// In [`Event::PointerMove`]: the pointer is where it was, so the user did
+    /// not move it. A list that opened or changed under a resting pointer must
+    /// not take that for a choice.
+    pub fn pointer_rested(&self) -> bool {
+        self.interaction
+            .as_ref()
+            .is_some_and(|cx| cx.pointer_rested)
+    }
+
     pub fn request_layout(&mut self) {
         *self.needs_layout = true;
         *self.needs_paint = true;
@@ -232,6 +241,23 @@ impl crate::animation::FrameClock for TreeLayoutCx<'_> {
 }
 
 impl<'a> TreeLayoutCx<'a> {
+    /// Moves focus that is in `child`, a popup of its views included, to this
+    /// widget. For a child that is about to stop taking input, which would
+    /// otherwise leave nothing focused. Returns whether focus was in it.
+    pub fn take_focus_from(&mut self, child: NodeId) -> bool {
+        let Some(focused) = self.tree.focused else {
+            return false;
+        };
+        if !self.tree.focus_chain.contains(&child) {
+            return false;
+        }
+        let keyboard = self.tree.nodes[focused]
+            .flags
+            .contains(NodeFlags::FOCUS_VISIBLE);
+        self.tree.set_focus_inner(Some(self.current), keyboard);
+        true
+    }
+
     /// Invalidate cached ink when a layout-derived value changes at fixed bounds.
     pub fn request_paint(&mut self) {
         self.tree.mark_node_paint_dirty(self.current);
@@ -424,6 +450,12 @@ impl ChildClip {
     }
 }
 
+/// A node's position: the root it hangs from and the child indices down to it.
+struct FocusPlace {
+    root: NodeId,
+    path: Vec<usize>,
+}
+
 /// Core retained widget trait implemented by panels and controls.
 pub trait Widget: 'static {
     /// Refreshes widget-owned text and locale-sensitive state. Called on insertion and on
@@ -490,6 +522,29 @@ pub trait Widget: 'static {
     fn is_child_visible(&self, _index: usize) -> bool {
         true
     }
+
+    /// Whether the children are covered for now, as under a busy scrim: they are
+    /// still painted, and take no keys, focus or accessibility actions.
+    fn blocks_children(&self) -> bool {
+        false
+    }
+
+    /// Whether the widget scrolls with the keys and has something to scroll. It
+    /// is then a tab stop as long as nothing inside it can take the focus.
+    fn focus_to_scroll(&self) -> bool {
+        false
+    }
+
+    /// Whether [`Widget::decorate_content`] has something to say.
+    #[cfg(feature = "a11y")]
+    fn decorates_content(&self) -> bool {
+        false
+    }
+
+    /// Adds to the node of each focusable descendant, such as a name from a
+    /// field around it. `first` is set on the first one.
+    #[cfg(feature = "a11y")]
+    fn decorate_content(&self, _node: &mut accesskit::Node, _first: bool) {}
 
     /// Paint a child that [`Widget::is_child_visible`] reports as hidden, such
     /// as content that is closing. It stays out of input, focus and
@@ -619,6 +674,11 @@ pub trait Widget: 'static {
 
     #[cfg(feature = "a11y")]
     fn on_child_action(&mut self, _cx: &mut Cx<'_>, _key: &str, _action: accesskit::Action) {}
+
+    /// One of the custom actions that a [semantic child](Self::semantic_children)
+    /// offers, by its id.
+    #[cfg(feature = "a11y")]
+    fn on_child_custom_action(&mut self, _cx: &mut Cx<'_>, _key: &str, _id: i32) {}
 
     /// Handles an incoming accessibility action (e.g. `Action::Click` or `Action::SetValue` from UIA).
     #[cfg(feature = "a11y")]
@@ -762,7 +822,11 @@ pub struct UiTree {
     nodes: SlotMap<NodeId, Node>,
     root: Option<NodeId>,
     overlays: Vec<Overlay>,
+    /// See [`keep_above_popups`](Self::keep_above_popups).
+    raised: SmallVec<[NodeId; 1]>,
     external_popups: bool,
+    /// Set by the first popup asked for.
+    popups: Option<&'static PopupLayer>,
     external_popup_requests: Vec<ExternalPopupRequest>,
     /// Popups waiting for their owner to join the tree.
     queued_popups: Vec<PopupRequest>,
@@ -775,6 +839,8 @@ pub struct UiTree {
     pressed: Option<NodeId>,
     /// Where the pointer was last seen.
     pointer: Point,
+    /// The last [`Event::PointerMove`] was where the pointer already was.
+    pointer_rested: bool,
     /// A press that may become a drag, or a drag under way.
     drag: Option<Box<dyn drag::Gesture>>,
     /// What the widget just asked about a drag answered.
@@ -796,6 +862,13 @@ pub struct UiTree {
     focus_chain: SmallVec<[NodeId; 16]>,
     /// Stack of `(scope_root, previous_focus)` for modal/toolbar focus scopes.
     focus_scopes: Vec<(NodeId, Option<NodeId>)>,
+    /// Where the focused node is, so that the place is known once it is gone.
+    focus_place: Option<FocusPlace>,
+    /// Set while nothing has the focus because what had it is gone: Tab goes on
+    /// from here.
+    focus_start: Option<FocusPlace>,
+    /// What had the focus before it was covered, to give it back.
+    covered_focus: Option<(NodeId, bool)>,
     /// Optional keyboard shortcut map + command router wired into `dispatch_event`.
     action_bindings: Vec<(NodeId, crate::command::UiAction)>,
     input_map: crate::command::InputMap,
@@ -803,6 +876,15 @@ pub struct UiTree {
     dpi_scale: f64,
     theme: Theme,
     theme_source: Option<ReactiveProp<Theme>>,
+    /// What `theme_source` is made from: see `compose_theme`.
+    theme_base: ThemeSource,
+    theme_mode: Option<ReactiveProp<ThemeMode>>,
+    /// What `theme_source` last gave.
+    source_theme: Theme,
+    /// The system's appearance, `None` where the host was not told, and the
+    /// scope that owns it. Secondary trees share the signal.
+    system_dark: RwSignal<Option<bool>>,
+    system_scope: Option<std::rc::Rc<ReactiveScope>>,
     localization: Option<Localization>,
     localization_signal: Option<ReadSignal<Localization>>,
     last_reactive_epoch: u64,
@@ -851,6 +933,8 @@ impl UiTree {
         tree.dispatcher = self.dispatcher.clone();
         tree.reduced_motion = self.reduced_motion;
         tree.today = self.today.clone();
+        tree.system_dark = self.system_dark;
+        tree.system_scope = self.system_scope.clone();
         tree
     }
 
@@ -926,6 +1010,8 @@ impl UiTree {
     }
 
     fn new_with_locale(localization: Option<Localization>) -> Self {
+        let mut system_scope = ReactiveScope::new();
+        let system_dark = system_scope.signal(None);
         Self {
             nodes: SlotMap::with_key(),
             backend_name: None,
@@ -938,7 +1024,9 @@ impl UiTree {
             moving_layout: Vec::new(),
             root: None,
             overlays: Vec::new(),
+            raised: SmallVec::new(),
             external_popups: false,
+            popups: None,
             external_popup_requests: Vec::new(),
             queued_popups: Vec::new(),
             in_key_event: false,
@@ -948,6 +1036,7 @@ impl UiTree {
             tooltips: Default::default(),
             pressed: None,
             pointer: Point::ORIGIN,
+            pointer_rested: false,
             drag: None,
             drop_allowed: None,
             keep_pointer: false,
@@ -961,12 +1050,20 @@ impl UiTree {
             focused: None,
             focus_chain: SmallVec::new(),
             focus_scopes: Vec::new(),
+            focus_place: None,
+            focus_start: None,
+            covered_focus: None,
             action_bindings: Vec::new(),
             input_map: crate::command::InputMap::new(),
             command_router: crate::command::CommandRouter::new(),
             dpi_scale: 1.0,
             theme: Theme::indigo(),
             theme_source: None,
+            theme_base: ThemeSource::Fixed(Theme::indigo()),
+            theme_mode: None,
+            source_theme: Theme::indigo(),
+            system_dark,
+            system_scope: Some(std::rc::Rc::new(system_scope)),
             localization,
             localization_signal: None,
             last_reactive_epoch: reactive::current_epoch(),
@@ -993,6 +1090,9 @@ impl UiTree {
         self.theme
     }
 
+    /// Shows `theme`. A signal bound with `bind_theme` puts its own back on the
+    /// next update, and a fixed theme or pair on its next change, such as the
+    /// system switching between light and dark.
     pub fn set_theme(&mut self, theme: Theme) {
         if self.theme != theme {
             self.theme = theme;
@@ -1004,8 +1104,89 @@ impl UiTree {
     /// Binds the tree's active `Theme` to a signal, memo or closure.
     pub fn bind_theme(&mut self, source: impl IntoReactive<Theme>) {
         let source = source.into_reactive();
+        self.theme_base = ThemeSource::Live(source.clone());
+        if self.theme_mode.is_some() {
+            self.compose_theme();
+        } else {
+            self.apply_theme_source(source);
+        }
+    }
+
+    /// Takes what [`App::theme`](crate::app::App::theme) takes. A theme that did
+    /// not choose light or dark, and a pair, follow
+    /// [`set_system_dark`](Self::set_system_dark) from then on.
+    pub fn set_theme_source(&mut self, source: ThemeSource) {
+        self.theme_base = source;
+        self.compose_theme();
+    }
+
+    /// Forces light or dark, or follows the system, as a value or a signal. See
+    /// [`App::theme_mode`](crate::app::App::theme_mode).
+    pub fn set_theme_mode(&mut self, mode: impl IntoReactive<ThemeMode>) {
+        self.theme_mode = Some(mode.into_reactive());
+        self.compose_theme();
+    }
+
+    /// Tells the tree what the system looks like. Hosts call it at start and on
+    /// every change; `None` means the system does not say. Views read it through
+    /// [`system_dark`](crate::host::system_dark).
+    pub fn set_system_dark(&mut self, dark: Option<bool>) {
+        self.system_dark.set_if_changed(dark);
+        // At once, for a host that draws right after.
+        self.follow_theme_source();
+    }
+
+    /// Whether a change of the system's appearance changes the theme, which is
+    /// when a window leaves its title bar to the system.
+    pub fn follows_system_theme(&self) -> bool {
+        let mode = self.theme_mode.as_ref().map(ReactiveProp::eval);
+        mode.unwrap_or_default() == ThemeMode::System
+            && match &self.theme_base {
+                ThemeSource::Fixed(theme) => !theme.pinned(),
+                ThemeSource::Pair(..) => true,
+                ThemeSource::Live(source) => mode.is_some() && !source.eval().pinned(),
+            }
+    }
+
+    fn follow_theme_source(&mut self) {
+        if let Some(source) = &self.theme_source {
+            let next = source.eval();
+            // A live theme owns the tree. A fixed one is applied when it
+            // changes, so that `set_theme` holds until then.
+            let owns = matches!(self.theme_base, ThemeSource::Live(_));
+            let changed = next != std::mem::replace(&mut self.source_theme, next);
+            if (owns || changed) && next != self.theme {
+                self.theme = next;
+                self.invalidate_all_layout();
+                self.invalidate_all_paint();
+            }
+        }
+    }
+
+    fn compose_theme(&mut self) {
+        let (base, mode, system) = (
+            self.theme_base.clone(),
+            self.theme_mode.clone(),
+            self.system_dark,
+        );
+        let compose = move || {
+            let chosen = mode.as_ref().map(ReactiveProp::eval);
+            match &base {
+                // A live theme owns itself unless a mode was given as well.
+                ThemeSource::Live(source) => match chosen {
+                    None => source.eval(),
+                    Some(chosen) => ThemeSource::Fixed(source.eval()).resolve(chosen, system.get()),
+                },
+                other => other.resolve(chosen.unwrap_or_default(), system.get()),
+            }
+        };
+        self.apply_theme_source(ReactiveProp::Dynamic(std::rc::Rc::new(compose)));
+    }
+
+    fn apply_theme_source(&mut self, source: ReactiveProp<Theme>) {
         self.invalidate_all_layout();
         self.theme = source.eval();
+        self.source_theme = self.theme;
         self.theme_source = Some(source);
         self.invalidate_all_paint();
     }
@@ -1164,6 +1345,7 @@ impl UiTree {
             dispatcher: self.dispatcher.clone(),
             timers: self.timers.clone(),
             today: self.today.clone(),
+            system_dark: Some(self.system_dark),
         });
         let mut scope = ReactiveScope::new();
         let node = scope.run(|| build(self));
@@ -1496,17 +1678,48 @@ impl UiTree {
     /// lands somewhere, which may be back where it came from.
     fn drop_focus(&mut self) {
         let chain = std::mem::take(&mut self.focus_chain);
+        let place = self
+            .focused
+            .and_then(|id| self.place_of(id))
+            .or_else(|| self.focus_place.take());
         self.set_focus(None);
         self.focus_chain = chain;
+        self.focus_start = place;
+    }
+
+    /// The root `id` hangs from and the way down to it. `None` once any link on
+    /// the way is cut.
+    fn place_of(&self, mut id: NodeId) -> Option<FocusPlace> {
+        let mut path = Vec::new();
+        while let Some(parent) = self.nodes.get(id)?.parent {
+            let children = &self.nodes.get(parent)?.children;
+            path.push(children.iter().position(|&child| child == id)?);
+            id = parent;
+        }
+        path.reverse();
+        Some(FocusPlace { root: id, path })
+    }
+
+    /// Whether an ancestor covers `id`, see [`Widget::blocks_children`].
+    fn is_covered(&self, mut id: NodeId) -> bool {
+        while let Some(parent) = self.nodes.get(id).and_then(|n| n.parent) {
+            let widget = self.nodes.get(parent).and_then(|n| n.widget.as_ref());
+            if widget.is_some_and(|w| w.blocks_children()) {
+                return true;
+            }
+            id = parent;
+        }
+        false
     }
 
     fn set_focus_inner(&mut self, target: Option<NodeId>, keyboard_visible: bool) {
-        let target = target.filter(|&id| {
-            self.nodes
-                .get(id)
-                .is_some_and(|n| n.flags.contains(NodeFlags::FOCUSABLE))
-                && self.can_interact(id)
-        });
+        let target = target.filter(|&id| self.takes_focus(id) && self.can_interact(id));
+        // Wherever the focus goes, or is sent, the old place no longer counts.
+        self.focus_start = None;
+        if let Some(id) = target {
+            self.focus_place = self.place_of(id);
+            self.covered_focus = None;
+        }
 
         if self.focused == target {
             if let Some(id) = target {
@@ -1545,6 +1758,7 @@ impl UiTree {
         for id in left {
             self.dispatch_focus_left(id);
         }
+        self.tooltip_focus(target.filter(|&id| self.focused == Some(id) && keyboard_visible));
         self.needs_paint = true;
     }
 
@@ -1649,10 +1863,23 @@ impl UiTree {
             self.mark_node_paint_dirty(id);
             self.dispatch_direct(id, &Event::PointerLeave);
         }
-        if self.focused.is_some_and(|id| !self.can_interact(id)) {
+        if let Some(id) = self.focused.filter(|&id| !self.can_interact(id)) {
+            let covered = self
+                .is_covered(id)
+                .then(|| (id, self.nodes[id].flags.contains(NodeFlags::FOCUS_VISIBLE)));
             self.drop_focus();
+            self.covered_focus = covered;
+        } else if let Some((id, visible)) = self.covered_focus
+            && !self.is_covered(id)
+        {
+            self.covered_focus = None;
+            if self.focused.is_none() && self.can_interact(id) {
+                self.set_focus_inner(Some(id), visible);
+            }
         }
-        self.close_orphaned_popups();
+        if let Some(layer) = self.popups {
+            (layer.close_orphaned)(self);
+        }
         self.check_tooltip();
     }
 
@@ -1660,7 +1887,10 @@ impl UiTree {
     pub fn process_reactive_updates(&mut self) {
         for _ in 0..100 {
             self.process_reactive_pass();
-            if self.last_reactive_epoch == reactive::current_epoch() && !self.flush_popups() {
+            // Popups are only mounted once the signals have settled.
+            if self.last_reactive_epoch == reactive::current_epoch()
+                && !self.popups.is_some_and(|layer| (layer.flush)(self))
+            {
                 return;
             }
         }
@@ -1668,19 +1898,16 @@ impl UiTree {
     }
 
     fn process_reactive_pass(&mut self) {
+        // Taken before anything is rebuilt.
+        if let Some(place) = self.focused.and_then(|id| self.place_of(id)) {
+            self.focus_place = Some(place);
+        }
         reactive::flush_effects();
 
         if let Some(signal) = self.localization_signal {
             self.apply_localization(signal.get_untracked());
         }
-        if let Some(source) = &self.theme_source {
-            let next = source.eval();
-            if next != self.theme {
-                self.theme = next;
-                self.invalidate_all_layout();
-                self.invalidate_all_paint();
-            }
-        }
+        self.follow_theme_source();
         let (epoch, dirty) = reactive::dirty_signals_since(self.last_reactive_epoch);
         self.last_reactive_epoch = epoch;
         if dirty.is_empty() {

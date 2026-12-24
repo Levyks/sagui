@@ -5,8 +5,8 @@ use sagui_core::accesskit::Role;
 use sagui_core::reactive::{RwSignal, signal};
 use sagui_core::style::{Density, Theme};
 use sagui_widgets::{
-    MenuItem, SimpleDate, button, combo_box, context_menu, date_picker, menu_bar, popup,
-    popup_menu, select, tooltip, vstack,
+    MenuItem, SimpleDate, button, context_menu, date_picker, menu_bar, popup, popup_menu, select,
+    tooltip, vstack,
 };
 
 fn key(ui: &mut TestHarness, key: Key) {
@@ -127,25 +127,28 @@ fn long_menu_in_its_own_window_scrolls() {
 }
 
 #[test]
-fn long_combo_box_list_reaches_its_last_item() {
-    let picked = signal(0usize);
-    let items: Vec<String> = (0..200).map(|i| format!("Item {i}")).collect();
-    let mut ui = TestHarness::new(vstack((combo_box(picked, items).test_id("combo"),)))
-        .with_size(300., 300.);
+fn long_select_list_reaches_its_last_item() {
+    let picked = signal(None);
+    let items = signal((0..200).map(|i| format!("Item {i}")).collect::<Vec<_>>());
+    let mut ui = TestHarness::new(vstack((select(items, |s| s.clone())
+        .label(|s| s)
+        .selected(picked)
+        .test_id("combo"),)))
+    .with_size(300., 300.);
     click_id(&mut ui, "combo");
     key(&mut ui, Key::End);
-    assert!(visible(item_bounds(&mut ui, "Item 199")));
+    assert!(visible(
+        ui.by_role(Role::ListBoxOption).name("Item 199").bounds()
+    ));
     key(&mut ui, Key::Enter);
-    assert_eq!(picked.get(), 199);
+    assert_eq!(picked.get().as_deref(), Some("Item 199"));
 }
 
-/// A `popup` whose content holds a select, a combo box, a date picker and a menu bar.
-fn form_popup(
-    open: RwSignal<bool>,
-) -> (TestHarness, RwSignal<Option<&'static str>>, RwSignal<usize>) {
+/// A `popup` whose content holds two selects, a date picker and a menu bar.
+fn form_popup(open: RwSignal<bool>) -> (TestHarness, RwSignal<Option<&'static str>>) {
     let rows = signal(vec!["Row 0", "Row 1", "Row 2"]);
     let chosen = signal(None);
-    let combo = signal(0usize);
+    let colours = signal(vec!["Red", "Green"]);
     let date = signal(SimpleDate::new(2026, 3, 10));
     let ui = TestHarness::new(vstack((popup(open, button("anchor"), move || {
         vstack((
@@ -153,7 +156,7 @@ fn form_popup(
                 .label(|r| *r)
                 .selected(chosen)
                 .test_id("select"),
-            combo_box(combo, vec!["Red".into(), "Green".into()]).test_id("combo"),
+            select(colours, |c| *c).label(|c| *c).test_id("colour"),
             date_picker(date).test_id("date"),
             menu_bar(vec![(
                 "File",
@@ -171,21 +174,16 @@ fn form_popup(
         .frame_width(260.)
     }),)))
     .with_size(600., 600.);
-    (ui, chosen, combo)
+    (ui, chosen)
 }
 
-fn open_form() -> (
-    TestHarness,
-    RwSignal<bool>,
-    RwSignal<Option<&'static str>>,
-    RwSignal<usize>,
-) {
+fn open_form() -> (TestHarness, RwSignal<bool>, RwSignal<Option<&'static str>>) {
     let open = signal(false);
-    let (mut ui, chosen, combo) = form_popup(open);
+    let (mut ui, chosen) = form_popup(open);
     open.set(true);
     ui.pump_frame();
     assert!(shows(&ui, "footer"));
-    (ui, open, chosen, combo)
+    (ui, open, chosen)
 }
 
 fn click_id(ui: &mut TestHarness, id: &str) {
@@ -195,7 +193,7 @@ fn click_id(ui: &mut TestHarness, id: &str) {
 
 #[test]
 fn select_inside_a_popup_keeps_the_popup() {
-    let (mut ui, open, chosen, _) = open_form();
+    let (mut ui, open, chosen) = open_form();
     click_id(&mut ui, "select");
     assert!(shows(&ui, "footer") && shows(&ui, "Row 2"));
     key(&mut ui, Key::Down);
@@ -206,19 +204,8 @@ fn select_inside_a_popup_keeps_the_popup() {
 }
 
 #[test]
-fn combo_box_inside_a_popup_keeps_the_popup() {
-    let (mut ui, open, _, combo) = open_form();
-    click_id(&mut ui, "combo");
-    assert!(shows(&ui, "footer"));
-    let green = item_bounds(&mut ui, "Green");
-    ui.click_at(green.center());
-    assert_eq!(combo.get(), 1);
-    assert!(shows(&ui, "footer") && open.get());
-}
-
-#[test]
 fn date_picker_inside_a_popup_keeps_the_popup() {
-    let (mut ui, open, _, _) = open_form();
+    let (mut ui, open, _) = open_form();
     let field = ui.by_test_id("date").bounds();
     ui.click_at(field.center());
     assert!(shows(&ui, "footer"));
@@ -234,7 +221,7 @@ fn date_picker_inside_a_popup_keeps_the_popup() {
 
 #[test]
 fn menu_opened_inside_a_popup_closes_alone() {
-    let (mut ui, open, _, _) = open_form();
+    let (mut ui, open, _) = open_form();
     let bar = ui.by_test_id("menubar").bounds();
     ui.click_at(Point::new(bar.x0 + 20., bar.center().y));
     assert!(shows(&ui, "Export"));
@@ -260,8 +247,8 @@ fn menu_opened_inside_a_popup_closes_alone() {
 
 #[test]
 fn outside_click_closes_down_to_the_clicked_popup() {
-    let (mut ui, open, _, _) = open_form();
-    click_id(&mut ui, "combo");
+    let (mut ui, open, _) = open_form();
+    click_id(&mut ui, "colour");
     assert!(shows(&ui, "Green"));
     let select = ui.by_test_id("select").bounds();
     ui.click_at(Point::new(select.x0 + 4., select.center().y));
@@ -272,7 +259,7 @@ fn outside_click_closes_down_to_the_clicked_popup() {
 
 #[test]
 fn tooltip_in_a_popup_leaves_other_popups_alone() {
-    let (mut ui, open, _, _) = open_form();
+    let (mut ui, open, _) = open_form();
     let help = ui.by_test_id("help").bounds();
     ui.move_to(help.center());
     assert!(shows(&ui, "Helpful tip") && shows(&ui, "footer"));
@@ -378,27 +365,25 @@ fn popup_nested_in_a_popup_keeps_its_container() {
     assert!(outer.get() && !inner.get() && shows(&ui, "outer content"));
 }
 
-/// Opens a combo box sitting at the bottom of the window and returns the field
-/// and the first row of its menu.
-fn bottom_combo(density: Density, height: Option<f64>) -> (Rect, Rect) {
-    let mut field = combo_box(signal(0usize), vec!["Red".into(), "Green".into()]).test_id("combo");
-    if let Some(h) = height {
-        field = field.frame_height(h);
-    }
+/// Opens a select sitting at the bottom of the window and returns the field
+/// and its list.
+fn bottom_select(density: Density, height: Option<f64>) -> (Rect, Rect) {
     let mut ui = TestHarness::builder()
         .size(300., 300.)
         .theme(Theme::indigo().density(density))
         .mount(|| {
-            vstack((
-                button("spacer").frame_height(300. - height.unwrap_or(48.) - 4.),
-                field,
-            ))
-            .spacing(0.)
+            let field = select(signal(vec!["Red", "Green"]), |c| *c)
+                .label(|c| *c)
+                .test_id("combo");
+            let spacer = button("spacer").frame_height(300. - height.unwrap_or(48.) - 4.);
+            match height {
+                Some(h) => vstack((spacer, field.frame_height(h))).spacing(0.),
+                None => vstack((spacer, field.frame_height(48.))).spacing(0.),
+            }
         });
-    let b = ui.by_test_id("combo").bounds();
-    ui.click_at(b.center());
-    let last = item_bounds(&mut ui, "Green");
-    (b, last)
+    let field = ui.by_test_id("combo").bounds();
+    ui.click_at(field.center());
+    (field, ui.by_role(Role::ListBox).bounds())
 }
 
 #[test]
@@ -409,11 +394,11 @@ fn dropdown_flips_above_the_real_opener_height() {
         (Density::Touch, None),
         (Density::Comfortable, Some(80.)),
     ] {
-        let (field, last) = bottom_combo(density, height);
-        // Menu bottom is the last row plus 4 of padding, 2 above the field.
+        let (field, list) = bottom_select(density, height);
+        let gap = field.y0 - list.y1;
         assert!(
-            (last.y1 + 4. - (field.y0 - 2.)).abs() < 0.5,
-            "{density:?} {height:?}: {field:?} {last:?}"
+            (0. ..=12.).contains(&gap),
+            "{density:?} {height:?}: {field:?} {list:?}"
         );
     }
 }

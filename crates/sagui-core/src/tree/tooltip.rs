@@ -117,6 +117,8 @@ pub(super) struct TooltipDriver {
     /// A card closed a moment ago.
     warm: Rc<Cell<bool>>,
     popup: Option<PopupHandle>,
+    /// The target was reached with the keyboard, not the pointer.
+    by_focus: bool,
     /// Written when the wait ends, which wakes a sleeping host. Lives in `scope`.
     wake: Option<(ReactiveScope, RwSignal<u32>)>,
 }
@@ -149,15 +151,45 @@ impl UiTree {
             }
             target = self.nodes[id].parent;
         }
-        if target == self.tooltips.target {
+        // A pointer that is over nothing with a tooltip leaves the focus's alone.
+        if target == self.tooltips.target || (target.is_none() && self.tooltips.by_focus) {
             return;
         }
+        self.tooltips.by_focus = false;
         self.hide_tooltip();
         self.tooltips.target = target;
         self.tooltips.pointer = pos.unwrap_or_default();
         let Some(id) = target.filter(|_| self.pressed.is_none()) else {
             return;
         };
+        if let Some(tooltip) = &self.nodes[id].props.tooltip {
+            let (driver, delay) = (tooltip.driver, tooltip.delay);
+            self.tooltips.driver = Some(driver);
+            (driver.start)(self, delay);
+        }
+    }
+
+    /// The keyboard focus moved to `focused`, or away: its tooltip, or that of
+    /// what holds it, shows after the same wait as under the pointer.
+    pub(super) fn tooltip_focus(&mut self, focused: Option<NodeId>) {
+        let mut target = focused;
+        while let Some(id) = target.filter(|&id| !self.has_tooltip(id)) {
+            target = self.nodes.get(id).and_then(|n| n.parent);
+        }
+        if target.is_none() && !self.tooltips.by_focus {
+            return;
+        }
+        if self.tooltips.by_focus && target == self.tooltips.target {
+            return;
+        }
+        self.hide_tooltip();
+        self.tooltips.target = target;
+        self.tooltips.by_focus = target.is_some();
+        let Some(id) = target else {
+            return;
+        };
+        let bounds = self.nodes[id].bounds;
+        self.tooltips.pointer = Point::new(bounds.x0, bounds.y1);
         if let Some(tooltip) = &self.nodes[id].props.tooltip {
             let (driver, delay) = (tooltip.driver, tooltip.delay);
             self.tooltips.driver = Some(driver);
@@ -272,7 +304,7 @@ impl UiTree {
 
     /// Whether the node and everything holding it is visible, so not on a hidden tab
     /// or in a closed expander.
-    fn is_shown(&self, mut id: NodeId) -> bool {
+    pub(super) fn is_shown(&self, mut id: NodeId) -> bool {
         loop {
             let Some(node) = self.nodes.get(id) else {
                 return false;

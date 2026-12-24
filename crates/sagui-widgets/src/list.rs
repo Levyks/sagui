@@ -87,6 +87,12 @@ pub(crate) trait ListModel: RowViews {
     /// The row the keyboard is on.
     fn cursor(&self) -> Option<usize>;
     fn set_cursor(&mut self, row: usize);
+    /// Remembers the item at the top of the view, to find it after a change.
+    fn hold(&mut self, _row: usize) {}
+    /// Where that item is now.
+    fn held(&self) -> Option<usize> {
+        None
+    }
     /// A click or key on a row, with Ctrl (`toggle`) and Shift (`range`).
     fn choose(&mut self, row: usize, toggle: bool, range: bool);
     fn select_all(&mut self) {}
@@ -245,8 +251,9 @@ pub(crate) trait PaneFold {
         event: &Event,
         state: NodeFlags,
     ) -> Option<Propagation>;
-    /// The rows changed.
-    fn changed(&mut self);
+    /// The rows changed. Returns whether a heading was toggled, which keeps the
+    /// view where it is rather than at an item.
+    fn changed(&mut self) -> bool;
     /// The rows were laid out. Adds the views that are still painted.
     fn arranged(&mut self, pane: &mut ListPane, ids: &mut Vec<NodeId>);
     /// Whether a heading has the keyboard rather than a row.
@@ -307,9 +314,37 @@ pub(crate) struct ListPane {
     opened: bool,
     /// Set for collapsible groups.
     fold: Option<Box<dyn PaneFold>>,
+    /// Where the held item starts, from the top of the view.
+    held_at: f64,
+    /// The items changed: put the held item back where it was.
+    reanchor: bool,
 }
 
 impl ListPane {
+    /// Items added or removed above the view do not move what is being read.
+    /// Returns whether it scrolled.
+    fn hold_position(&mut self, viewport: Rect) -> bool {
+        let top = |rows: &VirtualRows, row| rows.item_rect(row).y0 - viewport.y0;
+        let moved = std::mem::take(&mut self.reanchor)
+            && self.rows.offset() > 0.
+            && self.model.held().is_some_and(|row| {
+                let shift = top(&self.rows, row) - self.held_at;
+                self.rows.scroll_to(self.rows.offset() + shift)
+            });
+        if !moved {
+            let first = self
+                .rows
+                .realized
+                .clone()
+                .find(|&row| self.rows.item_rect(row).y1 > viewport.y0);
+            if let Some(row) = first {
+                self.model.hold(row);
+                self.held_at = top(&self.rows, row);
+            }
+        }
+        moved
+    }
+
     /// Inserts the pane. Call inside a mounted view, which owns the type-ahead.
     pub fn insert(
         tree: &mut UiTree,
@@ -330,6 +365,8 @@ impl ListPane {
             sized: None,
             version: 1,
             hover: None,
+            held_at: 0.,
+            reanchor: false,
             keyboard: false,
             type_ahead: TypeAhead::new(),
             fitted: FxHashMap::default(),
@@ -453,8 +490,10 @@ impl ListPane {
     pub(crate) fn go(&mut self, row: usize, modifiers: Modifiers) {
         let range = modifiers.contains(Modifiers::SHIFT);
         let keep = modifiers.intersects(Modifiers::CTRL | Modifiers::META);
-        if self.style.picker.is_none() && !(self.model.multiple() && keep && !range) {
-            self.model.choose(row, keep, range);
+        // With check boxes the keys only move; Shift still takes a range.
+        let ticks = self.ticks();
+        if self.style.picker.is_none() && !((ticks || self.model.multiple() && keep) && !range) {
+            self.model.choose(row, keep || ticks, range);
         }
         self.model.set_cursor(row);
         self.keyboard = true;
@@ -510,7 +549,12 @@ impl ListPane {
         let picker = self.style.picker.is_some();
         let check = self.model.check(row);
         let enabled = self.model.enabled(row);
-        let highlighted = self.hover == Some(row) || picker && cursor == Some(row);
+        // A dropdown has one highlight, which the pointer also moves.
+        let highlighted = if picker {
+            cursor == Some(row)
+        } else {
+            self.hover == Some(row)
+        };
         let grouped = self.groups.binary_search_by_key(&row, |g| g.0).is_ok();
         let text = self.text_of(row);
         let look = Look {
@@ -675,6 +719,11 @@ impl ListPane {
         }
     }
 
+    /// Whether a plain click ticks a row, and keys leave the selection alone.
+    fn ticks(&self) -> bool {
+        self.style.picker.is_none() && self.model.checks()
+    }
+
     /// The row a dropdown highlights when nothing else does.
     fn first_row(&mut self) -> Option<usize> {
         self.model.home().or_else(|| self.step_to(Move::Home))
@@ -834,14 +883,14 @@ impl Widget for ListPane {
                 reorder.sync(&mut *self.model, &mut self.rows);
             }
             if synced.data {
-                if let Some(fold) = &mut self.fold {
-                    fold.changed();
-                }
+                let toggled = self.fold.as_mut().is_some_and(|fold| fold.changed());
                 self.version += 1;
                 self.rows.touch(&synced.removed);
                 self.groups = self.model.groups();
                 self.rows.groups = self.groups.iter().map(|(row, _)| *row).collect();
                 self.hover = self.hover.filter(|&row| row < self.model.len());
+                // A new search starts where the list was, not at an item.
+                self.reanchor = !synced.requery && !toggled;
             }
             // A new search text starts from the top.
             if synced.requery && self.style.picker.is_none() {
@@ -922,6 +971,11 @@ impl Widget for ListPane {
             });
         let model: &mut dyn ListModel = &mut *self.model;
         let mut ids = self.rows.layout(cx, viewport, model);
+        // Not where the user moves rows: the view would go along with a row
+        // taken from the top.
+        if self.style.picker.is_none() && self.reorder.is_none() && self.hold_position(viewport) {
+            ids = self.rows.layout(cx, viewport, &mut *self.model);
+        }
         self.status.place(cx, &self.rows, &mut ids);
         if let Some(mut fold) = self.fold.take() {
             fold.arranged(self, &mut ids);
@@ -1086,10 +1140,15 @@ impl Widget for ListPane {
                 let hover = self.rows.item_at(pos);
                 if hover != self.hover {
                     self.hover = hover;
-                    if let Some(row) = hover.filter(|&row| picker && self.model.enabled(row)) {
-                        self.model.set_cursor(row);
-                        self.keyboard = false;
-                    }
+                    cx.request_paint();
+                }
+                // In a dropdown the pointer moves the highlight, but only by moving.
+                let row = hover.filter(|&row| picker && self.model.enabled(row));
+                if let Some(row) = row.filter(|_| !cx.pointer_rested())
+                    && self.model.cursor() != Some(row)
+                {
+                    self.model.set_cursor(row);
+                    self.keyboard = false;
                     cx.request_paint();
                 }
                 return Propagation::Continue;
@@ -1114,15 +1173,17 @@ impl Widget for ListPane {
                 self.keyboard = false;
                 self.model.set_cursor(row);
                 if button == MouseButton::Right {
-                    if !self.model.selected(row) {
+                    // The menu of a ticked list leaves the ticks alone.
+                    if !self.ticks() && !self.model.selected(row) {
                         self.model.choose(row, false, false);
                     }
                     self.model.menu(cx, row, pos);
                 } else {
                     let multiple = self.model.multiple();
                     let toggle = modifiers.intersects(Modifiers::CTRL | Modifiers::META)
-                        // Ticking several in a dropdown needs no Ctrl.
-                        || picker && multiple;
+                        // Ticking several needs no Ctrl.
+                        || picker && multiple
+                        || self.ticks();
                     self.model
                         .choose(row, toggle, modifiers.contains(Modifiers::SHIFT));
                     if picker || click_count == 2 {
@@ -1213,6 +1274,13 @@ impl Widget for ListPane {
             let mut node = Node::new(Role::ListBoxOption);
             node.set_label(self.model.label(row).unwrap_or_default());
             node.set_selected(self.model.selected(row));
+            if let Some(check) = self.model.check(row) {
+                node.set_toggled(match check {
+                    CheckState::Checked => sagui_core::accesskit::Toggled::True,
+                    CheckState::Unchecked => sagui_core::accesskit::Toggled::False,
+                    CheckState::Mixed => sagui_core::accesskit::Toggled::Mixed,
+                });
+            }
             node.set_position_in_set(row + 1);
             node.set_size_of_set(total);
             if let Some(keys) = self.model.keys(row) {
@@ -1223,6 +1291,9 @@ impl Widget for ListPane {
             } else {
                 node.set_disabled();
             }
+            if let Some(reorder) = &self.reorder {
+                reorder.offer(&mut node);
+            }
             let mut child = SemanticChild::new(format!("row:{}", self.model.id(row)), rect, node);
             child.current = cursor == Some(row);
             child.parent = group.map(|group| format!("group:{group}"));
@@ -1232,6 +1303,16 @@ impl Widget for ListPane {
             fold.semantics(self, &mut nodes);
         }
         nodes
+    }
+
+    #[cfg(feature = "a11y")]
+    fn on_child_custom_action(&mut self, cx: &mut Cx<'_>, key: &str, id: i32) {
+        let row =
+            (self.rows.realized.clone()).find(|&row| key == format!("row:{}", self.model.id(row)));
+        if let (Some(row), Some(chord)) = (row, crate::reorder::actions::key(id)) {
+            self.model.set_cursor(row);
+            self.event(cx, &chord, Rect::ZERO, NodeFlags::FOCUSED);
+        }
     }
 
     #[cfg(feature = "a11y")]
@@ -1309,6 +1390,8 @@ pub(crate) struct ListData<T: 'static, K: 'static> {
     pub(crate) mark: Option<Mark>,
     pub(crate) reorder: Option<Box<dyn PaneReorder>>,
     pub(crate) fold: Option<Box<dyn PaneFold>>,
+    /// The item at the top of the view.
+    top: Option<K>,
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> ListData<T, K> {
@@ -1336,6 +1419,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> ListData<T, K> {
             mark: None,
             reorder: None,
             fold: None,
+            top: None,
         }
     }
 
@@ -1387,6 +1471,15 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> RowViews for ListData<T, K> {
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> ListModel for ListData<T, K> {
+    fn hold(&mut self, row: usize) {
+        self.top = self.key(row);
+    }
+
+    fn held(&self) -> Option<usize> {
+        let top = self.top.as_ref()?;
+        self.engine.with(|rows| rows.position(top))
+    }
+
     fn sync(&mut self) -> Synced {
         let mut synced = Synced::default();
         let revision = self.engine.revision();
@@ -1586,6 +1679,7 @@ pub struct List<T: 'static, K: 'static> {
     separators: bool,
     collapsible: Option<MakeFold<T, K>>,
     search: Option<Search<T, K>>,
+    checkboxes: bool,
     on_activate: Option<Activate<K>>,
     menu: Option<Menu<T>>,
     status: StatusViews,
@@ -1633,6 +1727,7 @@ pub fn list<T: 'static, K: Clone + Eq + Hash + 'static>(
         separators: false,
         collapsible: None,
         search: None,
+        checkboxes: false,
         on_activate: None,
         menu: None,
         status: StatusViews::default(),
@@ -1695,6 +1790,15 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// [`selected`](Self::selected) too, that one follows the last chosen row.
     pub fn selected_many<C: SelectedKeys<K>>(mut self, value: impl Bind<C>) -> Self {
         self.many = Some(C::selection(value.bind()));
+        self
+    }
+
+    /// A check box on every row, for [`selected_many`](Self::selected_many):
+    /// a click, a tap or Space ticks or unticks the row without a modifier, and
+    /// Shift adds a range. The keyboard moves without changing the selection.
+    /// Without `selected_many` there are no boxes.
+    pub fn checkboxes(mut self) -> Self {
+        self.checkboxes = true;
         self
     }
 
@@ -1864,12 +1968,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
             engine.set_filter(self.filter);
             engine.set_disabled(self.disabled.clone());
             engine.set_group(self.group);
+            let checks = self.checkboxes && self.many.is_some();
             let (selection, last) = match (self.many, self.selected) {
                 (Some(many), last) => (Some(many), last),
                 (None, single) => (single.map(Selection::Single), None),
             };
             let mut data = ListData::new(engine.clone(), selection);
             data.last = last;
+            data.checks = checks;
             data.label = self.label;
             if let Some(search) = self.search {
                 search(&mut data);

@@ -51,7 +51,7 @@ fn a_hovered_menu_row_keeps_its_text_colour_on_a_visible_fill() {
     assert!(
         rounded_fills(&ui)
             .iter()
-            .any(|f| f.2 == Some(theme.colors.pressed)),
+            .any(|f| f.2 == Some(theme.colors.hover)),
         "no highlight on the row"
     );
 }
@@ -499,7 +499,7 @@ fn checked_items_toggle_and_show_a_mark_and_danger_items_are_red() {
     assert_ne!(colour_of(&ui, "Rename"), Some(red));
     let before = ui.commands().len();
     let item = |ui: &mut TestApp| {
-        ui.by_role(sagui::core::accesskit::Role::MenuItem)
+        ui.by_role(sagui::core::accesskit::Role::MenuItemCheckBox)
             .name("Wrap lines")
             .click()
     };

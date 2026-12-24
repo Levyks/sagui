@@ -49,6 +49,20 @@ Items of a lazy branch that is not loaded are not searched. Opening a matching l
 
 Keyboard: arrows, Page Up and Down, Home and End move. Left and Right close and open, or go to the parent and first child. Space checks. Enter selects and activates.
 
+## Motion
+
+A branch the user opens or closes slides, and its arrow turns. Rows, input and
+assistive technology are in their final places at once, and only drawing lags,
+so the cost does not grow with the size of the branch. Anything else jumps: a
+change from the application, a filter, new data, or a key repeating faster than
+the rows move. Reduced motion in the system turns it off.
+
+Rows on their way out are drawn as they were, custom rows and trailing views
+included, but no longer take clicks or focus and are not read. Their views are
+kept for the slide, so opening the branch again before it ends does not build
+them again. Focus that was in one of them, or in any view of a branch that
+closes, moves to the branch row.
+
 ## Loading
 
 `.lazy(has_children, |key, load| ..)` runs for open, unloaded branches. Complete on the UI thread with `load.complete(children)` or `load.fail()`. `.load_children(has_children, |key, reply| ..)` passes a `Reply` instead, which can move to a worker thread:

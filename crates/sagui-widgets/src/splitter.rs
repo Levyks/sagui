@@ -1,9 +1,11 @@
 use crate::grid::GridLength;
+use crate::label::{IntoTextSource, TextSource};
 use crate::stack::Orientation;
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
+use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, RwSignal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{CursorType, Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
@@ -33,6 +35,7 @@ pub struct Splitter<A, B> {
     max_first: f64,
     max_second: f64,
     bar_thickness: f64,
+    label: Option<TextSource>,
     first: A,
     second: B,
 }
@@ -50,6 +53,7 @@ pub fn hsplitter<A: View, B: View>(ratio: RwSignal<f64>, first: A, second: B) ->
         max_first: f64::INFINITY,
         max_second: f64::INFINITY,
         bar_thickness: 1.0,
+        label: None,
         first,
         second,
     }
@@ -68,6 +72,7 @@ pub fn vsplitter<A: View, B: View>(ratio: RwSignal<f64>, first: A, second: B) ->
         max_first: f64::INFINITY,
         max_second: f64::INFINITY,
         bar_thickness: 1.0,
+        label: None,
         first,
         second,
     }
@@ -100,6 +105,7 @@ pub fn hsplitter_lengths<A: View, B: View>(
         max_first: f64::INFINITY,
         max_second: f64::INFINITY,
         bar_thickness: 1.0,
+        label: None,
         first,
         second,
     }
@@ -127,6 +133,7 @@ pub fn vsplitter_lengths<A: View, B: View>(
         max_first: f64::INFINITY,
         max_second: f64::INFINITY,
         bar_thickness: 1.0,
+        label: None,
         first,
         second,
     }
@@ -196,6 +203,18 @@ struct SplitterWidget {
     hovered_bar: bool,
     /// Where it was last arranged, for requests from assistive technology.
     arranged: Rect,
+    /// What the divider is called, else a word from the locale.
+    label: Option<TextSource>,
+    name: String,
+    default_name: String,
+}
+
+impl<A, B> Splitter<A, B> {
+    /// Names the divider for assistive technology, such as "Sidebar width".
+    pub fn label(mut self, label: impl IntoTextSource) -> Self {
+        self.label = Some(label.into_text_source());
+        self
+    }
 }
 
 impl<A: View, B: View> Splitter<A, B> {
@@ -229,6 +248,9 @@ impl<A: View, B: View> View for Splitter<A, B> {
                     dragging: false,
                     hovered_bar: false,
                     arranged: Rect::ZERO,
+                    label: self.label,
+                    name: String::new(),
+                    default_name: String::new(),
                 },
                 smallvec![a, b],
             )
@@ -461,17 +483,26 @@ impl Widget for SplitterWidget {
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let ((first, second), deps) = reactive::track_reads(|| match &self.sizing {
-            SplitterSizing::Ratio(ratio) => {
-                let t = ratio.get().clamp(self.min_ratio, self.max_ratio);
-                (GridLength::Star(t), GridLength::Star((1.0 - t).max(0.0)))
+        let ((first, second, name), deps) = reactive::track_reads(|| {
+            let name = self.label.as_ref().map(TextSource::eval);
+            match &self.sizing {
+                SplitterSizing::Ratio(ratio) => {
+                    let t = ratio.get().clamp(self.min_ratio, self.max_ratio);
+                    let rest = (1.0 - t).max(0.0);
+                    (GridLength::Star(t), GridLength::Star(rest), name)
+                }
+                SplitterSizing::Lengths { first, second } => (first.get(), second.get(), name),
             }
-            SplitterSizing::Lengths { first, second } => (first.get(), second.get()),
         });
         let changed = first != self.cached_first || second != self.cached_second;
         self.cached_first = first;
         self.cached_second = second;
+        self.name = name.unwrap_or_default();
         (changed, deps)
+    }
+
+    fn localization_changed(&mut self, localization: &Localization) {
+        self.default_name = localization.message(Message::SplitterName).to_owned();
     }
 
     /// Each pane is clipped to its own rectangle: pane content must never paint or
@@ -622,6 +653,11 @@ impl Widget for SplitterWidget {
             max = max.min(self.max_ratio * avail).max(min);
         }
         let mut node = Node::new(Role::Splitter);
+        node.set_label(if self.name.is_empty() {
+            self.default_name.clone()
+        } else {
+            self.name.clone()
+        });
         // The divider of side by side panes is itself upright.
         node.set_orientation(match self.orientation {
             Orientation::Horizontal => Axis::Vertical,
@@ -630,6 +666,7 @@ impl Widget for SplitterWidget {
         node.set_numeric_value(size.round());
         node.set_min_numeric_value(min.round());
         node.set_max_numeric_value(max.round());
+        node.add_action(Action::Focus);
         node.add_action(Action::Increment);
         node.add_action(Action::Decrement);
         let rect = self.grab_rect(bounds);

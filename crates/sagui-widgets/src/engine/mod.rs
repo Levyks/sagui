@@ -4,6 +4,10 @@
 //! Three memos keep the work proportional to what changed: keys follow the
 //! source, sorting follows keys and sort values, and the visible rows follow
 //! both plus the filter. Selecting an item touches none of them.
+//!
+//! An application pays for the item and key types only in [`Core`] and the
+//! thin handles over it. The memos, the sort, the screen order and the remote
+//! paging are compiled once and reach the items through [`Model`].
 
 mod diff;
 mod navigation;
@@ -27,7 +31,7 @@ pub(crate) use selection::{Selection, Selector};
 pub use source::IntoSource;
 pub(crate) use source::Source;
 
-use diff::Keys;
+use diff::{Keys, Page};
 use order::{Sorted, Visible};
 use remote::{Delivery, Driver};
 use sagui_core::{
@@ -51,17 +55,51 @@ enum Backend<T: 'static> {
     Remote(Box<dyn Driver<T>>),
 }
 
+/// The part of the engine's state that knows nothing of items or keys.
+#[derive(Default)]
+struct View {
+    sorted: Sorted,
+    visible: Visible,
+    text: String,
+    /// Bumped with the sorters, to force a sort.
+    sorters_revision: u64,
+    sorted_revision: u64,
+    /// When the local source was last read, once it was.
+    source_epoch: Option<u64>,
+}
+
+impl View {
+    /// Whether the local source was written since it was last read.
+    fn read_source(&mut self, id: SignalId) -> bool {
+        // Filter and sort inputs do not reach the key memo, so it runs for
+        // writes to the source (and to signals the key function reads).
+        let source = std::iter::once(id).collect();
+        let written = self
+            .source_epoch
+            .is_some_and(|read| reactive::dependencies_changed_since(&source, read));
+        self.source_epoch = Some(reactive::current_epoch());
+        written
+    }
+
+    /// Takes the new screen order and returns whether rows moved.
+    fn show(&mut self, rows: Vec<u32>, groups: Vec<(usize, Rc<str>)>, slots: usize) -> bool {
+        let moved = !self.visible.rows.is_empty() && self.visible.rows != rows;
+        self.visible.set(rows, slots);
+        self.visible.groups = groups;
+        moved
+    }
+}
+
 struct Core<T: 'static, K> {
+    backend: Rc<Backend<T>>,
     key: KeyOf<T, K>,
     keys: Keys<K>,
     /// Loaded rows of a remote source, by slot.
     rows: Vec<Option<T>>,
-    sorted: Sorted,
-    visible: Visible,
+    view: View,
     changed: diff::Changed<K>,
     filter: Option<Predicate<T>>,
     matcher: Option<Matcher<T>>,
-    text: String,
     /// A longer text only removes matches, see [`Engine::set_narrowing`].
     narrows: bool,
     /// The last text searched and the slots it matched, while nothing else that
@@ -72,13 +110,18 @@ struct Core<T: 'static, K> {
     /// Closed groups, see [`Engine::set_fold`].
     fold: Option<Fold>,
     sorters: Rc<Vec<Sorter<T>>>,
-    /// Bumped with `sorters`, to force a sort.
-    sorters_revision: u64,
-    sorted_revision: u64,
     /// A remote source with a known total, where pages land at their offset.
     sparse: bool,
-    /// When the source was last read, once it was.
-    source_epoch: Option<u64>,
+}
+
+/// What the memos ask of the typed state.
+trait Model {
+    /// Reads the source or places delivered pages, tracked. Returns whether
+    /// the keys changed.
+    fn take(&mut self) -> bool;
+    /// Returns whether the sorted order changed.
+    fn sort(&mut self) -> bool;
+    fn show(&mut self);
 }
 
 /// What the key memo reports: every change of the source, and whether the keys
@@ -89,13 +132,71 @@ struct Stamp {
     keys: u64,
 }
 
-pub(crate) struct Engine<T: 'static, K: 'static> {
-    backend: Rc<Backend<T>>,
-    core: Rc<RefCell<Core<T, K>>>,
+/// The signals of one engine: two the engine writes, two memos it reads.
+#[derive(Clone, Copy)]
+struct Signals {
     sort_input: RwSignal<u64>,
     view_input: RwSignal<u64>,
     keys: Memo<Stamp>,
     view: Memo<u64>,
+}
+
+/// Makes the memos of an engine. Call inside the view that owns them.
+fn connect(model: Rc<RefCell<dyn Model>>) -> Signals {
+    let sort_input = signal(0);
+    let view_input = signal(0);
+    let keys = {
+        let model = model.clone();
+        let mut stamp = Stamp {
+            content: 0,
+            keys: 0,
+        };
+        Memo::new(move || {
+            stamp.content += 1;
+            stamp.keys += u64::from(model.borrow_mut().take());
+            stamp
+        })
+    };
+    let sorted = {
+        let model = model.clone();
+        let mut revision = 0u64;
+        Memo::new(move || {
+            let _ = sort_input.get();
+            let _ = keys.get();
+            if model.borrow_mut().sort() {
+                revision += 1;
+            }
+            revision
+        })
+    };
+    let view = {
+        let mut revision = 0u64;
+        Memo::new(move || {
+            let _ = view_input.get();
+            let _ = keys.get();
+            let _ = sorted.get();
+            model.borrow_mut().show();
+            revision += 1;
+            revision
+        })
+    };
+    Signals {
+        sort_input,
+        view_input,
+        keys,
+        view,
+    }
+}
+
+/// Tells a memo that an input it cannot see changed.
+fn bump(input: RwSignal<u64>) {
+    input.update(|n| *n += 1);
+}
+
+pub(crate) struct Engine<T: 'static, K: 'static> {
+    backend: Rc<Backend<T>>,
+    core: Rc<RefCell<Core<T, K>>>,
+    signals: Signals,
 }
 
 /// Another handle to the same rows.
@@ -104,10 +205,7 @@ impl<T: 'static, K: 'static> Clone for Engine<T, K> {
         Self {
             backend: self.backend.clone(),
             core: self.core.clone(),
-            sort_input: self.sort_input,
-            view_input: self.view_input,
-            keys: self.keys,
-            view: self.view,
+            signals: self.signals,
         }
     }
 }
@@ -121,85 +219,34 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
             Kind::Remote(connect) => Backend::Remote(connect()),
         });
         let core = Rc::new(RefCell::new(Core {
+            backend: backend.clone(),
             key: Rc::new(key),
             keys: Keys::default(),
             rows: Vec::new(),
-            sorted: Sorted::default(),
-            visible: Visible::default(),
+            view: View::default(),
             changed: Default::default(),
             filter: None,
             matcher: None,
-            text: String::new(),
             narrows: false,
             matched: None,
             disabled: None,
             group: None,
             fold: None,
             sorters: Rc::default(),
-            sorters_revision: 0,
-            sorted_revision: 0,
             sparse: false,
-            source_epoch: None,
         }));
-        let sort_input = signal(0);
-        let view_input = signal(0);
-        let keys = {
-            let (backend, core) = (backend.clone(), core.clone());
-            let mut stamp = Stamp {
-                content: 0,
-                keys: 0,
-            };
-            Memo::new(move || {
-                stamp.content += 1;
-                let changed_keys = match &*backend {
-                    Backend::Local(local) => core.borrow_mut().take_local(local),
-                    Backend::Remote(driver) => {
-                        let _ = driver.version();
-                        core.borrow_mut().take_remote(driver.drain())
-                    }
-                };
-                stamp.keys += u64::from(changed_keys);
-                stamp
-            })
-        };
-        let sorted = {
-            let (backend, core) = (backend.clone(), core.clone());
-            let mut revision = 0u64;
-            Memo::new(move || {
-                let _ = sort_input.get();
-                let _ = keys.get();
-                if core.borrow_mut().sort(&backend) {
-                    revision += 1;
-                }
-                revision
-            })
-        };
-        let view = {
-            let (backend, core) = (backend.clone(), core.clone());
-            let mut revision = 0u64;
-            Memo::new(move || {
-                let _ = view_input.get();
-                let _ = keys.get();
-                let _ = sorted.get();
-                core.borrow_mut().show(&backend);
-                revision += 1;
-                revision
-            })
-        };
+        let signals = connect(core.clone());
         Self {
             backend,
             core,
-            sort_input,
-            view_input,
-            keys,
-            view,
+            signals,
         }
     }
 
     /// Begins loading a remote source. Does nothing for local items.
     pub fn start(&self) {
         if let Backend::Remote(driver) = &*self.backend {
-            driver.start(false);
+            driver.control().start(false);
         }
     }
 
@@ -207,7 +254,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
     /// source is asked at the first [`want`](Self::want), unless it preloads.
     pub fn start_lazy(&self) {
         if let Backend::Remote(driver) = &*self.backend {
-            driver.start(true);
+            driver.control().start(true);
         }
     }
 
@@ -215,26 +262,26 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
     /// is still waiting for typing to pause.
     pub fn want(&self, now: bool) {
         if let Backend::Remote(driver) = &*self.backend {
-            driver.want(now);
+            driver.control().want(now);
         }
     }
 
     /// Forgets search text a remote source was not sent yet.
     pub fn cancel_text(&self) {
         if let Backend::Remote(driver) = &*self.backend {
-            driver.cancel_text();
+            driver.control().cancel_text();
         }
     }
 
     /// Whether the rows on screen are the source's, all of them and in its order:
     /// local, unsorted, ungrouped and with nothing filtered out. Tracked.
     pub fn in_source_order(&self) -> bool {
-        let _ = self.view.get();
+        let _ = self.signals.view.get();
         let core = self.core.borrow();
         !self.is_remote()
             && core.sorters.is_empty()
             && core.group.is_none()
-            && core.visible.rows.len() == core.keys.by_key.len()
+            && core.view.visible.rows.len() == core.keys.by_key.len()
     }
 
     pub fn is_remote(&self) -> bool {
@@ -253,13 +300,13 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
     /// Changes whenever the rows, their content or the loading state do. Reading
     /// it subscribes the caller.
     pub fn revision(&self) -> u64 {
-        self.view.get()
+        self.signals.view.get()
     }
 
     /// Reads the current rows. Tracked, like a signal. Do not call back into the
     /// engine from `f`.
     pub fn with<R>(&self, f: impl FnOnce(Rows<'_, T, K>) -> R) -> R {
-        let _ = self.view.get();
+        let _ = self.signals.view.get();
         let core = self.core.borrow();
         match &*self.backend {
             Backend::Local(local) => local.with(|items| {
@@ -298,7 +345,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
 
     /// The changes since the last call.
     pub fn take_changes(&self) -> Changed<K> {
-        let _ = self.view.get();
+        let _ = self.signals.view.get();
         let mut core = self.core.borrow_mut();
         let mut changed = std::mem::take(&mut core.changed);
         // A row that was replaced may have come back since.
@@ -310,7 +357,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
 
     fn refilter(&self, change: impl FnOnce(&mut Core<T, K>)) {
         change(&mut self.core.borrow_mut());
-        self.view_input.update(|n| *n += 1);
+        bump(self.signals.view_input);
     }
 
     /// Hides local items the predicate rejects. Signals it reads are tracked.
@@ -359,11 +406,11 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
         match &*self.backend {
             Backend::Local(_) => {
                 let text = text.to_lowercase();
-                if self.core.borrow().text != text {
-                    self.refilter(|core| core.text = text);
+                if self.core.borrow().view.text != text {
+                    self.refilter(|core| core.view.text = text);
                 }
             }
-            Backend::Remote(driver) => driver.set_text(text),
+            Backend::Remote(driver) => driver.control().set_text(text),
         }
     }
 
@@ -374,47 +421,50 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
         {
             let mut core = self.core.borrow_mut();
             core.sorters = Rc::new(sorters);
-            core.sorters_revision += 1;
+            core.view.sorters_revision += 1;
         }
         match &*self.backend {
-            Backend::Local(_) => self.sort_input.update(|n| *n += 1),
-            Backend::Remote(driver) => driver.set_sort(query),
+            Backend::Local(_) => bump(self.signals.sort_input),
+            Backend::Remote(driver) => driver.control().set_sort(query),
         }
     }
 
     pub fn status(&self) -> Status {
-        let _ = self.view.get();
+        let _ = self.signals.view.get();
         match &*self.backend {
             Backend::Local(_) => Status::Ready,
-            Backend::Remote(driver) => driver.status(),
+            Backend::Remote(driver) => driver.control().status(),
         }
     }
 
     /// Rows matching the current query, if that is known.
     pub fn total(&self) -> Option<usize> {
-        let _ = self.view.get();
+        let _ = self.signals.view.get();
         match &*self.backend {
-            Backend::Local(_) => Some(self.core.borrow().visible.rows.len()),
-            Backend::Remote(driver) => driver.total().or_else(|| {
-                // The last page told how long the list is.
-                (!driver.has_more() && driver.status() == Status::Ready)
-                    .then(|| self.core.borrow().keys.slots.len())
-            }),
+            Backend::Local(_) => Some(self.core.borrow().view.visible.rows.len()),
+            Backend::Remote(driver) => {
+                let control = driver.control();
+                control.total().or_else(|| {
+                    // The last page told how long the list is.
+                    (!control.has_more() && control.status() == Status::Ready)
+                        .then(|| self.core.borrow().keys.slots.len())
+                })
+            }
         }
     }
 
     pub fn has_more(&self) -> bool {
-        let _ = self.keys.get();
+        let _ = self.signals.keys.get();
         match &*self.backend {
             Backend::Local(_) => false,
-            Backend::Remote(driver) => driver.has_more(),
+            Backend::Remote(driver) => driver.control().has_more(),
         }
     }
 
     /// Asks for the next page, unless one is on its way or the last one failed.
     pub fn load_more(&self) {
         if let Backend::Remote(driver) = &*self.backend {
-            driver.load_more();
+            driver.control().load_more();
         }
     }
 
@@ -426,7 +476,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
         let core = self.core.borrow();
         let range = if core.fold.is_some() {
             // The source counts the rows that are left out too.
-            let slot = |row: usize| core.visible.rows.get(row).map(|&slot| slot as usize);
+            let slot = |row: usize| core.view.visible.rows.get(row).map(|&slot| slot as usize);
             let (Some(start), Some(end)) = (slot(range.start), slot(range.end.wrapping_sub(1)))
             else {
                 return;
@@ -436,30 +486,17 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
             range
         };
         drop(core);
-        driver.ensure_range(range);
+        driver.control().ensure_range(range);
     }
 
     pub fn retry(&self) {
         if let Backend::Remote(driver) = &*self.backend {
-            driver.retry();
+            driver.control().retry();
         }
     }
 }
 
 impl<T: 'static, K: Clone + Eq + Hash> Core<T, K> {
-    fn take_local(&mut self, local: &Local<T>) -> bool {
-        // Filter and sort inputs do not reach this memo, so it runs for writes
-        // to the source (and to signals the key function reads).
-        let source = std::iter::once(local.id).collect();
-        self.changed.updated |= self
-            .source_epoch
-            .is_some_and(|read| reactive::dependencies_changed_since(&source, read));
-        self.source_epoch = Some(reactive::current_epoch());
-        // Any write to the items: what matched before says nothing now.
-        self.matched = None;
-        local.with(|items| self.keys.assign(items, &*self.key, &mut self.changed))
-    }
-
     fn take_remote(&mut self, deliveries: Vec<Delivery<T>>) -> bool {
         let mut any = false;
         for delivery in deliveries {
@@ -496,39 +533,24 @@ impl<T: 'static, K: Clone + Eq + Hash> Core<T, K> {
         });
         // With a total the list is sparse and pages land where they were asked
         // for. Without one it only grows.
-        let sparse = total.is_some() || self.sparse && !reset;
-        self.sparse = sparse;
-        let end = offset + items.len();
-        if let Some(total) = total {
-            self.resize(total);
-        } else if sparse && !more {
-            self.resize(end);
-        }
-        for (i, item) in items.into_iter().enumerate() {
-            let key = (self.key)(&item);
-            if let Some(&slot) = self.keys.by_key.get(&key) {
-                // A repeated key updates the row it already has.
+        self.sparse = total.is_some() || self.sparse && !reset;
+        let page = Page {
+            reset,
+            offset,
+            len: items.len(),
+            total,
+            more,
+            sparse: self.sparse,
+        };
+        let key = &self.key;
+        let slots = self
+            .keys
+            .place(&page, &|i| key(&items[i]), &mut self.changed);
+        self.rows.resize_with(self.keys.slots.len(), || None);
+        for (item, slot) in items.into_iter().zip(slots) {
+            if let Some(slot) = slot {
                 self.rows[slot as usize] = Some(item);
-                self.changed.updated = true;
-                continue;
             }
-            let slot = if sparse { offset + i } else { self.rows.len() };
-            if slot >= self.rows.len() {
-                if total.is_some() {
-                    continue;
-                }
-                self.resize(slot + 1);
-            }
-            if let Some(gone) = self.keys.slots[slot].take() {
-                self.keys.by_key.remove(&gone);
-                self.changed.removed.push(gone);
-            }
-            self.keys.by_key.insert(key.clone(), slot as u32);
-            if !reset {
-                self.changed.inserted.push(key.clone());
-            }
-            self.keys.slots[slot] = Some(key);
-            self.rows[slot] = Some(item);
         }
         match old {
             Some(old) if !old.by_key.is_empty() => {
@@ -539,102 +561,107 @@ impl<T: 'static, K: Clone + Eq + Hash> Core<T, K> {
             _ => {}
         }
     }
+}
 
-    fn resize(&mut self, len: usize) {
-        for gone in self
-            .keys
-            .slots
-            .iter_mut()
-            .skip(len)
-            .filter_map(Option::take)
-        {
-            self.keys.by_key.remove(&gone);
-            self.changed.removed.push(gone);
+impl<T: 'static, K: Clone + Eq + Hash> Model for Core<T, K> {
+    fn take(&mut self) -> bool {
+        let backend = self.backend.clone();
+        match &*backend {
+            Backend::Local(local) => {
+                self.changed.updated |= self.view.read_source(local.id);
+                // Any write to the items: what matched before says nothing now.
+                self.matched = None;
+                let key = &self.key;
+                local.with(|items| {
+                    let same = items.len() == self.keys.slots.len()
+                        && items
+                            .iter()
+                            .zip(&self.keys.slots)
+                            .all(|(item, old)| old.as_ref() == Some(&key(item)));
+                    if !same {
+                        self.keys
+                            .assign(items.len(), &|i| key(&items[i]), &mut self.changed);
+                    }
+                    !same
+                })
+            }
+            Backend::Remote(driver) => {
+                let _ = driver.control().version();
+                self.take_remote(driver.drain())
+            }
         }
-        self.keys.slots.resize_with(len, || None);
-        self.rows.resize_with(len, || None);
     }
 
-    fn sort(&mut self, backend: &Backend<T>) -> bool {
-        let len = self.keys.slots.len();
-        match backend {
+    fn sort(&mut self) -> bool {
+        let view = &mut self.view;
+        match &*self.backend {
             Backend::Local(local) if !self.sorters.is_empty() => {
                 let sorters = self.sorters.clone();
                 // New keys alone do not force a sort: the values decide.
-                let force = self.sorted_revision != self.sorters_revision;
-                self.sorted_revision = self.sorters_revision;
-                let moved = local.with(|items| self.sorted.sort(items, &sorters, force));
+                let force = view.sorted_revision != view.sorters_revision;
+                view.sorted_revision = view.sorters_revision;
+                let moved =
+                    local.with(|items| view.sorted.sort(&(items, sorters.as_slice()), force));
                 if moved {
                     self.matched = None;
                 }
                 moved
             }
             _ => {
-                self.sorted_revision = 0;
-                self.sorted.reset(len)
+                view.sorted_revision = 0;
+                view.sorted.reset(self.keys.slots.len())
             }
         }
     }
 
-    fn show(&mut self, backend: &Backend<T>) {
+    fn show(&mut self) {
         let len = self.keys.slots.len();
-        let previous = std::mem::take(&mut self.visible.rows);
-        let (rows, groups) = match backend {
+        let view = &mut self.view;
+        let (rows, groups) = match &*self.backend {
             Backend::Local(local) => local.with(|items| {
-                let search = self.matcher.as_ref().filter(|_| !self.text.is_empty());
+                let search = self.matcher.as_ref().filter(|_| !view.text.is_empty());
                 // A filter reads what it likes, so it always sees every item.
                 let narrows = self.narrows && self.filter.is_none() && search.is_some();
                 let rows = if self.filter.is_none() && search.is_none() {
-                    self.sorted.rows.clone()
+                    view.sorted.rows.clone()
                 } else {
                     let keep = |&slot: &u32| {
                         let item = &items[slot as usize];
                         self.filter.as_ref().is_none_or(|keep| keep(item))
-                            && search.is_none_or(|matches| matches(item, &self.text))
+                            && search.is_none_or(|matches| matches(item, &view.text))
                     };
                     let from = match &self.matched {
-                        Some((text, rows)) if narrows && self.text.starts_with(text) => rows,
-                        _ => &self.sorted.rows,
+                        Some((text, rows)) if narrows && view.text.starts_with(text) => rows,
+                        _ => &view.sorted.rows,
                     };
                     from.iter().copied().filter(keep).collect()
                 };
-                self.matched = narrows.then(|| (self.text.clone(), rows.clone()));
+                self.matched = narrows.then(|| (view.text.clone(), rows.clone()));
                 match &self.group {
                     Some(label) => order::group(rows, &|slot| label(&items[slot])),
                     None => (rows, Vec::new()),
                 }
             }),
             Backend::Remote(_) => {
-                let rows = self.sorted.rows.clone();
-                let mut groups: Vec<(usize, Rc<str>)> = Vec::new();
-                if let Some(label) = &self.group {
-                    for (row, item) in self.rows.iter().enumerate() {
-                        let Some(item) = item else { continue };
-                        let name = label(item);
-                        if groups.last().is_none_or(|(_, last)| **last != *name) {
-                            groups.push((row, name.into()));
-                        }
-                    }
-                }
-                (rows, groups)
+                let groups = self.group.as_ref().map_or_else(Vec::new, |label| {
+                    let items = &self.rows;
+                    order::headings(items.len(), &|row| items[row].as_ref().map(|i| label(i)))
+                });
+                (view.sorted.rows.clone(), groups)
             }
         };
         let (rows, groups) = match &self.fold {
             Some(fold) if !groups.is_empty() => {
                 // A remote row still to come is in no group yet.
                 let unloaded = |slot: u32| {
-                    matches!(backend, Backend::Remote(_))
+                    matches!(&*self.backend, Backend::Remote(_))
                         && self.rows.get(slot as usize).is_none_or(Option::is_none)
                 };
                 fold(rows, groups, &unloaded)
             }
             _ => (rows, groups),
         };
-        if !previous.is_empty() && previous != rows {
-            self.changed.moved = true;
-        }
-        self.visible.set(rows, len);
-        self.visible.groups = groups;
+        self.changed.moved |= view.show(rows, groups, len);
     }
 }
 
@@ -646,7 +673,7 @@ pub(crate) struct Rows<'a, T: 'static, K> {
 
 impl<'a, T, K: Eq + Hash> Rows<'a, T, K> {
     pub fn len(&self) -> usize {
-        self.core.visible.rows.len()
+        self.core.view.visible.rows.len()
     }
 
     fn slot_item(&self, slot: usize) -> Option<&'a T> {
@@ -657,7 +684,12 @@ impl<'a, T, K: Eq + Hash> Rows<'a, T, K> {
     }
 
     fn slot(&self, row: usize) -> Option<usize> {
-        self.core.visible.rows.get(row).map(|&slot| slot as usize)
+        self.core
+            .view
+            .visible
+            .rows
+            .get(row)
+            .map(|&slot| slot as usize)
     }
 
     /// `None` past the end and for a row that is not loaded.
@@ -672,7 +704,7 @@ impl<'a, T, K: Eq + Hash> Rows<'a, T, K> {
     /// Where the key is on screen. `None` when it is filtered out or unknown.
     pub fn position(&self, key: &K) -> Option<usize> {
         let slot = *self.core.keys.by_key.get(key)?;
-        self.core.visible.row_of(slot as usize)
+        self.core.view.visible.row_of(slot as usize)
     }
 
     /// Whether the source has the key, shown or not.
@@ -693,6 +725,47 @@ impl<'a, T, K: Eq + Hash> Rows<'a, T, K> {
 
     /// The first row and label of each group.
     pub fn groups(&self) -> &'a [(usize, Rc<str>)] {
-        &self.core.visible.groups
+        &self.core.view.visible.groups
+    }
+
+    /// The same rows without their items, so that what only needs keys is
+    /// compiled once for each key type.
+    fn with_keys<R>(&self, f: impl FnOnce(&RowKeys<'_, K>) -> R) -> R {
+        let enabled = |row| self.is_enabled(row);
+        f(&RowKeys {
+            visible: &self.core.view.visible,
+            keys: &self.core.keys,
+            enabled: &enabled,
+        })
+    }
+}
+
+/// [`Rows`] as selection sees them.
+pub(crate) struct RowKeys<'a, K> {
+    visible: &'a Visible,
+    keys: &'a Keys<K>,
+    enabled: &'a dyn Fn(usize) -> bool,
+}
+
+impl<'a, K: Eq + Hash> RowKeys<'a, K> {
+    fn len(&self) -> usize {
+        self.visible.rows.len()
+    }
+
+    fn key(&self, row: usize) -> Option<&'a K> {
+        let slot = *self.visible.rows.get(row)?;
+        self.keys.slots.get(slot as usize)?.as_ref()
+    }
+
+    fn position(&self, key: &K) -> Option<usize> {
+        self.visible.row_of(*self.keys.by_key.get(key)? as usize)
+    }
+
+    fn contains(&self, key: &K) -> bool {
+        self.keys.by_key.contains_key(key)
+    }
+
+    fn is_enabled(&self, row: usize) -> bool {
+        (self.enabled)(row)
     }
 }

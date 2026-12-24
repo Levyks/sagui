@@ -127,7 +127,7 @@ pub mod prelude {
     pub use sagui_core::event::{DragData, DragEvent, DropInfo};
     pub use sagui_core::field;
     pub use sagui_core::geometry::{Affine, Insets, Point, Rect, Size};
-    pub use sagui_core::host::ui_dispatcher;
+    pub use sagui_core::host::{system_dark, ui_dispatcher};
     pub use sagui_core::id::NodeId;
     pub use sagui_core::platform::{
         DispatcherMergeKey, DispatcherPriority, PlatformHost, TrayClickDisambiguator,
@@ -168,25 +168,23 @@ pub mod prelude {
     pub use sagui_widgets::{Breadcrumbs, Crumb, breadcrumbs, crumb};
     pub use sagui_widgets::{
         CalendarMode, CanvasExt, CanvasItem, ContentTransitionKind, ControlTemplate, DockExt,
-        GlyphKind, GridCellExt, GridColumn, GridLength, ImageFit, ImageOrientation,
-        ItemsPresenterMode, ItemsSelectionMode, ItemsView, MenuItem, MessageButton,
-        MessageButtonRole, NavItem, PaneDisplayMode, PopupPlacement, PromptIconKind, Run,
-        ScrollBarVisibility, SelectionSet, SimpleDate, SortDirection, Stretch, StretchDirection,
+        GlyphKind, GridCellExt, GridLength, ImageFit, ImageOrientation, ItemsPresenterMode,
+        MenuItem, MessageButton, MessageButtonRole, NavItem, PaneDisplayMode, PopupPlacement,
+        PromptIconKind, Run, ScrollBarVisibility, SimpleDate, Stretch, StretchDirection,
         SyntaxLanguage, TabPlacement, TextAlignment, TextTrimming, TextWrapping, ToolTipPlacement,
-        TreeLoadCompletion, TreeNode, WriteableBitmap, access_text, adorner_layer, border,
-        busy_indicator, button, button_group, calendar, canvas, card, checkbox, color_picker,
-        combo_box, context_menu, custom_paint, date_picker, decode_bmp, dock_panel,
-        drop_down_button, dyn_view, either, expander, file_dialog_view, for_each, for_each_keyed,
-        glyph, grid_view, group_box, hseparator, hsplitter, hsplitter_lengths, hstack, image_view,
-        items_control, label, list_box, localized_button, markup_text_block, menu_bar,
+        WriteableBitmap, access_text, adorner_layer, border, busy_indicator, button, button_group,
+        calendar, canvas, card, checkbox, color_picker, context_menu, custom_paint, date_picker,
+        decode_bmp, dock_panel, drop_down_button, dyn_view, either, expander, file_dialog_view,
+        for_each, for_each_keyed, glyph, group_box, hseparator, hsplitter, hsplitter_lengths,
+        hstack, image_view, items_control, label, localized_button, markup_text_block, menu_bar,
         message_box_view, multi_line_text_box, nav_factory_item, nav_item, navigation_view,
         numeric_up_down, orient_image, password_box, path_shape, popup, progress_bar,
         progress_ring, prompt_icon, radio_button, repeat_button, scroll_viewer, segmented,
         shadow_decorator, shape_ellipse, shape_line, shape_rect, show, slider, split_button,
         syntax_viewer, tab_control, tab_factory_item, tab_item, text_block, text_box, toast_host,
         toggle_button, toggle_switch, tool_bar, tool_bar_host, tooltip, transition_content,
-        tree_view, uniform_grid, viewbox, vseparator, vsplitter, vsplitter_lengths, vstack,
-        window_drag_area, wrap_panel,
+        uniform_grid, viewbox, vseparator, vsplitter, vsplitter_lengths, vstack, window_drag_area,
+        wrap_panel,
     };
     pub use sagui_widgets::{
         CellEditor, Column, Table, TableSelection, TableState, table, table_state,

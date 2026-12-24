@@ -213,6 +213,8 @@ impl<V: View> View for ToastHost<V> {
             },
             SmallVec::new(),
         );
+        // A message must get through a dialog.
+        tree.keep_above_popups(layer);
         let id = tree.insert_widget(Host, smallvec![child, layer]);
         modifiers.apply(tree, id)
     }

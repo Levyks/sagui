@@ -1,0 +1,67 @@
+//! An order management app: a remote table with server side sort, search and
+//! filters, details, forms and dialogs, and a layout that is remembered.
+//!
+//! `cargo run -p sagui --features icons --example orders`. Ctrl+K lists the commands.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+mod commands;
+mod data;
+mod details;
+mod editor;
+mod layout;
+mod orders;
+mod pages;
+mod state;
+#[cfg(all(test, feature = "headless", feature = "pixels"))]
+mod tests;
+
+use data::{Db, Server};
+use layout::Store;
+use sagui::icons;
+use sagui::prelude::*;
+use sagui::widgets::{NavigationView, toast_host};
+use state::State;
+use std::time::Duration;
+
+fn main() {
+    let store = Store::open(std::env::temp_dir().join("sagui-orders.txt"));
+    let server = Server::new(Db::seeded(SimpleDate::today()), Duration::from_millis(600));
+    // Signals that exist before the window does, for the theme and its mode.
+    let mut scope = ReactiveScope::new();
+    let prefs = scope.run(|| store.prefs());
+    App::new()
+        .title("Orders")
+        .size(1180, 760)
+        .min_size(400.0, 480.0)
+        .theme(move || prefs.theme())
+        .theme_mode(prefs.appearance)
+        .run(move || app(server, &store, prefs));
+}
+
+/// The whole window. Tests mount this too.
+fn app(server: Server, store: &Store, prefs: layout::Prefs) -> impl View + use<> {
+    let state = State::new(server, prefs);
+    store.restore(state.table);
+    store.keep(prefs, state.table);
+    toast_host(
+        state.notes,
+        stack![
+            shell(state),
+            editor::dialogs(state),
+            commands::palette(state)
+        ],
+    )
+}
+
+fn shell(state: State) -> NavigationView {
+    navigation_view(
+        state.page,
+        vec![
+            nav_item("Orders", orders::page(state)).icon(icons::INBOX),
+            nav_item("Customers", pages::customers(state)).icon(icons::USERS),
+            nav_item("Settings", pages::settings(state)).icon(icons::SETTINGS),
+        ],
+    )
+    .pane_width(200.0)
+    .display_mode(PaneDisplayMode::Auto)
+}

@@ -458,6 +458,11 @@ impl Theme {
         }
     }
 
+    /// Whether `.dark()` or `.light()` chose the mode.
+    pub(crate) fn pinned(&self) -> bool {
+        self.pinned
+    }
+
     /// The same theme with dark colours. Passed to `App::theme`, it stays dark
     /// whatever the system setting is. Colour edits made with
     /// [`configure`](Self::configure) are replaced when this changes the mode.
@@ -608,6 +613,7 @@ pub enum ThemeMode {
 /// Where the theme of an application comes from.
 // One value per application, so the unequal variants cost nothing.
 #[allow(clippy::large_enum_variant)]
+#[derive(Clone)]
 pub enum ThemeSource {
     /// One theme.
     Fixed(Theme),
@@ -689,32 +695,41 @@ fn preset_colors(preset: Preset, dark: bool) -> &'static Colors {
 
 fn derive(accent: Accent, base: &Colors, dark: bool) -> AccentColors {
     let hex = Color::from_hex;
+    // A selected row has to read stronger than one in a list without the focus,
+    // which a pale tint, or one made for the other preset, would not.
+    let (end, margin) = if dark {
+        (Color::WHITE, 1.03)
+    } else {
+        (Color::BLACK, 1.004)
+    };
+    let floor = Theme::contrast(base.selection_inactive, base.surface) * margin;
+    let strong = |tint| stand_out(tint, end, base.surface, floor);
     match (accent, dark) {
         (Accent::Indigo, false) => AccentColors {
             accent: hex(0x674ACD),
             on_accent: Color::WHITE,
-            selection: hex(0xF0EDFF),
+            selection: strong(hex(0xE8E4FF)),
             pill: hex(0xE2DBFC),
             on_pill: hex(0x4B2FAE),
         },
         (Accent::Indigo, true) => AccentColors {
             accent: hex(0xB5A2FF),
             on_accent: hex(0x221844),
-            selection: hex(0x34304B),
+            selection: strong(hex(0x3D3860)),
             pill: hex(0x423B64),
             on_pill: hex(0xE4DDFF),
         },
         (Accent::Blue, false) => AccentColors {
             accent: hex(0x2C5CC5),
             on_accent: Color::WHITE,
-            selection: hex(0xEAF0FD),
+            selection: strong(hex(0xDDE7FC)),
             pill: hex(0xD6E2FA),
             on_pill: hex(0x1E4390),
         },
         (Accent::Blue, true) => AccentColors {
             accent: hex(0x9DBBFF),
             on_accent: hex(0x0F1D3D),
-            selection: hex(0x2A3450),
+            selection: strong(hex(0x2C3A61)),
             pill: hex(0x384669),
             on_pill: hex(0xDCE7FF),
         },
@@ -733,6 +748,7 @@ fn derive(accent: Accent, base: &Colors, dark: bool) -> AccentColors {
                 }
                 amount -= 1;
             };
+            let selection = strong(selection);
             let pill = mix(base.surface, seed, if dark { 35 } else { 20 });
             let away = if dark { Color::WHITE } else { Color::BLACK };
             let accent = readable(
@@ -756,6 +772,16 @@ fn readable(color: Color, end: Color, backgrounds: &[Color]) -> Color {
     (0..100)
         .map(|amount| mix(color, end, amount))
         .find(|c| backgrounds.iter().all(|bg| Theme::contrast(*c, *bg) >= 4.5))
+        .unwrap_or(end)
+}
+
+/// `color` moved towards `end` until its contrast with `surface` is `ratio`.
+fn stand_out(color: Color, end: Color, surface: Color, ratio: f64) -> Color {
+    // Finer steps than `mix`: there is little room before an outline on the
+    // tint stops being readable.
+    (0..400)
+        .map(|step| crate::animation::Lerp::lerp(&color, &end, f64::from(step) / 400.0))
+        .find(|c| Theme::contrast(*c, surface) >= ratio)
         .unwrap_or(end)
 }
 
@@ -803,8 +829,8 @@ const INDIGO_LIGHT: Colors = translucent(
         window: 0xFCFCFD,
         surface: 0xFFFFFF,
         surface_raised: 0xFFFFFF,
-        hover: 0xF3F3F6,
-        pressed: 0xEAEAEF,
+        hover: 0xECECF1,
+        pressed: 0xE4E4EA,
         text: 0x17171B,
         muted: 0x60616B,
         disabled_text: 0x9C9DA6,
@@ -816,8 +842,8 @@ const INDIGO_LIGHT: Colors = translucent(
         accent: 0x674ACD,
         on_accent: 0xFFFFFF,
         accent_ink: 0x674ACD,
-        selection: 0xF0EDFF,
-        selection_inactive: 0xEFEFF2,
+        selection: 0xE8E4FF,
+        selection_inactive: 0xE7E7EC,
         pill: 0xE2DBFC,
         on_pill: 0x4B2FAE,
         primary: 0x202024,
@@ -857,8 +883,8 @@ const INDIGO_DARK: Colors = translucent(
         accent: 0xB5A2FF,
         on_accent: 0x221844,
         accent_ink: 0xB5A2FF,
-        selection: 0x34304B,
-        selection_inactive: 0x2E2E36,
+        selection: 0x3D3860,
+        selection_inactive: 0x393943,
         pill: 0x423B64,
         on_pill: 0xE4DDFF,
         primary: 0xF3F3FA,
@@ -885,21 +911,21 @@ const WINDOWS_LIGHT: Colors = translucent(
         window: 0xF3F3F3,
         surface: 0xFBFBFB,
         surface_raised: 0xFFFFFF,
-        hover: 0xF0F0F0,
-        pressed: 0xE8E8E8,
+        hover: 0xECECEC,
+        pressed: 0xE4E4E4,
         text: 0x1A1A1A,
         muted: 0x5C5C5C,
         disabled_text: 0xA0A0A0,
         disabled_fill: 0xEDEDED,
         hairline: 0xE1E1E1,
-        control: 0x828282,
+        control: 0x7E7E7E,
         field: 0xDADADA,
         field_bottom: 0x858585,
         accent: 0x005FB8,
         on_accent: 0xFFFFFF,
         accent_ink: 0x005FB8,
-        selection: 0xEAEAEA,
-        selection_inactive: 0xEDEDED,
+        selection: 0xE2E2E2,
+        selection_inactive: 0xE6E6E6,
         pill: 0xDADADA,
         on_pill: 0x1A1A1A,
         primary: 0x005FB8,
@@ -939,8 +965,8 @@ const WINDOWS_DARK: Colors = translucent(
         accent: 0x60CDFF,
         on_accent: 0x000000,
         accent_ink: 0x60CDFF,
-        selection: 0x383838,
-        selection_inactive: 0x333333,
+        selection: 0x4A4A4A,
+        selection_inactive: 0x434343,
         pill: 0x484848,
         on_pill: 0xFFFFFF,
         primary: 0x60CDFF,

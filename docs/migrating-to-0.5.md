@@ -1,10 +1,310 @@
-# Moving from the index controls to 0.5
+# Migrating from 0.4 to 0.5
 
-`combo_box`, `list_box`, `grid_view` and `tree_view` are replaced by `select`, `list`, `table` and `tree`. The new controls share one idea: your items stay yours, each has a key, and selections are keys rather than positions. Sources are signals or memos of a `Vec`, or a `remote` loader. A fixed list of strings becomes `signal(vec![…])`.
+For an application on 0.4.1. Read the checklist, then search [the table](#compile-errors-by-old-name) for each name the compiler complains about. The [silent changes](#what-changes-without-a-compile-error) are the ones the compiler will not tell you about.
 
-Keys must be unique. If labels repeat, give each item an id: `labels.into_iter().enumerate()` and use `.0` as the key.
+`text` blocks are 0.4.1 code, compiled once against 0.4.1. `rust` blocks are compiled and run by `crates/sagui/tests/migration_05.rs`.
 
-The code here is compiled and run by `crates/sagui/tests/migration_05.rs`. Rows marked **open** have no equivalent yet.
+## Checklist
+
+1. Set `sagui` and any `sagui-*` dependency to `0.5`. The minimum Rust version is unchanged.
+2. Fix the theme: `from_seed`, `Theme::dark()` and the flat colour fields are gone.
+3. Replace `combo_box`, `list_box`, `grid_view`, `tree_view`, `segmented_control` and the `table` column methods.
+4. Give `toast_host` a `toasts()` queue.
+5. Annotate validation closures that return `Err("…".into())`.
+6. Set `.range(…)` on every `number_input` that relied on 0 to 100.
+7. Run your tests, then update pixel snapshots: sizes and colours changed throughout.
+8. Try the app: tooltips, the required marker and Tab order changed.
+
+## Compile errors by old name
+
+| 0.4.1 | 0.5 |
+| --- | --- |
+| `accent`, `text`, `border`, … on `Theme` | [theme fields](#theme) |
+| `AppConfig { … }` literal | add `..AppConfig::default()`; `theme` is a `ThemeSource` (`theme.into_theme_source()`), and the new `theme_mode` is an `Option` of a reactive `ThemeMode`: leave it to the default, or set it with `App::theme_mode` |
+| `BuiltInAccent` | `Accent`; `Terracotta` is `Accent::Custom(color)` |
+| `Button::style(\|theme, flags\| …)` | `.style(\|style, theme, flags\| …)`; `style` is the finished one |
+| `combo_box`, `ComboBox` | [`select`](#combo_box-to-select) |
+| `Cx::open_child_popup`, `popup_depth`, `trim_popups`; `UiTree::open_popup_for`, `trim_popups` | `Cx::popup(…)` and the returned `PopupHandle`; see [popups](popups.md) |
+| `DataObject` in `Event::DragOver`, `Drop` | `DragEvent`; see [drag and drop](drag-and-drop.md) |
+| `Row<T>::with` with a type that is not `Default`, error E0277 | `row.try_with(f)`, which returns an `Option`; the item may be gone. Do not derive `Default` on your type, whatever rustc suggests. |
+| `Err("…".into())` in `.validate` or `ValidatedSignal::new`, error E0283 | drop `.into()`: `Err("…")` |
+| `Event`, `PendingAction`, `ExternalPopupRequest` exhaustive `match` | new variants; add a `_` arm. `ExternalPopupRequest::Open` lost `keep_depth`, `Trim` is gone |
+| `FontWeight` exhaustive `match` | new `Semibold` |
+| `grid_view`, `GridView`, `GridColumn`, `SortDirection` | [`table`](#grid_view-to-table) |
+| `ItemsSelectionMode`, `ItemsView`, `SelectionSet` | [signals you own](#shared-types) |
+| `list(…).row(…)` | [`.item(…)`](#table-list-and-select) |
+| `list(…).column…` | `table(…)`; `list` is no longer a table |
+| `list_box`, `ListBox` | [`list`](#list_box-to-list) |
+| `LocaleFormats { … }` literal | add `weekday_names`, `long_date`, `hour12`, `day_periods` |
+| `MenuItem::Action { … }` pattern | add `..`; new `danger`, and `icon` is an `ItemIcon` |
+| `number_input(…).on_change` | the closure takes the value's own type |
+| `PaneDisplayMode::Top` | removed, it did nothing; use `Auto` or `Left` |
+| `sagui_widgets::metrics` | `theme.metrics`, `theme.typography` |
+| `segmented_control`, `SegmentedControl` | [`segmented`](#segmented) |
+| `Select::selection` | `.selected` |
+| `Table::column(title, f)` | `.columns([Column::computed(title, f)])` |
+| `Table::column_text(title, f)` | `.columns([Column::text(title, f)])` |
+| `Table::column_view`, `cell_view` | [`Column::view(…).as_text(…)`](#table-list-and-select) |
+| `Table::column_width`, `sort_by`, `row` | `.width`, `.sort_by` and `Column::view` on a [`Column`](#table-list-and-select) |
+| `Table::multi_selection` | `.selected_many` |
+| `Table::selection(signal(Option<K>))` | `.selected`; `.selection` now takes a `TableSelection<K>` |
+| `Theme::dark()`, `Theme::light()` | `Theme::indigo().dark()`, `.light()` |
+| `Theme { … }` literal, `Theme: Eq` | a preset with `.configure(…)`; `Theme` is only `PartialEq` |
+| `Theme::from_seed`, `ThemeSeed`, `ThemeVariant` | [presets and modifiers](#theme) |
+| `toast_host(signal(None::<String>), …)` | [`toast_host(toasts(), …)`](#toasts) |
+| `tree_view`, `TreeView`, `TreeNode`, `TreeLoadCompletion` | [`tree`](#tree_view-to-tree) |
+| `TreeLayoutCx::theme()` by value | returns `&Theme`; copy with `*cx.theme()` |
+| `TreeRow { … }` literal | new `checked_count`, `leaf_count` |
+| `ValidationError` pattern or literal | `#[non_exhaustive]`, no constant patterns |
+| `tiny_gdi` `draw_text_styled`, `measure_text_styled` | the weight is a `u16` (400, 700), not a `bool` |
+
+A widget of your own needs no new methods: every hook added to `Widget` has a default. For keyboard and assistive technology it can now use `blocks_children` (cover its children), `focus_to_scroll`, `decorates_content` with `decorate_content`, and `on_child_custom_action`. Drag events, `Event::LongPress` and file events reach it only after `tree.use_drag_and_drop()`, or once any view in the app uses drag and drop. A form field wrapper should forward the new hooks, such as `focus_left` and `child_paint_offset`, to the widget it wraps.
+
+## Theme
+
+```text
+let theme = signal(Theme::from_seed(
+    ThemeVariant::Dark,
+    ThemeSeed::from_accent(BuiltInAccent::Teal),
+));
+App::new().theme(theme);
+theme.update(|t| {
+    t.window_bg = t.surface_alt_bg;
+    t.accent_text = t.accent;
+    t.radius = 4;
+    t.body_size = 16;
+    t.control_height = 28;
+});
+button("Flat").style(|theme, _flags| ButtonStyle {
+    background: theme.surface_bg,
+    foreground: theme.danger,
+    border: None,
+    radius: 0.0,
+});
+```
+
+```rust
+fn theming() {
+    let theme = signal(Theme::indigo().dark().accent(Accent::Teal));
+    let _ = App::new().theme(theme);
+    theme.update(|t| {
+        t.colors.window = t.colors.hover;
+        t.colors.on_accent = t.colors.accent;
+        t.metrics.radius = 4.0;
+        t.typography.body.size = 16.0;
+        t.metrics.control_height = 28.0;
+    });
+    let _ = Theme::indigo().dark();
+    let _ = Theme::indigo().light();
+}
+
+fn styled() -> impl View {
+    button("Flat").style(|_, theme, _flags| ButtonStyle {
+        background: theme.colors.surface,
+        foreground: theme.colors.danger,
+        border: None,
+        radius: 0.0,
+    })
+}
+```
+
+| 0.4.1 field | 0.5 |
+| --- | --- |
+| `window_bg`, `surface_bg`, `surface_alt_bg` | `colors.window`, `colors.surface`, `colors.hover` |
+| `text`, `muted_text` | `colors.text`, `colors.muted` |
+| `border` | `colors.field` (inputs, buttons), `colors.control` (checks), `colors.hairline` (containers) |
+| `divider` | `colors.hairline` |
+| `accent`, `accent_text`, `accent_ink` | `colors.accent`, `colors.on_accent`, `colors.accent_ink` |
+| `accent_hover`, `accent_pressed` | `colors.primary_hover`, `colors.primary_pressed` (the main button is `colors.primary`) |
+| `disabled_bg` | `colors.disabled_fill` |
+| `scrollbar_thumb`, `scrollbar_track` | `colors.scrollbar` (the thumb; the track is not a token) |
+| `selection`, `selection_inactive`, `track`, `focus_ring`, `danger`, `success`, `warning` | the same names under `colors` |
+| `control_height`, `radius` | `metrics.control_height`, `metrics.radius` (`f32`); `.radius(…)` and `.density(…)` set the related sizes together |
+| `spacing` | `metrics.gap_label`, `gap_field`, `gap_section` |
+| `body_size` | `typography.body.size` |
+
+See [theming](theming.md).
+
+## Table, list and select
+
+```text
+table(fruits, |f| f.id)
+    .column("Name", |f| f.name.clone())
+    .column_width(60)
+    .sort_by(|a, b| a.id.cmp(&b.id))
+    .column_view("Size", |f| label(if f.big { "big" } else { "small" }))
+    .multi_selection(many);
+list(fruits, |f| f.id).row(|f| label(f.name.clone()));
+select(fruits, |f| f.id).label(|f| &f.name).selection(chosen);
+```
+
+```rust
+fn columns(many: Signal<HashSet<u32>>) -> impl View {
+    table(fruits(), |f| f.id)
+        .columns([
+            Column::text("Name", |f: &Fruit| &f.name)
+                .width(60)
+                .sort_by(|a, b| a.id.cmp(&b.id)),
+            Column::view("Size", |row: Row<Fruit>| {
+                label(move || row.with(|f| f.big).to_string())
+            }),
+        ])
+        .selected_many(many)
+}
+
+fn rows() -> impl View {
+    list(fruits(), |f| f.id)
+        .label(|f| &f.name)
+        .item(|row| label(move || row.with(|f| f.name.clone())))
+}
+
+fn chosen(value: Signal<Option<u32>>) -> impl View {
+    select(fruits(), |f| f.id)
+        .label(|f| &f.name)
+        .selected(value)
+}
+```
+
+A column takes what was said about "the previous column" as its own methods.
+
+`.column_text(..).cell_view(..)` kept the text for sorting and accessibility. A `Column::view` has none until you give it: add `.as_text(…)`, which is used to sort, copy, find the cell by text and name the row. Without it the column silently loses all four. Add `.sort_key(…)` or `.sort_by(…)` when the order of the text is not the order you want.
+
+```text
+table(fruits, |f| f.id)
+    .column_text("Name", |f| &f.name)
+    .cell_view(|f| label(f.name.clone()).bold())
+```
+
+```rust
+fn with_text() -> impl View {
+    table(fruits(), |f| f.id).columns([Column::view("Name", |row: Row<Fruit>| {
+        label(move || row.with(|f| f.name.clone())).bold()
+    })
+    .as_text(|f| f.name.clone())])
+}
+```
+
+In a list's `.item`, the closure runs once per row and reads the item through `Row<T>`, so read it inside a closure to follow edits. Keep `.label(…)`: it names the row.
+
+## Toasts
+
+```text
+toast_host(
+    message,
+    button("Save").on_click(move || message.set(Some("Saved".into()))),
+)
+```
+
+```rust
+fn toast(messages: Toasts) -> impl View {
+    toast_host(
+        messages,
+        button("Save").on_click(move || {
+            messages.success("Saved");
+        }),
+    )
+}
+```
+
+Create the queue once with `toasts()` and keep it in your application state: `Toasts` is `Copy`, so every handler can take it. Show a message with `show`, `success`, `warning` or `danger`.
+
+Toasts queue up, three at a time, and leave after 5 seconds, or `.duration(…)`. `.persistent()` keeps one until closed. A test that needs one gone advances the clock past that, as in `ui.advance_time(Duration::from_secs(6))`, or calls `Toasts::clear()`.
+
+## Segmented
+
+```text
+segmented_control(period, ["Day", "Week", "Month"])
+```
+
+```rust
+fn view_switch(period: Signal<usize>) -> impl View {
+    const NAMES: [&str; 3] = ["Day", "Week", "Month"];
+    segmented([0, 1, 2], period).label(|i| NAMES[*i])
+}
+```
+
+The value is any `Clone + PartialEq + Default` type, not only a position. Without `.label(…)` the segments show no text.
+
+## Number input and validation
+
+```text
+number_input(volume); // 0 to 100 unless said otherwise
+text_input(name).validate(|s| {
+    if s.is_empty() {
+        Err("Enter a name".into())
+    } else {
+        Ok(())
+    }
+});
+```
+
+```rust
+fn volume(value: Signal<f64>) -> impl View {
+    number_input(value).range(0.0, 100.0)
+}
+
+fn name_field(name: Signal<String>) -> impl View {
+    text_input(name).label("Name").validate(|s| {
+        if s.is_empty() {
+            Err("Enter a name")
+        } else {
+            Ok(())
+        }
+    })
+}
+```
+
+A rule may return any error that converts into `ValidationError`: a `&str`, a `String` or a `Message`.
+
+## What changes without a compile error
+
+| Area | 0.4.1 | 0.5 |
+| --- | --- | --- |
+| Look | blue accent | the indigo theme; `Theme::windows()` is the blue one. Sizes and fonts differ, so pixel snapshots fail. |
+| Theme mode | | `.dark()` or `.light()` keeps that mode on any system; see [theming](theming.md#applying-it). Colour edits made with `configure` are lost when the mode changes. |
+| Number input | range 0 to 100; a value outside was shown clamped | no range; a value outside a range you set is shown as it is, with an error. `.clamp(true)` clamps. Thousands are grouped. |
+| Table cells | 8 DIP of padding on the left only | 8 on each side, so a column with a fixed width holds less text and may end in "…". Use `.auto_width()` or a wider `.width(…)`. |
+| Required fields | `Name *` | `Name (required)`, in the app's language |
+| Tooltips | `.tooltip()` appeared at once as an inverted box | a card after 500 ms, at once on a neighbour; also the node's description |
+| Field buttons, colour field, calendar days | acted on press | act on release, like other buttons |
+| `select` | removing the chosen item cleared the selection | the key stays; check it still exists before using it. `list` and `table` still clear it. |
+| Dialogs | closed with every other popup when the window lost focus | stay open |
+| Menus | the bar could not be focused | the menu bar is a Tab stop; the menu key or Shift+F10 opens the context menu of what has the focus |
+| Navigation pane | could not be focused | one Tab stop; arrows move inside it |
+| `PaneDisplayMode::Auto`, `LeftMinimal`, `LeftCompact` | | `Auto` shows the pane beside the page when wide, icons when medium and only the pane button when narrow; then the pane opens over the page, as in `LeftMinimal`. The button of `LeftCompact` unfolds the pane. |
+| Removed focus | Tab started again from the top | nothing is focused, and Tab goes on from where the control was |
+| Scrolling | | a `scroll_viewer` with nothing focusable inside is a Tab stop; arrows, Page keys, Home and End scroll it |
+| Closable tabs | | Delete closes the selected one |
+| Popups | | Tab goes from the anchor into a popup that has something to focus; past its end the popup closes |
+| Tooltips on focus | pointer only | also shown when the control gets focus from the keyboard; Escape hides it |
+| Animation | | hover, switches, expanders and tree branches move. `App::reduced_motion(true)` stops it; Windows, macOS and the web follow the system. |
+
+In tests:
+
+- Tab order has changed (see above), so tests that count Tab presses may land elsewhere.
+- A checkable menu item has the role `MenuItemCheckBox`, so `ui.menu_item(…)` does not find it: use `ui.by_role(Role::MenuItemCheckBox)`.
+- A tooltip needs `advance_time(Duration::from_millis(500))` before it is visible.
+- Headless tests run with reduced motion; `TestApp::builder().reduced_motion(false)` to step through a transition.
+
+A custom `Locale` should translate the new messages too, among them the name of a splitter and the actions that move and resize (`SplitterName`, `MoveUp`, `MoveDown`, `MoveIntoAbove`, `MoveOut`, `MoveLeft`, `MoveRight`, `WidenColumn`, `NarrowColumn`).
+
+## Worth adopting
+
+- `splitter(…).label("Sidebar width")` names a divider for screen readers.
+- `App::theme_mode` takes a signal, so light, dark or the system's can be a setting that applies while running.
+- While text suggestions are open, one click on another control, such as Save, both closes them and acts. A popup of your own can ask for the same in its options.
+- `App::theme((light, dark))`, `Accent` and `.density(…)`: [theming](theming.md).
+- `select` with `.search()`, chips and groups; `table` with footers, editors, grouping and copy; `list` sections; `tree` checkboxes and filter: [data controls](data-controls.md), [tree](tree.md).
+- `remote(…)` sources with loading, empty and failed states.
+- `dialog`, `toasts` with actions, `command_palette`: [popups](popups.md).
+- Drag and drop between views and from the file manager: [drag and drop](drag-and-drop.md).
+- `time_input`, `date_range_picker`, typed `date_picker` (optional `chrono` feature): [forms](forms.md).
+- Icons (`icons` feature), `badge`, `breadcrumbs`, `empty_state`, `skeleton`: [icons](icons.md).
+- `ui_dispatcher` and `debounce` for work off the UI thread and typing delays.
+
+# The removed controls
+
+`combo_box`, `list_box`, `grid_view` and `tree_view` held strings and positions. The new controls keep your items, each with a key, and select by key. Sources are signals or memos of a `Vec`, or a `remote` loader. A fixed list of strings becomes `signal(vec![…])`, or `select_of(…)`. Keys must be unique: if labels repeat, use `labels.into_iter().enumerate()` and `.0` as the key.
 
 ## `combo_box` to `select`
 
@@ -17,16 +317,14 @@ The code here is compiled and run by `crates/sagui/tests/migration_05.rs`. Rows 
 | `.editable(true)` | `.search()`: typing filters, Enter chooses the highlighted match. Leaving the field does not choose a fully typed name. |
 | `.item_formatter(\|index, label\| …)` | `.format_label(\|item\| …)`; put a position in the item if the text needs it |
 
-```rust
-// 0.4
-fn before(chosen: Signal<usize>) -> impl View {
-    combo_box(chosen, names())
-        .item_formatter(|_, name| format!("Fruit: {name}"))
-        .editable(true)
-        .width(220)
-}
+```text
+combo_box(chosen, names) // chosen: a position, names: Vec<String>
+    .editable(true)
+    .item_formatter(|_, name| format!("Fruit: {name}"))
+    .width(220.0)
+```
 
-// 0.5
+```rust
 fn after(chosen: Signal<Option<u32>>) -> impl View {
     select(fruits(), |f| f.id)
         .label(|f| &f.name)
@@ -48,19 +346,20 @@ fn after(chosen: Signal<Option<u32>>) -> impl View {
 | `ItemsSelectionMode::None` | bind neither `.selected` nor `.selected_many` |
 | `ItemsSelectionMode::Single` | `.selected(…)` |
 | `ItemsSelectionMode::Extended` | `.selected_many(…)`: Ctrl toggles, Shift takes a range |
-| `ItemsSelectionMode::Multiple` (a click toggles) | **open**: `.selected_many(…)` needs Ctrl or Space, so touch cannot add a second row |
+| `ItemsSelectionMode::Multiple` (a click toggles) | `.selected_many(…)` with `.checkboxes()`: a click, tap or Space ticks a row, Shift takes a range |
 | `.multi_selection(SelectionSet)` | `.selected_many(HashSet)` or `.selected_many(Vec)`; `.selected(…)` beside it follows the last chosen key, the old `primary` |
 | `.row_painter(\|cx, index, label, rect, selected, hovered\| …)` | `.item(\|row\| …)` with any view, such as `custom_paint`. The list paints selection and hover behind it. The view is not told about hover; for selection, read your own signal. |
 
-```rust
-// 0.4
-fn before(chosen: Signal<Option<usize>>) -> impl View {
-    list_box(chosen, signal(names()))
-        .row_heights(|index, _| if index == 1 { 48.0 } else { 28.0 })
-        .size(240, 200)
-}
+```text
+list_box(chosen, names)
+    .row_heights(|i, _| if i == 1 { 48.0 } else { 28.0 })
+    .size(240, 200);
+list_box(chosen, names)
+    .selection_mode(ItemsSelectionMode::Multiple)
+    .multi_selection(many); // SelectionSet
+```
 
-// 0.5
+```rust
 fn after(chosen: Signal<Option<u32>>) -> impl View {
     list(fruits(), |f| f.id)
         .label(|f| &f.name)
@@ -73,38 +372,19 @@ fn after(chosen: Signal<Option<u32>>) -> impl View {
 Several rows:
 
 ```rust
-// 0.4
-fn multi_before(chosen: Signal<SelectionSet>) -> impl View {
-    list_box(signal(None), signal(names())).multi_selection(chosen)
-}
-
-// 0.5
 fn multi_after(chosen: Signal<HashSet<u32>>) -> impl View {
     list(fruits(), |f| f.id)
         .label(|f| &f.name)
         .selected_many(chosen)
+        .checkboxes()
 }
 ```
+
+Without `.checkboxes()` the list selects as `Extended` did.
 
 Own painting:
 
 ```rust
-// 0.4
-fn painted_before() -> impl View {
-    list_box(signal(None), signal(names())).row_painter(
-        |cx: &mut PaintCx<'_>, index, text, row, _selected, _hovered| {
-            let color = cx.theme().colors.accent;
-            cx.draw_text(
-                format!("{}. {text}", index + 1),
-                Point::new(row.x0 + 8.0, row.y0 + 6.0),
-                14.0,
-                color,
-            );
-        },
-    )
-}
-
-// 0.5
 /// The list paints selection and hover; the view paints the rest.
 fn painted_after() -> impl View {
     list(fruits(), |f| f.id).label(|f| &f.name).item(|row| {
@@ -130,8 +410,8 @@ fn painted_after() -> impl View {
 | `.key(k)`, `.stable_key()` | `.id(k)`; the id is the one you gave, else the title |
 | `.data_index(i)` | the column's closure reads the field it wants |
 | `title`, `width`, `min_width` fields | the constructor, `.width(…)`, `.min_width(…)` |
-| `.enabled(false)` | `.sortable(false)` stops sorting; equal `.width`, `.min_width` and `.max_width` stop resizing. **Open**: one column cannot be kept from moving, and none of this is reactive. |
-| reactive `columns` | titles may be reactive, `TableState::set_hidden` shows and hides. To add or remove columns, rebuild with `dyn_view` (below); the scroll position starts over. |
+| `.enabled(false)` | `.sortable(false)`, `.resizable(false)`, `.movable(false)`. They are set when the table is built. A column that does not move cannot be dragged across either. |
+| reactive `columns` | titles may be reactive, `TableState::set_hidden` shows and hides. To add or remove columns, rebuild with `dyn_view` (below). |
 | `.row_key(\|row\| …)` | the `key` argument. The old default was the first cell: `\|row\| row[0].clone()` |
 | `.size(w, h)` | `.size(w, h)` |
 | `.selection_mode(…)`, `.multi_selection(…)` | `.selected(…)`, `.selected_many(…)`; add `Column::check()` to tick rows without Ctrl, which is `Multiple` |
@@ -141,37 +421,17 @@ fn painted_after() -> impl View {
 | numbers sort as numbers in text cells | the same for `Column::text` |
 | striped rows | `.row_lines()` draws lines between rows; there are no stripes |
 
-```rust
-// 0.4
-fn before(chosen: Signal<Option<usize>>) -> impl View {
-    grid_view(
-        vec![
-            GridColumn::new("Name", 140.0).key("name"),
-            GridColumn::new("Count", 90.0).key("count"),
-        ],
-        signal(rows()),
-        chosen,
-    )
-    .row_key(|row| row[0].clone())
-    .reorderable_columns(true)
-    .cell_painter(|cx, _row, column, text, cell, _selected| {
-        let colors = cx.theme().colors;
-        let color = if column == 1 {
-            colors.accent
-        } else {
-            colors.text
-        };
-        cx.draw_text(
-            text.to_owned(),
-            Point::new(cell.x0 + 8.0, cell.y0 + 5.0),
-            13.0,
-            color,
-        );
-    })
-    .size(320, 200)
-}
+```text
+grid_view(
+    vec![GridColumn::new("Name", 140.0), GridColumn::new("Count", 90.0)],
+    rows, // Vec<Vec<String>>
+    chosen,
+)
+.reorderable_columns(true)
+.size(320, 200)
+```
 
-// 0.5
+```rust
 fn after(chosen: Signal<Option<String>>) -> impl View {
     table(signal(rows()), |row| row[0].clone())
         .columns([
@@ -203,10 +463,19 @@ fn after(chosen: Signal<Option<String>>) -> impl View {
 Changing the set of columns:
 
 ```rust
-// 0.5
 /// Columns are fixed when a table is built. To change the set, build the
-/// table again; what must survive lives in the state and the selection.
-fn changing_columns(headers: Signal<Vec<String>>, state: TableState) -> impl View {
+/// table again. The state keeps sort, widths and order, the scroll handle
+/// keeps the position, and the selection is your own signal.
+fn changing_columns(
+    headers: Signal<Vec<String>>,
+    state: TableState,
+    scroll: ScrollHandle,
+) -> impl View {
+    let rows = signal(
+        (0..100)
+            .map(|n| vec![format!("row {n:02}"), n.to_string()])
+            .collect::<Vec<_>>(),
+    );
     dyn_view(
         move || headers.get(),
         move |headers| {
@@ -214,9 +483,10 @@ fn changing_columns(headers: Signal<Vec<String>>, state: TableState) -> impl Vie
                 Column::computed(title.clone(), move |row: &Vec<String>| row[at].clone())
                     .id(title.clone())
             });
-            table(signal(rows()), |row| row[0].clone())
+            table(rows, |row| row[0].clone())
                 .columns(columns)
                 .state(state)
+                .scroll_handle(scroll)
                 .size(320, 200)
         },
     )
@@ -243,27 +513,19 @@ See [tree.md](tree.md) for checkboxes, filtering and icons.
 | `.size(w, h)` | `.size(w, h)` |
 | `.node_painter(\|cx, id, label, depth, rect, selected\| …)` | `.row(\|row: TreeRow<K>\| …)` replaces the label and gets depth and selection; `.trailing(…)` adds to the end. The tree keeps drawing indent, chevron and background. |
 
-```rust
-// 0.4
-fn before(chosen: Signal<Option<String>>) -> impl View {
-    let roots = signal(vec![
-        TreeNode::group("src", "src", vec![TreeNode::leaf("main", "main.rs")]).expanded(true),
-    ]);
-    tree_view(chosen, roots)
-        .node_painter(|cx, _id, label, depth, row, _selected| {
-            let color = cx.theme().colors.text;
-            let x = row.x0 + 8.0 + depth as f64 * 18.0;
-            cx.draw_text(
-                format!("[{label}]"),
-                Point::new(x, row.y0 + 5.0),
-                13.0,
-                color,
-            );
-        })
-        .size(260, 200)
-}
+```text
+let roots = signal(vec![TreeNode::group(
+    "root",
+    "Root",
+    vec![TreeNode::leaf("a", "A"), TreeNode::lazy("b", "B")],
+)
+.expanded(true)]);
+tree_view(chosen, roots)
+    .on_expand(|id| Some(vec![TreeNode::leaf(format!("{id}/leaf"), "Leaf")]))
+    .size(260, 200)
+```
 
-// 0.5
+```rust
 fn after(
     chosen: Signal<Option<&'static str>>,
     open: Signal<HashSet<&'static str>>,
@@ -281,7 +543,6 @@ fn after(
 Lazy branches:
 
 ```rust
-// 0.5
 /// `on_expand`: answer at once. `on_expand_async`: keep the [`TreeLoad`] and
 /// complete it later, or use `load_children` to answer from a thread.
 fn lazy() -> impl View {
@@ -300,3 +561,11 @@ fn lazy() -> impl View {
 ## Shared types
 
 `ItemsSelectionMode`, `SelectionSet` and `ItemsView` served only the old controls. A selection is now a signal you own: `Option<K>`, `Vec<K>` or `HashSet<K>`, and `ItemsView` is the signal itself. `items_control`, `for_each` and `tab_control` are not data controls and stay.
+
+## What is not the same
+
+- **Painters.** `row_painter`, `cell_painter` and `node_painter` were given the text, rectangle and state of each row. The new controls take views; `custom_paint` draws your own. Such a view is not told about hover, and a list or table view is not told about selection: the control paints both behind it.
+- **Stale loads.** `TreeLoadCompletion::generation` and `is_current` have no equivalent. `TreeLoad::complete` returns `false` for a stale answer, but you cannot ask before doing the work.
+- **Editable combo box.** `.editable(true)` chose an item whose name was typed in full when the field lost focus. `select(…).search()` chooses only on Enter or a click.
+- **`sagui_widgets::metrics`.** Its `CONTROL_FONT_SIZE` and `CONTROL_PADDING_Y` served the old controls. Take sizes from the theme: `theme.metrics.control_height` and `theme.typography`.
+- **Tabs.** `tab_control` is not a data control and stays.

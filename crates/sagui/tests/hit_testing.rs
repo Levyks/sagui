@@ -33,12 +33,17 @@ fn hidden_show_over_a_button() {
 #[test]
 fn hidden_show_over_a_tree() {
     let checks = signal(CheckSet::default());
-    let nodes = signal(vec![TreeNode::leaf("a", "Alpha")]);
+    struct Node {
+        children: Vec<Node>,
+    }
+    let nodes = signal(vec![Node {
+        children: Vec::new(),
+    }]);
     let mut ui = app(move || {
         stack![
-            tree(nodes, |n: &TreeNode| n.id.clone())
+            tree(nodes, |_: &Node| "a")
                 .children(|n| &n.children)
-                .label(|n| &n.label)
+                .label(|_| "Alpha")
                 .checked(checks),
             show(false, text("empty")).size(400, 300)
         ]

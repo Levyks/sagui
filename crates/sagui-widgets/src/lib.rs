@@ -268,7 +268,6 @@ pub mod canvas;
 pub mod checkbox;
 mod collapse;
 pub mod colorpicker;
-pub mod combobox;
 pub mod custom_paint;
 mod fold;
 pub mod select;
@@ -307,7 +306,6 @@ mod row_drag;
 pub use form::{Form, FormButton, FormField, FormState, field, form, reset_button, submit_button};
 pub mod glyph;
 pub mod grid;
-pub mod gridview;
 pub mod group_box;
 pub mod icon;
 // `field` and `floating` gain callers as widgets move to them.
@@ -315,7 +313,6 @@ pub mod icon;
 mod chrome;
 mod icons;
 pub mod image;
-pub mod items;
 pub mod label;
 mod list;
 mod list_fold;
@@ -324,10 +321,8 @@ pub use list::{List, list};
 mod virtual_list;
 mod virtual_rows;
 pub use virtual_list::{VirtualGrid, VirtualItems, VirtualList, virtual_grid, virtual_list};
-pub mod listbox;
 pub mod managed_dialogs;
 pub mod menu;
-pub mod metrics;
 pub mod misc;
 pub mod multiline_textbox;
 pub mod nav_view;
@@ -360,7 +355,6 @@ pub mod toggle_button;
 pub mod toolbar;
 pub mod tooltip;
 pub mod tree;
-pub mod treeview;
 pub use tree::{CheckBehavior, CheckSet, CheckState, Tree, TreeLoad, TreeRow, tree};
 pub mod uniform_grid;
 pub mod viewbox;
@@ -376,7 +370,6 @@ pub use calendar::{Calendar, CalendarMode, calendar};
 pub use canvas::{Canvas, CanvasExt, CanvasItem, CanvasSlot, canvas};
 pub use checkbox::{CheckBox, checkbox};
 pub use colorpicker::{ColorPicker, color_picker};
-pub use combobox::{ComboBox, combo_box};
 pub use custom_paint::{CustomPaint, custom_paint};
 #[cfg(feature = "chrono")]
 pub use date::InvalidDateTime;
@@ -402,14 +395,11 @@ pub use extra_buttons::{ButtonGroup, RepeatButton, button_group, repeat_button};
 pub use form::{FormControl, ValidationReply, form_field};
 pub use glyph::{Glyph, GlyphKind, PromptIcon, PromptIconKind, glyph, prompt_icon};
 pub use grid::{Grid, GridCellExt, GridItem, GridLength, grid};
-pub use gridview::{GridColumn, GridView, SortDirection, grid_view};
 pub use icon::{IconView, icon};
 pub use image::{
     Image, ImageFit, ImageOrientation, WriteableBitmap, decode_bmp, image_view, orient_image,
 };
-pub use items::{ItemsSelectionMode, ItemsView, SelectionSet};
 pub use label::{IntoTextSource, Label, label};
-pub use listbox::{ListBox, list_box};
 pub use managed_dialogs::{MessageButton, MessageButtonRole, file_dialog_view, message_box_view};
 pub use menu::{ContextMenu, MenuBar, MenuItem, PopupMenu, context_menu, menu_bar, popup_menu};
 pub use menu::{IntoItemIcon, ItemIcon};
@@ -454,16 +444,7 @@ pub use toolbar::{ToolBar, tool_bar, tool_bar_host};
 pub use tooltip::tooltip_view;
 pub use tooltip::{ToolTip, ToolTipPlacement, tooltip};
 pub use tree::ScrollBehavior;
-pub use treeview::{TreeLoadCompletion, TreeNode, TreeView, tree_view};
 pub use uniform_grid::{UniformGrid, uniform_grid};
 pub use viewbox::{Stretch, StretchDirection, Viewbox, viewbox};
 pub use window_drag::{WindowDragArea, window_drag_area};
 pub use wrap::{WrapPanel, wrap_panel};
-
-#[cfg(feature = "a11y")]
-pub(crate) fn semantic_key(key: &impl std::hash::Hash) -> String {
-    use std::hash::Hasher;
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    std::hash::Hash::hash(key, &mut h);
-    format!("row:{}", h.finish())
-}

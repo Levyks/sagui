@@ -71,6 +71,14 @@ menus are the exception: they are separate windows.
 | `MoveInside` | first focusable inside, restored on close | focused widget inside | walks the popup's controls; past either end, leaves from the opener (a modal or `Manual` popup wraps instead) |
 | `None` | untouched | none | passive, like a tooltip |
 
+A `popup()` keeps the focus on its anchor, and Tab from there enters its content when
+something in it can take focus. Shift+Tab goes back to the anchor, and Tab past the
+end closes the popup and goes on after the anchor. `PopupOptions::tab_into` asks for
+the same in a custom popup.
+
+A tooltip also shows when its control gets focus from the keyboard, after the same
+delay, and hides on Escape or when the focus leaves.
+
 `on_key` says which keys a popup takes. It sees every key press while the popup is the
 topmost one, before any widget. Return `true` to take the key. With `KeepOwner` this
 lets a text field keep typing while the popup handles the arrows:
@@ -100,7 +108,12 @@ A custom widget at the root of a popup can do the same by returning
 `Dismiss::Light` (default) closes on Escape and on a press outside. `Dismiss::Escape`
 closes on Escape only. `Dismiss::Manual` closes on neither, and Escape reaches the
 popup as a key. Escape always acts on the topmost popup alone. A press outside closes
-from the top down to the popup that was pressed, and is used up doing so.
+from the top down to the popup that was pressed, and is used up doing so: the next
+click is the one that reaches what was pressed. That suits menus and selects, where a
+press outside usually means "never mind". `press_through()` closes the popup and
+delivers the same press to what is under it. The suggestion list of a text field does
+this, so typing a value and clicking Save is one click. A modal popup underneath keeps
+the press either way.
 
 `on_close` receives a `CloseReason`: `Escape`, `OutsidePress`, `OwnerGone`, `Chosen`
 (`Cx::choose_popup`, or `Cx::choose_popup_of` for a whole chain such as a menu and its
@@ -124,8 +137,8 @@ command_palette()
 
 No key opens it unless `shortcut` gives one; Ctrl+K is a common choice.
 `open(signal)` opens it from a button or menu item. Each row shows the action's
-icon, label, group and shortcut. Typing searches labels and groups without regard
-to case or accents. With no text, the commands run last come first; they are
+icon, label, group and shortcut. Typing searches labels, groups and the words
+given to `action(..).keywords(..)`, without regard to case or accents. With no text, the commands run last come first; they are
 remembered while the palette's view is mounted. Enter runs the highlighted
 command after the palette has closed and focus is back where it was, so a command
 acts on what the user was working on. Escape or a press beside it closes it.

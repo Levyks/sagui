@@ -16,7 +16,8 @@ impl UiTree {
     // Disabled widgets occlude anything behind them. Only passive events such
     // as scrolling or tooltip movement can continue to an enabled ancestor.
     pub(super) fn visual_hit(&self, point: Point) -> Option<NodeId> {
-        self.hit_test_overlays(point).or_else(|| {
+        let top = self.hit_test_raised(point);
+        top.or_else(|| self.hit_test_overlays(point)).or_else(|| {
             // Nothing behind a modal popup is under the pointer.
             match modal_floor(&self.overlays) {
                 Some(_) => None,
@@ -31,6 +32,14 @@ impl UiTree {
             hit = self.nodes[hit].parent?;
         }
         Some(hit)
+    }
+
+    pub(super) fn hit_test_raised(&self, point: Point) -> Option<NodeId> {
+        self.raised
+            .iter()
+            .rev()
+            .filter(|&&id| self.is_shown(id))
+            .find_map(|&id| self.hit_test_node(id, point))
     }
 
     fn hit_test_overlays(&self, point: Point) -> Option<NodeId> {
@@ -119,6 +128,8 @@ impl UiTree {
     /// Routes an input event through hit-testing, focus/hover/press tracking, and bubbling.
     pub fn dispatch_event(&mut self, event: &Event) {
         self.prepare_dispatch();
+        self.pointer_rested =
+            matches!(*event, Event::PointerMove { pos, .. } if pos == self.pointer);
         if let Event::PointerMove { pos, .. }
         | Event::PointerDown { pos, .. }
         | Event::PointerUp { pos, .. } = *event
@@ -145,7 +156,10 @@ impl UiTree {
                 self.hide_tooltip();
                 // Clicking outside open popups dismisses them first, from the top
                 // down to the one under the pointer.
-                if self.dismiss_popups_outside(pos) {
+                if self
+                    .popups
+                    .is_some_and(|layer| (layer.dismiss_outside)(self, pos))
+                {
                     self.cancel_pointer_capture();
                     return;
                 }
@@ -280,8 +294,12 @@ impl UiTree {
     }
 
     fn route_key(&mut self, event: &Event, key: Key, modifiers: Modifiers) {
-        if key == Key::Escape && self.escape_popup() {
-            return;
+        if key == Key::Escape {
+            let closed = self.popups.is_some_and(|layer| (layer.escape)(self));
+            self.hide_tooltip();
+            if closed {
+                return;
+            }
         }
         let chord = crate::command::KeyChord::new(key, modifiers);
         if let crate::command::InputMapMatch::Matched(cmd_id) = self.input_map.feed(chord)
@@ -289,7 +307,9 @@ impl UiTree {
         {
             return;
         }
-        let (mut handled, inside_popup) = self.popup_key(key, modifiers);
+        let (mut handled, inside_popup) = self
+            .popups
+            .map_or((false, false), |layer| (layer.key)(self, key, modifiers));
         if !handled {
             // Explicit command bindings win. Otherwise choose the first
             // eligible owner in this focus scope, preferring the focused one.

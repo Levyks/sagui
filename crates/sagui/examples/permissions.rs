@@ -62,31 +62,59 @@ fn count(checked: usize, total: usize, pt: bool) -> impl View {
     }
 }
 
+struct Permission {
+    id: String,
+    label: String,
+    children: Vec<Permission>,
+    lazy: bool,
+}
+
+fn group(id: &str, label: &str, children: Vec<Permission>) -> Permission {
+    Permission {
+        id: id.into(),
+        label: label.into(),
+        children,
+        lazy: false,
+    }
+}
+
+fn leaf(id: &str, label: &str) -> Permission {
+    group(id, label, Vec::new())
+}
+
+/// A group whose actions are asked for when it is first opened.
+fn lazy(id: &str, label: &str) -> Permission {
+    Permission {
+        lazy: true,
+        ..leaf(id, label)
+    }
+}
+
 fn permissions(pt: bool) -> impl View {
     let tr = move |en: &'static str, br: &'static str| if pt { br } else { en };
     let devices = signal(vec![
-        TreeNode::group(
+        group(
             "zeus",
             "Zeus NG",
             vec![
-                TreeNode::group(
+                group(
                     "config",
                     tr("Configuration", "Configuração"),
                     vec![
-                        TreeNode::leaf("read", tr("Read parameters", "Ler parâmetros")),
-                        TreeNode::leaf("write", tr("Write parameters", "Alterar parâmetros")),
+                        leaf("read", tr("Read parameters", "Ler parâmetros")),
+                        leaf("write", tr("Write parameters", "Alterar parâmetros")),
                     ],
                 ),
-                TreeNode::leaf("health", tr("Diagnostics", "Diagnóstico")),
-                TreeNode::lazy("advanced", tr("Advanced settings", "Opções avançadas")),
+                leaf("health", tr("Diagnostics", "Diagnóstico")),
+                lazy("advanced", tr("Advanced settings", "Opções avançadas")),
             ],
         ),
-        TreeNode::group(
+        group(
             "odin",
             "Odin F40",
             vec![
-                TreeNode::leaf("odin_read", tr("Read parameters", "Ler parâmetros")),
-                TreeNode::leaf("odin_reset", tr("Reset", "Restaurar")),
+                leaf("odin_read", tr("Read parameters", "Ler parâmetros")),
+                leaf("odin_reset", tr("Reset", "Restaurar")),
             ],
         ),
     ]);
@@ -114,7 +142,7 @@ fn permissions(pt: bool) -> impl View {
             .icon(SEARCH)
             .placeholder(tr("Search device or action", "Buscar dispositivo ou ação"))
             .accessible_label(tr("Search device or action", "Buscar dispositivo ou ação")),
-        tree(devices, |device| device.id.clone())
+        tree(devices, |device: &Permission| device.id.clone())
             .children(|d| &d.children)
             .label(|d| &d.label)
             .icon(|d| match d.id.as_str() {
@@ -132,7 +160,7 @@ fn permissions(pt: bool) -> impl View {
             .lazy(
                 |d| d.lazy,
                 move |_, request| {
-                    request.complete(vec![TreeNode::leaf(
+                    request.complete(vec![leaf(
                         "factory",
                         tr("Restore factory defaults", "Restaurar padrões"),
                     )]);

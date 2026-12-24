@@ -316,6 +316,11 @@ impl Widget for ExpanderWidget {
         node.set_label(self.header.clone());
         node.set_expanded(self.cached_expanded);
         node.add_action(sagui_core::accesskit::Action::Click);
+        node.add_action(if self.cached_expanded {
+            sagui_core::accesskit::Action::Collapse
+        } else {
+            sagui_core::accesskit::Action::Expand
+        });
         Some(node)
     }
 
@@ -327,8 +332,15 @@ impl Widget for ExpanderWidget {
         _bounds: Rect,
         _state: NodeFlags,
     ) {
-        if req.action == sagui_core::accesskit::Action::Click {
-            self.expanded.update(|v| *v = !*v);
+        use sagui_core::accesskit::Action;
+        let open = match req.action {
+            Action::Click => !self.cached_expanded,
+            Action::Expand => true,
+            Action::Collapse => false,
+            _ => return,
+        };
+        if open != self.cached_expanded {
+            self.expanded.set(open);
             cx.request_layout();
         }
     }

@@ -4,6 +4,15 @@
 use crate::switcher::ViewSwitcher;
 use sagui::prelude::*;
 
+struct Package {
+    name: &'static str,
+    children: Vec<Package>,
+}
+
+fn package(name: &'static str, children: Vec<Package>) -> Package {
+    Package { name, children }
+}
+
 fn sample_image_data() -> ImageData {
     let mut rgba = Vec::with_capacity(32 * 32 * 4);
     for y in 0..32u32 {
@@ -343,22 +352,20 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
         .spacing(10.0),
     ));
 
-    // 23: ComboBox
-    let cb_sel = RwSignal::new(0usize);
+    // 23: Select
+    let cb_sel = RwSignal::new(Some("Rust 2024".to_owned()));
     sw.push(stage(
-        "ComboBox",
+        "Select",
         vstack((
-            combo_box(
-                cb_sel,
-                vec![
-                    "Rust 2024".into(),
-                    "WebAssembly".into(),
-                    "Win32 GDI+".into(),
-                    "Direct2D".into(),
-                ],
-            )
+            select_of(RwSignal::new(vec![
+                "Rust 2024".to_owned(),
+                "WebAssembly".to_owned(),
+                "Win32 GDI+".to_owned(),
+                "Direct2D".to_owned(),
+            ]))
+            .selected(cb_sel)
             .width(240.0),
-            label(move || format!("Selected index: {}", cb_sel.get())).muted(),
+            label(move || format!("Selected: {:?}", cb_sel.get())).muted(),
         ))
         .spacing(10.0),
     ));
@@ -547,54 +554,50 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
         tooltip(button("Hover me"), "Saves the active project (Ctrl+S)"),
     ));
 
-    // 37: ListBox
-    let list_sel = RwSignal::new(Some(2usize));
+    // 37: List
+    let list_sel = RwSignal::new(Some("Virtualized Row #2".to_owned()));
     let list_items = RwSignal::new(
         (0..10_000)
             .map(|i| format!("Virtualized Row #{i}"))
-            .collect(),
+            .collect::<Vec<_>>(),
     );
     sw.push(stage(
-        "ListBox (10,000 virtualized items + draggable scrollbar)",
+        "List (10,000 virtualized items + draggable scrollbar)",
         vstack((
-            list_box(list_sel, list_items).size(340.0, 170.0),
+            list(list_items, String::clone)
+                .label(|row| row)
+                .selected(list_sel)
+                .size(340.0, 170.0),
             label(move || format!("Selected: {:?}", list_sel.get())).muted(),
         ))
         .spacing(8.0),
     ));
 
-    // 38: TreeView
+    // 38: Tree
     let tree_sel = RwSignal::new(Some("sagui-core".to_owned()));
     let tree_nodes = RwSignal::new(vec![
-        TreeNode::branch(
+        package(
             "crates",
-            "crates",
-            true,
             vec![
-                TreeNode::leaf("sagui-core", "sagui-core"),
-                TreeNode::leaf("sagui-widgets", "sagui-widgets"),
-                TreeNode::leaf("sagui-sw", "sagui-sw"),
-                TreeNode::leaf("sagui-gdi", "sagui-gdi"),
-                TreeNode::leaf("sagui-d2d", "sagui-d2d"),
-                TreeNode::leaf("sagui-wgpu", "sagui-wgpu"),
+                package("sagui-core", vec![]),
+                package("sagui-widgets", vec![]),
+                package("sagui-sw", vec![]),
+                package("sagui-gdi", vec![]),
+                package("sagui-d2d", vec![]),
+                package("sagui-wgpu", vec![]),
             ],
         ),
-        TreeNode::branch(
+        package(
             "examples",
-            "examples",
-            false,
-            vec![
-                TreeNode::leaf("gallery", "gallery.rs"),
-                TreeNode::leaf("counter", "counter.rs"),
-            ],
+            vec![package("gallery.rs", vec![]), package("counter.rs", vec![])],
         ),
     ]);
     sw.push(stage(
         "Tree (expand, check or select)",
         vstack((
-            tree(tree_nodes, |node| node.id.clone())
+            tree(tree_nodes, |node: &Package| node.name.to_owned())
                 .children(|node| &node.children)
-                .label(|node| &node.label)
+                .label(|node| node.name)
                 .selected(tree_sel)
                 .expanded(signal(std::collections::HashSet::from([
                     "crates".to_owned()
@@ -606,26 +609,24 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
         .spacing(8.0),
     ));
 
-    // 39: GridView
-    let gv_sel = RwSignal::new(Some(0usize));
-    let gv_rows = RwSignal::new(vec![
+    // 39: Table
+    let gv_sel = RwSignal::new(Some("sagui (GDI)".to_owned()));
+    let gv_rows: RwSignal<Vec<Vec<String>>> = RwSignal::new(vec![
         vec!["sagui (GDI)".into(), "1.16 MB".into(), "8.8 MB".into()],
         vec!["sagui (D2D)".into(), "1.16 MB".into(), "44.7 MB".into()],
         vec!["MewUI (GDI)".into(), "6.25 MB".into(), "17.1 MB".into()],
         vec!["MewUI (D2D)".into(), "6.32 MB".into(), "94.0 MB".into()],
     ]);
     sw.push(stage(
-        "GridView (click headers to sort, drag dividers to resize)",
-        grid_view(
-            vec![
-                GridColumn::new("Framework", 160.0),
-                GridColumn::new("Binary", 110.0),
-                GridColumn::new("RAM", 110.0),
-            ],
-            gv_rows,
-            gv_sel,
-        )
-        .size(420.0, 175.0),
+        "Table (click headers to sort, drag dividers to resize)",
+        table(gv_rows, |row| row[0].clone())
+            .columns([
+                Column::text("Framework", |row: &Vec<String>| &row[0]).width(160),
+                Column::text("Binary", |row: &Vec<String>| &row[1]).width(110),
+                Column::text("RAM", |row: &Vec<String>| &row[2]).width(110),
+            ])
+            .selected(gv_sel)
+            .size(420.0, 175.0),
     ));
 
     // 40: TabControl

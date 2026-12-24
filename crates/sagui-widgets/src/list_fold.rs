@@ -72,6 +72,8 @@ struct Folding {
     current: Option<Rc<str>>,
     hover: Option<usize>,
     motion: Motion,
+    /// A heading was just toggled.
+    toggled: bool,
     /// Views of rows that left the list and are still painted.
     kept: Vec<(u64, NodeId)>,
     /// Children from this one on are those.
@@ -100,6 +102,7 @@ pub(crate) fn install<T: 'static, K: Clone + Eq + Hash + 'static>(
         current: None,
         hover: None,
         motion: Motion::default(),
+        toggled: false,
         kept: Vec::new(),
         first_kept: usize::MAX,
     })
@@ -184,6 +187,7 @@ impl Folding {
         self.focus_header(pane, group);
         self.closed.borrow_mut().toggle(&name);
         (self.refresh)();
+        self.toggled = true;
         self.motion.pending = header.filter(|_| !repeated).map(|header| Pending {
             name,
             opening,
@@ -468,11 +472,12 @@ impl PaneFold for Folding {
         None
     }
 
-    fn changed(&mut self) {
+    fn changed(&mut self) -> bool {
         // Anything but the toggle itself: items, filter, search or loading.
         if self.motion.pending.is_none() {
             self.motion.reveal.stop();
         }
+        std::mem::take(&mut self.toggled)
     }
 
     fn arranged(&mut self, pane: &mut ListPane, ids: &mut Vec<NodeId>) {

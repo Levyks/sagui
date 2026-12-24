@@ -2,7 +2,7 @@
 use crate::engine::Engine;
 use crate::list::ListModel;
 use crate::reorder::Reorder;
-use crate::row_drag::{RowDrag, Rows};
+use crate::row_drag::{RowDrag, Rows, group_of};
 use crate::virtual_rows::VirtualRows;
 use sagui_core::{
     event::{Event, Propagation},
@@ -30,6 +30,8 @@ pub(crate) trait PaneReorder {
     fn paint(&self, rows: &VirtualRows, cx: &mut PaintCx<'_>);
     fn unsettled(&self) -> bool;
     fn settle(&mut self, model: &mut dyn ListModel, rows: &mut VirtualRows, cx: &mut Cx<'_>);
+    #[cfg(feature = "a11y")]
+    fn offer(&self, node: &mut sagui_core::accesskit::Node);
 }
 
 /// Makes it. Only `on_reorder` names it, so other lists link no drag and drop.
@@ -80,6 +82,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Rows<K> for PaneRows<'_, T, K> 
     }
     fn multiple(&self) -> bool {
         self.model.multiple()
+    }
+    fn group(&self, row: usize) -> usize {
+        group_of(self.engine, row)
     }
     fn name(&self, row: usize) -> String {
         self.model.label(row).unwrap_or_default()
@@ -148,6 +153,13 @@ macro_rules! pane {
 impl<T: 'static, K: Clone + Eq + Hash + 'static> PaneReorder for ListReorder<T, K> {
     fn localize(&mut self, localization: &Localization) {
         self.drag.localize(localization);
+    }
+
+    #[cfg(feature = "a11y")]
+    fn offer(&self, node: &mut sagui_core::accesskit::Node) {
+        if self.any_view || self.engine.in_source_order() {
+            self.drag.offer(node, false);
+        }
     }
 
     fn sync(&mut self, model: &mut dyn ListModel, rows: &mut VirtualRows) {

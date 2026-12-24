@@ -118,8 +118,9 @@ fn app_theme_takes_a_theme_a_pair_or_a_live_source() {
         .theme(Theme::windows())
         .theme_mode(ThemeMode::Dark);
     assert!(matches!(app.config().theme, ThemeSource::Fixed(t) if t == Theme::windows()));
-    assert_eq!(app.config().theme_mode, ThemeMode::Dark);
-    assert_eq!(App::new().config().theme_mode, ThemeMode::System);
+    let mode = app.config().theme_mode.as_ref().map(|mode| mode.eval());
+    assert_eq!(mode, Some(ThemeMode::Dark));
+    assert!(App::new().config().theme_mode.is_none());
     assert!(matches!(App::new().config().theme, ThemeSource::Fixed(t) if t == Theme::indigo()));
     let pair = App::new().theme((Theme::indigo(), Theme::windows().dark()));
     assert!(matches!(pair.config().theme, ThemeSource::Pair(..)));
