@@ -496,6 +496,10 @@ pub(crate) trait Look: 'static {
     ) -> Size;
     /// The area of option `index`, which the pointer and assistive technology use.
     fn item_rect(&self, bounds: Rect, index: usize) -> Rect;
+    /// See [`Widget::control_box`].
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        (0.0, size.height)
+    }
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: &ChoiceState, flags: NodeFlags);
     #[cfg(feature = "a11y")]
     fn horizontal(&self) -> bool;
@@ -611,6 +615,10 @@ impl<T: Clone + PartialEq + 'static, L: Look> Widget for ChoiceWidget<T, L> {
 
     fn paint_bounds(&self, bounds: Rect) -> Rect {
         bounds.inflate(crate::button::RING_ROOM, crate::button::RING_ROOM)
+    }
+
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        self.look.control_box(size)
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, flags: NodeFlags) {
@@ -844,6 +852,13 @@ impl Look for RadioLook {
             }
         }
         size
+    }
+
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        // The first option stands for a stack of them.
+        self.items
+            .first()
+            .map_or((0.0, size.height), |first| (first.y0, first.height()))
     }
 
     fn item_rect(&self, bounds: Rect, index: usize) -> Rect {
