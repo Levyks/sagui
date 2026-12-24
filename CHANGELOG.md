@@ -27,6 +27,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Tabs move between strips connected with `tab_link` and `.linked`, by dragging or with Ctrl+Alt+PageUp and PageDown.
 - `row![..].align_controls()` and the same on `wrap_panel` line views up on their inputs, so that a button sits level with the fields beside it whatever labels and messages they have.
 - `memo(..)`, short for `Memo::new(..)`.
+- The package has the README and the guides, and docs.rs shows them as `sagui::guide`.
 - `toast_host(..).placement(..)` and `.inset(..)`, `cx.clipboard_set_files(..)`, `wrap_panel(..).align(..)`, and readers such as `get_untracked` where `Memo`, `ReadSignal` and `Binding` lacked them.
 - Italic text: `.italic()` on labels, text blocks and markup runs, in every renderer.
 - `min_width`, `max_width`, `min_height` and `max_height` on every view, and `.padding` on forms and tab controls.
