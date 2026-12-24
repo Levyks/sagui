@@ -1138,7 +1138,7 @@ fn wrap(text: &str, width: f64, measure: impl Fn(&str) -> f64) -> Vec<String> {
         return vec![text.to_owned()];
     }
     let joined = crate::rich_text::collapsed(text);
-    sagui_core::line_break::wrap(&joined, true, |s| measure(s) <= width)
+    sagui_core::line_break::wrap(&joined, true, &|s| measure(s) <= width)
         .into_iter()
         .map(|r| joined[r].to_string())
         .collect()

@@ -154,7 +154,7 @@ impl Widget for TipWidget {
         let limit = (f64::from(theme.row.height) * 12.).min(c.max.width) - 2. * pad;
         self.lines.clear();
         for part in self.text.lines() {
-            let ranges = sagui_core::line_break::wrap(part, true, |s| {
+            let ranges = sagui_core::line_break::wrap(part, true, &|s| {
                 cx.measure_text(s, size).width <= limit
             });
             self.lines

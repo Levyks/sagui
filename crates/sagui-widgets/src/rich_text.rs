@@ -245,7 +245,7 @@ pub(crate) fn wrap_lines(
     let mut lines = Vec::new();
     for para in text.split('\n') {
         let joined = collapsed(para);
-        let ranges = line_break::wrap(&joined, split, fits);
+        let ranges = line_break::wrap(&joined, split, &fits);
         lines.extend(ranges.into_iter().map(|r| joined[r].to_string()));
     }
     lines

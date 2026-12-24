@@ -49,17 +49,31 @@ fn ideographic(c: char) -> bool {
     )
 }
 
+/// Whether `c` is a letter, or close enough for the places around a hyphen. The standard
+/// library's answer needs a table that every app would then carry.
+fn letter(c: char) -> bool {
+    c.is_ascii_alphabetic()
+        || matches!(u32::from(c), 0xC0..=0x1FFF | 0x2C00..=0x2DFF | 0xAC00..=0xD7AF)
+            && !matches!(c, '×' | '÷')
+}
+
+/// `str::contains` with a char would add a substring search to every app.
+fn has(set: &str, c: char) -> bool {
+    set.chars().any(|one| one == c)
+}
+
 /// Closing punctuation, small kana and marks that do not start a line.
 fn starts_no_line(c: char) -> bool {
-    "、。，．・：；？！）］｝〕〉》」』】〙〗｠’”»‥…ー々〻ゝゞヽヾ\
-     ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶ｡｣､･ｧｨｩｪｫｬｭｮｯｰﾞﾟ％"
-        .contains(c)
-        || ('\u{31f0}'..='\u{31ff}').contains(&c)
+    has(
+        "、。，．・：；？！）］｝〕〉》」』】〙〗｠’”»‥…ー々〻ゝゞヽヾ\
+     ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶ｡｣､･ｧｨｩｪｫｬｭｮｯｰﾞﾟ％",
+        c,
+    ) || ('\u{31f0}'..='\u{31ff}').contains(&c)
 }
 
 /// Opening punctuation, which does not end a line.
 fn ends_no_line(c: char) -> bool {
-    "（［｛〔〈《「『【〘〖｟‘“«｢".contains(c)
+    has("（［｛〔〈《「『【〘〖｟‘“«｢", c)
 }
 
 /// What a long word such as a path may be broken after.
@@ -89,19 +103,20 @@ fn rank(back: Option<char>, before: char, after: char, ahead: Option<char>) -> u
     }
     if ideographic(before) || ideographic(after) {
         // ASCII punctuation keeps to the same rules next to these.
-        return if ")]}!?,.:;".contains(after) || "([{".contains(before) {
+        return if has(")]}!?,.:;", after) || has("([{", before) {
             FORCED
         } else {
             WORD
         };
     }
     let hyphen = matches!(before, '-' | '\u{2010}');
-    if hyphen && back.is_some_and(char::is_alphabetic) && after.is_alphabetic() {
+    if hyphen && back.is_some_and(letter) && letter(after) {
         return WORD;
     }
     let inside_number =
-        back.is_some_and(|c| c.is_numeric()) && after.is_numeric() && ahead != Some(before);
-    let minus = hyphen && after.is_numeric() && !back.is_some_and(char::is_alphanumeric);
+        back.is_some_and(|c| c.is_ascii_digit()) && after.is_ascii_digit() && ahead != Some(before);
+    let minus =
+        hyphen && after.is_ascii_digit() && !back.is_some_and(|c| letter(c) || c.is_ascii_digit());
     if joins(before) && !joins(after) && !inside_number && !minus {
         return PUNCTUATION;
     }
@@ -130,27 +145,22 @@ impl LineBreaks {
         ranks[n] = WORD;
 
         // A place inside a word, a hyphen included, must leave a few chars on each side.
-        let spaced = |i: usize| i == 0 || i == n || (ranks[i] == WORD && !hyphenated(&chars, i));
         let mut start = 0;
-        let mut weak = Vec::new();
         for end in 1..=n {
-            if !spaced(end) {
+            if end < n && (ranks[end] != WORD || hyphenated(&chars, end)) {
                 continue;
             }
             let mut last = end;
             while last > start && is_break_space(chars[last - 1]) {
                 last -= 1;
             }
-            for (i, &rank) in ranks.iter().enumerate().take(end).skip(start + 1) {
-                let inside = rank == PUNCTUATION || (rank == WORD && hyphenated(&chars, i));
+            for (i, rank) in ranks.iter_mut().enumerate().take(end).skip(start + 1) {
+                let inside = *rank == PUNCTUATION || (*rank == WORD && hyphenated(&chars, i));
                 if inside && (i - start < PIECE || last.saturating_sub(i) < PIECE) {
-                    weak.push(i);
+                    *rank = LETTER;
                 }
             }
             start = end;
-        }
-        for i in weak {
-            ranks[i] = LETTER;
         }
         Self { ranks }
     }
@@ -186,10 +196,8 @@ impl LineBreaks {
 fn hyphenated(chars: &[char], i: usize) -> bool {
     i >= 2
         && matches!(chars[i - 1], '-' | '\u{2010}')
-        && chars[i - 2].is_alphabetic()
-        && chars
-            .get(i)
-            .is_some_and(|c| c.is_alphabetic() && !ideographic(*c))
+        && letter(chars[i - 2])
+        && chars.get(i).is_some_and(|&c| letter(c) && !ideographic(c))
 }
 
 /// Largest `n` in `0..=count` for which `fits(n)` holds (`fits` must be monotone).
@@ -215,7 +223,7 @@ pub fn largest_fit(count: usize, guess: usize, fits: impl Fn(usize) -> bool) -> 
 /// The byte ranges of the lines of one paragraph, without the spaces they end with.
 /// `fits` says whether a piece of it is narrow enough; `split` is as in
 /// [`LineBreaks::end`]. An empty paragraph is one empty line.
-pub fn wrap(paragraph: &str, split: bool, fits: impl Fn(&str) -> bool) -> Vec<Range<usize>> {
+pub fn wrap(paragraph: &str, split: bool, fits: &dyn Fn(&str) -> bool) -> Vec<Range<usize>> {
     let breaks = LineBreaks::new(paragraph);
     let mut bytes: Vec<usize> = paragraph.char_indices().map(|(i, _)| i).collect();
     let n = bytes.len();

@@ -384,7 +384,7 @@ struct BubbleWidget {
 fn wrap(text: &str, width: f64, measure: impl Fn(&str) -> f64) -> Vec<String> {
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
-        let ranges = crate::line_break::wrap(paragraph, true, |s| measure(s) <= width);
+        let ranges = crate::line_break::wrap(paragraph, true, &|s| measure(s) <= width);
         lines.extend(ranges.into_iter().map(|r| paragraph[r].to_string()));
     }
     lines

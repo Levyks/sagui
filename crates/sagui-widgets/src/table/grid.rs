@@ -866,7 +866,7 @@ impl Inner {
         if wrap {
             for part in full.split('\n') {
                 let joined = crate::rich_text::collapsed(part);
-                let ranges = sagui_core::line_break::wrap(&joined, true, |s| measure(s) <= avail);
+                let ranges = sagui_core::line_break::wrap(&joined, true, &|s| measure(s) <= avail);
                 lines.extend(ranges.into_iter().map(|r| joined[r].to_string()));
             }
         } else {
