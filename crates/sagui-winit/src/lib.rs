@@ -1,101 +1,44 @@
 //! Cross-platform desktop and WebAssembly platform host for `sagui` via `winit`.
+// A build without a renderer for its target, such as `canvas` alone on a desktop,
+// still compiles, so that tests run there. Most of the host is then never reached.
+#![cfg_attr(
+    not(any(
+        feature = "sw",
+        all(feature = "gdi", windows),
+        all(feature = "d2d", windows),
+        feature = "wgpu",
+        all(feature = "canvas", target_arch = "wasm32"),
+    )),
+    allow(unused, unreachable_code)
+)]
 
 pub mod backend;
 #[cfg(all(feature = "sw", target_arch = "wasm32"))]
 mod canvas;
 #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
 pub mod dialogs;
-#[cfg(any(
-    feature = "sw",
-    all(feature = "gdi", windows),
-    all(feature = "d2d", windows),
-    feature = "wgpu",
-    all(feature = "canvas", target_arch = "wasm32"),
-))]
 mod files;
 #[cfg(all(test, windows, feature = "sw"))]
 mod hidden_windows;
-#[cfg(any(
-    feature = "sw",
-    all(feature = "gdi", windows),
-    all(feature = "d2d", windows),
-    feature = "wgpu",
-    all(feature = "canvas", target_arch = "wasm32"),
-))]
 mod input;
-#[cfg(any(
-    feature = "sw",
-    all(feature = "gdi", windows),
-    all(feature = "d2d", windows),
-    feature = "wgpu",
-    all(feature = "canvas", target_arch = "wasm32"),
-))]
 mod motion;
-#[cfg(any(
-    feature = "sw",
-    all(feature = "gdi", windows),
-    all(feature = "d2d", windows),
-    feature = "wgpu",
-    all(feature = "canvas", target_arch = "wasm32"),
-))]
 mod secondary;
-#[cfg(any(
-    feature = "sw",
-    all(feature = "gdi", windows),
-    all(feature = "d2d", windows),
-    feature = "wgpu",
-    all(feature = "canvas", target_arch = "wasm32"),
-))]
 mod today;
 #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
 pub mod tray;
-#[cfg(all(
-    any(
-        feature = "sw",
-        all(feature = "gdi", windows),
-        all(feature = "d2d", windows),
-        feature = "wgpu",
-        all(feature = "canvas", target_arch = "wasm32"),
-    ),
-    windows
-))]
+#[cfg(windows)]
 mod win32;
 
 pub use backend::RenderBackend;
 
 use backend::{RenderFrameTimings, WindowRenderer};
-#[cfg(all(
-    any(
-        feature = "sw",
-        all(feature = "gdi", windows),
-        all(feature = "d2d", windows),
-        feature = "wgpu",
-        all(feature = "canvas", target_arch = "wasm32"),
-    ),
-    not(target_arch = "wasm32")
-))]
+#[cfg(not(target_arch = "wasm32"))]
 use input::OsClipboard;
-#[cfg(any(
-    feature = "sw",
-    all(feature = "gdi", windows),
-    all(feature = "d2d", windows),
-    feature = "wgpu",
-    all(feature = "canvas", target_arch = "wasm32"),
-))]
 use input::{
     logical_point, map_ime, map_key, map_modifiers, map_mouse_button, map_touch_phase,
     resize_cursor, resize_direction_at, typed_text, update_ime_area, wheel_lines,
 };
-#[cfg(all(
-    any(
-        feature = "sw",
-        all(feature = "gdi", windows),
-        all(feature = "d2d", windows),
-        feature = "wgpu",
-        all(feature = "canvas", target_arch = "wasm32"),
-    ),
-    windows
-))]
+#[cfg(windows)]
 use win32::{
     apply_win11_backdrop, apply_win11_corner_preference, apply_win11_rounded_corners,
     install_win32_ctrl_c_handler,
@@ -110,13 +53,6 @@ use sagui_core::render::RenderList;
 use sagui_core::style::WindowBackdrop;
 use sagui_core::touch::TouchGesture;
 use sagui_core::tree::{ExternalPopupRequest, UiTree, WindowCommand};
-#[cfg(any(
-    feature = "sw",
-    all(feature = "gdi", windows),
-    all(feature = "d2d", windows),
-    feature = "wgpu",
-    all(feature = "canvas", target_arch = "wasm32"),
-))]
 use secondary::SecondaryWindow;
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -188,13 +124,6 @@ impl WinitPlatformHost {
     }
 }
 
-#[cfg(any(
-    feature = "sw",
-    all(feature = "gdi", windows),
-    all(feature = "d2d", windows),
-    feature = "wgpu",
-    all(feature = "canvas", target_arch = "wasm32"),
-))]
 impl PlatformHost for WinitPlatformHost {
     fn run(self, config: AppConfig, build_root: Option<RootBuilder>) {
         let backend_chain = match self.backend {
@@ -204,7 +133,9 @@ impl PlatformHost for WinitPlatformHost {
                 let chain = RenderBackend::fallback_chain();
                 assert!(
                     !chain.is_empty(),
-                    "at least one sagui-winit render backend feature must be enabled"
+                    "sagui has no renderer for this target in this build: enable one of the \
+                     features sw, gdi, d2d or wgpu (gdi and d2d are for Windows, canvas is \
+                     for the browser only)"
                 );
                 chain
             }
@@ -236,13 +167,6 @@ impl PlatformHost for WinitPlatformHost {
     }
 }
 
-#[cfg(any(
-    feature = "sw",
-    all(feature = "gdi", windows),
-    all(feature = "d2d", windows),
-    feature = "wgpu",
-    all(feature = "canvas", target_arch = "wasm32"),
-))]
 struct TrayPopupWindow {
     schedule: FrameSchedule,
     window: Arc<Window>,
@@ -256,13 +180,6 @@ struct TrayPopupWindow {
     a11y_adapter: accesskit_winit::Adapter,
 }
 
-#[cfg(any(
-    feature = "sw",
-    all(feature = "gdi", windows),
-    all(feature = "d2d", windows),
-    feature = "wgpu",
-    all(feature = "canvas", target_arch = "wasm32"),
-))]
 pub(crate) struct WinitAppHandler {
     /// The app's choice, over the system setting.
     reduced_motion: Option<bool>,
@@ -333,16 +250,7 @@ pub(crate) struct WinitAppHandler {
     pub(crate) modifiers: Modifiers,
 }
 
-#[cfg(all(
-    feature = "a11y",
-    any(
-        feature = "sw",
-        all(feature = "gdi", windows),
-        all(feature = "d2d", windows),
-        feature = "wgpu",
-        all(feature = "canvas", target_arch = "wasm32"),
-    )
-))]
+#[cfg(feature = "a11y")]
 fn handle_auxiliary_a11y_event(
     adapter: &mut accesskit_winit::Adapter,
     tree: &mut UiTree,
@@ -363,13 +271,6 @@ fn handle_auxiliary_a11y_event(
     }
 }
 
-#[cfg(any(
-    feature = "sw",
-    all(feature = "gdi", windows),
-    all(feature = "d2d", windows),
-    feature = "wgpu",
-    all(feature = "canvas", target_arch = "wasm32"),
-))]
 #[derive(Default)]
 struct FrameSchedule {
     occluded: bool,
@@ -377,13 +278,6 @@ struct FrameSchedule {
     deadline: Option<Instant>,
 }
 
-#[cfg(any(
-    feature = "sw",
-    all(feature = "gdi", windows),
-    all(feature = "d2d", windows),
-    feature = "wgpu",
-    all(feature = "canvas", target_arch = "wasm32"),
-))]
 impl FrameSchedule {
     fn reset(&mut self, tree: &mut UiTree, window: &Window, occluded: bool) {
         *self = Self {
@@ -437,13 +331,6 @@ impl FrameSchedule {
     }
 }
 
-#[cfg(any(
-    feature = "sw",
-    all(feature = "gdi", windows),
-    all(feature = "d2d", windows),
-    feature = "wgpu",
-    all(feature = "canvas", target_arch = "wasm32"),
-))]
 impl WinitAppHandler {
     fn new(
         config: AppConfig,
@@ -1168,13 +1055,6 @@ impl WinitAppHandler {
     }
 }
 
-#[cfg(any(
-    feature = "sw",
-    all(feature = "gdi", windows),
-    all(feature = "d2d", windows),
-    feature = "wgpu",
-    all(feature = "canvas", target_arch = "wasm32"),
-))]
 impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.initialized {
@@ -1918,13 +1798,6 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
     }
 }
 
-#[cfg(any(
-    feature = "sw",
-    all(feature = "gdi", windows),
-    all(feature = "d2d", windows),
-    feature = "wgpu",
-    all(feature = "canvas", target_arch = "wasm32"),
-))]
 impl WinitAppHandler {
     fn process_window_commands(&mut self, event_loop: &ActiveEventLoop) -> bool {
         let new_windows = self.tree.take_new_window_requests();
@@ -1944,13 +1817,6 @@ impl WinitAppHandler {
     }
 }
 
-#[cfg(any(
-    feature = "sw",
-    all(feature = "gdi", windows),
-    all(feature = "d2d", windows),
-    feature = "wgpu",
-    all(feature = "canvas", target_arch = "wasm32"),
-))]
 fn drain_window_commands(
     tree: &mut UiTree,
     window: Option<&Window>,
@@ -2047,5 +1913,25 @@ mod theme_tests {
         tree.process_reactive_updates();
         assert_eq!(tree.theme(), base.light());
         assert!(!tree.follows_system_theme());
+    }
+}
+
+#[cfg(all(
+    test,
+    not(any(
+        feature = "sw",
+        all(feature = "gdi", windows),
+        all(feature = "d2d", windows),
+        feature = "wgpu",
+        all(feature = "canvas", target_arch = "wasm32"),
+    ))
+))]
+mod no_renderer {
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "sw, gdi, d2d or wgpu")]
+    fn starting_a_window_says_which_features_bring_a_renderer() {
+        WinitPlatformHost::new().run(AppConfig::default(), None);
     }
 }
