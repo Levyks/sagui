@@ -1,10 +1,271 @@
-# Moving from the index controls to 0.5
+# Migrating from 0.4 to 0.5
 
-0.5 removes `combo_box`, `list_box`, `grid_view` and `tree_view`, replaced by `select`, `list`, `table` and `tree`. The new controls share one idea: your items stay yours, each has a key, and selections are keys rather than positions. Sources are signals or memos of a `Vec`, or a `remote` loader. A fixed list of strings becomes `signal(vec![…])`.
+For an application on 0.4.1. Read the checklist, then search [the table](#compile-errors-by-old-name) for each name the compiler complains about. The [silent changes](#what-changes-without-a-compile-error) are the ones the compiler will not tell you about.
 
-Keys must be unique. If labels repeat, give each item an id: `labels.into_iter().enumerate()` and use `.0` as the key.
+`text` blocks are 0.4.1 code, compiled once against 0.4.1. `rust` blocks are compiled and run by `crates/sagui/tests/migration_05.rs`.
 
-The code here is compiled and run by `crates/sagui/tests/migration_05.rs`. The few things that work differently are listed [at the end](#what-is-not-the-same).
+## Checklist
+
+1. Set `sagui` and any `sagui-*` dependency to `0.5`. The minimum Rust version is unchanged.
+2. Fix the theme: `from_seed`, `Theme::dark()` and the flat colour fields are gone.
+3. Replace `combo_box`, `list_box`, `grid_view`, `tree_view`, `segmented_control` and the `table` column methods.
+4. Give `toast_host` a `toasts()` queue.
+5. Annotate validation closures that return `Err("…".into())`.
+6. Set `.range(…)` on every `number_input` that relied on 0 to 100.
+7. Run your tests, then update pixel snapshots: sizes and colours changed throughout.
+8. Try the app: tooltips, the required marker and Tab order changed.
+
+## Compile errors by old name
+
+| 0.4.1 | 0.5 |
+| --- | --- |
+| `accent`, `text`, `border`, … on `Theme` | [theme fields](#theme) |
+| `AppConfig { … }` literal | add `..AppConfig::default()`; `theme` is a `ThemeSource` (`theme.into_theme_source()`) |
+| `BuiltInAccent` | `Accent`; `Terracotta` is `Accent::Custom(color)` |
+| `Button::style(\|theme, flags\| …)` | `.style(\|style, theme, flags\| …)`; `style` is the finished one |
+| `combo_box`, `ComboBox` | [`select`](#combo_box-to-select) |
+| `Cx::open_child_popup`, `popup_depth`, `trim_popups`; `UiTree::open_popup_for`, `trim_popups` | `Cx::popup(…)` and the returned `PopupHandle`; see [popups](popups.md) |
+| `DataObject` in `Event::DragOver`, `Drop` | `DragEvent`; see [drag and drop](drag-and-drop.md) |
+| `Err("…".into())` in `.validate` or `ValidatedSignal::new`, error E0283 | drop `.into()`: `Err("…")` |
+| `Event`, `PendingAction`, `ExternalPopupRequest` exhaustive `match` | new variants; add a `_` arm. `ExternalPopupRequest::Open` lost `keep_depth`, `Trim` is gone |
+| `FontWeight` exhaustive `match` | new `Semibold` |
+| `grid_view`, `GridView`, `GridColumn`, `SortDirection` | [`table`](#grid_view-to-table) |
+| `ItemsSelectionMode`, `ItemsView`, `SelectionSet` | [signals you own](#shared-types) |
+| `list(…).row(…)` | [`.item(…)`](#table-list-and-select) |
+| `list(…).column…` | `table(…)`; `list` is no longer a table |
+| `list_box`, `ListBox` | [`list`](#list_box-to-list) |
+| `LocaleFormats { … }` literal | add `weekday_names`, `long_date`, `hour12`, `day_periods` |
+| `MenuItem::Action { … }` pattern | add `..`; new `danger`, and `icon` is an `ItemIcon` |
+| `number_input(…).on_change` | the closure takes the value's own type |
+| `sagui_widgets::metrics` | `theme.metrics`, `theme.typography` |
+| `segmented_control`, `SegmentedControl` | [`segmented`](#segmented) |
+| `Select::selection` | `.selected` |
+| `Table::column`, `column_text`, `column_view`, `cell_view`, `column_width`, `sort_by`, `row` | [`Column` values](#table-list-and-select) |
+| `Table::multi_selection` | `.selected_many` |
+| `Table::selection(signal(Option<K>))` | `.selected`; `.selection` now takes a `TableSelection<K>` |
+| `Theme::dark()`, `Theme::light()` | `Theme::indigo().dark()`, `.light()` |
+| `Theme { … }` literal, `Theme: Eq` | a preset with `.configure(…)`; `Theme` is only `PartialEq` |
+| `Theme::from_seed`, `ThemeSeed`, `ThemeVariant` | [presets and modifiers](#theme) |
+| `toast_host(signal(None::<String>), …)` | [`toast_host(toasts(), …)`](#toasts) |
+| `tree_view`, `TreeView`, `TreeNode`, `TreeLoadCompletion` | [`tree`](#tree_view-to-tree) |
+| `TreeLayoutCx::theme()` by value | returns `&Theme`; copy with `*cx.theme()` |
+| `TreeRow { … }` literal | new `checked_count`, `leaf_count` |
+| `ValidationError` pattern or literal | `#[non_exhaustive]`, no constant patterns |
+| `tiny_gdi` `draw_text_styled`, `measure_text_styled` | the weight is a `u16` (400, 700), not a `bool` |
+
+A widget of your own needs no new methods: every hook added to `Widget` has a default. Drag events, `Event::LongPress` and file events reach it only after `tree.use_drag_and_drop()`, or once any view in the app uses drag and drop. A form field wrapper should forward the new hooks, such as `focus_left` and `child_paint_offset`, to the widget it wraps.
+
+## Theme
+
+```text
+let theme = signal(Theme::from_seed(
+    ThemeVariant::Dark,
+    ThemeSeed::from_accent(BuiltInAccent::Teal),
+));
+App::new().theme(theme);
+theme.update(|t| {
+    t.window_bg = t.surface_alt_bg;
+    t.accent_text = t.accent;
+    t.radius = 4;
+    t.body_size = 16;
+    t.control_height = 28;
+});
+button("Flat").style(|theme, _flags| ButtonStyle {
+    background: theme.surface_bg,
+    foreground: theme.danger,
+    border: None,
+    radius: 0.0,
+});
+```
+
+```rust
+fn theming() {
+    let theme = signal(Theme::indigo().dark().accent(Accent::Teal));
+    let _ = App::new().theme(theme);
+    theme.update(|t| {
+        t.colors.window = t.colors.hover;
+        t.colors.on_accent = t.colors.accent;
+        t.metrics.radius = 4.0;
+        t.typography.body.size = 16.0;
+        t.metrics.control_height = 28.0;
+    });
+    let _ = Theme::indigo().dark();
+    let _ = Theme::indigo().light();
+}
+
+fn styled() -> impl View {
+    button("Flat").style(|_, theme, _flags| ButtonStyle {
+        background: theme.colors.surface,
+        foreground: theme.colors.danger,
+        border: None,
+        radius: 0.0,
+    })
+}
+```
+
+| 0.4.1 field | 0.5 |
+| --- | --- |
+| `window_bg`, `surface_bg`, `surface_alt_bg` | `colors.window`, `colors.surface`, `colors.hover` |
+| `text`, `muted_text` | `colors.text`, `colors.muted` |
+| `border` | `colors.field` (inputs, buttons), `colors.control` (checks), `colors.hairline` (containers) |
+| `divider` | `colors.hairline` |
+| `accent`, `accent_text`, `accent_ink` | `colors.accent`, `colors.on_accent`, `colors.accent_ink` |
+| `accent_hover`, `accent_pressed` | `colors.primary_hover`, `colors.primary_pressed` (the main button is `colors.primary`) |
+| `disabled_bg` | `colors.disabled_fill` |
+| `scrollbar_thumb`, `scrollbar_track` | `colors.scrollbar` (the thumb; the track is not a token) |
+| `selection`, `selection_inactive`, `track`, `focus_ring`, `danger`, `success`, `warning` | the same names under `colors` |
+| `control_height`, `radius` | `metrics.control_height`, `metrics.radius` (`f32`); `.radius(…)` and `.density(…)` set the related sizes together |
+| `spacing` | `metrics.gap_label`, `gap_field`, `gap_section` |
+| `body_size` | `typography.body.size` |
+
+See [theming](theming.md).
+
+## Table, list and select
+
+```text
+table(fruits, |f| f.id)
+    .column("Name", |f| f.name.clone())
+    .column_width(60)
+    .sort_by(|a, b| a.id.cmp(&b.id))
+    .column_view("Size", |f| label(if f.big { "big" } else { "small" }))
+    .multi_selection(many);
+list(fruits, |f| f.id).row(|f| label(f.name.clone()));
+select(fruits, |f| f.id).label(|f| &f.name).selection(chosen);
+```
+
+```rust
+fn columns(many: Signal<HashSet<u32>>) -> impl View {
+    table(fruits(), |f| f.id)
+        .columns([
+            Column::text("Name", |f: &Fruit| &f.name)
+                .width(60)
+                .sort_by(|a, b| a.id.cmp(&b.id)),
+            Column::view("Size", |row: Row<Fruit>| {
+                label(move || row.with(|f| f.big).to_string())
+            }),
+        ])
+        .selected_many(many)
+}
+
+fn rows() -> impl View {
+    list(fruits(), |f| f.id)
+        .label(|f| &f.name)
+        .item(|row| label(move || row.with(|f| f.name.clone())))
+}
+
+fn chosen(value: Signal<Option<u32>>) -> impl View {
+    select(fruits(), |f| f.id)
+        .label(|f| &f.name)
+        .selected(value)
+}
+```
+
+A column takes what was said about "the previous column" as its own methods. In a list's `.item`, the closure runs once per row and reads the item through `Row<T>`, so read it inside a closure to follow edits. Keep `.label(…)`: it names the row.
+
+## Toasts
+
+```text
+toast_host(
+    message,
+    button("Save").on_click(move || message.set(Some("Saved".into()))),
+)
+```
+
+```rust
+fn toast(messages: Toasts) -> impl View {
+    toast_host(
+        messages,
+        button("Save").on_click(move || {
+            messages.success("Saved");
+        }),
+    )
+}
+```
+
+Toasts queue up, three at a time, and go away by themselves. `.persistent()` keeps one until closed.
+
+## Segmented
+
+```text
+segmented_control(period, ["Day", "Week", "Month"])
+```
+
+```rust
+fn view_switch(period: Signal<usize>) -> impl View {
+    const NAMES: [&str; 3] = ["Day", "Week", "Month"];
+    segmented([0, 1, 2], period).label(|i| NAMES[*i])
+}
+```
+
+The value is any `Clone + PartialEq + Default` type, not only a position. Without `.label(…)` the segments show no text.
+
+## Number input and validation
+
+```text
+number_input(volume); // 0 to 100 unless said otherwise
+text_input(name).validate(|s| {
+    if s.is_empty() {
+        Err("Enter a name".into())
+    } else {
+        Ok(())
+    }
+});
+```
+
+```rust
+fn volume(value: Signal<f64>) -> impl View {
+    number_input(value).range(0.0, 100.0)
+}
+
+fn name_field(name: Signal<String>) -> impl View {
+    text_input(name).label("Name").validate(|s| {
+        if s.is_empty() {
+            Err("Enter a name")
+        } else {
+            Ok(())
+        }
+    })
+}
+```
+
+A rule may return any error that converts into `ValidationError`: a `&str`, a `String` or a `Message`.
+
+## What changes without a compile error
+
+| Area | 0.4.1 | 0.5 |
+| --- | --- | --- |
+| Look | blue accent | the indigo theme; `Theme::windows()` is the blue one. Sizes and fonts differ, so pixel snapshots fail. |
+| Theme mode | | `.dark()` or `.light()` keeps that mode on any system; see [theming](theming.md#applying-it). Colour edits made with `configure` are lost when the mode changes. |
+| Number input | range 0 to 100; a value outside was shown clamped | no range; a value outside a range you set is shown as it is, with an error. `.clamp(true)` clamps. Thousands are grouped. |
+| Required fields | `Name *` | `Name (required)`, in the app's language |
+| Tooltips | `.tooltip()` appeared at once as an inverted box | a card after 500 ms, at once on a neighbour; also the node's description |
+| Field buttons, colour field, calendar days | acted on press | act on release, like other buttons |
+| `select` | removing the chosen item cleared the selection | the key stays; check it still exists before using it. `list` and `table` still clear it. |
+| Dialogs | | stay open when the window loses focus |
+| Menus | the bar could not be focused | the menu bar is a Tab stop |
+| Navigation pane | | one Tab stop; arrows move inside it |
+| Animation | | hover, switches, expanders and tree branches move. `App::reduced_motion(true)` stops it; Windows, macOS and the web follow the system. |
+
+In tests:
+
+- A checkable menu item has the role `MenuItemCheckBox`, so `ui.menu_item(…)` does not find it: use `ui.by_role(Role::MenuItemCheckBox)`.
+- A tooltip needs `advance_time(Duration::from_millis(500))` before it is visible.
+- Headless tests run with reduced motion; `TestApp::builder().reduced_motion(false)` to step through a transition.
+
+## Worth adopting
+
+- `App::theme((light, dark))`, `Accent` and `.density(…)`: [theming](theming.md).
+- `select` with `.search()`, chips and groups; `table` with footers, editors, grouping and copy; `list` sections; `tree` checkboxes and filter: [data controls](data-controls.md), [tree](tree.md).
+- `remote(…)` sources with loading, empty and failed states.
+- `dialog`, `toasts` with actions, `command_palette`: [popups](popups.md).
+- Drag and drop between views and from the file manager: [drag and drop](drag-and-drop.md).
+- `time_input`, `date_range_picker`, typed `date_picker` (optional `chrono` feature): [forms](forms.md).
+- Icons (`icons` feature), `badge`, `breadcrumbs`, `empty_state`, `skeleton`: [icons](icons.md).
+- `ui_dispatcher` and `debounce` for work off the UI thread and typing delays.
+
+# The removed controls
+
+`combo_box`, `list_box`, `grid_view` and `tree_view` held strings and positions. The new controls keep your items, each with a key, and select by key. Sources are signals or memos of a `Vec`, or a `remote` loader. A fixed list of strings becomes `signal(vec![…])`, or `select_of(…)`. Keys must be unique: if labels repeat, use `labels.into_iter().enumerate()` and `.0` as the key.
 
 ## `combo_box` to `select`
 
@@ -16,6 +277,13 @@ The code here is compiled and run by `crates/sagui/tests/migration_05.rs`. The f
 | `.width(w)` | `.width(w)` |
 | `.editable(true)` | `.search()`: typing filters, Enter chooses the highlighted match. Leaving the field does not choose a fully typed name. |
 | `.item_formatter(\|index, label\| …)` | `.format_label(\|item\| …)`; put a position in the item if the text needs it |
+
+```text
+combo_box(chosen, names) // chosen: a position, names: Vec<String>
+    .editable(true)
+    .item_formatter(|_, name| format!("Fruit: {name}"))
+    .width(220.0)
+```
 
 ```rust
 fn after(chosen: Signal<Option<u32>>) -> impl View {
@@ -42,6 +310,15 @@ fn after(chosen: Signal<Option<u32>>) -> impl View {
 | `ItemsSelectionMode::Multiple` (a click toggles) | `.selected_many(…)` with `.checkboxes()`: a click, tap or Space ticks a row, Shift takes a range |
 | `.multi_selection(SelectionSet)` | `.selected_many(HashSet)` or `.selected_many(Vec)`; `.selected(…)` beside it follows the last chosen key, the old `primary` |
 | `.row_painter(\|cx, index, label, rect, selected, hovered\| …)` | `.item(\|row\| …)` with any view, such as `custom_paint`. The list paints selection and hover behind it. The view is not told about hover; for selection, read your own signal. |
+
+```text
+list_box(chosen, names)
+    .row_heights(|i, _| if i == 1 { 48.0 } else { 28.0 })
+    .size(240, 200);
+list_box(chosen, names)
+    .selection_mode(ItemsSelectionMode::Multiple)
+    .multi_selection(many); // SelectionSet
+```
 
 ```rust
 fn after(chosen: Signal<Option<u32>>) -> impl View {
@@ -104,6 +381,16 @@ fn painted_after() -> impl View {
 | `SortDirection` | `TableState::sort()` and `set_sort(…)` |
 | numbers sort as numbers in text cells | the same for `Column::text` |
 | striped rows | `.row_lines()` draws lines between rows; there are no stripes |
+
+```text
+grid_view(
+    vec![GridColumn::new("Name", 140.0), GridColumn::new("Count", 90.0)],
+    rows, // Vec<Vec<String>>
+    chosen,
+)
+.reorderable_columns(true)
+.size(320, 200)
+```
 
 ```rust
 fn after(chosen: Signal<Option<String>>) -> impl View {
@@ -187,6 +474,18 @@ See [tree.md](tree.md) for checkboxes, filtering and icons.
 | `.size(w, h)` | `.size(w, h)` |
 | `.node_painter(\|cx, id, label, depth, rect, selected\| …)` | `.row(\|row: TreeRow<K>\| …)` replaces the label and gets depth and selection; `.trailing(…)` adds to the end. The tree keeps drawing indent, chevron and background. |
 
+```text
+let roots = signal(vec![TreeNode::group(
+    "root",
+    "Root",
+    vec![TreeNode::leaf("a", "A"), TreeNode::lazy("b", "B")],
+)
+.expanded(true)]);
+tree_view(chosen, roots)
+    .on_expand(|id| Some(vec![TreeNode::leaf(format!("{id}/leaf"), "Leaf")]))
+    .size(260, 200)
+```
+
 ```rust
 fn after(
     chosen: Signal<Option<&'static str>>,
@@ -230,4 +529,4 @@ fn lazy() -> impl View {
 - **Stale loads.** `TreeLoadCompletion::generation` and `is_current` have no equivalent. `TreeLoad::complete` returns `false` for a stale answer, but you cannot ask before doing the work.
 - **Editable combo box.** `.editable(true)` chose an item whose name was typed in full when the field lost focus. `select(…).search()` chooses only on Enter or a click.
 - **`sagui_widgets::metrics`.** Its `CONTROL_FONT_SIZE` and `CONTROL_PADDING_Y` served the old controls. Take sizes from the theme: `theme.metrics.control_height` and `theme.typography`.
-- **Tabs.** `tab_control` is not a data control and is unchanged.
+- **Tabs.** `tab_control` is not a data control and stays.
