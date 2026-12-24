@@ -374,6 +374,10 @@ impl Transition {
 /// Rows are known by their index in the final layout, and distances are in DIPs.
 /// Paint moved rows clipped to below the top of row `first`: the block down to
 /// [`RevealFrame::shown`] below it, the rows after the block from there on.
+///
+/// While a block opens, the rows after it are drawn higher than they were laid
+/// out, so paint the ones that were in view before it opened as well as the ones
+/// in view now.
 #[derive(Debug, Default)]
 pub struct RowReveal {
     slide: Transition,
