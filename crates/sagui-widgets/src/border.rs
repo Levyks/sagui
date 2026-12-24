@@ -109,6 +109,9 @@ impl<C: View> View for Border<C> {
 }
 
 impl Widget for BorderWidget {
+    fn prefers_fill_width(&self) -> bool {
+        self.themed_surface
+    }
     fn measure(
         &mut self,
         cx: &mut TreeLayoutCx<'_>,

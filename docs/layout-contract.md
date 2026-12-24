@@ -116,14 +116,18 @@ classic WPF anti-pattern, faithfully inherited. Correct structures:
 The overflow diagnostic flags this mistake immediately — the viewer's own bounds
 escape the stack, so `overflow: N` goes red.
 
-### Wrapping in a scroll viewer
+### Columns, rows and scrolling in 0.4
 
-In 0.3 both axes default to automatic scrolling. The viewer measures content
-with unlimited width, so text has no width at which to wrap. Give the viewer
-a bounded viewport and disable horizontal scrolling for documents and forms.
+A column defaults to natural width for buttons and labels. Inputs, cards, data controls and tracks prefer to fill the offered width. Use `.fill_width()` or `.hug_width()` for one child, `.align(Alignment::Start)` to opt into intrinsic widths throughout, and `.stretch()` to fill every slot. An explicit frame width is applied inside the slot. `.align_self(horizontal, vertical)` positions a framed view in its slot.
+
+A bounded stack first measures non-flex children, padding and gaps. It divides remaining space by positive `.flex(weight)`, freezing children at their minimums or maximums and redistributing leftover space. If the minima cannot fit, the overflow is visible to diagnostics. On an unbounded axis each child uses its natural size. A collapsed child has no gap. A visible zero-sized child still participates.
 
 ```rust
-scroll_viewer(text_block("Help text").wrapping(TextWrapping::Wrap))
-    .horizontal_scrollbar(ScrollBarVisibility::Disabled)
-    .height(180.0)
+col![
+    text("Settings").heading(),
+    scroll(text("Long help text").wrap()).flex(1),
+    row![spacer(), button("Save")].fill_width(),
+].gap(12).padding(16)
 ```
+
+Scrolling is vertical by default. Use `.horizontal()` for a single horizontal axis or `.both_axes()` for a canvas. Each enabled scroll axis offers unlimited space to its child.

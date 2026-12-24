@@ -8,8 +8,8 @@
 | --- | --- |
 | Baseline | `ccc0b797f49abdec7749047e07867c4cd088a1ea` on `main`, workspace 0.3.3, Rust 1.92 minimum |
 | Active release | 0.4.0 |
-| Next action | A04, L01–L03. Flex, width policies and vertical scrolling. |
-| Last verified task | A02 A03 A06 A08 |
+| Next action | S01–S12. Semantics, headless driver and pixels. |
+| Last verified task | L01 L02 L03 |
 | Open blockers | None recorded. Record unavailable targets and unverified behavior here as discovered. |
 
 **After a context reset**, read this file, check `git status --short --branch` and `git log -3 --oneline`, and inspect the current diff before resuming. Preserve unrelated work. The initial checkout had untracked `design/`, `review/` and `framework-bench/`. The plan is self-contained. Older reviews describe earlier revisions. Recheck claims before acting. The optional `design/0.4/` renders and patches are experiments, never a patch queue to apply blindly.
@@ -29,6 +29,7 @@
 | 0.3.4 | P23 P24 | 231 workspace tests incl. wgpu passed. All matrix checks passed on Windows x64 and wasm32 build. Isolated consumer and guide passed. Compared eight 125% renders and corrected multiline detail and column widths. Assembled 10 archives offline without lockfile, inspected contents and dependency order. No publication. | 0.4.0 foundations. Implement ownership, composition and testable consumer examples. |
 | 0.4.0 | R01 R02 R03 R06 | Local v0.3.4 at 4cb0c53. 17 core, 190 headless, two compile-fail doctests and examples passed. Auto ownership covers App, dynamic, keyed and page factories. Use ReactiveScope::run outside a mounted builder. Bounded and coalescing senders use an explicit UiDispatcher. | A02–A09. Composition, modifiers and public vocabulary. |
 | 0.4.0 | A02 A03 A06 A08 | All-target workspace check, 190 headless and 3 facade composition tests passed. 33 heterogeneous children tested for grid, column and dock. Rust built-in column! causes ambiguity with a glob, so prelude exports col! and the full macro is sagui::column!. | A04, L01–L03. Flex, width policies and vertical scrolling. |
+| 0.4.0 | L01 L02 L03 | 6 downstream composition and 190 headless tests passed. Flex respects minima, fixed footer and gaps. Tested explicit horizontal/two-axis modes and wrapping. Documented bounded and intrinsic behavior. | S01–S12. Semantics, headless driver and pixels. |
 
 ## 0.3.4 — Compatible corrections
 
@@ -140,9 +141,9 @@ On Windows, check each of `winit,sw`, `winit,gdi`, `winit,d2d` and `winit,wgpu` 
 
 ### Layout, theme and widget appearance
 
-- [ ] **L01** Specify per-axis hug, fill and fixed size behavior plus min/max, alignment and explicit overrides. Prefer natural buttons, labels and checkboxes, and filling inputs, cards, tracks and data views in bounded columns. Document behavior when offered infinite space. Keep intrinsic measurement and avoid full-width buttons by accident.
-- [ ] **L02** Implement `spacer()` and weighted `.flex(n)` on both axes. Allocate remaining bounded space after fixed content, padding and gaps. Handle hidden children, minimums, insufficient space and unbounded axes explicitly. Test a fixed toolbar, scrolling body and fixed footer without hard-coded heights.
-- [ ] **L03** Make `scroll(content)` vertical-only by default. Provide explicit horizontal and two-axis modes. Keep finite width for wrapped text, correct scrollbars, wheel/touch routing, keyboard reveal and physical pixel alignment. Test nested scrolling and size changes at fractional DPI.
+- [x] **L01** Specify per-axis hug, fill and fixed size behavior plus min/max, alignment and explicit overrides. Prefer natural buttons, labels and checkboxes, and filling inputs, cards, tracks and data views in bounded columns. Document behavior when offered infinite space. Keep intrinsic measurement and avoid full-width buttons by accident.
+- [x] **L02** Implement `spacer()` and weighted `.flex(n)` on both axes. Allocate remaining bounded space after fixed content, padding and gaps. Handle hidden children, minimums, insufficient space and unbounded axes explicitly. Test a fixed toolbar, scrolling body and fixed footer without hard-coded heights.
+- [x] **L03** Make `scroll(content)` vertical-only by default. Provide explicit horizontal and two-axis modes. Keep finite width for wrapped text, correct scrollbars, wheel/touch routing, keyboard reveal and physical pixel alignment. Test nested scrolling and size changes at fractional DPI.
 - [ ] **L04** Exercise grid auto/star tracks and spans, wrap panels, splitters, cards, long tab strips and narrow forms. Keep text and controls usable at small sizes. Verify paint, hit testing, clips and overflow diagnostics agree.
 - [ ] **L05** Replace unused string stylesheets with typed widget variants, reusable style functions, `.style(|theme, state| …)` and scoped theme overrides. Specify precedence and layout versus paint invalidation. Include migration examples for class-based code and custom widgets.
 - [ ] **L06** Separate accent fill, foreground, ink and tint from surfaces, borders, dividers, tracks, focus, disabled, active/inactive selection and status colors. Add spacing, radii, type scale, control height and compact/comfortable/touch density. Check text contrast across normal, hover, pressed, selected and custom seed states.

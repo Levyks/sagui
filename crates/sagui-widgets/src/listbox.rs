@@ -95,7 +95,7 @@ impl ListBox {
         let (width, height) = (width.into(), height.into());
         self.width = width;
         self.height = height;
-        self
+        self.hug_width()
     }
 
     pub fn selection_mode(mut self, mode: ItemsSelectionMode) -> Self {
@@ -372,6 +372,9 @@ impl ListBoxWidget {
 }
 
 impl Widget for ListBoxWidget {
+    fn prefers_fill_width(&self) -> bool {
+        true
+    }
     fn localization_changed(&mut self, localization: &Localization) {
         if !self.localized_items.is_empty() {
             self.items.signal().set(

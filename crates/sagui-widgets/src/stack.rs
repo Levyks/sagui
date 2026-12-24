@@ -24,6 +24,7 @@ pub struct StackPanel<C> {
     orientation: ReactiveProp<Orientation>,
     spacing: ReactiveProp<f64>,
     padding: ReactiveProp<Insets>,
+    explicit_alignment: bool,
     align: ReactiveProp<Alignment>,
     background: ReactiveProp<Option<Color>>,
     children: C,
@@ -36,6 +37,7 @@ pub fn vstack<C: ViewTuple>(children: C) -> StackPanel<C> {
         orientation: ReactiveProp::Static(Orientation::Vertical),
         spacing: ReactiveProp::Static(0.0),
         padding: ReactiveProp::Static(Insets::ZERO),
+        explicit_alignment: false,
         align: ReactiveProp::Static(Alignment::Start),
         background: ReactiveProp::Static(None),
         children,
@@ -49,6 +51,7 @@ pub fn hstack<C: ViewTuple>(children: C) -> StackPanel<C> {
         orientation: ReactiveProp::Static(Orientation::Horizontal),
         spacing: ReactiveProp::Static(0.0),
         padding: ReactiveProp::Static(Insets::ZERO),
+        explicit_alignment: false,
         align: ReactiveProp::Static(Alignment::Start),
         background: ReactiveProp::Static(None),
         children,
@@ -79,6 +82,7 @@ impl<C> StackPanel<C> {
 
     /// Sets cross-axis alignment (`Start`, `Center`, `End`, or `Stretch`).
     pub fn align(mut self, align: impl IntoReactive<Alignment>) -> Self {
+        self.explicit_alignment = true;
         self.align = align.into_reactive();
         self
     }
@@ -98,6 +102,7 @@ struct StackPanelWidget {
     orientation: Orientation,
     spacing: f64,
     padding: Insets,
+    explicit_alignment: bool,
     align: Alignment,
     background: Option<Color>,
     child_sizes: Vec<Size>,
@@ -124,6 +129,7 @@ impl<C: ViewTuple> View for StackPanel<C> {
                     orientation: Orientation::Vertical,
                     spacing: 0.0,
                     padding: Insets::ZERO,
+                    explicit_alignment: self.explicit_alignment,
                     align: Alignment::Start,
                     background: None,
                     child_sizes: Vec::new(),
@@ -172,29 +178,67 @@ impl Widget for StackPanelWidget {
         let mut main_axis = 0.0_f64;
         let mut cross_axis = 0.0_f64;
 
-        let mut seen = false;
-        for &child in children {
-            let size = cx.measure_child(child, child_constraints);
-            self.child_sizes.push(size);
+        let vertical = self.orientation == Orientation::Vertical;
+        let available = if vertical {
+            inner_max.height
+        } else {
+            inner_max.width
+        };
+        let mut flex = smallvec::SmallVec::<[(usize, f64, f64, f64); 4]>::new();
+        let mut participating = 0;
+        for (index, &child) in children.iter().enumerate() {
+            self.child_sizes.push(Size::ZERO);
             if !cx.participates(child) {
+                cx.measure_child(child, child_constraints);
                 continue;
             }
-            if seen {
+            participating += 1;
+            if participating > 1 {
                 main_axis += self.spacing;
             }
-            seen = true;
-            match self.orientation {
-                Orientation::Vertical => {
-                    main_axis += size.height;
-                    cross_axis = cross_axis.max(size.width);
-                }
-                Orientation::Horizontal => {
-                    main_axis += size.width;
-                    cross_axis = cross_axis.max(size.height);
-                }
+            let weight = cx.flex(child);
+            if weight > 0. && available.is_finite() {
+                let (min, max) = cx.flex_limits(child, vertical);
+                flex.push((index, weight, min, max));
+                continue;
+            }
+            let size = cx.measure_child(child, child_constraints);
+            self.child_sizes[index] = size;
+            if vertical {
+                main_axis += size.height;
+                cross_axis = cross_axis.max(size.width);
+            } else {
+                main_axis += size.width;
+                cross_axis = cross_axis.max(size.height);
             }
         }
 
+        // Freeze children that hit a limit and redistribute the remaining
+        // space among the rest. If minima cannot fit, report real overflow.
+        let mut weight = flex.iter().map(|f| f.1).sum::<f64>();
+        while !flex.is_empty() {
+            let unit = (available - main_axis).max(0.) / weight;
+            let freeze = flex
+                .iter()
+                .position(|&(_, w, min, _)| unit * w < min)
+                .or_else(|| flex.iter().position(|&(_, w, _, max)| unit * w > max))
+                .unwrap_or(flex.len() - 1);
+            let (index, w, min, max) = flex.swap_remove(freeze);
+            let allocation = (unit * w).clamp(min, max);
+            let mut limits = child_constraints;
+            if vertical {
+                limits.min.height = allocation;
+                limits.max.height = allocation;
+            } else {
+                limits.min.width = allocation;
+                limits.max.width = allocation;
+            }
+            let size = cx.measure_child(children[index], limits);
+            self.child_sizes[index] = size;
+            cross_axis = cross_axis.max(if vertical { size.width } else { size.height });
+            main_axis += allocation;
+            weight -= w;
+        }
         let content = match self.orientation {
             Orientation::Vertical => Size::new(cross_axis, main_axis),
             Orientation::Horizontal => Size::new(main_axis, cross_axis),
@@ -216,7 +260,12 @@ impl Widget for StackPanelWidget {
             let size = self.child_sizes.get(idx).copied().unwrap_or(Size::ZERO);
             let child_rect = match self.orientation {
                 Orientation::Vertical => {
-                    let (cx0, cw) = match self.align {
+                    let align = if !self.explicit_alignment && cx.preferred_fill_width(child) {
+                        Alignment::Stretch
+                    } else {
+                        self.align
+                    };
+                    let (cx0, cw) = match align {
                         Alignment::Start => (x, size.width),
                         Alignment::Center => {
                             (x + (inner_w - size.width).max(0.0) * 0.5, size.width)

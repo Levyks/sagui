@@ -277,12 +277,12 @@ pub fn scroll_viewer<C: View>(child: C) -> ScrollViewer<C> {
         scroll_step: 36.0,
         fixed_width: None,
         fixed_height: None,
-        h_vis: ScrollBarVisibility::Auto,
+        h_vis: ScrollBarVisibility::Disabled,
         v_vis: ScrollBarVisibility::Auto,
     }
 }
 
-impl<C> ScrollViewer<C> {
+impl<C: View> ScrollViewer<C> {
     pub fn background(mut self, color: Color) -> Self {
         self.background = Some(color);
         self
@@ -297,13 +297,22 @@ impl<C> ScrollViewer<C> {
         let (width, height) = (width.into(), height.into());
         self.fixed_width = Some(width);
         self.fixed_height = Some(height);
-        self
+        self.hug_width()
     }
 
     pub fn height(mut self, height: impl Into<f64>) -> Self {
         let height = height.into();
         self.fixed_height = Some(height);
         self
+    }
+
+    pub fn horizontal(self) -> Self {
+        self.horizontal_scrollbar(ScrollBarVisibility::Auto)
+            .vertical_scrollbar(ScrollBarVisibility::Disabled)
+    }
+    pub fn both_axes(self) -> Self {
+        self.horizontal_scrollbar(ScrollBarVisibility::Auto)
+            .vertical_scrollbar(ScrollBarVisibility::Auto)
     }
 
     pub fn horizontal_scrollbar(mut self, vis: ScrollBarVisibility) -> Self {
@@ -380,6 +389,9 @@ impl ScrollViewerWidget {
 }
 
 impl Widget for ScrollViewerWidget {
+    fn prefers_fill_width(&self) -> bool {
+        true
+    }
     fn hit_test_overlay(&self, bounds: Rect, pos: Point) -> bool {
         matches!(
             self.v_vis,

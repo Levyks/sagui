@@ -49,7 +49,7 @@ impl Slider {
 
     pub fn width(mut self, width: impl IntoReactive<f64>) -> Self {
         self.width = width.into_reactive().map(|width| width.max(0.0));
-        self
+        self.hug_width()
     }
 
     pub fn vertical(self) -> Self {
@@ -152,6 +152,9 @@ impl SliderWidget {
 }
 
 impl Widget for SliderWidget {
+    fn prefers_fill_width(&self) -> bool {
+        true
+    }
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
     }

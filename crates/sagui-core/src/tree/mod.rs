@@ -232,6 +232,33 @@ impl<'a> TreeLayoutCx<'a> {
         self.tree.measure_node(child, constraints)
     }
 
+    /// A flex weight only participates along a bounded main axis.
+    pub fn flex(&self, child: NodeId) -> f64 {
+        let w = self.tree.nodes[child].props.flex;
+        if w.is_finite() { w.max(0.) } else { 0. }
+    }
+    pub fn preferred_fill_width(&self, child: NodeId) -> bool {
+        let node = &self.tree.nodes[child];
+        node.props.width.is_none()
+            && node
+                .props
+                .fill_width
+                .unwrap_or_else(|| node.widget.as_ref().is_some_and(|w| w.prefers_fill_width()))
+    }
+    pub fn flex_limits(&self, child: NodeId, vertical: bool) -> (f64, f64) {
+        let p = &self.tree.nodes[child].props;
+        let (min, max, fixed, margin) = if vertical {
+            (p.min_height, p.max_height, p.height, p.margin.y_value())
+        } else {
+            (p.min_width, p.max_width, p.width, p.margin.x_value())
+        };
+        let lower = fixed.or(min).unwrap_or(0.) + margin;
+        (
+            lower,
+            (fixed.or(max).unwrap_or(f64::INFINITY) + margin).max(lower),
+        )
+    }
+
     /// Whether the child contributes to layout, including gaps between siblings.
     /// A visible child may legitimately measure to zero.
     pub fn participates(&self, child: NodeId) -> bool {
@@ -333,6 +360,11 @@ pub trait Widget: 'static {
     /// meant for content beneath them (equivalent to MewUI's `IsHitTestVisible`).
     fn hit_test_visible(&self) -> bool {
         true
+    }
+
+    /// Default width policy in a column without explicit alignment.
+    fn prefers_fill_width(&self) -> bool {
+        false
     }
 
     /// A collapsed control takes no space, including sibling spacing.

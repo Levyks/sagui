@@ -62,7 +62,7 @@ impl TextBox {
 
     pub fn width(mut self, width: impl IntoReactive<f64>) -> Self {
         self.width = width.into_reactive();
-        self
+        self.hug_width()
     }
 
     pub fn clearable(mut self, enabled: impl IntoReactive<bool>) -> Self {
@@ -143,6 +143,9 @@ impl TextBoxWidget {
 }
 
 impl Widget for TextBoxWidget {
+    fn prefers_fill_width(&self) -> bool {
+        true
+    }
     fn localization_changed(&mut self, localization: &Localization) {
         if let Some(key) = self.placeholder_key {
             localization.message(key).clone_into(&mut self.placeholder);

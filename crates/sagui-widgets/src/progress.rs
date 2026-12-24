@@ -36,7 +36,7 @@ impl ProgressBar {
 
     pub fn width(mut self, width: impl IntoReactive<f64>) -> Self {
         self.width = width.into_reactive().map(|width| width.max(0.0));
-        self
+        self.hug_width()
     }
 
     pub fn height(mut self, height: impl IntoReactive<f64>) -> Self {
@@ -94,6 +94,9 @@ impl View for ProgressBar {
 }
 
 impl Widget for ProgressBarWidget {
+    fn prefers_fill_width(&self) -> bool {
+        true
+    }
     fn reactive_invalidation(&self) -> sagui_core::tree::ReactiveInvalidation {
         if self.layout_changed {
             sagui_core::tree::ReactiveInvalidation::Layout

@@ -162,7 +162,7 @@ impl TreeView {
         let (width, height) = (width.into(), height.into());
         self.width = width;
         self.height = height;
-        self
+        self.hug_width()
     }
 
     pub fn multi_selection(mut self, sel: RwSignal<FxHashSet<String>>) -> Self {
@@ -391,6 +391,9 @@ impl TreeViewWidget {
 }
 
 impl Widget for TreeViewWidget {
+    fn prefers_fill_width(&self) -> bool {
+        true
+    }
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
     }

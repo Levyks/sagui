@@ -93,6 +93,21 @@ pub fn access_text(text: impl IntoTextSource) -> TextBlock {
 }
 
 impl TextBlock {
+    pub fn wrap(self) -> Self {
+        self.wrapping(TextWrapping::Wrap)
+    }
+    pub fn heading(self) -> Self {
+        self.font_size(18).bold()
+    }
+    pub fn title(self) -> Self {
+        self.font_size(24).bold()
+    }
+    pub fn caption(self) -> Self {
+        self.font_size(12)
+    }
+    pub fn code(self) -> Self {
+        self.monospace()
+    }
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
         self.font_size = size.into_reactive().map(|size| size.max(1.0));
         self

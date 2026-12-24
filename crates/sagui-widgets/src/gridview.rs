@@ -113,7 +113,7 @@ impl GridView {
         let (width, height) = (width.into(), height.into());
         self.width = width;
         self.height = height;
-        self
+        self.hug_width()
     }
 
     pub fn selection_mode(mut self, mode: ItemsSelectionMode) -> Self {
@@ -418,6 +418,9 @@ impl GridViewWidget {
 }
 
 impl Widget for GridViewWidget {
+    fn prefers_fill_width(&self) -> bool {
+        true
+    }
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
     }

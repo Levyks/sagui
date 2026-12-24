@@ -46,7 +46,7 @@ impl PasswordBox {
 
     pub fn width(mut self, width: impl IntoReactive<f64>) -> Self {
         self.width = width.into_reactive();
-        self
+        self.hug_width()
     }
 
     pub fn mask_char(mut self, ch: char) -> Self {
@@ -115,6 +115,9 @@ impl PasswordBoxWidget {
 }
 
 impl Widget for PasswordBoxWidget {
+    fn prefers_fill_width(&self) -> bool {
+        true
+    }
     fn localization_changed(&mut self, localization: &Localization) {
         self.locale = localization.clone();
     }

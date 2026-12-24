@@ -70,7 +70,7 @@ impl NumericUpDown {
 
     pub fn width(mut self, width: impl IntoReactive<f64>) -> Self {
         self.width = width.into_reactive().map(|width| width.max(64.0));
-        self
+        self.hug_width()
     }
 }
 
@@ -213,6 +213,9 @@ impl NumericUpDownWidget {
 }
 
 impl Widget for NumericUpDownWidget {
+    fn prefers_fill_width(&self) -> bool {
+        true
+    }
     fn localization_changed(&mut self, localization: &Localization) {
         self.locale = localization.clone();
         self.show_value();

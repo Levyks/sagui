@@ -39,7 +39,7 @@ pub fn combo_box(selected: RwSignal<usize>, items: impl IntoReactive<Vec<String>
 impl ComboBox {
     pub fn width(mut self, width: impl IntoReactive<f64>) -> Self {
         self.width = width.into_reactive();
-        self
+        self.hug_width()
     }
 
     /// Makes the box a text field that filters the dropdown while typing. Leaving it selects
@@ -275,6 +275,9 @@ impl ComboBoxWidget {
 }
 
 impl Widget for ComboBoxWidget {
+    fn prefers_fill_width(&self) -> bool {
+        true
+    }
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
     }

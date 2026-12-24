@@ -96,3 +96,84 @@ fn long_heterogeneous_child_lists() {
         assert_eq!(TestHarness::new(view).drawn_texts().len(), 33);
     }
 }
+
+#[test]
+fn remaining_space_and_scroll_width() {
+    let mut footer = NodeId::default();
+    let mut input = NodeId::default();
+    let mut save = NodeId::default();
+    let mut body = NodeId::default();
+    let ui = TestHarness::new(
+        col![
+            text_input(signal(String::new()))
+                .height(36)
+                .capture_id(&mut input),
+            scroll(text("Help text that needs to wrap inside this narrow scrolling form.").wrap())
+                .flex(1)
+                .capture_id(&mut body),
+            row![spacer(), button("Save").capture_id(&mut save)]
+                .height(40)
+                .capture_id(&mut footer)
+        ]
+        .gap(8)
+        .stretch(),
+    )
+    .with_size(170., 220.);
+    assert_eq!(ui.bounds_of(footer).y1, 220.);
+    assert_eq!(ui.bounds_of(body).height(), 128.);
+    assert_eq!(ui.bounds_of(input).width(), 170.);
+    assert_eq!(ui.bounds_of(save).x1, 170.);
+    assert!(ui.drawn_texts().len() > 2);
+    assert_eq!(ui.performance_stats().overflow_count, 0);
+}
+
+#[test]
+fn fill_hug_fixed_and_weighted_limits() {
+    let (mut a, mut b, mut c, mut d, mut e) = (
+        NodeId::default(),
+        NodeId::default(),
+        NodeId::default(),
+        NodeId::default(),
+        NodeId::default(),
+    );
+    let ui = TestHarness::new(col![
+        text_input(signal(String::new())).capture_id(&mut a),
+        button("save").capture_id(&mut b),
+        card(text("x")).width(65).capture_id(&mut c),
+        row![
+            spacer().flex(1).min_size(140, 0).capture_id(&mut d),
+            spacer().flex(3).capture_id(&mut e)
+        ]
+        .fill_width(),
+    ]);
+    assert_eq!(ui.bounds_of(a).width(), 400.);
+    assert!(ui.bounds_of(b).width() < 100.);
+    assert_eq!(ui.bounds_of(c).width(), 65.);
+    assert_eq!(ui.bounds_of(d).width(), 140.);
+    assert_eq!(ui.bounds_of(e).width(), 260.);
+}
+
+#[test]
+fn scroll_axes_and_unbounded_flex() {
+    for (horizontal, both) in [(false, false), (true, false), (true, true)] {
+        let mut child = NodeId::default();
+        let viewer = scroll(
+            col![
+                text("A long sentence with words that wrap inside a narrow scroll viewer.")
+                    .wrap()
+                    .flex(1)
+            ]
+            .capture_id(&mut child),
+        );
+        let viewer = if both {
+            viewer.both_axes()
+        } else if horizontal {
+            viewer.horizontal()
+        } else {
+            viewer
+        };
+        let ui = TestHarness::new(viewer).with_size(100., 120.);
+        assert_eq!(ui.bounds_of(child).width() > 100., horizontal);
+        assert_eq!(ui.drawn_texts().len() > 1, !horizontal);
+    }
+}
