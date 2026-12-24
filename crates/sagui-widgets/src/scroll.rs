@@ -549,6 +549,9 @@ pub enum ScrollBarVisibility {
 }
 
 /// Scrollable viewport that clips its child and handles mouse-wheel + scrollbar dragging.
+///
+/// A control focused by keyboard or assistive technology is scrolled into view; one
+/// clicked is left where it is.
 pub fn scroll_viewer<C: View>(child: C) -> ScrollViewer<C> {
     ScrollViewer {
         modifiers: Default::default(),
