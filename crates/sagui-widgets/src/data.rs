@@ -4,6 +4,7 @@
 //! Display and cell builders borrow each item, so rows need not implement `Clone`.
 use crate::{
     gridview::SortDirection,
+    rich_text::{TextTrimming, trim_line},
     scroll::{ScrollbarOutcome, VScrollbar},
 };
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -11,6 +12,7 @@ use sagui_core::{
     event::{Event, Key, Modifiers, MouseButton, Propagation},
     geometry::{BoxConstraints, Point, Rect, RoundedRect, Size},
     id::{NodeId, SignalId},
+    localization::{Localization, Message},
     reactive::{self, Memo, RwSignal, signal},
     render::PaintCx,
     tree::{AnyView, ChildClip, Cx, NodeFlags, TreeLayoutCx, UiTree, View, ViewExt, Widget},
@@ -309,6 +311,42 @@ pub(crate) fn semantic_key(key: &impl Hash) -> String {
     format!("row:{}", h.finish())
 }
 
+const TEXT_SIZE: f64 = 14.;
+/// Horizontal space before and after the content of a cell or header.
+const CELL_START: f64 = 8.;
+const CELL_END: f64 = 6.;
+
+/// A string shortened for a width. Kept for the realized cells so that unchanged
+/// text in an unchanged column is measured once.
+struct Fitted {
+    full: String,
+    width: f64,
+    shown: String,
+}
+
+impl Fitted {
+    fn new(cx: &TreeLayoutCx<'_>, previous: Option<Fitted>, full: String, width: f64) -> Self {
+        if let Some(fitted) = previous
+            && fitted.width == width
+            && fitted.full == full
+        {
+            return fitted;
+        }
+        let measure = |s: &str| cx.measure_text(s, TEXT_SIZE).width;
+        let shown = trim_line(&full, width, TextTrimming::CharacterEllipsis, &measure);
+        Self { full, width, shown }
+    }
+
+    /// The string to draw. A value that changed without a layout pass is drawn
+    /// whole and clipped.
+    fn text(fitted: Option<&Fitted>, full: String) -> String {
+        match fitted {
+            Some(fitted) if fitted.full == full => fitted.shown.clone(),
+            _ => full,
+        }
+    }
+}
+
 struct Panel<T: 'static, K: Eq + Hash + 'static> {
     items: RwSignal<Vec<T>>,
     order: Memo<Order<K>>,
@@ -334,6 +372,13 @@ struct Panel<T: 'static, K: Eq + Hash + 'static> {
     mounted: FxHashMap<(K, usize), NodeId>,
     clips: Vec<Rect>,
     mounted_revision: Option<u64>,
+    /// Shortened text of the realized cells, by source index and column.
+    fitted: FxHashMap<(usize, usize), Fitted>,
+    headings: Vec<Fitted>,
+    /// Size of a sample string. It changes with the text service, scale or language.
+    text_probe: Size,
+    /// Localized "No items" text. Only a dropdown shows it.
+    empty_text: Option<String>,
 }
 
 impl<T, K: Clone + Eq + Hash> View for Table<T, K> {
@@ -393,6 +438,9 @@ impl<T, K: Clone + Eq + Hash> View for Table<T, K> {
                 }
                 order
             });
+            // A tree without a locale has no built-in strings to show.
+            let empty_text = (self.picker && tree.language_tag().is_some())
+                .then(|| tree.localization().message(Message::NoItems).to_owned());
             let id = tree.insert_widget(
                 Panel {
                     items,
@@ -419,6 +467,10 @@ impl<T, K: Clone + Eq + Hash> View for Table<T, K> {
                     mounted: FxHashMap::default(),
                     clips: Vec::new(),
                     mounted_revision: None,
+                    fitted: FxHashMap::default(),
+                    headings: Vec::new(),
+                    text_probe: Size::ZERO,
+                    empty_text,
                 },
                 Default::default(),
             );
@@ -536,6 +588,58 @@ impl<T, K: Clone + Eq + Hash> Panel<T, K> {
         self.hover = None;
         cx.request_layout();
     }
+    fn is_empty_picker(&self) -> bool {
+        self.picker && self.row_count == 0
+    }
+    /// Shorten the headers and plain cells that are about to be painted.
+    fn fit_text(&mut self, cx: &mut TreeLayoutCx<'_>) {
+        let probe = cx.measure_text("Ag...", TEXT_SIZE);
+        if probe != self.text_probe {
+            self.text_probe = probe;
+            self.fitted.clear();
+            self.headings.clear();
+        }
+        if self.headers {
+            let sorted = self.sort.get().map(|(column, _)| column);
+            let mut previous = std::mem::take(&mut self.headings).into_iter();
+            self.headings = self
+                .columns
+                .iter()
+                .zip(&self.widths)
+                .enumerate()
+                .map(|(i, (col, width))| {
+                    let end = if sorted == Some(i) { 22. } else { CELL_END };
+                    Fitted::new(
+                        cx,
+                        previous.next(),
+                        col.title.clone(),
+                        (width - CELL_START - end).max(0.),
+                    )
+                })
+                .collect();
+        }
+        let mut previous = std::mem::take(&mut self.fitted);
+        let mut next = FxHashMap::default();
+        self.order.with(|order| {
+            self.items.with(|items| {
+                for visual in self.visible() {
+                    let i = order.rows[visual];
+                    for (j, (col, width)) in self.columns.iter().zip(&self.widths).enumerate() {
+                        if col.view.is_none() {
+                            let fitted = Fitted::new(
+                                cx,
+                                previous.remove(&(i, j)),
+                                (col.format)(&items[i]),
+                                (width - CELL_START - CELL_END).max(0.),
+                            );
+                            next.insert((i, j), fitted);
+                        }
+                    }
+                }
+            })
+        });
+        self.fitted = next;
+    }
     fn realize(&mut self, cx: &mut TreeLayoutCx<'_>) {
         if self.columns.iter().all(|col| col.view.is_none()) {
             return;
@@ -563,7 +667,13 @@ impl<T, K: Clone + Eq + Hash> Panel<T, K> {
                         let id = previous
                             .remove(&key)
                             .unwrap_or_else(|| cx.mount_child(|| make(&items[i])));
-                        let inset = cell.inset((-6., -1.));
+                        let left = cell.x0 + CELL_START;
+                        let inset = Rect::new(
+                            left,
+                            cell.y0 + 1.,
+                            (cell.x1 - CELL_END).max(left),
+                            cell.y1 - 1.,
+                        );
                         let size = cx.measure_child(id, BoxConstraints::loose(inset.size()));
                         let y = cell.center().y - size.height * 0.5;
                         cx.arrange_child(id, Rect::new(inset.x0, y, inset.x1, y + size.height));
@@ -587,6 +697,11 @@ impl<T, K: Clone + Eq + Hash> Widget for Panel<T, K> {
     }
     fn prefers_fill_width(&self) -> bool {
         true
+    }
+    fn localization_changed(&mut self, localization: &Localization) {
+        if let Some(text) = &mut self.empty_text {
+            *text = localization.message(Message::NoItems).to_owned();
+        }
     }
     fn child_clip(&self, _: Rect, i: usize) -> Option<ChildClip> {
         self.clips.get(i).copied().map(ChildClip::rect)
@@ -624,6 +739,17 @@ impl<T, K: Clone + Eq + Hash> Widget for Panel<T, K> {
             if self.picker {
                 self.focus = self.active().or((self.row_count > 0).then_some(0));
             }
+            // A formatter may read other signals. Reading one row here makes a
+            // change to them lay out again, so the text is shortened again.
+            self.order.with(|order| {
+                if let Some(&i) = order.rows.first() {
+                    self.items.with(|items| {
+                        for col in self.columns.iter().filter(|col| col.view.is_none()) {
+                            (col.format)(&items[i]);
+                        }
+                    });
+                }
+            });
             true
         })
     }
@@ -631,7 +757,9 @@ impl<T, K: Clone + Eq + Hash> Widget for Panel<T, K> {
     fn measure(&mut self, _: &mut TreeLayoutCx<'_>, _: &[NodeId], c: BoxConstraints) -> Size {
         c.constrain(Size::new(
             if self.headers { 480. } else { 220. },
-            if self.picker {
+            if self.is_empty_picker() {
+                self.row_height + 2.
+            } else if self.picker {
                 self.content().min(256.) + 2.
             } else {
                 200.
@@ -655,6 +783,7 @@ impl<T, K: Clone + Eq + Hash> Widget for Panel<T, K> {
         let flexible = self.resized.iter().filter(|w| w.is_none()).count();
         let width = ((body.width() - fixed) / flexible.max(1) as f64).max(24.);
         self.widths = self.resized.iter().map(|w| w.unwrap_or(width)).collect();
+        self.fit_text(cx);
         self.realize(cx);
     }
 
@@ -683,9 +812,12 @@ impl<T, K: Clone + Eq + Hash> Widget for Panel<T, K> {
                             Rect::new(cell.x0, cell.y0, cell.x1 - right, cell.y1),
                             |cx| {
                                 cx.draw_text(
-                                    self.columns[i].title.clone(),
-                                    Point::new(cell.x0 + 8., cell.y0 + 6.),
-                                    14.,
+                                    Fitted::text(
+                                        self.headings.get(i),
+                                        self.columns[i].title.clone(),
+                                    ),
+                                    Point::new(cell.x0 + CELL_START, cell.y0 + 6.),
+                                    TEXT_SIZE,
                                     t.text,
                                 );
                             },
@@ -733,13 +865,21 @@ impl<T, K: Clone + Eq + Hash> Widget for Panel<T, K> {
                             selected,
                             self.hover == Some(pos) || self.focus == Some(pos),
                         );
-                        for (col, cell) in self.columns.iter().zip(self.cell_rects(row)) {
+                        for (j, (col, cell)) in
+                            self.columns.iter().zip(self.cell_rects(row)).enumerate()
+                        {
                             if col.view.is_none() {
                                 cx.with_clip(cell, |cx| {
                                     cx.draw_text(
-                                        (col.format)(&rows[i]),
-                                        Point::new(cell.x0 + 8., cell.center().y - 9.),
-                                        14.,
+                                        Fitted::text(
+                                            self.fitted.get(&(i, j)),
+                                            (col.format)(&rows[i]),
+                                        ),
+                                        Point::new(
+                                            cell.x0 + CELL_START,
+                                            cell.center().y - self.text_probe.height * 0.5,
+                                        ),
+                                        TEXT_SIZE,
                                         t.text,
                                     );
                                 });
@@ -748,6 +888,20 @@ impl<T, K: Clone + Eq + Hash> Widget for Panel<T, K> {
                     }
                 })
             });
+            if self.is_empty_picker()
+                && let Some(text) = &self.empty_text
+            {
+                let row = self.row_rect(0);
+                cx.draw_text(
+                    text.clone(),
+                    Point::new(
+                        row.x0 + CELL_START,
+                        row.center().y - self.text_probe.height * 0.5,
+                    ),
+                    TEXT_SIZE,
+                    t.muted_text,
+                );
+            }
         });
     }
 
@@ -907,6 +1061,14 @@ impl<T, K: Clone + Eq + Hash> Widget for Panel<T, K> {
         use sagui_core::accesskit::{Action, Node, Role};
         use sagui_core::tree::SemanticChild;
         let mut nodes = vec![];
+        if self.is_empty_picker()
+            && let Some(text) = &self.empty_text
+        {
+            let mut node = Node::new(Role::Status);
+            node.set_label(text.clone());
+            node.set_disabled();
+            nodes.push(SemanticChild::new("empty", self.body, node));
+        }
         if self.headers {
             let header = self.header(b);
             for (j, (col, cell)) in self.columns.iter().zip(self.cell_rects(header)).enumerate() {
@@ -1022,9 +1184,6 @@ impl<T, K: Clone + Eq + Hash> View for Select<T, K> {
 }
 impl<T, K: Clone + Eq + Hash> Picker<T, K> {
     fn open(&self, cx: &mut Cx<'_>, b: Rect) {
-        if self.order.with(|o| o.rows.is_empty()) {
-            return;
-        }
         let mut options = Table {
             modifiers: Default::default(),
             source: self.source.clone(),
