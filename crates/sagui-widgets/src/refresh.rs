@@ -103,10 +103,6 @@ impl Refresh {
 }
 
 impl Widget for Refresh {
-    fn hit_test_visible(&self) -> bool {
-        false
-    }
-
     fn localization_changed(&mut self, localization: &Localization) {
         self.name = localization.message(Message::Refresh).to_string();
     }

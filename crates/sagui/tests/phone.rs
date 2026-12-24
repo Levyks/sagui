@@ -204,7 +204,8 @@ fn pulling_a_list_down_loads_again() {
 fn a_swiped_row_uncovers_its_actions() {
     let (removed, kept) = (signal(0), signal(0));
     let row = || {
-        swipe_actions(label("Row").height(60.0).width(360.0)).trailing([
+        let content = row![label("Row"), spacer(), label("End")].padding(20);
+        swipe_actions(content.width(360.0)).trailing([
             swipe_action("Keep", move || kept.update(|n| *n += 1)),
             swipe_action("Remove", move || removed.update(|n| *n += 1)).danger(),
         ])
@@ -222,8 +223,8 @@ fn a_swiped_row_uncovers_its_actions() {
     wait(&mut ui, 400);
     assert_eq!((removed.get(), kept.get()), (1, 0));
     assert!(!shows(&ui, "Keep"), "closed again");
-    // All the way does it at once.
-    swipe(&mut ui, Point::new(right, y), Point::new(10.0, y));
+    // All the way does it at once, also from the empty middle.
+    swipe(&mut ui, Point::new(280.0, y), Point::new(5.0, y));
     assert_eq!(removed.get(), 2);
     ui.assert_accessible();
 }
@@ -251,6 +252,23 @@ fn two_fingers_enlarge_and_one_moves() {
     let left = ui.bounds_of(inner.id().unwrap()).x0;
     swipe(&mut ui, Point::new(100.0, 150.0), Point::new(140.0, 150.0));
     assert!(ui.bounds_of(inner.id().unwrap()).x0 > left + 20.0);
+}
+
+#[test]
+fn holding_the_gap_between_words_takes_a_word() {
+    let text = signal(String::from("one two"));
+    let mut ui = phone(col![text_box(text)]);
+    let mut words = Vec::new();
+    for x in 14..90 {
+        let at = Point::new(f64::from(x), 22.0);
+        ui.touch(Started, 0, at);
+        wait(&mut ui, 600);
+        ui.touch(Ended, 0, at);
+        ui.press_key(Key::Char('c'), Modifiers::CTRL);
+        words.push(ui.clipboard_text().unwrap_or_default());
+    }
+    words.dedup();
+    assert_eq!(words, ["one", "two"]);
 }
 
 #[test]

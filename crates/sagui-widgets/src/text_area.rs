@@ -886,7 +886,7 @@ impl TextAreaWidget {
             }
             Event::LongPress { pos } => {
                 let (idx, _, under) = self.hit(*pos, bounds);
-                self.buf.pointer_down(idx, under, 2, false, false);
+                self.buf.hold(idx, under, false);
                 self.upstream = false;
                 self.goal_x = None;
                 cx.request_paint();

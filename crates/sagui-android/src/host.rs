@@ -486,7 +486,11 @@ mod tests {
     use sagui_core::platform::MemoryClipboard;
     use sagui_core::reactive::{RwSignal, signal};
     use sagui_core::tree::View;
-    use sagui_widgets::{button, label, progress_ring, scroll_viewer, text_box, vstack};
+    use sagui_core::tree::ViewExt;
+    use sagui_widgets::{
+        button, label, progress_ring, pull_to_refresh, scroll_viewer, swipe_actions, text_box,
+        vstack,
+    };
     use std::cell::Cell;
     use std::rc::Rc;
 
@@ -601,6 +605,49 @@ mod tests {
             host.frame(ms(150 + frame * 16), 800.0, 1600.0, 2.0);
         }
         assert!(host.tree.overscroll().is_none());
+    }
+
+    #[test]
+    fn content_inside_other_views_stretches_at_its_end_too() {
+        let row = || swipe_actions(label("row").height(100.0));
+        let rows = move || {
+            let list = scroll_viewer(vstack((
+                row(),
+                row(),
+                row(),
+                label("tall").height(2700.15),
+                row(),
+            )));
+            vstack((
+                label("top").height(50.0),
+                pull_to_refresh(list, false, || {}).flex(1.0),
+            ))
+        };
+        let mut host = host(rows);
+        host.tree.set_reduced_motion(false);
+        host.frame(ms(10), 1050.0, 2100.0, 2.625);
+        for turn in 0..12u64 {
+            let start = 100 + turn * 1000;
+            host.touch(TouchPhase::Started, 0, Point::new(100.0, 700.0), ms(start));
+            for step in 1..=10u64 {
+                let to = Point::new(100.0, 700.0 - step as f64 * 50.0);
+                host.touch(TouchPhase::Moved, 0, to, ms(start + step * 30));
+                host.frame(ms(start + step * 30), 1050.0, 2100.0, 2.625);
+            }
+            if turn == 11 {
+                break;
+            }
+            host.touch(
+                TouchPhase::Ended,
+                0,
+                Point::new(100.0, 200.0),
+                ms(start + 500),
+            );
+        }
+        let pull = host.tree.overscroll().expect("pulled past the end");
+        assert!(pull.y < -100.0, "{pull:?}");
+        let words = host.frame(ms(99_000), 1050.0, 2100.0, 2.625);
+        assert!(words.contains(&14));
     }
 
     #[test]

@@ -1181,6 +1181,10 @@ impl Widget for ScrollViewerWidget {
         if let Some((dx, dy)) = event.scroll_delta(self.scroll_step) {
             let max = self.max_offset();
             let next = self.clamped(Point::new(self.offset.x - dx, self.offset.y - dy));
+            // The end it can be at may be less than a pixel short of the maximum. That
+            // rest is nothing to scroll: what is around takes over, or the pull shows.
+            let end = self.end();
+            let next = Point::new(next.x.min(end.x), next.y.min(end.y));
             let mut changed = false;
             if max.y > 0.0 && dy.abs() > 0.01 && (next.y - self.offset.y).abs() > 0.01 {
                 self.offset.y = next.y;

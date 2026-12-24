@@ -1039,6 +1039,29 @@ impl TextBuffer {
         self.drag.is_some()
     }
 
+    /// A finger rests on char `over`: selects the word there, or the nearest one when it
+    /// is on a space or past the end.
+    pub fn hold(&mut self, idx: usize, over: usize, concealed: bool) {
+        let chars: Vec<char> = self.cached_text.chars().collect();
+        let is_word = |i: usize| chars.get(i).is_some_and(|c| !c.is_whitespace());
+        let near = [Some(over), over.checked_sub(1), Some(over + 1)];
+        let over = near
+            .into_iter()
+            .flatten()
+            .find(|&i| is_word(i))
+            .unwrap_or(over);
+        self.pointer_down(idx, over, 2, false, concealed);
+        // A double click takes the space after the word as well, a finger does not.
+        let (start, mut end) = self.selection_or_caret();
+        while !concealed && end > start + 1 && !is_word(end - 1) {
+            end -= 1;
+        }
+        if let Some(drag) = &mut self.drag {
+            drag.origin = (start, end);
+        }
+        self.select(start, end);
+    }
+
     /// A finger moved the handle at the start or `end` of the selection to `idx`. The
     /// ends do not cross. With nothing selected the caret goes there.
     pub fn move_end(&mut self, end: bool, idx: usize) {
@@ -1601,7 +1624,7 @@ impl SingleLineEditor {
             }
             Event::LongPress { pos } => {
                 let (idx, over) = self.hit(pos.x, bounds);
-                self.buf.pointer_down(idx, over, 2, false, policy.concealed);
+                self.buf.hold(idx, over, policy.concealed);
                 cx.request_paint();
                 Propagation::Stop
             }
