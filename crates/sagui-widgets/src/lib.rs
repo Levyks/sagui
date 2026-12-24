@@ -269,14 +269,15 @@ pub mod checkbox;
 pub mod colorpicker;
 pub mod combobox;
 pub mod custom_paint;
-pub mod data;
-pub use data::{Select, select};
+mod fold;
+pub mod select;
 pub use engine::Row;
 pub mod empty_state;
 mod mask;
 pub mod skeleton;
 pub use engine::{IntoSource, Query, Remote, Reply, Sort, remote};
 mod date;
+pub use select::{Choice, OptionState, Select, SelectValue, select, select_of};
 pub mod datepicker;
 pub mod daterange;
 pub mod decorators;
@@ -309,6 +310,7 @@ pub mod image;
 pub mod items;
 pub mod label;
 mod list;
+mod status;
 pub use list::{List, list};
 mod virtual_list;
 mod virtual_rows;
@@ -444,3 +446,11 @@ pub use uniform_grid::{UniformGrid, uniform_grid};
 pub use viewbox::{Stretch, StretchDirection, Viewbox, viewbox};
 pub use window_drag::{WindowDragArea, window_drag_area};
 pub use wrap::{WrapPanel, wrap_panel};
+
+#[cfg(feature = "a11y")]
+pub(crate) fn semantic_key(key: &impl std::hash::Hash) -> String {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hash::hash(key, &mut h);
+    format!("row:{}", h.finish())
+}

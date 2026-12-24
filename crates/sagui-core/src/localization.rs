@@ -31,6 +31,12 @@ pub enum Message {
     LoadFailed,
     /// The button that loads again.
     Retry,
+    /// Shown when a remote search needs more text.
+    TypeToSearch,
+    /// The button that removes one chosen item; `{}` is its name.
+    Remove,
+    /// The row that makes a new item; `{}` is the typed text.
+    Create,
     /// Names the button that closes a toast.
     Close,
     /// Names the button that lists the tabs or breadcrumbs that do not fit.
@@ -112,7 +118,7 @@ pub enum Message {
 }
 
 impl Message {
-    pub const ALL: [Self; 59] = [
+    pub const ALL: [Self; 62] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -133,6 +139,9 @@ impl Message {
         Self::Loading,
         Self::LoadFailed,
         Self::Retry,
+        Self::TypeToSearch,
+        Self::Remove,
+        Self::Create,
         Self::Close,
         Self::MoreItems,
         Self::RequiredMarker,
@@ -186,6 +195,9 @@ impl Message {
             Self::Loading => Some("Loading…"),
             Self::LoadFailed => Some("Could not load"),
             Self::Retry => Some("Retry"),
+            Self::TypeToSearch => Some("Type to search"),
+            Self::Remove => Some("Remove {}"),
+            Self::Create => Some("Create “{}”"),
             Self::Close => Some("Close"),
             Self::MoreItems => Some("More"),
             Self::RequiredMarker => Some("(required)"),
@@ -547,6 +559,9 @@ pub mod packs {
                 (Loading, "Loading…"),
                 (LoadFailed, "Could not load"),
                 (Retry, "Retry"),
+                (TypeToSearch, "Type to search"),
+                (Remove, "Remove {}"),
+                (Create, "Create “{}”"),
                 (RequiredMarker, "(required)"),
                 (Checking, "Checking…"),
                 (CheckFailed, "Could not check this value"),
@@ -654,6 +669,9 @@ pub mod packs {
                 (Loading, "Carregando…"),
                 (LoadFailed, "Não foi possível carregar"),
                 (Retry, "Tentar novamente"),
+                (TypeToSearch, "Digite para pesquisar"),
+                (Remove, "Remover {}"),
+                (Create, "Criar “{}”"),
                 (RequiredMarker, "(obrigatório)"),
                 (Checking, "Verificando…"),
                 (CheckFailed, "Não foi possível verificar este valor"),
@@ -765,6 +783,9 @@ pub mod packs {
                 (Loading, "Cargando…"),
                 (LoadFailed, "No se pudo cargar"),
                 (Retry, "Reintentar"),
+                (TypeToSearch, "Escribe para buscar"),
+                (Remove, "Quitar {}"),
+                (Create, "Crear “{}”"),
                 (RequiredMarker, "(obligatorio)"),
                 (Checking, "Comprobando…"),
                 (CheckFailed, "No se pudo comprobar este valor"),
@@ -861,6 +882,9 @@ pub mod packs {
                 (Loading, "正在加载…"),
                 (LoadFailed, "加载失败"),
                 (Retry, "重试"),
+                (TypeToSearch, "输入以搜索"),
+                (Remove, "移除 {}"),
+                (Create, "创建“{}”"),
                 (RequiredMarker, "（必填）"),
                 (Checking, "正在检查…"),
                 (CheckFailed, "无法检查此值"),
@@ -973,6 +997,9 @@ pub mod packs {
                 (Loading, "Wird geladen…"),
                 (LoadFailed, "Laden fehlgeschlagen"),
                 (Retry, "Erneut versuchen"),
+                (TypeToSearch, "Zum Suchen tippen"),
+                (Remove, "{} entfernen"),
+                (Create, "„{}“ erstellen"),
                 (RequiredMarker, "(erforderlich)"),
                 (Checking, "Wird geprüft…"),
                 (CheckFailed, "Der Wert konnte nicht geprüft werden"),
@@ -1079,6 +1106,9 @@ pub mod packs {
                 (Loading, "Chargement…"),
                 (LoadFailed, "Échec du chargement"),
                 (Retry, "Réessayer"),
+                (TypeToSearch, "Saisissez pour rechercher"),
+                (Remove, "Retirer {}"),
+                (Create, "Créer « {} »"),
                 (RequiredMarker, "(obligatoire)"),
                 (Checking, "Vérification…"),
                 (CheckFailed, "Impossible de vérifier cette valeur"),
@@ -1175,6 +1205,9 @@ pub mod packs {
                 (Loading, "読み込み中…"),
                 (LoadFailed, "読み込めませんでした"),
                 (Retry, "再試行"),
+                (TypeToSearch, "入力して検索"),
+                (Remove, "{} を削除"),
+                (Create, "「{}」を作成"),
                 (RequiredMarker, "（必須）"),
                 (Checking, "確認中…"),
                 (CheckFailed, "この値を確認できませんでした"),

@@ -705,7 +705,7 @@ impl Widget for ListBoxWidget {
                 if self.selection_mode != ItemsSelectionMode::None {
                     node.add_action(Action::Click);
                 }
-                let mut key = crate::data::semantic_key(&rows[i]);
+                let mut key = crate::semantic_key(&rows[i]);
                 // Only the typed list guarantees stable identity for duplicate labels.
                 if !seen.insert(key.clone()) {
                     key.push_str(&format!("#{i}"));
@@ -730,7 +730,7 @@ impl Widget for ListBoxWidget {
         let target = self.items.with_slice(|rows| {
             let mut seen = std::collections::HashSet::new();
             (self.first_visible_row()..self.visible_end_row().min(rows.len())).find(|&i| {
-                let mut candidate = crate::data::semantic_key(&rows[i]);
+                let mut candidate = crate::semantic_key(&rows[i]);
                 if !seen.insert(candidate.clone()) {
                     candidate.push_str(&format!("#{i}"));
                 }

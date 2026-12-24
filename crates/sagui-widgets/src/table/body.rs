@@ -1,6 +1,6 @@
 //! The rows: how they are painted and what the pointer does with them.
 use super::column::Kind;
-use super::grid::{At, DETAIL, Hover, Inner, Line, Shown, SlotState, TableWidget, Total};
+use super::grid::{At, DETAIL, Hover, Inner, Line, Shown, TableWidget, Total};
 use super::header::text_x;
 use crate::CheckState;
 use sagui_core::{
@@ -45,30 +45,15 @@ pub(crate) fn paint(table: &Inner, cx: &mut PaintCx<'_>, bounds: Rect, state: No
                 );
             }
         }
-        if let Some((slot, text)) = table.slot_text() {
+        if let Some((_, text)) = table.slot_text() {
             let look = core.look;
-            let (measured, width) = core.slot_widths;
-            let mut y = core.body.center().y - look.line * 0.5;
-            let retry = matches!(slot, SlotState::Failed(_));
-            if retry {
-                y -= look.line * 0.5;
-            }
-            let color = if retry { c.danger } else { c.muted };
-            let center = core.body.center().x;
+            let center = core.body.center();
             cx.draw_text(
                 text,
-                Point::new(center - measured * 0.5, y),
+                Point::new(center.x - core.slot_width * 0.5, center.y - look.line * 0.5),
                 look.font,
-                color,
+                c.muted,
             );
-            if retry {
-                cx.draw_text(
-                    core.words.retry.clone(),
-                    Point::new(center - width * 0.5, y + look.line),
-                    look.font,
-                    c.accent_ink,
-                );
-            }
         }
     });
     footer(table, cx);
@@ -141,8 +126,10 @@ fn row_line(table: &Inner, cx: &mut PaintCx<'_>, shown: &Shown, row: usize, stat
             },
         );
     }
-    if core.cursor_is(shown.token) && state.contains(NodeFlags::FOCUS_VISIBLE)
-        || core.cell_navigation && focused && core.cursor_is(shown.token)
+    // One cursor at a time: not while it is up in the header.
+    if core.header_cursor.is_none()
+        && core.cursor_is(shown.token)
+        && (state.contains(NodeFlags::FOCUS_VISIBLE) || core.cell_navigation && focused)
     {
         let width = f64::from(theme.button.focus_width);
         let ring = if core.cell_navigation {
@@ -292,10 +279,6 @@ fn footer(table: &Inner, cx: &mut PaintCx<'_>) {
         ),
         hairline,
     );
-    // There is nothing to add up yet.
-    if core.rows == 0 {
-        return;
-    }
     cx.with_clip(core.footer, |cx| {
         aggregates(table, cx, &core.footers, core.footer.y0, core.footer.y1);
     });
@@ -319,18 +302,16 @@ pub(crate) fn paint_overlay(table: &Inner, cx: &mut PaintCx<'_>, _state: NodeFla
     if columns.right > 0. && columns.max_scroll() > 0.5 {
         edge(cx, core.body.x1 - columns.right - 1.);
     }
-    if let Some(strip) = core.failure_strip() {
-        let look = core.look;
-        cx.fill_rect(strip, c.danger_soft);
-        let message = core.failure().unwrap_or_default();
-        cx.with_clip(strip, |cx| {
-            cx.draw_text(
-                format!("{message}  {}", core.words.retry),
-                Point::new(strip.x0 + look.pad, strip.center().y - look.line * 0.5),
-                look.font,
-                c.danger,
-            );
-        });
+    if core.strip.height() > 0. {
+        cx.fill_rect(
+            Rect::new(
+                core.bounds.x0 + 1.,
+                core.strip.y0,
+                core.bounds.x1 - 1.,
+                core.strip.y0 + 1.,
+            ),
+            c.hairline,
+        );
     }
     table
         .vbar
@@ -376,12 +357,6 @@ pub(crate) fn event(widget: &mut TableWidget, cx: &mut Cx<'_>, event: &Event) ->
             modifiers,
         } => {
             let core = &table.core;
-            if core.failure_strip().is_some_and(|r| r.contains(pos))
-                || core.body.contains(pos) && matches!(core.slot(), Some(SlotState::Failed(_)))
-            {
-                core.state.retry();
-                return Propagation::Stop;
-            }
             let Some(line) = core.line_at(pos) else {
                 return Propagation::Continue;
             };

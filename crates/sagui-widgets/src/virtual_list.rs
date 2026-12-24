@@ -2,9 +2,10 @@
 //! only the ones in sight built.
 
 use crate::{
-    engine::{Engine, IntoSource, Remote, Row},
+    engine::{Engine, IntoSource, Remote, Row, Status},
     list::key_id,
-    scroll::ScrollHandle,
+    scroll::{RowKey, ScrollHandle},
+    status::{Retry, StatusArea, StatusViews},
     virtual_rows::{Built, RowViews, VirtualRows},
 };
 use rustc_hash::FxHashSet;
@@ -12,6 +13,7 @@ use sagui_core::{
     event::{Event, Key, Propagation},
     geometry::{BoxConstraints, Point, Rect, Size},
     id::{NodeId, SignalId},
+    localization::Localization,
     reactive::{self, Memo, ReadSignal, RwSignal},
     render::PaintCx,
     tree::{AnyView, ChildClip, Cx, NodeFlags, TreeLayoutCx, UiTree, View, ViewExt, Widget},
@@ -19,6 +21,8 @@ use sagui_core::{
 use std::{cell::Cell, hash::Hash, rc::Rc};
 
 type KeyHash<T> = Box<dyn Fn(&T) -> u64>;
+/// The id of a key handed to `scroll_to_key`, if it has the right type.
+type Find = Box<dyn Fn(RowKey<'_>) -> Option<u64>>;
 type ViewOf<A> = Rc<dyn Fn(A) -> AnyView>;
 type Slice<T> = Rc<dyn Fn(&mut dyn FnMut(&[T]))>;
 
@@ -50,6 +54,17 @@ pub(crate) trait VirtualModel: RowViews {
     fn sync(&mut self) -> (usize, Option<FxHashSet<u64>>);
     /// The rows in and near sight: ask for what is missing.
     fn near(&mut self, _rows: std::ops::Range<usize>) {}
+    /// Where the item with this id is.
+    fn position(&self, id: u64) -> Option<usize>;
+    fn status(&self) -> Status {
+        Status::Ready
+    }
+    fn retry(&self) -> Retry {
+        Rc::new(|| {})
+    }
+    fn is_remote(&self) -> bool {
+        false
+    }
 }
 
 struct Counted {
@@ -78,6 +93,11 @@ impl VirtualModel for Counted {
         let count = (self.count)();
         let changed = std::mem::replace(&mut self.last, count) != count;
         (count, changed.then(FxHashSet::default))
+    }
+
+    fn position(&self, id: u64) -> Option<usize> {
+        let key = self.key.as_ref()?;
+        (0..self.last).find(|item| key(item) == id)
     }
 }
 
@@ -156,6 +176,23 @@ impl<T: 'static> VirtualModel for Keyed<T> {
     fn near(&mut self, rows: std::ops::Range<usize>) {
         self.engine.ensure_range(rows);
     }
+
+    fn position(&self, id: u64) -> Option<usize> {
+        self.engine.with(|rows| rows.position(&id))
+    }
+
+    fn status(&self) -> Status {
+        self.engine.status()
+    }
+
+    fn retry(&self) -> Retry {
+        let engine = self.engine.clone();
+        Rc::new(move || engine.retry())
+    }
+
+    fn is_remote(&self) -> bool {
+        self.engine.is_remote()
+    }
 }
 
 fn keyed<T: 'static>(
@@ -211,6 +248,10 @@ impl<T: 'static> VirtualModel for Positional<T> {
         let removed = changed.then(|| (len..self.len).map(|i| i as u64).collect());
         self.len = len;
         (len, removed)
+    }
+
+    fn position(&self, _: u64) -> Option<usize> {
+        None
     }
 }
 
@@ -268,8 +309,27 @@ impl<T: 'static> VirtualItems for Remote<T> {
 }
 
 /// The non-generic widget behind both builders.
-struct VirtualPane {
+struct Items {
     model: Box<dyn VirtualModel>,
+    find: Option<Find>,
+}
+
+impl RowViews for Items {
+    fn id(&self, item: usize) -> u64 {
+        self.model.id(item)
+    }
+
+    fn mount(&mut self, item: usize, cx: &mut TreeLayoutCx<'_>) -> Option<Built> {
+        self.model.mount(item, cx)
+    }
+
+    fn find(&self, key: RowKey<'_>) -> Option<usize> {
+        self.model.position(self.find.as_ref()?(key)?)
+    }
+}
+
+struct VirtualPane {
+    items: Items,
     rows: VirtualRows,
     /// Fixed length of a line along the scroll, or measured views.
     length: Option<f64>,
@@ -280,6 +340,7 @@ struct VirtualPane {
     sized: Option<u64>,
     count: usize,
     row_height: f64,
+    status: StatusArea,
 }
 
 impl Widget for VirtualPane {
@@ -295,10 +356,14 @@ impl Widget for VirtualPane {
         true
     }
 
+    fn localization_changed(&mut self, localization: &Localization) {
+        self.status.localize(localization);
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         let (_, mut dependencies) = self.rows.poll();
         let (_, more) = reactive::track_reads(|| {
-            let (count, removed) = self.model.sync();
+            let (count, removed) = self.items.model.sync();
             self.count = count;
             if let Some(removed) = removed {
                 self.version += 1;
@@ -344,9 +409,16 @@ impl Widget for VirtualPane {
                 }
             }
         }
-        let ids = self.rows.layout(cx, bounds, &mut *self.model);
+        let model = &self.items.model;
+        self.status
+            .prepare(cx, &mut self.rows, bounds, model.status(), count, || {
+                model.retry()
+            });
+        let mut ids = self.rows.layout(cx, bounds, &mut self.items);
+        self.status.place(cx, &self.rows, &mut ids);
         cx.realize(ids);
-        self.model.near(self.rows.realized.clone());
+        cx.request_paint();
+        self.items.model.near(self.rows.realized.clone());
     }
 
     fn child_clip(&self, _: Rect, _: usize) -> Option<ChildClip> {
@@ -365,7 +437,9 @@ impl Widget for VirtualPane {
         self.rows.scroll_to_rect(viewport, target)
     }
 
-    fn paint(&self, _: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {}
+    fn paint(&self, cx: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {
+        self.status.paint(cx, &self.rows);
+    }
 
     fn paint_overlay(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
@@ -416,7 +490,19 @@ impl Widget for VirtualPane {
     #[cfg(feature = "a11y")]
     fn accessibility(&self, _: Rect, _: NodeFlags) -> Option<sagui_core::accesskit::Node> {
         use sagui_core::accesskit::{Node, Role};
-        Some(Node::new(Role::List))
+        let mut node = Node::new(Role::List);
+        if matches!(
+            self.items.model.status(),
+            Status::Loading | Status::LoadingMore
+        ) {
+            node.set_busy();
+        }
+        Some(node)
+    }
+
+    #[cfg(feature = "a11y")]
+    fn semantic_children(&self, _: Rect) -> Vec<sagui_core::tree::SemanticChild> {
+        self.status.semantics(&self.rows).into_iter().collect()
     }
 }
 
@@ -426,14 +512,22 @@ struct Options {
     min_width: Option<f64>,
     gap: Option<f64>,
     handle: Option<ScrollHandle>,
+    status: StatusViews,
+    find: Option<Find>,
 }
 
 fn build_pane(tree: &mut UiTree, model: Model, options: Options) -> NodeId {
     let mut rows = VirtualRows::new(options.horizontal, options.handle);
     rows.lanes = 1;
+    let mut status = StatusArea::new(options.status, tree);
+    status.show_empty = model.0.is_remote();
     tree.insert_widget(
         VirtualPane {
-            model: model.0,
+            items: Items {
+                model: model.0,
+                find: options.find,
+            },
+            status,
             rows,
             length: options.length,
             min_width: options.min_width,
@@ -488,6 +582,8 @@ pub fn virtual_list<S: VirtualItems, V: View + 'static>(
             min_width: None,
             gap: None,
             handle: None,
+            status: StatusViews::default(),
+            find: None,
         },
     }
 }
@@ -519,13 +615,39 @@ impl<S: VirtualItems> VirtualList<S> {
 
     /// Identifies items, so that a view and its state follow its item when
     /// others are inserted or removed. Keys of a source must be unique.
-    pub fn key<K: Hash>(mut self, key: impl Fn(&S::Item) -> K + 'static) -> Self {
+    pub fn key<K: Hash + 'static>(mut self, key: impl Fn(&S::Item) -> K + 'static) -> Self {
         self.key = Some(Box::new(move |item| key_id(&key(item))));
+        self.options.find = Some(Box::new(|wanted| wanted.get::<K>().map(key_id)));
         self
     }
 
-    /// Lets the app read and move the position. `scroll_to_key` does not work
-    /// here: use [`ScrollHandle::set`].
+    /// Shown when there are no items. A [`remote`](crate::remote) source shows a
+    /// localized "No items" by default, other items show nothing.
+    pub fn empty<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
+        self.options.status.empty = Some(Rc::new(move || f().boxed()));
+        self
+    }
+
+    /// Shown while a [`remote`](crate::remote) source loads, in place of the
+    /// items or after them. Default: a localized "Loading". A horizontal list
+    /// shows it only while there are no items.
+    pub fn loading<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
+        self.options.status.loading = Some(Rc::new(move || f().boxed()));
+        self
+    }
+
+    /// Shown when loading failed, with the message and a function that tries
+    /// again. Default: the message and a Retry button.
+    pub fn failed<V: View + 'static>(
+        mut self,
+        f: impl Fn(String, Rc<dyn Fn()>) -> V + 'static,
+    ) -> Self {
+        self.options.status.failed = Some(Rc::new(move |message, retry| f(message, retry).boxed()));
+        self
+    }
+
+    /// Lets the app read and move the position. With [`key`](Self::key),
+    /// [`scroll_to_key`](ScrollHandle::scroll_to_key) reveals an item.
     pub fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
         self.options.handle = Some(handle);
         self
@@ -581,8 +703,29 @@ impl<S: VirtualItems> VirtualGrid<S> {
     }
 
     /// See [`VirtualList::key`].
-    pub fn key<K: Hash>(mut self, key: impl Fn(&S::Item) -> K + 'static) -> Self {
+    pub fn key<K: Hash + 'static>(mut self, key: impl Fn(&S::Item) -> K + 'static) -> Self {
         self.list = self.list.key(key);
+        self
+    }
+
+    /// See [`VirtualList::empty`].
+    pub fn empty<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
+        self.list = self.list.empty(f);
+        self
+    }
+
+    /// See [`VirtualList::loading`].
+    pub fn loading<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
+        self.list = self.list.loading(f);
+        self
+    }
+
+    /// See [`VirtualList::failed`].
+    pub fn failed<V: View + 'static>(
+        mut self,
+        f: impl Fn(String, Rc<dyn Fn()>) -> V + 'static,
+    ) -> Self {
+        self.list = self.list.failed(f);
         self
     }
 

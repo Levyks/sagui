@@ -93,3 +93,26 @@ fn leaving_a_field_with_nothing_inside_still_marks_it() {
     tab(&mut ui);
     assert_eq!(errors(&ui), 1);
 }
+
+#[test]
+fn a_select_is_not_left_while_focus_is_in_its_list() {
+    let chosen = signal(None::<&str>);
+    let mut ui = mount(move || {
+        form((
+            select(signal(vec!["Apple", "Pear"]), |s| *s)
+                .label(|s| *s)
+                .selected(chosen)
+                .search()
+                .required(),
+            button("elsewhere"),
+        ))
+    });
+    tab(&mut ui);
+    ui.press_key(Key::Down, Modifiers::empty());
+    assert!(ui.has_open_popups());
+    assert_eq!(errors(&ui), 0);
+    ui.press_key(Key::Escape, Modifiers::empty());
+    assert_eq!(errors(&ui), 0);
+    tab(&mut ui);
+    assert_eq!(errors(&ui), 1);
+}
