@@ -199,6 +199,7 @@ macro_rules! common_modifiers {
     };
 }
 pub mod border;
+pub mod breadcrumbs;
 pub mod button;
 pub mod calendar;
 pub mod canvas;
@@ -207,6 +208,8 @@ pub mod colorpicker;
 pub mod combobox;
 pub mod custom_paint;
 pub mod data;
+pub mod empty_state;
+pub mod skeleton;
 pub use data::{List, Select, Table, list, select, table};
 pub use engine::{IntoSource, Query, Remote, Reply, Sort, remote};
 pub mod datepicker;
@@ -279,6 +282,7 @@ pub mod window_drag;
 pub mod wrap;
 
 pub use border::{Border, border, card};
+pub use breadcrumbs::{Breadcrumbs, Crumb, breadcrumbs, crumb};
 pub use button::{Button, button, localized_button};
 pub use calendar::{Calendar, CalendarMode, calendar};
 pub use canvas::{Canvas, CanvasExt, CanvasItem, CanvasSlot, canvas};
@@ -298,6 +302,7 @@ pub use dynamic::{
     ItemsPresenterMode, Show, TransitionContent, adorner_layer, busy_indicator, dyn_view, either,
     for_each, for_each_keyed, items_control, show, transition_content,
 };
+pub use empty_state::{EmptyState, empty_state};
 pub use expander::{Expander, expander};
 pub use extra_buttons::{ButtonGroup, RepeatButton, button_group, repeat_button};
 pub use glyph::{Glyph, GlyphKind, PromptIcon, PromptIconKind, glyph, prompt_icon};
@@ -333,6 +338,7 @@ pub use rich_text::{
 };
 pub use scroll::{ScrollBarVisibility, ScrollHandle, ScrollViewer, scroll_handle, scroll_viewer};
 pub use shapes::{Shape, path_shape, shape_ellipse, shape_line, shape_rect};
+pub use skeleton::{Skeleton, skeleton, skeleton_text};
 pub use slider::{Slider, slider};
 pub use split_button::{DropDownButton, SplitButton, drop_down_button, split_button};
 pub use splitter::{Splitter, hsplitter, hsplitter_lengths, vsplitter, vsplitter_lengths};

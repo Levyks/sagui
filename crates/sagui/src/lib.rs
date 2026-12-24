@@ -157,6 +157,7 @@ pub mod prelude {
     pub use sagui_derive::{Form, Store};
     pub use sagui_widgets::tabs::{TabStyle, keyed_tabs};
     pub use sagui_widgets::tooltip_view;
+    pub use sagui_widgets::{Breadcrumbs, Crumb, breadcrumbs, crumb};
     pub use sagui_widgets::{
         CalendarMode, CanvasExt, CanvasItem, ContentTransitionKind, ControlTemplate, DockExt,
         GlyphKind, GridCellExt, GridColumn, GridLength, ImageFit, ImageOrientation,
@@ -182,6 +183,7 @@ pub mod prelude {
     pub use sagui_widgets::{CheckBehavior, CheckSet, CheckState, Tree, TreeLoad, TreeRow, tree};
     pub use sagui_widgets::{Dialog, dialog};
     pub use sagui_widgets::{DialogButtons, dialog_buttons};
+    pub use sagui_widgets::{EmptyState, empty_state};
     pub use sagui_widgets::{
         Form, FormButton, FormField, FormState, field, reset_button, submit_button,
     };
@@ -190,6 +192,7 @@ pub mod prelude {
     pub use sagui_widgets::{IntoSource, Query, Remote, Reply, Sort, remote};
     pub use sagui_widgets::{List, Select, Table, list, select, table};
     pub use sagui_widgets::{ScrollHandle, scroll_handle};
+    pub use sagui_widgets::{Skeleton, skeleton, skeleton_text};
     pub use sagui_widgets::{ToastId, ToastRef, Toasts, toasts};
     pub use sagui_widgets::{breakpoints, responsive};
     pub use sagui_widgets::{

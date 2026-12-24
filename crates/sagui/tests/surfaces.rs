@@ -303,3 +303,65 @@ fn tabs_draw_their_badge_and_close_only_on_the_close_square() {
     ui.click_at(Point::new(tab.x1 - 14.0, tab.center().y));
     assert_eq!(closed.get(), 1);
 }
+
+#[test]
+fn breadcrumbs_move_their_middle_into_a_menu_when_space_is_short() {
+    let visited = signal(String::new());
+    let trail = move || {
+        let step = |name: &'static str| crumb(name).on_click(move || visited.set(name.to_string()));
+        vstack((breadcrumbs(vec![
+            step("Sites"),
+            step("Northern region"),
+            step("Substation twelve"),
+            step("Meter"),
+        ]),))
+    };
+    let mut ui = TestApp::builder().size(600, 300).mount(trail);
+    assert!(ui.drawn_texts().contains(&"Northern region"));
+    ui.resize(220, 300);
+    assert!(!ui.drawn_texts().contains(&"Northern region"));
+    assert!(ui.drawn_texts().contains(&"Sites") && ui.drawn_texts().contains(&"Meter"));
+    ui.button("More").click();
+    ui.pump_frame();
+    ui.by_role(sagui::core::accesskit::Role::MenuItem)
+        .name("Northern region")
+        .click();
+    assert_eq!(visited.get(), "Northern region");
+}
+
+#[test]
+fn breadcrumbs_work_from_the_keyboard_and_the_last_step_is_not_a_target() {
+    let visited = signal(0usize);
+    let mut ui = TestApp::builder().size(600, 100).mount(move || {
+        breadcrumbs(vec![
+            crumb("One").on_click(move || visited.set(1)),
+            crumb("Two").on_click(move || visited.set(2)),
+            crumb("Three").on_click(move || visited.set(3)),
+        ])
+    });
+    ui.press_key(Key::Tab, Modifiers::empty());
+    ui.press_key(Key::Enter, Modifiers::empty());
+    assert_eq!(visited.get(), 2, "starts on the parent");
+    ui.press_key(Key::Left, Modifiers::empty());
+    ui.press_key(Key::Enter, Modifiers::empty());
+    assert_eq!(visited.get(), 1);
+    let (at, _) = text_origin(&ui, "Three").unwrap();
+    ui.click_at(at + NUDGE);
+    assert_eq!(visited.get(), 1);
+}
+
+#[test]
+fn skeletons_and_empty_states_lay_out_from_the_theme() {
+    let mut ui = TestApp::builder().size(400, 400).mount(|| {
+        vstack((
+            skeleton_text(3),
+            skeleton().size(40.0, 40.0),
+            empty_state("Nothing here")
+                .description("Add something.")
+                .action(button("Add")),
+        ))
+    });
+    assert!(ui.drawn_texts().contains(&"Nothing here"));
+    let add = ui.button("Add").bounds();
+    assert!((add.center().x - 200.0).abs() < 1.0, "{add:?}");
+}
