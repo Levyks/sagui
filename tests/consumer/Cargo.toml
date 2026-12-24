@@ -1,0 +1,16 @@
+[package]
+name = "sagui-consumer"
+edition = "2024"
+version = "0.0.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+sagui = { path = "../../crates/sagui", default-features = false }
+
+[features]
+default = ["sagui/default"]
+sw = ["sagui/winit", "sagui/sw"]
+gdi = ["sagui/winit", "sagui/gdi"]
+headless = ["sagui/headless"]

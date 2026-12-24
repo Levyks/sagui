@@ -7,9 +7,9 @@
 | Field | Current value |
 | --- | --- |
 | Baseline | `ccc0b797f49abdec7749047e07867c4cd088a1ea` on `main`, workspace 0.3.3, Rust 1.92 minimum |
-| Active release | 0.3.4, planning complete, implementation has not started |
-| Next action | P01. Check the working tree and establish a fresh baseline before editing source. |
-| Last verified task | None. Earlier probes and scratch patches do not count as completed work. |
+| Active release | 0.3.4 |
+| Next action | P04–P09 and P19. Six regression tests reproduced failures. |
+| Last verified task | P01 P02 P03 |
 | Open blockers | None recorded. Record unavailable targets and unverified behavior here as discovered. |
 
 **After a context reset**, read this file, check `git status --short --branch` and `git log -3 --oneline`, and inspect the current diff before resuming. Preserve unrelated work. The initial checkout had untracked `design/`, `review/` and `framework-bench/`. The plan is self-contained. Older reviews describe earlier revisions. Recheck claims before acting. The optional `design/0.4/` renders and patches are experiments, never a patch queue to apply blindly.
@@ -21,6 +21,7 @@
 | Date / revision | Task IDs | Files, tests or artifacts and result | Remaining work |
 | --- | --- | --- | --- |
 | Baseline 0.3.3 | Planning | Earlier isolated run passed 175 headless library tests. Probes exposed failures outside that coverage. | Reproduce on the working revision. |
+| 0.3.4 | P01 P02 P03 | Windows x64 Rust/Cargo 1.98.0, wasm32 and cross targets installed. 175 tests passed. Original ignored lock mixed windows 0.58/0.62 in wgpu-hal. Updated resolution to 0.62.2 locally, Clippy and rustdoc passed. scripts/capture-examples.ps1 saved eight Segoe UI software baselines at 125% in target/verify-033. scripts/check-consumer.ps1 compiled default/sw/gdi/headless against 0.3.3 and reproduced P16 at runtime. API baseline in git v0.3.3 and target/doc. | P04–P09 and P19. Six regression tests reproduced failures. |
 
 ## 0.3.4 — Compatible corrections
 
@@ -28,9 +29,9 @@
 
 ### Baseline and regression fixtures
 
-- [ ] **P01** Record revision, working changes, Rust/Cargo versions, installed targets and feature sets. Run the baseline checks below and separate existing failures from new ones. The workspace ignores `Cargo.lock`, so verify dependency resolution before using `--locked`.
-- [ ] **P02** Capture reproducible baselines for the counter, form, data table and widget gallery. Record logical size, DPI, backend, font and theme. Keep before/after comparisons reproducible without depending on local scratch files.
-- [ ] **P03** Save the current public API and compile representative downstream consumers against 0.3.3. Include default, minimal software, Windows GDI and headless-only builds. Reuse them for patch compatibility and the 0.4 migration guide.
+- [x] **P01** Record revision, working changes, Rust/Cargo versions, installed targets and feature sets. Run the baseline checks below and separate existing failures from new ones. The workspace ignores `Cargo.lock`, so verify dependency resolution before using `--locked`.
+- [x] **P02** Capture reproducible baselines for the counter, form, data table and widget gallery. Record logical size, DPI, backend, font and theme. Keep before/after comparisons reproducible without depending on local scratch files.
+- [x] **P03** Save the current public API and compile representative downstream consumers against 0.3.3. Include default, minimal software, Windows GDI and headless-only builds. Reuse them for patch compatibility and the 0.4 migration guide.
 
 ### Layout and frame diagnostics
 
