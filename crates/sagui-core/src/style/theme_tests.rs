@@ -32,6 +32,36 @@ fn custom_accents() -> Vec<Accent> {
     out.into_iter().map(Accent::Custom).collect()
 }
 
+/// How far apart two colours look: their distance in Oklab, which counts a tint
+/// as well as a difference in lightness.
+fn distance(a: Color, b: Color) -> f64 {
+    let lab = |c: Color| {
+        let linear = |v: u8| {
+            let s = f64::from(v) / 255.0;
+            if s <= 0.04045 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let [r, g, b] = [c.r, c.g, c.b].map(linear);
+        let l = (0.412_221 * r + 0.536_333 * g + 0.051_446 * b).cbrt();
+        let m = (0.211_903 * r + 0.680_700 * g + 0.107_397 * b).cbrt();
+        let s = (0.088_302 * r + 0.281_719 * g + 0.629_979 * b).cbrt();
+        [
+            0.210_454 * l + 0.793_618 * m - 0.004_072 * s,
+            1.977_998 * l - 2.428_592 * m + 0.450_594 * s,
+            0.025_904 * l + 0.782_772 * m - 0.808_676 * s,
+        ]
+    };
+    let (a, b) = (lab(a), lab(b));
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| (a - b).powi(2))
+        .sum::<f64>()
+        .sqrt()
+}
+
 fn check(name: &str, theme: Theme, failures: &mut Vec<String>) {
     let c = theme.colors;
     let mut need = |what: &str, fg: Color, bg: Color, min: f64| {
@@ -73,6 +103,17 @@ fn check(name: &str, theme: Theme, failures: &mut Vec<String>) {
         need(&format!("{ink_name} on surface"), ink, c.surface, 4.5);
         need(&format!("{ink_name} on its soft"), ink, soft, 4.5);
     }
+    // What is selected reads stronger than what is only hovered, and more so in
+    // the widget with the focus.
+    for (on, bg) in &backgrounds[..3] {
+        let [hover, idle, focused] = [c.hover, c.selection_inactive, c.selection]
+            .map(|fill| distance(fill, *bg));
+        if !(hover < idle && idle < focused) {
+            failures.push(format!(
+                "{name}: on {on}, hover {hover:.4}, unfocused {idle:.4}, focused {focused:.4}"
+            ));
+        }
+    }
 }
 
 #[test]
@@ -99,27 +140,31 @@ fn every_preset_mode_and_accent_is_readable() {
 }
 
 #[test]
-fn a_hovered_row_shows_on_every_dark_surface() {
+fn a_hovered_row_shows_on_every_surface() {
     for base in [Theme::indigo(), Theme::windows()] {
-        let c = base.dark().colors;
-        let name = base.preset;
-        for (on, bg) in [
-            ("window", c.window),
-            ("surface", c.surface),
-            ("surface_raised", c.surface_raised),
-        ] {
-            let ratio = Theme::contrast(c.hover, bg);
-            assert!(ratio >= 1.2, "{name:?}: hover on {on} is only {ratio:.3}");
-        }
-        let step = Theme::contrast(c.pressed, c.hover);
-        assert!(
-            step >= 1.12,
-            "{name:?}: pressed over hover is only {step:.3}"
-        );
-        for (on, bg) in [("hover", c.hover), ("pressed", c.pressed)] {
-            for (ink, color) in [("text", c.text), ("muted", c.muted)] {
-                let ratio = Theme::contrast(color, bg);
-                assert!(ratio >= 4.5, "{name:?}: {ink} on {on} is {ratio:.2}");
+        for theme in [base.light(), base.dark()] {
+            let c = theme.colors;
+            let name = format!("{:?} dark={}", base.preset, theme.dark);
+            // Against the popup surface, the hardest one to see on in dark.
+            let mut surfaces = vec![("surface_raised", c.surface_raised)];
+            surfaces.push(("surface", c.surface));
+            if theme.dark {
+                surfaces.push(("window", c.window));
+            }
+            for (on, bg) in surfaces {
+                let ratio = Theme::contrast(c.hover, bg);
+                // Windows light has a grey surface a shade under white.
+                let needs = if theme.dark { 1.2 } else { 1.15 };
+                assert!(ratio >= needs, "{name}: hover on {on} is only {ratio:.3}");
+            }
+            let step = Theme::contrast(c.pressed, c.hover);
+            let needs = if theme.dark { 1.12 } else { 1.06 };
+            assert!(step >= needs, "{name}: pressed over hover is only {step:.3}");
+            for (on, bg) in [("hover", c.hover), ("pressed", c.pressed)] {
+                for (ink, color) in [("text", c.text), ("muted", c.muted)] {
+                    let ratio = Theme::contrast(color, bg);
+                    assert!(ratio >= 4.5, "{name}: {ink} on {on} is {ratio:.2}");
+                }
             }
         }
     }
@@ -167,7 +212,7 @@ fn accent_replaces_only_accent_colours() {
     let base = Theme::indigo();
     let blue = base.accent(Accent::Blue).colors;
     assert_eq!(blue.accent, Color::from_hex(0x2C5CC5));
-    assert_eq!(blue.selection, Color::from_hex(0xEAF0FD));
+    assert_eq!(blue.selection, Color::from_hex(0xDEE8FD));
     assert_eq!(blue.primary, base.colors.primary);
     assert_eq!(blue.window, base.colors.window);
     assert_eq!(

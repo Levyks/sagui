@@ -51,7 +51,7 @@ fn a_hovered_menu_row_keeps_its_text_colour_on_a_visible_fill() {
     assert!(
         rounded_fills(&ui)
             .iter()
-            .any(|f| f.2 == Some(theme.colors.pressed)),
+            .any(|f| f.2 == Some(theme.colors.hover)),
         "no highlight on the row"
     );
 }
