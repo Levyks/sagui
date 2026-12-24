@@ -14,10 +14,10 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | Field | Current value |
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
-| Active release | 0.5.0, in progress on branch `release/0.5`. 0.4.1 is tagged locally on `main` |
-| Progress | 16/126 tasks. 0.4.1: 16/16, 0.5.0: 0/110 |
+| Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
+| Progress | 20/126 tasks. 0.4.1: 16/16, 0.5.0: 4/110 |
 | Next action | 0.5.0: merge foundations (N, C, D), then widgets |
-| Last verified task | F16 |
+| Last verified task | N01 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -39,6 +39,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24 / 0.4.1 | F06 F07 F08 F09 | popup_tests.rs, 19 tests, 18 seen failing first. All four claims were real. | PopupPlacement::Top covers its anchor, initially open popups use empty bounds: C02. |
 | 2026-12-24 / 0.4.1 | F11 F12 F13 F14 | data_tests.rs, 10 of 11 seen failing first. guides.rs compiles the documentation examples. | None |
 | 2026-12-24 / 0.4.1 | F15 F16 | 370 tests in the merge gate. Matrix: four backends, all features, winit hidden windows, Direct2D conformance, tray, 100k tree, WASM release, isolated consumer, rustdoc. License generator repros: 9 pass, the 2 left are L02 and L04. Sizes with winit,gdi,locale-en: counter 1,022,464 (+5,632), permissions 1,290,752, form 1,702,400, data_table 1,453,056. Local tag v0.4.1. Removable in the license generator: registry theme read, .visible in place of show, row! in place of grid!, Portuguese required validators. | Not run: Linux and macOS, a real tray icon. Not published. |
+| 2026-12-24 / 0.5.0 | B01 B03 B04 N01 | 0.4.0 pictures: 32 PNGs in target/base-040/shots of the main checkout (light, dark, 100%, 125%, software, GDI). scripts/check-size.ps1 with benchmarks/size-limits.json, also in CI. The kurbo stroker (110,080 bytes) is replaced by a built-in one (about 32 KiB), checked against tiny-skia at four scales. Counter 946,688 bytes, 70,144 below 0.4.0. Semibold uses the real Segoe UI Semibold face in GDI, DirectWrite, software and wgpu, else Bold. | B02: build times are measured with E05. macOS Bold may load a variable font as Regular (read, not run): check in E04. |
 
 ## Decisions already made
 
@@ -164,14 +165,14 @@ What each widget lacks, and whether an application could add it with today's pub
 
 ### Baselines and size budget
 
-- [ ] **B01** Capture the gallery, form, data table and permissions examples in light and dark, at 100% and 125%, on software and GDI. These are the "before" pictures.
+- [x] **B01** Capture the gallery, form, data table and permissions examples in light and dark, at 100% and 125%, on software and GDI. These are the "before" pictures.
 - [ ] **B02** Record sizes for the minimal GDI counter (1,008,128 bytes in 0.4.0), the permissions example and the license generator. Record clean and incremental build times.
-- [ ] **B03** Add a size check to CI with a limit per example. **Target: the minimal counter stays under 1 MiB**, which leaves about 40 KB of growth. An app that does not use `select` search, icons or remote loading must not pay for them.
-- [ ] **B04** Study the GDI path fallback, about 106 KiB. Icons, ticks and tree lines need paths, so test whether a smaller routine for short strokes can replace it in apps that use nothing else.
+- [x] **B03** Add a size check to CI with a limit per example. **Target: the minimal counter stays under 1 MiB**, which leaves about 40 KB of growth. An app that does not use `select` search, icons or remote loading must not pay for them.
+- [x] **B04** Study the GDI path fallback, about 106 KiB. Icons, ticks and tree lines need paths, so test whether a smaller routine for short strokes can replace it in apps that use nothing else.
 
 ### Theme and text
 
-- [ ] **N01** Add `FontWeight::Semibold` to all four backends, text measurement and the headless font. Test that it is measured with the same face it is drawn with. Fall back to Bold when a system has no Semibold face.
+- [x] **N01** Add `FontWeight::Semibold` to all four backends, text measurement and the headless font. Test that it is measured with the same face it is drawn with. Fall back to Bold when a system has no Semibold face.
 - [ ] **N02** Rebuild `Theme` around the tokens in the design specification. Separate the main button colour from the accent, and split the current `border` into `hairline`, `field` and `control`.
 - [ ] **N03** Ship `Theme::indigo()` as the default and `Theme::windows()`, both in light and dark, with `.accent(…)`, `.radius(…)` and `.density(…)`. Changing the accent must recompute its text, selection and pill colours and keep them readable.
 - [ ] **N04** Follow the system light/dark setting by default, with a clear way to force one. Following the Windows accent colour is optional.
