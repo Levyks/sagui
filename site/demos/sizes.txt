@@ -1,4 +1,5 @@
 counter 420 140
+split_bill 420 270
 field_notes 1180 640
 equalizer 1180 560
 workspace 1180 640

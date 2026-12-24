@@ -6,6 +6,7 @@ Astro, plain CSS, and live demos that are sagui compiled to WebAssembly.
 npm install
 npm run dev      # http://localhost:4321, rebuilds the demos when their Rust changes
 npm run build    # dist/, with a release build of the demos; SITE_BASE=/sagui for a sub-path
+npm test         # runs the tests of the demos, which the home page shows
 npm run check    # opens every page of a running server in Chrome or Edge
 ```
 

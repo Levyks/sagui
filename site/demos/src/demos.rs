@@ -4,13 +4,14 @@ use sagui::prelude::*;
 
 macro_rules! demos {
     ($($name:ident)*) => {
-        $(mod $name;)*
+        $(pub mod $name;)*
         pub const DEMOS: &[Demo] = &[$((stringify!($name), || $name::view().boxed())),*];
     };
 }
 
 demos! {
     counter
+    split_bill
     field_notes
     equalizer
     workspace

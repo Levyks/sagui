@@ -2,7 +2,7 @@
 //! files, so what is read is what runs.
 #![allow(linker_messages)]
 
-mod demos;
+pub mod demos;
 
 use sagui::prelude::*;
 use std::cell::RefCell;

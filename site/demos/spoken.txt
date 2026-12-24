@@ -1,0 +1,4 @@
+SpinButton|Bill|84.00
+SpinButton|People|3
+Slider|Tip|10%
+Label||30.80 each
