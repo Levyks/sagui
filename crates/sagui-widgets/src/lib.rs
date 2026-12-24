@@ -157,6 +157,11 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::with_tooltip((), value));
             self
         }
+        pub fn accessible_label(mut self, label: impl Into<String>) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::accessible_label((), label));
+            self
+        }
         pub fn test_id(mut self, id: impl Into<String>) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::test_id((), id));

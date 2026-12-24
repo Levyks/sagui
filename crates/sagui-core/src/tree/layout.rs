@@ -41,7 +41,7 @@ impl UiTree {
             // visible arranged children whose bounds escape their parent's bounds in
             // containers that do not clip them. Clipped overflow is containerized by
             // contract and does not count. Cheap O(nodes) arithmetic, layout-time only.
-            let mut overflow = 0u32;
+            self.overflow.clear();
             let mut stack = vec![root];
             while let Some(id) = stack.pop() {
                 let Some(node) = self.nodes.get(id) else {
@@ -81,11 +81,11 @@ impl UiTree {
                         || b.x1 > parent_bounds.x1 + 0.5
                         || b.y1 > parent_bounds.y1 + 0.5;
                     if escaping {
-                        overflow += 1;
+                        self.overflow.push((id, child));
                     }
                 }
             }
-            self.diagnostics.record_overflow(overflow);
+            self.diagnostics.record_overflow(self.overflow.len() as u32);
         }
 
         let overlay_count = self.overlays.len();

@@ -109,6 +109,7 @@ pub struct NodeProps {
     pub flex: f64,
     pub fill_width: Option<bool>,
     pub test_id: Option<String>,
+    pub accessible_label: Option<String>,
     pub bindings: NodeBindings,
     pub visible_prop: Option<ReactiveProp<bool>>,
     pub cached_visible: bool,
@@ -136,6 +137,7 @@ impl Default for NodeProps {
             flex: 0.,
             fill_width: None,
             test_id: None,
+            accessible_label: None,
             visible_prop: None,
             cached_visible: true,
             enabled_prop: None,
@@ -467,6 +469,14 @@ pub trait ViewExt: View + Sized {
         AnyView(Box::new(move |tree| self.build(tree)))
     }
 
+    fn accessible_label(self, label: impl Into<String>) -> StyledView<Self> {
+        let label = label.into();
+        StyledView {
+            inner: self,
+            apply: Box::new(move |p| p.accessible_label = Some(label)),
+            node_ref: None,
+        }
+    }
     fn test_id(self, id: impl Into<String>) -> StyledView<Self> {
         let id = id.into();
         StyledView {

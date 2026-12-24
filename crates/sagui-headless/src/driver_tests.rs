@@ -1,0 +1,127 @@
+use super::*;
+use sagui_core::{reactive::signal, style::Theme};
+use sagui_widgets::*;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+#[test]
+fn first_frame_uses_configuration_and_semantics_are_logical() {
+    let mut ui = TestApp::builder()
+        .size(320, 160)
+        .scale(1.25)
+        .theme(Theme::DARK)
+        .clipboard("initial")
+        .mount(|| button("Start"));
+    assert_eq!(ui.frames_rendered(), 1);
+    assert_eq!(ui.renderer.last_size, (400, 200));
+    assert_eq!(ui.renderer.last_clear, Some(Theme::DARK.window_bg));
+    assert_eq!(ui.clipboard_text().as_deref(), Some("initial"));
+    assert_eq!(ui.button("Start").bounds().width(), 320.);
+    assert_eq!(
+        ui.accessibility_tree().nodes[0].1.bounds().unwrap().width(),
+        400.
+    );
+}
+
+#[test]
+fn live_queries_and_real_input() {
+    let name = signal(String::new());
+    let done = signal(false);
+    let mut ui = TestApp::builder().mount(|| {
+        vstack((
+            text_box(name).accessible_label("Name"),
+            checkbox("Ready", signal(false)),
+            button("Save")
+                .disabled(move || name.get().is_empty())
+                .on_click(move || done.set(true)),
+            show(done, label("Saved")),
+        ))
+    });
+    ui.button("Save").expect_disabled();
+    assert!(catch_unwind(AssertUnwindSafe(|| ui.button("Save").click())).is_err());
+    ui.input("Name").fill("Ada");
+    ui.input("Name").expect_value("Ada");
+    ui.checkbox("Ready").check();
+    ui.checkbox("Ready").expect_checked();
+    ui.button("Save").click();
+    ui.run_until_idle();
+    ui.expect_text("Saved");
+    ui.expect_no_overflow();
+    ui.assert_accessible();
+}
+
+#[test]
+fn ambiguous_covered_and_clipped_controls_are_rejected() {
+    let mut ui = TestHarness::new(layers((
+        vstack((button("Save"),)).test_id("panel"),
+        button("Save"),
+    )));
+    ui.by_role(sagui_core::accesskit::Role::Button)
+        .expect_count(2);
+    assert!(catch_unwind(AssertUnwindSafe(|| ui.button("Save").click())).is_err());
+    assert!(
+        catch_unwind(AssertUnwindSafe(|| ui
+            .by_test_id("panel")
+            .button("Save")
+            .click()))
+        .is_err()
+    );
+    let mut ui = TestHarness::new(scroll_viewer(vstack((
+        label("A").frame_height(400),
+        button("Gone"),
+    ))));
+    ui.button("Gone").expect_hidden();
+    assert!(catch_unwind(AssertUnwindSafe(|| ui.button("Gone").click())).is_err());
+}
+
+#[test]
+fn tabs_are_individually_addressable() {
+    let active = signal(0);
+    let mut ui = TestHarness::new(tab_control(
+        active,
+        vec![
+            tab_item("A", label("First")),
+            tab_item("B", label("Second")),
+        ],
+    ));
+    ui.tab("B").select();
+    ui.expect_text("Second");
+    ui.by_text("First").expect_hidden();
+    ui.tab("A").perform(sagui_core::accesskit::Action::Click);
+    ui.tab("A").expect_selected();
+}
+
+#[test]
+fn spinning_owner_has_a_deadline_but_collapsed_one_sleeps() {
+    let visible = signal(true);
+    let mut ui = TestHarness::new(show(visible, progress_ring()));
+    assert!(
+        catch_unwind(AssertUnwindSafe(
+            || ui.run_until_idle_for(Duration::from_millis(32))
+        ))
+        .is_err()
+    );
+    visible.set(false);
+    ui.run_until_idle();
+}
+
+#[cfg(feature = "pixels")]
+#[test]
+fn software_baselines_and_diff_artifacts() {
+    let path = std::env::temp_dir().join(format!("sagui-{}-frame.png", std::process::id()));
+    let mut ui = TestApp::builder()
+        .size(320, 160)
+        .scale(1.25)
+        .software(sagui_sw::SoftwareRenderer::new(None))
+        .mount(|| button("Go"));
+    assert_eq!((ui.pixmap().width(), ui.pixmap().height()), (400, 200));
+    ui.save_png(&path).unwrap();
+    ui.assert_snapshot(&path);
+    if std::env::var("SAGUI_UPDATE_SNAPSHOTS").as_deref() != Ok("1") {
+        ui.set_theme(Theme::DARK);
+        assert!(catch_unwind(AssertUnwindSafe(|| ui.assert_snapshot(&path))).is_err());
+        for suffix in ["actual.png", "diff.png"] {
+            std::fs::remove_file(path.with_extension(suffix)).unwrap();
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+}

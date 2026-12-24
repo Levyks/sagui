@@ -14,6 +14,7 @@ categories.workspace = true
 workspace = true
 
 [features]
+pixels = ["dep:sagui-sw"]
 default = ["a11y", "locale-en"]
 locale-en = ["sagui-widgets/locale-en"]
 locale-pt-br = ["sagui-widgets/locale-pt-br"]
@@ -25,6 +26,7 @@ locale-zh-cn = ["sagui-widgets/locale-zh-cn"]
 a11y = ["sagui-core/a11y", "sagui-widgets/a11y"]
 
 [dependencies]
+sagui-sw = { workspace = true, optional = true }
 sagui-core.workspace = true
 
 [dev-dependencies]

@@ -540,6 +540,42 @@ impl Widget for TabControlWidget {
     }
 
     #[cfg(feature = "a11y")]
+    fn semantic_children(&self, _: Rect) -> Vec<sagui_core::tree::SemanticChild> {
+        use sagui_core::accesskit::{Action, Node, Role};
+        self.headers
+            .iter()
+            .zip(&self.header_rects)
+            .enumerate()
+            .map(|(i, (title, &rect))| {
+                let mut node = Node::new(Role::Tab);
+                node.set_label(title.clone());
+                node.set_selected(i == self.cached_selected);
+                if self.enabled[i] {
+                    node.add_action(Action::Click);
+                } else {
+                    node.set_disabled();
+                }
+                sagui_core::tree::SemanticChild::new(self.items[i].key.clone(), rect, node)
+            })
+            .collect()
+    }
+    #[cfg(feature = "a11y")]
+    fn on_child_action(
+        &mut self,
+        cx: &mut Cx<'_>,
+        key: &str,
+        action: sagui_core::accesskit::Action,
+    ) {
+        if action == sagui_core::accesskit::Action::Click
+            && let Some(i) = self.items.iter().position(|item| item.key == key)
+            && self.enabled[i]
+        {
+            self.selected.set(i);
+            cx.request_layout();
+        }
+    }
+
+    #[cfg(feature = "a11y")]
     fn accessibility(
         &self,
         _bounds: Rect,

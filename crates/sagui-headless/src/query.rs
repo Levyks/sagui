@@ -1,0 +1,410 @@
+//! Live semantic queries. Resolve again after each input or reactive update.
+use super::*;
+use sagui_core::{
+    accesskit::{Action, ActionRequest, NodeId as SemanticId, Role, Toggled, TreeId},
+    tree::{SemanticNode, WINDOW_ROOT_ID},
+};
+use std::fmt::Write;
+
+#[derive(Debug, Clone, Default)]
+struct Filter {
+    role: Option<Role>,
+    label: Option<String>,
+    test_id: Option<String>,
+    text: Option<String>,
+    input: bool,
+}
+impl Filter {
+    fn matches(&self, n: &SemanticNode) -> bool {
+        self.role.is_none_or(|role| role == n.node.role())
+            && self.label.as_ref().is_none_or(|label| label == n.name())
+            && self
+                .test_id
+                .as_ref()
+                .is_none_or(|id| Some(id) == n.test_id.as_ref())
+            && self.text.as_ref().is_none_or(|text| {
+                text == n.name()
+                    || n.node.role() != Role::PasswordInput && n.node.value() == Some(text.as_str())
+            })
+            && (!self.input
+                || matches!(
+                    n.node.role(),
+                    Role::TextInput | Role::PasswordInput | Role::SpinButton
+                ))
+    }
+}
+
+pub struct Locator<'a> {
+    ui: &'a mut TestHarness,
+    parents: Vec<Filter>,
+    filter: Filter,
+}
+macro_rules! named {
+    ($name:ident,$role:ident) => {
+        pub fn $name(&mut self, label: &str) -> Locator<'_> {
+            self.by_role(Role::$role).name(label)
+        }
+    };
+}
+impl TestHarness {
+    pub fn semantics(&self) -> Vec<SemanticNode> {
+        self.tree.semantics()
+    }
+    pub fn dump(&self) -> String {
+        let mut out = String::new();
+        let mut depths = std::collections::HashMap::new();
+        for item in self.semantics() {
+            let depth = depths.get(&item.parent).copied().unwrap_or(0);
+            depths.insert(item.id, depth + 1);
+            let _ = writeln!(
+                out,
+                "{}{:?} {:?} id={:?} bounds={:?} enabled={} checked={:?} selected={:?} focused={}",
+                "  ".repeat(depth),
+                item.node.role(),
+                item.name(),
+                item.test_id,
+                item.bounds,
+                !item.node.is_disabled(),
+                item.node.toggled(),
+                item.node.is_selected(),
+                self.focused() == Some(item.owner)
+            );
+        }
+        out
+    }
+    fn locate(&mut self, filter: Filter) -> Locator<'_> {
+        Locator {
+            ui: self,
+            parents: Vec::new(),
+            filter,
+        }
+    }
+    pub fn by_role(&mut self, role: Role) -> Locator<'_> {
+        self.locate(Filter {
+            role: Some(role),
+            ..Default::default()
+        })
+    }
+    pub fn by_test_id(&mut self, id: &str) -> Locator<'_> {
+        self.locate(Filter {
+            test_id: Some(id.into()),
+            ..Default::default()
+        })
+    }
+    pub fn by_text(&mut self, text: &str) -> Locator<'_> {
+        self.locate(Filter {
+            text: Some(text.into()),
+            ..Default::default()
+        })
+    }
+    pub fn input(&mut self, label: &str) -> Locator<'_> {
+        self.locate(Filter {
+            input: true,
+            label: Some(label.into()),
+            ..Default::default()
+        })
+    }
+    named!(button, Button);
+    named!(checkbox, CheckBox);
+    named!(tab, Tab);
+    named!(tree_item, TreeItem);
+    named!(dialog, Dialog);
+    named!(row, Row);
+    named!(cell, GridCell);
+    named!(menu_item, MenuItem);
+    #[track_caller]
+    pub fn expect_text(&mut self, text: &str) {
+        self.by_text(text).expect_visible();
+    }
+    #[track_caller]
+    pub fn assert_accessible(&self) {
+        let mut ids = std::collections::HashSet::from([WINDOW_ROOT_ID]);
+        for n in self.semantics() {
+            assert!(
+                ids.insert(n.id),
+                "duplicate semantic key {:?} in {}",
+                n.key,
+                self.dump()
+            );
+            assert!(
+                ids.contains(&n.parent),
+                "missing semantic parent in {}",
+                self.dump()
+            );
+            if matches!(
+                n.node.role(),
+                Role::Button
+                    | Role::CheckBox
+                    | Role::TextInput
+                    | Role::PasswordInput
+                    | Role::Tab
+                    | Role::TreeItem
+            ) {
+                assert!(
+                    !n.name().trim().is_empty(),
+                    "unnamed control\n{}",
+                    self.dump()
+                );
+            }
+        }
+        if let Some(id) = self.focused() {
+            assert!(
+                self.semantics()
+                    .iter()
+                    .any(|n| n.owner == id && visible(&n) && !n.node.is_disabled()),
+                "inaccessible focus\n{}",
+                self.dump()
+            );
+        }
+    }
+}
+fn visible(n: &SemanticNode) -> bool {
+    n.visible_bounds().area() > 0. && !n.node.is_hidden()
+}
+fn within(nodes: &[SemanticNode], n: &SemanticNode, scope: SemanticId) -> bool {
+    let mut parent = n.parent;
+    while parent != scope {
+        if parent == WINDOW_ROOT_ID {
+            return false;
+        }
+        let Some(p) = nodes.iter().find(|n| n.id == parent) else {
+            return false;
+        };
+        parent = p.parent;
+    }
+    true
+}
+
+impl<'a> Locator<'a> {
+    pub fn name(mut self, label: &str) -> Self {
+        self.filter.label = Some(label.into());
+        self
+    }
+    pub fn by_role(mut self, role: Role) -> Self {
+        self.parents.push(std::mem::take(&mut self.filter));
+        self.filter.role = Some(role);
+        self
+    }
+    pub fn button(self, label: &str) -> Self {
+        self.by_role(Role::Button).name(label)
+    }
+    pub fn tree_item(self, label: &str) -> Self {
+        self.by_role(Role::TreeItem).name(label)
+    }
+    pub fn cell(self, label: &str) -> Self {
+        self.by_role(Role::GridCell).name(label)
+    }
+    #[track_caller]
+    fn matches(&mut self) -> Vec<SemanticNode> {
+        self.ui.pump_frame();
+        let nodes = self.ui.semantics();
+        let mut scope = WINDOW_ROOT_ID;
+        for p in &self.parents {
+            let candidates = nodes
+                .iter()
+                .filter(|n| p.matches(n) && within(&nodes, n, scope))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                candidates.len(),
+                1,
+                "expected one scope {p:?}\n{}",
+                self.ui.dump()
+            );
+            scope = candidates[0].id;
+        }
+        nodes
+            .iter()
+            .filter(|n| {
+                self.filter.matches(n) && (scope == WINDOW_ROOT_ID || within(&nodes, n, scope))
+            })
+            .cloned()
+            .collect()
+    }
+    #[track_caller]
+    pub fn resolve(&mut self) -> SemanticNode {
+        let mut found = self.matches();
+        assert_eq!(
+            found.len(),
+            1,
+            "expected one {:?}, found {}\n{}",
+            self.filter,
+            found.len(),
+            self.ui.dump()
+        );
+        found.pop().unwrap()
+    }
+    #[track_caller]
+    fn point(&mut self, part: impl FnOnce(&SemanticNode) -> Rect) -> Point {
+        let n = self.resolve();
+        let bounds = part(&n).intersect(n.clip);
+        assert!(
+            visible(&n) && bounds.area() > 0. && !n.node.is_disabled(),
+            "hidden, clipped or disabled {:?}\n{}",
+            self.filter,
+            self.ui.dump()
+        );
+        let p = bounds.center();
+        let hit = self.ui.hit_test(p);
+        assert!(
+            hit.is_some_and(|id| self.ui.tree.is_descendant_of(id, n.owner)),
+            "covered target {:?} at {p:?}\n{}",
+            self.filter,
+            self.ui.dump()
+        );
+        p
+    }
+    #[track_caller]
+    pub fn click(&mut self) {
+        let p = self.point(|n| n.bounds);
+        self.ui.click_at(p);
+    }
+    #[track_caller]
+    pub fn double_click(&mut self) {
+        let p = self.point(|n| n.bounds);
+        self.ui.double_click_at(p);
+    }
+    pub fn tap(&mut self) {
+        let p = self.point(|n| n.bounds);
+        self.ui.tap_at(p);
+    }
+    pub fn wheel(&mut self, dx: f64, dy: f64) {
+        let p = self.point(|n| n.bounds);
+        self.ui.wheel_at(p, dx, dy);
+    }
+    pub fn drag_to(&mut self, end: Point) {
+        let p = self.point(|n| n.bounds);
+        self.ui.drag(p, end);
+    }
+    pub fn type_text(&mut self, text: &str) {
+        self.click();
+        self.expect_focused();
+        self.ui.type_text(text);
+    }
+    pub fn fill(&mut self, text: &str) {
+        self.click();
+        self.expect_focused();
+        self.ui.press_key(Key::Char('a'), Modifiers::CTRL);
+        if text.is_empty() {
+            self.ui.press_key(Key::Backspace, Modifiers::empty());
+        } else {
+            self.ui.type_text(text);
+        }
+    }
+    pub fn perform(&mut self, action: Action) {
+        let n = self.resolve();
+        self.ui.perform_accessibility_action(ActionRequest {
+            action,
+            target_tree: TreeId::ROOT,
+            target_node: n.id,
+            data: None,
+        });
+    }
+    pub fn select(&mut self) {
+        self.click();
+        self.expect_selected();
+    }
+    pub fn check(&mut self) {
+        self.set_checked(true);
+    }
+    pub fn uncheck(&mut self) {
+        self.set_checked(false);
+    }
+    fn set_checked(&mut self, checked: bool) {
+        let desired = if checked {
+            Toggled::True
+        } else {
+            Toggled::False
+        };
+        let prior = self
+            .resolve()
+            .node
+            .toggled()
+            .expect("control does not expose checked state");
+        if prior != desired {
+            let p = self.point(|n| n.check_bounds.unwrap_or(n.bounds));
+            self.ui.click_at(p);
+            if !checked
+                && prior == Toggled::Mixed
+                && self.resolve().node.toggled() == Some(Toggled::True)
+            {
+                let p = self.point(|n| n.check_bounds.unwrap_or(n.bounds));
+                self.ui.click_at(p);
+            }
+        }
+        assert_eq!(self.resolve().node.toggled(), Some(desired));
+    }
+    pub fn expand(&mut self) {
+        self.set_expanded(true);
+    }
+    pub fn collapse(&mut self) {
+        self.set_expanded(false);
+    }
+    fn set_expanded(&mut self, expanded: bool) {
+        if self.resolve().node.is_expanded() != Some(expanded) {
+            let p = self.point(|n| n.disclosure_bounds.expect("no disclosure target"));
+            self.ui.click_at(p);
+        }
+        assert_eq!(self.resolve().node.is_expanded(), Some(expanded));
+    }
+    pub fn bounds(&mut self) -> Rect {
+        self.resolve().bounds
+    }
+    #[track_caller]
+    pub fn expect_count(&mut self, count: usize) {
+        assert_eq!(
+            self.matches().len(),
+            count,
+            "{:?}\n{}",
+            self.filter,
+            self.ui.dump()
+        );
+    }
+    #[track_caller]
+    pub fn expect_visible(&mut self) {
+        assert!(
+            visible(&self.resolve()),
+            "hidden {:?}\n{}",
+            self.filter,
+            self.ui.dump()
+        );
+    }
+    pub fn expect_hidden(&mut self) {
+        assert!(self.matches().iter().all(|n| !visible(n)));
+    }
+    pub fn expect_focused(&mut self) {
+        assert_eq!(Some(self.resolve().owner), self.ui.focused());
+    }
+    pub fn expect_enabled(&mut self) {
+        assert!(!self.resolve().node.is_disabled());
+    }
+    pub fn expect_disabled(&mut self) {
+        assert!(self.resolve().node.is_disabled());
+    }
+    pub fn expect_checked(&mut self) {
+        assert_eq!(self.resolve().node.toggled(), Some(Toggled::True));
+    }
+    pub fn expect_unchecked(&mut self) {
+        assert_eq!(self.resolve().node.toggled(), Some(Toggled::False));
+    }
+    pub fn expect_mixed(&mut self) {
+        assert_eq!(self.resolve().node.toggled(), Some(Toggled::Mixed));
+    }
+    pub fn expect_selected(&mut self) {
+        assert_eq!(self.resolve().node.is_selected(), Some(true));
+    }
+    pub fn expect_value(&mut self, value: &str) {
+        let n = self.resolve();
+        assert_ne!(n.node.role(), Role::PasswordInput);
+        assert_eq!(n.node.value(), Some(value));
+    }
+    pub fn expect_right_of(&mut self, other: Rect) {
+        assert!(self.bounds().x0 >= other.x1);
+    }
+    pub fn expect_same_width_as(&mut self, other: Rect) {
+        assert!((self.bounds().width() - other.width()).abs() < 0.5);
+    }
+    pub fn expect_unclipped(&mut self) {
+        let n = self.resolve();
+        assert_eq!(n.bounds, n.visible_bounds());
+    }
+}

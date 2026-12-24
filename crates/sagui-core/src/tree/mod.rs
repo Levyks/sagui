@@ -8,7 +8,7 @@ mod paint;
 pub mod props;
 
 #[cfg(feature = "a11y")]
-pub use a11y::{WINDOW_ROOT_ID, a11y_to_node_id, node_id_to_a11y};
+pub use a11y::{SemanticChild, SemanticNode, WINDOW_ROOT_ID, a11y_to_node_id, node_id_to_a11y};
 pub use props::{
     AnyView, CaptureIdView, CursorType, Modifiers, NodeProps, NodeRef, ReactiveInvalidation,
     StyledView, ViewExt,
@@ -362,6 +362,13 @@ pub trait Widget: 'static {
         true
     }
 
+    fn debug_name(&self) -> &'static str {
+        std::any::type_name::<Self>()
+            .rsplit("::")
+            .next()
+            .unwrap_or("Widget")
+    }
+
     /// Default width policy in a column without explicit alignment.
     fn prefers_fill_width(&self) -> bool {
         false
@@ -439,6 +446,15 @@ pub trait Widget: 'static {
     fn accessibility(&self, _bounds: Rect, _state: NodeFlags) -> Option<accesskit::Node> {
         None
     }
+
+    /// Logical items painted by this widget without allocating a retained child per row.
+    #[cfg(feature = "a11y")]
+    fn semantic_children(&self, _bounds: Rect) -> Vec<SemanticChild> {
+        Vec::new()
+    }
+
+    #[cfg(feature = "a11y")]
+    fn on_child_action(&mut self, _cx: &mut Cx<'_>, _key: &str, _action: accesskit::Action) {}
 
     /// Handles an incoming accessibility action (e.g. `Action::Click` or `Action::SetValue` from UIA).
     #[cfg(feature = "a11y")]
@@ -569,6 +585,8 @@ struct Overlay {
 
 /// Arena-backed widget tree that owns all nodes, bounds, focus, overlays, signal subscriptions, and input state.
 pub struct UiTree {
+    overflow: Vec<(NodeId, NodeId)>,
+    active_animations: Vec<NodeId>,
     nodes: SlotMap<NodeId, Node>,
     root: Option<NodeId>,
     overlays: Vec<Overlay>,
@@ -692,6 +710,8 @@ impl UiTree {
     fn new_with_locale(localization: Option<Localization>) -> Self {
         Self {
             nodes: SlotMap::with_key(),
+            overflow: Vec::new(),
+            active_animations: Vec::new(),
             root: None,
             overlays: Vec::new(),
             external_popups: false,
@@ -1627,11 +1647,57 @@ impl UiTree {
         self.reconcile_input_state();
     }
 
+    pub fn animation_owners(&self) -> &[NodeId] {
+        &self.active_animations
+    }
+
+    /// True for the owner itself and any child hit inside composite content.
+    pub fn is_descendant_of(&self, mut id: NodeId, ancestor: NodeId) -> bool {
+        while id != ancestor {
+            if let Some(parent) = self.nodes.get(id).and_then(|n| n.parent) {
+                id = parent;
+            } else {
+                return false;
+            }
+        }
+        true
+    }
+    pub fn node_path(&self, mut id: NodeId) -> String {
+        let mut parts = Vec::new();
+        while let Some(node) = self.nodes.get(id) {
+            let kind = node
+                .widget
+                .as_ref()
+                .map(|w| w.debug_name())
+                .unwrap_or("node");
+            let label = node.props.test_id.as_deref().unwrap_or(kind);
+            parts.push(format!("{label}({id:?})"));
+            let Some(parent) = node.parent else { break };
+            id = parent;
+        }
+        parts.reverse();
+        parts.join(" > ")
+    }
+    pub fn overflow_report(&self) -> String {
+        self.overflow.iter().filter_map(|&(parent,child)|{
+            let p=self.bounds(parent)?;
+            let c=self.bounds(child)?;
+            let x=(p.x0-c.x0).max(c.x1-p.x1).max(0.);
+            let y=(p.y0-c.y0).max(c.y1-p.y1).max(0.);
+            Some(format!("{} escapes by {x:.2} horizontal and {y:.2} vertical DIP. Parent {p:?}, child {c:?}. Try a bounded scroll viewport or flex(1).",self.node_path(child)))
+        }).collect::<Vec<_>>().join("\n")
+    }
+
     /// Advances all widget animations to `now`. Returns `true` if any animation is still active.
     pub fn tick_animations(&mut self, now: web_time::Duration) -> bool {
-        let ids: SmallVec<[NodeId; 32]> = self.nodes.keys().collect();
+        let mut ids: SmallVec<[NodeId; 32]> = self
+            .root
+            .into_iter()
+            .chain(self.overlays.iter().map(|o| o.node))
+            .collect();
+        self.active_animations.clear();
         let mut any_active = false;
-        for id in ids {
+        while let Some(id) = ids.pop() {
             let (changed, active) = {
                 let Some(node) = self.nodes.get_mut(id) else {
                     continue;
@@ -1639,12 +1705,22 @@ impl UiTree {
                 let Some(widget) = node.widget.as_mut() else {
                     continue;
                 };
+                if !node.props.cached_visible || widget.is_collapsed() {
+                    continue;
+                }
+                ids.extend(
+                    node.children
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, &c)| widget.is_child_visible(i).then_some(c)),
+                );
                 widget.tick(now)
             };
             if changed {
                 self.mark_node_paint_dirty(id);
             }
             if active {
+                self.active_animations.push(id);
                 any_active = true;
             }
         }

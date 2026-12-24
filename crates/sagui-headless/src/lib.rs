@@ -1,5 +1,15 @@
 //! Headless test harness, deterministic virtual clock, and command-stream recorder for `sagui`.
 
+mod builder;
+#[cfg(feature = "a11y")]
+mod query;
+pub use builder::TestBuilder;
+#[cfg(feature = "a11y")]
+pub use query::Locator;
+pub type TestApp = TestHarness;
+#[cfg(feature = "pixels")]
+mod pixels;
+
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, Modifiers, MouseButton};
 use sagui_core::geometry::{Point, Rect, Size};
@@ -69,7 +79,8 @@ impl Renderer for RecordingRenderer {
 pub struct TestHarness {
     tree: UiTree,
     viewport: Size,
-    clear_color: Color,
+    #[cfg(feature = "pixels")]
+    pixels: Option<sagui_sw::SoftwareRenderer>,
     clock: VirtualClock,
     render_list: RenderList,
     renderer: RecordingRenderer,
@@ -100,23 +111,9 @@ impl TestHarness {
         )
     }
 
-    fn with_tree(root: impl View, mut tree: UiTree) -> Self {
-        let root_id = root.build(&mut tree);
-        tree.set_root(root_id);
-
-        let mut harness = Self {
-            tree,
-            viewport: Size::new(400.0, 300.0),
-            clear_color: Color::WHITE,
-            clock: VirtualClock::new(),
-            render_list: RenderList::new(),
-            renderer: RecordingRenderer::new(),
-            touch: TouchGesture::new(),
-        };
-        harness.pump_frame();
-        harness
+    fn with_tree(root: impl View, tree: UiTree) -> Self {
+        TestBuilder::new(tree).mount(|| root)
     }
-
     pub fn with_size(mut self, width: f64, height: f64) -> Self {
         self.viewport = Size::new(width, height);
         self.force_frame();
@@ -129,6 +126,11 @@ impl TestHarness {
         mut self,
         measurer: impl sagui_core::render::TextMeasurer + 'static,
     ) -> Self {
+        #[cfg(feature = "pixels")]
+        assert!(
+            self.pixels.is_none(),
+            "cannot replace the pixel renderer text service"
+        );
         self.tree.set_text_measurer(measurer);
         self.force_frame();
         self
@@ -137,14 +139,26 @@ impl TestHarness {
     fn force_frame(&mut self) {
         self.tree.layout(self.viewport);
         self.tree.paint(&mut self.render_list);
-        self.renderer.begin_frame(
-            self.viewport.width as u32,
-            self.viewport.height as u32,
-            self.tree.dpi_scale(),
-            self.clear_color,
-        );
-        self.renderer.replay(&self.render_list);
-        self.renderer.end_frame();
+        let scale = self.tree.dpi_scale();
+        let extent = |logical: f64| {
+            let pixels = (logical * scale).round();
+            assert!(
+                pixels.is_finite() && pixels >= 1. && pixels <= u32::MAX as f64,
+                "invalid viewport extent"
+            );
+            pixels as u32
+        };
+        let (width, height) = (extent(self.viewport.width), extent(self.viewport.height));
+        let record = |renderer: &mut dyn Renderer| {
+            renderer.begin_frame(width, height, scale, self.tree.theme().window_bg);
+            renderer.replay(&self.render_list);
+            renderer.end_frame();
+        };
+        record(&mut self.renderer);
+        #[cfg(feature = "pixels")]
+        if let Some(pixels) = &mut self.pixels {
+            record(pixels);
+        }
         self.tree.finish_frame(Default::default());
     }
 
@@ -473,3 +487,6 @@ mod layout_regressions;
 
 #[cfg(test)]
 mod control_regressions;
+
+#[cfg(all(test, feature = "a11y"))]
+mod driver_tests;

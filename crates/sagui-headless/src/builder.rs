@@ -1,0 +1,159 @@
+use super::*;
+use sagui_core::{localization::Localization, render::TextMeasurer, style::Theme};
+
+/// Configures the environment before invoking the root builder.
+pub struct TestBuilder {
+    tree: UiTree,
+    viewport: Size,
+    clock: VirtualClock,
+    #[cfg(feature = "pixels")]
+    renderer: Option<sagui_sw::SoftwareRenderer>,
+}
+impl TestBuilder {
+    pub(super) fn new(tree: UiTree) -> Self {
+        Self {
+            tree,
+            viewport: Size::new(400., 300.),
+            clock: VirtualClock::new(),
+            #[cfg(feature = "pixels")]
+            renderer: None,
+        }
+    }
+    pub fn size(mut self, w: impl Into<f64>, h: impl Into<f64>) -> Self {
+        self.viewport = Size::new(w.into(), h.into());
+        self
+    }
+    pub fn scale(mut self, scale: f64) -> Self {
+        assert!(
+            scale.is_finite() && scale > 0.,
+            "scale must be finite and positive"
+        );
+        self.tree.set_dpi_scale(scale);
+        self
+    }
+    pub fn theme(mut self, theme: Theme) -> Self {
+        self.tree.set_theme(theme);
+        self
+    }
+    pub fn locale(mut self, locale: Localization) -> Self {
+        self.tree.set_localization(locale);
+        self
+    }
+    pub fn clipboard(mut self, text: &str) -> Self {
+        self.tree.clipboard_mut().set_text(text);
+        self
+    }
+    pub fn clock(mut self, clock: VirtualClock) -> Self {
+        self.clock = clock;
+        self
+    }
+    pub fn text_measurer(mut self, m: impl TextMeasurer + 'static) -> Self {
+        #[cfg(feature = "pixels")]
+        assert!(
+            self.renderer.is_none(),
+            "pixel snapshots must use the renderer's text service"
+        );
+        self.tree.set_text_measurer(m);
+        self
+    }
+
+    #[cfg(feature = "pixels")]
+    pub fn pixels(self) -> Self {
+        self.software(sagui_sw::SoftwareRenderer::default())
+    }
+
+    #[cfg(feature = "pixels")]
+    pub fn software(mut self, renderer: sagui_sw::SoftwareRenderer) -> Self {
+        self.tree.set_text_measurer(renderer.text_measurer());
+        self.renderer = Some(renderer);
+        self
+    }
+
+    pub fn mount<V: View>(mut self, build: impl FnOnce() -> V) -> TestApp {
+        let root = self.tree.mount(|tree| build().build(tree));
+        self.tree.set_root(root);
+        let mut app = TestHarness {
+            tree: self.tree,
+            viewport: self.viewport,
+            clock: self.clock,
+            render_list: RenderList::new(),
+            renderer: RecordingRenderer::new(),
+            touch: TouchGesture::new(),
+            #[cfg(feature = "pixels")]
+            pixels: self.renderer,
+        };
+        app.force_frame();
+        app
+    }
+}
+
+impl TestHarness {
+    pub fn builder() -> TestBuilder {
+        TestBuilder::new(UiTree::new())
+    }
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.tree.set_theme(theme);
+        self.pump_frame();
+    }
+    pub fn set_scale(&mut self, scale: f64) {
+        assert!(scale.is_finite() && scale > 0.);
+        self.tree.set_dpi_scale(scale);
+        self.pump_frame();
+    }
+    pub fn resize(&mut self, w: impl Into<f64>, h: impl Into<f64>) {
+        self.viewport = Size::new(w.into(), h.into());
+        self.force_frame();
+    }
+    pub fn replay_into(&self, renderer: &mut impl Renderer) {
+        let (w, h) = self.renderer.last_size;
+        renderer.begin_frame(
+            w,
+            h,
+            self.renderer.last_dpi_scale,
+            self.renderer.last_clear.unwrap(),
+        );
+        renderer.replay(&self.render_list);
+        renderer.end_frame();
+    }
+
+    /// Advance at most two seconds of virtual time. Continuous animations
+    /// should be sampled with advance_time instead.
+    #[track_caller]
+    pub fn run_until_idle(&mut self) {
+        self.run_until_idle_for(Duration::from_secs(2));
+    }
+
+    #[track_caller]
+    pub fn run_until_idle_for(&mut self, budget: Duration) {
+        let start = self.clock.now();
+        loop {
+            self.pump_frame();
+            let active = self.tree.tick_animations(self.clock.now());
+            self.pump_frame();
+            if !active && !self.is_flinging() && !self.tree.needs_redraw() {
+                return;
+            }
+            let remaining = budget.saturating_sub(self.clock.now() - start);
+            assert!(
+                !remaining.is_zero(),
+                "UI still active after {budget:?}, animation owners {:?}, fling {}, pending frame {}",
+                self.tree.animation_owners(),
+                self.is_flinging(),
+                self.tree.needs_redraw()
+            );
+            self.clock.advance(remaining.min(Duration::from_millis(16)));
+            self.touch.tick(&mut self.tree, self.clock.now());
+        }
+    }
+
+    #[track_caller]
+    pub fn expect_no_overflow(&self) {
+        assert_eq!(
+            self.performance_stats().overflow_count,
+            0,
+            "layout overflow at {:?}\n{}",
+            self.viewport,
+            self.tree.overflow_report()
+        );
+    }
+}

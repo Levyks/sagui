@@ -28,107 +28,203 @@ pub fn a11y_to_node_id(id: A11yId) -> NodeId {
     NodeId::from(KeyData::from_ffi(id.0))
 }
 
+/// Virtual child in logical coordinates. Keys are stable within their owner.
+pub struct SemanticChild {
+    pub key: String,
+    pub parent: Option<String>,
+    pub bounds: crate::geometry::Rect,
+    pub node: A11yNode,
+    pub check_bounds: Option<crate::geometry::Rect>,
+    pub disclosure_bounds: Option<crate::geometry::Rect>,
+}
+impl SemanticChild {
+    pub fn new(key: impl Into<String>, bounds: crate::geometry::Rect, node: A11yNode) -> Self {
+        Self {
+            key: key.into(),
+            parent: None,
+            bounds,
+            node,
+            check_bounds: None,
+            disclosure_bounds: None,
+        }
+    }
+}
+
+/// On-demand logical description shared by headless inspection and the host adapter.
+#[derive(Debug, Clone)]
+pub struct SemanticNode {
+    pub id: A11yId,
+    pub parent: A11yId,
+    pub owner: NodeId,
+    pub key: Option<String>,
+    pub test_id: Option<String>,
+    pub bounds: crate::geometry::Rect,
+    pub clip: crate::geometry::Rect,
+    pub check_bounds: Option<crate::geometry::Rect>,
+    pub disclosure_bounds: Option<crate::geometry::Rect>,
+    pub node: A11yNode,
+}
+impl SemanticNode {
+    pub fn visible_bounds(&self) -> crate::geometry::Rect {
+        self.bounds.intersect(self.clip)
+    }
+    pub fn name(&self) -> &str {
+        self.node
+            .label()
+            .or_else(|| {
+                if self.node.role() == Role::Label {
+                    self.node.value()
+                } else {
+                    None
+                }
+            })
+            .unwrap_or("")
+    }
+}
+
+fn virtual_id(owner: NodeId, key: &str) -> A11yId {
+    use std::hash::{Hash, Hasher};
+    let mut h = rustc_hash::FxHasher::default();
+    (owner, key).hash(&mut h);
+    // Real slotmap versions are odd, so bit 32 distinguishes native nodes.
+    A11yId((h.finish() & !(1 << 32)) | (1 << 63))
+}
+
 impl UiTree {
-    /// Builds a full `accesskit::TreeUpdate` snapshot for the current UI tree and overlays.
-    pub fn build_accessibility_update(&self, window_title: &str) -> TreeUpdate {
-        let mut nodes: Vec<(A11yId, A11yNode)> = Vec::new();
-        let mut root_children: Vec<A11yId> = Vec::new();
-
-        if let Some(root) = self.root {
-            self.collect_a11y_node(root, &mut nodes, &mut root_children);
+    pub fn semantics(&self) -> Vec<SemanticNode> {
+        let mut nodes = Vec::new();
+        let viewport =
+            crate::geometry::Rect::from_origin_size(crate::geometry::Point::ORIGIN, self.viewport);
+        for root in self
+            .root
+            .into_iter()
+            .chain(self.overlays.iter().map(|o| o.node))
+        {
+            self.collect_semantics(root, WINDOW_ROOT_ID, viewport, &mut nodes);
         }
-        for overlay in &self.overlays {
-            self.collect_a11y_node(overlay.node, &mut nodes, &mut root_children);
+        nodes
+    }
+
+    fn collect_semantics(
+        &self,
+        id: NodeId,
+        parent: A11yId,
+        clip: crate::geometry::Rect,
+        out: &mut Vec<SemanticNode>,
+    ) {
+        let Some(n) = self.nodes.get(id) else { return };
+        let Some(w) = &n.widget else { return };
+        if !n.props.cached_visible || w.is_collapsed() {
+            return;
         }
-
-        let scale = self.dpi_scale;
-        let mut win_node = A11yNode::new(Role::Window);
-        if !window_title.is_empty() {
-            win_node.set_label(window_title.to_owned());
+        let mut semantic = w.accessibility(n.bounds, n.flags);
+        if semantic.is_none() && (n.props.test_id.is_some() || n.props.accessible_label.is_some()) {
+            semantic = Some(A11yNode::new(Role::Group));
         }
-        if let Some(language) = self.language_tag() {
-            win_node.set_language(language);
+        let mut parent = parent;
+        let disabled = n.flags.contains(NodeFlags::DISABLED);
+        if let Some(mut node) = semantic {
+            if let Some(label) = &n.props.accessible_label {
+                node.set_label(label.clone());
+            }
+            if disabled {
+                node.set_disabled();
+            } else if n.flags.contains(NodeFlags::FOCUSABLE) {
+                node.add_action(Action::Focus);
+            }
+            let own = node_id_to_a11y(id);
+            out.push(SemanticNode {
+                id: own,
+                parent,
+                owner: id,
+                key: None,
+                test_id: n.props.test_id.clone(),
+                bounds: n.bounds,
+                clip,
+                check_bounds: None,
+                disclosure_bounds: None,
+                node,
+            });
+            parent = own;
         }
-        win_node.set_bounds(A11yRect::new(
-            0.0,
-            0.0,
-            self.viewport.width * scale,
-            self.viewport.height * scale,
-        ));
-        win_node.set_children(root_children);
-
-        // Put root window first, followed by collected widget nodes.
-        let mut all_nodes = Vec::with_capacity(nodes.len() + 1);
-        all_nodes.push((WINDOW_ROOT_ID, win_node));
-        all_nodes.extend(nodes);
-
-        let focus = self
-            .focused
-            .filter(|&id| self.nodes.contains_key(id))
-            .map(node_id_to_a11y)
-            .filter(|a11y_id| all_nodes.iter().any(|(nid, _)| nid == a11y_id))
-            .unwrap_or(WINDOW_ROOT_ID);
-
-        TreeUpdate {
-            nodes: all_nodes,
-            tree: Some(TreeInfo::new(WINDOW_ROOT_ID)),
-            tree_id: TreeId::ROOT,
-            focus,
+        for mut child in w.semantic_children(n.bounds) {
+            if disabled {
+                child.node.set_disabled();
+            }
+            out.push(SemanticNode {
+                id: virtual_id(id, &child.key),
+                parent: child.parent.as_ref().map_or(parent, |k| virtual_id(id, k)),
+                owner: id,
+                key: Some(child.key),
+                test_id: None,
+                bounds: child.bounds,
+                clip: clip.intersect(n.bounds),
+                check_bounds: child.check_bounds,
+                disclosure_bounds: child.disclosure_bounds,
+                node: child.node,
+            });
+        }
+        for (i, &child) in n.children.iter().enumerate() {
+            if !w.is_child_visible(i) {
+                continue;
+            }
+            let child_clip = w
+                .child_clip(n.bounds, i)
+                .map(|c| c.rect)
+                .or(n.props.cached_clip_to_bounds.then_some(n.bounds));
+            self.collect_semantics(
+                child,
+                parent,
+                child_clip.map_or(clip, |r| clip.intersect(r)),
+                out,
+            );
         }
     }
 
-    fn collect_a11y_node(
-        &self,
-        id: NodeId,
-        out_nodes: &mut Vec<(A11yId, A11yNode)>,
-        parent_children: &mut Vec<A11yId>,
-    ) {
-        let Some(node) = self.nodes.get(id) else {
-            return;
-        };
-        if !node.props.cached_visible {
-            return;
+    pub fn build_accessibility_update(&self, window_title: &str) -> TreeUpdate {
+        let scale = self.dpi_scale;
+        let mut window = A11yNode::new(Role::Window);
+        if !window_title.is_empty() {
+            window.set_label(window_title.to_owned());
         }
-
-        let mut child_ids: Vec<A11yId> = Vec::new();
-        for (idx, &child) in node.children.iter().enumerate() {
-            let visible = node.widget.as_ref().is_none_or(|w| w.is_child_visible(idx));
-            if visible {
-                self.collect_a11y_node(child, out_nodes, &mut child_ids);
-            }
+        if let Some(lang) = self.language_tag() {
+            window.set_language(lang);
         }
-
-        let semantic = node
-            .widget
-            .as_ref()
-            .and_then(|w| w.accessibility(node.bounds, node.flags));
-
-        if let Some(mut a11y) = semantic {
-            let scale = self.dpi_scale;
-            a11y.set_bounds(A11yRect::new(
-                node.bounds.x0 * scale,
-                node.bounds.y0 * scale,
-                node.bounds.x1 * scale,
-                node.bounds.y1 * scale,
+        window.set_bounds(A11yRect::new(
+            0.,
+            0.,
+            self.viewport.width * scale,
+            self.viewport.height * scale,
+        ));
+        let mut nodes = vec![(WINDOW_ROOT_ID, window)];
+        let mut parents = rustc_hash::FxHashMap::<A11yId, Vec<A11yId>>::default();
+        let mut focus = WINDOW_ROOT_ID;
+        for mut item in self.semantics() {
+            let b = item.bounds;
+            item.node.set_bounds(A11yRect::new(
+                b.x0 * scale,
+                b.y0 * scale,
+                b.x1 * scale,
+                b.y1 * scale,
             ));
-            if node.flags.contains(NodeFlags::FOCUSABLE)
-                && !node.flags.contains(NodeFlags::DISABLED)
+            if self.focused == Some(item.owner)
+                && (item.key.is_none() || item.node.is_selected() == Some(true))
             {
-                a11y.add_action(Action::Focus);
+                focus = item.id;
             }
-            if node.flags.contains(NodeFlags::DISABLED) {
-                a11y.set_disabled();
+            parents.entry(item.parent).or_default().push(item.id);
+            nodes.push((item.id, item.node));
+        }
+        for (id, n) in &mut nodes {
+            if let Some(children) = parents.remove(id) {
+                n.set_children(children);
             }
-            if !child_ids.is_empty() {
-                a11y.set_children(child_ids);
-            }
-            let a11y_id = node_id_to_a11y(id);
-            out_nodes.push((a11y_id, a11y));
-            parent_children.push(a11y_id);
-        } else {
-            // Transparent layout container: hoist its semantic children directly to the parent
-            // so the UIA tree stays flat, clean, and easy to traverse.
-            parent_children.extend(child_ids);
+        }
+        TreeUpdate {
+            nodes,
+            tree: Some(TreeInfo::new(WINDOW_ROOT_ID)),
+            tree_id: TreeId::ROOT,
+            focus,
         }
     }
 
@@ -138,7 +234,17 @@ impl UiTree {
             return;
         }
         self.process_reactive_updates();
-        let id = a11y_to_node_id(req.target_node);
+        let Some(target) = self
+            .semantics()
+            .into_iter()
+            .find(|n| n.id == req.target_node)
+        else {
+            return;
+        };
+        if target.node.is_disabled() {
+            return;
+        }
+        let id = target.owner;
         if !self.can_interact(id) {
             return;
         }
@@ -170,7 +276,11 @@ impl UiTree {
                 clipboard: self.clipboard.as_mut(),
                 text_measurer: self.text_measurer.as_ref(),
             };
-            widget.on_accessibility_action(&mut cx, req, bounds, flags);
+            if let Some(key) = target.key {
+                widget.on_child_action(&mut cx, &key, req.action);
+            } else {
+                widget.on_accessibility_action(&mut cx, req, bounds, flags);
+            }
         }
 
         if let Some(node) = self.nodes.get_mut(id) {

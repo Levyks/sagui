@@ -8,8 +8,8 @@
 | --- | --- |
 | Baseline | `ccc0b797f49abdec7749047e07867c4cd088a1ea` on `main`, workspace 0.3.3, Rust 1.92 minimum |
 | Active release | 0.4.0 |
-| Next action | S01–S12. Semantics, headless driver and pixels. |
-| Last verified task | L01 L02 L03 |
+| Next action | S03, T01–T11. Complete interactive data semantics and tree. |
+| Last verified task | S01 S02 S05 S08 S09 |
 | Open blockers | None recorded. Record unavailable targets and unverified behavior here as discovered. |
 
 **After a context reset**, read this file, check `git status --short --branch` and `git log -3 --oneline`, and inspect the current diff before resuming. Preserve unrelated work. The initial checkout had untracked `design/`, `review/` and `framework-bench/`. The plan is self-contained. Older reviews describe earlier revisions. Recheck claims before acting. The optional `design/0.4/` renders and patches are experiments, never a patch queue to apply blindly.
@@ -30,6 +30,7 @@
 | 0.4.0 | R01 R02 R03 R06 | Local v0.3.4 at 4cb0c53. 17 core, 190 headless, two compile-fail doctests and examples passed. Auto ownership covers App, dynamic, keyed and page factories. Use ReactiveScope::run outside a mounted builder. Bounded and coalescing senders use an explicit UiDispatcher. | A02–A09. Composition, modifiers and public vocabulary. |
 | 0.4.0 | A02 A03 A06 A08 | All-target workspace check, 190 headless and 3 facade composition tests passed. 33 heterogeneous children tested for grid, column and dock. Rust built-in column! causes ambiguity with a glob, so prelude exports col! and the full macro is sagui::column!. | A04, L01–L03. Flex, width policies and vertical scrolling. |
 | 0.4.0 | L01 L02 L03 | 6 downstream composition and 190 headless tests passed. Flex respects minima, fixed footer and gaps. Tested explicit horizontal/two-axis modes and wrapping. Documented bounded and intrinsic behavior. | S01–S12. Semantics, headless driver and pixels. |
+| 0.4.0 | S01 S02 S05 S08 S09 | 196 headless tests with pixels passed and direct no-default build passed. Logical semantics use AccessKit data types independently of the OS adapter. Verified first frame, masked actions, tabs, timeouts and PNG diffs. S06–S07, S10–S12 need remaining composite, text and matrix coverage. | S03, T01–T11. Complete interactive data semantics and tree. |
 
 ## 0.3.4 — Compatible corrections
 
@@ -126,15 +127,15 @@ On Windows, check each of `winit,sw`, `winit,gdi`, `winit,d2d` and `winit,wgpu` 
 
 ### Shared semantics and headless testing
 
-- [ ] **S01** Define a lightweight, on-demand semantics contract in core. Include stable identity, parent, role, name, description, value, checked/mixed, selected, expanded, enabled, focus, supported actions, logical bounds and effective clip. Avoid retaining a redundant full tree per frame.
-- [ ] **S02** Use the same semantic descriptions for AccessKit, headless queries and DevTools. Keep queries available without the platform accessibility adapter. Convert logical to physical coordinates once at platform boundaries. Expose custom widget semantics and keep test IDs separate from spoken names.
+- [x] **S01** Define a lightweight, on-demand semantics contract in core. Include stable identity, parent, role, name, description, value, checked/mixed, selected, expanded, enabled, focus, supported actions, logical bounds and effective clip. Avoid retaining a redundant full tree per frame.
+- [x] **S02** Use the same semantic descriptions for AccessKit, headless queries and DevTools. Keep queries available without the platform accessibility adapter. Convert logical to physical coordinates once at platform boundaries. Expose custom widget semantics and keep test IDs separate from spoken names.
 - [ ] **S03** Support virtual children for tabs, menus, lists, combos, trees, table rows and cells. Use stable keys across reorder and scrolling. Define how unrealized items are revealed. Filter hidden branches, expose focus and relationships accurately, and route actions back to the correct owner.
 - [ ] **S04** Associate labels, hints, validation errors and required state with inputs. Support localized names and icon-only controls. Redact password values from diagnostics and test artifacts. Ensure mixed checkboxes, disabled controls and selected tabs announce the same state users see.
-- [ ] **S05** Implement `TestApp::builder().size(…).scale(…).theme(…).locale(…).mount(view)`. Configure the clock, clipboard, font/text service and optional pixel backend before the first build and frame. Keep a fast graphics-free recording path and raw event APIs.
+- [x] **S05** Implement `TestApp::builder().size(…).scale(…).theme(…).locale(…).mount(view)`. Configure the clock, clipboard, font/text service and optional pixel backend before the first build and frame. Keep a fast graphics-free recording path and raw event APIs.
 - [ ] **S06** Add live `button`, `input`, `checkbox`, `tab`, `tree_item`, role/name, text and `by_test_id` locators with scoped and count queries. Re-resolve after mutation. Distinguish recorded text from visible text and return positions, owner and clip information. Reject ambiguous matches with candidates and paths.
 - [ ] **S07** Implement real routed click, double-click, fill, type, check, uncheck, select, expand, collapse, key, wheel, touch, drag and explicit scroll-into-view operations. Fail on disabled, hidden, covered or unreachable targets. Verify descendants inside composite controls and popups. Keep direct accessibility actions a separate test path.
-- [ ] **S08** Add state, text, focus, value, selection, visibility, count and geometry assertions. Include `expect_mixed`, `expect_right_of`, `expect_same_width_as`, `expect_no_overflow`, unexpected clipping and accessibility validation. Distinguish deliberate clipping from layout errors.
-- [ ] **S09** Provide a bounded virtual `run_until_idle` and explicit time advancement. Report owners of pending timers, effects, animations or redraws on timeout. Tests must finish deterministically without wall-clock sleeps, including when a spinner intentionally runs forever.
+- [x] **S08** Add state, text, focus, value, selection, visibility, count and geometry assertions. Include `expect_mixed`, `expect_right_of`, `expect_same_width_as`, `expect_no_overflow`, unexpected clipping and accessibility validation. Distinguish deliberate clipping from layout errors.
+- [x] **S09** Provide a bounded virtual `run_until_idle` and explicit time advancement. Report owners of pending timers, effects, animations or redraws on timeout. Tests must finish deterministically without wall-clock sleeps, including when a spinner intentionally runs forever.
 - [ ] **S10** Emit a compact text tree and structured dump with paths, keys, roles, flags, bounds and nearest matches. Share overflow records with DevTools. Include parent and child rectangles, escape distance, axis and a relevant layout suggestion. Allow capture on failure.
 - [ ] **S11** Add optional software pixels, `save_png` and `assert_snapshot` with expected, actual and diff artifacts, explicit baseline updates, dimension checks and configurable tolerance. Pin licensed test fonts and fallback behavior for CI. Match measurement to rendering, scale, clear color and theme. Verify 320 × 160 at 125% becomes 400 × 200 physical pixels.
 - [ ] **S12** Port representative behavior tests to the public semantic API while keeping geometry, routing and low-level regressions. Run width sweeps at 320, 480, 800 and 1280 DIP, scales 1, 1.25, 1.5 and 2, light/dark and English/Portuguese. Include long labels, popups, hidden controls and duplicate names. Compare keyboard, pointer and accessibility completion of the same flow.
