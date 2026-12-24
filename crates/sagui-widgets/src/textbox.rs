@@ -29,7 +29,7 @@ pub struct TextBox {
 pub fn text_box(text: impl Bind<String>) -> TextBox {
     TextBox {
         modifiers: Default::default(),
-        options: Default::default(),
+        options: crate::form::InputOptions::single_line(),
         text: text.bind(),
         placeholder: "".into_text_source(),
         placeholder_key: None,

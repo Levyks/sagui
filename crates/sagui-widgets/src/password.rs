@@ -29,7 +29,7 @@ pub struct PasswordBox {
 pub fn password_box(text: impl Bind<String>) -> PasswordBox {
     PasswordBox {
         modifiers: Default::default(),
-        options: Default::default(),
+        options: crate::form::InputOptions::single_line(),
         text: text.bind(),
         placeholder: "".into_text_source(),
         font_size: CONTROL_FONT_SIZE,

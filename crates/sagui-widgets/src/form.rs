@@ -295,6 +295,17 @@ pub(crate) struct InputOptions<T> {
     pub validator: Vec<Validator<T>>,
     pub required: bool,
     pub error: Option<ReactiveProp<Option<ValidationError>>>,
+    /// Set by single-line editors, which keep their own height when given more.
+    natural_height: bool,
+}
+
+impl<T: Default> InputOptions<T> {
+    pub(crate) fn single_line() -> Self {
+        Self {
+            natural_height: true,
+            ..Self::default()
+        }
+    }
 }
 
 macro_rules! input_methods {
@@ -380,12 +391,8 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
     ) -> NodeId {
         let form = current();
         let bound_error = binding.error_signal();
-        // Single-line editors keep their natural height, so they are wrapped even
-        // without decorations. Other controls go on filling what they are given.
-        let natural_height = matches!(
-            inner.debug_name(),
-            "TextBoxWidget" | "PasswordBoxWidget" | "NumericUpDownWidget"
-        );
+        let natural_height = self.natural_height;
+        // Single-line editors are wrapped even without decorations, to keep their height.
         if !natural_height
             && form.is_none()
             && self.label.is_none()

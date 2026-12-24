@@ -47,7 +47,7 @@ pub struct NumericUpDown {
 pub fn numeric_up_down(value: impl Bind<f64>) -> NumericUpDown {
     NumericUpDown {
         modifiers: Default::default(),
-        options: Default::default(),
+        options: crate::form::InputOptions::single_line(),
         value: value.bind(),
         min: ReactiveProp::Static(0.0),
         max: ReactiveProp::Static(100.0),
