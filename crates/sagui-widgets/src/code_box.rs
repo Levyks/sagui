@@ -1,7 +1,7 @@
 //! [`CodeBox`]: snippets, JSON, XML and other code, with highlighting and line numbers.
 
 use crate::syntax::{Language, LineState, PLAIN, Token, TokenKind, token_color};
-use crate::text_area::{Area, CodeLayer, area_methods};
+use crate::text_area::{Area, CodeLayer, CodeSlot, area_methods};
 use crate::text_lines::Span;
 use sagui_core::color::Color;
 use sagui_core::geometry::{Point, Rect, RoundedRect};
@@ -210,9 +210,8 @@ impl CodeBox {
 impl View for CodeBox {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
-        let id = self
-            .area
-            .build(tree, self.options, Some(Box::new(self.code)));
+        let code = Box::new(CodeSlot(Box::new(self.code)));
+        let id = self.area.build(tree, self.options, Some(code));
         modifiers.apply(tree, id)
     }
 }

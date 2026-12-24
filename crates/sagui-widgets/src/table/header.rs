@@ -238,10 +238,7 @@ fn title(
             middle - f64::from(theme.typography.label.line_height) * 0.5,
         ),
         look.heading,
-        FontSpec {
-            weight: FontWeight::Semibold,
-            ..Default::default()
-        },
+        FontSpec::new(Default::default(), FontWeight::Semibold),
         color,
     );
     if let Some((order, descending)) = sorted {

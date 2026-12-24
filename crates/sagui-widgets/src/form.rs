@@ -840,6 +840,8 @@ fn start_check<T: Clone + PartialEq + 'static>(
 }
 
 impl<T: Clone + PartialEq + 'static> InputOptions<T> {
+    // Kept out of the builders that call it, which are repeated for each value type.
+    #[inline(never)]
     pub(crate) fn insert<W: Widget>(
         self,
         tree: &mut UiTree,

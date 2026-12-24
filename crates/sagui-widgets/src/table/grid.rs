@@ -1189,10 +1189,10 @@ impl Inner {
     /// Measures the texts painted outside the cells.
     fn measure_extras(&mut self, cx: &mut TreeLayoutCx<'_>) {
         let core = &mut self.core;
-        let font = sagui_core::style::FontSpec {
-            weight: sagui_core::style::FontWeight::Semibold,
-            ..Default::default()
-        };
+        let font = sagui_core::style::FontSpec::new(
+            Default::default(),
+            sagui_core::style::FontWeight::Semibold,
+        );
         let totals = core.footers.iter_mut();
         for (text, width) in totals
             .chain(core.group_footers.iter_mut().flatten())

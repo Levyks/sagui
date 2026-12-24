@@ -471,3 +471,42 @@ mod own_language {
         ui.expect_text("select");
     }
 }
+
+/// docs/forms.md
+mod handle {
+    use sagui::prelude::*;
+
+    /// Puts each field of a flat object on its own line.
+    fn format_json(source: &str) -> String {
+        source.replace(',', ",\n")
+    }
+
+    fn json_editor(json: Signal<String>) -> impl View {
+        let editor = text_handle();
+        col![
+            row![
+                button("Format JSON")
+                    .on_click(move || editor.replace_all(format_json(&json.get()))),
+                button("Undo")
+                    .enabled(move || editor.can_undo())
+                    .on_click(move || editor.undo()),
+                button("Redo")
+                    .enabled(move || editor.can_redo())
+                    .on_click(move || editor.redo()),
+            ],
+            code_box(json).language(syntax::JSON).text_handle(editor),
+        ]
+    }
+
+    #[test]
+    fn formatting_can_be_undone() {
+        let json = signal(String::from("{\"a\":1,\"b\":2}"));
+        let mut ui = sagui::headless::TestApp::new(json_editor(json));
+        ui.button("Format JSON").click();
+        assert_eq!(json.get(), "{\"a\":1,\n\"b\":2}");
+        ui.button("Undo").click();
+        assert_eq!(json.get(), "{\"a\":1,\"b\":2}");
+        ui.button("Redo").click();
+        assert_eq!(json.get(), "{\"a\":1,\n\"b\":2}");
+    }
+}

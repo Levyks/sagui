@@ -41,6 +41,13 @@ pub(crate) trait CodeLayer {
     fn paint_number(&self, cx: &mut PaintCx<'_>, line: usize, at: Point, size: f64);
 }
 
+/// The code layer as it is handed to [`Area::build`], behind a thin pointer.
+///
+/// It must not be passed as `Option<Box<dyn CodeLayer>>`: the vtable half of that `None` is
+/// undefined, so the compiler takes the only vtable there is to be the value in every
+/// case, writes it into `build`, and a plain text box then links the whole layer.
+pub(crate) struct CodeSlot(pub Box<dyn CodeLayer>);
+
 /// The properties that both boxes have.
 pub(crate) struct Area {
     pub text: Binding<String>,
@@ -82,7 +89,7 @@ impl Area {
         self,
         tree: &mut UiTree,
         mut options: crate::form::InputOptions<String>,
-        code: Option<Box<dyn CodeLayer>>,
+        code: Option<Box<CodeSlot>>,
     ) -> NodeId {
         let invalid = Rc::new(Cell::new(false));
         options.invalid = Some(invalid.clone());
@@ -124,7 +131,7 @@ impl Area {
                 word_wrap_prop: self.word_wrap,
                 word_wrap: false,
                 line_numbers: false,
-                code,
+                code: code.map(|slot| slot.0),
                 code_leading: 1.0,
                 read_only_prop: self.read_only,
                 read_only: false,
