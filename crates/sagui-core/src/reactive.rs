@@ -116,6 +116,7 @@ struct ReactiveRuntime {
 }
 
 impl ReactiveRuntime {
+    #[inline(never)]
     fn record_mutation(&mut self, id: SignalId) -> u64 {
         let next_epoch = self.global_epoch + 1;
         self.global_epoch = next_epoch;
@@ -276,10 +277,14 @@ impl Effect {
     /// Whenever any tracked signal mutates, `flush_effects()` re-runs `f`.
     pub fn new(mut f: impl FnMut() + 'static) -> Self {
         let (_, deps) = track_reads(&mut f);
+        Self::register(Box::new(f), deps)
+    }
+
+    fn register(callback: Box<dyn FnMut()>, deps: FxHashSet<SignalId>) -> Self {
         let id = RUNTIME.with(|rt| {
             let mut runtime = rt.borrow_mut();
             let id = runtime.effects.insert(EffectEntry {
-                callback: Box::new(f),
+                callback,
                 deps: deps.clone(),
             });
             replace_edges(
@@ -385,16 +390,8 @@ pub fn flush_effects() {
 impl<T: 'static> RwSignal<T> {
     /// Creates a new reactive signal initialized with `value`.
     pub fn new(value: T) -> Self {
-        let id = RUNTIME.with(|rt| {
-            rt.borrow_mut().signals.insert(SignalEntry {
-                value: Rc::new(RefCell::new(value)),
-                kind: SignalKind::State,
-                version: 0,
-            })
-        });
-        with_owner(|owner| owner.signals.push(id));
         Self {
-            id,
+            id: insert_signal(Rc::new(RefCell::new(value)), SignalKind::State, 0),
             _marker: PhantomData,
         }
     }
@@ -451,6 +448,11 @@ impl<T: 'static> RwSignal<T> {
     /// Reads the value by reference and registers a reactive dependency if tracking is active.
     pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
         read_signal_with(self.id, f)
+    }
+
+    /// Reads the value in place without registering a reactive dependency.
+    pub fn with_untracked<R>(self, f: impl FnOnce(&T) -> R) -> R {
+        untracked(|| self.with(f))
     }
 
     /// Clones and returns the current value, registering a reactive dependency if tracking is active.
@@ -722,6 +724,11 @@ impl<T: 'static> ReadSignal<T> {
         read_signal_with(self.id, f)
     }
 
+    /// Reads the value in place without registering a reactive dependency.
+    pub fn with_untracked<R>(self, f: impl FnOnce(&T) -> R) -> R {
+        untracked(|| self.with(f))
+    }
+
     pub fn get(self) -> T
     where
         T: Clone,
@@ -768,28 +775,8 @@ impl<T: PartialEq + 'static> Memo<T> {
                 false
             }
         });
-        let id = RUNTIME.with(|rt| {
-            let mut runtime = rt.borrow_mut();
-            let id = runtime.signals.insert(SignalEntry {
-                value: Rc::new(RefCell::new(initial)),
-                kind: SignalKind::Memo {
-                    compute: Some(boxed_compute),
-                    deps: deps.clone(),
-                    last_checked_epoch: epoch,
-                },
-                version: epoch,
-            });
-            replace_edges(
-                &mut runtime.memo_dependents,
-                id,
-                &FxHashSet::default(),
-                &deps,
-            );
-            id
-        });
-        with_owner(|owner| owner.signals.push(id));
         Self {
-            id,
+            id: insert_memo(Rc::new(RefCell::new(initial)), boxed_compute, deps, epoch),
             _marker: PhantomData,
         }
     }
@@ -805,6 +792,11 @@ impl<T: 'static> Memo<T> {
     pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
         refresh_memo_if_needed(self.id);
         read_signal_with(self.id, f)
+    }
+
+    /// Reads the value in place without registering a reactive dependency.
+    pub fn with_untracked<R>(self, f: impl FnOnce(&T) -> R) -> R {
+        untracked(|| self.with(f))
     }
 
     /// Clones and returns the memoized value.
@@ -1231,8 +1223,51 @@ impl<T: 'static, F: Fn() -> T + 'static> IntoReactive<T> for F {
     }
 }
 
-fn read_signal_with<T: 'static, R>(id: SignalId, f: impl FnOnce(&T) -> R) -> R {
-    let value = RUNTIME.with(|rt| {
+// Everything that does not need the value's type lives in the functions below,
+// which are compiled once, and not for every signal type in an application.
+
+/// Stores a new signal in the current scope.
+fn insert_signal(value: SignalValue, kind: SignalKind, version: u64) -> SignalId {
+    let id = RUNTIME.with(|rt| {
+        rt.borrow_mut().signals.insert(SignalEntry {
+            value,
+            kind,
+            version,
+        })
+    });
+    with_owner(|owner| owner.signals.push(id));
+    id
+}
+
+fn insert_memo(
+    value: SignalValue,
+    compute: MemoCompute,
+    deps: FxHashSet<SignalId>,
+    epoch: u64,
+) -> SignalId {
+    let id = insert_signal(
+        value,
+        SignalKind::Memo {
+            compute: Some(compute),
+            deps: deps.clone(),
+            last_checked_epoch: epoch,
+        },
+        epoch,
+    );
+    RUNTIME.with(|rt| {
+        replace_edges(
+            &mut rt.borrow_mut().memo_dependents,
+            id,
+            &FxHashSet::default(),
+            &deps,
+        );
+    });
+    id
+}
+
+/// Records the read and hands out the value.
+fn tracked_value(id: SignalId) -> SignalValue {
+    RUNTIME.with(|rt| {
         let mut runtime = rt.borrow_mut();
         if let Some(deps) = runtime.tracking_stack.last_mut() {
             deps.insert(id);
@@ -1243,11 +1278,39 @@ fn read_signal_with<T: 'static, R>(id: SignalId, f: impl FnOnce(&T) -> R) -> R {
             .expect("Signal accessed after disposal")
             .value
             .clone()
-    });
-    let value = value
+    })
+}
+
+fn read_signal_with<T: 'static, R>(id: SignalId, f: impl FnOnce(&T) -> R) -> R {
+    let value = tracked_value(id);
+    let value = borrow_value(&value);
+    f(value.downcast_ref::<T>().unwrap_or_else(|| wrong_type()))
+}
+
+fn borrow_value(value: &SignalValue) -> std::cell::Ref<'_, dyn Any> {
+    value
         .try_borrow()
-        .expect("Sagui: cannot read a signal inside its own update");
-    f(value.downcast_ref::<T>().expect("Signal type mismatch"))
+        .unwrap_or_else(|_| panic!("Sagui: cannot read a signal inside its own update"))
+}
+
+#[cold]
+fn wrong_type() -> ! {
+    panic!("Signal type mismatch")
+}
+
+/// The live observers of a write to `id`.
+#[cold]
+#[inline(never)]
+fn observers_of(runtime: &mut ReactiveRuntime, id: SignalId) -> Vec<Weak<dyn Fn()>> {
+    runtime
+        .write_observers
+        .retain(|observer| observer.strong_count() != 0);
+    let mut callbacks = runtime.write_observers.clone();
+    if let Some(observers) = runtime.observers.get_mut(&id) {
+        observers.retain(|observer| observer.strong_count() != 0);
+        callbacks.extend_from_slice(observers);
+    }
+    callbacks
 }
 
 fn write_signal_update<T: 'static>(id: SignalId, f: impl FnOnce(&mut T)) {
@@ -1274,21 +1337,17 @@ fn write_signal_update<T: 'static>(id: SignalId, f: impl FnOnce(&mut T)) {
         let value = value.downcast_mut::<T>().expect("RwSignal type mismatch");
         catch_unwind(AssertUnwindSafe(|| f(value)))
     };
-    let callbacks: Vec<_> = RUNTIME.with(|rt| {
+    let callbacks = RUNTIME.with(|rt| {
         let mut runtime = rt.borrow_mut();
         let next_epoch = runtime.record_mutation(id);
         if let Some(entry) = runtime.signals.get_mut(id) {
             entry.version = next_epoch;
         }
-        runtime
-            .write_observers
-            .retain(|observer| observer.strong_count() != 0);
-        let mut callbacks = runtime.write_observers.clone();
-        if let Some(observers) = runtime.observers.get_mut(&id) {
-            observers.retain(|observer| observer.strong_count() != 0);
-            callbacks.extend_from_slice(observers);
+        if runtime.write_observers.is_empty() && runtime.observers.is_empty() {
+            Vec::new()
+        } else {
+            observers_of(&mut runtime, id)
         }
-        callbacks
     });
     if let Err(panic) = result {
         resume_unwind(panic);

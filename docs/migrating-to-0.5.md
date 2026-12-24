@@ -26,6 +26,7 @@ For an application on 0.4.1. Read the checklist, then search [the table](#compil
 | `combo_box`, `ComboBox` | [`select`](#combo_box-to-select) |
 | `Cx::open_child_popup`, `popup_depth`, `trim_popups`; `UiTree::open_popup_for`, `trim_popups` | `Cx::popup(…)` and the returned `PopupHandle`; see [popups](popups.md) |
 | `DataObject` in `Event::DragOver`, `Drop` | `DragEvent`; see [drag and drop](drag-and-drop.md) |
+| `Row<T>::with` with a type that is not `Default`, error E0277 | `row.try_with(f)`, which returns an `Option`; the item may be gone. Do not derive `Default` on your type, whatever rustc suggests. |
 | `Err("…".into())` in `.validate` or `ValidatedSignal::new`, error E0283 | drop `.into()`: `Err("…")` |
 | `Event`, `PendingAction`, `ExternalPopupRequest` exhaustive `match` | new variants; add a `_` arm. `ExternalPopupRequest::Open` lost `keep_depth`, `Trim` is gone |
 | `FontWeight` exhaustive `match` | new `Semibold` |
@@ -41,7 +42,10 @@ For an application on 0.4.1. Read the checklist, then search [the table](#compil
 | `sagui_widgets::metrics` | `theme.metrics`, `theme.typography` |
 | `segmented_control`, `SegmentedControl` | [`segmented`](#segmented) |
 | `Select::selection` | `.selected` |
-| `Table::column`, `column_text`, `column_view`, `cell_view`, `column_width`, `sort_by`, `row` | [`Column` values](#table-list-and-select) |
+| `Table::column(title, f)` | `.columns([Column::computed(title, f)])` |
+| `Table::column_text(title, f)` | `.columns([Column::text(title, f)])` |
+| `Table::column_view`, `cell_view` | [`Column::view(…).as_text(…)`](#table-list-and-select) |
+| `Table::column_width`, `sort_by`, `row` | `.width`, `.sort_by` and `Column::view` on a [`Column`](#table-list-and-select) |
 | `Table::multi_selection` | `.selected_many` |
 | `Table::selection(signal(Option<K>))` | `.selected`; `.selection` now takes a `TableSelection<K>` |
 | `Theme::dark()`, `Theme::light()` | `Theme::indigo().dark()`, `.light()` |
@@ -161,7 +165,26 @@ fn chosen(value: Signal<Option<u32>>) -> impl View {
 }
 ```
 
-A column takes what was said about "the previous column" as its own methods. In a list's `.item`, the closure runs once per row and reads the item through `Row<T>`, so read it inside a closure to follow edits. Keep `.label(…)`: it names the row.
+A column takes what was said about "the previous column" as its own methods.
+
+`.column_text(..).cell_view(..)` kept the text for sorting and accessibility. A `Column::view` has none until you give it: add `.as_text(…)`, which is used to sort, copy, find the cell by text and name the row. Without it the column silently loses all four. Add `.sort_key(…)` or `.sort_by(…)` when the order of the text is not the order you want.
+
+```text
+table(fruits, |f| f.id)
+    .column_text("Name", |f| &f.name)
+    .cell_view(|f| label(f.name.clone()).bold())
+```
+
+```rust
+fn with_text() -> impl View {
+    table(fruits(), |f| f.id).columns([Column::view("Name", |row: Row<Fruit>| {
+        label(move || row.with(|f| f.name.clone())).bold()
+    })
+    .as_text(|f| f.name.clone())])
+}
+```
+
+In a list's `.item`, the closure runs once per row and reads the item through `Row<T>`, so read it inside a closure to follow edits. Keep `.label(…)`: it names the row.
 
 ## Toasts
 
@@ -183,7 +206,9 @@ fn toast(messages: Toasts) -> impl View {
 }
 ```
 
-Toasts queue up, three at a time, and go away by themselves. `.persistent()` keeps one until closed.
+Create the queue once with `toasts()` and keep it in your application state: `Toasts` is `Copy`, so every handler can take it. Show a message with `show`, `success`, `warning` or `danger`.
+
+Toasts queue up, three at a time, and leave after 5 seconds, or `.duration(…)`. `.persistent()` keeps one until closed. A test that needs one gone advances the clock past that, as in `ui.advance_time(Duration::from_secs(6))`, or calls `Toasts::clear()`.
 
 ## Segmented
 
@@ -238,6 +263,7 @@ A rule may return any error that converts into `ValidationError`: a `&str`, a `S
 | Look | blue accent | the indigo theme; `Theme::windows()` is the blue one. Sizes and fonts differ, so pixel snapshots fail. |
 | Theme mode | | `.dark()` or `.light()` keeps that mode on any system; see [theming](theming.md#applying-it). Colour edits made with `configure` are lost when the mode changes. |
 | Number input | range 0 to 100; a value outside was shown clamped | no range; a value outside a range you set is shown as it is, with an error. `.clamp(true)` clamps. Thousands are grouped. |
+| Table cells | 8 DIP of padding on the left only | 8 on each side, so a column with a fixed width holds less text and may end in "…". Use `.auto_width()` or a wider `.width(…)`. |
 | Required fields | `Name *` | `Name (required)`, in the app's language |
 | Tooltips | `.tooltip()` appeared at once as an inverted box | a card after 500 ms, at once on a neighbour; also the node's description |
 | Field buttons, colour field, calendar days | acted on press | act on release, like other buttons |

@@ -1353,8 +1353,15 @@ fn place(
     );
     let size = cx.measure_child(node, BoxConstraints::loose(area.size()));
     let y = (y0 + y1 - size.height) * 0.5;
+    // A field fills its cell. Anything else is as wide as its content, so that
+    // a badge stays a pill and a button lines up with the text of other cells.
+    let own = if cx.preferred_fill_width(node) {
+        area.width()
+    } else {
+        size.width.min(area.width())
+    };
     let (x, width) = match spec.align {
-        Alignment::Start => (area.x0, area.width()),
+        Alignment::Start => (area.x0, own),
         Alignment::Stretch => (area.x0, area.width()),
         Alignment::Center => (area.x0 + (area.width() - size.width) * 0.5, size.width),
         Alignment::End => (area.x1 - size.width, size.width),

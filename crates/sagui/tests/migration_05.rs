@@ -427,6 +427,13 @@ mod kept {
             .selected_many(many)
     }
 
+    fn with_text() -> impl View {
+        table(fruits(), |f| f.id).columns([Column::view("Name", |row: Row<Fruit>| {
+            label(move || row.with(|f| f.name.clone())).bold()
+        })
+        .as_text(|f| f.name.clone())])
+    }
+
     fn rows() -> impl View {
         list(fruits(), |f| f.id)
             .label(|f| &f.name)
@@ -444,6 +451,9 @@ mod kept {
         let mut ui = TestApp::new(columns(signal(HashSet::new())));
         ui.cell("Apple").expect_visible();
         ui.by_text("true").expect_visible();
+
+        let mut ui = TestApp::new(with_text());
+        ui.cell("Cherry").expect_visible();
 
         let mut ui = TestApp::new(rows());
         ui.by_text("Banana").expect_visible();

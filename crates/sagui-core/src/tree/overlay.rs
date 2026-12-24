@@ -271,8 +271,42 @@ impl PopupOptions {
     }
 }
 
+/// What the tree does with open popups, reached through pointers that are set
+/// by the first popup asked for. An application that never opens one links none
+/// of it.
+pub(super) struct PopupLayer {
+    mount: fn(&mut UiTree, PopupRequest),
+    close: fn(&mut UiTree, &[PopupHandle], CloseReason),
+    pub(super) flush: fn(&mut UiTree) -> bool,
+    pub(super) close_orphaned: fn(&mut UiTree),
+    pub(super) close_clipped: fn(&mut UiTree),
+    pub(super) layout: fn(&mut UiTree, Size),
+    pub(super) dismiss_outside: fn(&mut UiTree, Point) -> bool,
+    pub(super) escape: fn(&mut UiTree) -> bool,
+    pub(super) key: fn(&mut UiTree, Key, Modifiers) -> (bool, bool),
+    tab: fn(&mut UiTree, bool) -> bool,
+    dismiss: fn(&mut UiTree),
+    close_all: fn(&mut UiTree),
+}
+
+static LAYER: PopupLayer = PopupLayer {
+    mount: UiTree::mount_popup,
+    close: UiTree::close_layer_overlays,
+    flush: UiTree::flush_popups,
+    close_orphaned: UiTree::close_orphaned_popups,
+    close_clipped: UiTree::close_clipped_popups,
+    layout: UiTree::layout_popups,
+    dismiss_outside: UiTree::dismiss_popups_outside,
+    escape: UiTree::escape_popup,
+    key: UiTree::popup_key,
+    tab: UiTree::tab_popups,
+    dismiss: UiTree::dismiss_layer,
+    close_all: UiTree::close_layer,
+};
+
 /// A popup waiting to be mounted.
 pub struct PopupRequest {
+    pub(super) layer: &'static PopupLayer,
     pub(super) handle: PopupHandle,
     pub(super) owner: Option<NodeId>,
     pub(super) anchor: Anchor,
@@ -308,6 +342,7 @@ impl PopupBuilder<'_, '_> {
         self.cx
             .pending_actions
             .push(PendingAction::OpenPopup(Box::new(PopupRequest {
+                layer: &LAYER,
                 handle,
                 owner,
                 anchor: self.anchor,
@@ -544,7 +579,9 @@ impl UiTree {
         view: V,
     ) -> PopupHandle {
         let handle = PopupHandle::next();
+        self.popups = Some(&LAYER);
         let request = PopupRequest {
+            layer: &LAYER,
             handle,
             owner,
             anchor: anchor.into(),
@@ -589,6 +626,12 @@ impl UiTree {
     /// Closes what a press outside would: every popup with [`Dismiss::Light`] that
     /// is not modal and holds no modal popup. Hosts call it when the window loses focus.
     pub fn dismiss_popups(&mut self) {
+        if let Some(layer) = self.popups {
+            (layer.dismiss)(self);
+        }
+    }
+
+    fn dismiss_layer(&mut self) {
         let mut keep: SmallVec<[PopupHandle; 2]> = SmallVec::new();
         for o in self.overlays.iter().rev() {
             if o.options.modal || keep.contains(&o.handle) {
@@ -610,6 +653,12 @@ impl UiTree {
 
     /// Closes every popup, dialogs included.
     pub fn close_popups(&mut self) {
+        if let Some(layer) = self.popups {
+            (layer.close_all)(self);
+        }
+    }
+
+    fn close_layer(&mut self) {
         let all: SmallVec<[PopupHandle; 4]> = self
             .overlays
             .iter()
@@ -639,7 +688,7 @@ impl UiTree {
     }
 
     /// Mounts the popups whose owners have joined the tree. Returns whether any did.
-    pub(super) fn flush_popups(&mut self) -> bool {
+    fn flush_popups(&mut self) -> bool {
         let mut mounted = false;
         while let Some(index) = self.queued_popups.iter().position(|r| {
             r.owner
@@ -658,8 +707,9 @@ impl UiTree {
         mounted
     }
 
-    pub(super) fn mount_popup(&mut self, request: PopupRequest) {
+    fn mount_popup(&mut self, request: PopupRequest) {
         let PopupRequest {
+            layer: _,
             handle,
             owner,
             anchor,
@@ -735,6 +785,13 @@ impl UiTree {
 
     /// Closes these popups and everything opened from them, restoring focus.
     pub(super) fn close_overlays(&mut self, targets: &[PopupHandle], reason: CloseReason) {
+        // Without a layer no popup was ever asked for.
+        if let Some(layer) = self.popups {
+            (layer.close)(self, targets, reason);
+        }
+    }
+
+    fn close_layer_overlays(&mut self, targets: &[PopupHandle], reason: CloseReason) {
         if targets.is_empty() {
             return;
         }
@@ -800,7 +857,7 @@ impl UiTree {
     }
 
     /// Dismisses any popup whose owner or anchor became detached, hidden or disabled.
-    pub(super) fn close_orphaned_popups(&mut self) {
+    fn close_orphaned_popups(&mut self) {
         if self.overlays.is_empty() {
             return;
         }
@@ -849,14 +906,14 @@ impl UiTree {
     }
 
     /// Measures and places every popup against its anchor's current bounds.
-    pub(super) fn layout_popups(&mut self, viewport: Size) {
+    fn layout_popups(&mut self, viewport: Size) {
         for index in 0..self.overlays.len() {
             self.place_popup(index, viewport);
         }
     }
 
     /// Closes popups whose anchor view is scrolled or clipped out of sight.
-    pub(super) fn close_clipped_popups(&mut self) {
+    fn close_clipped_popups(&mut self) {
         let clipped: Vec<PopupHandle> = self
             .overlays
             .iter()
@@ -993,7 +1050,7 @@ impl UiTree {
 
     /// Closes the popups a press at `pos` is outside of. Returns whether the press
     /// was used up doing so.
-    pub(super) fn dismiss_popups_outside(&mut self, pos: Point) -> bool {
+    fn dismiss_popups_outside(&mut self, pos: Point) -> bool {
         // A press on what is above the popups is not a press beside them.
         if self.hit_test_raised(pos).is_some() {
             return false;
@@ -1056,7 +1113,7 @@ impl UiTree {
 
     /// Escape closes the topmost popup. Returns false when the key should be routed
     /// to the widgets instead.
-    pub(super) fn escape_popup(&mut self) -> bool {
+    fn escape_popup(&mut self) -> bool {
         if self.overlays.is_empty() {
             return false;
         }
@@ -1075,7 +1132,7 @@ impl UiTree {
 
     /// Offers a key to the topmost popup. Returns the widget the key started at when
     /// the popup was asked and whether it took the key.
-    pub(super) fn popup_key(&mut self, key: Key, modifiers: Modifiers) -> (bool, bool) {
+    fn popup_key(&mut self, key: Key, modifiers: Modifiers) -> (bool, bool) {
         let Some(top) = self.top_popup() else {
             return (false, false);
         };
@@ -1108,8 +1165,23 @@ impl UiTree {
 
     /// Tab: popups that do not keep focus close, then focus moves.
     pub(super) fn tab_focus(&mut self, back: bool) {
-        if self.tab_through_popup(back) {
+        self.tab_back = back;
+        if let Some(layer) = self.popups
+            && (layer.tab)(self, back)
+        {
             return;
+        }
+        if back {
+            self.focus_prev();
+        } else {
+            self.focus_next();
+        }
+    }
+
+    /// Tab where popups are involved. False if focus still has to move.
+    fn tab_popups(&mut self, back: bool) -> bool {
+        if self.tab_through_popup(back) {
+            return true;
         }
         while let Some(top) = self.top_popup() {
             let o = &self.overlays[top];
@@ -1138,12 +1210,7 @@ impl UiTree {
                 break;
             }
         }
-        self.tab_back = back;
-        if back {
-            self.focus_prev();
-        } else {
-            self.focus_next();
-        }
+        false
     }
 
     /// Tab between the anchor and the content of a popup made with
@@ -1422,7 +1489,9 @@ impl UiTree {
                         builder: request.builder,
                     });
             } else {
-                self.mount_popup(*request);
+                let layer = request.layer;
+                self.popups = Some(layer);
+                (layer.mount)(self, *request);
             }
         }
     }

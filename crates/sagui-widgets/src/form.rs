@@ -3,7 +3,7 @@
 use crate::{
     button::button,
     label::{IntoTextSource, TextSource, label},
-    stack::vstack,
+    stack::{hstack, vstack},
 };
 use rustc_hash::FxHashSet;
 use sagui_core::{
@@ -373,12 +373,19 @@ pub struct FormButton {
     modifiers: Modifiers,
     label: TextSource,
     reset: bool,
+    busy: ReactiveProp<bool>,
 }
 impl FormButton {
     common_modifiers!();
     common_width!();
     common_height!();
     common_size!();
+    /// While `true`, a spinner shows and the button does not respond, as with
+    /// [`Button::busy`](crate::button::Button::busy). Default: false.
+    pub fn busy(mut self, busy: impl IntoReactive<bool>) -> Self {
+        self.busy = busy.into_reactive();
+        self
+    }
 }
 /// Activate the surrounding form's submit guard.
 pub fn submit_button(label: impl IntoTextSource) -> FormButton {
@@ -386,6 +393,7 @@ pub fn submit_button(label: impl IntoTextSource) -> FormButton {
         modifiers: Default::default(),
         label: label.into_text_source(),
         reset: false,
+        busy: ReactiveProp::Static(false),
     }
 }
 pub fn reset_button(label: impl IntoTextSource) -> FormButton {
@@ -397,7 +405,8 @@ pub fn reset_button(label: impl IntoTextSource) -> FormButton {
 impl View for FormButton {
     fn build(self, tree: &mut UiTree) -> NodeId {
         let state = current().expect("submit_button and reset_button need a surrounding form");
-        let button = button(self.label);
+        let busy = self.busy;
+        let button = button(self.label).busy(move || busy.eval());
         let button = if self.reset { button } else { button.primary() };
         let id = button
             .on_click_with(move |cx| {
@@ -432,17 +441,34 @@ impl<V: View> FormField<V> {
     common_height!();
     common_size!();
 }
+/// A view that is already in the tree.
+struct Built(NodeId);
+impl View for Built {
+    fn build(self, _: &mut UiTree) -> NodeId {
+        self.0
+    }
+}
+
 impl<V: View> View for FormField<V> {
     fn build(self, tree: &mut UiTree) -> NodeId {
         let gap = f64::from(tree.theme().metrics.gap_label);
-        let id = vstack((
-            label(self.title.clone()).field_label(),
-            self.control.accessible_label(self.title),
-        ))
-        .gap(gap)
-        .stretch()
-        .fill_width()
-        .build(tree);
+        // The control first: it says whether it is required.
+        let outer = UNMARKED.replace(false);
+        let control = self
+            .control
+            .accessible_label(self.title.clone())
+            .build(tree);
+        let required = UNMARKED.replace(outer);
+        let mut title = label(self.title).field_label().boxed();
+        if required {
+            let marker = crate::label::localized_label(Message::RequiredMarker).muted();
+            title = hstack((title, marker)).gap(gap).boxed();
+        }
+        let id = vstack((title, Built(control)))
+            .gap(gap)
+            .stretch()
+            .fill_width()
+            .build(tree);
         self.modifiers.apply(tree, id)
     }
 }
@@ -630,6 +656,11 @@ impl<T> InputOptions<T> {
     }
 }
 
+thread_local! {
+    /// A required control without a label of its own was just built.
+    static UNMARKED: Cell<bool> = const { Cell::new(false) };
+}
+
 /// Label, hint and validation, shared by built-in inputs and [`form_field`].
 macro_rules! field_methods {
     ($ty:ty) => {
@@ -808,6 +839,10 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
         inner: W,
         children: SmallVec<[NodeId; 8]>,
     ) -> NodeId {
+        if self.required && self.label.is_none() {
+            // Whoever draws the label, `field`, is to show the marker.
+            UNMARKED.set(true);
+        }
         let locale = tree.language_tag().map(|_| tree.localization().clone());
         let mut control = self.wrap(locale, binding, inner);
         let registration = current().map(|form| control.join(&form, false));
