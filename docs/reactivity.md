@@ -26,7 +26,7 @@ fn basket() -> impl View {
 | Literal or owned value | Static property | `button("Save")` |
 | `Signal<T>` or `RwSignal<T>` | Copyable local read/write handle | `signal(String::new())` |
 | `ReadSignal<T>` | Read-only projection | `quantity.read_only()` |
-| `Memo<T>` | Cached derived result with equality-based notification | `Memo::new(move \|\| quantity.get() > 0.0)` |
+| `Memo<T>` | Cached derived result with equality-based notification | `memo(move \|\| quantity.get() > 0.0)`, short for `Memo::new` |
 | Tracked closure | Dependencies follow the branch taken | `text(move \|\| value.get().to_string())` |
 | `SignalSlice<S, T>` | Shared and mutable access to a nested field | `field!(account.email)` |
 | `Binding<T>` | Tracked reader and writer for editable controls | `Binding::new(read, write)` |

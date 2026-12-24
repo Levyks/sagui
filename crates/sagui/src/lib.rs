@@ -121,7 +121,8 @@ pub mod prelude {
     pub use sagui_core::reactive::{Bind, Binding, FormModel, Store, store};
     pub use sagui_core::reactive::{
         Effect, IntoReactive, Memo, ReactiveProp, ReactiveScope, ReadSignal, RwSignal, Signal,
-        SignalSlice, ValidatedSignal, ValidationError, WriteSignal, batch, on_cleanup, signal,
+        SignalSlice, ValidatedSignal, ValidationError, WriteSignal, batch, memo, on_cleanup,
+        signal,
     };
     pub use sagui_core::render::{
         BitmapCache, FillRule, Icon, ImageData, ImageFilter, PathGeometry, PathOp,

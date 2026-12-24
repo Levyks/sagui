@@ -383,7 +383,7 @@ A custom `Locale` should translate the new messages too, among them the name of 
 | --- | --- |
 | `combo_box(index, labels)` | `select(source, key).label(…).selected(key)`, or `select_of(strings).selected(value)` |
 | `index: usize`, always chosen | `Option<K>`; start with `Some(key)` for the same look, or set `.placeholder(…)` |
-| labels as `IntoReactive<Vec<String>>` | a signal or memo; a closure becomes `Memo::new(…)` |
+| labels as `IntoReactive<Vec<String>>` | a signal or memo; a closure becomes `memo(…)` |
 | `.width(w)` | `.width(w)` |
 | `.editable(true)` | `.search()`: typing filters, Enter chooses the highlighted match. Leaving the field does not choose a fully typed name. |
 | `.item_formatter(\|index, label\| …)` | `.format_label(\|item\| …)`; put a position in the item if the text needs it |

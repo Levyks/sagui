@@ -14,6 +14,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - `code_box` for code, JSON and XML, with highlighting, line numbers and a read-only form. Languages are values such as `syntax::JSON`, and you can define your own. Enter keeps the indentation, Tab and Shift+Tab indent, and Escape then Tab leaves the box.
 - `text_handle` reads and sets the selection of a text box, inserts, replaces, scrolls and undoes. Undo stores changes instead of copies, and typing in long texts is many times faster.
 - Tabs move between strips connected with `tab_link` and `.linked`, by dragging or with Ctrl+Alt+PageUp and PageDown.
+- `memo(..)`, short for `Memo::new(..)`.
 - Italic text: `.italic()` on labels, text blocks and markup runs, in every renderer.
 - `min_width`, `max_width`, `min_height` and `max_height` on every view, and `.padding` on forms and tab controls.
 - `sagui-icons` (feature `icons`), an optional `chrono` conversion, and `sagui-webview`, which shows a web page inside a layout with the system's own engine on Windows, and in an `iframe` in the browser build. macOS is only compiled, never run. On Linux it offers to open the address in the system's browser.
