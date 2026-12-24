@@ -1,4 +1,6 @@
 //! The calls between `Sagui.java` and [`Host`].
+// Clippy does not see the `const` that is there when the target is Android.
+#![allow(clippy::missing_const_for_thread_local)]
 
 use crate::encode::FORMAT;
 use crate::host::{Host, Pointer, System};

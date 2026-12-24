@@ -26,4 +26,4 @@ accesskit_android = { version = "0.10", optional = true }
 
 [dev-dependencies]
 sagui-core = { workspace = true, features = ["locale-en"] }
-sagui-widgets.workspace = true
+sagui-widgets = { workspace = true, features = ["a11y"] }

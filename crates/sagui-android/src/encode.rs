@@ -246,7 +246,7 @@ impl Encoder {
                     image.width,
                     image.height,
                 ]);
-                self.words.extend(pixels.chunks_exact(4).map(|p| {
+                self.words.extend(pixels.as_chunks::<4>().0.iter().map(|p| {
                     let a = u32::from(p[3]);
                     let mul = |c: u8| ((u32::from(c) * a + 127) / 255) as u8;
                     u32::from_ne_bytes([mul(p[0]), mul(p[1]), mul(p[2]), p[3]])
