@@ -7,10 +7,10 @@ Use one model for a list, table and dropdown. The source is a writable signal co
 | `grid_view(columns, rows, selected_index)` | `table(rows, key).columns([…]).selected(selected_key)` |
 | `list_box(selected_index, labels)` | `list(rows, key).label(…).selected(selected_key)` |
 | `combo_box(selected_index, labels)` | `select(rows, key).label(…).selected(selected_key)` |
-| `SelectionSet` of indices | `signal(Vec::<K>::new())` with `.selected_many(…)` on `list` and `select`, or a `HashSet` with `.multi_selection(…)` on `table` |
+| `SelectionSet` of indices | `signal(Vec::<K>::new())` or `signal(HashSet::<K>::new())` with `.selected_many(…)` on `list`, `table` and `tree`; `select` takes the `Vec` |
 | `tree_view(selected_id, roots)` | [Typed trees and checkboxes](tree.md) |
 
-Use `select` instead of `combo_box` in new code: it searches, shows several choices and can create items. The legacy constructors remain for applications with index-based selection.
+Use `select` instead of `combo_box` in new code: it searches, shows several choices and can create items. The legacy constructors remain for applications with index-based selection.  See [moving from the index controls](migrating-to-0.5.md) for every method of the old controls.
 
 ## One source, three presentations
 
@@ -103,7 +103,7 @@ fn orders(rows: Signal<Vec<Order>>, open: Signal<Option<u64>>) -> impl View {
 }
 ```
 
-**Columns.** `text` borrows from the item, `computed` takes a `String`, `number` aligns to the end, sorts by value and groups thousands the way the language does (use `.format` for years and ids), `view` builds any view and `check` is the selection box. A view cell has nothing to sort, copy or find by text until you give it `.sort_key`, `.sort_by` or `.as_text`. Titles can be signals. Give a column an `.id` when its title can change, because saved widths, order and sort use it.
+**Columns.** `text` borrows from the item, `computed` takes a `String`, `number` aligns to the end, sorts by value and groups thousands the way the language does (use `.format` for years and ids), `date` takes a `SimpleDate` or `Option<SimpleDate>`, writes it in the short form of the language and sorts by the calendar (`.format_date` writes it your way), `view` builds any view and `check` is the selection box. A view cell has nothing to sort, copy or find by text until you give it `.sort_key`, `.sort_by` or `.as_text`. Titles can be signals. Give a column an `.id` when its title can change, because saved widths, order and sort use it.
 
 **Sizes.** Columns share the width (`.flex`), or take `.width`, or `.auto_width()` from the header and the rows on screen, within `.min_width` and `.max_width`. When they do not fit, the table scrolls sideways; `.pin(Side::Left)` and `.pin(Side::Right)` keep a column in place. Drag a divider to resize and double click it to fit the content.
 

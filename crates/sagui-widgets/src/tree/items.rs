@@ -7,13 +7,14 @@ use super::{
     model::{Item, LoadState, Model, RowData},
 };
 use crate::{
-    engine::{Engine, Status},
+    engine::{Engine, Many, Status},
     scroll::RowKey,
 };
+use rustc_hash::FxHashMap;
 use sagui_core::{
     id::NodeId,
     platform::UiDispatcher,
-    reactive::{self, Binding, RwSignal, signal},
+    reactive::{self, RwSignal, signal},
     tree::{TreeLayoutCx, ViewExt},
 };
 use std::{
@@ -22,6 +23,11 @@ use std::{
     hash::Hash,
     rc::Rc,
 };
+
+/// Takes one item's new rule (set, or removed) and new mark.
+pub(super) type Emit<'a> = dyn FnMut(usize, Option<Option<bool>>, Option<CheckState>) + 'a;
+/// Produces the changes of one gesture, as they are worked out.
+pub(super) type Changes<'a> = dyn FnMut(&mut Emit<'_>) + 'a;
 
 /// Reads which items the application has open.
 pub(super) type OpenReader<'a> = dyn FnMut(&dyn Fn(usize) -> bool) + 'a;
@@ -80,7 +86,7 @@ pub(super) trait TreeItems {
     /// Writes the marks of the model to the check set, if they differ.
     fn publish_checks(&self, model: &Model);
     /// Adds or removes rules and marks, and returns the new revision.
-    fn apply_checks(&self, rules: &[(usize, Option<bool>)], marks: &[(usize, CheckState)]) -> u64;
+    fn apply_checks(&self, changes: &mut Changes<'_>) -> u64;
 
     fn on_check(&mut self, i: usize, on: bool);
     fn activate(&mut self, i: usize);
@@ -110,26 +116,16 @@ fn revision<T: 'static>(signal: RwSignal<T>) -> u64 {
     signal.revision()
 }
 
-#[inline(never)]
-fn read_set<T: 'static>(set: &Binding<T>, f: &mut dyn FnMut(&T)) {
-    set.with(|value| f(value));
-}
-
-#[inline(never)]
-fn write_set<T: 'static>(set: &Binding<T>, f: &mut dyn FnMut(&mut T)) {
-    set.update(|value| f(value));
-}
-
 pub(super) struct Keyed<T: 'static, K: 'static> {
     config: Tree<T, K>,
     engine: Rc<Engine<T, K>>,
     selected: RwSignal<Option<K>>,
-    multi: Option<Binding<HashSet<K>>>,
+    multi: Option<Box<dyn Many<K>>>,
     expanded: RwSignal<HashSet<K>>,
     loads: Loads<T, K>,
     /// The key of each entry of the model. Notes have none.
     keys: Vec<Option<K>>,
-    index: HashMap<K, usize>,
+    index: FxHashMap<K, usize>,
     /// The keys before the last walk.
     old: Vec<Option<K>>,
 }
@@ -142,7 +138,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
             expanded: config.expanded.unwrap_or_else(|| signal(HashSet::new())),
             loads: signal(HashMap::new()),
             keys: Vec::new(),
-            index: HashMap::new(),
+            index: FxHashMap::default(),
             old: Vec::new(),
             engine: Rc::new(engine),
             config,
@@ -151,6 +147,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
 
     fn key(&self, i: usize) -> Option<&K> {
         self.keys.get(i)?.as_ref()
+    }
+
+    /// Room for items about to be walked, so that a long list is not copied
+    /// over and over while it grows.
+    fn reserve(&mut self, model: &mut Model, more: usize) {
+        model.entries.reserve(more);
+        self.keys.reserve(more);
+        self.index.reserve(more);
     }
 
     fn walk(
@@ -196,6 +200,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
             },
         );
         self.keys.push(Some(key));
+        self.reserve(model, children.len());
         for child in children {
             let key = (self.config.key)(child);
             self.walk(model, loads, child, key, Some(index));
@@ -242,6 +247,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
         let engine = self.engine.clone();
         engine.with(|rows| {
             read(loads, &mut |loads| {
+                self.reserve(model, rows.len());
                 for row in 0..rows.len() {
                     if let (Some(item), Some(key)) = (rows.item(row), rows.key(row)) {
                         self.walk(model, loads, item, key.clone(), None);
@@ -342,8 +348,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
 
     fn watch_selection(&self) {
         let _ = revision(self.selected);
-        if let Some(set) = &self.multi {
-            read_set(set, &mut |_| {});
+        if let Some(multi) = &self.multi {
+            multi.touch();
         }
     }
     fn is_multiple(&self) -> bool {
@@ -354,11 +360,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
             return false;
         };
         match &self.multi {
-            Some(set) => {
-                let mut selected = false;
-                read_set(set, &mut |s| selected = s.contains(key));
-                selected
-            }
+            Some(multi) => multi.contains(key),
             None => {
                 let mut selected = false;
                 read(self.selected, &mut |s| selected = s.as_ref() == Some(key));
@@ -378,14 +380,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
         if gone {
             write(self.selected, &mut |s| *s = None);
         }
-        if let Some(set) = &self.multi {
-            let mut gone = false;
-            read_set(set, &mut |s| {
-                gone = s.iter().any(|key| !index.contains_key(key));
-            });
-            if gone {
-                write_set(set, &mut |s| s.retain(|key| index.contains_key(key)));
-            }
+        if let Some(multi) = &self.multi {
+            multi.retain(&|key| index.contains_key(key));
         }
     }
     fn select(&mut self, i: usize, toggle: bool, range: Option<&[usize]>) {
@@ -394,19 +390,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
         };
         if let Some(multi) = &self.multi {
             let keys = &self.keys;
-            write_set(multi, &mut |set| {
-                if let Some(range) = range {
-                    if !toggle {
-                        set.clear();
-                    }
-                    set.extend(range.iter().filter_map(|&i| keys[i].clone()));
-                } else if !toggle {
-                    set.clear();
-                    set.insert(key.clone());
-                } else if !set.remove(&key) {
-                    set.insert(key.clone());
-                }
-            });
+            let mut range = range.map(|range| range.iter().filter_map(|&i| keys[i].clone()));
+            let range = range.as_mut().map(|r| r as &mut dyn Iterator<Item = K>);
+            multi.choose(&key, toggle, range);
         }
         let mut key = Some(key);
         write(self.selected, &mut |s| *s = key.take());
@@ -455,29 +441,42 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
                     set.rules.retain(|key, _| self.index.contains_key(key));
                 }
                 set.states.clear();
+                set.states.reserve(self.index.len());
                 set.states
                     .extend(states().map(|(key, mark)| (key.clone(), mark)));
             });
         }
     }
-    fn apply_checks(&self, rules: &[(usize, Option<bool>)], marks: &[(usize, CheckState)]) -> u64 {
+    fn apply_checks(&self, changes: &mut Changes<'_>) -> u64 {
         let Some(checks) = self.config.checked else {
             return 0;
         };
         write(checks, &mut |c| {
-            for &(i, rule) in rules {
-                if let Some(key) = self.key(i) {
-                    match rule {
-                        Some(on) => c.rules.insert(key.clone(), on),
-                        None => c.rules.remove(key),
-                    };
+            changes(&mut |i, rule, mark| {
+                let Some(key) = self.key(i) else {
+                    return;
+                };
+                match rule {
+                    Some(Some(on)) => {
+                        c.rules.insert(key.clone(), on);
+                    }
+                    // Removing from an empty map still hashes the key.
+                    Some(None) if !c.rules.is_empty() => {
+                        c.rules.remove(key);
+                    }
+                    Some(None) | None => {}
                 }
-            }
-            for &(i, mark) in marks {
-                if let Some(key) = self.key(i) {
-                    c.states.insert(key.clone(), mark);
+                if let Some(mark) = mark {
+                    // Most items have a mark already, and keeping it spares
+                    // the copy of the key.
+                    match c.states.get_mut(key) {
+                        Some(old) => *old = mark,
+                        None => {
+                            c.states.insert(key.clone(), mark);
+                        }
+                    }
                 }
-            }
+            });
         });
         revision(checks)
     }

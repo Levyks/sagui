@@ -680,6 +680,25 @@ fn scroll_to_key_reveals_items_of_virtual_views() {
     ui.expect_text("Cell 3000");
 }
 
+#[test]
+fn several_can_be_chosen_into_a_set() {
+    let many = signal(std::collections::HashSet::from([1u32]));
+    let rows = people(5);
+    let mut ui = TestApp::builder()
+        .size(300, 400)
+        .mount(|| list(rows, |p| p.id).label(|p| &p.name).selected_many(many));
+    let at = ui
+        .by_role(Role::ListBoxOption)
+        .name("Person 3")
+        .bounds()
+        .center();
+    ui.click_at_with_modifiers(at, Modifiers::CTRL);
+    assert_eq!(many.get(), [1, 3].into());
+    rows.update(|all| all.retain(|p| p.id != 1));
+    ui.pump_frame();
+    assert_eq!(many.get(), [3].into(), "a removed item leaves the set");
+}
+
 mod folding {
     use super::*;
 

@@ -1,9 +1,10 @@
 //! The [`Column`] value: what one column shows, how wide it is and what can be
 //! done with it.
 use super::edit::{CellEditor, Editing, EditorFactory};
+use crate::date::SimpleDate;
 use crate::engine::{Row, SortValue};
 use crate::label::{IntoTextSource, TextSource};
-use sagui_core::localization::Localization;
+use sagui_core::localization::{DateOrder, Localization};
 use sagui_core::{
     style::Alignment,
     tree::{AnyView, Side, View, ViewExt},
@@ -17,6 +18,9 @@ pub(crate) type CellView<T> = Rc<dyn Fn(Row<T>) -> AnyView>;
 pub(crate) type Footer<T> = Rc<dyn Fn(&mut dyn Iterator<Item = &T>) -> String>;
 pub(crate) type Format = Rc<dyn Fn(f64) -> String>;
 pub(crate) type Number<T> = Rc<dyn Fn(&T) -> f64>;
+pub(crate) type Date<T> = Rc<dyn Fn(&T) -> Option<SimpleDate>>;
+/// Text that follows the language.
+pub(crate) type MarkedText<T> = Rc<dyn Fn(&T, Marks) -> String>;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Width {
@@ -55,6 +59,9 @@ pub(crate) enum Value<T: 'static> {
     Text(Text<T>),
     Number(Number<T>, Option<Format>),
     View(CellView<T>, Option<Text<T>>),
+    /// The date, for sorting, and its text. The text is a closure so that date
+    /// formatting is linked only into applications with a date column.
+    Date(Date<T>, MarkedText<T>),
     None,
 }
 
@@ -74,6 +81,7 @@ impl<T> Data<T> {
             Value::Number(value, Some(format)) => format(value(item)),
             Value::Number(value, None) => plain_number(value(item), marks),
             Value::View(_, Some(text)) => text(item),
+            Value::Date(_, text) => text(item, marks),
             Value::View(_, None) | Value::None => String::new(),
         }
     }
@@ -89,16 +97,28 @@ impl<T> Data<T> {
                 let value = value.clone();
                 Some(Rc::new(move |item| SortValue::Number(value(item))))
             }
+            Value::Date(date, _) => {
+                let date = date.clone();
+                // An empty cell goes after every date, like text after numbers.
+                Some(Rc::new(move |item| match date(item) {
+                    Some(d) => SortValue::Number(f64::from(
+                        d.year * 10_000 + i32::from(d.month) * 100 + i32::from(d.day),
+                    )),
+                    None => SortValue::Text(Default::default()),
+                }))
+            }
             _ => None,
         }
     }
 }
 
-/// The decimal and thousands separators of the language.
+/// How the language writes numbers and dates.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Marks {
     pub decimal: char,
     pub group: char,
+    pub date_order: DateOrder,
+    pub date_separator: char,
 }
 
 impl Marks {
@@ -107,6 +127,8 @@ impl Marks {
         Self {
             decimal: formats.decimal_separator,
             group: formats.group_separator(),
+            date_order: formats.date_order,
+            date_separator: formats.date_separator,
         }
     }
 }
@@ -211,6 +233,40 @@ impl<T: 'static> Column<T> {
             Value::Number(Rc::new(move |item| value(item).into()), None),
             Alignment::End,
         )
+    }
+
+    /// A date, from a [`SimpleDate`] or an `Option<SimpleDate>`, written in
+    /// the short form of the language and sorted by the calendar. A missing
+    /// date is an empty cell, sorted after the others. For an editor, give
+    /// [`editor`](Self::editor) a [`date_picker`](crate::date_picker).
+    pub fn date<D: Into<Option<SimpleDate>>>(
+        title: impl IntoTextSource,
+        value: impl Fn(&T) -> D + 'static,
+    ) -> Self {
+        let date: Date<T> = Rc::new(move |item| value(item).into());
+        let read = date.clone();
+        let text: MarkedText<T> = Rc::new(move |item, marks| {
+            let Some(d) = read(item) else {
+                return String::new();
+            };
+            let (y, m, d, s) = (d.year, d.month, d.day, marks.date_separator);
+            match marks.date_order {
+                DateOrder::MonthDayYear => format!("{m:02}{s}{d:02}{s}{y:04}"),
+                DateOrder::DayMonthYear => format!("{d:02}{s}{m:02}{s}{y:04}"),
+                DateOrder::YearMonthDay => format!("{y:04}{s}{m:02}{s}{d:02}"),
+            }
+        });
+        Self::new(title, Value::Date(date, text), Alignment::Start)
+    }
+
+    /// How a [`date`](Self::date) column writes its dates. Other columns ignore
+    /// it.
+    pub fn format_date(mut self, format: impl Fn(SimpleDate) -> String + 'static) -> Self {
+        if let Value::Date(date, text) = &mut self.data.value {
+            let date = date.clone();
+            *text = Rc::new(move |item, _| date(item).map(&format).unwrap_or_default());
+        }
+        self
     }
 
     /// A view in each cell. The builder runs once when the cell comes into view
@@ -390,6 +446,8 @@ mod tests {
         let marks = Marks {
             decimal: ',',
             group: '.',
+            date_order: DateOrder::DayMonthYear,
+            date_separator: '/',
         };
         assert_eq!(plain_number(1_234_567.5, marks), "1.234.567,5");
         assert_eq!(plain_number(-1000.0, marks), "-1.000");
