@@ -145,27 +145,12 @@ pub(crate) fn row(cx: &mut PaintCx<'_>, rect: Rect, focused: bool, selected: boo
 
 /// How far the shadow of [`floating`] reaches past the surface. A widget that uses it
 /// returns `bounds.inflate(SHADOW, SHADOW)` from `paint_bounds`.
-pub(crate) const SHADOW: f64 = 6.0;
+pub(crate) use sagui_core::render::FLOATING_SHADOW as SHADOW;
 
-/// The surface of a menu, dropdown, tooltip card, toast or dialog: raised fill, faint
-/// outline and a shadow made of offset rounded rectangles, without blur.
+/// The surface of a menu, dropdown, tooltip card, toast or dialog. See
+/// [`PaintCx::draw_floating`].
 pub(crate) fn floating(cx: &mut PaintCx<'_>, bounds: Rect) {
-    let theme = cx.theme();
-    let (c, radius) = (theme.colors, theme.floating.radius);
-    // Widest and faintest first. Each layer adds to the ones under it.
-    for (spread, drop, share) in [(3.0, 3.0, 5), (1.5, 2.0, 4), (0.5, 1.0, 3)] {
-        let shape = Rect::new(
-            bounds.x0 - spread,
-            bounds.y0 - spread + drop,
-            bounds.x1 + spread,
-            bounds.y1 + spread + drop,
-        );
-        let color: Color = c.shadow.with_alpha(c.shadow.a / share / 2);
-        cx.fill_rounded_rect(rounded(shape, radius + spread as f32), color);
-    }
-    let shape = rounded(bounds, radius);
-    cx.fill_rounded_rect(shape, c.surface_raised);
-    cx.stroke_rounded_rect(shape, c.hairline, 1.0);
+    cx.draw_floating(bounds);
 }
 
 /// The face a theme text style is measured and drawn with.

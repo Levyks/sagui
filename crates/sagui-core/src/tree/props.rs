@@ -129,6 +129,9 @@ pub struct NodeProps {
     pub max_height: Option<f64>,
     pub cursor: Option<CursorType>,
     pub tooltip_text: Option<String>,
+    /// Placement, delay and view content of the tooltip, set by
+    /// [`UiTree::set_tooltip`](super::UiTree::set_tooltip).
+    pub tooltip: Option<std::rc::Rc<super::Tooltip>>,
     pub cached_clip_to_bounds: bool,
 }
 
@@ -156,12 +159,22 @@ impl Default for NodeProps {
             max_height: None,
             cursor: None,
             tooltip_text: None,
+            tooltip: None,
             cached_clip_to_bounds: false,
         }
     }
 }
 
 impl NodeProps {
+    pub(super) fn bind_tooltip_text(&mut self, text: ReactiveProp<String>) {
+        self.bindings.tooltip_text = Some(text.map(Some));
+    }
+
+    pub(super) fn tooltip_source(&self) -> Option<ReactiveProp<String>> {
+        let source = self.bindings.tooltip_text.clone()?;
+        Some(source.map(Option::unwrap_or_default))
+    }
+
     /// Returns whether layout, paint and the scoped theme changed, along with
     /// the current read dependencies.
     pub(super) fn eval_reactive(&mut self) -> (bool, bool, bool, FxHashSet<SignalId>) {

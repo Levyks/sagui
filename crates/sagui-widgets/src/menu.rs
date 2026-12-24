@@ -186,9 +186,10 @@ pub fn menu_item(action: sagui_core::command::UiAction) -> MenuItem {
         },
     )
     .enabled(move || action.is_enabled());
-    // TODO: use `action.vector_icon()` here once `UiAction` has it.
-    if let Some(icon) = action.icon_text() {
+    if let Some(icon) = action.vector_icon() {
         item = item.icon(icon);
+    } else if let Some(text) = action.icon_text() {
+        item = item.icon(text);
     }
     if let Some(chord) = action.key() {
         item = item.shortcut(chord_text(chord));
@@ -705,7 +706,7 @@ impl PopupMenuWidget {
         let theme = cx.theme();
         let (c, look) = (theme.colors, self.look);
         if row.active && row.enabled {
-            cx.fill_rounded_rect(chrome::rounded(rect, theme.floating.row_radius), c.hover);
+            cx.fill_rounded_rect(chrome::rounded(rect, theme.floating.row_radius), c.pressed);
         }
         let (ink, quiet) = match () {
             () if !row.enabled => (c.disabled_text, c.disabled_text),
