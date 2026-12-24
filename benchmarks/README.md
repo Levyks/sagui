@@ -10,8 +10,8 @@ The data widgets are generic over the item and key types `(T, K)`. Applications
 use few key types and many item types, so most of what a new item type copies
 does not need `T`. After reading rows through one function per type
 (`Engine::with`) and building the table and its selection outside the generic
-code, one more table of a new type costs about 84 KiB in stock release, a list
-50, a select 72 and a tree 40.
+code, one more table of a new type costs about 85 KiB in stock release, a list
+50, a select 70 and a tree 39.
 
 For one table type in stock release (about 60 KiB of library code when it was
 split up): the builder's closure 13 KiB, of which 7 is unwind cleanup; drop
