@@ -339,7 +339,13 @@ impl<K: Clone + Eq + Hash + 'static> Selector<K> {
         rows.with_keys(|rows| self.choose_key(rows, row, toggle, range));
     }
 
-    fn choose_key(&mut self, rows: &RowKeys<'_, K>, row: usize, toggle: bool, range: bool) {
+    pub(crate) fn choose_key(
+        &mut self,
+        rows: &RowKeys<'_, K>,
+        row: usize,
+        toggle: bool,
+        range: bool,
+    ) {
         let Some(key) = rows.key(row).filter(|_| rows.is_enabled(row)).cloned() else {
             return;
         };
@@ -365,19 +371,25 @@ impl<K: Clone + Eq + Hash + 'static> Selector<K> {
 
     /// Adds every enabled row that matches the current filter and is loaded.
     pub fn select_all(&mut self, rows: &Rows<'_, impl Sized, K>) {
-        rows.with_keys(|rows| {
-            let keys = (0..rows.len())
-                .filter(|&row| rows.is_enabled(row))
-                .filter_map(|row| rows.key(row).cloned());
-            self.extend(keys, false);
-        });
+        rows.with_keys(|rows| self.select_all_keys(rows));
+    }
+
+    pub(crate) fn select_all_keys(&mut self, rows: &RowKeys<'_, K>) {
+        let keys = (0..rows.len())
+            .filter(|&row| rows.is_enabled(row))
+            .filter_map(|row| rows.key(row).cloned());
+        self.extend(keys, false);
     }
 
     /// Drops keys that were deleted from a local source. Filtered out keys stay.
     /// Do not call it for a remote source, or for a widget that keeps missing
     /// keys.
     pub fn prune(&self, rows: &Rows<'_, impl Sized, K>) {
-        rows.with_keys(|rows| self.retain(|k| rows.contains(k)));
+        rows.with_keys(|rows| self.prune_keys(rows));
+    }
+
+    pub(crate) fn prune_keys(&self, rows: &RowKeys<'_, K>) {
+        self.retain(|k| rows.contains(k));
     }
 
     /// Drops the keys `keep` rejects, writing only when there are any.

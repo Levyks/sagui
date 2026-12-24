@@ -95,7 +95,7 @@ pub(crate) type Detail<T> = Rc<dyn Fn(Row<T>) -> sagui_core::tree::AnyView>;
 
 pub(crate) struct Items<T: 'static, K: 'static> {
     pub engine: Engine<T, K>,
-    pub picks: Box<dyn Picks<T, K>>,
+    pub picks: Box<dyn Picks<K>>,
     /// By declared column, like the widget's specs.
     pub columns: Vec<Data<T>>,
     pub label: Option<super::column::Text<T>>,
@@ -111,7 +111,7 @@ pub(crate) struct Items<T: 'static, K: 'static> {
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> Items<T, K> {
-    pub fn new(engine: Engine<T, K>, picks: Box<dyn Picks<T, K>>, columns: Vec<Data<T>>) -> Self {
+    pub fn new(engine: Engine<T, K>, picks: Box<dyn Picks<K>>, columns: Vec<Data<T>>) -> Self {
         Self {
             engine,
             picks,
@@ -177,7 +177,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Model for Items<T, K> {
         let picks = &mut self.picks;
         let engine = &self.engine;
         if !engine.is_remote() {
-            engine.with(|rows| picks.prune(&rows));
+            engine.with(|rows| rows.with_keys(|rows| picks.prune(rows)));
         }
         let changed = engine.take_changes();
         let tokens = self.tokens.get_mut();
@@ -276,14 +276,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Model for Items<T, K> {
     fn choose(&mut self, row: usize, toggle: bool, range: bool) {
         let picks = &mut self.picks;
         self.engine
-            .with(|rows| picks.choose(&rows, row, toggle, range));
+            .with(|rows| rows.with_keys(|rows| picks.choose(rows, row, toggle, range)));
     }
 
     fn toggle(&mut self, row: usize) {
         let picks = &mut self.picks;
         self.engine.with(|rows| {
             if let Some(key) = rows.key(row).filter(|_| rows.is_enabled(row)) {
-                picks.toggle(&rows, key.clone());
+                rows.with_keys(|keys| picks.toggle(keys, key.clone()));
             }
         });
     }
@@ -291,7 +291,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Model for Items<T, K> {
     fn select_all(&mut self) {
         let picks = &mut self.picks;
         let remote = self.engine.is_remote();
-        self.engine.with(|rows| picks.select_all(&rows, remote));
+        self.engine
+            .with(|rows| rows.with_keys(|rows| picks.select_all(rows, remote)));
     }
 
     fn clear_selection(&mut self) -> bool {
@@ -299,7 +300,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Model for Items<T, K> {
     }
 
     fn header_check(&self) -> CheckState {
-        self.engine.with(|rows| self.picks.state(&rows))
+        self.engine
+            .with(|rows| rows.with_keys(|rows| self.picks.state(rows)))
     }
 
     fn sortable(&self, column: usize, asked: bool) -> bool {
