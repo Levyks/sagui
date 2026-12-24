@@ -24,7 +24,7 @@ fn contact_editor(contact: Signal<Contact>) -> impl View {
             .validate(|s| if s.contains('@') {
                 Ok(())
             } else {
-                Err("Enter an email address".into())
+                Err("Enter an email address")
             }),
         checkbox("Newsletter", field!(contact.newsletter)),
         row![spacer(), reset_button("Reset"), submit_button("Save")]
@@ -52,9 +52,41 @@ let price = Binding::new(
 number_input(price).label("Price").decimals(2).range(0.0, 1_000_000.0)
 ```
 
-## Number ranges
+## Numbers
 
-**`number_input` allows only 0 to 100 unless you call `.range(min, max)`.** A bound value outside the range, such as a year or a port number, is shown clamped. The signal keeps the original value until the user steps or types, so what is on screen and what you save can differ. Set a range for any number that is not a percentage. Debug builds print a warning when an input starts with a value outside its range.
+`number_input` edits `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `usize`, `f32`, `f64` or an `Option` of one of them. Only an `Option` can be left empty; any other type gets its last value back when an empty field loses the focus.
+
+There is no range unless you set one, only the limits of the type. A typed value outside the range is written as typed, shown with an error and blocks submission. With `.clamp(true)` it is brought into range when the field is committed instead. The minus and plus buttons and the arrow keys always stay in range.
+
+Display and typing follow the decimal and thousands separators of the app locale. Turn grouping off with `.grouping(false)` for years, ports and identifiers.
+
+```rust
+let price = signal(None::<f64>);
+number_input(price)
+    .label("Price")
+    .prefix("R$")
+    .decimals(2)
+    .range(0.0, 1_000_000.0)
+```
+
+## Text fields
+
+Text, password and number fields take views at both ends: `.start(view)`, `.end(view)` and the shorthands `.icon(icon)`, `.prefix(text)` and `.suffix(text)`. A button placed there keeps its own clicks and focus. Text and icons pass clicks to the editor.
+
+- `.read_only(true)` can be focused, selected and copied but not edited.
+- `.max_length(n)` counts grapheme clusters, so an emoji is one. `.show_count()` shows the count under the field.
+- `.accept(|c| c.is_ascii_digit())` drops other characters, typed or pasted.
+- `.mask("000.000.000-00")` on a text input shows the literals and binds only what was typed. `0` is a digit, `A` a letter and `*` either. Validate the raw value to reject incomplete input.
+
+A multiline editor takes `.max_length(n)`, `.show_count()` and `.rows(min, max)`, which makes it grow with its text and scroll beyond `max` rows.
+
+```rust
+let cpf = signal(String::new());
+text_input(cpf)
+    .label("CPF")
+    .mask("000.000.000-00")
+    .validate(|raw| if raw.len() == 11 { Ok(()) } else { Err("Incomplete") })
+```
 
 ## Input height
 
@@ -62,17 +94,51 @@ Text, password and number inputs keep the height of their label, editor and mess
 
 ## Validation and events
 
-The form tracks text, password, number, multiline and checkbox values mounted during its build. `FormState` is a cloneable handle to one form. Clone the handle before passing it to `.state(...)` if other controls need it.
+The form tracks text, password, number, multiline and checkbox inputs and controls wrapped in `form_field`, including those mounted later by `show`, `when`, `switch` or tabs. A control that is removed stops counting. `FormState` is a cloneable handle to one form. Clone the handle before passing it to `.state(...)` if other controls need it.
 
 - `dirty()` compares current values to their values at mount. `reset()` restores that baseline and clears touch state. Keep an explicit saved snapshot if the application needs to discard to the last successful submission instead.
 - `touched()` becomes true after editing, focus loss or a validation attempt. Field errors are deferred until touch inside a form and shown immediately on standalone inputs.
-- `is_valid()` checks all registered fields. Both Enter and `submit_button` validate the currently interactive fields and focus the first invalid one. Hidden and disabled fields cannot block submission.
-- `.required()` rejects blank text. Its message follows the app locale, also while it is on screen. Text returned by your own `.validate(..)` rules is shown as written. The `#[form(required)]` derive always reports the English text.
-- `on_change(|value| …)` receives a changed user value, including keyboard paste, clear, history operations and accessibility writes. Direct application writes and IME preedit do not call it. Numeric fields publish rounded values in range and clamp on commit.
+- `is_valid()` checks all registered fields and is false while a check is running (`pending()`). Both Enter and `submit_button` validate the currently interactive fields and focus the first invalid one. Hidden and disabled fields cannot block submission.
+- `.required()` rejects blank text. Its message, and that of `#[form(required)]`, follows the app locale, also while it is on screen.
+- `.validate(..)` takes a rule returning `Result<(), E>` where `E` converts into `ValidationError`. A `&str` or `String` is shown as written, a `Message` is translated by the locale, and `ValidationError::localized(|locale| ...)` builds the text for the current locale.
+- `on_change(|value| …)` receives a changed user value, including keyboard paste, clear, history operations and accessibility writes. Direct application writes and IME preedit do not call it.
 - An input's own `on_submit(|| …)` consumes Enter and runs its local validation. Leave the input hook unset to bubble Enter to the form. Multiline editors retain newline behavior. Enter during composition does not submit.
 - Use `on_change_with(|value, cx| …)` and `on_submit_with(|cx| …)` to request focus or window actions. A shared action can be invoked from `on_submit(move || { save.invoke(); })`.
 
-Controls constructed later by an independently mounted dynamic subtree should have their own form. The outer form cannot discover future controls from its initial build. The form registers supported editors, so a custom selector or date picker needs its own reset policy. See the example for keeping these values in the same saved snapshot.
+## Checks that take time
+
+`.validate_async(|value, reply| …)` is for rules such as "name taken". It runs a short moment after the value stops changing, only while the other rules pass. The value at mount is taken as valid. Keep the `reply`, do the work on any thread and answer with `ok()`, `fail(message)` or `answer(result)`. An answer about an old value is ignored, and a reply dropped without an answer shows that the check failed. While it runs the field says "Checking…" and the form cannot be submitted.
+
+```rust
+let name = signal(String::new());
+text_input(name)
+    .label("User name")
+    .validate_async(|name, reply| {
+        let name = name.clone();
+        std::thread::spawn(move || {
+            if name == "admin" {
+                reply.fail("This name is taken");
+            } else {
+                reply.ok();
+            }
+        });
+    })
+```
+
+## Custom controls
+
+`form_field(value, view)` gives any control a label, hint, rules and a place in the form. `value` is what the control edits: the form validates it, tracks `dirty()` and restores it on `reset()`. A failed rule shows its message under the control; no outline is drawn around it. On a failed submission the focus goes to the control's root, or to the node given with `.focus_target(..)`.
+
+```rust
+use sagui::prelude::*;
+
+fn rating(stars: Signal<u8>) -> impl View {
+    let add = button("Add a star").on_click(move || stars.update(|n| *n += 1));
+    form_field(stars, add)
+        .label("Rating")
+        .required_when(|n| *n == 0)
+}
+```
 
 ## A search field inside a form
 
@@ -129,4 +195,4 @@ let name = text_input(account.name())
 assert!(!account.with(FormModel::is_valid));
 ```
 
-`Store` generates a copyable `AccountStore` handle that dereferences to the original signal. `Form` implements `FormModel`. Its `errors()` method returns the first error for each failing field in declaration order. `#[form(required)]` checks nonblank strings. `#[form(validate = path)]` calls a function accepting a borrowed field and returning `Result<(), String>`. Model and UI validation can be used independently.
+`Store` generates a copyable `AccountStore` handle that dereferences to the original signal. `Form` implements `FormModel`. Its `errors()` method returns the first error for each failing field in declaration order. `#[form(required)]` checks nonblank strings. `#[form(validate = path)]` calls a function accepting a borrowed field and returning `Result<(), E>` where `E` converts into `ValidationError`. Model and UI validation can be used independently.

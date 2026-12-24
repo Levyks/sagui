@@ -52,6 +52,8 @@ struct CheckBoxWidget {
     font_size: f64,
     layout_changed: bool,
     text_size: Size,
+    /// Set by the form while an error is on show.
+    invalid: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
 impl CheckBox {
@@ -75,6 +77,7 @@ impl View for CheckBox {
                 font_size: 14.0,
                 layout_changed: false,
                 text_size: Size::ZERO,
+                invalid: Default::default(),
             };
             view.build(tree)
         };
@@ -84,7 +87,9 @@ impl View for CheckBox {
 
 impl View for CheckBoxWidget {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        crate::form::InputOptions::default().insert(tree, self.checked.clone(), self)
+        let mut options = crate::form::InputOptions::default();
+        options.invalid = Some(self.invalid.clone());
+        options.insert(tree, self.checked.clone(), self)
     }
 }
 
@@ -168,6 +173,23 @@ impl Widget for CheckBoxWidget {
             state.contains(NodeFlags::DISABLED),
             state.contains(NodeFlags::HOVERED),
         );
+        if self.invalid.get() {
+            let half = f64::from(theme.check.size) * 0.5;
+            let shape = box_rect.center();
+            cx.stroke_rounded_rect(
+                crate::chrome::rounded(
+                    Rect::new(
+                        shape.x - half,
+                        shape.y - half,
+                        shape.x + half,
+                        shape.y + half,
+                    ),
+                    theme.check.radius,
+                ),
+                theme.colors.danger,
+                1.0,
+            );
+        }
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
             cx.stroke_rounded_rect(
                 RoundedRect::from_rect(box_rect.inflate(2.0, 2.0), 6.0),

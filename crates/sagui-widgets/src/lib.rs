@@ -198,6 +198,7 @@ macro_rules! common_modifiers {
         }
     };
 }
+mod adornment;
 pub mod border;
 pub mod breadcrumbs;
 pub mod button;
@@ -208,9 +209,11 @@ pub mod colorpicker;
 pub mod combobox;
 pub mod custom_paint;
 pub mod data;
+pub use data::{Select, Table, select, table};
+pub use engine::Row;
 pub mod empty_state;
+mod mask;
 pub mod skeleton;
-pub use data::{List, Select, Table, list, select, table};
 pub use engine::{IntoSource, Query, Remote, Reply, Sort, remote};
 pub mod datepicker;
 pub mod decorators;
@@ -239,6 +242,11 @@ mod icons;
 pub mod image;
 pub mod items;
 pub mod label;
+mod list;
+pub use list::{List, list};
+mod virtual_list;
+mod virtual_rows;
+pub use virtual_list::{VirtualGrid, VirtualItems, VirtualList, virtual_grid, virtual_list};
 pub mod listbox;
 pub mod managed_dialogs;
 pub mod menu;
@@ -305,6 +313,7 @@ pub use dynamic::{
 pub use empty_state::{EmptyState, empty_state};
 pub use expander::{Expander, expander};
 pub use extra_buttons::{ButtonGroup, RepeatButton, button_group, repeat_button};
+pub use form::{FormControl, ValidationReply, form_field};
 pub use glyph::{Glyph, GlyphKind, PromptIcon, PromptIconKind, glyph, prompt_icon};
 pub use grid::{Grid, GridCellExt, GridItem, GridLength, grid};
 pub use gridview::{GridColumn, GridView, SortDirection, grid_view};
@@ -326,7 +335,7 @@ pub use multiline_textbox::{MultiLineTextBox, multi_line_text_box};
 pub use nav_view::{
     NavItem, NavigationView, PaneDisplayMode, nav_factory_item, nav_item, navigation_view,
 };
-pub use numeric::{NumericUpDown, numeric_up_down};
+pub use numeric::{NumberValue, NumericUpDown, numeric_up_down};
 pub use password::{PasswordBox, password_box};
 pub use popup::{Popup, PopupPlacement, popup};
 pub use progress::{ProgressBar, progress_bar};

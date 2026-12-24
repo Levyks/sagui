@@ -1013,3 +1013,32 @@ fn engine_bench() {
         frame(&mut host);
     });
 }
+
+#[test]
+fn a_row_handle_follows_its_item_and_survives_its_removal() {
+    let mut host = Host::new();
+    let source = sagui_core::reactive::signal(items(&["Ada", "Bob"]));
+    let (engine, row) = host.mount(|| {
+        let engine: TestEngine = Engine::new(source, |item: &Item| item.id);
+        let row = engine.row(2);
+        (engine, row)
+    });
+    let name = || row.with(|item| item.name.clone());
+    assert_eq!(name(), "Bob");
+    source.update(|items| items.reverse());
+    assert_eq!(name(), "Bob");
+    source.update(|items| items[0].name = "Eve".into());
+    let (read, deps) = sagui_core::reactive::track_reads(name);
+    assert_eq!(read, "Eve");
+    // Only the handle's own signal: the widget decides when rows read again.
+    assert_eq!(deps.len(), 1);
+    let before = sagui_core::reactive::current_epoch();
+    row.touch();
+    assert!(sagui_core::reactive::dependencies_changed_since(
+        &deps, before
+    ));
+    source.update(|items| items.retain(|item| item.id != 2));
+    assert_eq!(name(), "");
+    assert_eq!(row.try_with(|item| item.id), None);
+    drop(engine);
+}

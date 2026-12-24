@@ -155,6 +155,8 @@ pub mod prelude {
     };
     #[cfg(feature = "derive")]
     pub use sagui_derive::{Form, Store};
+    pub use sagui_widgets::NumberValue;
+    pub use sagui_widgets::Row;
     pub use sagui_widgets::tabs::{TabStyle, keyed_tabs};
     pub use sagui_widgets::tooltip_view;
     pub use sagui_widgets::{Breadcrumbs, Crumb, breadcrumbs, crumb};
@@ -187,13 +189,16 @@ pub mod prelude {
     pub use sagui_widgets::{
         Form, FormButton, FormField, FormState, field, reset_button, submit_button,
     };
+    pub use sagui_widgets::{FormControl, ValidationReply, form_field};
     pub use sagui_widgets::{IconView, icon};
     pub use sagui_widgets::{IntoItemIcon, ItemIcon};
     pub use sagui_widgets::{IntoSource, Query, Remote, Reply, Sort, remote};
-    pub use sagui_widgets::{List, Select, Table, list, select, table};
+    pub use sagui_widgets::{List, list};
     pub use sagui_widgets::{ScrollHandle, scroll_handle};
+    pub use sagui_widgets::{Select, Table, select, table};
     pub use sagui_widgets::{Skeleton, skeleton, skeleton_text};
     pub use sagui_widgets::{ToastId, ToastRef, Toasts, toasts};
+    pub use sagui_widgets::{VirtualGrid, VirtualList, virtual_grid, virtual_list};
     pub use sagui_widgets::{breakpoints, responsive};
     pub use sagui_widgets::{
         button::{ButtonStyle, ButtonVariant},

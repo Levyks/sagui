@@ -7,7 +7,7 @@ use crate::label::{IntoTextSource, TextSource};
 use crate::scroll::{Scrollbar, ScrollbarOutcome};
 use crate::syntax::{self, SyntaxLanguage, Token, token_color};
 use crate::text_boundary::snap_to_grapheme;
-use crate::text_edit::{DragScroll, EditPolicy, Outcome, SELECTION_COLOR, TextBuffer};
+use crate::text_edit::{DragScroll, EditPolicy, Outcome, TextBuffer};
 use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::color::Color;
 use sagui_core::event::{Event, ImeEvent, Modifiers, MouseButton, Propagation};
@@ -18,16 +18,20 @@ use sagui_core::render::PaintCx;
 use sagui_core::style::{FontFamily, FontSpec, FontWeight};
 use sagui_core::tree::{CursorType, Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 
+use std::cell::Cell;
+use std::rc::Rc;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub struct MultiLineTextBox {
     modifiers: sagui_core::tree::Modifiers,
     text: Binding<String>,
     placeholder: TextSource,
-    font_size: f64,
+    font_size: Option<f64>,
     width: f64,
     height: f64,
-    padding: Insets,
+    rows: Option<(usize, usize)>,
+    max_length: Option<usize>,
+    show_count: bool,
     word_wrap: ReactiveProp<bool>,
     line_numbers: ReactiveProp<bool>,
     language: ReactiveProp<Option<SyntaxLanguage>>,
@@ -41,10 +45,12 @@ pub fn multi_line_text_box(text: impl Bind<String>) -> MultiLineTextBox {
         modifiers: Default::default(),
         text: text.bind(),
         placeholder: "".into_text_source(),
-        font_size: 14.0,
+        font_size: None,
         width: 320.0,
         height: 110.0,
-        padding: Insets::new(10.0, 8.0, 10.0, 8.0),
+        rows: None,
+        max_length: None,
+        show_count: false,
         word_wrap: false.into_reactive(),
         line_numbers: false.into_reactive(),
         language: ReactiveProp::Static(None),
@@ -65,9 +71,33 @@ impl MultiLineTextBox {
         self
     }
 
+    /// The text size in DIP. The default is the body size of the theme.
     pub fn font_size(mut self, size: impl Into<f64>) -> Self {
         let size = size.into();
-        self.font_size = size.max(1.0);
+        self.font_size = Some(size.max(1.0));
+        self
+    }
+
+    /// Makes the height follow the text, between `min` and `max` visual rows
+    /// (wrapped rows count). Longer text scrolls inside. This replaces the fixed
+    /// height of [`size`](Self::size); an explicit `.height(..)` still wins.
+    pub fn rows(mut self, min: usize, max: usize) -> Self {
+        let min = min.max(1);
+        self.rows = Some((min, max.max(min)));
+        self
+    }
+
+    /// The longest text that can be typed or pasted, in grapheme clusters; a line
+    /// break counts as one. Longer text written by the application is shown whole.
+    pub fn max_length(mut self, max: usize) -> Self {
+        self.max_length = Some(max);
+        self
+    }
+
+    /// Shows the number of characters under the box, with the limit of
+    /// [`max_length`](Self::max_length) if there is one.
+    pub fn show_count(mut self) -> Self {
+        self.show_count = true;
         self
     }
 
@@ -135,10 +165,17 @@ struct MultiLineTextBoxWidget {
     buf: TextBuffer,
     placeholder_source: TextSource,
     placeholder: String,
+    source_font_size: Option<f64>,
     font_size: f64,
     width: f64,
     height: f64,
+    grow: Option<(usize, usize)>,
+    /// From the theme, at the last layout.
     padding: Insets,
+    /// Width of a digit of the line numbers, and the space beside them.
+    digit_width: f64,
+    gutter_space: f64,
+    invalid: Rc<Cell<bool>>,
     word_wrap_prop: ReactiveProp<bool>,
     word_wrap: bool,
     line_numbers_prop: ReactiveProp<bool>,
@@ -180,18 +217,39 @@ impl MultiLineTextBox {
 impl View for MultiLineTextBox {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
+        let invalid = Rc::new(Cell::new(false));
+        let mut options = crate::form::InputOptions::default();
+        options.invalid = Some(invalid.clone());
+        if self.show_count {
+            let (text, max) = (self.text.clone(), self.max_length);
+            let count = move || {
+                let length = text.with(|t| t.graphemes(true).count());
+                match max {
+                    Some(max) => format!("{length}/{max}"),
+                    None => length.to_string(),
+                }
+            };
+            options.counter = Some(count.into_text_source());
+        }
+        let mut buf = TextBuffer::new(self.text.clone());
+        buf.rules.max_length = self.max_length;
         let id = {
-            crate::form::InputOptions::default().insert(
+            options.insert(
                 tree,
-                self.text.clone(),
+                self.text,
                 MultiLineTextBoxWidget {
-                    buf: TextBuffer::new(self.text),
+                    buf,
                     placeholder_source: self.placeholder,
                     placeholder: String::new(),
-                    font_size: self.font_size,
+                    source_font_size: self.font_size,
+                    font_size: 0.0,
                     width: self.width,
                     height: self.height,
-                    padding: self.padding,
+                    grow: self.rows,
+                    padding: Insets::ZERO,
+                    digit_width: 0.0,
+                    gutter_space: 0.0,
+                    invalid,
                     word_wrap_prop: self.word_wrap,
                     word_wrap: false,
                     line_numbers_prop: self.line_numbers,
@@ -202,7 +260,7 @@ impl View for MultiLineTextBox {
                     read_only: false,
                     scroll_x: 0.0,
                     scroll_y: 0.0,
-                    line_height: self.font_size * 1.35,
+                    line_height: 0.0,
                     lines: Vec::new(),
                     rows: Vec::new(),
                     line_first_row: Vec::new(),
@@ -239,7 +297,7 @@ impl MultiLineTextBoxWidget {
             return 0.0;
         }
         let digits = self.lines.len().max(1).to_string().len().max(3);
-        34.0 + (digits - 3) as f64 * self.font_size * 0.55
+        digits as f64 * self.digit_width + self.gutter_space
     }
 
     /// Left edge of column 0 (before horizontal scrolling).
@@ -548,7 +606,6 @@ impl MultiLineTextBoxWidget {
             editable: !self.read_only,
             concealed: false,
             multiline: true,
-            accept: None,
         }
     }
 
@@ -734,6 +791,7 @@ impl MultiLineTextBoxWidget {
         text_clip: Rect,
         focused: bool,
         font: &FontSpec,
+        ink: Color,
     ) {
         let theme = *cx.theme();
         let base_y = bounds.y0 + self.padding.y0 - self.scroll_y;
@@ -762,7 +820,8 @@ impl MultiLineTextBoxWidget {
                     if newline_selected {
                         x1 += self.font_size * 0.35;
                     }
-                    cx.fill_rect(Rect::new(x0, y, x1, y + self.line_height), SELECTION_COLOR);
+                    let color = theme.colors.focus_soft;
+                    cx.fill_rect(Rect::new(x0, y, x1, y + self.line_height), color);
                 }
             }
 
@@ -817,7 +876,7 @@ impl MultiLineTextBoxWidget {
                         Point::new(ox + line.xs[a], y),
                         self.font_size,
                         font.clone(),
-                        theme.colors.text,
+                        ink,
                     );
                 }
             }
@@ -901,17 +960,37 @@ impl Widget for MultiLineTextBoxWidget {
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        let font_size = self.font_size;
-        if self.measured_scale != cx.dpi_scale() {
+        let theme = cx.theme();
+        let input = theme.input;
+        let gap = f64::from(theme.metrics.gap_label);
+        let caption = f64::from(theme.typography.caption.size);
+        let font_size = self
+            .source_font_size
+            .unwrap_or_else(|| theme.typography.body.size.into());
+        let (x, y) = (f64::from(input.padding_x), gap * 2.0);
+        self.padding = Insets::new(x, y, x, y);
+        self.gutter_space = x + gap;
+        self.digit_width = cx.measure_text("0", caption).width;
+        if self.measured_scale != cx.dpi_scale() || self.font_size != font_size {
             self.measured_scale = cx.dpi_scale();
+            self.font_size = font_size;
             self.char_widths.clear();
             self.lines_key = None;
         }
         self.rebuild_lines(&|s, f| cx.measure_text_styled(s, font_size, f));
-        Size::new(
-            self.width.min(constraints.max.width),
-            self.height.min(constraints.max.height),
-        )
+        let width = self.width.min(constraints.max.width);
+        let height = match self.grow {
+            Some((min, max)) => {
+                let wrap = self.view_w(Rect::new(0.0, 0.0, width, 0.0));
+                self.rebuild_rows(wrap);
+                let rows = self.rows.len().clamp(min, max) as f64;
+                let bar = self.bottom_reserve(Rect::new(0.0, 0.0, width, 0.0));
+                (rows * self.line_height + self.padding.y_value() + bar)
+                    .max(f64::from(input.height))
+            }
+            None => self.height,
+        };
+        Size::new(width, height.min(constraints.max.height))
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, _children: &[NodeId], bounds: Rect) {
@@ -927,30 +1006,28 @@ impl Widget for MultiLineTextBoxWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
         let focused = state.contains(NodeFlags::FOCUSED);
-        let rr = RoundedRect::from_rect(bounds, 6.0);
-        cx.fill_rounded_rect(rr, theme.colors.surface);
-        let (border_color, border_w) = if focused {
-            (theme.colors.accent, 2.0)
-        } else if state.contains(NodeFlags::HOVERED) {
-            (theme.colors.muted, 1.25)
+        let radius = f64::from(theme.input.radius);
+        let gap = f64::from(theme.metrics.gap_label);
+        let caption = f64::from(theme.typography.caption.size);
+        let ink = if state.contains(NodeFlags::DISABLED) {
+            theme.colors.disabled_text
         } else {
-            (theme.colors.field, 1.0)
+            theme.colors.text
         };
-
         let gutter_w = self.gutter_w();
         let font = self.font();
-        if self.line_numbers {
-            paint_gutter(
-                cx,
-                bounds,
-                6.0,
-                bounds.x0 + gutter_w + 4.0,
-                theme.colors.hover,
-                theme.colors.surface,
-            );
-        }
-        // Border on top of the gutter so the rounded outline stays intact.
-        cx.stroke_rounded_rect(rr, border_color, border_w);
+        crate::chrome::field_with(cx, bounds, state, self.invalid.get(), |cx| {
+            if self.line_numbers {
+                paint_gutter(
+                    cx,
+                    bounds,
+                    radius,
+                    bounds.x0 + gutter_w + gap,
+                    theme.colors.hover,
+                    theme.colors.surface,
+                );
+            }
+        });
 
         // Content rect: bounds minus padding (rows never paint over the border/padding).
         let content = Rect::new(
@@ -979,8 +1056,8 @@ impl Widget for MultiLineTextBoxWidget {
                     }
                     cx.draw_text_styled(
                         format!("{:>3}", row.line + 1),
-                        Point::new(bounds.x0 + 4.0, y),
-                        self.font_size * 0.85,
+                        Point::new(bounds.x0 + gap, y),
+                        caption,
                         font.clone(),
                         theme.colors.muted,
                     );
@@ -1001,7 +1078,7 @@ impl Widget for MultiLineTextBoxWidget {
                     cx.fill_rect(self.caret_rect(bounds), theme.colors.text);
                 }
             } else {
-                self.paint_rows(cx, bounds, text_clip, focused, &font);
+                self.paint_rows(cx, bounds, text_clip, focused, &font, ink);
             }
         });
 
