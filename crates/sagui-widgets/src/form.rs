@@ -45,6 +45,7 @@ type Change<T> = Box<dyn FnMut(T, &mut Cx<'_>)>;
 type Missing<T> = Rc<dyn Fn(&T) -> bool>;
 type Validator<T> = Box<dyn Fn(&T) -> Result<(), ValidationError>>;
 type Check<T> = Box<dyn Fn(&T, ValidationReply)>;
+type StartCheck<T> = Box<dyn FnOnce(Binding<T>, ErrorReader) -> (RwSignal<CheckState>, Debounced)>;
 
 /// How long the value must rest before an asynchronous validator runs.
 const CHECK_DELAY: Duration = Duration::from_millis(250);
@@ -596,13 +597,16 @@ impl Widget for FieldBody {
     }
 }
 
-pub(crate) struct InputOptions<T> {
+pub(crate) struct InputOptions<T: 'static> {
     pub label: Option<TextSource>,
     pub hint: Option<TextSource>,
     pub submit: Option<Submit>,
     pub change: Option<Change<T>>,
     pub validator: Vec<Validator<T>>,
-    pub check: Option<Check<T>>,
+    /// The asynchronous check, ready to start. Made by
+    /// [`check_later`](Self::check_later), so that only forms which use one
+    /// link what runs it.
+    check: Option<StartCheck<T>>,
     pub required: bool,
     /// What the required rule asks, to know before the field was touched.
     missing: Option<Missing<T>>,
@@ -625,7 +629,7 @@ pub(crate) struct InputOptions<T> {
     natural_height: bool,
 }
 
-impl<T> Default for InputOptions<T> {
+impl<T: 'static> Default for InputOptions<T> {
     fn default() -> Self {
         Self {
             label: None,
@@ -648,7 +652,11 @@ impl<T> Default for InputOptions<T> {
     }
 }
 
-impl<T> InputOptions<T> {
+impl<T: 'static> InputOptions<T> {
+    /// Takes over the asynchronous check of `other`.
+    pub(crate) fn check_from(&mut self, other: &mut Self) {
+        self.check = other.check.take();
+    }
     pub(crate) fn single_line() -> Self {
         Self {
             natural_height: true,
@@ -657,7 +665,15 @@ impl<T> InputOptions<T> {
     }
 }
 
-impl<T> InputOptions<T> {
+impl<T: 'static> InputOptions<T> {
+    pub(crate) fn check_later(&mut self, check: impl Fn(&T, ValidationReply) + 'static)
+    where
+        T: Clone + PartialEq + 'static,
+    {
+        self.check = Some(Box::new(move |binding, sync_error| {
+            start_check(binding, Box::new(check), sync_error)
+        }));
+    }
     pub(crate) fn require(&mut self, missing: impl Fn(&T) -> bool + 'static)
     where
         T: 'static,
@@ -714,7 +730,7 @@ macro_rules! field_methods {
             mut self,
             check: impl Fn(&$ty, crate::form::ValidationReply) + 'static,
         ) -> Self {
-            self.options.check = Some(Box::new(check));
+            self.options.check_later(check);
             self
         }
         pub fn validation_error(
@@ -901,64 +917,82 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
         let check = self
             .check
             .take()
-            .map(|check| start_check(binding.clone(), check, sync_error.clone()));
-        let error: ErrorReader = match &check {
-            None => sync_error,
-            Some((state, _)) => {
-                let state = *state;
-                Rc::new(move || {
-                    sync_error().or_else(|| match state.get() {
-                        CheckState::Failed(error) => Some(error),
-                        _ => None,
-                    })
-                })
-            }
-        };
-        let touched = self.touched.take().unwrap_or_else(|| signal(false));
+            .map(|start| start(binding.clone(), sync_error.clone()));
         let value = Box::new(Model {
             binding,
             change: self.change.take(),
             missing: self.missing.take(),
         });
-        InputControl {
-            node: Rc::new(Cell::new(NodeId::default())),
-            locale,
-            editor_height: None,
-            inner,
-            value,
-            options: Shown {
-                label: self.label,
-                hint: self.hint,
-                submit: self.submit,
-                counter: self.counter,
-                report: self.report,
-                invalid: self.invalid,
-                required: self.required,
-                custom: self.custom,
-                focus: self.focus,
-                natural_height: self.natural_height,
-            },
-            touched,
-            app_error,
-            registration: None,
-            check,
-            error,
-            label: String::new(),
-            hint: String::new(),
-            counter: String::new(),
-            failure: None,
-            message: None,
-            pending: false,
-            lines: Vec::new(),
-            label_width: 0.0,
-            counter_width: 0.0,
-            composing: false,
-            preedit_base: None,
-            pending_change: false,
-            top: 0.,
-            bottom: 0.,
-            decoration_changed: false,
+        let options = Shown {
+            label: self.label,
+            hint: self.hint,
+            submit: self.submit,
+            counter: self.counter,
+            report: self.report,
+            invalid: self.invalid,
+            required: self.required,
+            custom: self.custom,
+            focus: self.focus,
+            natural_height: self.natural_height,
+        };
+        let touched = self.touched.take().unwrap_or_else(|| signal(false));
+        assemble(
+            locale, inner, value, options, touched, app_error, check, sync_error,
+        )
+    }
+}
+
+/// The part of [`InputOptions::wrap`] that does not depend on the value.
+#[allow(clippy::too_many_arguments)]
+fn assemble<I: Widget + ?Sized>(
+    locale: Option<Localization>,
+    inner: Box<I>,
+    value: Box<dyn Value>,
+    options: Shown,
+    touched: RwSignal<bool>,
+    app_error: Rc<Option<ReactiveProp<Option<ValidationError>>>>,
+    check: Option<(RwSignal<CheckState>, Debounced)>,
+    sync_error: ErrorReader,
+) -> InputControl<I> {
+    let error: ErrorReader = match &check {
+        None => sync_error,
+        Some((state, _)) => {
+            let state = *state;
+            Rc::new(move || {
+                sync_error().or_else(|| match state.get() {
+                    CheckState::Failed(error) => Some(error),
+                    _ => None,
+                })
+            })
         }
+    };
+    InputControl {
+        node: Rc::new(Cell::new(NodeId::default())),
+        locale,
+        editor_height: None,
+        inner,
+        value,
+        options,
+        touched,
+        app_error,
+        registration: None,
+        check,
+        error,
+        label: String::new(),
+        hint: String::new(),
+        counter: String::new(),
+        failure: None,
+        message: None,
+        pending: false,
+        lines: Vec::new(),
+        label_width: 0.0,
+        counter_width: 0.0,
+        composing: false,
+        preedit_base: None,
+        pending_change: false,
+        top: 0.,
+        bottom: 0.,
+        decoration_changed: false,
     }
 }
 
