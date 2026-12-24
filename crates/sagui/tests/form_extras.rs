@@ -119,3 +119,23 @@ fn a_remote_source_reports_its_total() {
     ui.run_until_idle();
     assert_eq!(total.get(), Some(40));
 }
+
+#[test]
+#[should_panic(expected = "Spinners and other endless animations never settle")]
+fn run_until_idle_says_what_keeps_the_ui_busy() {
+    let mut ui = TestApp::builder()
+        .size(200, 100)
+        .mount(|| button("Save").busy(true));
+    ui.run_until_idle();
+}
+
+#[test]
+#[should_panic(expected = "is painted, but no node of the semantic tree carries it")]
+fn expect_text_says_when_the_text_is_only_painted() {
+    let mut ui = TestApp::builder().size(300, 100).mount(|| {
+        custom_paint(200, 40, |cx, bounds| {
+            cx.draw_text("Only painted", bounds.origin(), 14.0, Color::rgb(0, 0, 0));
+        })
+    });
+    ui.expect_text("Only painted");
+}
