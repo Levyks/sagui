@@ -28,7 +28,7 @@ pub use column::Column;
 pub use edit::CellEditor;
 pub use state::{TableSelection, TableState, table_state};
 
-use crate::engine::{Engine, IntoSource, Row, SelectedKeys, Selection};
+use crate::engine::{Engine, Grouping, IntoSource, Row, SelectedKeys, Selection};
 use crate::scroll::{ScrollHandle, ScrollLink};
 use crate::{CheckState, MenuItem};
 use column::{Data, Kind, Spec};
@@ -64,7 +64,7 @@ pub struct Table<T: 'static, K: 'static> {
     /// Only `.filter_text(..)` links the search.
     search: Option<MakeSearch<T, K>>,
     disabled_rows: Option<Predicate<T>>,
-    group: Option<Label<T>>,
+    group: Option<Grouping<T>>,
     label: Option<Label<T>>,
     on_activate: Option<Rc<dyn Fn(K)>>,
     height: Option<model::RowHeight<T>>,
@@ -303,7 +303,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// remote source keeps its order and gets a header wherever the label
     /// changes.
     pub fn group_by(mut self, label: impl Fn(&T) -> String + 'static) -> Self {
-        self.group = Some(Rc::new(label));
+        self.group = Some(Grouping::new(Rc::new(label)));
         self
     }
 

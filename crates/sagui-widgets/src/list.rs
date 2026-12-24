@@ -4,6 +4,7 @@
 //! [`ListPane`], which sees the items only through [`ListModel`], so dropdowns
 //! can show the same pane.
 
+use crate::engine::Grouping;
 use crate::list_fold;
 use crate::list_reorder::{self, PaneReorder};
 use crate::{
@@ -43,7 +44,6 @@ pub(crate) type Mark = fn(&str, &str) -> Option<Range<usize>>;
 type RowView<T> = Rc<dyn Fn(Row<T>) -> AnyView>;
 type Height<T> = Rc<dyn Fn(&T) -> f64>;
 type Activate<K> = Rc<dyn Fn(&K)>;
-type Group<T> = Rc<dyn Fn(&T) -> String>;
 /// Also gets the search text, if the list has one.
 type MakeFold<T, K> = fn(Engine<T, K>, Option<RwSignal<String>>) -> Box<dyn PaneFold>;
 /// Sets up `.filter_text(..)`.
@@ -1675,7 +1675,7 @@ pub struct List<T: 'static, K: 'static> {
     many: Option<Selection<K>>,
     disabled: Option<Predicate<T>>,
     filter: Option<Predicate<T>>,
-    group: Option<Group<T>>,
+    group: Option<Grouping<T>>,
     separators: bool,
     collapsible: Option<MakeFold<T, K>>,
     search: Option<Search<T, K>>,
@@ -1812,7 +1812,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// they scroll. A remote source is not reordered: it gets a heading wherever
     /// the text changes.
     pub fn group_by<S: Into<String>>(mut self, f: impl Fn(&T) -> S + 'static) -> Self {
-        self.group = Some(Rc::new(move |item| f(item).into()));
+        self.group = Some(Grouping::new(Rc::new(move |item| f(item).into())));
         self
     }
 

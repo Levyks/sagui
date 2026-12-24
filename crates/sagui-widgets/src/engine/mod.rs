@@ -53,12 +53,23 @@ type HeadingsOf = fn(usize, &dyn Fn(usize) -> Option<String>) -> Headings;
 /// which rows are not loaded yet.
 type Fold = Rc<dyn Fn(Vec<u32>, Headings, &dyn Fn(u32) -> bool) -> (Vec<u32>, Headings)>;
 
-/// Grouping, and the functions that do it. They come from `set_group`, so that
-/// an application without groups links neither.
-struct Grouping<T> {
+/// Grouping, and the functions that do it. Only [`Grouping::new`] names them, so
+/// that an application without groups links neither.
+pub(crate) struct Grouping<T> {
     label: GroupOf<T>,
     local: fn(Vec<u32>, &dyn Fn(usize) -> String) -> order::Grouped,
     remote: HeadingsOf,
+}
+
+impl<T> Grouping<T> {
+    /// Call where grouping is asked for, not where a widget is built.
+    pub fn new(label: GroupOf<T>) -> Self {
+        Self {
+            label,
+            local: order::group,
+            remote: order::headings,
+        }
+    }
 }
 
 enum Backend<T: 'static> {
@@ -414,12 +425,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
 
     /// Puts rows with the same label together. Remote rows keep their order and
     /// get a heading wherever the label changes.
-    pub fn set_group(&self, group: Option<GroupOf<T>>) {
-        let group = group.map(|label| Grouping {
-            label,
-            local: order::group,
-            remote: order::headings,
-        });
+    pub fn set_group(&self, group: Option<Grouping<T>>) {
         self.refilter(|core| core.group = group);
     }
 
