@@ -15,7 +15,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 132/140 tasks. 0.4.1: 16/16, 0.5.0: 116/124 |
+| Progress | 132/141 tasks. 0.4.1: 16/16, 0.5.0: 116/125 |
 | Next action | typing on a phone, then E04, E05 and E08 |
 | Last verified task | M03 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
@@ -384,6 +384,7 @@ table(orders, |o| o.id)
 - [x] **M20** `code_box` keeps the indentation on Enter and indents with Tab, with a keyboard way out, and a middle click closes a closable tab (reported by the author on 2026-12-24 from the documentation demo).
 - [ ] **M21** Fix what a real application found while moving to 0.5 (reported by the author on 2026-12-24): toasts that can be placed and inset, `segmented` that stays inside its bounds and reports overflow, suggestions that stay closed for a text that is already the suggestion, a one-row text area as tall as an input, files on the clipboard, `wrap_panel` alignment, `Memo::get_untracked` and `TestApp::radio`.
 - [ ] **M22** Move to the next renderer when Direct2D fails for good while the window is open, not only when it is created, with a way to test it and for the application to know which renderer is in use.
+- [ ] **M23** Fix what AI agents ran into while building with 0.5 (reported by the author on 2026-12-24): a click lost when leaving a field moves the button under the pointer, error text cut off under a checkbox, toasts over the buttons of a dialog in a small window. The empty line after a split word is fixed.
 
 ### Verification and release
 
