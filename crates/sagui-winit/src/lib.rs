@@ -212,7 +212,7 @@ impl PlatformHost for WinitPlatformHost {
 
         let event_loop = EventLoop::<TrayUserEvent>::with_user_event()
             .build()
-            .expect("create winit EventLoop");
+            .unwrap_or_else(|error| panic!("create winit EventLoop: {error}"));
         event_loop.set_control_flow(ControlFlow::Wait);
         let proxy = event_loop.create_proxy();
         #[cfg(windows)]
@@ -226,7 +226,7 @@ impl PlatformHost for WinitPlatformHost {
         #[cfg(not(target_arch = "wasm32"))]
         event_loop
             .run_app(&mut handler)
-            .expect("run winit event loop");
+            .unwrap_or_else(|error| panic!("run winit event loop: {error}"));
 
         #[cfg(target_arch = "wasm32")]
         {
@@ -1240,7 +1240,11 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         self.read_system_theme(event_loop);
         self.title_theme = self.native_theme(self.tree.theme().dark);
         attrs = attrs.with_theme(self.title_theme);
-        let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
+        let window = Arc::new(
+            event_loop
+                .create_window(attrs)
+                .unwrap_or_else(|error| panic!("create window: {error}")),
+        );
         if self.startup_location == sagui_core::platform::WindowStartupLocation::CenterScreen
             && let Some(monitor) = window
                 .current_monitor()
