@@ -62,7 +62,9 @@ impl UiTree {
                     let Some(cn) = self.nodes.get(child) else {
                         continue;
                     };
-                    if !cn.props.cached_visible {
+                    if !cn.props.cached_visible
+                        || cn.widget.as_ref().is_some_and(|child| child.is_collapsed())
+                    {
                         continue;
                     }
                     stack.push(child);

@@ -132,3 +132,11 @@ fn rgba_comparison_checks_dimensions_and_all_channels() {
     assert!(std::panic::catch_unwind(|| diff(&[0; 4], &[0; 8], 0)).is_err());
     assert!(std::panic::catch_unwind(|| diff(&[0; 5], &[0; 5], 0)).is_err());
 }
+
+#[test]
+fn collapsed_nodes_are_exempt_in_offset_parents() {
+    let ui = TestHarness::new(
+        vstack((vstack((label("Before"), show(false, button("hidden")))),)).padding(16.0),
+    );
+    assert_eq!(ui.performance_stats().overflow_count, 0);
+}
