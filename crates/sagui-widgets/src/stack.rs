@@ -291,7 +291,13 @@ impl Widget for StackPanelWidget {
                     r
                 }
                 Orientation::Horizontal => {
-                    let (cy0, ch) = match self.align {
+                    let (_, own) = cx.alignment(child);
+                    let align = if own != Alignment::Stretch {
+                        own
+                    } else {
+                        self.align
+                    };
+                    let (cy0, ch) = match align {
                         Alignment::Start => (y, size.height),
                         Alignment::Center => {
                             (y + (inner_h - size.height).max(0.0) * 0.5, size.height)
@@ -387,6 +393,37 @@ impl Widget for LayerPanel {
     fn hit_test_visible(&self) -> bool {
         false
     }
+}
+
+/// The part of `cell` for a child of a grid. It fills the cell, except along an
+/// axis it asks for a side on, where it has its own size. A child that fills the
+/// width gets all of it and places itself inside, as in a column.
+pub(crate) fn aligned_in_cell(cx: &mut TreeLayoutCx<'_>, child: NodeId, cell: Rect) -> Rect {
+    let (h, v) = cx.alignment(child);
+    let h = if cx.preferred_fill_width(child) {
+        Alignment::Stretch
+    } else {
+        h
+    };
+    if h == Alignment::Stretch && v == Alignment::Stretch {
+        return cell;
+    }
+    let own = cx.measure_child(child, BoxConstraints::loose(cell.size()));
+    let place = |align, start: f64, end: f64, own: f64| {
+        let own = own.min(end - start);
+        match align {
+            Alignment::Stretch => (start, end),
+            Alignment::Start => (start, start + own),
+            Alignment::Center => {
+                let from = start + (end - start - own) * 0.5;
+                (from, from + own)
+            }
+            Alignment::End => (end - own, end),
+        }
+    };
+    let (x0, x1) = place(h, cell.x0, cell.x1, own.width);
+    let (y0, y1) = place(v, cell.y0, cell.y1, own.height);
+    Rect::new(x0, y0, x1, y1)
 }
 
 /// Puts `padding` around `child`, for a container that has no insets of its own.

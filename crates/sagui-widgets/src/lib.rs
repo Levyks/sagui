@@ -216,6 +216,15 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::fill_width(()));
             self
         }
+        /// The width of the parent up to `max_width`, in the middle of it.
+        pub fn centered(
+            mut self,
+            max_width: impl sagui_core::reactive::IntoReactive<f64>,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::centered((), max_width));
+            self
+        }
         pub fn hug_width(mut self) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::hug_width(()));
