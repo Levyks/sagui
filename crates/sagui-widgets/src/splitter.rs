@@ -194,6 +194,8 @@ struct SplitterWidget {
     grab: f64,
     dragging: bool,
     hovered_bar: bool,
+    /// Where it was last arranged, for requests from assistive technology.
+    arranged: Rect,
 }
 
 impl<A: View, B: View> Splitter<A, B> {
@@ -226,6 +228,7 @@ impl<A: View, B: View> View for Splitter<A, B> {
                     grab: 0.0,
                     dragging: false,
                     hovered_bar: false,
+                    arranged: Rect::ZERO,
                 },
                 smallvec![a, b],
             )
@@ -421,6 +424,22 @@ impl SplitterWidget {
         bar
     }
 
+    /// The room the two panes share, and the size of the first one.
+    fn extent(&self, bounds: Rect) -> (f64, f64) {
+        let (first, _, _) = self.split_rects(bounds);
+        let (total, size) = match self.orientation {
+            Orientation::Horizontal => (bounds.width(), first.width()),
+            Orientation::Vertical => (bounds.height(), first.height()),
+        };
+        ((total - self.bar_thickness).max(1.0), size)
+    }
+
+    /// Moves the divider by `steps` of the keyboard.
+    fn nudge(&mut self, bounds: Rect, steps: f64) {
+        let (avail, size) = self.extent(bounds);
+        self.write_resize(size + steps * 16.0, avail);
+    }
+
     fn update_ratio_from_pos(&mut self, pos: Point, bounds: Rect) {
         let (px, avail) = match self.orientation {
             Orientation::Horizontal => {
@@ -558,6 +577,7 @@ impl Widget for SplitterWidget {
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        self.arranged = bounds;
         let (r1, _, r2) = self.split_rects(bounds);
         if let Some(&a) = children.first() {
             cx.arrange_child(a, r1);
@@ -592,6 +612,50 @@ impl Widget for SplitterWidget {
         })
     }
 
+    #[cfg(feature = "a11y")]
+    fn semantic_children(&self, bounds: Rect) -> Vec<sagui_core::tree::SemanticChild> {
+        use sagui_core::accesskit::{Action, Node, Orientation as Axis, Role};
+        let (avail, size) = self.extent(bounds);
+        let (mut min, mut max) = self.size_range(avail);
+        if let SplitterSizing::Ratio(_) = self.sizing {
+            min = min.max(self.min_ratio * avail);
+            max = max.min(self.max_ratio * avail).max(min);
+        }
+        let mut node = Node::new(Role::Splitter);
+        // The divider of side by side panes is itself upright.
+        node.set_orientation(match self.orientation {
+            Orientation::Horizontal => Axis::Vertical,
+            Orientation::Vertical => Axis::Horizontal,
+        });
+        node.set_numeric_value(size.round());
+        node.set_min_numeric_value(min.round());
+        node.set_max_numeric_value(max.round());
+        node.add_action(Action::Increment);
+        node.add_action(Action::Decrement);
+        let rect = self.grab_rect(bounds);
+        let mut divider = sagui_core::tree::SemanticChild::new("divider", rect, node);
+        // It is what the keyboard focus on the splitter is on.
+        divider.current = true;
+        vec![divider]
+    }
+
+    #[cfg(feature = "a11y")]
+    fn on_child_action(
+        &mut self,
+        cx: &mut Cx<'_>,
+        _key: &str,
+        action: sagui_core::accesskit::Action,
+    ) {
+        use sagui_core::accesskit::Action;
+        let steps = match action {
+            Action::Increment => 1.0,
+            Action::Decrement => -1.0,
+            _ => return,
+        };
+        self.nudge(self.arranged, steps);
+        cx.request_layout();
+    }
+
     fn claims_touch_drag(&self, pos: Point, _dx: f64, _dy: f64, bounds: Rect) -> bool {
         self.grab_rect(bounds).contains(pos)
     }
@@ -624,16 +688,7 @@ impl Widget for SplitterWidget {
                     _ => None,
                 };
                 if let Some(dir) = dir {
-                    let avail = match self.orientation {
-                        Orientation::Horizontal => (bounds.width() - self.bar_thickness).max(1.0),
-                        Orientation::Vertical => (bounds.height() - self.bar_thickness).max(1.0),
-                    };
-                    let (r1, _, _) = self.split_rects(bounds);
-                    let current = match self.orientation {
-                        Orientation::Horizontal => r1.width(),
-                        Orientation::Vertical => r1.height(),
-                    };
-                    self.write_resize(current + dir * 16.0, avail);
+                    self.nudge(bounds, dir);
                     cx.request_layout();
                     return Propagation::Stop;
                 }

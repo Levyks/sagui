@@ -15,7 +15,7 @@ impl UiTree {
 
     // Disabled widgets occlude anything behind them. Only passive events such
     // as scrolling or tooltip movement can continue to an enabled ancestor.
-    fn visual_hit(&self, point: Point) -> Option<NodeId> {
+    pub(super) fn visual_hit(&self, point: Point) -> Option<NodeId> {
         self.hit_test_overlays(point).or_else(|| {
             // Nothing behind a modal popup is under the pointer.
             match modal_floor(&self.overlays) {
@@ -100,7 +100,7 @@ impl UiTree {
         // nothing opts out, unless the node carries a cursor or tooltip of its own.
         let passes_through = node.widget.as_ref().is_some_and(|w| !w.hit_test_visible())
             && node.props.cursor.is_none()
-            && node.props.tooltip_text.is_none();
+            && node.props.tooltip.is_none();
         if passes_through || !node.bounds.contains(point) {
             return None;
         }
@@ -123,12 +123,15 @@ impl UiTree {
             Event::PointerMove { pos, .. } => {
                 let hit = self.passive_hit(pos);
                 self.set_hovered(hit);
+                self.tooltip_pointer(Some(pos));
                 // If a node is currently pressed (pointer capture), route drags to it even outside its bounds.
                 if let Some(target) = self.pressed.or(hit) {
                     self.bubble_event(target, event);
                 }
             }
             Event::PointerDown { pos, button, .. } => {
+                // A press means the user knows what this is.
+                self.hide_tooltip();
                 // Clicking outside open popups dismisses them first, from the top
                 // down to the one under the pointer.
                 if self.dismiss_popups_outside(pos) {
@@ -211,7 +214,10 @@ impl UiTree {
             }
             Event::PointerCancel => self.cancel_pointer_capture(),
             // The pointer left the window, or a finger was lifted.
-            Event::PointerLeave => self.set_hovered(None),
+            Event::PointerLeave => {
+                self.set_hovered(None);
+                self.tooltip_pointer(None);
+            }
             Event::PendingChange | Event::FocusGained | Event::FocusLost | Event::DragLeave => {}
             Event::DragStart { pos, .. }
             | Event::DragOver { pos, .. }

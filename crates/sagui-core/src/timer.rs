@@ -114,6 +114,22 @@ impl Debounced {
         }
     }
 
+    /// A timer for the tree itself, which no view scope cancels.
+    pub(crate) fn detached(
+        timers: Timers,
+        delay: Duration,
+        callback: impl FnMut() + 'static,
+    ) -> Self {
+        let timer = Rc::new(Timer {
+            delay,
+            arm: Cell::new(Arm::Off),
+            queued: Cell::new(false),
+            disposed: Cell::new(false),
+            callback: RefCell::new(Some(Box::new(callback))),
+        });
+        Self { timer, timers }
+    }
+
     /// Forgets a pending call.
     pub fn cancel(&self) {
         self.timer.arm.set(Arm::Off);
