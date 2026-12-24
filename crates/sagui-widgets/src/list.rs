@@ -1522,8 +1522,8 @@ impl<K: Clone + Eq + Hash + 'static> RowViews for ListData<K> {
     fn id(&self, row: usize) -> u64 {
         // A row that is not loaded has no key: its position stands in.
         self.engine
-            .key(row)
-            .map_or_else(|| key_id(&(row, "not loaded")), |key| key_id(&key))
+            .with_key(row, key_id)
+            .unwrap_or_else(|| key_id(&(row, "not loaded")))
     }
 
     fn mount(&mut self, row: usize, cx: &mut TreeLayoutCx<'_>) -> Option<Built> {
@@ -1625,8 +1625,8 @@ impl<K: Clone + Eq + Hash + 'static> ListModel for ListData<K> {
 
     fn selected(&self, row: usize) -> bool {
         self.engine
-            .key(row)
-            .is_some_and(|key| self.selector.contains(&key))
+            .with_key(row, |key| self.selector.contains(key))
+            .unwrap_or(false)
     }
 
     fn multiple(&self) -> bool {

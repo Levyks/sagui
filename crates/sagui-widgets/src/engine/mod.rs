@@ -526,12 +526,17 @@ impl<K: Clone + Eq + Hash + 'static> Keyed<K> {
         self.peek(|core| core.view.visible.rows.len())
     }
 
-    /// The key of the row on screen.
-    pub(crate) fn key(&self, row: usize) -> Option<K> {
+    /// Reads the key of the row on screen where it is, without a clone.
+    pub(crate) fn with_key<R>(&self, row: usize, f: impl FnOnce(&K) -> R) -> Option<R> {
         self.peek(|core| {
             let &slot = core.view.visible.rows.get(row)?;
-            core.keys.slots.get(slot as usize)?.clone()
+            core.keys.slots.get(slot as usize)?.as_ref().map(f)
         })
+    }
+
+    /// The key of the row on screen.
+    pub(crate) fn key(&self, row: usize) -> Option<K> {
+        self.with_key(row, K::clone)
     }
 
     /// Where the key is on screen. `None` when it is filtered out or unknown.

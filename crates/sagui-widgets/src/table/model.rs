@@ -327,16 +327,17 @@ impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
     }
 
     fn token(&self, row: usize) -> Option<u64> {
-        let key = self.engine.key(row)?;
-        let mut tokens = self.tokens.borrow_mut();
-        if let Some(&token) = tokens.by_key.get(&key) {
-            return Some(token);
-        }
-        tokens.last += 1;
-        let token = tokens.last;
-        tokens.by_key.insert(key.clone(), token);
-        tokens.keys.insert(token, key);
-        Some(token)
+        self.engine.with_key(row, |key| {
+            let mut tokens = self.tokens.borrow_mut();
+            if let Some(&token) = tokens.by_key.get(key) {
+                return token;
+            }
+            tokens.last += 1;
+            let token = tokens.last;
+            tokens.by_key.insert(key.clone(), token);
+            tokens.keys.insert(token, key.clone());
+            token
+        })
     }
 
     fn row_of(&self, token: u64) -> Option<usize> {
@@ -382,8 +383,8 @@ impl<K: Clone + Eq + Hash + 'static> Model for Items<K> {
 
     fn selected(&self, row: usize) -> bool {
         self.engine
-            .key(row)
-            .is_some_and(|key| self.picks.contains(&key))
+            .with_key(row, |key| self.picks.contains(key))
+            .unwrap_or(false)
     }
 
     fn choose(&mut self, row: usize, toggle: bool, range: bool) {
