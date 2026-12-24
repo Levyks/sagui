@@ -58,6 +58,7 @@ fn increments() {
 | [Forms](docs/forms.md) | validation, reset, live field projections and optional derives |
 | [Theming](docs/theming.md) | presets, accent, density, system light/dark, tokens and text presets |
 | [Data controls](docs/data-controls.md) | typed tables, lists, selection and virtualization |
+| [Navigation and feedback](docs/navigation-and-feedback.md) | navigation, toasts, badges, empty states, segmented and date ranges |
 | [Checkable trees](docs/tree.md) | mixed states, cascading, lazy loading and custom rows |
 | [Rendering](docs/rendering.md) | backend contracts, damage, supported operations and text limits |
 | [Layout & overflow contract](docs/layout-contract.md) | the five rules that prevent clipping/overflow surprises — read this once |

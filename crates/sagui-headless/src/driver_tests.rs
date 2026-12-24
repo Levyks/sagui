@@ -164,7 +164,7 @@ fn positioned_text_respects_nested_clips_and_explains_overflow() {
     let mut custom = TestHarness::new(custom_paint(90., 80., |cx, _| {
         cx.draw_text("Canvas label", Point::new(1., 5.), 14., Color::BLACK)
     }));
-    custom.expect_text("Canvas label");
+    custom.by_text("Canvas label").expect_visible();
     let app = TestHarness::new(vstack((button("Tall").height(320).test_id("oversize"),)));
     let explanation = app.tree.overflow_report();
     assert!(

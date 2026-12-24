@@ -1,0 +1,113 @@
+# Navigation and feedback
+
+Pages behind a side pane, notifications, status pills, empty places, a choice of
+a few and a range of dates.
+
+Everything here is in the prelude. The icons come from `sagui::icons`, with the
+`icons` feature.
+
+## Navigation
+
+```rust,ignore
+let page = signal(0);
+navigation_view(
+    page,
+    vec![
+        nav_item("Orders", orders()).icon(icons::INBOX),
+        nav_item("Settings", settings()).icon(icons::SETTINGS),
+    ],
+)
+.display_mode(PaneDisplayMode::Auto)
+```
+
+`page` is the index of the page on show; set it to go somewhere from code. A page
+is built once and kept while another is shown, so what was typed in it stays.
+
+`PaneDisplayMode` says where the pane goes:
+
+| Mode | The pane |
+|---|---|
+| `Left` (default) | beside the page; its button folds it to icons |
+| `LeftCompact` | the same, starting folded |
+| `LeftMinimal` | hidden behind the button, opens over the page |
+| `Auto` | `Left` from about 1000 DIP wide, `LeftMinimal` below about 640, icons in between |
+
+A pane that is open over the page closes after a choice, on Escape, on a press
+beside it and when focus leaves it. Meanwhile the page is out of reach.
+
+## Notifications
+
+```rust,ignore
+let notes = toasts();
+toast_host(notes, app_view(notes))
+
+// Later, from a handler:
+notes.success("Order created");
+notes.danger("Could not save").persistent();
+notes.show("Order deleted").action("Undo", move || restore());
+notes.clear();
+```
+
+One `toast_host` goes around the root view. A toast leaves after 5 seconds unless
+it is `persistent()` or given a `duration(..)`. Three show at once and the rest
+wait; `max_visible(..)` changes that. `dismiss(id)` removes one and `clear()`
+removes all, shown and waiting, for example on signing out.
+
+Toasts stay above dialogs and can be used while one is open. Screen readers
+announce warnings and errors at once. A message the user needs in order to go on,
+such as why a form could not be saved, belongs in the form as well.
+
+## Badges
+
+```rust,ignore
+badge("Draft")
+badge("Paid").success()
+badge(move || status().name().to_owned()).tone(move || tone(status()))
+count_pill(unread)
+```
+
+A badge is a short status in a pill. It takes no focus and no clicks. `tone(..)`
+takes a `BadgeTone` or a signal of one. The text should say the status by itself,
+since colour alone tells some people nothing. `count_pill` shows zero muted,
+without the pill.
+
+## Empty states
+
+```rust,ignore
+empty_state("No orders yet")
+    .icon(icons::INBOX)
+    .description("Orders appear here once a customer places one.")
+    .action(button("New order").primary().on_click(create))
+```
+
+For a list, page or search with nothing in it: say what would be there and what to
+do. Tables and lists have `.empty(..)` to show one in place of their rows. Tell
+"nothing yet" apart from "nothing matches", which wants a way to clear the filter.
+
+## Segmented control
+
+```rust,ignore
+let period = signal("Week");
+segmented(["Day", "Week", "Month"], period)
+    .label(|p| p)
+    .accessible_label("Period")
+```
+
+A few exclusive choices that are all worth showing. To the keyboard and to
+assistive technology it is a radio group: one Tab stop, arrows to choose. Segments
+show nothing until `label(..)` says what to show. For more than about five
+choices, or long names, use `select`.
+
+## Date ranges
+
+```rust,ignore
+let range = signal(None::<(SimpleDate, SimpleDate)>);
+let today = SimpleDate::today();
+date_range_picker(range)
+    .label("Placed between")
+    .presets([("Last 7 days", (today.add_days(-6), today))])
+```
+
+The first click in the calendar picks one end and the second the other, in either
+order. The value is `None` until both are chosen. `min`, `max` and `disabled_if`
+apply to both ends; disabled days may lie between them.
