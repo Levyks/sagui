@@ -92,7 +92,7 @@ impl App {
 
     /// Whether transitions are skipped, so that every value jumps to where it
     /// is going. Without this the system setting decides, where it can be read
-    /// (Windows and the web).
+    /// (Windows, macOS and the web).
     pub fn reduced_motion(mut self, reduced: bool) -> Self {
         self.config.reduced_motion = Some(reduced);
         self
