@@ -46,8 +46,6 @@ mod win32 {
     use windows::Win32::Graphics::Dxgi::Common::{
         DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
     };
-    #[cfg(all(test, feature = "conformance"))]
-    use windows::Win32::Graphics::Imaging::IWICBitmap;
     use windows::core::{HSTRING, Interface};
 
     #[inline]
@@ -1124,7 +1122,7 @@ fn hidden_target_resizes_and_recovers_after_release() {
     use sagui_core::{
         color::Color,
         geometry::Rect,
-        render::{Frame, FrameRenderer, RenderCommand, RenderList},
+        render::{Frame, FrameRenderer, RenderList},
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_POPUP};
     let hwnd = unsafe {
