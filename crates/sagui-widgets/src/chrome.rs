@@ -3,6 +3,7 @@
 //! paints through here follows `.radius(..)`, `.density(..)` and both presets.
 
 use crate::CheckState;
+use sagui_core::animation::Lerp;
 use sagui_core::color::Color;
 use sagui_core::geometry::{Point, Rect, RoundedRect, Size};
 use sagui_core::render::PaintCx;
@@ -99,6 +100,17 @@ pub(crate) fn check_box(
     disabled: bool,
     hovered: bool,
 ) {
+    check_box_lit(cx, center, state, disabled, f64::from(u8::from(hovered)));
+}
+
+/// [`check_box`] with the hover look partly there, from 0 to 1.
+pub(crate) fn check_box_lit(
+    cx: &mut PaintCx<'_>,
+    center: Point,
+    state: CheckState,
+    disabled: bool,
+    hover: f64,
+) {
     let theme = cx.theme();
     let (c, check) = (theme.colors, theme.check);
     let half = f64::from(check.size) * 0.5;
@@ -114,8 +126,10 @@ pub(crate) fn check_box(
     if state == CheckState::Unchecked {
         let (fill, edge) = match () {
             () if disabled => (c.disabled_fill, c.field),
-            () if hovered => (c.hover, c.text),
-            () => (c.surface, c.control),
+            () => (
+                mix(c.surface, c.hover, hover),
+                mix(c.control, c.text, hover),
+            ),
         };
         cx.fill_rounded_rect(shape, fill);
         cx.stroke_rounded_rect(shape, edge, 1.0);
@@ -248,4 +262,12 @@ pub(crate) fn choice_text(
     } else {
         paint(cx);
     }
+}
+
+/// `from` turning into `to`. A colour that is fully transparent takes the hue of
+/// the other, so that nothing passes through black.
+pub(crate) fn mix(from: Color, to: Color, t: f64) -> Color {
+    let from = if from.a == 0 { to.with_alpha(0) } else { from };
+    let to = if to.a == 0 { from.with_alpha(0) } else { to };
+    from.lerp(&to, t)
 }

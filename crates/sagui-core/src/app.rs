@@ -90,6 +90,14 @@ impl App {
         self
     }
 
+    /// Whether transitions are skipped, so that every value jumps to where it
+    /// is going. Without this the system setting decides, where it can be read
+    /// (Windows, macOS and the web).
+    pub fn reduced_motion(mut self, reduced: bool) -> Self {
+        self.config.reduced_motion = Some(reduced);
+        self
+    }
+
     /// Selects the locale for built-in controls when the application starts.
     pub fn localization(mut self, localization: crate::localization::Localization) -> Self {
         self.config.localization = Some(localization);

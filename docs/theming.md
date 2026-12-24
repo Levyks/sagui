@@ -112,6 +112,9 @@ button("Flat").style(|style, _theme, _flags| ButtonStyle {
   each with size, line height and weight.
 - `theme.button`, `input`, `check`, `container`, `row`, `floating`: sizes that
   belong to one kind of widget.
+- `theme.motion`: how long a hover or press look takes to fade (`fade`) and
+  how long a switch thumb, tab underline, segment or disclosure arrow takes to
+  move (`slide`).
 
 `metrics` and the per-widget groups are filled together by the presets,
 `.radius` and `.density`. Editing one by hand does not change the other.
@@ -123,6 +126,26 @@ button("Flat").style(|style, _theme, _flags| ButtonStyle {
 `.danger()`, `.warning()` and `.success()`. They follow the theme when it
 changes. `.font_size`, `.font_weight` and `.color` override them.
 `text_block` and `markup_text_block` also take `.padding`.
+
+## Motion
+
+Hover and press looks appear at once and fade out. Switches, underline tabs,
+segmented controls and expander arrows move to their new place. Menu and list
+rows highlight at once. `App::reduced_motion(true)` turns all of it off; without
+that call Windows, macOS and the web follow the system setting, and Linux
+keeps the motion on. A window at rest draws no frames and sets no timers.
+
+A custom widget keeps a `Transition` and asks it for the value while painting:
+
+```rust,ignore
+// struct Lamp { glow: Transition, on: bool }
+fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
+    let slide = cx.theme().motion.slide;
+    let on = f64::from(u8::from(self.on));
+    let glow = self.glow.toward(cx, u32::from(self.on), on, slide);
+    // paint with `glow`, from 0 to 1
+}
+```
 
 ## Custom widgets
 

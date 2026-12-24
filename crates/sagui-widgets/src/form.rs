@@ -1328,6 +1328,12 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
             }
         });
     }
+    /// The field counts as visited once focus is out of its editor, its
+    /// buttons and its popups.
+    fn focus_left(&mut self, cx: &mut Cx<'_>) {
+        self.touch();
+        self.inner.focus_left(cx);
+    }
     fn event(&mut self, cx: &mut Cx<'_>, event: &Event, b: Rect, state: NodeFlags) -> Propagation {
         if matches!(event, Event::PendingChange) {
             let own = std::mem::take(&mut self.pending_change);
@@ -1371,7 +1377,6 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
                 }
                 let was_composing = std::mem::take(&mut self.composing);
                 self.preedit_base = None;
-                self.touch();
                 if was_composing {
                     None
                 } else {

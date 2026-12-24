@@ -221,6 +221,16 @@ pub struct TreeLayoutCx<'a> {
     tree: &'a mut UiTree,
 }
 
+impl crate::animation::FrameClock for TreeLayoutCx<'_> {
+    fn now(&self) -> web_time::Duration {
+        TreeLayoutCx::now(self)
+    }
+
+    fn progress(&mut self, since: web_time::Duration, duration: web_time::Duration) -> f64 {
+        TreeLayoutCx::progress(self, since, duration)
+    }
+}
+
 impl<'a> TreeLayoutCx<'a> {
     /// Invalidate cached ink when a layout-derived value changes at fixed bounds.
     pub fn request_paint(&mut self) {
@@ -239,6 +249,29 @@ impl<'a> TreeLayoutCx<'a> {
         }
         &self.tree.theme
     }
+    /// The time on the tree's clock. Zero with reduced motion.
+    pub fn now(&self) -> web_time::Duration {
+        if self.tree.reduced_motion {
+            Default::default()
+        } else {
+            self.tree.now
+        }
+    }
+
+    /// Like [`PaintCx::progress`], for a value that sizes or places things: below
+    /// 1 the widget is laid out again on the next frame. What it lays out should
+    /// keep its constraints, so that its content is not measured every frame.
+    pub fn progress(&mut self, since: web_time::Duration, duration: web_time::Duration) -> f64 {
+        let elapsed = self.tree.now.saturating_sub(since);
+        if self.tree.reduced_motion || elapsed >= duration {
+            return 1.0;
+        }
+        if !self.tree.moving_layout.contains(&self.current) {
+            self.tree.moving_layout.push(self.current);
+        }
+        elapsed.as_secs_f64() / duration.as_secs_f64()
+    }
+
     pub fn measure_child(&mut self, child: NodeId, constraints: BoxConstraints) -> Size {
         self.tree.measure_node(child, constraints)
     }
@@ -457,6 +490,18 @@ pub trait Widget: 'static {
     }
 
     /// Re-evaluates any reactive signal dependencies; returns `(changed, deps)`.
+    /// Paint a child that [`Widget::is_child_visible`] reports as hidden, such
+    /// as content that is closing. It stays out of input, focus and
+    /// accessibility.
+    fn paints_hidden_child(&self, _index: usize) -> bool {
+        false
+    }
+    /// Draws a child and what is in it this far below where it was laid out,
+    /// without moving it for input or accessibility. Read after the widget's own
+    /// paint, inside [`Widget::child_clip`].
+    fn child_paint_offset(&self, _index: usize) -> f64 {
+        0.0
+    }
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         (false, FxHashSet::default())
     }
@@ -593,6 +638,13 @@ pub trait Widget: 'static {
     fn tick(&mut self, _now: web_time::Duration) -> (bool, bool) {
         (false, false)
     }
+
+    /// Focus moved to something that is neither this widget, one of its
+    /// descendants, nor in a popup opened by any of them. Unlike
+    /// [`Event::FocusLost`], it does not come while the widget's own popup or
+    /// inner button has the focus, and it does come when focus later leaves
+    /// from there.
+    fn focus_left(&mut self, _cx: &mut Cx<'_>) {}
 }
 
 /// Builder trait for constructing UI trees with fluent Rust code.
@@ -690,6 +742,13 @@ pub struct UiTree {
     redact_secrets: bool,
     overflow: Vec<(NodeId, NodeId)>,
     active_animations: Vec<NodeId>,
+    /// The tree's time, as of the last tick.
+    now: web_time::Duration,
+    reduced_motion: bool,
+    /// Painted in the middle of a transition, so to be painted again.
+    moving: Vec<NodeId>,
+    /// Laid out in the middle of one, so to be laid out again.
+    moving_layout: Vec<NodeId>,
     nodes: SlotMap<NodeId, Node>,
     root: Option<NodeId>,
     overlays: Vec<Overlay>,
@@ -715,11 +774,16 @@ pub struct UiTree {
     long_press: Option<(Point, Option<web_time::Duration>)>,
     /// The node files hovering over the window would go to.
     file_target: Option<NodeId>,
+    /// Set once something asks for drag and drop.
+    dnd: Option<&'static drag::Driver>,
+    files: Option<Box<drag::Files>>,
     drop_ink: Option<Rect>,
     /// What screen readers were last told to say, and how many times they were told.
     #[cfg(feature = "a11y")]
     announcement: Option<(u32, String)>,
     focused: Option<NodeId>,
+    /// The focused node and everything that owns it, as of the last focus move.
+    focus_chain: SmallVec<[NodeId; 16]>,
     /// Stack of `(scope_root, previous_focus)` for modal/toolbar focus scopes.
     focus_scopes: Vec<(NodeId, Option<NodeId>)>,
     /// Optional keyboard shortcut map + command router wired into `dispatch_event`.
@@ -745,6 +809,7 @@ pub struct UiTree {
     text_measurer: Box<dyn TextMeasurer>,
     clipboard: Box<dyn Clipboard>,
     dispatcher: Option<UiDispatcher>,
+    today: Option<crate::host::TodaySource>,
     timers: Timers,
     diagnostics: crate::diagnostics::FrameDiagnostics,
 }
@@ -774,6 +839,8 @@ impl UiTree {
             Self::new_with_locale(self.localization.clone())
         };
         tree.dispatcher = self.dispatcher.clone();
+        tree.reduced_motion = self.reduced_motion;
+        tree.today = self.today.clone();
         tree
     }
 
@@ -781,6 +848,13 @@ impl UiTree {
     /// [`ui_dispatcher`](crate::host::ui_dispatcher) works while mounting.
     pub fn set_dispatcher(&mut self, dispatcher: UiDispatcher) {
         self.dispatcher = Some(dispatcher);
+    }
+
+    /// Sets where widgets such as calendars read today's date, see
+    /// [`today_source`](crate::host::today_source). Set it before the first view
+    /// is built.
+    pub fn set_today_source(&mut self, today: impl Fn() -> (i32, u8, u8) + 'static) {
+        self.today = Some(std::rc::Rc::new(today));
     }
 
     /// Creates a tree with a live locale before any view is built.
@@ -848,6 +922,10 @@ impl UiTree {
             redact_secrets: false,
             overflow: Vec::new(),
             active_animations: Vec::new(),
+            now: Default::default(),
+            reduced_motion: false,
+            moving: Vec::new(),
+            moving_layout: Vec::new(),
             root: None,
             overlays: Vec::new(),
             external_popups: false,
@@ -865,10 +943,13 @@ impl UiTree {
             keep_pointer: false,
             long_press: None,
             file_target: None,
+            dnd: None,
+            files: None,
             drop_ink: None,
             #[cfg(feature = "a11y")]
             announcement: None,
             focused: None,
+            focus_chain: SmallVec::new(),
             focus_scopes: Vec::new(),
             action_bindings: Vec::new(),
             input_map: crate::command::InputMap::new(),
@@ -892,6 +973,7 @@ impl UiTree {
             text_measurer: Box::new(ApproximateTextMeasurer),
             clipboard: Box::new(MemoryClipboard::new()),
             dispatcher: None,
+            today: None,
             timers: Timers::default(),
             diagnostics: crate::diagnostics::FrameDiagnostics::new(),
         }
@@ -997,7 +1079,7 @@ impl UiTree {
     fn remove_subtree(&mut self, id: NodeId) {
         self.action_bindings.retain(|(owner, _)| *owner != id);
         if self.focused == Some(id) {
-            self.set_focus(None);
+            self.drop_focus();
         }
         if self.pressed == Some(id) {
             self.cancel_pointer_capture();
@@ -1071,6 +1153,7 @@ impl UiTree {
         let _host = crate::host::enter(crate::host::Host {
             dispatcher: self.dispatcher.clone(),
             timers: self.timers.clone(),
+            today: self.today.clone(),
         });
         let mut scope = ReactiveScope::new();
         let node = scope.run(|| build(self));
@@ -1176,6 +1259,9 @@ impl UiTree {
                 return;
             };
             f(&mut node.props);
+            if let Some(driver) = node.props.drag.as_ref().and_then(|d| d.driver) {
+                self.dnd = Some(driver);
+            }
             let (_, _, _, deps) = node.props.eval_reactive();
             if node.props.enabled_prop.is_some() {
                 node.local_disabled = !node.props.cached_enabled;
@@ -1394,6 +1480,15 @@ impl UiTree {
         self.set_focus_inner(target, false);
     }
 
+    /// Takes focus from a node that can no longer have it. That is not a move
+    /// by the user, so its owners are not told it was left until focus next
+    /// lands somewhere, which may be back where it came from.
+    fn drop_focus(&mut self) {
+        let chain = std::mem::take(&mut self.focus_chain);
+        self.set_focus(None);
+        self.focus_chain = chain;
+    }
+
     fn set_focus_inner(&mut self, target: Option<NodeId>, keyboard_visible: bool) {
         let target = target.filter(|&id| {
             self.nodes
@@ -1411,6 +1506,11 @@ impl UiTree {
             }
             return;
         }
+
+        // Taken before any handler runs, which may move focus again.
+        let chain = target.map_or_else(SmallVec::new, |id| self.owners(id));
+        let mut left = std::mem::replace(&mut self.focus_chain, chain);
+        left.retain(|id| !self.focus_chain.contains(id));
 
         let prev = self.focused.take();
         if let Some(old) = prev {
@@ -1431,7 +1531,32 @@ impl UiTree {
             self.mark_node_paint_dirty(new);
             self.dispatch_direct(new, &Event::FocusGained);
         }
+        for id in left {
+            self.dispatch_focus_left(id);
+        }
         self.needs_paint = true;
+    }
+
+    /// `id`, its ancestors and, past the root of a popup, the widget that
+    /// opened the popup and its ancestors in turn.
+    fn owners(&self, id: NodeId) -> SmallVec<[NodeId; 16]> {
+        let mut chain = SmallVec::new();
+        let mut next = Some(id);
+        while let Some(id) = next {
+            // An owner inside its own popup would go round for ever.
+            if chain.contains(&id) {
+                break;
+            }
+            let Some(node) = self.nodes.get(id) else {
+                break;
+            };
+            chain.push(id);
+            next = node.parent.or_else(|| {
+                let popup = self.overlays.iter().find(|o| o.node == id)?;
+                popup.owner
+            });
+        }
+        chain
     }
 
     /// Shortcuts remain registered only as long as the owner is mounted.
@@ -1514,7 +1639,7 @@ impl UiTree {
             self.dispatch_direct(id, &Event::PointerLeave);
         }
         if self.focused.is_some_and(|id| !self.can_interact(id)) {
-            self.set_focus(None);
+            self.drop_focus();
         }
         self.close_orphaned_popups();
         self.check_tooltip();
@@ -1726,18 +1851,42 @@ impl UiTree {
         }).collect::<Vec<_>>().join("\n")
     }
 
+    /// Turns transitions off, so that every value jumps to where it is going.
+    /// Off by default; the desktop and web hosts follow the system setting.
+    pub fn set_reduced_motion(&mut self, reduced: bool) {
+        if self.reduced_motion != reduced {
+            self.reduced_motion = reduced;
+            self.invalidate_all_paint();
+        }
+    }
+
+    pub fn reduced_motion(&self) -> bool {
+        self.reduced_motion
+    }
+
+    /// Whether the last layout or paint left a transition unfinished. A host
+    /// asks after painting, and if so draws another frame.
+    pub fn is_animating(&self) -> bool {
+        self.moving
+            .iter()
+            .chain(&self.moving_layout)
+            .any(|&id| self.nodes.contains_key(id))
+    }
+
     /// Advances all widget animations to `now`. Returns `true` if any animation is still active.
     /// Runs [`debounce`](crate::timer::debounce) callbacks that are due at `now`
     /// and returns the next deadline, on the same clock. A host that sleeps must
     /// call this before it does, and again at the returned time.
     pub fn tick_timers(&mut self, now: web_time::Duration) -> Option<web_time::Duration> {
+        self.now = now;
         // A view that pending writes are about to remove must not fire.
         if !self.timers.is_idle() && reactive::current_epoch() > self.last_reactive_epoch {
             self.process_reactive_updates();
         }
         let next = self.timers.tick(now);
         self.open_due_tooltip();
-        match self.tick_long_press(now) {
+        let held = self.dnd.filter(|_| self.long_press.is_some());
+        match held.and_then(|driver| (driver.long_press)(self, now)) {
             Some(at) => Some(next.map_or(at, |n| n.min(at))),
             None => next,
         }
@@ -1755,6 +1904,14 @@ impl UiTree {
             .chain(self.overlays.iter().map(|o| o.node))
             .collect();
         self.active_animations.clear();
+        for id in std::mem::take(&mut self.moving) {
+            self.mark_node_paint_dirty(id);
+        }
+        for id in std::mem::take(&mut self.moving_layout) {
+            if self.nodes.contains_key(id) {
+                self.mark_layout_dirty(id);
+            }
+        }
         let mut any_active = self.gesture_tick(now);
         while let Some(id) = ids.pop() {
             let (changed, active) = {

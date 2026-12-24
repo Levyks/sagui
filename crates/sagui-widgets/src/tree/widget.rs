@@ -8,9 +8,9 @@ use super::{
 };
 use crate::{
     engine::{Move, Status, step},
+    fold::fold,
     rich_text::{TextTrimming, trim_line},
     scroll::{Reveal, ScrollLink, ScrollbarOutcome, VScrollbar, reveal_offset},
-    text_fold::fold,
 };
 use rustc_hash::FxHashSet;
 use sagui_core::{

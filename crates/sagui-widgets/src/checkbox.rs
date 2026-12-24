@@ -1,5 +1,6 @@
 use crate::label::{IntoTextSource, TextSource};
 use rustc_hash::FxHashSet;
+use sagui_core::animation::Transition;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
@@ -60,6 +61,7 @@ struct CheckBoxWidget {
     layout_changed: bool,
     text_size: Size,
     scale: f64,
+    hover: Transition,
     /// Set while there is an error to show.
     invalid: Rc<Cell<bool>>,
 }
@@ -87,6 +89,7 @@ impl View for CheckBox {
                 layout_changed: false,
                 text_size: Size::ZERO,
                 scale: 1.0,
+                hover: Default::default(),
                 invalid: Default::default(),
             };
             options.invalid = Some(view.invalid.clone());
@@ -183,13 +186,8 @@ impl Widget for CheckBoxWidget {
             crate::CheckState::Unchecked
         };
         let disabled = state.contains(NodeFlags::DISABLED);
-        crate::chrome::check_box(
-            cx,
-            center,
-            check,
-            disabled,
-            state.contains(NodeFlags::HOVERED),
-        );
+        let hover = self.hover.highlight(cx, state.contains(NodeFlags::HOVERED));
+        crate::chrome::check_box_lit(cx, center, check, disabled, hover);
         let square = Rect::from_center_size(center, Size::new(box_size, box_size));
         if self.invalid.get() && !disabled {
             let outline = crate::chrome::rounded(square, theme.check.radius);

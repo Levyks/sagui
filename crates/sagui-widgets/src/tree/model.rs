@@ -3,7 +3,7 @@
 //! key types.
 
 use super::{CheckBehavior, CheckState, items::Emit};
-use crate::text_fold::fold;
+use crate::fold::fold;
 use sagui_core::render::Icon;
 use std::collections::HashMap;
 

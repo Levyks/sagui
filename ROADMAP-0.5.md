@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 97/126 tasks. 0.4.1: 16/16, 0.5.0: 81/110 |
-| Next action | Tree and date follow-ups, then reordering, transitions, removing the old controls and the size work. |
-| Last verified task | T18 |
+| Progress | 108/127 tasks. 0.4.1: 16/16, 0.5.0: 92/111 |
+| Next action | V13, M02, M05, M07 and M08, I04, I09, N05 and the size work. |
+| Last verified task | O11 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -52,6 +52,10 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24 / 0.5.0 | V11 M01 M04 | tests/surfaces.rs, tests/controls.rs, drag_tests.rs (22), docs/drag-and-drop.md. 684 tests pass on b4f6979. A panic in the navigation keyboard after destinations went away was found in review and fixed with a test (d407539). | M03 stays open until a real file drop is tried in a window. V06 waits for the calendar merge. Drag adds about 20 KB to apps that never drag: with the size work. |
 | 2026-12-24 / 0.5.0 | O01 O02 O03 O04 O06 O07 O08 O09 O12 O13 E02 | tests/select.rs, guides.rs selects module, examples/select.rs. 719 tests pass on 3386bd1. Most tests were written after the code. | Held open: O05 paste test, O10 compiled async example, O11 unique keys across pages, O14 keystroke time and guides still using combo_box. Opening a select must highlight the chosen item. |
 | 2026-12-24 / 0.5.0 | T02 T10 T17 T18 | tests/table.rs, 728 tests pass on 91c2107. 100,000 rows x 50 columns, release, headless without real text: open 2.2-2.4 ms, sort 8.1-8.6 ms, scroll frame 0.12 ms, select 0.09 ms, change one item 2.7-3.8 ms. | T13 stays open for a date column, once the date types are merged. A first commit of this merge (c8720aa) held conflict markers; it was removed before anyone used it. |
+| 2026-12-24 / 0.5.0 | C09 V05 | tests/checkable_tree.rs, tests/list.rs, tests/table.rs, tests/scroll_handle.rs. 731 tests pass on 410c9be. Connector lines end 4 DIP before the check box, icon or label, tested. | A second tree over another type adds 142 KB (was 263). The new tree is slower than the old one at 100,000 rows (build 21.3 -> 28.7 ms, check 3.9 -> 6.1 ms): being profiled. |
+| 2026-12-24 / 0.5.0 | V12 | tests/motion.rs (8, seen failing against broken versions). 739 tests pass on a65916e. About 4.6 KB; a test proves an idle window does no work. | Reduced motion is read on Windows and web; macOS in progress; Linux needs the app to set it. Not yet watched in a real window. |
+| 2026-12-24 / 0.5.0 | V06 I07 I08 I10 | tests/dates.rs, tests/field_focus.rs, tests/controls.rs, tests/inputs.rs. 770 tests pass on 533163f. | I09 stays open: the conversion for a common date crate is only a recipe in the docs. V13 (animated opening) added at the author's request. |
+| 2026-12-24 / 0.5.0 | I04 O05 O10 O11 | tests/inputs.rs suggestions, tests/select.rs, popup_layer_tests.rs, examples/select_async.rs. 786 tests pass on dd1b1ce. 100,000 items, repo release profile: 19.2 -> 4.2 ms per keystroke, first one still a full pass; open 3.7 ms. | Remote sources still load when the page appears; loading only on first open is in progress. O14 waits for the guides to leave combo_box. M02: tabs reorder (dc6285a, 805 tests); table, list and tree next. |
 
 ## Decisions already made
 
@@ -204,7 +208,7 @@ What each widget lacks, and whether an application could add it with today's pub
 - [x] **C06** Decide whether popups may leave the window. Today they are limited to it, except in the tray. If separate popup windows are too risky for 0.5.0, record the limit and make small windows work well.
 - [x] **C07** Add `dialog(open, || view)`: dimmed background, trapped focus, default and cancel buttons, a close guard for unsaved changes, and correct semantics. Use the core's existing focus scopes.
 - [x] **C08** Add a debounce helper based on the app clock, so tests control time and an idle app does no work.
-- [ ] **C09** Give `scroll` and the data widgets a scroll handle: read, set, scroll to a key or view, and go to the top. Restore the position when a view comes back.
+- [x] **C09** Give `scroll` and the data widgets a scroll handle: read, set, scroll to a key or view, and go to the top. Restore the position when a view comes back.
 - [x] **C10** Let a view choose its layout from its available width, for example `responsive(|size| …)`. Prevent layout loops and test sizes around the switching point.
 
 ### Data engine
@@ -223,14 +227,15 @@ Build this once, before `select` and the table. Prove it with one small list bef
 - [x] **V02** Checkbox, radio, switch and slider with the new sizes, `control` outline and accent fill. Keep tick and dash crisp at 100%, 125%, 150% and 200%.
 - [x] **V03** Inputs: `field` border, soft focus ring, error state, Semibold label and the new gaps. Windows gets the stronger bottom edge.
 - [x] **V04** Cards, group boxes, separators, splitters, expanders and scrollbars with the quiet `hairline`.
-- [ ] **V05** Tree, list and table rows: soft selection with rounded corners, a separate look when unfocused, optional tree lines, and dividers between top-level groups.
-- [ ] **V06** Menus, tooltips, popups, calendar and dialogs with the shared floating surface and shadow.
+- [x] **V05** Tree, list and table rows: soft selection with rounded corners, a separate look when unfocused, optional tree lines, and dividers between top-level groups.
+- [x] **V06** Menus, tooltips, popups, calendar and dialogs with the shared floating surface and shadow.
 - [x] **V07** Tabs and navigation: underline, optional icon and badge, and the pill and card variants.
 - [x] **V08** Add `badge` with neutral, accent, success, warning and danger. Add the count pill used in the tree mockup.
 - [x] **V09** Rebuild toasts: a queue, levels, an action button, a timeout that pauses on hover, and announcements for screen readers.
 - [x] **V10** Add an optional `sagui-icons` crate: constants with 16 DIP stroke paths from a permissively licensed set, no SVG parser and no lookup table by name. Prove that unused icons are not in the binary. Icons follow text colour.
 - [x] **V11** Accept vector icons where only text is accepted today: buttons, menu items, navigation, tabs and actions.
-- [ ] **V12** Add short transitions for hover, press, switch and tab changes through one shared helper. Respect the system's reduced-motion setting. Record that an idle window still does no work.
+- [x] **V12** Add short transitions for hover, press, switch and tab changes through one shared helper. Respect the system's reduced-motion setting. Record that an idle window still does no work.
+- [ ] **V13** Slide sections open and closed in the expander, navigation pane, tree and list groups, in about 150 ms with the arrow turning. Table groups and details turn the arrow only. The final layout applies at once, only visible rows are drawn, and it is skipped for expand all, search, fast keyboard use, restored state and reduced motion. Asked for by the author on 2026-12-24.
 
 ### Select
 
@@ -263,13 +268,13 @@ select_remote(|c: &Customer| c.id, |query, reply| {
 - [x] **O02** Add an optional trait for types that describe themselves, so `select_of(items)` needs no closures: key and label required, disabled, group and description optional. Name it `Choice`, because `Option` would clash with Rust's own. Implement it for strings and integers. Closures remain the main API, because Rust does not allow implementing the trait for a type from another crate.
 - [x] **O03** Accept any `Bind`, not only a signal, for the selected key. Add `.on_change`, `.required`, `.validate`, hint and error, and join forms: dirty state, reset and focus on the first error.
 - [x] **O04** Keep the choice when its item is missing from the current items. Today the widget clears it, which would break remote search. Remember the chosen item's label, and accept `.missing_label(|key| …)` for a value loaded from a database.
-- [ ] **O05** Add `.search()`: type in the field or in the popup, ignore case and accents, highlight the match. Add `.search_by(|item, text| …)` for custom matching. Handle IME and pasted text.
+- [x] **O05** Add `.search()`: type in the field or in the popup, ignore case and accents, highlight the match. Add `.search_by(|item, text| …)` for custom matching. Handle IME and pasted text.
 - [x] **O06** Add typing to jump to an item when search is off.
 - [x] **O07** Add `.disabled_if(…)`. Disabled items are skipped by the keyboard, cannot be chosen by any route and are announced as disabled.
 - [x] **O08** Add `.selected_many(…)` keeping the order of choice, with chips, removal by click and Backspace, a "+3" summary when space runs out, a maximum, and optional select-all for the filtered items.
 - [x] **O09** Add `.group_by(…)` with headers that stay visible while scrolling, and `.option(|item, state| view)` for custom rows with an icon or second line. Add a custom view for the closed field.
-- [ ] **O10** Apply the remote contract from D02 to `select_remote`: query text, page or cursor, debounce, minimum characters, stale replies ignored, loading, error with retry, and empty states. Dropping `reply` unanswered counts as a failure. The core gets no async runtime. Show one example with threads and one with an async runtime.
-- [ ] **O11** Load the next page near the end of the list without moving the scroll position. Keep items unique by key across pages. Keep the popup steady while results change.
+- [x] **O10** Apply the remote contract from D02 to `select_remote`: query text, page or cursor, debounce, minimum characters, stale replies ignored, loading, error with retry, and empty states. Dropping `reply` unanswered counts as a failure. The core gets no async runtime. Show one example with threads and one with an async runtime.
+- [x] **O11** Load the next page near the end of the list without moving the scroll position. Keep items unique by key across pages. Keep the popup steady while results change.
 - [x] **O12** Add `.allow_custom(…)` to create an item from typed text, and `.clearable()`.
 - [x] **O13** Expose the full state to accessibility and tests: expanded, active item, position, count, busy, several selected. Add `ui.select("Country").search("bra").choose("Brazil")`. Drive remote loading with the virtual clock.
 - [ ] **O14** Test 100,000 local items: opening, typing and arrow keys stay responsive, and only visible rows are built. Move `combo_box` users to `select` in the guides.
@@ -279,13 +284,13 @@ select_remote(|c: &Customer| c.id, |query, reply| {
 - [x] **I01** Let inputs hold views at the start and end: icon, prefix such as "R$", suffix such as "kg", or a button such as "show password". Clicks, focus, padding and accessible names must be right.
 - [x] **I02** Add `.read_only`, `.max_length` with an optional counter, and `.accept(|c| …)` to filter characters. The filter exists inside the editor and is not public.
 - [x] **I03** Add input masks for fixed formats such as CPF, phone and date. Keep caret movement, paste, deletion and undo natural. Bind the raw value.
-- [ ] **I04** Add `.suggestions(…)` to `text_input`, using the same engine and remote contract as `select`. The text stays free.
+- [x] **I04** Add `.suggestions(…)` to `text_input`, using the same engine and remote contract as `select`. The text stays free.
 - [x] **I05** Make `number_input` accept integers and an empty value, with no limits by default. Add prefix, suffix and thousands separators from the locale.
 - [x] **I06** Let the multiline input grow between a minimum and maximum number of lines, and add `.max_length`.
-- [ ] **I07** Make the calendar work with the keyboard: arrows, Page Up and Down, Home, End, Enter and Escape. It has no key handling today.
-- [ ] **I08** Make `date_picker` accept a binding, an empty value, limits and disabled dates. Let the user type a date in the locale's format. Join forms.
+- [x] **I07** Make the calendar work with the keyboard: arrows, Page Up and Down, Home, End, Enter and Escape. It has no key handling today.
+- [x] **I08** Make `date_picker` accept a binding, an empty value, limits and disabled dates. Let the user type a date in the locale's format. Join forms.
 - [ ] **I09** Add date ranges and a time input. Keep the date type free of dependencies, with an optional conversion for a common date crate.
-- [ ] **I10** Make every value control accept `Bind`, `.on_change`, label, hint and error, and join forms: radio, switch, toggle button, segmented, slider and color picker.
+- [x] **I10** Make every value control accept `Bind`, `.on_change`, label, hint and error, and join forms: radio, switch, toggle button, segmented, slider and color picker.
 - [x] **I11** Add a typed `radio_group` and typed segments, built from items like `select`. Arrow keys move the choice and Tab enters the group once.
 - [x] **I12** Add a slider with two handles, and value labels.
 - [x] **I13** Open the form contract so custom controls can join a form with public API only. Let a form find controls that are mounted later.

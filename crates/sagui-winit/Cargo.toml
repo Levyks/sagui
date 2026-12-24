@@ -48,9 +48,13 @@ tray-icon = { workspace = true, optional = true }
 muda = { workspace = true, optional = true }
 rfd = { workspace = true, optional = true }
 
+# The version and crate winit already links, for the reduced-motion setting.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.2.2", default-features = false, features = ["NSAccessibility", "NSWorkspace"] }
+
 [target.'cfg(windows)'.dependencies]
-windows-sys.workspace = true
+windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["CanvasRenderingContext2d", "ContextAttributes2d", "CssStyleDeclaration", "Document", "Element", "HtmlCanvasElement", "HtmlElement", "ImageData", "Window"] }
+web-sys = { version = "0.3", features = ["CanvasRenderingContext2d", "ContextAttributes2d", "CssStyleDeclaration", "Document", "Element", "HtmlCanvasElement", "HtmlElement", "ImageData", "MediaQueryList", "Window"] }

@@ -1,15 +1,19 @@
 use crate::chrome;
+use crate::drag::{DropEdge, drop_edge, paint_drop_mark};
 use crate::label::{IntoTextSource, TextSource};
 use crate::menu::{IntoItemIcon, ItemIcon, MenuItem, popup_menu};
+use crate::reorder::{MoveWords, Reorder, order, step};
 use rustc_hash::{FxHashMap, FxHashSet};
-use sagui_core::event::{Event, Key, MouseButton, Propagation};
+use sagui_core::event::{
+    DragDropEffects, DragEvent, Event, Key, Modifiers, MouseButton, Propagation,
+};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
 use sagui_core::style::Theme;
-use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{Cx, DragSource, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
 /// Names the overflow button among the semantic children; no tab has this key.
@@ -17,6 +21,7 @@ use smallvec::SmallVec;
 const MORE_KEY: &str = "\u{0}more";
 
 type TabBuilder = dyn Fn(&mut UiTree) -> NodeId;
+type ToKey<K> = dyn Fn(&str) -> Option<K>;
 
 /// Cloneable tab descriptor. Keys are stable identity used when a reactive tab list is reordered.
 pub struct TabItem {
@@ -119,7 +124,13 @@ pub enum TabStyle {
     Pill,
 }
 
-pub struct TabControl {
+/// A strip of tabs over their pages. `K` is what a tab is known by in
+/// [`on_reorder`](Self::on_reorder): the `String` key of its [`TabItem`], or the
+/// application's own key with [`keyed_tabs`].
+pub struct TabControl<K = String> {
+    /// From the key of a [`TabItem`] back to the application's.
+    to_key: std::rc::Rc<ToKey<K>>,
+    reorder: Option<Box<dyn Reordering>>,
     modifiers: sagui_core::tree::Modifiers,
     selected: Binding<usize>,
     keyed: bool,
@@ -133,6 +144,8 @@ pub struct TabControl {
 /// Creates a `TabControl` bound to a reactive `selected` tab index.
 pub fn tab_control(selected: RwSignal<usize>, tabs: impl IntoReactive<Vec<TabItem>>) -> TabControl {
     TabControl {
+        to_key: std::rc::Rc::new(|key| Some(key.to_owned())),
+        reorder: None,
         modifiers: Default::default(),
         selected: selected.bind(),
         keyed: false,
@@ -153,12 +166,12 @@ pub fn keyed_tabs<T: 'static, K: Clone + Eq + std::hash::Hash + 'static, V: View
     key: impl Fn(&T) -> K + 'static,
     title: impl Fn(&T) -> String + 'static,
     page: impl Fn(K) -> V + 'static,
-) -> TabControl {
-    use std::hash::Hasher;
+) -> TabControl<K> {
     use std::rc::Rc;
     let key = Rc::new(key);
     let read = key.clone();
     let write = key.clone();
+    let write_key = key.clone();
     let page = Rc::new(page);
     let selected = Binding::new(
         move || {
@@ -183,17 +196,19 @@ pub fn keyed_tabs<T: 'static, K: Clone + Eq + std::hash::Hash + 'static, V: View
                 .map(|item| {
                     let k = key(item);
                     assert!(keys.insert(k.clone()), "duplicate tab key");
-                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                    k.hash(&mut hasher);
+                    let hashed = hashed(&k);
                     let page = page.clone();
-                    tab_factory_item(hasher.finish().to_string(), title(item), move |tree| {
-                        page(k.clone()).build(tree)
-                    })
+                    tab_factory_item(hashed, title(item), move |tree| page(k.clone()).build(tree))
                 })
                 .collect()
         })
     }));
+    let to_key = Rc::new(move |wanted: &str| {
+        items.with(|rows| rows.iter().map(&*write_key).find(|k| hashed(k) == wanted))
+    });
     TabControl {
+        to_key,
+        reorder: None,
         modifiers: Default::default(),
         selected,
         keyed: true,
@@ -205,7 +220,41 @@ pub fn keyed_tabs<T: 'static, K: Clone + Eq + std::hash::Hash + 'static, V: View
     }
 }
 
-impl TabControl {
+/// The tab key of an application key.
+fn hashed<K: std::hash::Hash>(key: &K) -> String {
+    use std::hash::Hasher;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    hasher.finish().to_string()
+}
+
+impl<K: 'static> TabControl<K> {
+    /// Lets the user move tabs, by dragging a header (with a finger, after a long
+    /// press) or with Ctrl+Shift+PageUp and PageDown on the selected one.
+    ///
+    /// `f` is told what to move and nothing changes until it does: reorder your own
+    /// list, for example with [`Reorder::apply`], and the strip follows. So the tabs
+    /// must come from a reactive list, through [`keyed_tabs`] or
+    /// [`tab_factory_item`]. A tab moves alone, never [`DropEdge::Into`] another.
+    pub fn on_reorder(mut self, mut f: impl FnMut(Reorder<K>) + 'static) -> Self {
+        let to_key = self.to_key.clone();
+        self.reorder = Some(Box::new(TabReorder {
+            owner: Default::default(),
+            words: MoveWords::default(),
+            mark: None,
+            report: Box::new(move |moved, target, edge| {
+                if let (Some(moved), Some(target)) = (to_key(moved), to_key(target)) {
+                    f(Reorder {
+                        moved: vec![moved],
+                        target,
+                        edge,
+                    });
+                }
+            }),
+        }));
+        self
+    }
+
     pub fn style(mut self, style: TabStyle) -> Self {
         self.style = style;
         self
@@ -228,6 +277,8 @@ impl TabControl {
 }
 
 struct TabControlWidget {
+    /// Only there with `on_reorder`, so that other applications do not carry it.
+    reorder: Option<Box<dyn Reordering>>,
     selected: Binding<usize>,
     keyed: bool,
     cached_selected: usize,
@@ -248,6 +299,8 @@ struct TabControlWidget {
     more: Option<Rect>,
     more_name: String,
     hovered_more: bool,
+    /// Both ends of the underline, along the strip.
+    marker: [sagui_core::animation::Transition; 2],
     hovered_close: bool,
     /// Sizes taken from the theme at the last measure.
     look: TabLook,
@@ -259,19 +312,24 @@ struct TabControlWidget {
     on_close: Option<Box<dyn FnMut(usize)>>,
 }
 
-impl TabControl {
+impl<K> TabControl<K> {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
 }
-impl View for TabControl {
+impl<K: 'static> View for TabControl<K> {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
+        // Through the trait, so that only `on_reorder` links drag and drop.
+        if let Some(reorder) = &self.reorder {
+            reorder.install(tree);
+        }
         let id = {
             let initial_items = self.tabs.eval();
             tree.insert_widget(
                 TabControlWidget {
+                    reorder: self.reorder,
                     cached_selected: self.selected.get(),
                     selected: self.selected,
                     keyed: self.keyed,
@@ -289,6 +347,7 @@ impl View for TabControl {
                     more: None,
                     more_name: String::new(),
                     hovered_more: false,
+                    marker: Default::default(),
                     hovered_close: false,
                     look: TabLook::default(),
                     strip: Rect::ZERO,
@@ -494,6 +553,9 @@ impl Widget for TabControlWidget {
 
     fn localization_changed(&mut self, localization: &Localization) {
         self.more_name = localization.message(Message::MoreItems).to_string();
+        if let Some(reorder) = &mut self.reorder {
+            reorder.localize(localization);
+        }
     }
 
     fn is_child_visible(&self, index: usize) -> bool {
@@ -805,17 +867,8 @@ impl Widget for TabControlWidget {
                 }
                 if active && self.enabled[i] {
                     match self.style {
-                        TabStyle::Underline => {
-                            let mut marker = edge(strip, 2.);
-                            if self.vertical() {
-                                marker.y0 = rect.y0 + look.space;
-                                marker.y1 = rect.y1 - look.space;
-                            } else {
-                                marker.x0 = rect.x0 + look.pad;
-                                marker.x1 = (rect.x1 - look.pad).max(marker.x0);
-                            }
-                            cx.fill_rect(marker, c.accent);
-                        }
+                        // Drawn once, after the headers: it slides between them.
+                        TabStyle::Underline => {}
                         TabStyle::Pill => cx.fill_rounded_rect(pill, c.selection),
                         TabStyle::Card => {
                             // A card open towards the page it belongs to.
@@ -845,7 +898,34 @@ impl Widget for TabControlWidget {
                 // A squeezed header must not ink over its neighbours.
                 cx.with_clip(rect, |cx| self.paint_header(cx, i, rect));
             }
+            let chosen = self.cached_selected;
+            if self.style == TabStyle::Underline
+                && let Some(&rect) = self.full_rects.get(chosen)
+                && self.enabled[chosen]
+            {
+                let mut marker = edge(strip, 2.);
+                let origin = if self.vertical() { strip.y0 } else { strip.x0 };
+                let (near, far) = if self.vertical() {
+                    (rect.y0 + look.space, rect.y1 - look.space)
+                } else {
+                    let near = rect.x0 + look.pad;
+                    (near, (rect.x1 - look.pad).max(near))
+                };
+                let [near, far] = [(0, near), (1, far)].map(|(end, at)| {
+                    let slide = theme.motion.slide;
+                    origin + self.marker[end].toward(cx, chosen as u32, at - origin, slide)
+                });
+                if self.vertical() {
+                    (marker.y0, marker.y1) = (near, far);
+                } else {
+                    (marker.x0, marker.x1) = (near, far);
+                }
+                cx.fill_rect(marker, c.accent);
+            }
         });
+        if let Some(reorder) = &self.reorder {
+            cx.with_clip(self.viewport, |cx| reorder.paint(self, cx));
+        }
         if let Some(more) = self.more {
             if self.hovered_more {
                 cx.fill_rounded_rect(chrome::rounded(more, theme.button.radius), c.hover);
@@ -861,6 +941,13 @@ impl Widget for TabControlWidget {
         _bounds: Rect,
         state: NodeFlags,
     ) -> Propagation {
+        if let Some(mut reorder) = self.reorder.take() {
+            let used = reorder.event(self, cx, event, state);
+            self.reorder = Some(reorder);
+            if let Some(propagation) = used {
+                return propagation;
+            }
+        }
         match *event {
             Event::PointerWheel { pos, delta_y, .. }
                 if self.strip.contains(pos) && delta_y != 0. =>
@@ -1028,5 +1115,198 @@ impl Widget for TabControlWidget {
             node.set_value(title.clone());
         }
         Some(node)
+    }
+}
+
+/// What `on_reorder` adds to the strip.
+trait Reordering {
+    fn install(&self, tree: &mut UiTree);
+    fn localize(&mut self, localization: &Localization);
+    /// `Some` when the event was for reordering and goes no further.
+    fn event(
+        &mut self,
+        tabs: &TabControlWidget,
+        cx: &mut Cx<'_>,
+        event: &Event,
+        state: NodeFlags,
+    ) -> Option<Propagation>;
+    fn paint(&self, tabs: &TabControlWidget, cx: &mut PaintCx<'_>);
+}
+
+/// A header being dragged. `owner` keeps one strip from taking another's.
+struct TabDrag {
+    owner: std::rc::Rc<()>,
+    key: String,
+}
+
+/// Tells the application: the moved tab's key, the target's and the side.
+type Report = Box<dyn FnMut(&str, &str, DropEdge)>;
+
+struct TabReorder {
+    owner: std::rc::Rc<()>,
+    words: MoveWords,
+    /// Where the dragged header would land.
+    mark: Option<(usize, DropEdge)>,
+    report: Report,
+}
+
+impl TabReorder {
+    /// Where the dragged tab is and where a drop at `drag` would put it. `None` for
+    /// someone else's drag, or outside the strip.
+    fn aim(&self, tabs: &TabControlWidget, drag: &DragEvent) -> Option<(usize, usize, DropEdge)> {
+        let dragged = drag.data.get::<TabDrag>()?;
+        if !std::rc::Rc::ptr_eq(&dragged.owner, &self.owner) || !tabs.strip.contains(drag.pos) {
+            return None;
+        }
+        let from = tabs.items.iter().position(|item| item.key == dragged.key)?;
+        let vertical = tabs.vertical();
+        let under = tabs.full_rects.iter().position(|r| {
+            if vertical {
+                drag.pos.y < r.y1
+            } else {
+                drag.pos.x < r.x1
+            }
+        });
+        let (target, edge) = match under {
+            Some(i) if vertical => (i, drop_edge(drag.pos.y, tabs.full_rects[i], false)),
+            Some(i) if drag.pos.x < tabs.full_rects[i].center().x => (i, DropEdge::Before),
+            Some(i) => (i, DropEdge::After),
+            None => (tabs.full_rects.len().checked_sub(1)?, DropEdge::After),
+        };
+        Some((from, target, edge))
+    }
+
+    /// Reports the move and says it, unless it would change nothing.
+    fn move_tab(
+        &mut self,
+        tabs: &TabControlWidget,
+        cx: &mut Cx<'_>,
+        (from, target, edge): (usize, usize, DropEdge),
+    ) {
+        let count = tabs.items.len();
+        let Some(order) = order(count, &[from], target, edge) else {
+            return;
+        };
+        let position = order.iter().position(|&i| i == from).map_or(0, |i| i + 1);
+        (self.report)(&tabs.items[from].key, &tabs.items[target].key, edge);
+        cx.announce(self.words.moved(&tabs.headers[from], 1, position, count));
+        cx.request_layout();
+    }
+
+    /// Starts a drag of the header at `pos`, away from its close button.
+    fn pick_up(&self, tabs: &TabControlWidget, cx: &mut Cx<'_>, pos: Point) -> bool {
+        let Some(i) = tabs.header_at(pos).filter(|&i| tabs.enabled[i]) else {
+            return false;
+        };
+        if tabs.closable && tabs.close_rect(tabs.full_rects[i]).contains(pos) {
+            return false;
+        }
+        let dragged = TabDrag {
+            owner: self.owner.clone(),
+            key: tabs.items[i].key.clone(),
+        };
+        cx.start_drag(
+            DragSource::new(dragged)
+                .label(tabs.headers[i].clone())
+                .effects(DragDropEffects::MOVE),
+        );
+        true
+    }
+}
+
+impl Reordering for TabReorder {
+    fn install(&self, tree: &mut UiTree) {
+        tree.use_drag_and_drop();
+    }
+
+    fn localize(&mut self, localization: &Localization) {
+        self.words.localize(localization);
+    }
+
+    fn event(
+        &mut self,
+        tabs: &TabControlWidget,
+        cx: &mut Cx<'_>,
+        event: &Event,
+        state: NodeFlags,
+    ) -> Option<Propagation> {
+        match event {
+            // The press goes on to select the tab.
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.pick_up(tabs, cx, *pos);
+                None
+            }
+            Event::LongPress { pos } => self.pick_up(tabs, cx, *pos).then_some(Propagation::Stop),
+            Event::DragOver(drag) => {
+                let aim = self.aim(tabs, drag);
+                let mark = aim.and_then(|(from, target, edge)| {
+                    order(tabs.items.len(), &[from], target, edge).map(|_| (target, edge))
+                });
+                if mark != self.mark {
+                    self.mark = mark;
+                    cx.request_paint();
+                }
+                aim?;
+                cx.allow_drop(drag.effect);
+                Some(Propagation::Stop)
+            }
+            Event::Drop(drag) => {
+                self.mark = None;
+                cx.request_paint();
+                let aim = self.aim(tabs, drag)?;
+                self.move_tab(tabs, cx, aim);
+                Some(Propagation::Stop)
+            }
+            Event::DragLeave | Event::DragEnd { .. } => {
+                self.mark = None;
+                cx.request_paint();
+                None
+            }
+            Event::KeyDown {
+                key: key @ (Key::PageUp | Key::PageDown),
+                modifiers,
+            } if state.contains(NodeFlags::FOCUSED)
+                && modifiers.contains(Modifiers::CTRL | Modifiers::SHIFT) =>
+            {
+                let from = tabs.cached_selected;
+                let forward = *key == Key::PageDown;
+                if let Some((target, edge)) = step(tabs.items.len(), &[from], forward) {
+                    self.move_tab(tabs, cx, (from, target, edge));
+                }
+                Some(Propagation::Stop)
+            }
+            _ => None,
+        }
+    }
+
+    fn paint(&self, tabs: &TabControlWidget, cx: &mut PaintCx<'_>) {
+        let Some((target, edge)) = self.mark else {
+            return;
+        };
+        let Some(&rect) = tabs.full_rects.get(target) else {
+            return;
+        };
+        // In the space between two headers.
+        let half = tabs.look.space * 0.5;
+        if tabs.vertical() {
+            let row = rect.inflate(0.0, half);
+            paint_drop_mark(cx, row, edge);
+            return;
+        }
+        let theme = cx.theme();
+        let (color, width) = (theme.colors.accent, f64::from(theme.button.focus_width));
+        let x = if edge == DropEdge::Before {
+            rect.x0 - half
+        } else {
+            rect.x1 + half
+        };
+        cx.fill_rect(
+            Rect::new(x - width * 0.5, rect.y0, x + width * 0.5, rect.y1),
+            color,
+        );
     }
 }

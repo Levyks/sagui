@@ -182,6 +182,10 @@ struct NavigationViewWidget {
     display_mode: PaneDisplayMode,
     hovered_item: Option<usize>,
     hover_toggle: bool,
+    pane: sagui_core::animation::Transition,
+    /// Width of the pane as it is on screen, on its way to where it is going.
+    shown_w: f64,
+    jump: bool,
     /// Where the arrow keys are: a destination, or `None` for the pane button.
     active: Option<usize>,
     toggle_name: String,
@@ -225,6 +229,9 @@ impl View for NavigationView {
                         display_mode: self.display_mode,
                         hovered_item: None,
                         hover_toggle: false,
+                        pane: Default::default(),
+                        shown_w: 0.0,
+                        jump: false,
                         active: None,
                         toggle_name: String::new(),
                         typed,
@@ -332,7 +339,12 @@ impl NavigationViewWidget {
             Key::Enter | Key::Space => {
                 match self.active {
                     Some(i) => self.select(cx, i),
-                    None => self.toggle(cx),
+                    None => {
+                        // Keys repeating faster than the pane moves would only
+                        // make it stutter.
+                        self.jump = self.pane.is_moving();
+                        self.toggle(cx);
+                    }
                 }
                 return Propagation::Stop;
             }
@@ -543,11 +555,24 @@ impl Widget for NavigationViewWidget {
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
         let pane_w = self.current_pane_w();
+        let folded = u32::from(pane_w == self.look.collapsed);
+        if std::mem::take(&mut self.jump) {
+            self.pane.jump(folded, pane_w);
+        }
+        let slide = cx.theme().motion.slide;
+        let shown = self.pane.toward(cx, folded, pane_w, slide);
+        if shown != self.shown_w {
+            self.shown_w = shown;
+            cx.request_paint();
+        }
+        // The page is laid out once, at its final width, and slides with the pane.
         let inset = self.look.inset;
+        let width = (bounds.width() - pane_w - inset * 2.0).max(0.0);
+        let left = (bounds.x0 + shown + inset).min(bounds.x1);
         let content_rect = Rect::new(
-            (bounds.x0 + pane_w + inset).min(bounds.x1),
+            left,
             bounds.y0 + inset,
-            (bounds.x1 - inset).max(bounds.x0 + pane_w + inset),
+            left + width,
             (bounds.y1 - inset).max(bounds.y0 + inset),
         );
         if let Some(&child) = children.get(self.cached_selected) {
@@ -555,11 +580,21 @@ impl Widget for NavigationViewWidget {
         }
     }
 
+    fn child_clip(&self, bounds: Rect, _index: usize) -> Option<sagui_core::tree::ChildClip> {
+        (self.shown_w != self.current_pane_w()).then(|| {
+            let left = (bounds.x0 + self.shown_w).min(bounds.x1);
+            let rect = Rect::new(left, bounds.y0, bounds.x1, bounds.y1);
+            sagui_core::tree::ChildClip::rect(rect)
+        })
+    }
+
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
         let c = theme.colors;
         let look = self.look;
-        let pane_w = self.current_pane_w();
+        let pane_w = self.shown_w;
+        // Names show while there is any room for them.
+        let labels = pane_w > look.collapsed + 0.5;
         let pane = Rect::new(bounds.x0, bounds.y0, bounds.x0 + pane_w, bounds.y1);
         cx.fill_rect(pane, c.surface);
         cx.draw_line(
@@ -569,7 +604,8 @@ impl Widget for NavigationViewWidget {
             1.0,
         );
 
-        let toggle = self.toggle_rect(bounds);
+        let widened = |rect: Rect| Rect::new(rect.x0, rect.y0, pane.x1 - look.margin, rect.y1);
+        let toggle = widened(self.toggle_rect(bounds));
         let keyboard = state.contains(NodeFlags::FOCUS_VISIBLE);
         let highlight = |cx: &mut PaintCx<'_>, rect: Rect| {
             cx.fill_rounded_rect(chrome::rounded(rect, theme.row.radius), c.pressed);
@@ -591,7 +627,7 @@ impl Widget for NavigationViewWidget {
         // One icon column for all, so that the names line up.
         let icons = self.items.iter().any(|item| item.icon.is_some());
         for (i, title) in self.titles.iter().enumerate() {
-            let rect = self.item_rect(bounds, i);
+            let rect = widened(self.item_rect(bounds, i));
             let enabled = self.enabled.get(i).copied().unwrap_or(false);
             let selected = i == self.cached_selected;
             let hovered = enabled && self.hovered_item == Some(i);
@@ -619,14 +655,14 @@ impl Widget for NavigationViewWidget {
             };
             if let Some(icon) = &self.items[i].icon {
                 icon.paint(cx, square, tint);
-            } else if self.collapsed {
+            } else if !labels {
                 let initial: String = title.chars().take(1).collect();
                 chrome::text(cx, initial, x, mid, theme.typography.label, tint);
             }
             if icons {
                 x += look.icon + look.gap;
             }
-            if self.collapsed || self.display_mode == PaneDisplayMode::LeftCompact {
+            if !labels {
                 continue;
             }
             let badge = self.badge_widths.get(i).copied().unwrap_or(0.0);
@@ -639,7 +675,7 @@ impl Widget for NavigationViewWidget {
             cx.with_clip(Rect::new(x, rect.y0, text_end.max(x), rect.y1), |cx| {
                 chrome::text(cx, title.clone(), x, mid, theme.typography.body, color);
             });
-            if badge > 0.0 {
+            if badge > 0.0 && end - badge >= x {
                 let pill = Rect::new(
                     end - badge,
                     mid - look.icon * 0.5,

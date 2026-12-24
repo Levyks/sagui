@@ -36,6 +36,7 @@ pub fn drop_down_button(label: impl IntoTextSource, items: Vec<MenuItem>) -> Dro
 impl DropDownButton {}
 
 struct DropDownButtonWidget {
+    fade: crate::button::Fade,
     label_source: TextSource,
     label: String,
     items: Vec<MenuItem>,
@@ -54,6 +55,7 @@ impl View for DropDownButton {
         let id = {
             tree.insert_widget(
                 DropDownButtonWidget {
+                    fade: Default::default(),
                     label_source: self.label,
                     label: String::new(),
                     items: self.items,
@@ -103,7 +105,7 @@ impl Widget for DropDownButtonWidget {
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
-        let style = neutral(&theme, state);
+        let style = self.fade.style(cx, state, &|s| neutral(&theme, s));
         crate::button::paint_surface(cx, bounds, &style);
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
             crate::chrome::focus_ring(cx, bounds, theme.button.radius);
@@ -216,6 +218,8 @@ struct SplitButtonWidget {
     /// Width of the chevron segment in the last layout.
     arrow: f64,
     hover_arrow: bool,
+    /// Of the main segment and of the arrow.
+    fade: [crate::button::Fade; 2],
 }
 
 impl SplitButton {
@@ -237,6 +241,7 @@ impl View for SplitButton {
                     text_size: Size::ZERO,
                     arrow: 0.0,
                     hover_arrow: false,
+                    fade: Default::default(),
                 },
                 SmallVec::new(),
             )
@@ -292,17 +297,21 @@ impl Widget for SplitButtonWidget {
         let theme = *cx.theme();
         let div_x = self.divider_x(bounds);
         // Only the segment under the pointer reacts to it.
-        let idle = state - (NodeFlags::HOVERED | NodeFlags::PRESSED);
+        let held = NodeFlags::HOVERED | NodeFlags::PRESSED;
+        let idle = state - held;
         let style = neutral(&theme, idle);
         crate::button::paint_surface(cx, bounds, &style);
-        let lit = neutral(&theme, state);
-        if lit.background != style.background {
-            let segment = if self.hover_arrow {
-                Rect::new(div_x, bounds.y0, bounds.x1, bounds.y1)
-            } else {
-                Rect::new(bounds.x0, bounds.y0, div_x, bounds.y1)
-            };
-            cx.with_clip(segment, |cx| crate::button::paint_surface(cx, bounds, &lit));
+        let segments = [
+            Rect::new(bounds.x0, bounds.y0, div_x, bounds.y1),
+            Rect::new(div_x, bounds.y0, bounds.x1, bounds.y1),
+        ];
+        for (side, segment) in segments.into_iter().enumerate() {
+            let under = (side == 1) == self.hover_arrow;
+            let flags = if under { state } else { idle };
+            let lit = self.fade[side].style(cx, flags, &|s| neutral(&theme, s));
+            if lit.background != style.background {
+                cx.with_clip(segment, |cx| crate::button::paint_surface(cx, bounds, &lit));
+            }
         }
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
             crate::chrome::focus_ring(cx, bounds, theme.button.radius);
