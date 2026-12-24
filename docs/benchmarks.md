@@ -1,14 +1,72 @@
-# Benchmarks & methodology
+# Benchmarks and methodology
+
+## 0.3.4 versus the 0.4 overhaul
+
+Measured on 24 December 2026 on Windows x64 with a Ryzen 7 8700F and Rust 1.98.0. These are **development measurements** against the tagged 0.3.4 source, taken while other builds were active. Expect scheduler noise. Repeat on a quiet machine before setting a hard performance budget.
+
+Both builds used release mode with fat LTO, one codegen unit and stripped binaries. The counter and renderer benchmark enabled only `winit,gdi`. The separate consumer probe enabled only `headless,locale-en`. We alternated five fresh processes per version. Each pair below is the median of five per-run p50s and the median of five per-run p95s.
+
+| Operation | 0.3.4 p50 / p95 | 0.4 p50 / p95 |
+| --- | ---: | ---: |
+| 1,000 idle harness pumps | 1.3 / 1.6 µs | 1.4 / 1.6 µs |
+| Checkbox click and resulting frame | 2.6 / 3.1 µs | 2.5 / 3.0 µs |
+| Select all and replace about 8 KiB of text | 3,006 / 4,061 µs | 277 / 353 µs |
+| Change list selection, 100,000 items | 3.7 / 6.6 µs | 4.9 / 8.2 µs |
+| Change tree selection, 100,000 leaves | 39,778 / 44,381 µs | 5.2 / 6.7 µs |
+| Replace a dynamic subtree with 4 KiB of local state | 2.8 / 4.7 µs | 2.8 / 3.4 µs |
+| Replay retained paint commands | 4 / 4 µs | 4 / 5 µs |
+| GDI offscreen full frame | 2.953 / 4.184 ms | 3.478 / 4.734 ms |
+| GDI offscreen dirty 120 × 36 DIP region | 0.786 / 1.113 ms | 0.778 / 1.315 ms |
+
+| Per-process measurement | 0.3.4 | 0.4 |
+| --- | ---: | ---: |
+| Minimal GDI counter | 847,872 bytes | 973,824 bytes |
+| Process start to first headless frame reported | 45.67 ms | 35.97 ms |
+| Initial two-control build, layout and command recording alone | 104 µs | 131 µs |
+| Extra frames from 100,000 idle pumps | 0 | 0 |
+| Private memory growth during 2,000 dynamic replacements | 6.25 MiB | 0.19 MiB |
+| Working set growth during 2,000 dynamic replacements | 7.36 MiB | 0.19 MiB |
+| Live 4 KiB state buffers after the replacements | 2,001 | 1 |
+| Live state buffers after dropping the tree | 2,001 | 0 |
+
+### What changed
+
+- The new tree reuses its model index during selection. The test changes a visible selection through a string key and records a new frame. It excludes initial indexing, cascading and loading. See [the tree measurements](tree.md) for those separate costs.
+- The list now supports selection by a stable application key. The candidate includes allocating the selected string key while the previous list used a plain index. Allow for the observed 1.2 µs p50 increase when comparing those different operations.
+- Bounding prefix measurement reduced repeated work on long text. The probe uses the harness's approximate metrics, so native shaping and raster costs are outside this timing.
+- In the lifetime fixture each new subtree allocates a fresh signal with a 4 KiB buffer. The same implicit allocation pattern retains earlier buffers on 0.3.4. Explicit ownership was available there. The 0.4 mount owns and disposes the state automatically. The live counts use a drop sentinel, since the allocator can keep freed pages.
+- The minimal counter grew by 123 KiB. A diagnostic-only build bypassing the new GDI vector fallback measured 865,280 bytes, about 106 KiB smaller than the feature-complete candidate. The fallback implements paths, dashes and gradients. This reduced build does not implement that contract and is unsuitable for distribution.
+- The GDI benchmark uses 780 × 560 logical units at 125% scale, or 975 × 700 physical pixels. It runs 200 full and 200 dirty frames per process after warmup. The standard widget scene now emits 67 commands instead of 65. The full-frame p50 rose 18%. In an additional three-run comparison, removing vector fallback did not recover the lost full-frame time. The dirty-region p50 was similar but its p95 rose.
+
+The process-start figures include Windows startup and pipe synchronization. They span roughly 30–66 ms and the OS file cache was warm. They cannot establish a meaningful speedup in cold window presentation. Idle checks count additional rendered frames and do not measure desktop CPU or GPU utilization. No interactive windows were opened for this comparison.
+
+### Reproduce on Windows
+
+Use PowerShell 7 with cached dependencies for both revisions. The [driver](../scripts/compare-releases.ps1) builds the same [headless probe](../scripts/headless_probe.rs) twice and copies each version's GDI benchmark into `target/perf`. The comparison needs a clean baseline source directory and the current repository checkout.
+
+```powershell
+$baseline = Join-Path $env:TEMP ("sagui-034-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $baseline | Out-Null
+git archive v0.3.4 -o "$baseline/source.tar"
+tar -xf "$baseline/source.tar" -C $baseline
+./scripts/compare-releases.ps1 -Baseline $baseline -Runs 5
+```
+
+Raw measurements are in `target/perf/baseline.txt` and `target/perf/candidate.txt`. Add `-SummarizeOnly` to recompute the medians from these files.
+
+## Historical measurements
+
+The following tables predate the overhaul. They are preserved as historical context and cover different applications and test conditions. Do not combine these values with the paired comparison above.
 
 All numbers measure the artifacts in this repository — nothing is outsourced
-to vendor claims. **Current numbers measured 2026-12-03** on a quiet Windows 11 machine with
+to vendor claims. **Historical numbers measured 2026-12-03** on a quiet Windows 11 machine with
 the workspace release profile (`lto = "fat"`, `codegen-units = 1`,
 `strip = true`). Sizes are in MiB (1 MiB = 1,048,576 bytes).
 
 You can reproduce every sagui row with `scripts/measure_benchmarks.sh` plus
 the commands at the bottom.
 
-## How measurements are taken
+### How measurements are taken
 
 **Binary size** — `cargo build --release` with the documented feature set,
 measuring the produced `.exe`.
@@ -22,17 +80,17 @@ under test, and its binary contains nothing else. slint is measured in its
 default femtoVG configuration; the other frameworks have a single rendering
 stack by design.
 
-**Frame time** — `bench.exe` renders a fixed scene (975×700 logical at 1.25×
+**Frame time** — `bench.exe` renders a fixed scene (975×700 physical at 1.25×
 DPI, 65 render commands: 21 fills, 11 strokes, 29 text runs, 2 clips) for 200
 frames per workload; reported numbers are medians across 5 consecutive process
 runs on an idle machine. Sub-millisecond rows vary ±50% run-to-run on a
 desktop OS — treat them as orders of magnitude, not precision measurements.
 
-- *full frame* — cold cost of rasterizing everything;
+- *full frame* — cost of rasterizing the entire scene after warmup;
 - *dirty 120×36* — the hot path: one small region changed, e.g. a label
   updating. This is what interactive applications hit most of the time.
 
-## Rust GUI head-to-head (`bench_app`, 780×560 with 2,000-row virtualized list)
+### Rust GUI head-to-head (`bench_app`, 780×560 with 2,000-row virtualized list)
 
 All rows measured 2026-12-03 in a single session on the same quiet machine.
 Competitor numbers re-confirmed the original measurements almost exactly
@@ -68,7 +126,7 @@ Notes on what these rows mean:
   backend and measures identically to the Software row in practice — the
   feature-gated DevTools overlay is dead-stripped when unused.
 
-## Minimal counter (`counter.exe`, `--no-default-features --features winit,<backend>`)
+### Minimal counter (`counter.exe`, `--no-default-features --features winit,<backend>`)
 
 | Backend | `.exe` Size | Private RAM | Working Set |
 | :--- | ---: | ---: | ---: |
@@ -76,7 +134,7 @@ Notes on what these rows mean:
 | **`sw`** (`tiny-skia` + `swash`) | 1.93 MiB | 6.3 MiB | 18.9 MiB |
 | **`wgpu`** (`wgpu` 29 + `swash`) | 7.10 MiB | 82.2 MiB | 116.6 MiB |
 
-## Frame time (`bench.exe`, 975×700 @ 1.25× DPI, median of 5 runs)
+### Frame time (`bench.exe`, 975×700 @ 1.25× DPI, median of 5 runs)
 
 | Workload | p50 | p95 | Sustained FPS (p50) |
 | :--- | ---: | ---: | ---: |
@@ -87,11 +145,9 @@ Notes on what these rows mean:
 | `gdi` (full frame) | 1.641 ms | 3.37 ms | ~610 FPS |
 | `sw` (full frame) | 0.968 ms | 2.07 ms | ~1,030 FPS |
 
-The first row is the architectural point: unchanged widgets skip `paint()`
-entirely, so the cost of a frame in a mostly-static UI is bounded by the dirty
-region, not the scene complexity.
+Unchanged widgets can skip `paint()`. Traversal, retained command replay and presentation still contribute to the total frame cost.
 
-## Reproduce
+### Reproduce
 
 ```powershell
 # Everything at once (sizes + memory matrix)
