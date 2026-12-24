@@ -450,6 +450,11 @@ impl<T: 'static> RwSignal<T> {
         read_signal_with(self.id, f)
     }
 
+    /// Reads the value in place without registering a reactive dependency.
+    pub fn with_untracked<R>(self, f: impl FnOnce(&T) -> R) -> R {
+        untracked(|| self.with(f))
+    }
+
     /// Clones and returns the current value, registering a reactive dependency if tracking is active.
     pub fn get(self) -> T
     where
@@ -719,6 +724,11 @@ impl<T: 'static> ReadSignal<T> {
         read_signal_with(self.id, f)
     }
 
+    /// Reads the value in place without registering a reactive dependency.
+    pub fn with_untracked<R>(self, f: impl FnOnce(&T) -> R) -> R {
+        untracked(|| self.with(f))
+    }
+
     pub fn get(self) -> T
     where
         T: Clone,
@@ -782,6 +792,11 @@ impl<T: 'static> Memo<T> {
     pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
         refresh_memo_if_needed(self.id);
         read_signal_with(self.id, f)
+    }
+
+    /// Reads the value in place without registering a reactive dependency.
+    pub fn with_untracked<R>(self, f: impl FnOnce(&T) -> R) -> R {
+        untracked(|| self.with(f))
     }
 
     /// Clones and returns the memoized value.

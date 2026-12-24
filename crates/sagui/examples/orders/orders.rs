@@ -3,12 +3,10 @@
 
 use crate::data::{Order, Status};
 use crate::details;
-use crate::state::{Detail, Outcome, SEARCH_PAUSE, State};
+use crate::state::{Detail, SEARCH_PAUSE, State};
 use sagui::icons;
 use sagui::prelude::*;
 use sagui::widgets::{Query, Reply, remote, wrap_panel};
-use std::cell::Cell;
-use std::rc::Rc;
 
 /// From this width the details sit beside the table.
 const WIDE: f64 = 900.0;
@@ -24,14 +22,17 @@ pub fn money(value: f64) -> String {
     format!("$ {whole}.{:02}", cents % 100)
 }
 
-pub fn status_badge(status: Status) -> impl View {
-    let pill = badge(status.name());
+fn tone(status: Status) -> BadgeTone {
     match status {
-        Status::Pending => pill.warning(),
-        Status::Paid => pill.accent(),
-        Status::Shipped => pill.success(),
-        Status::Cancelled => pill,
+        Status::Pending => BadgeTone::Warning,
+        Status::Paid => BadgeTone::Accent,
+        Status::Shipped => BadgeTone::Success,
+        Status::Cancelled => BadgeTone::Neutral,
     }
+}
+
+pub fn status_badge(status: Status) -> impl View {
+    badge(status.name()).tone(tone(status))
 }
 
 pub fn page(state: State) -> impl View {
@@ -174,7 +175,7 @@ fn selection_bar(state: State) -> impl View {
                 button("Delete selected")
                     .danger()
                     .icon(icons::TRASH_2)
-                    .on_click(move || state.deleting.set(Some(state.selection.with(copy)))),
+                    .on_click(move || state.deleting.set(Some(state.selection.get()))),
             ]
             .gap(8)
             .align(Alignment::Center),
@@ -183,37 +184,20 @@ fn selection_bar(state: State) -> impl View {
     )
 }
 
-/// `TableSelection` is not `Clone`.
-fn copy(selection: &TableSelection<u32>) -> TableSelection<u32> {
-    match selection {
-        TableSelection::Keys(keys) => TableSelection::Keys(keys.clone()),
-        TableSelection::AllMatching { except } => TableSelection::AllMatching {
-            except: except.clone(),
-        },
-    }
-}
-
 fn orders_table(state: State) -> Table<Order, u32> {
-    let request = Rc::new(Cell::new(0u64));
     let source = remote(move |query: Query, reply: Reply<Order>| {
         // Reading these here makes a change load the first page again.
         let filter = state.filter();
         state.revision.get();
-        request.set(request.get() + 1);
-        let request = request.get();
-        let sender = state.sender();
         state.server.get_untracked().send(move |db| match db {
             Ok(db) => {
                 let (rows, total) = db.find(&filter, &query.sort, query.offset, query.limit);
-                let _ = sender.send(Outcome::Counted(request, Some(total)));
                 reply.page_of(rows, total);
             }
-            Err(error) => {
-                let _ = sender.send(Outcome::Counted(request, None));
-                reply.fail(error);
-            }
+            Err(error) => reply.fail(error),
         });
-    });
+    })
+    .total_into(state.total);
 
     table(source, |o| o.id)
         .columns(columns(state))
@@ -253,13 +237,9 @@ fn columns(state: State) -> Vec<Column<Order>> {
         Column::check(),
         Column::view("Order", move |row: Row<Order>| {
             let id = move || row.with(|o| o.id);
-            // In a row the link keeps its own width, at the start of the cell.
-            row![
-                button(move || format!("#{}", id()))
-                    .link()
-                    .padding(Insets::ZERO)
-                    .on_click(move || state.open(id()))
-            ]
+            button(move || format!("#{}", id()))
+                .link()
+                .on_click(move || state.open(id()))
         })
         .id("number")
         .sortable(true)
@@ -276,10 +256,8 @@ fn columns(state: State) -> Vec<Column<Order>> {
             .flex(3)
             .min_width(104),
         Column::view("Status", |row: Row<Order>| {
-            // The colour of a badge is fixed, so a new status builds a new one.
-            switch(Memo::new(move || row.with(|o| o.status)), |status| {
-                status_badge(*status)
-            })
+            let status = move || row.with(|o| o.status);
+            badge(move || status().name().to_owned()).tone(move || tone(status()))
         })
         .id("status")
         .sortable(true)

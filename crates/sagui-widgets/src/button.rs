@@ -564,7 +564,12 @@ impl ButtonWidget {
     }
     fn insets(&self, theme: &Theme) -> Insets {
         self.padding.unwrap_or_else(|| {
-            let (x, y) = (theme.button.padding_x.into(), theme.button.padding_y.into());
+            // A link is text: it starts where the text around it starts.
+            let x = match self.source.variant {
+                ButtonVariant::Link => 0.0,
+                _ => theme.button.padding_x.into(),
+            };
+            let y = theme.button.padding_y.into();
             Insets::new(x, y, x, y)
         })
     }

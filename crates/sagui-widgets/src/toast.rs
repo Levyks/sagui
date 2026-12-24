@@ -115,6 +115,14 @@ impl Toasts {
         }
     }
 
+    /// Removes every toast, shown and waiting, such as when the user signs out.
+    pub fn clear(self) {
+        let any = || self.state.with(|s| !s.entries.is_empty());
+        if self.state.is_alive() && reactive::untracked(any) {
+            self.state.update(|s| s.entries.clear());
+        }
+    }
+
     fn push(self, level: Level, message: String) -> ToastRef {
         let mut id = 0;
         self.state.update(|s| {

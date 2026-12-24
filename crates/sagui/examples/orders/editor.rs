@@ -54,7 +54,6 @@ fn order_form(state: State) -> impl View {
     let status = signal(Some(old.status));
     let notes = signal(old.notes.clone());
     let form_state = FormState::new();
-    let submit = form_state.clone();
 
     let customers = remote(move |query: Query, reply| {
         let text = query.text.to_lowercase();
@@ -109,10 +108,10 @@ fn order_form(state: State) -> impl View {
                 .flex(1),
         ]
         .gap(12),
-        field(
-            "Notes",
-            multi_line_text_box(notes).max_length(200).rows(2, 4),
-        ),
+        multi_line_text_box(notes)
+            .label("Notes")
+            .max_length(200)
+            .rows(2, 4),
         show(
             move || state.save_error.with(Option::is_some),
             text(move || state.save_error.get().unwrap_or_default())
@@ -121,12 +120,7 @@ fn order_form(state: State) -> impl View {
         ),
         dialog_buttons((
             button("Cancel").on_click(move || state.editing.set(None)),
-            button(if new { "Create order" } else { "Save changes" })
-                .primary()
-                .busy(state.saving)
-                .on_click_with(move |cx| {
-                    submit.submit(cx);
-                }),
+            submit_button(if new { "Create order" } else { "Save changes" }).busy(state.saving),
         )),
     ]
     .gap(12)
