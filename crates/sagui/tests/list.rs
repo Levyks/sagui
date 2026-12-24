@@ -698,3 +698,60 @@ fn several_can_be_chosen_into_a_set() {
     ui.pump_frame();
     assert_eq!(many.get(), [3].into(), "a removed item leaves the set");
 }
+
+#[test]
+fn check_boxes_tick_rows_by_click_tap_space_and_range() {
+    use sagui::core::accesskit::Toggled;
+    let many = signal(Vec::<u32>::new());
+    let mut ui = TestApp::builder().size(300, 400).mount(|| {
+        list(people(6), |p| p.id)
+            .label(|p| &p.name)
+            .selected_many(many)
+            .checkboxes()
+            .row_menu(|_| vec![MenuItem::action("Open", |_| {})])
+    });
+    let center =
+        |ui: &mut TestApp, name: &str| ui.by_role(Role::ListBoxOption).name(name).bounds().center();
+    let toggled = |ui: &mut TestApp, name: &str| {
+        ui.by_role(Role::ListBoxOption)
+            .name(name)
+            .resolve()
+            .node
+            .toggled()
+    };
+    assert_eq!(toggled(&mut ui, "Person 1"), Some(Toggled::False));
+    ui.by_role(Role::ListBoxOption).name("Person 1").click();
+    let at = center(&mut ui, "Person 3");
+    ui.touch(TouchPhase::Started, 1, at);
+    ui.touch(TouchPhase::Ended, 1, at);
+    assert_eq!(many.get(), [1, 3]);
+    assert_eq!(toggled(&mut ui, "Person 1"), Some(Toggled::True));
+    ui.by_role(Role::ListBoxOption).name("Person 1").click();
+    assert_eq!(many.get(), [3]);
+    let at = center(&mut ui, "Person 5");
+    ui.click_at_with_modifiers(at, Modifiers::SHIFT);
+    assert_eq!(many.get(), [3, 1, 2, 4, 5], "the range is added");
+    // Arrows only move, Space ticks, and a menu leaves the ticks alone.
+    ui.press_key(Key::Home, NONE);
+    assert_eq!(many.get().len(), 5);
+    ui.press_key(Key::Space, NONE);
+    assert!(many.get().contains(&0));
+    ui.press_key(Key::Space, NONE);
+    assert!(!many.get().contains(&0));
+    let at = center(&mut ui, "Person 0");
+    ui.right_click_at(at);
+    assert_eq!(many.get().len(), 5);
+}
+
+#[test]
+fn check_boxes_need_several_to_choose() {
+    let one = signal(None::<u32>);
+    let mut ui = TestApp::builder().size(300, 400).mount(|| {
+        list(people(3), |p| p.id)
+            .label(|p| &p.name)
+            .selected(one)
+            .checkboxes()
+    });
+    let option = ui.by_role(Role::ListBoxOption).name("Person 1").resolve();
+    assert_eq!(option.node.toggled(), None);
+}
