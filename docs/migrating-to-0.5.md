@@ -361,6 +361,7 @@ A custom `Locale` should translate the new messages too, among them the name of 
 - Drag and drop between views and from the file manager: [drag and drop](drag-and-drop.md).
 - `time_input`, `date_range_picker`, typed `date_picker` (optional `chrono` feature): [forms](forms.md).
 - Icons (`icons` feature), `badge`, `breadcrumbs`, `empty_state`, `skeleton`: [icons](icons.md).
+- `text_handle()` for the selection, edits and undo of a text box from your own buttons: [forms](forms.md#selection-edits-and-scrolling-from-the-application).
 - `ui_dispatcher` and `debounce` for work off the UI thread and typing delays.
 
 # The removed controls
