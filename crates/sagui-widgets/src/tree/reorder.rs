@@ -35,6 +35,8 @@ pub(super) trait TreeReorder {
     fn paint(&self, tree: &TreeWidget, cx: &mut PaintCx<'_>, bounds: Rect);
     fn unsettled(&self) -> bool;
     fn settle(&mut self, tree: &mut TreeWidget, cx: &mut Cx<'_>);
+    #[cfg(feature = "a11y")]
+    fn offer(&self, tree: &TreeWidget, node: &mut sagui_core::accesskit::Node);
 }
 
 /// Makes it. Only `on_reorder` names it, so other trees link no drag and drop.
@@ -322,6 +324,13 @@ macro_rules! nodes {
 }
 
 impl<K: Clone + Eq + Hash + 'static> TreeReorder for Plugin<K> {
+    #[cfg(feature = "a11y")]
+    fn offer(&self, tree: &TreeWidget, node: &mut sagui_core::accesskit::Node) {
+        if self.any_view || !(tree.items.is_remote() || tree.is_filtering()) {
+            self.drag.offer(node, true);
+        }
+    }
+
     fn localize(&mut self, localization: &Localization) {
         self.drag.localize(localization);
     }

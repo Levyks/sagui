@@ -1007,12 +1007,25 @@ impl Widget for ListPane {
             } else {
                 node.set_disabled();
             }
+            if let Some(reorder) = &self.reorder {
+                reorder.offer(&mut node);
+            }
             let mut child = SemanticChild::new(format!("row:{}", self.model.id(row)), rect, node);
             child.current = cursor == Some(row);
             child.parent = group.map(|group| format!("group:{group}"));
             nodes.push(child);
         }
         nodes
+    }
+
+    #[cfg(feature = "a11y")]
+    fn on_child_custom_action(&mut self, cx: &mut Cx<'_>, key: &str, id: i32) {
+        let row =
+            (self.rows.realized.clone()).find(|&row| key == format!("row:{}", self.model.id(row)));
+        if let (Some(row), Some(chord)) = (row, crate::reorder::actions::key(id)) {
+            self.model.set_cursor(row);
+            self.event(cx, &chord, Rect::ZERO, NodeFlags::FOCUSED);
+        }
     }
 
     #[cfg(feature = "a11y")]
