@@ -18,6 +18,7 @@ use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, Bind, Binding, RwSignal, signal};
 use sagui_core::render::PaintCx;
 use sagui_core::style::{TextStyle, Theme};
+use sagui_core::tree::TextInputState;
 use sagui_core::tree::{
     CloseReason, Cx, NodeFlags, PopupFocus, PopupHandle, PopupOptions, TreeLayoutCx, UiTree, View,
     Widget,
@@ -596,6 +597,10 @@ impl Widget for SearchBox {
         let y = ((bounds.height() - line) * 0.5).max(0.);
         self.text = bounds - Insets::new(x, y, x, y);
         self.editor.layout(cx, self.text);
+    }
+
+    fn text_input_state(&self) -> Option<TextInputState<'_>> {
+        self.editor.input_state()
     }
 
     fn ime_cursor_area(&self, _: Rect) -> Option<Rect> {

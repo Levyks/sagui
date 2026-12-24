@@ -453,7 +453,8 @@ impl Gesture for Session {
             | Event::KeyDown { .. }
             | Event::KeyUp { .. }
             | Event::TextInput(_)
-            | Event::Ime(_) => Step::Used,
+            | Event::Ime(_)
+            | Event::ReplaceText { .. } => Step::Used,
             _ => Step::Pass,
         }
     }
@@ -778,7 +779,10 @@ impl UiTree {
 
     /// A finger went down at `pos`: send [`Event::LongPress`] if it stays.
     pub(crate) fn arm_long_press(&mut self, pos: Point) {
-        self.long_press = self.dnd.map(|_| (pos, None));
+        self.long_press = match self.dnd {
+            Some(_) => self.touch_press(pos).map(|press| (press, None)),
+            None => None,
+        };
     }
 
     pub(crate) fn disarm_long_press(&mut self) {
@@ -787,16 +791,15 @@ impl UiTree {
 
     /// Returns when to be called again.
     fn fire_long_press(&mut self, now: Duration) -> Option<Duration> {
-        let (pos, deadline) = self.long_press?;
+        let (press, deadline) = self.long_press.take()?;
         let at = deadline.unwrap_or(now + LONG_PRESS);
         if now < at {
-            self.long_press = Some((pos, Some(at)));
+            self.long_press = Some((press, Some(at)));
             return Some(at);
         }
-        self.long_press = None;
-        self.prepare_dispatch();
-        self.pointer = pos;
-        if let Some(hit) = self.hit_test(pos) {
+        if let Some(pos) = self.pressed_point(&press) {
+            let hit = press.target();
+            self.pointer = pos;
             self.keep_pointer = false;
             self.bubble_event(hit, &Event::LongPress { pos });
             if !self.keep_pointer {
