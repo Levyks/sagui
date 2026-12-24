@@ -2,11 +2,13 @@
 //! placing rows and handling input.
 
 use super::{
-    CheckBehavior, CheckSet, CheckState, Load, Loads, ScrollBehavior, Tree, TreeLoad, TreeRow,
-    model::{Model, Note, Walk, fold},
+    CheckBehavior, CheckState, Options, ScrollBehavior,
+    items::TreeItems,
+    model::{Model, Note, RowData},
 };
 use crate::{
-    engine::{Engine, Move, Selector, Status, step},
+    engine::{Move, Status, step},
+    fold::fold,
     rich_text::{TextTrimming, trim_line},
     scroll::{Reveal, ScrollLink, ScrollbarOutcome, VScrollbar, reveal_offset},
 };
@@ -18,23 +20,18 @@ use sagui_core::{
     id::{NodeId, SignalId},
     localization::{Localization, Message},
     platform::UiDispatcher,
-    reactive::{self, RwSignal, signal},
+    reactive::{self, ReactiveProp, RwSignal, signal},
     render::PaintCx,
     style::{FontSpec, FontWeight, Theme},
-    tree::{ChildClip, Cx, NodeFlags, TreeLayoutCx, UiTree, ViewExt, Widget},
+    tree::{ChildClip, Cx, NodeFlags, TreeLayoutCx, UiTree, Widget},
 };
-use std::{
-    cell::Cell,
-    collections::{HashMap, HashSet},
-    hash::Hash,
-    rc::Rc,
-};
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 /// The size of a tree whose parent does not say how big to be.
 const UNBOUNDED: Size = Size::new(300., 240.);
 
 /// Sizes taken from the theme at the last layout, for paint and input.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct Geo {
     pub row: f64,
     pub icon: f64,
@@ -46,6 +43,7 @@ pub(super) struct Geo {
     pub gap: f64,
     pub label_gap: f64,
     pub pad: f64,
+    pub check: f64,
 }
 
 impl Geo {
@@ -60,6 +58,7 @@ impl Geo {
             gap: inset * 2. + 1.,
             label_gap: f64::from(m.gap_label),
             pad: f64::from(theme.row.padding_x),
+            check: f64::from(theme.check.size),
         }
     }
 }
@@ -120,8 +119,11 @@ impl Fitted {
     }
 }
 
-struct Mounted<K> {
-    row: TreeRow<K>,
+/// What shortened labels depend on, besides the rows themselves.
+type Placed = (std::ops::Range<usize>, f64, f64, Geo);
+
+struct Mounted {
+    row: RowData,
     content: Option<NodeId>,
     trailing: Option<NodeId>,
 }
@@ -134,25 +136,22 @@ struct Seen {
     reflow: u64,
 }
 
-pub(super) struct TreeWidget<T: 'static, K: 'static> {
-    pub(super) config: Tree<T, K>,
-    pub(super) engine: Engine<T, K>,
-    pub(super) selected: RwSignal<Option<K>>,
-    pub(super) multi: Option<Selector<K>>,
-    /// Where a Shift range starts.
-    anchor: Option<K>,
-    pub(super) expanded: RwSignal<HashSet<K>>,
-    loads: Loads<T, K>,
+pub(super) struct TreeWidget {
+    pub(super) options: Options,
+    pub(super) items: Box<dyn TreeItems>,
+    /// Where a Shift range starts. This and every other index is an entry of the
+    /// model, translated after each walk.
+    anchor: Option<usize>,
     next_ticket: u64,
-    pub(super) model: Model<K>,
+    pub(super) model: Model,
     /// Branches opened or closed by hand while a filter lasts.
-    overrides: HashMap<K, bool>,
+    overrides: HashMap<usize, bool>,
     /// Bumped to lay the rows out again after `overrides` changed.
     reflow: RwSignal<u64>,
     filtering: Rc<Cell<bool>>,
-    /// The search text as typed, and folded for matching.
+    filter_text: Option<ReactiveProp<String>>,
+    /// The search text as typed.
     typed: String,
-    text: String,
     /// What the last walk of the items read, and when.
     deps: FxHashSet<SignalId>,
     epoch: u64,
@@ -160,12 +159,14 @@ pub(super) struct TreeWidget<T: 'static, K: 'static> {
     dispatcher: Option<UiDispatcher>,
     /// The state of loading the top rows, shown after the last one.
     pub(super) footer: Option<Note>,
-    pub(super) current: Option<K>,
+    pub(super) current: Option<usize>,
     pub(super) scroll: f64,
     pub(super) height: f64,
     pub(super) bar: VScrollbar,
     link: ScrollLink,
-    mounted: HashMap<K, Mounted<K>>,
+    mounted: HashMap<usize, Mounted>,
+    /// Set while the shortened labels are up to date.
+    placed: Option<Placed>,
     /// Shortened labels of the realized rows.
     pub(super) fitted: HashMap<usize, Fitted>,
     /// The row under the pointer, and whether it is on the check box.
@@ -173,11 +174,13 @@ pub(super) struct TreeWidget<T: 'static, K: 'static> {
     pub(super) geo: Geo,
     pub(super) strings: Strings,
     pub(super) retry_width: f64,
+    /// The font size `retry_width` was measured at.
+    retry_size: f64,
 }
 
-pub(super) fn insert<T: 'static, K: Clone + Eq + Hash + 'static>(
-    mut config: Tree<T, K>,
-    engine: Engine<T, K>,
+pub(super) fn insert(
+    mut options: Options,
+    items: Box<dyn TreeItems>,
     tree: &mut UiTree,
     modifiers: sagui_core::tree::Modifiers,
 ) -> NodeId {
@@ -187,18 +190,17 @@ pub(super) fn insert<T: 'static, K: Clone + Eq + Hash + 'static>(
         .unwrap_or_default();
     let id = tree.insert_widget(
         TreeWidget {
-            selected: config.selected.unwrap_or_else(|| signal(None)),
-            multi: config.selected_many.take().map(Selector::new),
+            filter_text: options.filter_text.take(),
+            link: ScrollLink::new(options.scroll_handle),
+            options,
+            items,
             anchor: None,
-            expanded: config.expanded.unwrap_or_else(|| signal(HashSet::new())),
-            loads: signal(HashMap::new()),
             next_ticket: 0,
             model: Model::default(),
             overrides: HashMap::new(),
             reflow: signal(0),
             filtering: Rc::default(),
             typed: String::new(),
-            text: String::new(),
             deps: FxHashSet::default(),
             epoch: 0,
             seen: None,
@@ -208,84 +210,73 @@ pub(super) fn insert<T: 'static, K: Clone + Eq + Hash + 'static>(
             scroll: 0.,
             height: 0.,
             bar: VScrollbar::default(),
-            link: ScrollLink::new(config.scroll_handle),
             mounted: HashMap::new(),
+            placed: None,
             fitted: HashMap::new(),
             hovered: None,
             geo: Geo::default(),
             strings,
             retry_width: 0.,
-            engine,
-            config,
+            retry_size: 0.,
         },
         Default::default(),
     );
     modifiers.apply(tree, id)
 }
 
-impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
+impl TreeWidget {
     pub(super) fn has_checks(&self) -> bool {
-        self.config.checked.is_some() || self.config.check_state.is_some()
+        self.options.has_checks
     }
 
-    /// Walks the source again.
+    /// Walks the source again, and follows the rows that are remembered.
     fn collect(&mut self) {
-        self.model.clear();
-        let loads = self.loads;
-        let (config, model, text) = (&self.config, &mut self.model, self.text.as_str());
-        self.engine.with(|rows| {
-            loads.with(|loads| {
-                let walk = Walk {
-                    config,
-                    loads,
-                    text,
-                };
-                for row in 0..rows.len() {
-                    if let (Some(item), Some(key)) = (rows.item(row), rows.key(row)) {
-                        model.push(&walk, item, key.clone(), None, 0);
-                    }
-                }
-            })
-        });
+        self.model.entries.clear();
+        self.items.collect(&mut self.model);
+        let items = &self.items;
+        let moved = |i| items.moved(i);
+        self.current = self.current.and_then(moved);
+        self.anchor = self.anchor.and_then(moved);
+        self.overrides = std::mem::take(&mut self.overrides)
+            .into_iter()
+            .filter_map(|(i, open)| Some((moved(i)?, open)))
+            .collect();
+        self.mounted = std::mem::take(&mut self.mounted)
+            .into_iter()
+            .filter_map(|(i, views)| Some((moved(i)?, views)))
+            .collect();
+        self.fitted.clear();
     }
 
     fn refresh(&mut self) {
-        let source = self.engine.revision();
-        let expanded = self.expanded.revision();
+        let source = self.items.revision();
+        let expanded = self.items.expanded_revision();
         let reflow = self.reflow.revision();
-        let checks = self.config.checked.map_or(0, |c| c.revision());
-        let _ = self.selected.revision();
-        if let Some(multi) = &self.multi {
-            multi.touch();
-        }
+        let checks = self.items.checks_revision();
+        self.items.watch_selection();
         let mut top = false;
         let typed = self
-            .config
             .filter_text
             .as_mut()
             .is_some_and(|text| text.update(&mut self.typed));
         if typed {
-            if self.engine.is_remote() {
-                self.engine.set_text(&self.typed);
+            if self.items.is_remote() {
+                self.items.search(&self.typed);
             } else {
-                self.text = fold(self.typed.trim());
+                self.model.text = fold(self.typed.trim());
             }
             self.overrides.clear();
             top = self.seen.is_some();
         }
         let replaced = self.seen.as_ref().is_none_or(|s| s.source != source);
         if replaced {
-            let changed = self.engine.take_changes();
-            // Another page of a remote source only inserts. A new query
-            // replaces rows, and their loaded children with them.
-            let new_rows =
-                !self.engine.is_remote() || changed.updated || !changed.removed.is_empty();
+            let new_rows = self.items.replaced();
             if self.seen.is_some() && new_rows {
-                self.loads.update(HashMap::clear);
-                top |= self.config.on_source_change == ScrollBehavior::Top;
+                self.items.clear_loads();
+                top |= self.options.on_source_change == ScrollBehavior::Top;
             }
         }
-        let loads = self.loads.revision();
+        let loads = self.items.loads_revision();
         let rebuild = replaced
             || typed
             || self.seen.as_ref().is_some_and(|s| s.loads != loads)
@@ -294,22 +285,23 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
             self.epoch = reactive::current_epoch();
             self.deps = reactive::track_reads(|| self.collect()).1;
         }
-        self.prune_selection();
+        self.items.prune_selection();
         let relaid = rebuild
             || self
                 .seen
                 .as_ref()
                 .is_none_or(|s| s.expanded != expanded || s.reflow != reflow);
         if relaid {
+            self.placed = None;
             self.reflow_rows();
         }
-        let custom = self.config.check_state.is_some();
+        let custom = self.options.custom_marks;
         if self.has_checks()
             && (rebuild || custom || self.seen.as_ref().is_none_or(|s| s.checks != checks))
         {
             self.refresh_checks();
         }
-        self.footer = match self.engine.status() {
+        self.footer = match self.items.status() {
             Status::Loading | Status::LoadingMore => Some(Note::Loading),
             Status::Failed(message) => Some(Note::Failed(message)),
             Status::Ready => self.model.flat.is_empty().then_some(Note::Empty),
@@ -324,32 +316,16 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
             expanded,
             loads,
             reflow,
-            checks: self.config.checked.map_or(0, |c| c.revision()),
+            checks: self.items.checks_revision(),
         });
         if relaid {
             self.start_loads();
         }
     }
 
-    fn prune_selection(&mut self) {
-        if self.engine.is_remote() {
-            return;
-        }
-        let index = &self.model.index;
-        if self
-            .selected
-            .with(|s| s.as_ref().is_some_and(|key| !index.contains_key(key)))
-        {
-            self.selected.set(None);
-        }
-        if let Some(multi) = &self.multi {
-            multi.retain(|key| index.contains_key(key));
-        }
-    }
-
     fn reflow_rows(&mut self) {
-        let filtering = !self.text.is_empty()
-            || self.config.filter.is_some()
+        let filtering = !self.model.text.is_empty()
+            || self.options.has_filter
                 && self
                     .model
                     .entries
@@ -359,9 +335,10 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
             self.overrides.clear();
         }
         self.filtering.set(filtering);
-        let expanded = self.expanded;
-        let (model, overrides, group) = (&mut self.model, &self.overrides, self.config.group_roots);
-        expanded.with(|open| model.flatten(filtering, |k| open.contains(k), overrides, group));
+        let (model, overrides, group) =
+            (&mut self.model, &self.overrides, self.options.group_roots);
+        self.items
+            .with_expanded(&mut |open| model.flatten(filtering, open, overrides, group));
         self.hovered = None;
         self.reconcile_current();
     }
@@ -371,110 +348,66 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
         // Controlled expansion can bypass set_open(). Drop inactive tickets as
         // soon as either the row or an ancestor collapses. A filter only hides
         // rows for a while, so it cancels nothing.
-        let cancelled: Vec<K> = if self.filtering.get() {
-            Vec::new()
-        } else {
-            self.loads.with(|loads| {
-                loads
-                    .iter()
-                    .filter(|(key, load)| {
-                        !matches!(load, Load::Ready(_))
-                            && self
-                                .row_position(key)
-                                .is_none_or(|pos| !self.model.entries[self.model.flat[pos]].open)
-                    })
-                    .map(|(key, _)| key.clone())
-                    .collect()
-            })
-        };
-        if !cancelled.is_empty() {
-            self.loads.update(|loads| {
-                for key in cancelled {
-                    loads.remove(&key);
-                }
-            });
+        if !self.filtering.get() {
+            let model = &self.model;
+            self.items
+                .cancel_loads(&|i| model.entries[i].open && model.flat.binary_search(&i).is_ok());
         }
-        let pending: Vec<K> = self
+        let pending: Vec<usize> = self
             .model
             .flat
             .iter()
-            .map(|&i| &self.model.entries[i])
-            .filter(|e| e.lazy && e.enabled && !e.loading && !e.failed && e.open)
-            .map(|e| e.key.clone())
+            .copied()
+            .filter(|&i| {
+                let e = &self.model.entries[i];
+                e.lazy && e.enabled && !e.loading && !e.failed && e.open
+            })
             .collect();
-        for key in pending {
+        for i in pending {
             self.next_ticket += 1;
-            let ticket = self.next_ticket;
-            self.loads.update(|m| {
-                m.insert(key.clone(), Load::Pending(ticket));
-            });
-            let ancestors = self.ancestors(&key);
-            let request = TreeLoad {
-                key: key.clone(),
-                ticket,
-                ancestors,
-                source: self.engine.source_id(),
-                epoch: reactive::current_epoch(),
-                loads: self.loads,
-                expanded: self.expanded,
-                filtering: self.filtering.clone(),
-            };
-            if let Some(loader) = &mut self.config.loader {
-                loader(&key, request, self.dispatcher.as_ref());
-            }
+            let ancestors = std::iter::successors(self.model.entries[i].parent, |&p| {
+                self.model.entries[p].parent
+            })
+            .collect::<Vec<_>>();
+            self.items.start_load(
+                i,
+                self.next_ticket,
+                &ancestors,
+                self.filtering.clone(),
+                self.dispatcher.as_ref(),
+            );
         }
     }
 
     fn refresh_checks(&mut self) {
-        if let Some(state) = &self.config.check_state {
-            for e in self.model.entries.iter_mut().filter(|e| e.note.is_none()) {
-                e.custom = state(&e.key);
+        let rules = if self.options.custom_marks {
+            for (i, e) in self.model.entries.iter_mut().enumerate() {
+                if let Some(mark) = self.items.custom_mark(i) {
+                    e.mark = mark;
+                }
             }
-        }
-        // Multiple views may share one checks signal. Publishing an equivalent
-        // cache would wake each view in a feedback loop.
-        let checked = self.config.checked;
-        let mut next = CheckSet {
-            rules: checked.map_or_else(HashMap::new, |c| c.with(|set| set.rules.clone())),
-            states: HashMap::with_capacity(self.model.entries.len()),
+            Vec::new()
+        } else {
+            self.items.rules(self.model.entries.len())
         };
-        if !self.config.keep_missing && !self.engine.is_remote() {
-            let index = &self.model.index;
-            next.rules.retain(|k, _| index.contains_key(k));
-        }
-        self.model.refresh_checks(
-            &mut next,
-            self.config.behavior,
-            self.config.check_state.is_some(),
-        );
-        if let Some(c) = checked
-            && c.with(|set| set.rules != next.rules || set.states != next.states)
-        {
-            c.set(next);
-        }
+        self.model.refresh_checks(&rules, self.options.behavior);
+        self.items.publish_checks(&self.model);
     }
 
     pub(super) fn mark(&self, i: usize) -> Option<CheckState> {
         let e = &self.model.entries[i];
-        if !self.has_checks() || !e.checkable || e.note.is_some() {
-            None
-        } else if self.config.check_state.is_some() {
-            Some(e.custom)
-        } else {
-            self.config.checked.map(|c| c.with(|c| c.state(&e.key)))
-        }
+        (self.has_checks() && e.checkable && e.note.is_none()).then_some(e.mark)
     }
 
     fn toggle_check(&mut self, i: usize) {
-        let row = &self.model.entries[i];
-        if !row.enabled {
+        if !self.model.entries[i].enabled {
             return;
         }
         let Some(mark) = self.mark(i) else {
             return;
         };
         let mut on = mark != CheckState::Checked;
-        let behavior = self.config.behavior;
+        let behavior = self.options.behavior;
         let value = |on| {
             if on {
                 CheckState::Checked
@@ -482,75 +415,67 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
                 CheckState::Unchecked
             }
         };
-        if behavior != CheckBehavior::Custom
-            && let Some(checks) = self.config.checked
-        {
+        if behavior != CheckBehavior::Custom {
             let leaves = if behavior == CheckBehavior::Cascade
-                && self.config.check_visible_only
+                && self.options.check_visible_only
                 && self.filtering.get()
+                // With no match below it, a row stands for all it holds, what
+                // is still to be loaded included.
+                && self.model.entries[i].child_shown
             {
                 self.model.visible_leaves(i)
             } else {
                 Vec::new()
             };
+            let model = &mut self.model;
             if !leaves.is_empty() {
-                let entries = &self.model.entries;
-                on = checks.with(|c| {
-                    leaves
-                        .iter()
-                        .any(|&j| c.state(&entries[j].key) != CheckState::Checked)
-                });
+                on = leaves
+                    .iter()
+                    .any(|&j| model.entries[j].mark != CheckState::Checked);
+                let rules: Vec<_> = leaves.iter().map(|&j| (j, Some(on))).collect();
                 // Marked stale on purpose: the parents are worked out again.
-                checks.update(|c| {
-                    for &j in &leaves {
-                        c.rules.insert(entries[j].key.clone(), on);
-                    }
-                });
+                self.items.apply_checks(&rules, &[]);
             } else {
-                let key = row.key.clone();
-                let (end, before) = (row.end, row.counts);
-                let model = &mut self.model;
-                checks.update(|c| {
-                    c.rules.insert(key.clone(), on);
-                    if behavior == CheckBehavior::Independent {
-                        c.states.insert(key, value(on));
-                        if model.entries[i].leaf {
-                            model.entries[i].counts = before.uniform(on);
-                            model.propagate(c, i, before, false);
-                        }
-                        return;
+                let (end, before) = (model.entries[i].end, model.entries[i].counts);
+                let mut rules = vec![(i, Some(on))];
+                let mut marks = vec![(i, value(on))];
+                if behavior == CheckBehavior::Independent {
+                    let e = &mut model.entries[i];
+                    e.mark = value(on);
+                    if e.leaf {
+                        e.counts = before.uniform(on);
+                        model.propagate(i, before, None);
                     }
+                } else {
                     // A parent gesture supersedes old descendant exceptions,
                     // even under collapsed branches. Disabled branches remain
                     // untouched.
-                    for (offset, e) in model.entries[i..end].iter_mut().enumerate() {
+                    for j in i..end {
+                        let e = &mut model.entries[j];
                         if !e.enabled {
                             continue;
                         }
-                        if offset > 0 {
-                            c.rules.remove(&e.key);
-                        }
                         e.counts = e.counts.uniform(on);
-                        c.states.insert(e.key.clone(), value(on));
+                        e.mark = value(on);
+                        if j > i {
+                            rules.push((j, None));
+                            marks.push((j, e.mark));
+                        }
                     }
-                    model.propagate(c, i, before, true);
-                });
+                    model.propagate(i, before, Some(&mut marks));
+                }
+                let revision = self.items.apply_checks(&rules, &marks);
                 if let Some(seen) = &mut self.seen {
-                    seen.checks = checks.revision();
+                    seen.checks = revision;
                 }
             }
         }
-        if let Some(cb) = &mut self.config.on_check {
-            cb(&self.model.entries[i].key, on);
-        }
+        self.items.on_check(i, on);
     }
 
-    pub(super) fn row_position(&self, key: &K) -> Option<usize> {
+    pub(super) fn row_position(&self, i: usize) -> Option<usize> {
         // Flat indices are a sorted subsequence of the preorder traversal.
-        self.model
-            .flat
-            .binary_search(self.model.index.get(key)?)
-            .ok()
+        self.model.flat.binary_search(&i).ok()
     }
 
     fn enabled_at(&self, pos: usize) -> bool {
@@ -559,11 +484,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
 
     fn reconcile_current(&mut self) {
         let model = &self.model;
-        let mut cursor = self
-            .current
-            .as_ref()
-            .and_then(|key| model.index.get(key))
-            .copied();
+        let mut cursor = self.current;
         // An externally collapsed subtree transfers keyboard focus to the
         // closest visible ancestor, just like clicking its disclosure.
         while let Some(i) = cursor {
@@ -572,26 +493,13 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
             }
             cursor = model.entries[i].parent;
         }
-        self.current = cursor
-            .or_else(|| {
-                model
-                    .flat
-                    .iter()
-                    .copied()
-                    .find(|&i| model.entries[i].enabled)
-            })
-            .map(|i| model.entries[i].key.clone());
-    }
-
-    fn ancestors(&self, key: &K) -> Vec<K> {
-        let entries = &self.model.entries;
-        let mut ancestors = Vec::new();
-        let mut parent = entries[self.model.index[key]].parent;
-        while let Some(i) = parent {
-            ancestors.push(entries[i].key.clone());
-            parent = entries[i].parent;
-        }
-        ancestors
+        self.current = cursor.or_else(|| {
+            model
+                .flat
+                .iter()
+                .copied()
+                .find(|&i| model.entries[i].enabled)
+        });
     }
 
     pub(super) fn set_open(&mut self, i: usize, open: bool) {
@@ -599,53 +507,28 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
         if !e.branch(i) || !e.enabled {
             return;
         }
-        let (key, end, lazy) = (e.key.clone(), e.end, e.lazy);
+        let (end, lazy) = (e.end, e.lazy);
         if self.filtering.get() {
-            self.overrides.insert(key.clone(), open);
+            self.overrides.insert(i, open);
             self.reflow.update(|n| *n += 1);
         } else {
-            self.expanded.update(|s| {
-                if open {
-                    s.insert(key.clone());
-                } else {
-                    s.remove(&key);
-                }
-            });
+            self.items.set_expanded(i, open);
         }
         if !open {
-            if self
-                .current
-                .as_ref()
-                .and_then(|k| self.model.index.get(k))
-                .is_some_and(|&j| j > i && j < end)
-            {
-                self.current = Some(key.clone());
+            if self.current.is_some_and(|j| j > i && j < end) {
+                self.current = Some(i);
             }
             if lazy {
-                self.loads.update(|m| {
-                    m.remove(&key);
-                });
+                self.items.drop_load(i);
             }
         }
     }
 
-    /// Asks again for what failed: the children of a note, or the top rows.
+    /// Asks again for what failed: the children above a note, or the top rows.
     pub(super) fn retry(&mut self, note: Option<usize>) {
-        match note {
-            Some(i) => {
-                let key = &self.model.entries[i].key;
-                self.loads.update(|m| {
-                    m.remove(key);
-                });
-            }
-            None => self.engine.retry(),
-        }
-    }
-
-    pub(super) fn is_selected(&self, key: &K) -> bool {
-        match &self.multi {
-            Some(multi) => multi.contains(key),
-            None => self.selected.with(|s| s.as_ref() == Some(key)),
+        match note.and_then(|i| self.model.entries[i].parent) {
+            Some(branch) => self.items.drop_load(branch),
+            None => self.items.retry(),
         }
     }
 
@@ -656,50 +539,39 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
         if !entries[i].enabled {
             return;
         }
-        let key = entries[i].key.clone();
         let range = modifiers.contains(Modifiers::SHIFT);
         let toggle = modifiers.contains(Modifiers::CTRL);
-        let from = self.anchor.as_ref().and_then(|k| self.row_position(k));
-        if let Some(multi) = &mut self.multi {
-            if range && let Some(from) = from {
-                let flat = &self.model.flat;
-                let keys = flat[from.min(pos)..=from.max(pos)]
+        let from = self.anchor.and_then(|k| self.row_position(k));
+        let keys = from
+            .filter(|_| range && self.items.is_multiple())
+            .map(|from| {
+                self.model.flat[from.min(pos)..=from.max(pos)]
                     .iter()
-                    .map(|&i| &entries[i])
-                    .filter(|e| e.enabled)
-                    .map(|e| e.key.clone());
-                multi.extend(keys, !toggle);
-            } else if toggle {
-                multi.toggle(key.clone());
-            } else {
-                multi.set_only(key.clone());
-            }
-        }
+                    .copied()
+                    .filter(|&i| entries[i].enabled)
+                    .collect::<Vec<_>>()
+            });
         if !range || self.anchor.is_none() {
-            self.anchor = Some(key.clone());
+            self.anchor = Some(i);
         }
-        self.selected.set(Some(key));
+        self.items.select(i, toggle, keys.as_deref());
     }
 
     fn activate(&mut self, i: usize) {
-        let e = &self.model.entries[i];
-        if e.enabled
-            && let Some(f) = &mut self.config.on_activate
-        {
-            f(&e.key);
+        if self.model.entries[i].enabled {
+            self.items.activate(i);
         }
     }
 
-    pub(super) fn row(&self, i: usize) -> TreeRow<K> {
+    pub(super) fn row(&self, i: usize) -> RowData {
         let e = &self.model.entries[i];
         let checks = self.has_checks();
-        TreeRow {
-            key: e.key.clone(),
+        RowData {
             label: e.label.clone(),
             depth: e.depth,
             branch: e.branch(i),
-            current: self.current.as_ref() == Some(&e.key),
-            selected: self.is_selected(&e.key),
+            current: self.current == Some(i),
+            selected: self.items.is_selected(i),
             expanded: e.open,
             disabled: !e.enabled,
             loading: e.loading,
@@ -792,7 +664,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
     }
 
     pub(super) fn font(&self, theme: &Theme, depth: usize) -> FontSpec {
-        let weight: FontWeight = if self.config.group_roots && depth == 0 {
+        let weight: FontWeight = if self.options.group_roots && depth == 0 {
             theme.typography.label.weight
         } else {
             theme.typography.body.weight
@@ -805,9 +677,17 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
 
     /// Mounts the views of the rows in sight and fits their labels.
     fn place(&mut self, cx: &mut TreeLayoutCx<'_>, bounds: Rect) {
-        let mut fitted = std::mem::take(&mut self.fitted);
         let theme = *cx.theme();
-        let views = self.config.render.is_some() || self.config.trailing.is_some();
+        let views = self.options.has_row || self.options.has_trailing;
+        // Without views of its own a row only has its label to shorten, which a
+        // new selection or a scroll within the same rows leaves as it is.
+        let size = f64::from(theme.typography.body.size);
+        let placed = (self.range(), bounds.width(), size, self.geo);
+        if !views && self.placed.as_ref() == Some(&placed) {
+            return;
+        }
+        self.placed = Some(placed);
+        let mut fitted = std::mem::take(&mut self.fitted);
         let mut realized = HashMap::new();
         let mut ids = Vec::new();
         for pos in self.range() {
@@ -822,18 +702,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
             let mut label = parts.label;
             if views {
                 let row = self.row(i);
-                let mounted = match self.mounted.remove(&row.key) {
+                let mounted = match self.mounted.remove(&i) {
                     Some(mounted) if mounted.row == row => mounted,
                     _ => {
-                        let mut mount = |render: &Option<super::RowBuilder<K>>| {
-                            render.as_ref().map(|render| {
-                                cx.mount_child(|| render(row.clone()).enabled(!row.disabled))
-                            })
-                        };
+                        let (content, trailing) = self.items.views(cx, i, &row);
                         Mounted {
-                            content: mount(&self.config.render),
-                            trailing: mount(&self.config.trailing),
-                            row: row.clone(),
+                            row,
+                            content,
+                            trailing,
                         }
                     }
                 };
@@ -853,12 +729,11 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
                 }
                 ids.extend(mounted.content);
                 ids.extend(mounted.trailing);
-                realized.insert(row.key.clone(), mounted);
+                realized.insert(i, mounted);
             }
-            if self.config.render.is_none() {
+            if !self.options.has_row {
                 let e = &self.model.entries[i];
                 let font = self.font(&theme, e.depth);
-                let size = f64::from(theme.typography.body.size);
                 let width = label.width();
                 let fit = fitted.remove(&i).filter(|f| {
                     f.width == width
@@ -900,7 +775,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
     }
 
     fn key_down(&mut self, key: Key, modifiers: Modifiers) -> bool {
-        let Some(mut p) = self.current.as_ref().and_then(|k| self.row_position(k)) else {
+        let Some(mut p) = self.current.and_then(|i| self.row_position(i)) else {
             let failed = matches!(self.footer, Some(Note::Failed(_)));
             if failed && matches!(key, Key::Enter | Key::Space) {
                 self.retry(None);
@@ -952,10 +827,10 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
                 _ => return false,
             }
         }
-        self.current = Some(self.model.entries[self.model.flat[p]].key.clone());
-        if by.is_some() && self.multi.is_some() && modifiers.contains(Modifiers::SHIFT) {
+        self.current = Some(self.model.flat[p]);
+        if by.is_some() && self.items.is_multiple() && modifiers.contains(Modifiers::SHIFT) {
             if self.anchor.is_none() {
-                self.anchor = Some(self.model.entries[self.model.flat[from]].key.clone());
+                self.anchor = Some(self.model.flat[from]);
             }
             self.select(p, modifiers);
         }
@@ -964,7 +839,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
     }
 }
 
-impl<T: 'static, K: Clone + Eq + Hash + 'static> Widget for TreeWidget<T, K> {
+impl Widget for TreeWidget {
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
     }
@@ -973,6 +848,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Widget for TreeWidget<T, K> {
     }
     fn localization_changed(&mut self, localization: &Localization) {
         self.strings = Strings::new(localization);
+        self.retry_size = 0.;
     }
     fn child_clip(&self, b: Rect, _: usize) -> Option<ChildClip> {
         Some(ChildClip::rect(b.inset(-1.)))
@@ -993,15 +869,18 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Widget for TreeWidget<T, K> {
     }
 
     fn measure(&mut self, cx: &mut TreeLayoutCx<'_>, _: &[NodeId], c: BoxConstraints) -> Size {
-        self.geo = Geo::new(cx.theme(), self.config.row_height);
+        self.geo = Geo::new(cx.theme(), self.options.row_height);
         c.constrain(UNBOUNDED)
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, _: &[NodeId], bounds: Rect) {
-        self.geo = Geo::new(cx.theme(), self.config.row_height);
+        self.geo = Geo::new(cx.theme(), self.options.row_height);
         self.height = bounds.height();
         let size = f64::from(cx.theme().typography.body.size);
-        self.retry_width = cx.measure_text(&self.strings.retry, size).width;
+        if self.retry_size != size {
+            self.retry_size = size;
+            self.retry_width = cx.measure_text(&self.strings.retry, size).width;
+        }
         let mut offset = Point::new(0., self.scroll);
         self.link.restore(&mut offset);
         let max = self.max_offset();
@@ -1011,11 +890,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Widget for TreeWidget<T, K> {
             .link
             .requested(Point::new(0., self.scroll), max, |reveal| match reveal {
                 Reveal::Key(key) => {
-                    let pos = self
-                        .model
-                        .index
-                        .get(key.get::<K>()?)
-                        .and_then(|i| self.model.flat.binary_search(i).ok())?;
+                    let i = self.items.position(key)?;
+                    let pos = self.model.flat.binary_search(&i).ok()?;
                     let groups = self.model.dividers.partition_point(|&d| d <= pos);
                     let top =
                         self.geo.inset + pos as f64 * self.geo.row + groups as f64 * self.geo.gap;
@@ -1038,8 +914,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Widget for TreeWidget<T, K> {
             }
         }
         self.link.publish(Point::new(0., self.scroll), max);
-        if self.engine.has_more() && self.range().end >= self.model.flat.len() {
-            self.engine.load_more();
+        if self.items.has_more() && self.range().end >= self.model.flat.len() {
+            self.items.load_more();
         }
     }
 
@@ -1125,17 +1001,17 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Widget for TreeWidget<T, K> {
                 }
                 let (branch, open) = (e.branch(i), e.open);
                 let parts = self.parts(b, p, e.depth, e.icon.is_some());
-                self.current = Some(e.key.clone());
+                self.current = Some(i);
                 if parts.arrow.contains(pos) && branch {
                     self.set_open(i, !open);
                 } else if parts.check.contains(pos) {
                     self.toggle_check(i);
                 } else {
                     self.select(p, modifiers);
-                    if self.config.toggle_on_label_click {
+                    if self.options.toggle_on_label_click {
                         self.toggle_check(i);
                     }
-                    let clicks = if self.config.activate_on_click { 1 } else { 2 };
+                    let clicks = if self.options.activate_on_click { 1 } else { 2 };
                     if click_count == clicks {
                         self.activate(i);
                     }
@@ -1158,7 +1034,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Widget for TreeWidget<T, K> {
     #[cfg(feature = "a11y")]
     fn accessibility(&self, _: Rect, _: NodeFlags) -> Option<sagui_core::accesskit::Node> {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Tree);
-        if self.multi.is_some() {
+        if self.items.is_multiple() {
             node.set_multiselectable();
         }
         Some(node)
@@ -1222,7 +1098,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Widget for TreeWidget<T, K> {
                 if let Ok(pos) = self.model.flat.binary_search(&i) {
                     self.select(pos, Modifiers::empty());
                 }
-                if self.config.activate_on_click {
+                if self.options.activate_on_click {
                     self.activate(i);
                 }
             }

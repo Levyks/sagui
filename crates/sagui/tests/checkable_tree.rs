@@ -455,6 +455,24 @@ fn filter_shows_matches_and_ancestors_and_restores_what_was_open() {
 }
 
 #[test]
+fn a_match_with_no_match_below_it_starts_closed_and_opens_to_all_it_holds() {
+    let query = signal(String::new());
+    let expanded = signal(HashSet::from([1]));
+    let mut ui = TestApp::builder()
+        .size(400, 400)
+        .mount(|| model(signal(items())).expanded(expanded).filter_text(query));
+    query.set("configuration".into());
+    ui.pump_frame();
+    assert_eq!(labels(&mut ui), ["Zeus NG", "Configuration"]);
+    ui.tree_item("Configuration").expand();
+    assert_eq!(
+        labels(&mut ui),
+        ["Zeus NG", "Configuration", "Write parameters", "Read"]
+    );
+    assert_eq!(expanded.get(), HashSet::from([1]));
+}
+
+#[test]
 fn filter_text_ignores_case_and_accents() {
     let query = signal("configuracao".to_string());
     let mut ui = TestApp::builder().mount(|| {
@@ -905,4 +923,69 @@ fn selected_rows_can_be_a_vec_in_the_order_of_choice() {
     ui.click_at(odin);
     ui.click_at_with_modifiers(configuration, Modifiers::CTRL);
     assert_eq!(many.get(), [7, 2]);
+}
+
+/// Positions across and down.
+type Marks = Vec<(f64, f64)>;
+
+/// Where each connector stops, as `(right end, height)`, and the left edge of
+/// each check box.
+fn connectors(ui: &sagui::headless::TestHarness) -> (Marks, Marks) {
+    use sagui_core::render::{PathOp, RenderCommand};
+    let theme = Theme::indigo();
+    let (mut ends, mut boxes) = (Vec::new(), Vec::new());
+    for command in ui.commands() {
+        match command {
+            RenderCommand::StrokePath { path, brush, .. }
+                if *brush == theme.colors.tree_line.into() =>
+            {
+                let mut from = Point::ZERO;
+                for op in &path.ops {
+                    match *op {
+                        PathOp::MoveTo(p) | PathOp::QuadTo(_, p) => from = p,
+                        PathOp::LineTo(p) => {
+                            if p.y == from.y && p.x > from.x {
+                                ends.push((p.x, p.y));
+                            }
+                            from = p;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            RenderCommand::StrokeRoundedRect { rect, .. }
+                if rect.rect().width() == f64::from(theme.check.size) =>
+            {
+                boxes.push((rect.rect().x0, rect.rect().center().y));
+            }
+            _ => {}
+        }
+    }
+    (ends, boxes)
+}
+
+#[test]
+fn connectors_reach_the_check_box_of_a_leaf_and_stop_before_a_chevron() {
+    let ui = TestApp::builder().size(400, 300).mount(|| {
+        model(signal(items()))
+            .checkboxes()
+            .expanded(signal(HashSet::from([1])))
+    });
+    let (ends, boxes) = connectors(&ui);
+    let at = |list: &[(f64, f64)], y: f64| {
+        list.iter()
+            .find(|item| (item.1 - y).abs() <= 1.)
+            .map(|item| item.0)
+    };
+    // Rows: Zeus, Configuration (a branch), Diagnostics, Locked, Odin.
+    let row = |name: f64| 4. + 32. * name + 16.;
+    for leaf in [row(2.), row(3.)] {
+        let (end, check) = (at(&ends, leaf).unwrap(), at(&boxes, leaf).unwrap());
+        assert!((check - end - 4.).abs() <= 1., "{end} against {check}");
+    }
+    // The chevron's left edge is a quarter of the icon left of its centre.
+    let (branch, leaf) = (at(&ends, row(1.)).unwrap(), at(&ends, row(2.)).unwrap());
+    let chevron = 4. + 4. + 24. + 12. - 4.;
+    assert!((2. ..=4.).contains(&(chevron - branch)), "{branch}");
+    assert!(leaf > branch);
 }

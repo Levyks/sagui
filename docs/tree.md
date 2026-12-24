@@ -32,7 +32,7 @@ Keys must be unique throughout the tree and stable across reorders. A model can 
 
 ## Filtering
 
-`.filter_text(query)` shows the labels that contain the text, ignoring case and accents, with their ancestors. `.filter(|item| ..)` does the same with your own rule, and tracks the signals it reads. While a filter hides something, branches above a match are open. `expanded` is not written, so clearing the filter brings back exactly what was open. A matching branch with no match below it shows no children.
+`.filter_text(query)` shows the labels that contain the text, ignoring case and accents, with their ancestors. `.filter(|item| ..)` does the same with your own rule, and tracks the signals it reads. While a filter hides something, branches above a match are open. `expanded` is not written, so clearing the filter brings back exactly what was open. A matching branch with no match below it starts closed, and opening it shows all of its children.
 
 A parent's check box still stands for all of its descendants, hidden ones included. `.check_visible_only()` changes only the leaves on screen. A matching group with nothing matching below it stands for all of them.
 

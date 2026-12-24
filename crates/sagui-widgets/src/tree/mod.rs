@@ -1,9 +1,11 @@
 //! Keyed, virtualized tree. The check model stores branch intent separately
 //! from derived state, so unseen descendants can inherit an earlier gesture.
 //!
-//! `model` turns the source into entries and visible rows, `widget` handles
-//! state and input, `paint` draws and describes them.
+//! `items` is the only part compiled for each item and key type: it walks the
+//! source and reads and writes what is keyed. `model` holds the entries and
+//! visible rows, `widget` handles state and input, `paint` draws and describes.
 
+mod items;
 mod model;
 mod paint;
 mod widget;
@@ -194,6 +196,26 @@ impl<T, K: Eq + Hash> TreeLoad<T, K> {
     }
 }
 
+/// What the widget needs to know besides the items themselves.
+struct Options {
+    behavior: CheckBehavior,
+    check_visible_only: bool,
+    activate_on_click: bool,
+    toggle_on_label_click: bool,
+    on_source_change: ScrollBehavior,
+    scroll_handle: Option<ScrollHandle>,
+    filter_text: Option<ReactiveProp<String>>,
+    row_height: Option<f64>,
+    lines: bool,
+    group_roots: bool,
+    has_checks: bool,
+    /// The marks come from `check_state`.
+    custom_marks: bool,
+    has_filter: bool,
+    has_row: bool,
+    has_trailing: bool,
+}
+
 /// A keyed tree of rows. Create one with [`tree`].
 pub struct Tree<T: 'static, K: 'static> {
     modifiers: Modifiers,
@@ -309,8 +331,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     }
 
     /// Shows only the items `keep` accepts, and their ancestors, which open
-    /// while the filter lasts. `expanded` is not written, so what was open comes
-    /// back when every item is accepted again. Signals read by `keep` are
+    /// while the filter lasts. A matching branch with no match below it starts
+    /// closed and opens to all it holds. `expanded` is not written, so what was
+    /// open comes back when every item is accepted again. Signals read by `keep` are
     /// tracked. Hidden rows keep their checks and still count for their parents.
     /// Items of a lazy branch that is not loaded are not searched.
     pub fn filter(mut self, keep: impl Fn(&T) -> bool + 'static) -> Self {
@@ -494,7 +517,25 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Tree<T, K> {
             let key = self.key.clone();
             let engine = Engine::new(source, move |item| key(item));
             engine.start();
-            widget::insert(self, engine, tree, modifiers)
+            let options = Options {
+                behavior: self.behavior,
+                check_visible_only: self.check_visible_only,
+                activate_on_click: self.activate_on_click,
+                toggle_on_label_click: self.toggle_on_label_click,
+                on_source_change: self.on_source_change,
+                scroll_handle: self.scroll_handle,
+                filter_text: self.filter_text.take(),
+                row_height: self.row_height,
+                lines: self.lines,
+                group_roots: self.group_roots,
+                has_checks: self.checked.is_some() || self.check_state.is_some(),
+                custom_marks: self.check_state.is_some(),
+                has_filter: self.filter.is_some(),
+                has_row: self.render.is_some(),
+                has_trailing: self.trailing.is_some(),
+            };
+            let items = Box::new(items::Keyed::new(self, engine));
+            widget::insert(options, items, tree, modifiers)
         })
     }
 }
