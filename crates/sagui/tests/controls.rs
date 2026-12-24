@@ -686,3 +686,37 @@ fn markup_runs_share_one_baseline() {
     };
     assert_eq!(top("code") - top("text "), 3.0);
 }
+
+#[test]
+fn layers_place_each_child_by_its_alignment() {
+    let mut ui = TestApp::builder().size(300, 200).mount(|| {
+        col![stack![
+            button("Below").size(200.0, 100.0),
+            button("Middle")
+                .h_align(Alignment::Center)
+                .v_align(Alignment::Center),
+            button("Corner")
+                .h_align(Alignment::End)
+                .v_align(Alignment::End),
+            button("Full"),
+        ]]
+        .align(Alignment::Start)
+    });
+    let below = ui.button("Below").bounds();
+    let middle = ui.button("Middle").bounds();
+    let corner = ui.button("Corner").bounds();
+    assert!(
+        middle.width() < 100.0 && middle.height() < 50.0,
+        "{middle:?}"
+    );
+    assert!(
+        (middle.center().x - below.center().x).abs() < 1.0,
+        "{middle:?}"
+    );
+    assert!(
+        (middle.center().y - below.center().y).abs() < 1.0,
+        "{middle:?}"
+    );
+    assert_eq!((corner.x1, corner.y1), (below.x1, below.y1));
+    assert_eq!(ui.button("Full").bounds(), below);
+}

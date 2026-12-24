@@ -326,11 +326,14 @@ impl<C: ViewTuple> Layers<C> {
 impl<C: ViewTuple> View for Layers<C> {
     fn build(self, tree: &mut UiTree) -> NodeId {
         let ids = self.children.build_all(tree);
-        let id = tree.insert_widget(LayerPanel, ids);
+        let id = tree.insert_widget(LayerPanel::default(), ids);
         self.modifiers.apply(tree, id)
     }
 }
-struct LayerPanel;
+#[derive(Default)]
+struct LayerPanel {
+    sizes: Vec<Size>,
+}
 impl Widget for LayerPanel {
     fn measure(
         &mut self,
@@ -339,12 +342,37 @@ impl Widget for LayerPanel {
         c: BoxConstraints,
     ) -> Size {
         let mut size = Size::ZERO;
+        self.sizes.clear();
         for &child in children {
             let child = cx.measure_child(child, BoxConstraints::loose(c.max));
+            self.sizes.push(child);
             size.width = size.width.max(child.width);
             size.height = size.height.max(child.height);
         }
         c.constrain(size)
+    }
+    /// Every child gets the whole area, except along an axis it is aligned on,
+    /// where it keeps its own size and takes that side.
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        let place = |align, start: f64, end: f64, own: f64| {
+            let own = own.min(end - start);
+            match align {
+                Alignment::Stretch => (start, end),
+                Alignment::Start => (start, start + own),
+                Alignment::Center => {
+                    let from = start + (end - start - own) * 0.5;
+                    (from, from + own)
+                }
+                Alignment::End => (end - own, end),
+            }
+        };
+        for (index, &child) in children.iter().enumerate() {
+            let own = self.sizes.get(index).copied().unwrap_or(Size::ZERO);
+            let (h, v) = cx.alignment(child);
+            let (x0, x1) = place(h, bounds.x0, bounds.x1, own.width);
+            let (y0, y1) = place(v, bounds.y0, bounds.y1, own.height);
+            cx.arrange_child(child, Rect::new(x0, y0, x1, y1));
+        }
     }
     fn paint(&self, _: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {}
     fn hit_test_visible(&self) -> bool {
