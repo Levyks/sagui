@@ -7,9 +7,8 @@ mod input;
 mod layout;
 mod native;
 mod overlay;
-mod press;
-pub(crate) use press::Press;
 mod paint;
+mod press;
 mod tooltip;
 pub(crate) use drag::DragProps;
 pub use drag::DragSource;
@@ -1049,7 +1048,7 @@ pub struct UiTree {
     /// The last button pressed, until it is released.
     press: Option<press::Press>,
     /// The press before, and the click it counted as.
-    last_click: Option<(press::Press, u8)>,
+    last_click: Option<(NodeId, Option<NodeId>, u8)>,
     /// Where the pointer was last seen.
     pointer: Point,
     /// The last [`Event::PointerMove`] was where the pointer already was.
@@ -1063,7 +1062,7 @@ pub struct UiTree {
     /// [`TreeLayoutCx::measure_in_line`].
     in_line: bool,
     /// Where a finger rests and since when its long press is due.
-    long_press: Option<(press::Press, Option<web_time::Duration>)>,
+    long_press: Option<(Point, Option<web_time::Duration>)>,
     /// The node files hovering over the window would go to.
     file_target: Option<NodeId>,
     /// Set once something asks for drag and drop.
