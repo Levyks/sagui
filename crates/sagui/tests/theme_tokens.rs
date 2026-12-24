@@ -338,9 +338,6 @@ fn cases() -> Vec<Case> {
                 markup_text_block(vec![Run::new("some "), Run::new("bold").bold()]),
             ))
         }),
-        plain("syntax_viewer (highlighting is its own palette)", || {
-            syntax_viewer("plain")
-        }),
         plain("glyph, prompt_icon, icon", || {
             vstack((
                 glyph(GlyphKind::ChevronDown),

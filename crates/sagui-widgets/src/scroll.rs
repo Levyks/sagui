@@ -287,7 +287,7 @@ pub(crate) enum ScrollAxis {
 }
 
 /// Reusable scrollbar state + hit-testing + painting shared by `ScrollViewer`,
-/// `List`, `Tree`, `Table`, `SyntaxViewer`, and `MultiLineTextBox`.
+/// `List`, `Tree`, `Table`, and the multi-line text boxes.
 ///
 /// The bar hugs the right edge (vertical) or bottom edge (horizontal) of the
 /// `track_bounds` passed to each call; the track length along the axis is also the

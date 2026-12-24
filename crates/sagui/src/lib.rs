@@ -175,26 +175,26 @@ pub mod prelude {
         GlyphKind, GridCellExt, GridLength, ImageFit, ImageOrientation, ItemsPresenterMode,
         MenuItem, MessageButton, MessageButtonRole, NavItem, PaneDisplayMode, PopupPlacement,
         PromptIconKind, Run, ScrollBarVisibility, SimpleDate, Stretch, StretchDirection,
-        SyntaxLanguage, TabPlacement, TextAlignment, TextTrimming, TextWrapping, ToolTipPlacement,
-        WriteableBitmap, access_text, adorner_layer, border, busy_indicator, button, button_group,
-        calendar, canvas, card, checkbox, color_picker, context_menu, custom_paint, date_picker,
-        decode_bmp, dock_panel, drop_down_button, dyn_view, either, expander, file_dialog_view,
-        for_each, for_each_keyed, glyph, group_box, hseparator, hsplitter, hsplitter_lengths,
-        hstack, image_view, items_control, label, localized_button, markup_text_block, menu_bar,
+        TabPlacement, TextAlignment, TextTrimming, TextWrapping, ToolTipPlacement, WriteableBitmap,
+        access_text, adorner_layer, border, busy_indicator, button, button_group, calendar, canvas,
+        card, checkbox, color_picker, context_menu, custom_paint, date_picker, decode_bmp,
+        dock_panel, drop_down_button, dyn_view, either, expander, file_dialog_view, for_each,
+        for_each_keyed, glyph, group_box, hseparator, hsplitter, hsplitter_lengths, hstack,
+        image_view, items_control, label, localized_button, markup_text_block, menu_bar,
         message_box_view, multi_line_text_box, nav_factory_item, nav_item, navigation_view,
         numeric_up_down, orient_image, password_box, path_shape, popup, progress_bar,
         progress_ring, prompt_icon, radio_button, repeat_button, scroll_viewer, segmented,
         shadow_decorator, shape_ellipse, shape_line, shape_rect, show, slider, split_button,
-        syntax_viewer, tab_control, tab_factory_item, tab_item, text_block, text_box, toast_host,
-        toggle_button, toggle_switch, tool_bar, tool_bar_host, tooltip, transition_content,
-        uniform_grid, viewbox, vseparator, vsplitter, vsplitter_lengths, vstack, window_drag_area,
-        wrap_panel,
+        tab_control, tab_factory_item, tab_item, text_block, text_box, toast_host, toggle_button,
+        toggle_switch, tool_bar, tool_bar_host, tooltip, transition_content, uniform_grid, viewbox,
+        vseparator, vsplitter, vsplitter_lengths, vstack, window_drag_area, wrap_panel,
     };
     pub use sagui_widgets::{
         CellEditor, Column, Table, TableSelection, TableState, table, table_state,
     };
     pub use sagui_widgets::{CheckBehavior, CheckSet, CheckState, Tree, TreeLoad, TreeRow, tree};
     pub use sagui_widgets::{Choice, OptionState, Select, select, select_of};
+    pub use sagui_widgets::{CodeBox, IntoCode, code_box, syntax};
     pub use sagui_widgets::{Dialog, dialog};
     pub use sagui_widgets::{DialogButtons, dialog_buttons};
     pub use sagui_widgets::{DropEdge, drop_edge, paint_drop_mark};
@@ -211,6 +211,7 @@ pub mod prelude {
     pub use sagui_widgets::{ScrollHandle, scroll_handle};
     pub use sagui_widgets::{Skeleton, skeleton, skeleton_text};
     pub use sagui_widgets::{TabDrag, TabLink, TabMove, tab_link};
+    pub use sagui_widgets::{TextHandle, text_handle};
     pub use sagui_widgets::{ToastId, ToastRef, Toasts, toasts};
     pub use sagui_widgets::{VirtualGrid, VirtualList, virtual_grid, virtual_list};
     pub use sagui_widgets::{badge, count_pill, icon_button, radio_group, range_slider};

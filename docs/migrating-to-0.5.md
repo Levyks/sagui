@@ -39,8 +39,13 @@ For an application on 0.4.1. Read the checklist, then search [the table](#compil
 | `MenuItem::Action { … }` pattern | add `..`; new `danger`, and `icon` is an `ItemIcon` |
 | `number_input(…).on_change` | the closure takes the value's own type |
 | `PaneDisplayMode::Top` | removed, it did nothing; use `Auto` or `Left` |
+| `multi_line_text_box(…).language(…)`, `.line_numbers(…)` | [`code_box`](#code) |
 | `sagui_widgets::metrics` | `theme.metrics`, `theme.typography` |
 | `segmented_control`, `SegmentedControl` | [`segmented`](#segmented) |
+| `syntax_viewer`, `SyntaxViewer` | [`code_box`](#code) |
+| `SyntaxLanguage` | the constants of [`syntax`](#code), such as `syntax::JSON` |
+| `Token::len`, `Token::end()`, char positions | `Token` has `start` and `end`, in bytes within the line |
+| `tokenize(language, text)` | `Language::highlight(line, state, &mut tokens)`, one line at a time |
 | `Select::selection` | `.selected` |
 | `Table::column(title, f)` | `.columns([Column::computed(title, f)])` |
 | `Table::column_text(title, f)` | `.columns([Column::text(title, f)])` |
@@ -226,6 +231,58 @@ fn view_switch(period: Signal<usize>) -> impl View {
 ```
 
 The value is any `Clone + PartialEq + Default` type, not only a position. Without `.label(…)` the segments show no text.
+
+## Code
+
+`multi_line_text_box` is now a plain text field. Code, edited or only shown, is a `code_box`.
+
+```text
+syntax_viewer(source)
+```
+
+```rust
+fn viewer(source: Signal<String>) -> impl View {
+    // Read-only, because what a closure returns cannot be written back. The default
+    // language is now none, so name Rust.
+    code_box(move || source.get()).language(syntax::RUST)
+}
+```
+
+```text
+multi_line_text_box(source)
+    .language(SyntaxLanguage::Json)
+    .line_numbers(true)
+```
+
+```rust
+fn editor(source: Signal<String>) -> impl View {
+    // Line numbers are on unless you turn them off.
+    code_box(source).language(syntax::JSON)
+}
+```
+
+```text
+multi_line_text_box(source)
+    .language(SyntaxLanguage::Xml)
+    .read_only(true)
+```
+
+```rust
+fn read_only(source: Signal<String>) -> impl View {
+    code_box(source)
+        .language(syntax::XML)
+        .line_numbers(false)
+        .highlight_placeholders(true)
+        .read_only(true)
+}
+```
+
+What differs:
+
+- The default language is `syntax::PLAIN`. `syntax_viewer` defaulted to Rust.
+- `{{name}}` is coloured only with `.highlight_placeholders(true)`.
+- `.size(…)` and `.font_size(…)` take numbers. For a size that changes, use `.frame_width(…)` and `.frame_height(…)`.
+- A language is a value, and an application can write [its own](forms.md#your-own-language).
 
 ## Number input and validation
 

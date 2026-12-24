@@ -1221,6 +1221,44 @@ fn fields_accessibility() {
     assert_eq!(text.get(), "two\nlines");
 }
 
+// code
+
+fn code(source: RwSignal<String>) -> TestApp {
+    mount(move || {
+        vstack((
+            code_box(source)
+                .frame_height(80.0)
+                .accessible_label("Source"),
+            code_box("fn main() {}")
+                .frame_height(80.0)
+                .accessible_label("Shown"),
+        ))
+    })
+}
+
+fn code_keyboard() {
+    let source = signal(String::from("a"));
+    let mut ui = code(source);
+    tab_to(&mut ui, Role::MultilineTextInput, "Source");
+    keys(&mut ui, &[Key::End, Key::Enter]);
+    ui.type_text("b");
+    assert_eq!(source.get(), "a\nb");
+    // Like the text area: Enter stays in it, Tab goes on.
+    key(&mut ui, Key::Tab);
+    expect_focus(&ui, Role::MultilineTextInput, "Shown");
+    walk("code", &mut code(source));
+}
+
+fn code_accessibility() {
+    let source = signal(String::new());
+    let mut ui = code(source);
+    named("code", &ui);
+    set_text(&mut ui, Role::MultilineTextInput, "Source", "two\nlines");
+    assert_eq!(source.get(), "two\nlines");
+    let shown = get(&ui, Role::MultilineTextInput, "Shown");
+    assert_eq!(shown.value(), Some("fn main() {}"));
+}
+
 // forms
 
 fn asked_for(name: RwSignal<String>, log: &Log) -> TestApp {
@@ -2059,6 +2097,7 @@ fn disabled_controls() -> Vec<(&'static str, TestApp)> {
         "text_box": text_box(text).clearable(true).enabled(false),
         "password_box": password_box(text).enabled(false),
         "multi_line_text_box": multi_line_text_box(text).frame_height(60.0).enabled(false),
+        "code_box": code_box(text).frame_height(60.0).enabled(false),
         "form": form((text_box(text), submit_button("Send"))).enabled(false),
         "select": select(signal(texts()), |s| s.clone()).enabled(false),
         "color_picker": color_picker(signal(Color::rgb(1, 2, 3))).enabled(false),
@@ -2203,6 +2242,7 @@ table_of_controls! {
         "tab_link";
     fields_keyboard, fields_accessibility:
         "numeric_up_down" "text_box" "password_box" "multi_line_text_box";
+    code_keyboard, code_accessibility: "code_box";
     form_keyboard, form_accessibility:
         "form" "field" "form_field" "submit_button" "reset_button";
     select_keyboard, select_accessibility: "select";
@@ -2242,7 +2282,6 @@ const NOT_DRIVEN: &[(&str, &str)] = &[
     ("text_block", "shows only"),
     ("markup_text_block", "shows only"),
     ("access_text", "shows only"),
-    ("syntax_viewer", "shows only"),
     ("glyph", "shows only"),
     ("prompt_icon", "shows only"),
     ("icon", "shows only"),
@@ -2285,7 +2324,8 @@ const NOT_DRIVEN: &[(&str, &str)] = &[
     ("decode_bmp", "a helper"),
     ("orient_image", "a helper"),
     ("token_color", "a helper"),
-    ("tokenize", "a helper"),
+    ("syntax", "the module of the languages"),
+    ("text_handle", "drives a text box, which has its own row"),
 ];
 
 /// Every lower case name that the widgets crate exports from its root, and that

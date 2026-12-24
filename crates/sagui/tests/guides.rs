@@ -422,3 +422,52 @@ mod suggestions {
         let _ui = sagui::headless::TestApp::builder().mount(|| address(signal(String::new())));
     }
 }
+
+/// docs/forms.md
+mod own_language {
+    use sagui::prelude::syntax::{CLike, Language, LineState, Quote, Token, TokenKind};
+    use sagui::prelude::*;
+
+    /// `# comments`, `[section]` headers and `key = value`.
+    fn ini(line: &str, state: LineState, out: &mut Vec<Token>) -> LineState {
+        let text = line.trim_start();
+        let start = line.len() - text.len();
+        if text.starts_with('#') {
+            out.push(Token::new(start..line.len(), TokenKind::Comment));
+        } else if text.starts_with('[') {
+            out.push(Token::new(start..line.len(), TokenKind::TypeName));
+        } else if let Some(equals) = line.find('=') {
+            out.push(Token::new(start..equals, TokenKind::AttrName));
+            out.push(Token::new(equals + 1..line.len(), TokenKind::StringLit));
+        }
+        state
+    }
+
+    const INI: Language = Language::new("ini", ini);
+
+    static SQL_RULES: CLike = CLike {
+        keywords: &["from", "select", "where"],
+        line_comment: Some("--"),
+        block_comment: Some(("/*", "*/")),
+        quotes: &[Quote::new("'", "'").doubled()],
+        ..CLike::EMPTY
+    };
+
+    const SQL: Language = Language::c_like("sql", &SQL_RULES);
+
+    fn settings(text: Signal<String>) -> impl View {
+        code_box(text).language(INI)
+    }
+
+    fn query() -> impl View {
+        code_box("select name from users -- all of them").language(SQL)
+    }
+
+    #[test]
+    fn both_show_their_text() {
+        let text = signal(String::from("[a]\nb = 1"));
+        let mut ui = sagui::headless::TestApp::new(vstack((settings(text), query())));
+        ui.expect_text("[a]");
+        ui.expect_text("select");
+    }
+}
