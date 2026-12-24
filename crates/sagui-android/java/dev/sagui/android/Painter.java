@@ -36,6 +36,19 @@ final class Painter {
         stroke.setStrokeMiter(4);
     }
 
+    /**
+     * A frame drawn into memory, as red, green, blue and opacity. For the inspector, so
+     * called from Rust in debug builds only.
+     */
+    static byte[] picture(ByteBuffer commands, int width, int height) {
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        new Painter().draw(new Canvas(bitmap), commands);
+        byte[] bytes = new byte[width * height * 4];
+        bitmap.copyPixelsToBuffer(ByteBuffer.wrap(bytes));
+        bitmap.recycle();
+        return bytes;
+    }
+
     void draw(Canvas canvas, ByteBuffer commands) {
         in = commands.order(ByteOrder.nativeOrder());
         // Fonts may have been defined since.

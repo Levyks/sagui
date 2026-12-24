@@ -2,7 +2,7 @@
 
 ## After 0.5.0
 
-- `sagui-inspect`, an inspector like the developer tools of a browser: pick a widget in the running application, see the line of code that made it and why it has its size, and find text that is cut off, controls that are covered and other problems. It has a window (Ctrl+Shift+I), commands, and an MCP server for AI agents. It also looks into pages in a browser, with `sagui-inspect web`. Turn it on with the feature `inspect`; release builds contain none of it. See [Inspector](docs/inspector.md).
+- `sagui-inspect`, an inspector like the developer tools of a browser: pick a widget in the running application, see the line of code that made it and why it has its size, and find text that is cut off, controls that are covered and other problems. It has a window (Ctrl+Shift+I), commands, and an MCP server for AI agents. It also looks into pages in a browser, with `sagui-inspect web`, and applications on Android, with `sagui-inspect android`. Turn it on with the feature `inspect`; release builds contain none of it. See [Inspector](docs/inspector.md).
 
 ## 0.5.0
 

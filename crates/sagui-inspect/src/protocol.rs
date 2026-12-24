@@ -280,6 +280,17 @@ pub struct Card {
     /// Where the application was started, which its source lines are often relative to.
     #[serde(default)]
     pub dir: String,
+    /// The Android device it runs on. The port leads there through adb.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<Device>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Device {
+    /// As `adb devices` lists it.
+    pub serial: String,
+    /// The process id on the device.
+    pub pid: u32,
 }
 
 /// The first message of a page in a browser, to the bridge that `sagui-inspect web` starts.
@@ -291,6 +302,9 @@ pub struct Page {
     /// The title of the application.
     pub app: String,
 }
+
+/// The name of the socket of an application on an Android device, before its process id.
+pub const DEVICE_SOCKET: &str = "sagui-inspect-";
 
 /// What the address of a page carries after `#`, before the port, a dot and the token.
 pub const PAGE_KEY: &str = "sagui-inspect=";

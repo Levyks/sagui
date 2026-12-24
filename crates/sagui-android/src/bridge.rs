@@ -92,6 +92,29 @@ fn wake() {
     });
 }
 
+/// Draws a frame into memory instead of the view.
+#[cfg(all(feature = "inspect", debug_assertions))]
+fn picture(words: &[u32], width: u32, height: u32) -> Option<Vec<u8>> {
+    java(|env, _| {
+        // SAFETY: the words outlive the call, which reads them and keeps nothing.
+        let commands =
+            unsafe { env.new_direct_byte_buffer(words.as_ptr() as *mut u8, size_of_val(words))? };
+        // Not in `Sagui`, which release builds keep whole.
+        let painter = env.find_class(jni_str!("dev/sagui/android/Painter"))?;
+        let args = [
+            (&commands).into(),
+            (width as jint).into(),
+            (height as jint).into(),
+        ];
+        let sig = jni_sig!("(Ljava/nio/ByteBuffer;II)[B");
+        let bytes = env
+            .call_static_method(painter, jni_str!("picture"), sig, &args)?
+            .l()?;
+        let bytes = env.cast_local::<jni::objects::JByteArray>(bytes)?;
+        env.convert_byte_array(&bytes)
+    })
+}
+
 struct SystemFonts {
     family: Option<String>,
 }
@@ -221,7 +244,22 @@ fn create(dark: bool, reduced_motion: bool) {
         dark,
         reduced_motion,
     };
+    #[cfg(not(all(feature = "inspect", debug_assertions)))]
     let host = Host::new(config, build, system);
+    #[cfg(all(feature = "inspect", debug_assertions))]
+    let host = {
+        let mut host = Host::new(config, build, system);
+        match sagui_inspect::server::Connector::start(wake) {
+            Ok(connector) => {
+                host.inspector = Some(crate::inspect::Inspector {
+                    connector,
+                    swallow: false,
+                });
+            }
+            Err(error) => warn(&format!("this application cannot be inspected: {error}")),
+        }
+        host
+    };
     HOST.set(Some(host));
 }
 
@@ -296,6 +334,8 @@ extern "system" fn Java_dev_sagui_android_Sagui_state<'a>(
         tasks.into_iter().for_each(|task| task());
         #[cfg(feature = "a11y")]
         a11y::act();
+        #[cfg(all(feature = "inspect", debug_assertions))]
+        with(|host| host.serve(&picture));
         let state = with(|host| host.state(time(nanos)));
         WOKEN.with(|woken| woken.set(false));
         Ok(state.0 as jlong)

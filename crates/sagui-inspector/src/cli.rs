@@ -14,6 +14,7 @@ The application needs the feature `inspect` of sagui and a debug build.
   sagui-inspect                       open the inspector window (also Ctrl+Shift+I in the app)
   sagui-inspect run -- cargo run ..   start an app in the background and wait for its window
   sagui-inspect web URL [--no-open]   open a page with a sagui app in the browser
+  sagui-inspect android [PACKAGE] [--device SERIAL]   an app on a device or emulator
   sagui-inspect apps                  running apps that can be inspected
   sagui-inspect status                windows, sizes, theme and renderer
 
@@ -234,6 +235,13 @@ fn execute(command: &str, args: Vec<String>) -> Result<String, String> {
             keep_output_to_ourselves();
             return crate::web::open(&url, browse);
         }
+        "android" => {
+            let device = words.option("device");
+            let package = (!words.words.is_empty()).then(|| words.words.remove(0));
+            words.done()?;
+            keep_output_to_ourselves();
+            return crate::android::open(package.as_deref(), device.as_deref());
+        }
         "web-bridge" => {
             words.done()?;
             return crate::web::serve().map(|()| String::new());
@@ -388,11 +396,9 @@ fn execute(command: &str, args: Vec<String>) -> Result<String, String> {
             let small = words.option("small").map(|s| size(&s)).transpose()?;
             let large = words.option("large").map(|s| size(&s)).transpose()?;
             let file = words.next("a file such as sheet.png")?;
-            let data = sheet(&mut session(&words)?, small, large)?;
+            let (data, says) = sheet(&mut session(&words)?, small, large)?;
             std::fs::write(&file, data).map_err(|e| format!("{file}: {e}"))?;
-            Ok(format!(
-                "{file}: small, present and large size; light and dark\n"
-            ))
+            Ok(format!("{file}: {says}\n"))
         }
         "click" | "double-click" | "right-click" | "hover" | "focus" | "reveal" => {
             let on = target(&mut words)?;

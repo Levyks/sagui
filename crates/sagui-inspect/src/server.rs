@@ -57,10 +57,7 @@ impl Connector {
     /// [`answer`](Self::answer) soon.
     #[cfg(all(feature = "listen", not(target_arch = "wasm32")))]
     pub fn start(wake: impl Fn() + Send + Sync + 'static) -> std::io::Result<Self> {
-        let name = std::env::current_exe()
-            .ok()
-            .and_then(|p| Some(p.file_stem()?.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| "app".into());
+        let name = own_name().unwrap_or_else(|| "app".into());
         let dir =
             std::env::current_dir().map_or(String::new(), |d| d.to_string_lossy().into_owned());
         let pid = std::process::id();
@@ -416,4 +413,21 @@ fn encode(pixels: &Pixels, area: Option<Rect>) -> Result<Picture, String> {
         png: base64::engine::general_purpose::STANDARD.encode(out),
         note: None,
     })
+}
+
+#[cfg(all(
+    feature = "listen",
+    not(any(target_arch = "wasm32", target_os = "android"))
+))]
+fn own_name() -> Option<String> {
+    let program = std::env::current_exe().ok()?;
+    Some(program.file_stem()?.to_string_lossy().into_owned())
+}
+
+/// All applications on Android are the same program. The process has the package's name.
+#[cfg(all(feature = "listen", target_os = "android"))]
+fn own_name() -> Option<String> {
+    let line = std::fs::read("/proc/self/cmdline").ok()?;
+    let name = line.split(|b| *b == 0).next()?;
+    Some(String::from_utf8_lossy(name).into_owned())
 }

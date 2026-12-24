@@ -1,5 +1,6 @@
 //! `sagui-inspect`: developer tools for running sagui applications.
 
+mod android;
 mod cli;
 mod mcp;
 mod session;

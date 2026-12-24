@@ -85,9 +85,11 @@ pub struct Host {
     pub(crate) tree: UiTree,
     _writes: SignalObserver,
     touch: TouchGesture,
-    list: RenderList,
+    pub(crate) list: RenderList,
     encoder: Encoder,
-    background: Option<Color>,
+    #[cfg(all(feature = "inspect", debug_assertions))]
+    pub(crate) text: SharedText,
+    pub(crate) background: Option<Color>,
     edge: Color,
     on_closing: Option<Box<dyn FnMut() -> bool>>,
     pub(crate) title: String,
@@ -105,6 +107,8 @@ pub struct Host {
     field_changes: u8,
     /// The text the view was last told of or changed itself.
     told: Option<String>,
+    #[cfg(all(feature = "inspect", debug_assertions))]
+    pub(crate) inspector: Option<crate::inspect::Inspector>,
 }
 
 pub fn byte_at(text: &str, units: usize) -> usize {
@@ -160,6 +164,8 @@ impl Host {
             _writes: writes,
             touch: TouchGesture::new(),
             list: RenderList::new(),
+            #[cfg(all(feature = "inspect", debug_assertions))]
+            text: text.clone(),
             encoder: Encoder::new(text),
             background: config.background,
             edge: Color::TRANSPARENT,
@@ -176,6 +182,8 @@ impl Host {
             field: None,
             field_changes: 0,
             told: None,
+            #[cfg(all(feature = "inspect", debug_assertions))]
+            inspector: None,
         }
     }
 
@@ -254,6 +262,8 @@ impl Host {
             self.tree.layout(size);
         }
         self.tree.paint(&mut self.list);
+        #[cfg(all(feature = "inspect", debug_assertions))]
+        self.mark();
         self.edge = self.find_edge();
         self.tree.take_dirty_region();
         self.tree.finish_frame(Default::default());
@@ -265,7 +275,7 @@ impl Host {
         self.touch.is_flinging() || self.tree.is_animating()
     }
 
-    fn typing(&self) -> Option<(NodeId, TextInputKind)> {
+    pub(crate) fn typing(&self) -> Option<(NodeId, TextInputKind)> {
         // Only text widgets have a caret to place a keyboard at.
         self.tree.ime_cursor_area()?;
         Some((self.tree.focused()?, self.tree.text_input_kind()))
@@ -317,11 +327,19 @@ impl Host {
     }
 
     fn takes_back(&self) -> bool {
+        #[cfg(all(feature = "inspect", debug_assertions))]
+        if self.picking() {
+            return true;
+        }
         self.tree.has_open_popups() || self.on_closing.is_some()
     }
 
     /// The Back gesture. Returns whether the application may be left.
     pub fn back(&mut self) -> bool {
+        #[cfg(all(feature = "inspect", debug_assertions))]
+        if self.stop_picking() {
+            return false;
+        }
         if self.tree.has_open_popups() {
             self.key(Key::Escape, Modifiers::empty(), true);
             return false;
@@ -331,6 +349,10 @@ impl Host {
 
     pub fn touch(&mut self, phase: TouchPhase, finger: u64, pos: Point, now: Duration) {
         self.now = now;
+        #[cfg(all(feature = "inspect", debug_assertions))]
+        if self.picks_by_touch(phase, pos) {
+            return;
+        }
         if phase == TouchPhase::Started {
             self.tap = Some(pos);
         }
@@ -353,6 +375,10 @@ impl Host {
     /// A mouse or a trackpad.
     pub fn pointer(&mut self, event: Pointer, pos: Point, modifiers: Modifiers, now: Duration) {
         self.now = now;
+        #[cfg(all(feature = "inspect", debug_assertions))]
+        if self.picks_by_pointer(event, pos) {
+            return;
+        }
         let event = match event {
             Pointer::Move => Event::PointerMove { pos, modifiers },
             Pointer::Leave => Event::PointerLeave,
@@ -451,7 +477,7 @@ pub enum Pointer {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::testing::FakeFonts;
     use sagui_core::platform::MemoryClipboard;
@@ -465,7 +491,7 @@ mod tests {
         Duration::from_millis(ms)
     }
 
-    fn host<V: View + 'static>(build: impl FnOnce() -> V + 'static) -> Host {
+    pub(crate) fn host<V: View + 'static>(build: impl FnOnce() -> V + 'static) -> Host {
         let system = System {
             fonts: Box::new(FakeFonts),
             clipboard: Box::new(MemoryClipboard::new()),

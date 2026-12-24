@@ -28,7 +28,9 @@ pub fn apps() -> Vec<Card> {
             .and_then(|text| serde_json::from_str::<Card>(&text).ok());
         let Some(card) = card else { continue };
         let at = SocketAddr::from((Ipv4Addr::LOCALHOST, card.port));
-        if TcpStream::connect_timeout(&at, Duration::from_millis(300)).is_ok() {
+        let there = TcpStream::connect_timeout(&at, Duration::from_millis(300))
+            .is_ok_and(|stream| card.device.is_none() || reaches(&stream));
+        if there {
             cards.push(card);
         } else {
             let _ = std::fs::remove_file(path);
@@ -36,6 +38,17 @@ pub fn apps() -> Vec<Card> {
     }
     cards.sort_by_key(|c| std::cmp::Reverse((c.started, c.pid)));
     cards
+}
+
+/// adb takes every connection, and closes it if nothing listens on the device.
+fn reaches(stream: &TcpStream) -> bool {
+    use std::io::{ErrorKind, Read};
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
+    let mut stream = stream;
+    match stream.read(&mut [0]) {
+        Ok(read) => read > 0,
+        Err(e) => matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
+    }
 }
 
 impl Client {
@@ -84,6 +97,11 @@ impl Client {
             if answer.id == request.id {
                 return match answer.reply {
                     Reply::Error { message } => Err(message),
+                    // A page or a device does not know the number it has here.
+                    Reply::Status(mut status) => {
+                        status.pid = self.card.pid;
+                        Ok(Reply::Status(status))
+                    }
                     reply => Ok(reply),
                 };
             }

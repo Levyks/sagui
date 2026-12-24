@@ -59,6 +59,10 @@ Enable the `android` feature of sagui next to `winit` and a desktop renderer. Ea
 
 `SaguiView` can also be placed in a layout of your own. Load the library with `System.loadLibrary` first. There is one application per process, shown by the newest view.
 
+## Look into the running application
+
+The [inspector](inspector.md#android) shows the widgets of the application on the device, why they have their size, and what is wrong with them. It also uses the application for tests and AI agents.
+
 ## Limits
 
 - One window: `Cx::open_window` does nothing. Tray icons, native file dialogs, web views, file drops and window options such as `size` do not apply.

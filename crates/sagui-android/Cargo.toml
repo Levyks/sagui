@@ -15,9 +15,11 @@ workspace = true
 
 [features]
 a11y = ["dep:accesskit", "dep:accesskit_android", "sagui-core/a11y"]
+inspect = ["dep:sagui-inspect", "sagui-core/inspect", "a11y"]
 
 [dependencies]
 sagui-core.workspace = true
+sagui-inspect = { workspace = true, optional = true, features = ["engine", "listen"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22"

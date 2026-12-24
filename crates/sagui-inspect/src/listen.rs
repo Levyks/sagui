@@ -1,11 +1,18 @@
 //! Listens for inspectors on this computer, and passes on what they ask.
 
 use crate::job::Job;
-use crate::protocol::{self, Answer, Card, Op, Reply, Request, VERSION};
+#[cfg(not(target_os = "android"))]
+use crate::protocol::Card;
+use crate::protocol::{self, Answer, Op, Reply, Request, VERSION};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::net::TcpStream;
+#[cfg(not(target_os = "android"))]
+use std::net::{Ipv4Addr, TcpListener};
+use std::path::Path;
+#[cfg(not(target_os = "android"))]
+use std::path::PathBuf;
 use std::sync::Arc;
+#[cfg(not(target_os = "android"))]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel, sync_channel};
 use std::time::Duration;
@@ -13,6 +20,23 @@ use std::time::Duration;
 /// A line longer than this is not a request.
 const LONGEST: u64 = 4 << 20;
 
+/// A connection of an inspector.
+trait Stream: Read + Write + Send + Sized {
+    fn twin(&self) -> std::io::Result<Self>;
+    fn patience(&self, time: Option<Duration>) -> std::io::Result<()>;
+}
+
+impl Stream for TcpStream {
+    fn twin(&self) -> std::io::Result<Self> {
+        self.set_nodelay(true)?;
+        self.try_clone()
+    }
+    fn patience(&self, time: Option<Duration>) -> std::io::Result<()> {
+        self.set_read_timeout(time)
+    }
+}
+
+#[cfg(not(target_os = "android"))]
 /// While it lives, inspectors find the application.
 pub struct Open {
     card: PathBuf,
@@ -20,6 +44,7 @@ pub struct Open {
     over: Arc<AtomicBool>,
 }
 
+#[cfg(not(target_os = "android"))]
 impl Drop for Open {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.card);
@@ -29,6 +54,7 @@ impl Drop for Open {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 /// Listens for the application `pid`. What inspectors ask arrives at the receiver, after
 /// which `wake` is called on another thread.
 pub fn listen(
@@ -50,6 +76,7 @@ pub fn listen(
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs()),
         dir,
+        device: None,
     })?;
     let (send, jobs) = channel();
     let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
@@ -73,10 +100,88 @@ pub fn listen(
     Ok((jobs, Open { card, port, over }))
 }
 
+#[cfg(target_os = "android")]
+pub use device::{Open, listen};
+
+/// On an Android device: a socket without a file, which `adb forward` leads to. It needs
+/// no permission of the application, unlike a port.
+#[cfg(target_os = "android")]
+mod device {
+    use super::*;
+    use std::os::android::net::SocketAddrExt;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+
+    impl Stream for UnixStream {
+        fn twin(&self) -> std::io::Result<Self> {
+            self.try_clone()
+        }
+        fn patience(&self, time: Option<Duration>) -> std::io::Result<()> {
+            self.set_read_timeout(time)
+        }
+    }
+
+    /// The system closes the socket with the process.
+    pub struct Open;
+
+    /// Whether adb connects, and not another application on the device. The system says
+    /// who it is, so there is no token.
+    fn is_adb(stream: &UnixStream) -> bool {
+        const ROOT: libc::uid_t = 0;
+        const SHELL: libc::uid_t = 2000;
+        let mut who = libc::ucred {
+            pid: 0,
+            uid: libc::uid_t::MAX,
+            gid: 0,
+        };
+        let mut size = size_of::<libc::ucred>() as libc::socklen_t;
+        // SAFETY: the pointers are to locals of the sizes given, for the time of the call.
+        let failed = unsafe {
+            libc::getsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                (&raw mut who).cast(),
+                &raw mut size,
+            )
+        };
+        failed == 0 && (who.uid == SHELL || who.uid == ROOT)
+    }
+
+    /// Listens for the process `pid`. What inspectors ask arrives at the receiver, after
+    /// which `wake` is called on another thread.
+    pub fn listen(
+        _app: &str,
+        pid: u32,
+        _dir: String,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> std::io::Result<(Receiver<Job>, Open)> {
+        let name = format!("{}{pid}", protocol::DEVICE_SOCKET);
+        let listener = UnixListener::bind_addr(&SocketAddr::from_abstract_name(name)?)?;
+        let (send, jobs) = channel();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
+        std::thread::Builder::new()
+            .name("sagui-inspect".into())
+            .spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    if !is_adb(&stream) {
+                        continue;
+                    }
+                    let (send, wake) = (send.clone(), wake.clone());
+                    let _ = std::thread::Builder::new()
+                        .name("sagui-inspect".into())
+                        .spawn(move || serve(stream, "", &send, &*wake));
+                }
+            })?;
+        Ok((jobs, Open))
+    }
+}
+
 fn error(message: String) -> Reply {
     Reply::Error { message }
 }
 
+#[cfg(not(target_os = "android"))]
 fn write_card(card: &Card) -> std::io::Result<PathBuf> {
     let path = protocol::cards_dir().join(format!("{}.json", card.pid));
     write_private(&path, &serde_json::to_string(card)?)?;
@@ -106,7 +211,7 @@ pub fn secret() -> std::io::Result<String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-fn say(stream: &mut TcpStream, answer: &Answer) -> std::io::Result<()> {
+fn say(stream: &mut impl Stream, answer: &Answer) -> std::io::Result<()> {
     let mut line = serde_json::to_string(answer)?;
     line.push('\n');
     stream.write_all(line.as_bytes())
@@ -117,7 +222,7 @@ pub fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-fn serve(stream: TcpStream, token: &str, jobs: &Sender<Job>, wake: &dyn Fn()) {
+fn serve(stream: impl Stream, token: &str, jobs: &Sender<Job>, wake: &dyn Fn()) {
     let mut marked = false;
     talk(stream, token, jobs, wake, &mut marked);
     if marked {
@@ -136,15 +241,14 @@ fn serve(stream: TcpStream, token: &str, jobs: &Sender<Job>, wake: &dyn Fn()) {
     }
 }
 
-fn talk(stream: TcpStream, token: &str, jobs: &Sender<Job>, wake: &dyn Fn(), marked: &mut bool) {
-    let _ = stream.set_nodelay(true);
-    let Ok(mut out) = stream.try_clone() else {
+fn talk(stream: impl Stream, token: &str, jobs: &Sender<Job>, wake: &dyn Fn(), marked: &mut bool) {
+    let Ok(mut out) = stream.twin() else {
         return;
     };
     let mut lines = BufReader::new(stream);
     let mut known = false;
     // Whoever does not know the token soon is not an inspector.
-    let _ = out.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = out.patience(Some(Duration::from_secs(5)));
     loop {
         let mut line = String::new();
         match (&mut lines).take(LONGEST).read_line(&mut line) {
@@ -181,7 +285,7 @@ fn talk(stream: TcpStream, token: &str, jobs: &Sender<Job>, wake: &dyn Fn(), mar
                 return;
             }
             known = true;
-            let _ = out.set_read_timeout(None);
+            let _ = out.patience(None);
         }
         *marked |= matches!(request.op, Op::Highlight { .. } | Op::Pick { .. });
         let (send, answer) = sync_channel(1);

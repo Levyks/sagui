@@ -26,6 +26,11 @@ impl Pick {
             })
             .cloned()
             .collect();
+        if found.is_empty()
+            && let Some(card) = self.app.as_deref().and_then(crate::android::again)
+        {
+            return Ok(card);
+        }
         if found.is_empty() {
             return Err(if all.is_empty() {
                 "No sagui application is running that can be inspected. It needs the feature \
@@ -232,12 +237,13 @@ pub fn changes_text(changes: &[String]) -> String {
 }
 
 /// Light and dark at a small, the present and a large size, in one picture. The window
-/// is back as it was afterwards.
+/// is back as it was afterwards. With what is on it, in words: a size that the window does
+/// not take, as on a phone, is left out.
 pub fn sheet(
     session: &mut Session,
     small: Option<(f64, f64)>,
     large: Option<(f64, f64)>,
-) -> Result<Vec<u8>, String> {
+) -> Result<(Vec<u8>, String), String> {
     let status = session.status()?;
     let index = session.window.unwrap_or(0);
     let now = status
@@ -248,9 +254,15 @@ pub fn sheet(
     let small = small.unwrap_or(((now.width * 0.6).max(320.0), (now.height * 0.7).max(320.0)));
     let large = large.unwrap_or((now.width * 1.4, now.height * 1.2));
     let mut shots: Vec<Vec<(usize, usize, Vec<u8>)>> = Vec::new();
+    let mut sizes: Vec<String> = Vec::new();
     let made = (|| {
         for (width, height) in [small, (now.width, now.height), large] {
-            session.resize(width, height)?;
+            let got = session.resize(width, height)?;
+            let size = format!("{:.0}x{:.0}", got.0, got.1);
+            if sizes.contains(&size) {
+                continue;
+            }
+            sizes.push(size);
             let mut row = Vec::new();
             for dark in [false, true] {
                 session.ask(Op::Theme { dark: Some(dark) })?;
@@ -296,7 +308,11 @@ pub fn sheet(
     let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
     writer.write_image_data(&data).map_err(|e| e.to_string())?;
     writer.finish().map_err(|e| e.to_string())?;
-    Ok(out)
+    let mut says = format!("{} in light and dark", sizes.join(", "));
+    if sizes.len() == 1 {
+        says += ". The window does not take another size";
+    }
+    Ok((out, says))
 }
 
 fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {

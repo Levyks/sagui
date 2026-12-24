@@ -65,6 +65,22 @@ Differences from a desktop application:
 - A hidden tab answers, but browsers slow it down and do not draw it.
 - Bringing a tab to the front is up to you.
 
+## Android
+
+Build the application for Android with the feature `inspect` in a debug build, install it, and run
+
+```sh
+sagui-inspect android com.example.myapp
+```
+
+This starts the application if needed and connects it. Then it is an application like any other, with the name of its package: `sagui-inspect tree --app com.example.myapp`. In the window, press Pick and touch a widget on the device. Pictures are drawn by Android itself.
+
+- With several devices connected, the command asks for one with `--device`, as listed by `adb devices`. It never chooses by itself.
+- After a new build the inspector finds the application again on the same device.
+- Everything goes through adb, by cable or by its wireless debugging. The application needs no permission for it, also not for the internet.
+- The window has the size of the screen, so `resize` does nothing and `sheet` shows one size.
+- Android stops applications that nobody sees. Bring yours to the front if it does not answer.
+
 ## AI agents
 
 An agent that can run commands needs nothing else. Put this into the instructions of your project:
@@ -100,9 +116,10 @@ Text and controls that are only scrolled away do not count. Disabled and busy co
 
 ## Safety
 
-- The application listens on `127.0.0.1` only, at a random port. A connection must first send a random token. The token is in a file in your user folder (`%LOCALAPPDATA%\sagui-inspect` on Windows, `$XDG_RUNTIME_DIR/.sagui-inspect` elsewhere), which is removed when the application closes.
+- The application listens on `127.0.0.1` only, at a random port. A connection must first send a random token. The token is in a file in your user folder (`%LOCALAPPDATA%\sagui-inspect` on Windows, `$XDG_RUNTIME_DIR/.sagui-inspect` on Linux), which is removed when the application closes.
 - Any program that runs as you can read that file, and can then use the application as you could.
 - A page cannot listen, so `sagui-inspect web` starts a bridge that does, also on `127.0.0.1` only and with a token. It ends by itself after half an hour without a page. A page connects to nothing but this computer, and only if its address says so.
+- On Android the application listens on a local socket instead of a port, and hangs up on everything that is not adb.
 - `SAGUI_INSPECT=0` keeps an application from listening.
 
 ## Limits
