@@ -1,0 +1,623 @@
+//! Items loaded on demand: the public loader contract and the request
+//! bookkeeping behind it.
+use super::source::{IntoSource, Kind, Source};
+use rustc_hash::{FxHashMap, FxHashSet};
+use sagui_core::{
+    host::ui_dispatcher,
+    platform::UiDispatcher,
+    reactive::{Effect, RwSignal, on_cleanup, signal},
+    timer::{Debounced, debounce},
+};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::Rc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+/// One sorted column. The first entry of [`Query::sort`] is the main order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sort {
+    pub column: String,
+    pub descending: bool,
+}
+
+/// What a [`remote`] loader is asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Query {
+    /// The search text, empty when there is none.
+    pub text: String,
+    pub sort: Vec<Sort>,
+    /// Position of the first wanted row. For appended pages this is the number
+    /// of rows received so far.
+    pub offset: usize,
+    /// The page size.
+    pub limit: usize,
+    /// The cursor passed to [`Reply::page_after`] by the previous page.
+    pub cursor: Option<String>,
+}
+
+enum Answer<T> {
+    Page {
+        items: Vec<T>,
+        more: bool,
+        total: Option<usize>,
+        cursor: Option<String>,
+    },
+    Failed(String),
+}
+
+type Mailbox<T> = Arc<Mutex<Vec<(u64, Answer<T>)>>>;
+
+/// Where one request is answered. Use exactly one of the methods.
+///
+/// `Reply<T>` is `Send` when `T` is, so it can be moved to a worker thread or an
+/// async task and answered there. The answer reaches the widget on the UI thread
+/// through the tree's dispatcher, also when it is given right away. An answer to
+/// a query that has since changed is ignored. Dropping a reply without answering
+/// counts as a failure with an empty message.
+///
+/// ```compile_fail
+/// let reply: sagui_widgets::Reply<std::rc::Rc<u8>> = unimplemented!();
+/// std::thread::spawn(move || reply.page(Vec::new(), false));
+/// ```
+pub struct Reply<T> {
+    // Only this part holds items, so it alone decides whether a reply is Send.
+    mailbox: Mailbox<T>,
+    request: u64,
+    receiver: usize,
+    dispatcher: UiDispatcher,
+    answered: bool,
+}
+
+impl<T> Reply<T> {
+    /// These rows, and whether there are more after them.
+    pub fn page(self, items: Vec<T>, has_more: bool) {
+        self.answer(Answer::Page {
+            items,
+            more: has_more,
+            total: None,
+            cursor: None,
+        });
+    }
+
+    /// These rows, out of `total` matching rows.
+    pub fn page_of(self, items: Vec<T>, total: usize) {
+        self.answer(Answer::Page {
+            items,
+            more: false,
+            total: Some(total),
+            cursor: None,
+        });
+    }
+
+    /// These rows, and the cursor that asks for the next ones. `None` ends the
+    /// list.
+    pub fn page_after(self, items: Vec<T>, next_cursor: Option<String>) {
+        self.answer(Answer::Page {
+            items,
+            more: next_cursor.is_some(),
+            total: None,
+            cursor: next_cursor,
+        });
+    }
+
+    /// The request failed. The message is shown to the user, and an empty one
+    /// is replaced by a general text.
+    pub fn fail(self, message: impl Into<String>) {
+        self.answer(Answer::Failed(message.into()));
+    }
+
+    fn answer(mut self, answer: Answer<T>) {
+        self.send(answer);
+    }
+
+    fn send(&mut self, answer: Answer<T>) {
+        self.answered = true;
+        if let Ok(mut mailbox) = self.mailbox.lock() {
+            mailbox.push((self.request, answer));
+        }
+        let receiver = self.receiver;
+        self.dispatcher.post(move || receive(receiver));
+    }
+}
+
+impl<T> Drop for Reply<T> {
+    fn drop(&mut self) {
+        if !self.answered {
+            self.send(Answer::Failed(String::new()));
+        }
+    }
+}
+
+type Receiver = Rc<dyn Fn()>;
+thread_local! {
+    static RECEIVERS: RefCell<HashMap<usize, Receiver>> = RefCell::new(HashMap::new());
+}
+static NEXT_RECEIVER: AtomicUsize = AtomicUsize::new(1);
+
+fn receive(id: usize) {
+    let receiver = RECEIVERS.with(|r| r.borrow().get(&id).cloned());
+    if let Some(receiver) = receiver {
+        receiver();
+    }
+}
+
+/// Items that are searched, sorted and paged by the application.
+///
+/// Created by [`remote`]. It is a plain value: pass it where a widget takes
+/// items.
+pub struct Remote<T: 'static> {
+    load: Rc<dyn Fn(Query, Reply<T>)>,
+    page_size: usize,
+    debounce: Duration,
+    min_chars: usize,
+}
+
+impl<T> Clone for Remote<T> {
+    fn clone(&self) -> Self {
+        Self {
+            load: self.load.clone(),
+            page_size: self.page_size,
+            debounce: self.debounce,
+            min_chars: self.min_chars,
+        }
+    }
+}
+
+/// Loads items on demand.
+///
+/// `load` runs on the UI thread and must not block: start the work, move the
+/// [`Reply`] into it and return. Signals it reads are tracked, and a change
+/// starts again from the first page, as does a new search text or sort. The old
+/// rows stay until the first answer arrives. The rows are shown as received,
+/// never filtered or sorted locally, and keys must be unique across pages.
+///
+/// Defaults: pages of 50, a 250 ms delay after the search text changes, and no
+/// minimum text length.
+pub fn remote<T>(load: impl Fn(Query, Reply<T>) + 'static) -> Remote<T> {
+    Remote {
+        load: Rc::new(load),
+        page_size: 50,
+        debounce: Duration::from_millis(250),
+        min_chars: 0,
+    }
+}
+
+impl<T> Remote<T> {
+    /// Rows asked for at a time (default 50).
+    pub fn page_size(mut self, rows: usize) -> Self {
+        self.page_size = rows.max(1);
+        self
+    }
+
+    /// How long typing must pause before a search is sent (default 250 ms).
+    pub fn debounce(mut self, delay: Duration) -> Self {
+        self.debounce = delay;
+        self
+    }
+
+    /// Characters needed before anything is loaded (default 0).
+    pub fn min_chars(mut self, chars: usize) -> Self {
+        self.min_chars = chars;
+        self
+    }
+}
+
+impl<T: 'static> IntoSource<T> for Remote<T> {
+    fn into_source(self) -> Source<T> {
+        Source(Kind::Remote(Box::new(move || {
+            Box::new(Controller::new(self)) as Box<dyn Driver<T>>
+        })))
+    }
+}
+
+/// What the loading of a source is doing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Status {
+    /// Nothing was asked for, for lack of search text.
+    Idle,
+    /// Waiting for a first page. Older rows may still be shown.
+    Loading,
+    LoadingMore,
+    Failed(String),
+    Ready,
+}
+
+/// Accepted rows, waiting to be keyed by the engine.
+pub(crate) enum Delivery<T> {
+    Clear,
+    Page {
+        /// The first answer to a new query replaces every row.
+        reset: bool,
+        offset: usize,
+        items: Vec<T>,
+        total: Option<usize>,
+        more: bool,
+    },
+}
+
+/// The engine's view of a remote source. A trait object, so that none of this
+/// is linked into an application that only has local items.
+pub(crate) trait Driver<T> {
+    /// Starts loading. Call once, inside the scope that owns the widget.
+    fn start(&self);
+    fn set_text(&self, text: &str);
+    fn set_sort(&self, sort: Vec<Sort>);
+    /// A tracked counter of status and row changes.
+    fn version(&self) -> u64;
+    fn drain(&self) -> Vec<Delivery<T>>;
+    fn status(&self) -> Status;
+    fn total(&self) -> Option<usize>;
+    fn has_more(&self) -> bool;
+    fn load_more(&self);
+    fn ensure_range(&self, range: std::ops::Range<usize>);
+    fn retry(&self);
+}
+
+#[derive(Clone)]
+struct Request {
+    offset: usize,
+    cursor: Option<String>,
+    first: bool,
+}
+
+struct State<T> {
+    /// Text as last typed, and as last sent.
+    typed: String,
+    text: String,
+    sort: Vec<Sort>,
+    next_id: u64,
+    pending: FxHashMap<u64, Request>,
+    failed: Vec<Request>,
+    error: String,
+    idle: bool,
+    deliveries: Vec<Delivery<T>>,
+    total: Option<usize>,
+    more: bool,
+    received: usize,
+    cursor: Option<String>,
+    /// Pages asked for and answered, by page number.
+    pages: FxHashSet<usize>,
+}
+
+struct Shared<T: 'static> {
+    source: Remote<T>,
+    dispatcher: UiDispatcher,
+    receiver: usize,
+    mailbox: Mailbox<T>,
+    state: RefCell<State<T>>,
+    reload: RwSignal<u64>,
+    version: RwSignal<u64>,
+}
+
+impl<T> Shared<T> {
+    fn changed(&self) {
+        self.version.update(|v| *v += 1);
+    }
+
+    /// Registers a request and calls the loader with nothing borrowed, so it may
+    /// answer right away.
+    fn send(&self, request: Request) {
+        let (id, query) = {
+            let mut state = self.state.borrow_mut();
+            state.next_id += 1;
+            let id = state.next_id;
+            let query = Query {
+                text: state.text.clone(),
+                sort: state.sort.clone(),
+                offset: request.offset,
+                limit: self.source.page_size,
+                cursor: request.cursor.clone(),
+            };
+            state.pending.insert(id, request);
+            (id, query)
+        };
+        self.changed();
+        (self.source.load)(
+            query,
+            Reply {
+                mailbox: self.mailbox.clone(),
+                request: id,
+                receiver: self.receiver,
+                dispatcher: self.dispatcher.clone(),
+                answered: false,
+            },
+        );
+    }
+
+    /// Runs inside the reload effect: whatever `load` reads is a dependency.
+    fn first_page(&self) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.pending.clear();
+            state.failed.clear();
+            state.pages.clear();
+            state.idle = state.text.chars().count() < self.source.min_chars;
+            if state.idle {
+                state.deliveries = vec![Delivery::Clear];
+                state.total = None;
+                state.more = false;
+            }
+        }
+        if self.state.borrow().idle {
+            self.changed();
+        } else {
+            self.send(Request {
+                offset: 0,
+                cursor: None,
+                first: true,
+            });
+        }
+    }
+
+    fn accept(&self) {
+        let answers = match self.mailbox.lock() {
+            Ok(mut mailbox) => std::mem::take(&mut *mailbox),
+            Err(_) => return,
+        };
+        let mut any = false;
+        for (id, answer) in answers {
+            let mut state = self.state.borrow_mut();
+            // Not pending: it answers a query that is gone.
+            let Some(request) = state.pending.remove(&id) else {
+                continue;
+            };
+            any = true;
+            match answer {
+                Answer::Failed(message) => {
+                    state.error = message;
+                    state.failed.push(request);
+                }
+                Answer::Page {
+                    items,
+                    more,
+                    total,
+                    cursor,
+                } => {
+                    if request.first {
+                        state.total = None;
+                        state.received = 0;
+                    }
+                    let end = request.offset + items.len();
+                    state.received = state.received.max(end);
+                    state.pages.insert(request.offset / self.source.page_size);
+                    if let Some(total) = total {
+                        state.total = Some(total);
+                        state.more = state.received < total;
+                    } else {
+                        state.more = more;
+                        // The server says the list ends here after all.
+                        if !more && state.total.is_some() {
+                            state.total = Some(end);
+                        }
+                    }
+                    state.cursor = cursor;
+                    state.deliveries.push(Delivery::Page {
+                        reset: request.first,
+                        offset: request.offset,
+                        items,
+                        total,
+                        more,
+                    });
+                }
+            }
+        }
+        if any {
+            self.changed();
+        }
+    }
+
+    fn loading_first(state: &State<T>) -> bool {
+        state.pending.values().any(|r| r.first) || state.failed.iter().any(|r| r.first)
+    }
+}
+
+struct Controller<T: 'static> {
+    shared: Rc<Shared<T>>,
+    /// Applies the typed text once typing pauses.
+    typing: Debounced,
+}
+
+impl<T: 'static> Controller<T> {
+    fn new(source: Remote<T>) -> Self {
+        let dispatcher = ui_dispatcher()
+            .expect("remote() needs a tree whose host set a dispatcher (UiTree::set_dispatcher)");
+        let delay = source.debounce;
+        let shared = Rc::new(Shared {
+            source,
+            dispatcher,
+            receiver: NEXT_RECEIVER.fetch_add(1, Ordering::Relaxed),
+            mailbox: Mailbox::default(),
+            state: RefCell::new(State {
+                typed: String::new(),
+                text: String::new(),
+                sort: Vec::new(),
+                next_id: 0,
+                pending: FxHashMap::default(),
+                failed: Vec::new(),
+                error: String::new(),
+                idle: true,
+                deliveries: Vec::new(),
+                total: None,
+                more: false,
+                received: 0,
+                cursor: None,
+                pages: FxHashSet::default(),
+            }),
+            reload: signal(0),
+            version: signal(0),
+        });
+        let id = shared.receiver;
+        let weak = Rc::downgrade(&shared);
+        RECEIVERS.with(|r| {
+            r.borrow_mut().insert(
+                id,
+                Rc::new(move || {
+                    if let Some(shared) = weak.upgrade() {
+                        shared.accept();
+                    }
+                }),
+            )
+        });
+        on_cleanup(move || {
+            let removed = RECEIVERS.try_with(|r| r.borrow_mut().remove(&id));
+            drop(removed);
+        });
+        let weak = Rc::downgrade(&shared);
+        let typing = debounce(delay, move || {
+            if let Some(shared) = weak.upgrade() {
+                let mut state = shared.state.borrow_mut();
+                state.text = state.typed.clone();
+                drop(state);
+                shared.reload.update(|n| *n += 1);
+            }
+        });
+        Self { shared, typing }
+    }
+}
+
+impl<T: 'static> Driver<T> for Controller<T> {
+    fn start(&self) {
+        let shared = self.shared.clone();
+        Effect::new(move || {
+            let _ = shared.reload.get();
+            shared.first_page();
+        });
+    }
+
+    fn set_text(&self, text: &str) {
+        let mut state = self.shared.state.borrow_mut();
+        if state.typed == text {
+            return;
+        }
+        state.typed = text.to_owned();
+        // Clearing below the minimum does not wait for typing to stop.
+        let short = text.chars().count() < self.shared.source.min_chars;
+        if short || self.shared.source.debounce.is_zero() {
+            let unchanged = state.text == text;
+            state.text = text.to_owned();
+            drop(state);
+            self.typing.cancel();
+            if !unchanged {
+                self.shared.reload.update(|n| *n += 1);
+            }
+        } else if state.text == text && !state.idle {
+            // Back to what was sent: nothing new to ask.
+            drop(state);
+            self.typing.cancel();
+        } else {
+            drop(state);
+            self.typing.call();
+        }
+    }
+
+    /// Sorting is a click, not typing: it is sent at once, with the latest text.
+    fn set_sort(&self, sort: Vec<Sort>) {
+        {
+            let mut state = self.shared.state.borrow_mut();
+            if state.sort == sort {
+                return;
+            }
+            state.sort = sort;
+            state.text = state.typed.clone();
+        }
+        self.typing.cancel();
+        self.shared.reload.update(|n| *n += 1);
+    }
+
+    fn version(&self) -> u64 {
+        self.shared.version.get()
+    }
+
+    fn drain(&self) -> Vec<Delivery<T>> {
+        std::mem::take(&mut self.shared.state.borrow_mut().deliveries)
+    }
+
+    fn status(&self) -> Status {
+        let state = self.shared.state.borrow();
+        if !state.failed.is_empty() {
+            Status::Failed(state.error.clone())
+        } else if state.idle {
+            Status::Idle
+        } else if Shared::loading_first(&state) {
+            Status::Loading
+        } else if !state.pending.is_empty() {
+            Status::LoadingMore
+        } else {
+            Status::Ready
+        }
+    }
+
+    fn total(&self) -> Option<usize> {
+        self.shared.state.borrow().total
+    }
+
+    fn has_more(&self) -> bool {
+        self.shared.state.borrow().more
+    }
+
+    fn load_more(&self) {
+        let request = {
+            let state = self.shared.state.borrow();
+            if !state.more || state.idle || !state.pending.is_empty() || !state.failed.is_empty() {
+                return;
+            }
+            Request {
+                offset: state.received,
+                cursor: state.cursor.clone(),
+                first: false,
+            }
+        };
+        // Signals read here belong to the first page's effect, not the caller.
+        sagui_core::reactive::untracked(|| self.shared.send(request));
+    }
+
+    fn ensure_range(&self, range: std::ops::Range<usize>) {
+        let size = self.shared.source.page_size;
+        let (total, received) = {
+            let state = self.shared.state.borrow();
+            if state.idle || Shared::loading_first(&state) || !state.failed.is_empty() {
+                return;
+            }
+            (state.total, state.received)
+        };
+        let Some(total) = total else {
+            // Without a total the list only grows at the end.
+            if range.end >= received {
+                self.load_more();
+            }
+            return;
+        };
+        for page in range.start / size..range.end.min(total).div_ceil(size) {
+            let offset = page * size;
+            let wanted = {
+                let state = self.shared.state.borrow();
+                !state.pages.contains(&page) && !state.pending.values().any(|r| r.offset == offset)
+            };
+            if wanted {
+                let request = Request {
+                    offset,
+                    cursor: None,
+                    first: false,
+                };
+                sagui_core::reactive::untracked(|| self.shared.send(request));
+            }
+        }
+    }
+
+    fn retry(&self) {
+        let failed = std::mem::take(&mut self.shared.state.borrow_mut().failed);
+        if failed.iter().any(|r| r.first) {
+            self.shared.reload.update(|n| *n += 1);
+            return;
+        }
+        for request in failed {
+            sagui_core::reactive::untracked(|| self.shared.send(request));
+        }
+    }
+}

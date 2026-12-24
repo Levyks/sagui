@@ -33,13 +33,11 @@ fn toolbar() -> impl View {
 | `.color(c)` | a fixed or reactive colour |
 | `.muted()`, `.accent()`, `.danger()`, `.success()`, `.warning()` | a theme colour |
 
-A disabled icon uses the muted text colour, whatever colour it was given.
+A disabled icon uses the disabled text colour, whatever colour it was given.
 
 Icons are decorative by default and assistive technology skips them. When an
 icon is the only thing that says something, give it a name with
-`.accessible_label(..)`, which makes it an image. Call it on the icon view
-itself, before wrapping modifiers such as `.padding(..)`; after them the name
-is reported on a group. A button that shows only an icon needs the name on the
+`.accessible_label(..)`, which makes it an image. A button that shows only an icon needs the name on the
 button.
 
 ## Custom widgets

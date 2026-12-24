@@ -172,3 +172,99 @@ fn positioned_text_respects_nested_clips_and_explains_overflow() {
         "{explanation}"
     );
 }
+
+#[test]
+fn a_mounted_view_gets_the_hosts_dispatcher() {
+    use sagui_core::{host::ui_dispatcher, reactive::signal};
+    assert!(ui_dispatcher().is_none(), "outside a mount");
+    let text = signal("waiting".to_owned());
+    let mut app = TestApp::builder().mount(|| {
+        let ui = ui_dispatcher().expect("headless sets a dispatcher");
+        let sender = ui.latest_channel(move |value| text.set(value));
+        std::thread::spawn(move || sender.send("from a thread".to_owned()).unwrap())
+            .join()
+            .unwrap();
+        label(move || text.get())
+    });
+    assert!(app.drawn_texts().contains(&"waiting"));
+    app.run_tasks();
+    assert!(app.drawn_texts().contains(&"from a thread"));
+}
+
+#[test]
+fn debounce_waits_for_quiet_on_the_virtual_clock() {
+    use sagui_core::{reactive::signal, timer::debounce};
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+    let ms = Duration::from_millis;
+    let runs = signal(0);
+    let handle = Rc::new(RefCell::new(None));
+    let slot = handle.clone();
+    let mut app = TestApp::builder().mount(|| {
+        *slot.borrow_mut() = Some(debounce(ms(250), move || runs.update(|n| *n += 1)));
+        label(move || runs.get().to_string())
+    });
+    let search = handle.borrow().clone().unwrap();
+    app.advance_time(ms(1000));
+    assert_eq!(runs.get(), 0, "nothing runs without a call");
+
+    search.call();
+    app.advance_time(ms(200));
+    search.call();
+    app.advance_time(ms(200));
+    assert_eq!(runs.get(), 0, "the second call restarted the delay");
+    app.advance_time(ms(50));
+    assert_eq!(runs.get(), 1);
+    assert!(app.drawn_texts().contains(&"1"));
+    app.advance_time(ms(1000));
+    assert_eq!(runs.get(), 1, "once per burst");
+
+    search.call();
+    search.cancel();
+    app.advance_time(ms(1000));
+    assert_eq!(runs.get(), 1);
+
+    search.flush();
+    assert_eq!(runs.get(), 1, "nothing pending to flush");
+    search.call();
+    search.flush();
+    assert_eq!(runs.get(), 2);
+    app.advance_time(ms(1000));
+    assert_eq!(runs.get(), 2, "flushing consumed the call");
+
+    search.call();
+    app.run_until_idle();
+    assert_eq!(runs.get(), 3);
+}
+
+#[test]
+fn debounce_is_cancelled_with_the_view_that_made_it() {
+    use sagui_core::{reactive::signal, timer::debounce};
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+    let ms = Duration::from_millis;
+    let shown = signal(true);
+    let runs = signal(0);
+    let handle = Rc::new(RefCell::new(None));
+    let slot = handle.clone();
+    let mut app = TestApp::builder().mount(move || {
+        dyn_view(
+            move || shown.get(),
+            move |visible| {
+                if *visible {
+                    let search = debounce(ms(100), move || runs.update(|n| *n += 1));
+                    *slot.borrow_mut() = Some(search);
+                }
+                label("field")
+            },
+        )
+    });
+    let search = handle.borrow().clone().unwrap();
+    search.call();
+    app.pump_frame();
+    shown.set(false);
+    app.advance_time(ms(500));
+    assert_eq!(runs.get(), 0);
+    search.call();
+    search.flush();
+    app.run_until_idle();
+    assert_eq!(runs.get(), 0, "a disposed handle does nothing");
+}

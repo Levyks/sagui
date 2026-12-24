@@ -17,10 +17,12 @@ use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, Modifiers, MouseButton};
 use sagui_core::geometry::{Point, Rect, Size};
 use sagui_core::id::NodeId;
-use sagui_core::platform::Clock;
+use sagui_core::platform::{Clock, UiDispatcher};
 use sagui_core::render::{RenderCommand, RenderList, Renderer};
 use sagui_core::touch::{TouchGesture, TouchPhase};
 use sagui_core::tree::{UiTree, View};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Deterministic clock for testing timers and animations without sleeping.
@@ -88,6 +90,25 @@ pub struct TestHarness {
     render_list: RenderList,
     renderer: RecordingRenderer,
     touch: TouchGesture,
+    tasks: TaskQueue,
+}
+
+/// Work posted to the harness dispatcher, run only when the test asks for it.
+#[derive(Clone, Default)]
+struct TaskQueue(Arc<Mutex<VecDeque<Task>>>);
+type Task = Box<dyn FnOnce() + Send>;
+
+impl TaskQueue {
+    fn dispatcher(&self) -> UiDispatcher {
+        let queue = self.0.clone();
+        UiDispatcher::new(move |task| queue.lock().unwrap().push_back(task))
+    }
+    fn pop(&self) -> Option<Task> {
+        self.0.lock().unwrap().pop_front()
+    }
+    fn is_empty(&self) -> bool {
+        self.0.lock().unwrap().is_empty()
+    }
 }
 
 impl TestHarness {
@@ -179,9 +200,12 @@ impl TestHarness {
     }
 
     pub fn advance_time(&mut self, delta: Duration) {
+        // Calls made since the last frame start counting before time moves.
+        self.tree.tick_timers(self.clock.now());
         self.clock.advance(delta);
         self.touch.tick(&mut self.tree, self.clock.now());
         self.tree.tick_animations(self.clock.now());
+        self.drain_tasks();
         self.pump_frame();
     }
 
@@ -403,7 +427,27 @@ impl TestHarness {
         self.tree.clipboard_mut().set_text(text);
     }
 
+    /// Runs everything posted to the tree's dispatcher, in posting order, then
+    /// renders. Tasks posted by those tasks run too. A worker thread has only
+    /// posted once its call returned, so join it first for a repeatable test.
+    pub fn run_tasks(&mut self) {
+        self.drain_tasks();
+        self.pump_frame();
+    }
+
+    fn drain_tasks(&mut self) {
+        // Re-read the queue each time: a task may post another one.
+        for _ in 0..10_000 {
+            let Some(task) = self.tasks.pop() else {
+                return;
+            };
+            task();
+        }
+        panic!("the dispatcher queue keeps refilling itself");
+    }
+
     pub fn pump_frame(&mut self) {
+        self.tree.tick_timers(self.clock.now());
         if !self.tree.needs_redraw() {
             return;
         }

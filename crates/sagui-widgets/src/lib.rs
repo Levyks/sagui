@@ -208,6 +208,7 @@ pub mod combobox;
 pub mod custom_paint;
 pub mod data;
 pub use data::{List, Select, Table, list, select, table};
+pub use engine::{IntoSource, Query, Remote, Reply, Sort, remote};
 pub mod datepicker;
 pub mod decorators;
 #[cfg(feature = "devtools")]
@@ -215,7 +216,10 @@ pub mod devtools;
 pub mod dialog;
 pub mod dock;
 pub mod dynamic;
+// Not yet used by the widgets: select, table and list move onto it next.
 mod edit_command;
+#[allow(dead_code, unused_imports)]
+mod engine;
 pub mod expander;
 pub mod extra_buttons;
 pub mod form;

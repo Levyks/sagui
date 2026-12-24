@@ -125,6 +125,7 @@ pub mod prelude {
     };
     pub use sagui_core::field;
     pub use sagui_core::geometry::{Affine, Insets, Point, Rect, Size};
+    pub use sagui_core::host::ui_dispatcher;
     pub use sagui_core::id::NodeId;
     pub use sagui_core::platform::{
         DispatcherMergeKey, DispatcherPriority, PlatformHost, TrayClickDisambiguator,
@@ -144,6 +145,7 @@ pub mod prelude {
         FloatingTokens, FontFamily, FontSpec, FontWeight, InputTokens, IntoThemeSource, Metrics,
         RowTokens, TextStyle, Theme, ThemeMode, ThemeSource, Typography, WindowBackdrop,
     };
+    pub use sagui_core::timer::{Debounced, debounce};
     pub use sagui_core::tree::{
         Align, Anchor, CloseReason, Dismiss, PopupFocus, PopupHandle, PopupOptions, Side,
     };
@@ -182,6 +184,7 @@ pub mod prelude {
         Form, FormButton, FormField, FormState, field, reset_button, submit_button,
     };
     pub use sagui_widgets::{IconView, icon};
+    pub use sagui_widgets::{IntoSource, Query, Remote, Reply, Sort, remote};
     pub use sagui_widgets::{List, Select, Table, list, select, table};
     pub use sagui_widgets::{ScrollHandle, scroll_handle};
     pub use sagui_widgets::{breakpoints, responsive};
