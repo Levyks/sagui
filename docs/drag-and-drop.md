@@ -85,10 +85,35 @@ X11 it can only use where the pointer was last seen in the window, which is usua
 where it left it or the top left corner. There, a window with one drop zone should
 make that zone cover the whole window.
 
+## Reordering
+
+`on_reorder` lets the user move items. So far tabs have it.
+
+```rust,ignore
+keyed_tabs(rows, selected, key, title, page)
+    .on_reorder(move |moved: Reorder<u32>| {
+        rows.update(|rows| {
+            moved.apply(rows, key);
+        })
+    })
+```
+
+The application owns the data, so the widget only reports the move: `moved` keys, a
+`target` key and `DropEdge::Before` or `After`. Nothing changes until your list does,
+and ignoring the call refuses the move. The new order comes back through the same
+reactive list the widget reads, so a fixed `vec![tab_item(..)]` cannot be reordered.
+
+Tabs move by dragging a header, after a long press with a finger, or with
+Ctrl+Shift+PageUp and PageDown on the selected tab. The selection stays on the moved
+tab, and screen readers are told its new position in the app's language. A strip does
+not take headers from another, and tabs scrolled out of an overflowing strip can only be
+reached with the keyboard.
+
 ## Widgets that handle their own rows
 
-A list, table, tree or tab strip draws many items in one widget, so it uses events in
-place of the modifiers.
+A widget that draws many items itself uses events in place of the modifiers. Call
+`tree.use_drag_and_drop()` when it is built, so that long presses and file events
+reach it.
 
 1. On `Event::PointerDown`, call
    `cx.start_drag(DragSource::new(RowDrag { .. }).label("3 invoices"))`. The drag
