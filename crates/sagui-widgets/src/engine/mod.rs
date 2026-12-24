@@ -9,6 +9,7 @@ mod diff;
 mod navigation;
 mod order;
 mod remote;
+mod row;
 mod selection;
 mod source;
 #[cfg(test)]
@@ -19,6 +20,7 @@ pub(crate) use navigation::{Move, TypeAhead, step};
 pub(crate) use order::{SortBy, SortValue, Sorter};
 pub use remote::{Query, Remote, Reply, Sort, remote};
 pub(crate) use remote::{Status, request};
+pub use row::Row;
 pub(crate) use selection::{Selection, Selector};
 pub use source::IntoSource;
 pub(crate) use source::Source;
@@ -82,6 +84,20 @@ pub(crate) struct Engine<T: 'static, K: 'static> {
     view_input: RwSignal<u64>,
     keys: Memo<Stamp>,
     view: Memo<u64>,
+}
+
+/// Another handle to the same rows.
+impl<T: 'static, K: 'static> Clone for Engine<T, K> {
+    fn clone(&self) -> Self {
+        Self {
+            backend: self.backend.clone(),
+            core: self.core.clone(),
+            sort_input: self.sort_input,
+            view_input: self.view_input,
+            keys: self.keys,
+            view: self.view,
+        }
+    }
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
@@ -216,6 +232,19 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
         if !self.is_remote() {
             self.with(|rows| selector.prune(&rows));
         }
+    }
+
+    /// The handle a row view reads this key through. Create inside the scope
+    /// that owns the view, and [`Row::touch`] it when the rows change.
+    pub fn row(&self, key: K) -> Row<T> {
+        let engine = self.clone();
+        Row::new(move |read| {
+            engine.with(|rows| {
+                if let Some(item) = rows.item_of(&key) {
+                    read(item);
+                }
+            })
+        })
     }
 
     /// The changes since the last call.

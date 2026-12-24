@@ -8,8 +8,8 @@ use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, ViewTuple, Widget}
 pub struct ToolBar<T: ViewTuple> {
     modifiers: sagui_core::tree::Modifiers,
     children: T,
-    spacing: f64,
-    padding: Insets,
+    spacing: Option<f64>,
+    padding: Option<Insets>,
 }
 
 /// Creates a styled horizontal `ToolBar` strip for buttons, toggles, and separators.
@@ -17,8 +17,8 @@ pub fn tool_bar<T: ViewTuple>(children: T) -> ToolBar<T> {
     ToolBar {
         modifiers: Default::default(),
         children,
-        spacing: 6.0,
-        padding: Insets::new(8.0, 5.0, 8.0, 5.0),
+        spacing: None,
+        padding: None,
     }
 }
 
@@ -27,20 +27,22 @@ impl<T: ViewTuple> ToolBar<T> {
         self.spacing(gap)
     }
     pub fn spacing(mut self, spacing: impl Into<f64>) -> Self {
-        let spacing = spacing.into();
-        self.spacing = spacing;
+        self.spacing = Some(spacing.into());
         self
     }
 
     pub fn padding(mut self, padding: Insets) -> Self {
-        self.padding = padding;
+        self.padding = Some(padding);
         self
     }
 }
 
 struct ToolBarWidget {
-    spacing: f64,
-    padding: Insets,
+    spacing: Option<f64>,
+    padding: Option<Insets>,
+    /// The two above, or the theme's, as of the last measure.
+    gap: f64,
+    inset: Insets,
     child_sizes: Vec<Size>,
 }
 
@@ -59,6 +61,8 @@ impl<T: ViewTuple> View for ToolBar<T> {
                 ToolBarWidget {
                     spacing: self.spacing,
                     padding: self.padding,
+                    gap: 0.0,
+                    inset: Insets::ZERO,
                     child_sizes: Vec::new(),
                 },
                 ids,
@@ -75,16 +79,25 @@ impl Widget for ToolBarWidget {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
+        let theme = cx.theme();
+        self.gap = self
+            .spacing
+            .unwrap_or_else(|| f64::from(theme.metrics.gap_label));
+        let (x, y) = (
+            f64::from(theme.row.padding_x),
+            f64::from(theme.floating.padding),
+        );
+        self.inset = self.padding.unwrap_or(Insets::new(x, y, x, y));
+        let mut max_h = f64::from(theme.metrics.control_height);
         self.child_sizes.clear();
-        let mut total_w = self.padding.x_value();
-        let mut max_h = 28.0f64;
+        let mut total_w = self.inset.x_value();
         for (i, &c) in children.iter().enumerate() {
             let sz = cx.measure_child(
                 c,
                 BoxConstraints::loose(Size::new(f64::INFINITY, constraints.max.height)),
             );
             if i > 0 {
-                total_w += self.spacing;
+                total_w += self.gap;
             }
             total_w += sz.width;
             max_h = max_h.max(sz.height);
@@ -99,16 +112,16 @@ impl Widget for ToolBarWidget {
         } else {
             total_w
         };
-        Size::new(w, max_h + self.padding.y_value())
+        Size::new(w, max_h + self.inset.y_value())
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
-        let mut x = bounds.x0 + self.padding.x0;
-        let inner_h = (bounds.height() - self.padding.y_value()).max(0.0);
+        let mut x = bounds.x0 + self.inset.x0;
+        let inner_h = (bounds.height() - self.inset.y_value()).max(0.0);
         for (&c, &sz) in children.iter().zip(self.child_sizes.iter()) {
-            let y = bounds.y0 + self.padding.y0 + (inner_h - sz.height).max(0.0) * 0.5;
+            let y = bounds.y0 + self.inset.y0 + (inner_h - sz.height).max(0.0) * 0.5;
             cx.arrange_child(c, Rect::new(x, y, x + sz.width, y + sz.height));
-            x += sz.width + self.spacing;
+            x += sz.width + self.gap;
         }
     }
 
@@ -122,15 +135,14 @@ impl Widget for ToolBarWidget {
             1.0,
         );
         let total_w: f64 = self.child_sizes.iter().map(|s| s.width).sum::<f64>()
-            + self.spacing * (self.child_sizes.len().saturating_sub(1) as f64)
-            + self.padding.x_value();
+            + self.gap * (self.child_sizes.len().saturating_sub(1) as f64)
+            + self.inset.x_value();
         if total_w > bounds.width() + 1.0 {
-            cx.draw_text(
-                ">>",
-                Point::new(bounds.x1 - 20.0, bounds.y0 + (bounds.height() - 14.0) * 0.5),
-                12.0,
-                theme.colors.muted,
-            );
+            // Fade out what is cut and point onwards.
+            let width = f64::from(theme.metrics.icon_size) + self.inset.x1;
+            let tail = Rect::new(bounds.x1 - width, bounds.y0, bounds.x1, bounds.y1 - 1.0);
+            cx.fill_rect(tail, theme.colors.surface);
+            crate::icons::disclosure(cx, tail.center(), false, theme.colors.muted);
         }
     }
 

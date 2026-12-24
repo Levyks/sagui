@@ -71,7 +71,8 @@ const NONE: Modifiers = Modifiers::empty();
 /// line height `max(1.25em * 1.1, 1.3em)`.
 const FONT: f64 = 14.0;
 const PROP_W: f64 = FONT * 0.56;
-const MONO_W: f64 = FONT * 0.6;
+/// Advance in the code style, which is a point smaller than the body.
+const MONO_W: f64 = 13.0 * 0.6;
 const LINE_H: f64 = FONT * 1.25 * 1.1;
 /// Text origin inside the box: padding (10, 8).
 const PAD_X: f64 = 10.0;
@@ -240,6 +241,7 @@ fn textbox_long_line_measures_linearly_and_hit_tests_correctly() {
     let mut id = NodeId::default();
     let mut app = TestHarness::new(
         vstack((multi_line_text_box(text)
+            .word_wrap(false)
             .size(400.0, 120.0)
             .capture_id(&mut id),))
         .padding(10.0),
@@ -275,10 +277,10 @@ fn textbox_long_line_measures_linearly_and_hit_tests_correctly() {
 
 #[test]
 fn textbox_word_wrap_rows_navigation_line_numbers_and_reflow() {
-    // Proportional advance 7.84px; view width = 200 - 20 padding - 34 gutter = 146px ≈ 18 chars.
+    // Proportional advance 7.84px; view width = 210 - 20 padding - 43 gutter = 147px ≈ 18 chars.
     let text = RwSignal::new("alpha beta gamma delta epsilon zeta eta theta\nshort".to_owned());
     let (mut app, id) = editor(text, |b| {
-        b.word_wrap(true).line_numbers(true).size(200.0, 300.0)
+        b.word_wrap(true).line_numbers(true).size(210.0, 300.0)
     });
     let drawn: Vec<String> = app.drawn_texts().iter().map(|s| s.to_string()).collect();
     assert!(drawn.contains(&"alpha beta gamma ".to_owned()), "{drawn:?}");
@@ -410,7 +412,7 @@ fn textbox_horizontal_scroll_wheel_caret_and_fixed_gutter() {
 #[test]
 fn textbox_horizontal_scrollbar_drag_and_disabled_with_wrap() {
     let text = RwSignal::new(format!("start{}", "y".repeat(200)));
-    let (mut app, id) = editor(text, |b| b.size(300.0, 120.0));
+    let (mut app, id) = editor(text, |b| b.word_wrap(false).size(300.0, 120.0));
     let b = app.bounds_of(id);
     let x_of = |app: &TestHarness| texts(app)[0].1.x;
     assert!(texts(&app)[0].0.starts_with("start"));
@@ -599,11 +601,12 @@ fn scrolled_text_is_clipped_to_the_content_rect() {
 
 #[test]
 fn segmented_control_stretches_segments_across_its_bounds() {
-    use sagui_widgets::segmented_control;
-    let sel = RwSignal::new(0usize);
+    use sagui_widgets::segmented;
+    let sel = RwSignal::new("A");
     let mut id = NodeId::default();
     let mut app = TestHarness::new(
-        vstack((segmented_control(sel, ["A", "B", "C"])
+        vstack((segmented(["A", "B", "C"], sel)
+            .label(|s| s)
             .frame_width(360.0)
             .capture_id(&mut id),))
         .padding(10.0),
@@ -613,7 +616,7 @@ fn segmented_control_stretches_segments_across_its_bounds() {
     assert!((b.width() - 360.0).abs() < 1e-6);
     // Far right of the pill is the last segment (not dead background).
     app.click_at(Point::new(b.x1 - 6.0, b.center().y));
-    assert_eq!(sel.get(), 2);
+    assert_eq!(sel.get(), "C");
     let sel_rect = app
         .commands()
         .iter()
@@ -627,9 +630,9 @@ fn segmented_control_stretches_segments_across_its_bounds() {
             _ => None,
         })
         .unwrap();
-    assert!((sel_rect.x1 - (b.x1 - 3.0)).abs() < 1e-6, "{sel_rect:?}");
+    assert!((sel_rect.x1 - (b.x1 - 2.0)).abs() < 1e-6, "{sel_rect:?}");
     assert!(
-        (sel_rect.width() - 118.0).abs() < 1e-6,
+        (sel_rect.width() - 356.0 / 3.0).abs() < 1e-6,
         "even thirds: {sel_rect:?}"
     );
     // Labels are centered in their segment.

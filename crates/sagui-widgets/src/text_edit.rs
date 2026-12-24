@@ -5,22 +5,22 @@
 //! layout, and let [`TextBuffer::execute`] do the rest.
 
 use crate::edit_command::{EditCommand, Motion, command_for};
+use crate::mask::Mask;
 use crate::menu::{MenuItem, localized_popup_menu};
 use crate::text_boundary::{self as boundary, char_to_byte};
 use rustc_hash::FxHashSet;
-use sagui_core::color::Color;
 use sagui_core::event::{Event, ImeEvent, MouseButton, Propagation};
-use sagui_core::geometry::{Insets, Point, Rect, RoundedRect, Size};
+use sagui_core::geometry::{Insets, Point, Rect, Size};
+use sagui_core::id::NodeId;
 use sagui_core::id::SignalId;
 use sagui_core::localization::Message;
 use sagui_core::reactive::{self, Bind, Binding, RwSignal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{Cx, NodeFlags};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
-
-pub(crate) const SELECTION_COLOR: Color = Color::rgba(59, 130, 246, 90);
+use unicode_segmentation::UnicodeSegmentation;
 
 const MAX_UNDO: usize = 200;
 /// How often a drag held outside the text scrolls it further.
@@ -33,8 +33,6 @@ pub(crate) struct EditPolicy {
     /// Masked text is neither copied nor split into words, which would reveal its shape.
     pub concealed: bool,
     pub multiline: bool,
-    /// Characters that may be entered (`None` = all).
-    pub accept: Option<fn(char) -> bool>,
 }
 
 impl EditPolicy {
@@ -42,7 +40,6 @@ impl EditPolicy {
         text.replace("\r\n", "\n")
             .chars()
             .filter(|&c| !c.is_control() || self.multiline && matches!(c, '\n' | '\t'))
-            .filter(|&c| self.accept.is_none_or(|accept| accept(c)))
             .collect()
     }
 }
@@ -96,6 +93,52 @@ struct Drag {
     origin: (usize, usize),
 }
 
+/// What may be typed or pasted.
+#[derive(Default)]
+pub(crate) struct Rules {
+    pub accept: Option<Rc<dyn Fn(char) -> bool>>,
+    /// In grapheme clusters.
+    pub max_length: Option<usize>,
+    /// The text is the raw value of this format.
+    pub mask: Option<Mask>,
+}
+
+impl Rules {
+    fn any(&self) -> bool {
+        self.accept.is_some() || self.max_length.is_some() || self.mask.is_some()
+    }
+
+    /// What of `with` may go between `head` and `tail`, replacing `old`.
+    fn shape(&self, head: &str, old: &str, tail: &str, with: &str) -> String {
+        let mut with = match &self.mask {
+            Some(mask) => mask.extract(with, head.chars().count()),
+            None => with.to_owned(),
+        };
+        if let Some(accept) = &self.accept {
+            with.retain(|c| accept(c));
+        }
+        let slots = self.mask.as_ref().map(Mask::slots);
+        if let Some(max) = self.max_length.into_iter().chain(slots).min() {
+            let length = |middle: &str| [head, middle, tail].concat().graphemes(true).count();
+            // Text the application made longer than the limit may not grow.
+            let max = max.max(length(old));
+            let room = max.saturating_sub(length(""));
+            let mut end = with
+                .grapheme_indices(true)
+                .nth(room + 1)
+                .map_or(with.len(), |(i, _)| i);
+            while end > 0 && length(&with[..end]) > max {
+                end = with[..end]
+                    .grapheme_indices(true)
+                    .next_back()
+                    .map_or(0, |(i, _)| i);
+            }
+            with.truncate(end);
+        }
+        with
+    }
+}
+
 /// Edits requested by the context menu, which runs outside of the widget.
 #[derive(Debug, Clone)]
 enum MenuEdit {
@@ -103,6 +146,8 @@ enum MenuEdit {
     DeleteSelection,
     Paste(String),
     SelectAll,
+    /// The clear button of a field.
+    ReplaceAll(String),
 }
 
 #[derive(Clone)]
@@ -130,6 +175,7 @@ pub(crate) struct TextBuffer {
     preedit: Option<Preedit>,
     drag: Option<Drag>,
     menu: MenuQueue,
+    pub rules: Rules,
 }
 
 impl TextBuffer {
@@ -150,7 +196,14 @@ impl TextBuffer {
                 edits: Rc::default(),
                 changed: RwSignal::new(0),
             },
+            rules: Rules::default(),
         }
+    }
+
+    /// Replaces the whole text as a user edit, from outside of the widget.
+    pub fn replacer(&self) -> impl Fn(&str) + 'static {
+        let menu = self.menu.clone();
+        move |text| menu.push(MenuEdit::ReplaceAll(text.to_owned()))
     }
 
     pub fn char_len(&self) -> usize {
@@ -175,11 +228,20 @@ impl TextBuffer {
         self.preedit.as_ref().map(|p| (p.start, p.end))
     }
 
-    fn selected_slice(&self) -> Option<&str> {
+    /// The selection as shown, with the literals of a mask.
+    fn selected_text(&self) -> Option<String> {
         let (start, end) = self.selection_chars()?;
-        let b0 = char_to_byte(&self.cached_text, start);
-        let b1 = char_to_byte(&self.cached_text, end);
-        Some(&self.cached_text[b0..b1])
+        let slice = |text: &str, start, end| {
+            text[char_to_byte(text, start)..char_to_byte(text, end)].to_owned()
+        };
+        Some(match &self.rules.mask {
+            Some(mask) => {
+                let (shown, at) = mask.format(&self.cached_text);
+                // Up to the last selected character, without the literals after it.
+                slice(&shown, at[start], at[end - 1] + 1)
+            }
+            None => slice(&self.cached_text, start, end),
+        })
     }
 
     pub fn select(&mut self, anchor: usize, caret: usize) {
@@ -218,6 +280,20 @@ impl TextBuffer {
         }
         let b0 = char_to_byte(&self.cached_text, start);
         let b1 = char_to_byte(&self.cached_text, end);
+        let shaped;
+        let with = if with.is_empty() || !self.rules.any() {
+            with
+        } else {
+            let text = &self.cached_text;
+            shaped = self
+                .rules
+                .shape(&text[..b0], &text[b0..b1], &text[b1..], with);
+            // Rejected input does not delete the selection.
+            if shaped.is_empty() {
+                return Outcome::Handled;
+            }
+            &shaped
+        };
         let starts_word = || {
             self.cached_text[..b0].ends_with(char::is_whitespace)
                 && !with.starts_with(char::is_whitespace)
@@ -239,6 +315,12 @@ impl TextBuffer {
             .filter(|&k| k != EditKind::Other);
         self.cached_text.replace_range(b0..b1, with);
         self.caret = start + with.chars().count();
+        if let Some(mask) = &self.rules.mask {
+            // Characters that moved to a slot they do not fit are dropped.
+            let head = &self.cached_text[..b0 + with.len()];
+            self.caret = mask.conform(head).chars().count();
+            self.cached_text = mask.conform(&self.cached_text);
+        }
         self.anchor = self.caret;
         self.publish();
         Outcome::Edited
@@ -330,6 +412,9 @@ impl TextBuffer {
                     self.replace(EditKind::Other, self.selection_or_caret(), &text);
                 }
                 MenuEdit::SelectAll => self.select_all(),
+                MenuEdit::ReplaceAll(text) => {
+                    self.replace_all(&text);
+                }
             }
             changed = true;
         }
@@ -436,10 +521,10 @@ impl TextBuffer {
                 if policy.concealed || cut && !policy.editable {
                     return Outcome::Handled;
                 }
-                let Some(selected) = self.selected_slice() else {
+                let Some(selected) = self.selected_text() else {
                     return Outcome::Handled;
                 };
-                cx.clipboard_set(selected);
+                cx.clipboard_set(&selected);
                 if cut {
                     self.replace(EditKind::Other, self.selection_or_caret(), "")
                 } else {
@@ -484,7 +569,7 @@ impl TextBuffer {
         match event {
             ImeEvent::Enabled => Outcome::Ignored,
             ImeEvent::Commit(text) => self.insert_typed(text, policy),
-            ImeEvent::Preedit { text, cursor } if !text.is_empty() && policy.accept.is_none() => {
+            ImeEvent::Preedit { text, cursor } if !text.is_empty() && self.preedit_allowed() => {
                 self.cancel_preedit();
                 let before = self.snapshot();
                 let (start, end) = self.selection_or_caret();
@@ -512,6 +597,12 @@ impl TextBuffer {
                 }
             }
         }
+    }
+
+    /// Composed text is shown only when nothing restricts what may be entered; a
+    /// length limit applies when it is committed.
+    fn preedit_allowed(&self) -> bool {
+        self.rules.accept.is_none() && self.rules.mask.is_none()
     }
 
     // --- Mouse ---
@@ -611,7 +702,7 @@ impl TextBuffer {
             let menu = self.menu.clone();
             Box::new(move |_| menu.push(edit.clone()))
         };
-        let selected = self.selected_slice().map(str::to_owned);
+        let selected = self.selected_text();
         let has_selection = selected.is_some();
         let copyable = has_selection && !policy.concealed;
         let selected = selected.unwrap_or_default();
@@ -682,6 +773,18 @@ impl DragScroll {
     }
 }
 
+/// Lets a button inside a field hand the focus back to the editor.
+#[derive(Default)]
+pub(crate) struct Refocus {
+    pub editor: Cell<NodeId>,
+    /// The editor lost the focus and has not been painted since, so whatever
+    /// is happening now is what took it.
+    pub just_left: Cell<bool>,
+    /// Set when the focus is being handed back: whether the caret goes to the
+    /// end, as opposed to staying where it was.
+    pub back: Cell<Option<bool>>,
+}
+
 /// A one-line text field without its frame.
 pub(crate) struct SingleLineEditor {
     pub buf: TextBuffer,
@@ -689,9 +792,14 @@ pub(crate) struct SingleLineEditor {
     pub padding: Insets,
     /// Shown instead of every character.
     pub mask: Option<char>,
-    pub accept: Option<fn(char) -> bool>,
-    /// Width kept free at the right edge for buttons.
+    pub read_only: bool,
+    /// Width kept free at the edges for what surrounds the text.
+    pub left_reserve: f64,
     pub right_reserve: f64,
+    /// Set when the field holds an error, for the frame.
+    pub invalid: Option<Rc<Cell<bool>>>,
+    /// Set when a button inside the field can take the focus from it.
+    pub refocus: Option<Rc<Refocus>>,
     pub line_height: f64,
     /// x offset of the caret before each char (`len + 1` entries).
     char_x: Vec<f64>,
@@ -709,8 +817,11 @@ impl SingleLineEditor {
             font_size,
             padding,
             mask: None,
-            accept: None,
+            read_only: false,
+            left_reserve: 0.0,
             right_reserve: 0.0,
+            invalid: None,
+            refocus: None,
             line_height: font_size * 1.25,
             char_x: vec![0.0],
             scroll_x: 0.0,
@@ -726,10 +837,9 @@ impl SingleLineEditor {
 
     fn policy(&self) -> EditPolicy {
         EditPolicy {
-            editable: true,
+            editable: !self.read_only,
             concealed: self.mask.is_some(),
             multiline: false,
-            accept: self.accept,
         }
     }
 
@@ -740,13 +850,15 @@ impl SingleLineEditor {
     pub fn display_text(&self) -> String {
         match self.mask {
             Some(mask) => mask.to_string().repeat(self.buf.char_len()),
-            None => self.buf.cached_text.clone(),
+            None => match &self.buf.rules.mask {
+                Some(mask) => mask.format(&self.buf.cached_text).0,
+                None => self.buf.cached_text.clone(),
+            },
         }
     }
 
     /// Recomputes the caret offsets. Call whenever text, mask or font changed.
     pub fn measure(&mut self, measure: impl Fn(&str) -> Size) {
-        use unicode_segmentation::UnicodeSegmentation;
         let display = self.display_text();
         self.char_x.clear();
         self.char_x.push(0.0);
@@ -766,11 +878,19 @@ impl SingleLineEditor {
                 .extend(std::iter::repeat_n(x, cluster.chars().count()));
         }
         self.line_height = measure("Ag").height;
+        // The caret moves over the raw characters only.
+        if let Some(format) = &self.buf.rules.mask
+            && self.mask.is_none()
+        {
+            let (_, at) = format.format(&self.buf.cached_text);
+            let shown = std::mem::take(&mut self.char_x);
+            self.char_x = at.into_iter().map(|i| shown[i]).collect();
+        }
     }
 
     /// Horizontal extent of the visible text.
     fn view(&self, bounds: Rect) -> (f64, f64) {
-        let x0 = bounds.x0 + self.padding.x0;
+        let x0 = bounds.x0 + self.padding.x0.max(self.left_reserve);
         let x1 = bounds.x1 - self.padding.x1.max(self.right_reserve);
         (x0, x1.max(x0 + 1.0))
     }
@@ -822,17 +942,11 @@ impl SingleLineEditor {
 
     /// Paints the standard frame and the text.
     pub fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags, placeholder: &str) {
-        let theme = *cx.theme();
-        let rr = RoundedRect::from_rect(bounds, 5.0);
-        cx.fill_rounded_rect(rr, theme.colors.surface);
-        let (border_color, border_w) = if state.contains(NodeFlags::FOCUSED) {
-            (theme.colors.accent, 2.0)
-        } else if state.contains(NodeFlags::HOVERED) {
-            (theme.colors.muted, 1.25)
-        } else {
-            (theme.colors.field, 1.0)
-        };
-        cx.stroke_rounded_rect(rr, border_color, border_w);
+        if let Some(refocus) = &self.refocus {
+            refocus.just_left.set(false);
+        }
+        let invalid = self.invalid.as_ref().is_some_and(|i| i.get());
+        crate::chrome::field_with(cx, bounds, state, invalid, self.read_only, |_| {});
         self.paint_text(cx, bounds, state, placeholder);
     }
 
@@ -860,13 +974,18 @@ impl SingleLineEditor {
                 let (s0, s1) = (text_x + self.x_of(start), text_x + self.x_of(end));
                 cx.fill_rect(
                     Rect::new(s0, text_y, s1, text_y + self.line_height),
-                    SELECTION_COLOR,
+                    theme.colors.focus_soft,
                 );
             }
+            let ink = if state.contains(NodeFlags::DISABLED) {
+                theme.colors.disabled_text
+            } else {
+                theme.colors.text
+            };
             let (text, x, color) = if self.buf.cached_text.is_empty() && !placeholder.is_empty() {
                 (placeholder.to_owned(), x0, theme.colors.muted)
             } else {
-                (self.display_text(), text_x, theme.colors.text)
+                (self.display_text(), text_x, ink)
             };
             cx.draw_text(text, Point::new(x, text_y), self.font_size, color);
             if let Some((start, end)) = self.buf.preedit_chars() {
@@ -943,12 +1062,26 @@ impl SingleLineEditor {
         };
         match event {
             Event::FocusGained => {
-                self.fresh_focus = true;
-                self.buf.select_all();
+                match self.refocus.as_ref().and_then(|r| r.back.take()) {
+                    Some(to_end) => {
+                        if to_end {
+                            let end = self.buf.char_len();
+                            self.buf.select(end, end);
+                        }
+                        self.reveal_caret(bounds);
+                    }
+                    None => {
+                        self.fresh_focus = true;
+                        self.buf.select_all();
+                    }
+                }
                 cx.request_paint();
                 Propagation::Continue
             }
             Event::FocusLost => {
+                if let Some(refocus) = &self.refocus {
+                    refocus.just_left.set(true);
+                }
                 self.buf.end_drag();
                 self.drag_scroll.set(None);
                 if self.buf.handle_ime(&ImeEvent::Disabled, policy) == Outcome::Edited {

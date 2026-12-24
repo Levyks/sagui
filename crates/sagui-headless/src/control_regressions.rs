@@ -44,22 +44,25 @@ fn disabled_child_occludes_its_parent_but_allows_scroll_and_tooltip() {
     ui.click_at(Point::new(10., 10.));
     assert!(ui.take_window_commands().is_empty());
     let mut id = NodeId::default();
-    let mut ui = TestHarness::new(scroll_viewer(tooltip(
-        button("No")
-            .disabled(true)
-            .frame_height(600.)
-            .capture_id(&mut id),
-        "Disabled",
-    )));
+    let mut ui = TestHarness::new(scroll_viewer(
+        tooltip(
+            button("No")
+                .disabled(true)
+                .frame_height(600.)
+                .capture_id(&mut id),
+            "Disabled",
+        )
+        .delay(std::time::Duration::ZERO),
+    ));
     ui.move_to(Point::new(10., 10.));
     assert!(ui.has_open_popups());
     ui.wheel_at(Point::new(10., 10.), 0., -1.);
     assert!(ui.bounds_of(id).y0 < 0.);
     let clicks = RwSignal::new(0);
-    let mut ui = TestHarness::new(tooltip(
-        button("OK").on_click(move || clicks.set(1)),
-        "Help",
-    ));
+    let mut ui = TestHarness::new(
+        tooltip(button("OK").on_click(move || clicks.set(1)), "Help")
+            .delay(std::time::Duration::ZERO),
+    );
     ui.click_at(Point::new(10., 10.));
     assert_eq!(clicks.get(), 1);
 }

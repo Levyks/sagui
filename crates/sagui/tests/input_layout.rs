@@ -137,7 +137,7 @@ fn required_message_follows_the_active_locale() {
                 .required(),
             text_input(signal(String::new()))
                 .label("Outro")
-                .validate(|_| Err("This field is required".into())),
+                .validate(|_| Err("This field is required")),
             submit_button("Ok"),
         ],
         locale,

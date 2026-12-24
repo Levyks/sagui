@@ -310,13 +310,13 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
         .spacing(12.0),
     ));
 
-    // 20: SegmentedControl
-    let seg = RwSignal::new(1usize);
+    // 20: Segmented
+    let seg = RwSignal::new("Week");
     sw.push(stage(
-        "SegmentedControl",
+        "Segmented",
         vstack((
-            segmented_control(seg, ["Day", "Week", "Month", "Year"]),
-            label(move || format!("Selected index: {}", seg.get())).muted(),
+            segmented(["Day", "Week", "Month", "Year"], seg).label(|p| p),
+            label(move || format!("Selected: {}", seg.get())).muted(),
         ))
         .spacing(12.0),
     ));
@@ -523,16 +523,19 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
     ));
 
     // 35: ToastHost
-    let toast_sig: RwSignal<Option<String>> =
-        RwSignal::new(Some("File saved successfully!".into()));
+    let toast_sig = toasts();
+    toast_sig.success("File saved successfully!").persistent();
     sw.push(toast_host(
         toast_sig,
         stage(
-            "ToastHost (click toast to dismiss, or click button to show)",
+            "ToastHost (close a toast, or press the button to add one)",
             hstack((
-                button("Show Toast")
-                    .on_click(move || toast_sig.set(Some("New notification from sagui!".into()))),
-                button("Clear").on_click(move || toast_sig.set(None)),
+                button("Show Toast").on_click(move || {
+                    toast_sig.show("New notification from sagui!");
+                }),
+                button("With undo").on_click(move || {
+                    toast_sig.show("Deleted").action("Undo", || {});
+                }),
             ))
             .spacing(10.0),
         ),

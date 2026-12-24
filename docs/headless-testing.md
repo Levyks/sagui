@@ -69,7 +69,7 @@ fn pick_a_person() {
     let mut ui = TestApp::builder().mount(|| {
         let people = signal(vec![(1u32, "Ada")]);
         table(people, |person| person.0)
-            .column_text("Name", |person| person.1)
+            .columns([Column::text("Name", |person: &(u32, &str)| person.1)])
             .selected(selected)
     });
 

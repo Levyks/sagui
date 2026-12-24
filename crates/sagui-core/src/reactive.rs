@@ -1,6 +1,8 @@
 //! Thread-local arena-backed `Copy` reactive signals (`RwSignal<T>`, `ReadSignal<T>`,
 //! `WriteSignal<T>`, `Memo<T>`, `Effect`, `SignalSlice<S, T>`, and `ValidatedSignal<T>`).
 
+use crate::localization::{Localization, Message};
+
 mod binding;
 pub use binding::{Bind, Binding, FormModel, Store, store};
 
@@ -851,21 +853,100 @@ impl<S: 'static, F: 'static> SignalSlice<S, F> {
     }
 }
 
+/// Words an error for the locale in use.
+type Localize = std::sync::Arc<dyn Fn(&Localization) -> String + Send + Sync>;
+
 /// Validation error associated with a form input or [`ValidatedSignal`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// An error is plain text, a built-in [`Message`], or text worded from the locale
+/// by a closure. Strings and `Message`s convert into it.
+#[derive(Clone)]
+#[non_exhaustive]
 pub struct ValidationError {
+    /// The text as given. The English wording for a message key, and empty for
+    /// an error worded by a closure: use [`message_in`](Self::message_in) there.
     pub message: String,
+    /// The built-in message this error stands for, translated when shown.
+    pub key: Option<Message>,
+    localize: Option<Localize>,
 }
 
 impl ValidationError {
+    /// An error shown exactly as written.
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            key: None,
+            localize: None,
+        }
+    }
+
+    /// A built-in message, shown in the locale of the tree.
+    pub fn keyed(key: Message) -> Self {
+        Self {
+            message: key.default_text().unwrap_or_default().to_owned(),
+            key: Some(key),
+            localize: None,
+        }
+    }
+
+    /// Text worded each time it is shown, for the app's own translations.
+    pub fn localized(text: impl Fn(&Localization) -> String + Send + Sync + 'static) -> Self {
+        Self {
+            message: String::new(),
+            key: None,
+            localize: Some(std::sync::Arc::new(text)),
+        }
+    }
+
+    /// The text to show in `locale`.
+    pub fn message_in(&self, locale: &Localization) -> String {
+        match (&self.localize, self.key) {
+            (Some(text), _) => text(locale),
+            (None, Some(key)) => locale.message(key).to_owned(),
+            (None, None) => self.message.clone(),
         }
     }
 }
 
-type Validator<T> = Rc<dyn Fn(&T) -> Result<(), String>>;
+impl PartialEq for ValidationError {
+    fn eq(&self, other: &Self) -> bool {
+        self.message == other.message
+            && self.key == other.key
+            && match (&self.localize, &other.localize) {
+                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                (a, b) => a.is_none() && b.is_none(),
+            }
+    }
+}
+impl Eq for ValidationError {}
+
+impl std::fmt::Debug for ValidationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ValidationError")
+            .field("message", &self.message)
+            .field("key", &self.key)
+            .finish_non_exhaustive()
+    }
+}
+
+impl From<String> for ValidationError {
+    fn from(message: String) -> Self {
+        Self::new(message)
+    }
+}
+impl From<&str> for ValidationError {
+    fn from(message: &str) -> Self {
+        Self::new(message)
+    }
+}
+impl From<Message> for ValidationError {
+    fn from(key: Message) -> Self {
+        Self::keyed(key)
+    }
+}
+
+type Validator<T> = Rc<dyn Fn(&T) -> Result<(), ValidationError>>;
 
 /// A reactive value paired with a live validator and derived `Option<ValidationError>`.
 #[derive(Clone)]
@@ -876,14 +957,19 @@ pub struct ValidatedSignal<T: Clone + 'static> {
 }
 
 impl<T: Clone + 'static> ValidatedSignal<T> {
-    pub fn new(initial: T, validator: impl Fn(&T) -> Result<(), String> + 'static) -> Self {
+    /// A value with a rule. The error may be a `&str`, a `String`, a
+    /// [`Message`] or a [`ValidationError`].
+    pub fn new<E: Into<ValidationError>>(
+        initial: T,
+        validator: impl Fn(&T) -> Result<(), E> + 'static,
+    ) -> Self {
         let value = RwSignal::new(initial);
-        let validator: Validator<T> = Rc::new(validator);
+        let validator: Validator<T> = Rc::new(move |value| validator(value).map_err(Into::into));
         let error = {
             let validator = validator.clone();
             Memo::new(move || {
                 let current = value.get();
-                validator(&current).err().map(ValidationError::new)
+                validator(&current).err()
             })
         };
         Self {
@@ -1666,7 +1752,7 @@ mod tests {
             if s.contains('@') {
                 Ok(())
             } else {
-                Err("Must contain @".into())
+                Err("Must contain @")
             }
         });
         assert!(!email.is_valid());

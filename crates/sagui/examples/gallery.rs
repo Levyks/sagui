@@ -340,10 +340,10 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
     let password_sig = RwSignal::new("s3cr3t!".to_owned());
     let bold_toggle = RwSignal::new(true);
     let italic_toggle = RwSignal::new(false);
-    let seg_idx = RwSignal::new(1usize);
+    let seg_idx = RwSignal::new("Week");
     let spinner_on = RwSignal::new(true);
     let nav_idx = RwSignal::new(0usize);
-    let toast_msg: RwSignal<Option<String>> = RwSignal::new(None);
+    let toast_msg = toasts();
 
     // Generate a tiny 32x32 procedural gradient checkerboard for Image demo.
     let mut img_rgba = Vec::with_capacity(32 * 32 * 4);
@@ -368,22 +368,24 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
                     "Export",
                     vec![
                         MenuItem::action("Export PNG", move |_| {
-                            toast_msg.set(Some("Exported PNG!".into()));
+                            toast_msg.show("Exported PNG!");
                         }),
                         MenuItem::action("Export SVG", move |_| {
-                            toast_msg.set(Some("Exported SVG!".into()));
+                            toast_msg.show("Exported SVG!");
                         }),
                     ],
                 ),
                 split_button(
                     "Run",
-                    move |_| toast_msg.set(Some("Primary action triggered!".into())),
+                    move |_| {
+                        toast_msg.show("Primary action triggered!");
+                    },
                     vec![
                         MenuItem::action("Run with Debug", move |_| {
-                            toast_msg.set(Some("Running with Debug...".into()));
+                            toast_msg.show("Running with Debug...");
                         }),
                         MenuItem::action("Run Release", move |_| {
-                            toast_msg.set(Some("Running Release...".into()));
+                            toast_msg.show("Running Release...");
                         }),
                     ],
                 ),
@@ -395,14 +397,14 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
                         password_box(password_sig)
                             .placeholder("Password")
                             .width(200.0),
-                        segmented_control(seg_idx, ["Day", "Week", "Month"]),
+                        segmented(["Day", "Week", "Month"], seg_idx).label(|p| p),
                         progress_ring().size(28.0).active(spinner_on),
                     ))
                     .spacing(12.0),
                     hseparator(),
                     hstack((
                         button("Show Toast").on_click(move || {
-                            toast_msg.set(Some("Hello from sagui Toast!".into()))
+                            toast_msg.show("Hello from sagui Toast!");
                         }),
                         button("Open Window").on_click_with(|cx| {
                             cx.open_window(
