@@ -1,113 +1,123 @@
-//! A realistic data-entry form: validated inputs, grid layout, and
-//! submit/cancel semantics — the most common desktop application shape.
-//!
-//! Run with: cargo run --example form
-
+//! Run with cargo run -p sagui --example form.
 use sagui::prelude::*;
 
 #[cfg(feature = "sw")]
 mod support;
 
+#[derive(Clone, PartialEq)]
+struct Member {
+    name: String,
+    email: String,
+    team_size: f64,
+    newsletter: bool,
+}
+
 fn main() {
+    let status = signal("Complete the required fields to add a member.".to_owned());
+    let unsaved = signal(false);
     #[cfg(feature = "sw")]
-    if support::capture_if_requested(460.0, 420.0, build) {
+    if support::capture_if_requested(460., 530., || build(status, unsaved)) {
         return;
     }
     App::new()
-        .title("sagui — Form Example")
-        .size(460.0, 420.0)
-        .run(build);
+        .title("Team settings")
+        .size(460, 530)
+        .on_closing(move || {
+            if unsaved.get() {
+                status.set("Submit or discard your changes before closing.".to_owned());
+                return false;
+            }
+            true
+        })
+        .run(move || build(status, unsaved));
 }
 
-fn build() -> impl View {
-    // ValidatedSignal pairs a value with a validation function.
-    // The error is itself a signal, so visuals update automatically.
-    let name = ValidatedSignal::new(String::new(), |value: &String| {
-        if value.trim().len() >= 3 {
-            Ok(())
-        } else {
-            Err("Name needs at least 3 characters".to_owned())
-        }
+fn build(status: Signal<String>, unsaved: Signal<bool>) -> impl View {
+    let member = signal(Member {
+        name: String::new(),
+        email: String::new(),
+        team_size: 1.,
+        newsletter: true,
     });
-    let email = ValidatedSignal::new(String::new(), |value: &String| {
-        if value.contains('@') && value.contains('.') {
-            Ok(())
-        } else {
-            Err("Enter a valid email address".to_owned())
-        }
+    let role = signal(Some("Engineer"));
+    let date = signal(SimpleDate::new(2026, 3, 1));
+    let snapshot = move || (member.get(), role.get(), date.get());
+    let saved = signal(snapshot());
+    Effect::new(move || {
+        unsaved.set_if_changed(snapshot() != saved.get());
     });
-    let role = RwSignal::new(0usize);
-    let team_size = RwSignal::new(1.0f64);
-    let start_date = RwSignal::new(SimpleDate::new(2026, 3, 1));
-    let newsletter = RwSignal::new(true);
-    let status = RwSignal::new("Fill in the form and press Submit".to_owned());
-    // ValidatedSignal itself is not Copy, but its inner signals are —
-    // extract them once so multiple closures can share the handles.
-    let name_value = name.signal();
-    let name_error = name.error_signal();
-    let email_value = email.signal();
-    let email_error = email.error_signal();
 
-    vstack((
-        label("New team member").font_size(20.0).bold(),
-        // A two-column grid keeps labels and inputs aligned.
-        form_row(
-            "Name",
-            text_box(name.signal())
-                .placeholder("Full name")
-                .validation_error(name.error_signal()),
-        ),
-        form_row(
-            "Email",
-            text_box(email.signal())
-                .placeholder("name@example.com")
-                .validation_error(email.error_signal()),
-        ),
-        form_row(
+    let discard = action("Discard").enabled(unsaved).run(move || {
+        let (old, old_role, old_date) = saved.get();
+        member.set(old);
+        role.set(old_role);
+        date.set(old_date);
+        status.set("Changes discarded.".into());
+    });
+    form![
+        text("New team member").title(),
+        text_input(field!(member.name))
+            .label("Name")
+            .required()
+            .placeholder("Full name"),
+        text_input(field!(member.email))
+            .label("Email")
+            .required()
+            .placeholder("name@example.com")
+            .validate(|s| match s.split_once('@') {
+                Some((name, domain)) if !name.is_empty() && domain.contains('.') => Ok(()),
+                _ => Err("Enter a work email address.".into()),
+            }),
+        field(
             "Role",
-            combo_box(
-                role,
-                vec!["Engineer".into(), "Designer".into(), "Manager".into()],
-            ),
+            select(signal(vec!["Engineer", "Designer", "Manager"]), |s| *s)
+                .label(|s| s)
+                .selected(role)
         ),
-        form_row("Team size", numeric_up_down(team_size).range(1.0, 50.0)),
-        form_row("Start date", date_picker(start_date)),
-        checkbox("Subscribe to the team newsletter", newsletter),
-        hstack((
-            button("Submit").on_click(move || {
-                let valid = name_error.get().is_none()
-                    && email_error.get().is_none()
-                    && !name_value.get().is_empty()
-                    && !email_value.get().is_empty();
-                if valid {
-                    status.set(format!(
-                        "Submitted: {} ({})",
-                        name_value.get(),
-                        email_value.get()
-                    ));
-                } else {
-                    status.set("Fix the validation errors first".to_owned());
-                }
-            }),
-            button("Clear").on_click(move || {
-                name_value.set(String::new());
-                email_value.set(String::new());
-                status.set("Form cleared".to_owned());
-            }),
-        ))
-        .spacing(10.0),
-        // Tracked closures re-evaluate on any signal read — the status
-        // line updates without any explicit wiring.
-        label(move || status.get()).font_size(12.5).muted(),
-    ))
-    .spacing(14.0)
-    .padding(20.0)
+        row![
+            number_input(field!(member.team_size))
+                .range(1, 50)
+                .label("Team size")
+                .flex(1),
+            field("Start date", date_picker(date)).flex(1),
+        ]
+        .gap(12),
+        checkbox(
+            "Subscribe to the team newsletter",
+            field!(member.newsletter)
+        ),
+        row![spacer(), button(discard), submit_button("Submit")]
+            .gap(8)
+            .fill_width(),
+        text(status).caption().wrap(),
+    ]
+    .gap(12)
+    .on_submit(move || {
+        saved.set(snapshot());
+        status.set(format!("Added {} to the team.", field!(member.name).get()));
+    })
+    .margin(20)
 }
 
-/// Composable custom views are plain functions — the equivalent of MewUI
-/// UserControls. This one keeps form labels aligned at a fixed minimum width.
-fn form_row(text: &'static str, input: impl View) -> impl View {
-    hstack((label(text).min_size(90.0, 0.0), input))
-        .spacing(10.0)
-        .align(Alignment::Center)
+#[cfg(all(test, feature = "headless"))]
+#[test]
+fn guarded_submit_and_discard() {
+    let unsaved = signal(false);
+    let mut ui = sagui::headless::TestApp::builder()
+        .size(460, 530)
+        .mount(|| build(signal(String::new()), unsaved));
+    ui.button("Submit").click();
+    ui.input("Name").expect_focused();
+    ui.expect_no_overflow();
+    ui.input("Name").fill("Ada");
+    ui.input("Email").fill("ada@example.com");
+    assert!(unsaved.get());
+    ui.press_key(Key::Enter, Modifiers::empty());
+    ui.expect_text("Added Ada to the team.");
+    assert!(!unsaved.get());
+    ui.input("Name").fill("Changed");
+    ui.button("Discard").click();
+    ui.input("Name").expect_value("Ada");
+    ui.button("Discard").expect_disabled();
+    ui.expect_no_overflow();
 }
