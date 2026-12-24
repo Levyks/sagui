@@ -227,6 +227,7 @@ pub mod prelude {
     pub use sagui_winit::RenderBackend;
     #[cfg(all(feature = "winit", feature = "dialogs", not(target_arch = "wasm32")))]
     pub use sagui_winit::dialogs::{FileDialog, MessageBox};
+    pub use sagui_core::platform::BackendCallback;
 }
 
 pub use sagui_widgets::grid::grid;
