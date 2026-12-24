@@ -49,6 +49,8 @@ jobs:
         run: |
           cargo test -p sagui-core --features a11y
           cargo test -p sagui-widgets --features a11y
+          cargo test -p sagui-widgets --features chrono --lib
+          cargo check -p sagui --features chrono --lib
           cargo test -p sagui-headless
           cargo test -p sagui --no-default-features --features headless,locale-en,derive --tests
           cargo test -p sagui --no-default-features --features headless,locale-en --test checkable_tree -- --ignored

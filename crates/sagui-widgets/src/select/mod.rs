@@ -9,7 +9,7 @@ mod actions;
 mod chips;
 mod choice;
 mod field;
-mod search;
+pub(crate) mod search;
 pub(crate) mod suggest;
 
 pub use choice::Choice;
@@ -347,6 +347,7 @@ fn build_pane<T: 'static, K: Clone + Eq + Hash + 'static>(
     let style = PaneStyle {
         picker: Some(picker),
         separators: false,
+        bare: false,
     };
     let views = StatusViews {
         empty: config.empty.clone(),

@@ -7,16 +7,15 @@ use sagui_core::reactive::IntoReactive;
 /// Lightweight Gregorian calendar date (zero external date-crate dependencies).
 /// Dates compare in calendar order.
 ///
-/// An application that uses one converts at the edge. With `chrono`:
+/// With the `chrono` feature, `chrono::NaiveDate` converts with `from` and back
+/// with `try_from`, and [`SimpleTime`] does the same with `chrono::NaiveTime`:
 ///
 /// ```ignore
-/// fn to_sagui(d: chrono::NaiveDate) -> SimpleDate {
-///     SimpleDate::new(d.year(), d.month() as u8, d.day() as u8)
-/// }
-/// fn to_chrono(d: SimpleDate) -> Option<chrono::NaiveDate> {
-///     chrono::NaiveDate::from_ymd_opt(d.year, d.month.into(), d.day.into())
-/// }
+/// let date = SimpleDate::from(naive);
+/// let back = chrono::NaiveDate::try_from(date)?;
 /// ```
+///
+/// Other date crates convert at the edge of the application.
 ///
 /// With `time`:
 ///
@@ -219,6 +218,58 @@ impl SimpleTime {
     }
 }
 
+/// A [`SimpleDate`] or [`SimpleTime`] whose fields do not name a real day or
+/// time, or a day outside what the other type can hold.
+#[cfg(feature = "chrono")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidDateTime;
+
+#[cfg(feature = "chrono")]
+impl std::fmt::Display for InvalidDateTime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("invalid date or time")
+    }
+}
+
+#[cfg(feature = "chrono")]
+impl std::error::Error for InvalidDateTime {}
+
+#[cfg(feature = "chrono")]
+impl From<chrono::NaiveDate> for SimpleDate {
+    fn from(date: chrono::NaiveDate) -> Self {
+        use chrono::Datelike;
+        Self::new(date.year(), date.month() as u8, date.day() as u8)
+    }
+}
+
+#[cfg(feature = "chrono")]
+impl TryFrom<SimpleDate> for chrono::NaiveDate {
+    type Error = InvalidDateTime;
+
+    fn try_from(date: SimpleDate) -> Result<Self, InvalidDateTime> {
+        Self::from_ymd_opt(date.year, date.month.into(), date.day.into()).ok_or(InvalidDateTime)
+    }
+}
+
+/// Fractions of a second are dropped.
+#[cfg(feature = "chrono")]
+impl From<chrono::NaiveTime> for SimpleTime {
+    fn from(time: chrono::NaiveTime) -> Self {
+        use chrono::Timelike;
+        Self::new(time.hour() as u8, time.minute() as u8).with_second(time.second() as u8)
+    }
+}
+
+#[cfg(feature = "chrono")]
+impl TryFrom<SimpleTime> for chrono::NaiveTime {
+    type Error = InvalidDateTime;
+
+    fn try_from(time: SimpleTime) -> Result<Self, InvalidDateTime> {
+        Self::from_hms_opt(time.hour.into(), time.minute.into(), time.second.into())
+            .ok_or(InvalidDateTime)
+    }
+}
+
 mod sealed {
     use super::SimpleDate;
 
@@ -259,6 +310,33 @@ impl DateValue for Option<SimpleDate> {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "chrono")]
+    #[test]
+    fn dates_and_times_convert_to_and_from_chrono() {
+        use chrono::{NaiveDate, NaiveTime};
+        let leap = NaiveDate::from_ymd_opt(2024, 2, 29).unwrap();
+        assert_eq!(SimpleDate::from(leap), SimpleDate::new(2024, 2, 29));
+        assert_eq!(NaiveDate::try_from(SimpleDate::new(2024, 2, 29)), Ok(leap));
+        for wrong in [(2025, 2, 29), (2025, 13, 1), (2025, 1, 0), (i32::MAX, 1, 1)] {
+            let date = SimpleDate::new(wrong.0, wrong.1, wrong.2);
+            assert!(NaiveDate::try_from(date).is_err(), "{wrong:?}");
+        }
+        let at = NaiveTime::from_hms_milli_opt(23, 59, 58, 750).unwrap();
+        let simple = SimpleTime::new(23, 59).with_second(58);
+        assert_eq!(SimpleTime::from(at), simple, "fractions are dropped");
+        assert_eq!(
+            NaiveTime::try_from(simple),
+            Ok(NaiveTime::from_hms_opt(23, 59, 58).unwrap())
+        );
+        // The fields are public, so a time can be out of range.
+        let wrong = SimpleTime {
+            hour: 24,
+            minute: 0,
+            second: 0,
+        };
+        assert_eq!(NaiveTime::try_from(wrong), Err(InvalidDateTime));
+    }
 
     #[test]
     fn day_numbers_round_trip_across_months_and_leap_years() {
