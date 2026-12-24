@@ -1064,8 +1064,12 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         // Invoke `on_dispatcher_ready` once with a thread-safe UiDispatcher backed by EventLoopProxy.
         if let Some(cb) = self.on_dispatcher_ready.take() {
             let proxy = self.proxy.clone();
+            let shutdown_proxy = self.proxy.clone();
             let dispatcher = UiDispatcher::new(move |task| {
                 let _ = proxy.send_event(TrayUserEvent::Dispatch(task));
+            })
+            .with_shutdown(move || {
+                let _ = shutdown_proxy.send_event(TrayUserEvent::Shutdown);
             });
             cb(dispatcher);
         }

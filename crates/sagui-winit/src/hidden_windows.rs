@@ -12,7 +12,7 @@ use sagui_core::{
 };
 use winit::{
     event::{DeviceId, Ime, MouseButton as NativeMouseButton},
-    platform::windows::EventLoopBuilderExtWindows,
+    platform::{run_on_demand::EventLoopExtRunOnDemand, windows::EventLoopBuilderExtWindows},
 };
 
 #[derive(Clone, Copy)]
@@ -279,7 +279,7 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
 
 #[test]
 fn hidden_native_window_lifecycle() {
-    let event_loop = EventLoop::<TrayUserEvent>::with_user_event()
+    let mut event_loop = EventLoop::<TrayUserEvent>::with_user_event()
         .with_any_thread(true)
         .build()
         .unwrap();
@@ -318,8 +318,71 @@ fn hidden_native_window_lifecycle() {
         completed: false,
         deadline: Instant::now() + Duration::from_secs(10),
     };
-    event_loop.run_app(&mut fixture).unwrap();
+    event_loop.run_app_on_demand(&mut fixture).unwrap();
     assert!(fixture.completed);
+    drop(fixture);
+
+    // The tray exit callback uses this exact dispatcher route, with no OS
+    // tray icon or interactive dialog needed to test shutdown.
+    let mut exit_case = ShutdownCase {
+        app: WinitAppHandler::new(
+            AppConfig {
+                on_dispatcher_ready: Some(Box::new(|dispatcher| {
+                    assert!(dispatcher.request_shutdown());
+                })),
+                ..AppConfig::default()
+            },
+            Some(Box::new(|tree| Probe::Main.build(tree))),
+            vec![RenderBackend::Software],
+            event_loop.create_proxy(),
+        ),
+        deadline: Instant::now() + Duration::from_secs(10),
+    };
+    exit_case.app.hidden = true;
+    event_loop.run_app_on_demand(&mut exit_case).unwrap();
+    assert!(exit_case.app.initialized);
+    assert!(exit_case.app.window.is_none() && exit_case.app.renderer.is_none());
+
+    let mut windowless = ShutdownCase {
+        app: WinitAppHandler::new(
+            AppConfig::default(),
+            None,
+            vec![RenderBackend::Software],
+            event_loop.create_proxy(),
+        ),
+        deadline: Instant::now() + Duration::from_secs(10),
+    };
+    windowless.app.hidden = true;
+    event_loop.run_app_on_demand(&mut windowless).unwrap();
+    assert!(windowless.app.initialized && windowless.app.window.is_none());
+}
+
+struct ShutdownCase {
+    app: WinitAppHandler,
+    deadline: Instant,
+}
+
+impl ApplicationHandler<TrayUserEvent> for ShutdownCase {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        let windowless = self.app.build_root.is_none();
+        self.app.resumed(el);
+        if windowless {
+            assert!(
+                el.exiting(),
+                "windowless startup without a tray must not hang"
+            );
+        } else {
+            assert_eq!(self.app.window.as_ref().unwrap().is_visible(), Some(false));
+        }
+    }
+    fn user_event(&mut self, el: &ActiveEventLoop, event: TrayUserEvent) {
+        self.app.user_event(el, event);
+    }
+    fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        assert!(Instant::now() < self.deadline, "shutdown request timed out");
+        el.set_control_flow(ControlFlow::WaitUntil(self.deadline));
+    }
 }
 
 #[test]
