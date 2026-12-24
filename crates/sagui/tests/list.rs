@@ -610,3 +610,72 @@ fn a_virtual_list_reads_memos_and_remote_sources() {
     ui.run_tasks();
     ui.expect_text("far 7");
 }
+
+#[test]
+fn a_virtual_view_of_a_remote_source_shows_its_states() {
+    let requests: Requests = Rc::default();
+    let log = requests.clone();
+    let source = remote(move |_, reply| log.borrow_mut().push_back((0, reply)));
+    let grid_log = requests.clone();
+    let grid = remote(move |_, reply| grid_log.borrow_mut().push_back((0, reply)));
+    let mut ui = TestApp::builder().size(300, 400).mount(|| {
+        col![
+            virtual_list(source, |row| label(move || format!(
+                "Item {}",
+                row.with(|n: &u32| *n)
+            )))
+            .height(150),
+            virtual_grid(grid, 80., 30., |row| label(move || format!(
+                "Cell {}",
+                row.with(|n: &u32| *n)
+            )))
+            .loading(|| label("Fetching"))
+            .empty(|| label("Bare"))
+            .failed(|message, retry| button(message).on_click(move || retry()))
+            .height(150),
+        ]
+    });
+    ui.pump_frame();
+    ui.expect_text("Loading…");
+    ui.expect_text("Fetching");
+    let next = || requests.borrow_mut().pop_front().unwrap().1;
+    next().fail("");
+    next().fail("Broke");
+    ui.run_tasks();
+    ui.expect_text("Could not load");
+    ui.button("Retry").click();
+    next().page(vec![], false);
+    ui.run_tasks();
+    ui.expect_text("No items");
+    ui.button("Broke").click();
+    next().page(vec![], false);
+    ui.run_tasks();
+    ui.expect_text("Bare");
+}
+
+#[test]
+fn scroll_to_key_reveals_items_of_virtual_views() {
+    let scroll = scroll_handle();
+    let grid = scroll_handle();
+    let rows = signal((0..5000u32).collect::<Vec<_>>());
+    let mut ui = TestApp::builder().size(300, 400).mount(|| {
+        col![
+            virtual_list(rows, |row| label(move || format!(
+                "Item {}",
+                row.with(|n| *n)
+            )))
+            .key(|n| *n)
+            .scroll_handle(scroll)
+            .height(150),
+            virtual_grid(5000usize, 100., 30., |i| label(format!("Cell {i}")))
+                .key(|i| *i)
+                .scroll_handle(grid)
+                .height(150),
+        ]
+    });
+    scroll.scroll_to_key(4000u32);
+    grid.scroll_to_key(3000usize);
+    ui.pump_frame();
+    ui.expect_text("Item 4000");
+    ui.expect_text("Cell 3000");
+}

@@ -1,9 +1,11 @@
-//! The source as a list in tree order, the checks over it, and the rows a
-//! filter and the open branches leave on screen.
+//! The items as a list in tree order, the checks over it, and the rows a
+//! filter and the open branches leave on screen. Nothing here knows the item or
+//! key types.
 
-use super::{CheckBehavior, CheckSet, CheckState, Load, Tree};
+use super::{CheckBehavior, CheckState};
+use crate::fold::fold;
 use sagui_core::render::Icon;
-use std::{collections::HashMap, hash::Hash};
+use std::collections::HashMap;
 
 /// A row that reports the state of loading instead of an item.
 #[derive(Clone, PartialEq)]
@@ -40,10 +42,47 @@ impl Counts {
     }
 }
 
-pub(super) struct Entry<K> {
+/// What the walk tells about one item.
+pub(super) struct Item {
+    pub label: String,
+    pub icon: Option<Icon>,
+    pub disabled: bool,
+    pub checkable: bool,
+    /// Passes the application's own filter.
+    pub accepted: bool,
+    /// A branch whose children are loaded when it opens.
+    pub lazy: bool,
+    pub load: LoadState,
+    /// Stays with the item across walks, for assistive technology.
+    #[cfg(feature = "a11y")]
+    pub identity: u64,
+}
+
+pub(super) enum LoadState {
+    None,
+    Pending,
+    Ready,
+    Failed(String),
+}
+
+/// What a row shows, whatever its key. Views are rebuilt when it changes.
+#[derive(Clone, PartialEq)]
+pub(super) struct RowData {
+    pub label: String,
+    pub depth: usize,
+    pub branch: bool,
+    pub expanded: bool,
+    pub selected: bool,
+    pub current: bool,
+    pub disabled: bool,
+    pub loading: bool,
+    pub checked: Option<CheckState>,
+    pub checked_count: usize,
+    pub leaf_count: usize,
+}
+
+pub(super) struct Entry {
     pub counts: Counts,
-    /// A note carries its parent's key and is in no index.
-    pub key: K,
     pub parent: Option<usize>,
     pub depth: usize,
     pub end: usize,
@@ -57,182 +96,112 @@ pub(super) struct Entry<K> {
     pub loading: bool,
     pub failed: bool,
     pub note: Option<Note>,
+    /// What the load would become once the children are in: see `close`.
+    pending_note: Option<Note>,
     /// Accepted by the filter.
     pub matched: bool,
-    /// Matched, or above a match.
+    /// Matched, above a match, or inside a match that has none below it.
     pub shown: bool,
-    /// Some child is shown.
+    /// Some descendant matched.
     pub child_shown: bool,
     pub open: bool,
     /// No later sibling is on screen, so its tree line ends here.
     pub last: bool,
-    /// The mark from `check_state`.
-    pub custom: CheckState,
+    pub mark: CheckState,
     #[cfg(feature = "a11y")]
     pub identity: u64,
 }
-impl<K> Entry<K> {
+impl Entry {
     pub fn branch(&self, i: usize) -> bool {
         self.lazy || self.end > i + 1
     }
-}
 
-pub(super) struct Model<K> {
-    pub entries: Vec<Entry<K>>,
-    pub index: HashMap<K, usize>,
-    /// Entries on screen, in order.
-    pub flat: Vec<usize>,
-    /// Rows that have a line between groups above them.
-    pub dividers: Vec<usize>,
-}
-impl<K> Default for Model<K> {
-    fn default() -> Self {
+    fn new(parent: Option<usize>, depth: usize) -> Self {
         Self {
-            entries: Vec::new(),
-            index: HashMap::new(),
-            flat: Vec::new(),
-            dividers: Vec::new(),
-        }
-    }
-}
-
-/// Lower case without Latin accents, for searching.
-pub(super) fn fold(text: &str) -> String {
-    text.chars()
-        .flat_map(char::to_lowercase)
-        // Combining marks of decomposed text.
-        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
-        .map(|c| match c {
-            'à'..='å' | 'ā' | 'ă' | 'ą' => 'a',
-            'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => 'c',
-            'ď' | 'đ' => 'd',
-            'è'..='ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => 'e',
-            'ĝ' | 'ğ' | 'ġ' | 'ģ' => 'g',
-            'ĥ' | 'ħ' => 'h',
-            'ì'..='ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => 'i',
-            'ĵ' => 'j',
-            'ķ' => 'k',
-            'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => 'l',
-            'ñ' | 'ń' | 'ņ' | 'ň' => 'n',
-            'ò'..='ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => 'o',
-            'ŕ' | 'ŗ' | 'ř' => 'r',
-            'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => 's',
-            'ţ' | 'ť' | 'ŧ' | 'ț' => 't',
-            'ù'..='ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => 'u',
-            'ŵ' => 'w',
-            'ý' | 'ÿ' | 'ŷ' => 'y',
-            'ź' | 'ż' | 'ž' => 'z',
-            other => other,
-        })
-        .collect()
-}
-
-/// What [`Model::push`] needs besides the item.
-pub(super) struct Walk<'a, T: 'static, K: 'static> {
-    pub config: &'a Tree<T, K>,
-    pub loads: &'a HashMap<K, Load<T>>,
-    /// Folded search text, empty when there is none.
-    pub text: &'a str,
-}
-
-impl<K: Clone + Eq + Hash> Model<K> {
-    pub fn clear(&mut self) {
-        self.entries.clear();
-        self.index.clear();
-    }
-
-    /// Adds `item` and everything below it.
-    pub fn push<T>(
-        &mut self,
-        walk: &Walk<'_, T, K>,
-        item: &T,
-        key: K,
-        parent: Option<usize>,
-        depth: usize,
-    ) {
-        let config = walk.config;
-        let index = self.entries.len();
-        assert!(
-            self.index.insert(key.clone(), index).is_none(),
-            "duplicate tree key at position {index}"
-        );
-        let load = walk.loads.get(&key);
-        let children = match load {
-            Some(Load::Ready(children)) => children.as_slice(),
-            _ => (config.children)(item),
-        };
-        let lazy = (config.lazy)(item) && children.is_empty();
-        let enabled = !(config.disabled)(item) && parent.is_none_or(|p| self.entries[p].enabled);
-        let label = (config.label)(item);
-        let matched = config.filter.as_ref().is_none_or(|keep| keep(item))
-            && (walk.text.is_empty() || fold(&label).contains(walk.text));
-        #[cfg(feature = "a11y")]
-        let identity = {
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            key.hash(&mut h);
-            std::hash::Hasher::finish(&h)
-        };
-        let ready = matches!(load, Some(Load::Ready(_)));
-        self.entries.push(Entry {
             counts: Counts::default(),
-            key: key.clone(),
             parent,
             depth,
             end: 0,
-            enabled,
-            checkable: (config.checkable)(item),
+            enabled: false,
+            checkable: false,
             leaf: false,
-            label,
-            icon: config.icon.as_ref().and_then(|icon| icon(item)),
-            lazy: lazy && !ready,
-            loading: matches!(load, Some(Load::Pending(_))),
-            failed: matches!(load, Some(Load::Failed(_))),
+            label: String::new(),
+            icon: None,
+            lazy: false,
+            loading: false,
+            failed: false,
             note: None,
-            matched,
+            pending_note: None,
+            matched: false,
             shown: true,
             child_shown: false,
             open: false,
             last: false,
-            custom: CheckState::Unchecked,
+            mark: CheckState::Unchecked,
             #[cfg(feature = "a11y")]
-            identity,
-        });
-        for child in children {
-            self.push(walk, child, (config.key)(child), Some(index), depth + 1);
+            identity: 0,
         }
-        let note = match load {
-            Some(Load::Pending(_)) if lazy => Some(Note::Loading),
-            Some(Load::Failed(message)) if lazy => Some(Note::Failed(message.clone())),
-            Some(Load::Ready(_)) if lazy => Some(Note::Empty),
-            _ => None,
-        };
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Model {
+    pub entries: Vec<Entry>,
+    /// Entries on screen, in order.
+    pub flat: Vec<usize>,
+    /// Rows that have a line between groups above them.
+    pub dividers: Vec<usize>,
+    /// Folded search text, empty when there is none.
+    pub text: String,
+}
+
+impl Model {
+    /// Adds an item. Its children follow, then [`close`](Self::close).
+    pub fn open(&mut self, parent: Option<usize>, item: Item) {
+        let above = parent.map(|p| &self.entries[p]);
+        let depth = above.map_or(0, |p| p.depth + 1);
+        let enabled = !item.disabled && above.is_none_or(|p| p.enabled);
+        let mut entry = Entry::new(parent, depth);
+        entry.enabled = enabled;
+        entry.checkable = item.checkable;
+        entry.matched =
+            item.accepted && (self.text.is_empty() || fold(&item.label).contains(&self.text));
+        entry.label = item.label;
+        entry.icon = item.icon;
+        entry.lazy = item.lazy && !matches!(item.load, LoadState::Ready);
+        entry.loading = matches!(item.load, LoadState::Pending);
+        entry.failed = matches!(item.load, LoadState::Failed(_));
+        if item.lazy {
+            entry.pending_note = match item.load {
+                LoadState::None => None,
+                LoadState::Pending => Some(Note::Loading),
+                LoadState::Failed(message) => Some(Note::Failed(message)),
+                LoadState::Ready => Some(Note::Empty),
+            };
+        }
+        #[cfg(feature = "a11y")]
+        {
+            entry.identity = item.identity;
+        }
+        self.entries.push(entry);
+    }
+
+    /// Ends the subtree of `index`. Returns whether it added a note row.
+    pub fn close(&mut self, index: usize) -> bool {
+        let note = self.entries[index].pending_note.take();
+        let added = note.is_some();
         if let Some(note) = note {
-            self.entries.push(Entry {
-                counts: Counts::default(),
-                key,
-                parent: Some(index),
-                depth: depth + 1,
-                end: self.entries.len() + 1,
-                enabled: false,
-                checkable: false,
-                leaf: false,
-                label: String::new(),
-                icon: None,
-                lazy: false,
-                loading: false,
-                failed: false,
-                note: Some(note),
-                matched: false,
-                shown: true,
-                child_shown: false,
-                open: false,
-                last: false,
-                custom: CheckState::Unchecked,
-                #[cfg(feature = "a11y")]
-                identity,
-            });
+            let mut entry = Entry::new(Some(index), self.entries[index].depth + 1);
+            entry.note = Some(note);
+            entry.end = self.entries.len() + 1;
+            #[cfg(feature = "a11y")]
+            {
+                entry.identity = self.entries[index].identity;
+            }
+            self.entries.push(entry);
         }
         self.entries[index].end = self.entries.len();
+        added
     }
 
     /// Fills `flat`. While `filtering`, branches above a match are open unless
@@ -240,8 +209,8 @@ impl<K: Clone + Eq + Hash> Model<K> {
     pub fn flatten(
         &mut self,
         filtering: bool,
-        open: impl Fn(&K) -> bool,
-        overrides: &HashMap<K, bool>,
+        open: &dyn Fn(usize) -> bool,
+        overrides: &HashMap<usize, bool>,
         group_roots: bool,
     ) {
         // Without a filter `shown` is not read, so closed branches cost nothing.
@@ -251,15 +220,25 @@ impl<K: Clone + Eq + Hash> Model<K> {
             }
             for i in (0..self.entries.len()).rev() {
                 let e = &self.entries[i];
-                let (shown, parent) = match &e.note {
-                    // Only a branch opened by hand shows how its loading goes.
-                    Some(_) => (overrides.get(&e.key) == Some(&true), None),
-                    None => (e.matched || e.child_shown, e.parent),
-                };
-                self.entries[i].shown = shown;
-                if shown && let Some(p) = parent {
+                if e.note.is_none()
+                    && (e.matched || e.child_shown)
+                    && let Some(p) = e.parent
+                {
                     self.entries[p].child_shown = true;
                 }
+            }
+            // A match with nothing matching below it offers all it holds.
+            let mut below = vec![false; self.entries.len()];
+            for i in 0..self.entries.len() {
+                let e = &self.entries[i];
+                let inside = e.parent.is_some_and(|p| below[p]);
+                below[i] = inside || (e.matched && !e.child_shown);
+                let shown = match e.note {
+                    // Only a branch opened by hand shows how its loading goes.
+                    Some(_) => e.parent.is_some_and(|p| overrides.get(&p) == Some(&true)),
+                    None => inside || e.matched || e.child_shown,
+                };
+                self.entries[i].shown = shown;
             }
         }
         self.flat.clear();
@@ -272,9 +251,9 @@ impl<K: Clone + Eq + Hash> Model<K> {
             }
             let is_open = e.branch(i)
                 && if filtering {
-                    overrides.get(&e.key).copied().unwrap_or(e.child_shown)
+                    overrides.get(&i).copied().unwrap_or(e.child_shown)
                 } else {
-                    open(&e.key)
+                    open(i)
                 };
             self.flat.push(i);
             i = if is_open { i + 1 } else { e.end };
@@ -307,35 +286,23 @@ impl<K: Clone + Eq + Hash> Model<K> {
         }
     }
 
-    /// Recomputes every mark and count. `custom` marks live in the entries.
-    pub fn refresh_checks(
-        &mut self,
-        checks: &mut CheckSet<K>,
-        behavior: CheckBehavior,
-        custom: bool,
-    ) {
+    /// Recomputes every mark and count, from what the application set for each
+    /// entry, or from `custom` marks already in them.
+    pub fn refresh_checks(&mut self, rules: &[Option<bool>], behavior: CheckBehavior) {
         use CheckState::*;
-        checks.states.clear();
         let cascade = behavior == CheckBehavior::Cascade;
         for i in 0..self.entries.len() {
             self.entries[i].counts = Counts::default();
             let e = &self.entries[i];
-            if e.note.is_some() {
+            if e.note.is_some() || rules.is_empty() {
                 continue;
             }
-            let mark = if custom {
-                e.custom
-            } else {
-                let inherited = cascade
-                    && e.enabled
-                    && e.parent
-                        .is_some_and(|p| checks.state(&self.entries[p].key) == Checked);
-                match checks.rules.get(&e.key).copied().unwrap_or(inherited) {
-                    true => Checked,
-                    false => Unchecked,
-                }
+            let inherited =
+                cascade && e.enabled && e.parent.is_some_and(|p| self.entries[p].mark == Checked);
+            self.entries[i].mark = match rules[i].unwrap_or(inherited) {
+                true => Checked,
+                false => Unchecked,
             };
-            checks.states.insert(e.key.clone(), mark);
         }
         for i in (0..self.entries.len()).rev() {
             let entry = &mut self.entries[i];
@@ -345,14 +312,11 @@ impl<K: Clone + Eq + Hash> Model<K> {
             }
             if entry.counts.on + entry.counts.off > 0 {
                 if cascade {
-                    checks
-                        .states
-                        .insert(entry.key.clone(), entry.counts.state());
+                    entry.mark = entry.counts.state();
                 }
             } else if entry.checkable {
                 entry.leaf = true;
-                let on = checks.state(&entry.key) == Checked;
-                entry.counts = Counts { on: 1, off: 0 }.uniform(on);
+                entry.counts = Counts { on: 1, off: 0 }.uniform(entry.mark == Checked);
             }
             let counts = entry.counts;
             if let Some(parent) = entry.parent {
@@ -362,38 +326,35 @@ impl<K: Clone + Eq + Hash> Model<K> {
         }
     }
 
-    /// Applies a changed subtree total to the ancestors of `i`, and in cascade
-    /// their marks.
-    pub fn propagate(&mut self, checks: &mut CheckSet<K>, i: usize, before: Counts, marks: bool) {
+    /// Applies a changed subtree total to the ancestors of `i`. With `marked`,
+    /// their marks follow and are listed there.
+    pub fn propagate(
+        &mut self,
+        i: usize,
+        before: Counts,
+        mut marked: Option<&mut Vec<(usize, CheckState)>>,
+    ) {
         let after = self.entries[i].counts;
         let mut parent = self.entries[i].parent;
         while let Some(idx) = parent {
             let e = &mut self.entries[idx];
             e.counts.on = e.counts.on - before.on + after.on;
             e.counts.off = e.counts.off - before.off + after.off;
-            if marks {
-                checks.states.insert(e.key.clone(), e.counts.state());
+            if let Some(marked) = marked.as_deref_mut() {
+                e.mark = e.counts.state();
+                marked.push((idx, e.mark));
             }
             parent = e.parent;
         }
     }
 
     /// The leaves under `i` a parent's box stands for while a filter lasts.
-    /// Below a shown row with nothing shown under it, that is all of them.
     pub fn visible_leaves(&self, i: usize) -> Vec<usize> {
-        let end = self.entries[i].end;
-        let mut covered = vec![false; end - i];
-        let mut leaves = Vec::new();
-        for j in i..end {
-            let e = &self.entries[j];
-            covered[j - i] = e.shown
-                || e.parent
-                    .filter(|&p| p >= i)
-                    .is_some_and(|p| covered[p - i] && !self.entries[p].child_shown);
-            if covered[j - i] && e.leaf && e.enabled {
-                leaves.push(j);
-            }
-        }
-        leaves
+        (i..self.entries[i].end)
+            .filter(|&j| {
+                let e = &self.entries[j];
+                e.shown && e.leaf && e.enabled
+            })
+            .collect()
     }
 }

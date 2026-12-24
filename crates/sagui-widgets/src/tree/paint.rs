@@ -13,13 +13,12 @@ use sagui_core::{
     style::FontSpec,
     tree::NodeFlags,
 };
-use std::hash::Hash;
 
 // Chevrons on the 24 unit icon grid, in tenths.
 const CLOSED: Icon = Icon::from_data(&[0, 90, 60, 1, 150, 120, 1, 90, 180]);
 const OPEN: Icon = Icon::from_data(&[0, 60, 90, 1, 120, 150, 1, 180, 90]);
 
-impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
+impl TreeWidget {
     pub(super) fn paint_rows(&self, cx: &mut PaintCx<'_>, b: Rect, state: NodeFlags) {
         let t = *cx.theme();
         let frame = crate::chrome::rounded(b, t.container.radius);
@@ -44,7 +43,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
                     );
                 }
                 let disabled = !entry.enabled || state.contains(NodeFlags::DISABLED);
-                let selected = entry.note.is_none() && self.is_selected(&entry.key);
+                let selected = entry.note.is_none() && self.items.is_selected(i);
                 let hovered = self.hovered.filter(|h| h.0 == pos);
                 crate::chrome::row(
                     cx,
@@ -53,16 +52,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
                     selected,
                     hovered.is_some() && entry.enabled,
                 );
-                if self.config.lines {
+                if self.options.lines {
                     self.paint_lines(cx, &parts, i);
                 }
                 if let Some(note) = &entry.note {
                     self.paint_note(cx, parts, note);
                     continue;
                 }
-                if state.contains(NodeFlags::FOCUS_VISIBLE)
-                    && self.current.as_ref() == Some(&entry.key)
-                {
+                if state.contains(NodeFlags::FOCUS_VISIBLE) && self.current == Some(i) {
                     let width = f64::from(t.button.focus_width);
                     cx.stroke_rounded_rect(
                         crate::chrome::rounded(parts.row.inset(-width / 2.), t.row.radius),
@@ -86,7 +83,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
                 if let Some(icon) = entry.icon {
                     cx.draw_icon(icon, self.square(parts.icon), ink);
                 }
-                if self.config.render.is_none() {
+                if !self.options.has_row {
                     // A label that changed without a layout is drawn whole.
                     let text = self
                         .fitted
@@ -176,6 +173,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
         let (top, bottom) = (parts.row.y0, parts.row.y1);
         let middle = snap(parts.row.center().y);
         let mut path = PathGeometry::new();
+        let end = self.connector_end(parts, i);
         // From the row's own level up to the top one.
         let (mut at, mut own) = (i, true);
         while let Some(parent) = entries[at].parent {
@@ -188,7 +186,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
                     .move_to(Point::new(x, top))
                     .line_to(Point::new(x, middle - radius))
                     .quad_to(Point::new(x, middle), Point::new(x + radius, middle));
-                path = path.line_to(Point::new(x + self.geo.slot * 0.4, middle));
+                path = path.line_to(Point::new(end, middle));
             } else if more {
                 path = path
                     .move_to(Point::new(x, top))
@@ -196,13 +194,34 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
                 if own {
                     path = path
                         .move_to(Point::new(x, middle))
-                        .line_to(Point::new(x + self.geo.slot * 0.4, middle));
+                        .line_to(Point::new(end, middle));
                 }
             }
             at = parent;
             own = false;
         }
         cx.stroke_path(path, t.colors.tree_line, StrokeStyle::solid(1.));
+    }
+
+    /// Where the line into a row stops: short of its chevron, or else across
+    /// the empty column, up to whatever the row starts with.
+    fn connector_end(&self, parts: &Parts, i: usize) -> f64 {
+        let (e, g) = (&self.model.entries[i], self.geo);
+        if e.note.is_some() {
+            return parts.arrow.x1 - g.label_gap;
+        }
+        if e.branch(i) {
+            // A chevron reaches a quarter of the icon left of its centre.
+            return parts.arrow.center().x - g.icon * 0.25 - 3.;
+        }
+        let start = if self.mark(i).is_some() {
+            parts.check.center().x - g.check / 2.
+        } else if e.icon.is_some() {
+            parts.icon.center().x - g.icon / 2.
+        } else {
+            parts.label.x0
+        };
+        start - g.label_gap
     }
 
     #[cfg(feature = "a11y")]

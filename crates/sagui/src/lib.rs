@@ -189,6 +189,7 @@ pub mod prelude {
         CellEditor, Column, Table, TableSelection, TableState, table, table_state,
     };
     pub use sagui_widgets::{CheckBehavior, CheckSet, CheckState, Tree, TreeLoad, TreeRow, tree};
+    pub use sagui_widgets::{Choice, OptionState, Select, select, select_of};
     pub use sagui_widgets::{Dialog, dialog};
     pub use sagui_widgets::{DialogButtons, dialog_buttons};
     pub use sagui_widgets::{DropEdge, drop_edge, paint_drop_mark};
@@ -203,7 +204,6 @@ pub mod prelude {
     pub use sagui_widgets::{IntoSource, Query, Remote, Reply, Sort, remote};
     pub use sagui_widgets::{List, list};
     pub use sagui_widgets::{ScrollHandle, scroll_handle};
-    pub use sagui_widgets::{Select, select};
     pub use sagui_widgets::{Skeleton, skeleton, skeleton_text};
     pub use sagui_widgets::{ToastId, ToastRef, Toasts, toasts};
     pub use sagui_widgets::{VirtualGrid, VirtualList, virtual_grid, virtual_list};
