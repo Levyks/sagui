@@ -46,6 +46,75 @@ sagui-gdi = { workspace = true, optional = true }
 sagui-d2d = { workspace = true, optional = true }
 sagui-headless = { workspace = true, optional = true }
 
+# Desktop examples also need a renderer for the target (sw, gdi, d2d or wgpu).
+[[example]]
+name = "bench_app"
+required-features = ["winit"]
+
+[[example]]
+name = "counter"
+required-features = ["winit"]
+
+[[example]]
+name = "custom_chrome"
+required-features = ["winit"]
+
+[[example]]
+name = "data_table"
+required-features = ["winit"]
+
+[[example]]
+name = "form"
+required-features = ["winit"]
+
+[[example]]
+name = "gallery"
+required-features = ["winit"]
+
+[[example]]
+name = "hello_world"
+required-features = ["winit"]
+
+[[example]]
+name = "layout_overflow"
+required-features = ["winit", "devtools"]
+
 [[example]]
 name = "localization"
-required-features = ["locale-pt-br"]
+required-features = ["winit", "locale-en", "locale-pt-br"]
+
+[[example]]
+name = "parity_showcase"
+required-features = ["winit", "devtools"]
+
+[[example]]
+name = "permissions"
+required-features = ["winit"]
+
+[[example]]
+name = "reactivity"
+required-features = ["winit"]
+
+[[example]]
+name = "snapshot"
+required-features = ["sw"]
+
+[[example]]
+name = "snapshot_counter"
+required-features = ["sw"]
+
+[[example]]
+name = "snapshot_widgets"
+required-features = ["sw"]
+
+[[example]]
+name = "theming"
+required-features = ["winit"]
+
+[[example]]
+name = "tray"
+required-features = ["winit", "tray"]
+
+[[example]]
+name = "xml_editor"
+required-features = ["winit"]

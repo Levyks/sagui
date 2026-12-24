@@ -1,0 +1,174 @@
+name: Library CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: library-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Actions runs Bash with -e and pipefail on every platform, including Windows.
+# A failed cargo command stops the step even when other checks follow.
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+
+jobs:
+  core:
+    name: Core and headless / Rust ${{ matrix.toolchain }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: ['1.92.0', stable]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.toolchain }}
+      - uses: Swatinem/rust-cache@v2
+      # Separate invocations guard against feature unification across crates.
+      - name: No window, renderer or platform accessibility adapter
+        run: |
+          cargo check -p sagui --no-default-features --lib
+          cargo check -p sagui-headless --no-default-features
+          cargo test -p sagui-core --no-default-features --lib
+          cargo test -p sagui-headless --no-default-features --features locale-en --lib
+      - name: Accessible control behavior and derive macros
+        run: |
+          cargo test -p sagui-core --features a11y
+          cargo test -p sagui-widgets --features a11y
+          cargo test -p sagui-headless
+          cargo test -p sagui --no-default-features --features headless,locale-en,derive --tests
+          cargo test -p sagui --no-default-features --features headless,locale-en --test checkable_tree -- --ignored
+      - name: Isolated downstream headless-only application
+        run: |
+          cargo run --manifest-path tests/consumer/Cargo.toml --no-default-features --features headless
+          cargo test --manifest-path tests/consumer/Cargo.toml --no-default-features --features headless
+
+  msrv-windows:
+    name: Windows workspace / Rust 1.92.0
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.92.0'
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --workspace --all-targets
+
+  quality:
+    name: Formatting, Clippy and API documentation
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo fmt --manifest-path tests/consumer/Cargo.toml -- --check
+      - run: cargo clippy --workspace --all-targets --all-features
+      - run: cargo doc --workspace --all-features --no-deps
+      - run: cargo test --workspace --all-features --doc
+
+  desktop:
+    name: Desktop and software snapshots / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install native Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxcb-shape0-dev libxcb-xfixes0-dev libgtk-3-dev libdbus-1-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            tests/consumer
+      - name: Default and minimal desktop applications
+        run: |
+          cargo check -p sagui --all-targets
+          cargo check -p sagui --no-default-features --features headless --all-targets
+          cargo check -p sagui --no-default-features --features winit,sw,locale-en --examples
+          cargo check -p sagui --features locale-pt-br,locale-es-es,locale-zh-cn,locale-de-de,locale-fr-fr,locale-ja-jp,devtools,dialogs --examples
+          cargo test -p sagui --features headless,derive,pixels --tests
+          cargo test -p sagui --features headless --example form --example data_table
+      - name: Software renderer and downstream consumer
+        run: |
+          cargo test -p sagui-sw
+          cargo test -p sagui-headless --features pixels,locale-pt-br
+          cargo check --manifest-path tests/consumer/Cargo.toml
+          cargo test --manifest-path tests/consumer/Cargo.toml --no-default-features --features pixels
+      - name: Keep failed PNG comparisons
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pixel-diffs-${{ matrix.os }}
+          path: |
+            tests/consumer/snapshots/*.actual.png
+            tests/consumer/snapshots/*.diff.png
+          if-no-files-found: ignore
+
+  windows-graphics:
+    name: Windows backend selection and graphics conformance
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build every backend separately, then together
+        run: |
+          cargo check -p sagui --no-default-features --features winit,gdi,locale-en --examples
+          cargo check -p sagui --no-default-features --features winit,d2d,locale-en --examples
+          cargo check -p sagui --no-default-features --features winit,wgpu,locale-en --examples
+          cargo check -p sagui --all-features --all-targets
+          cargo check --manifest-path tests/consumer/Cargo.toml --no-default-features --features gdi
+      - run: cargo test -p tiny-gdi -p sagui-gdi -p sagui-winit --lib
+      - run: cargo test --features conformance -p sagui-d2d --lib
+      - run: cargo test -p sagui-wgpu --lib
+
+  vulkan:
+    name: wgpu / Linux software Vulkan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Require a Mesa Vulkan implementation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+          driver=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          test -f "$driver"
+          echo "VK_ICD_FILENAMES=$driver" >> "$GITHUB_ENV"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - run: cargo test -p sagui-wgpu --lib
+
+  wasm:
+    name: Browser catalog build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo
