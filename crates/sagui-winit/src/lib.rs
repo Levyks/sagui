@@ -5,6 +5,13 @@ pub mod backend;
 mod canvas;
 #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
 pub mod dialogs;
+#[cfg(any(
+    feature = "sw",
+    all(feature = "gdi", windows),
+    all(feature = "d2d", windows),
+    feature = "wgpu"
+))]
+mod files;
 #[cfg(all(test, windows, feature = "sw"))]
 mod hidden_windows;
 #[cfg(any(
@@ -291,6 +298,7 @@ pub(crate) struct WinitAppHandler {
     clicks: ClickTracker,
     ime_area: Option<Rect>,
     touch: TouchGesture,
+    files: files::FileDrag,
     pub(crate) modifiers: Modifiers,
 }
 
@@ -521,6 +529,7 @@ impl WinitAppHandler {
             clicks: ClickTracker::default(),
             ime_area: None,
             touch: TouchGesture::new(),
+            files: Default::default(),
             modifiers: Modifiers::empty(),
         }
     }
@@ -1272,7 +1281,18 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             return;
         }
         let now = Instant::now();
-        let mut next = None;
+        let mut next: Option<Instant> = None;
+        let mut sooner = |at: Instant| next = Some(next.map_or(at, |old| old.min(at)));
+        if let Some(window) = &self.window
+            && let Some(wait) = self.files.flush(&mut self.tree, window, self.cursor_pos)
+        {
+            sooner(now + wait);
+        }
+        for sec in &mut self.secondary_windows {
+            if let Some(wait) = sec.files.flush(&mut sec.tree, &sec.window, sec.cursor_pos) {
+                sooner(now + wait);
+            }
+        }
         if let Some(window) = &self.window {
             self.schedule.wake(window, now, &mut next);
         }
@@ -1283,6 +1303,8 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             secondary.schedule.wake(&secondary.window, now, &mut next);
         }
         // Debounced callbacks. Their writes wake the loop through the observer.
+        // A long press that picks something up writes nothing, so look for it.
+        let idle = !self.tree.is_dragging();
         let elapsed = self.start_time.elapsed();
         let trees = std::iter::once(&mut self.tree)
             .chain(self.secondary_windows.iter_mut().map(|w| &mut w.tree))
@@ -1292,6 +1314,12 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 let at = now + at.saturating_sub(elapsed);
                 next = Some(next.map_or(at, |old| old.min(at)));
             }
+        }
+        if idle
+            && self.tree.is_dragging()
+            && let Some(w) = &self.window
+        {
+            w.request_redraw();
         }
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -1577,6 +1605,13 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 event_loop.exit();
             }
             WindowEvent::Focused(false) => {
+                if self.tree.is_dragging() {
+                    self.tree.cancel_drag();
+                    if let Some(w) = &self.window {
+                        w.set_cursor(map_cursor_type(self.tree.active_cursor()));
+                        w.request_redraw();
+                    }
+                }
                 if self.tree.has_open_popups() {
                     self.tree.dismiss_popups();
                     if let Some(w) = &self.window {
@@ -1670,10 +1705,26 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                         modifiers: self.modifiers,
                     },
                 };
+                let dragging = self.tree.is_dragging();
                 self.tree.dispatch_event(&ev);
+                if dragging
+                    && !self.tree.is_dragging()
+                    && let Some(w) = &self.window
+                {
+                    w.set_cursor(map_cursor_type(self.tree.active_cursor()));
+                }
                 if self.tree.needs_redraw()
                     && let Some(w) = &self.window
                 {
+                    w.request_redraw();
+                }
+            }
+            WindowEvent::ModifiersChanged(_) if self.tree.is_dragging() => {
+                self.tree.dispatch_event(&Event::PointerMove {
+                    pos: self.cursor_pos,
+                    modifiers: self.modifiers,
+                });
+                if let Some(w) = &self.window {
                     w.request_redraw();
                 }
             }
@@ -1728,7 +1779,14 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                             modifiers: self.modifiers,
                         },
                     };
+                    let dragging = self.tree.is_dragging();
                     self.tree.dispatch_event(&ev);
+                    if dragging
+                        && !self.tree.is_dragging()
+                        && let Some(w) = &self.window
+                    {
+                        w.set_cursor(map_cursor_type(self.tree.active_cursor()));
+                    }
                 }
                 if event.state == ElementState::Pressed
                     && let Some(text) = typed_text(event.text.as_deref(), self.modifiers)
@@ -1741,16 +1799,19 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     w.request_redraw();
                 }
             }
+            // One event per file: `about_to_wait` delivers them together.
+            WindowEvent::HoveredFile(path) => self.files.hover(path),
+            WindowEvent::HoveredFileCancelled => {
+                self.files.cancel(&mut self.tree);
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
             WindowEvent::DroppedFile(path) => {
                 if let Some(cb) = &mut self.on_file_drop {
                     cb(path.clone());
                 }
-                self.tree.dispatch_event(&Event::FileDropped(path));
-                if self.tree.needs_redraw()
-                    && let Some(w) = &self.window
-                {
-                    w.request_redraw();
-                }
+                self.files.drop_file(path);
             }
             WindowEvent::RedrawRequested => {
                 self.redraw();

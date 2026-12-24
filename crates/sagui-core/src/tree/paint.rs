@@ -27,47 +27,20 @@ impl UiTree {
             self.paint_node_cached(root, list, dpi_scale, &theme, &diagnostics);
         }
         let overlay_nodes: SmallVec<[NodeId; 4]> = self.overlays.iter().map(|o| o.node).collect();
+        // The drop outline goes over everything but the drag preview.
+        let preview = self
+            .drag
+            .as_ref()
+            .and_then(|d| d.showing())
+            .and_then(|s| s.preview);
         for node_id in overlay_nodes {
+            if preview == Some(node_id) {
+                self.paint_drop_marks(list, &theme);
+            }
             self.paint_node_cached(node_id, list, dpi_scale, &theme, &diagnostics);
         }
-        if let Some(old) = self.tooltip_ink.take() {
-            self.add_dirty_rect(old);
-        }
-        // Only the topmost surface shows property tooltips.
-        if self.hovered.is_some_and(|id| {
-            self.overlays
-                .last()
-                .is_none_or(|o| self.is_descendant_of(id, o.node))
-        }) && self.pressed.is_none()
-            && let Some(text) = self.hovered_tooltip().map(str::to_owned)
-            && let Some(anchor) = self.hovered.and_then(|id| self.bounds(id))
-        {
-            let font_size = f64::from(theme.typography.label.size);
-            let measured = self.text_measurer.measure_text(&text, font_size);
-            let w = (measured.width + 16.).min(self.viewport.width);
-            let h = (measured.height + 10.).min(self.viewport.height);
-            let x = anchor.x0.clamp(0., (self.viewport.width - w).max(0.));
-            let y = if anchor.y1 + h + 5. <= self.viewport.height {
-                anchor.y1 + 5.
-            } else {
-                (anchor.y0 - h - 5.).max(0.)
-            };
-            let rect = Rect::new(x, y, x + w, y + h);
-            let mut cx = PaintCx::with_theme(list, dpi_scale, &theme);
-            cx.fill_rounded_rect(
-                crate::geometry::RoundedRect::from_rect(rect, f64::from(theme.floating.row_radius)),
-                theme.colors.text,
-            );
-            cx.with_clip(rect, |cx| {
-                cx.draw_text(
-                    text,
-                    crate::geometry::Point::new(x + 8., y + 5.),
-                    font_size,
-                    theme.colors.window,
-                )
-            });
-            self.tooltip_ink = Some(rect.inflate(1., 1.));
-            self.add_dirty_rect(rect.inflate(1., 1.));
+        if preview.is_none() {
+            self.paint_drop_marks(list, &theme);
         }
         self.needs_paint = deferred_snapshot_write;
         self.frozen_reactive_epoch = None;

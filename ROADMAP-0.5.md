@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 79/126 tasks. 0.4.1: 16/16, 0.5.0: 63/110 |
-| Next action | In parallel worktrees `.claude/worktrees/w-*`: controls (V01 V02 V08 I10-I12), inputs (V03 I01-I03 I05 I06 I13 I14), surfaces (V04 V06 V07 V09 V11 M06), table (T01-T18), tree (L01-L04), list (L05-L07). Then select (O), dates (I07-I09), drag and drop (M01-M04), V12, M05, M07-M09, E |
-| Last verified task | T16 |
+| Progress | 82/126 tasks. 0.4.1: 16/16, 0.5.0: 66/110 |
+| Next action | M02 reordering and V12 transitions, in parallel with the open data, date and size work. |
+| Last verified task | M04 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -49,6 +49,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24 / 0.5.0 | V03 V04 V07 V09 I01 I02 I03 I05 I06 I13 I14 M06 | tests/surfaces.rs (16), tests/inputs.rs, form::forwarding. Pictures checked against the mockups in Indigo light and dark and Windows. One merge (surfaces) was committed while its gate had failed; 4ad5d59 fixed it and the gate script now returns an error. | Corrections in progress: menu highlight in dark, one tooltip in core, navigation keyboard, invalid focus ring, wrapping by default. V06: calendar. |
 | 2026-12-24 / 0.5.0 | V01 V02 V08 I11 I12 | tests/controls.rs. Segments and latched buttons are neutral after review; purple marks state only. Invalid choice controls colour their own box. | I10: colour picker, with the date work. |
 | 2026-12-24 / 0.5.0 | L01 L02 L03 L04 L06 T01 T03 T04 T05 T06 T07 T08 T09 T11 T12 T14 T15 T16 | tests/checkable_tree.rs, tests/list.rs, tests/table.rs. 649 tests pass on be4f269. | Held open: T02 touch scrolling test and last row under the scrollbar, T10 auto_width test, T13 thousands separators, T17 custom failed view test, T18 timings, V05 tree line gap before the checkbox. |
+| 2026-12-24 / 0.5.0 | V11 M01 M04 | tests/surfaces.rs, tests/controls.rs, drag_tests.rs (22), docs/drag-and-drop.md. 684 tests pass on b4f6979. A panic in the navigation keyboard after destinations went away was found in review and fixed with a test (d407539). | M03 stays open until a real file drop is tried in a window. V06 waits for the calendar merge. Drag adds about 20 KB to apps that never drag: with the size work. |
 
 ## Decisions already made
 
@@ -226,7 +227,7 @@ Build this once, before `select` and the table. Prove it with one small list bef
 - [x] **V08** Add `badge` with neutral, accent, success, warning and danger. Add the count pill used in the tree mockup.
 - [x] **V09** Rebuild toasts: a queue, levels, an action button, a timeout that pauses on hover, and announcements for screen readers.
 - [x] **V10** Add an optional `sagui-icons` crate: constants with 16 DIP stroke paths from a permissively licensed set, no SVG parser and no lookup table by name. Prove that unused icons are not in the binary. Icons follow text colour.
-- [ ] **V11** Accept vector icons where only text is accepted today: buttons, menu items, navigation, tabs and actions.
+- [x] **V11** Accept vector icons where only text is accepted today: buttons, menu items, navigation, tabs and actions.
 - [ ] **V12** Add short transitions for hover, press, switch and tab changes through one shared helper. Respect the system's reduced-motion setting. Record that an idle window still does no work.
 
 ### Select
@@ -337,10 +338,10 @@ table(orders, |o| o.id)
 
 ### Drag, drop and commands
 
-- [ ] **M01** Make drag and drop work between widgets. The core defines and routes the events, but nothing sends them. Add drag sources, drop targets, a preview, allowed effects, Escape to cancel, and scrolling near the edges.
+- [x] **M01** Make drag and drop work between widgets. The core defines and routes the events, but nothing sends them. Add drag sources, drop targets, a preview, allowed effects, Escape to cancel, and scrolling near the edges.
 - [ ] **M02** Use it to reorder lists, tables, trees and tabs. A tree can refuse a drop. Every reorder has a keyboard equivalent.
 - [ ] **M03** Give file drops a position and a target widget, several files at once, and a hover state. Add a `drop_zone`.
-- [ ] **M04** Investigate dragging to and from other applications. Ship it only if it works on all supported systems. Otherwise document the limit.
+- [x] **M04** Investigate dragging to and from other applications. Ship it only if it works on all supported systems. Otherwise document the limit.
 - [ ] **M05** Add a command palette built from existing `Action` values and the select's search.
 - [x] **M06** Add breadcrumbs, a skeleton placeholder and an empty-state view.
 

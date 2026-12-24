@@ -1,0 +1,144 @@
+# Drag and drop
+
+Values can be dragged between views of one window, and files can be dropped from the
+file manager. `examples/drag_drop.rs` shows both.
+
+## Between views
+
+```rust
+use sagui::prelude::*;
+
+#[derive(Clone, Copy)]
+struct Task(u32);
+
+fn board() -> impl View {
+    let done = signal(Vec::new());
+    row![
+        label("Write the report").draggable(|| Task(1)),
+        label(move || format!("Done: {}", done.with(|d: &Vec<u32>| d.len())))
+            .on_drop(move |task: Task, _| done.update(|d| d.push(task.0))),
+    ]
+}
+```
+
+The payload is any `'static` type, and a target takes it by naming that type. A newtype
+such as `Task` keeps one kind of drag from landing where another belongs.
+
+| Method, on every view | Does |
+| --- | --- |
+| `draggable(\|\| payload)` | Makes the view a source. The closure runs when a drag begins |
+| `drag_effects(effects)` | What may happen to the payload. Default: only `MOVE` |
+| `drag_preview(\|\| view)` | Replaces the chip with the view's accessible name or text |
+| `on_drag_end(\|effect\| ..)` | `None` if cancelled or nothing took it. A source that moves removes the item here |
+| `on_drop(\|value: T, info\| ..)` | Takes values of type `T`. `info.position` is relative to the view |
+| `accept_drop(\|value: &T\| bool)` | Refuses some values. An outer target may then take them |
+| `drop_effects(effects)` | What this target does. Default: all |
+| `drop_highlight(false)` | No accent outline while a drop would work |
+| `on_drag_over(\|over\| ..)` | For a hover look of your own |
+
+A drag begins once the pointer moves 4 DIPs with the left button down, or after a
+finger rests for half a second. A plain click stays a click, and a quick swipe still
+scrolls. Sliders, splitters, scroll bars and text inside a draggable view keep their
+own presses. Escape, a cancelled touch and the window losing focus cancel the drag.
+
+Ctrl (or Cmd) asks for a copy, Shift for a move and both for a link. Without keys, or
+when the keys ask for something not allowed, the first of move, copy and link that
+source and target share is used. A plus or an arrow by the pointer marks copy and link.
+
+A view is never dropped into itself. The innermost target that takes the value wins.
+
+While a drag rests near the edge of a `scroll_viewer`, it scrolls, faster nearer the
+edge.
+
+### Keyboard
+
+A drag has no keyboard form of its own. Give each one another way to do the same: a
+button, a menu item or a shortcut. After a move that leaves focus where it was, say
+what happened with `cx.announce("Write the report moved to Done")`, in the app's
+language.
+
+## Files from other applications
+
+```rust,ignore
+drop_zone(card(label("Drop images here")))
+    .accept_extensions(["png", "jpg"])
+    .on_files(|paths: Vec<PathBuf>, info| { /* one call for each drop */ })
+```
+
+`drop_zone` is outlined while files it would take are over it; `on_drag_over` and
+`drop_highlight` work on it too. `App::on_file_drop` still runs once per file, wherever
+it was dropped. A file nothing takes also reaches the root widget as
+`Event::FileDropped`. Give the same action a button for people who do not drag.
+
+| Platform | Files dropped | Which view |
+| --- | --- | --- |
+| Windows | Yes | The one under the pointer, also while hovering |
+| macOS | Yes | Unreliable, see below |
+| Linux, X11 | Yes | Unreliable, see below |
+| Linux, Wayland | No | winit 0.30 has no file drop there |
+| Web | No | winit 0.30 has no file drop there |
+
+winit 0.30 reports no pointer position with a file drop, and no pointer movement
+arrives while another application drags over the window. On Windows sagui asks the
+system for the pointer (every 30 ms while files hover, and at the drop). On macOS and
+X11 it can only use where the pointer was last seen in the window, which is usually
+where it left it or the top left corner. There, a window with one drop zone should
+make that zone cover the whole window.
+
+## Widgets that handle their own rows
+
+A list, table, tree or tab strip draws many items in one widget, so it uses events in
+place of the modifiers.
+
+1. On `Event::PointerDown`, call
+   `cx.start_drag(DragSource::new(RowDrag { .. }).label("3 invoices"))`. The drag
+   begins only if the pointer then moves. For touch, call it from `Event::LongPress`,
+   where it begins at once. Keep the payload a type of your own that names the widget,
+   so two lists do not take each other's rows by accident.
+2. On `Event::DragOver`, look at `drag.data.get::<RowDrag>()`, find the row under
+   `drag.pos` and the edge with `drop_edge(y, row, into)`, then call
+   `cx.allow_drop(drag.effect)`. Return `Propagation::Stop` without allowing to refuse,
+   for example a tree node dropped under itself.
+3. Paint the mark with `paint_drop_mark(cx, row, edge)`, and clear it on
+   `Event::DragLeave`.
+4. On `Event::Drop`, `drag.data.take::<RowDrag>()` and move the rows.
+5. On `Event::DragScroll`, scroll and return `Propagation::Stop`:
+   `if let Some(next) = event.drag_scroll(viewport, offset, max_offset)`.
+
+The source widget also gets `Event::DragStart` and `Event::DragEnd`. A virtualised row
+that scrolls out of view does not end the drag.
+
+## To and from other applications
+
+Investigated for 0.5 with winit 0.30 and `windows-sys`. Only files coming in work, as
+above. Nothing else is shipped.
+
+| Direction | What | State |
+| --- | --- | --- |
+| In | Files | Windows, macOS, X11. Not Wayland or web |
+| In | Text, HTML, images, links | Nowhere. winit ignores them; on Windows the cursor shows that they are refused |
+| Out | Anything, files or text | Nowhere. winit has no way to start a system drag |
+
+What it would cost, without new dependencies where possible:
+
+- **Windows, in.** winit registers its own `IDropTarget`. It would have to be turned off
+  (`with_drag_and_drop(false)`) and replaced by a COM object written by hand that reads
+  `CF_UNICODETEXT` and `CF_HDROP` and reports the position it is given. About 300 lines
+  of `unsafe` code, plus the `Win32_System_Com` and `Win32_System_Ole` features.
+  This would also fix positions and cursor feedback for files.
+- **Windows, out.** `DoDragDrop` with hand written `IDataObject` and `IDropSource`,
+  about 400 more lines of `unsafe` code. It runs its own modal loop, so it must be
+  started from outside event handling.
+- **macOS.** `NSDraggingSource` and `NSDraggingDestination` on winit's view, through
+  `objc2`: a new direct dependency and a comparable amount of code.
+- **Linux.** The XDND protocol by hand for X11, and `wl_data_device` for Wayland on
+  winit's connection. Two implementations, the largest of the three.
+
+Copy and paste already carries text between applications everywhere.
+
+## Testing
+
+`ui.button("A").drag_to(point)` presses, moves in steps and releases.
+`ui.by_test_id("target").center()` gives the point. `press_at`, `move_to` and
+`release_at` hold a drag midway, `drag_with_modifiers` holds keys, and
+`hover_files`, `drop_files` and `cancel_files` stand in for the file manager.
