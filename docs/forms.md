@@ -193,6 +193,32 @@ fn json_editor(json: Signal<String>) -> impl View {
 
 Text, password and number inputs keep the height of their label, editor and message. When a grid row or a stretched stack is taller, the spare space stays below the message, so an error in one cell does not resize the editor beside it. `.height(..)` sets the height of the whole input, label and message included, and the editor takes what is left. Multiline editors fill the height they are given.
 
+## Fields and buttons on one row
+
+A field is taller than a button: it has a label above the box, and a hint or an error below it. `.align_controls()` on a row places its views so that the middles of their boxes line up. Labels stand above, messages hang below, the row is as tall as all of that needs, and an error that appears moves nothing beside it, only what is under the row.
+
+```rust
+use sagui::prelude::*;
+
+fn add_line(
+    name: Signal<String>,
+    quantity: Signal<u32>,
+    day: Signal<SimpleDate>,
+    add: impl Fn() + 'static,
+) -> impl View {
+    row![
+        text_input(name).label("Product").required().flex(1),
+        number_input(quantity).label("Quantity").width(100),
+        date_picker(day).label("Date").width(140),
+        button("Add").on_click(add),
+    ]
+    .gap(8)
+    .align_controls()
+}
+```
+
+It works with checkboxes, switches, sliders, selects, `field(..)` and `form_field(..)` too. A group of radio buttons, and a custom control made of several rows, lines up by its first row. A view without a box of its own, such as a plain column, counts as a whole. `wrap_panel(..).align_controls()` does the same for each of its lines.
+
 ## Validation and events
 
 The form tracks text, password, number, multiline and checkbox inputs and controls wrapped in `form_field`, including those mounted later by `show`, `when`, `switch` or tabs. A control that is removed stops counting. `FormState` is a cloneable handle to one form. Clone the handle before passing it to `.state(...)` if other controls need it.

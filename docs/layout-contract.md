@@ -61,6 +61,12 @@ own additions where MewUI is silent (notably overflow diagnostics).
    counts. Popups/overlays are excluded. Use it as a lint: nonzero means either a
    missing `scroll_viewer`/`wrap_panel`, or a missing min-size constraint.
 
+## Aligning controls
+
+`align` lines views up by their edges or their middles. A row or a wrapping panel with `.align_controls()` lines them up by the middle of their control boxes instead: the part of a field between its label and its message. Each widget says where that box is with `Widget::control_box`, which answers with the whole widget unless it says otherwise. A widget of your own that draws a caption or a note around its control overrides it, and a wrapper answers for what it wraps: ask the child with `TreeLayoutCx::control_box` while measuring and add the child's place.
+
+In a wrapping panel a message is wrapped to the width of its own field, not of the line. A view with a `.width(..)` of its own gives that width to what is in it.
+
 ## What can be hit
 
 A container that only arranges its children and paints nothing of its own is not
