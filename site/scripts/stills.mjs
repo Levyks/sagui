@@ -1,5 +1,5 @@
-// Photographs every demo, light and dark, so that a page has a picture until its
-// demo runs. They come from the same module and font the page uses.
+// Photographs every demo, light and dark, for the component overview, where
+// running them all at once would be too much.
 import { createServer } from 'node:http';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';

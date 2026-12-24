@@ -15,6 +15,7 @@ It needs the `wasm32-unknown-unknown` target and `wasm-bindgen` in the version o
 - Guides are the files in `../docs`. `src/data/guides.ts` has their order.
 - A demo is a file in `demos/src/demos`, its name in `demos/src/demos.rs`, and a line in
   `demos/sizes.txt`: name, width, height, then optionally the height on a phone.
-  The page shows that same file as its source.
+  The page shows that same file as its source. `scripts/stills.mjs` photographs it for the
+  component overview.
 - `src/data/controls.ts` lists the component pages.
 - `src/data/measures.ts` holds benchmark and size numbers. `null` shows "Not measured yet".

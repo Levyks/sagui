@@ -54,6 +54,12 @@ function share(host: HTMLElement, canvas: HTMLCanvasElement) {
   const inUse = () => document.activeElement === canvas;
   // The wheel scrolls the page until the demo has been clicked.
   host.addEventListener('wheel', (e) => inUse() || e.stopImmediatePropagation(), { capture: true, passive: true });
+  // A touch that turned into scrolling the page did not mean to use the demo.
+  let used = false;
+  host.addEventListener('pointerdown', () => (used = inUse()), { capture: true });
+  // winit cancels every touch, and with it the scrolling.
+  host.addEventListener('touchstart', (e) => used || e.stopImmediatePropagation(), { capture: true, passive: true });
+  canvas.addEventListener('pointercancel', () => used || canvas.blur());
   let escaped = 0;
   const keys = (e: KeyboardEvent) => {
     const command = e.ctrlKey || e.metaKey;

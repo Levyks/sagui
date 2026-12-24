@@ -1,12 +1,14 @@
 ---
+// A demo that runs in the page. Its place is empty until it can be shown at the
+// size it really has, then it fades in: a picture could never match every screen.
 import { demo, url } from '../lib/demos';
 interface Props { id: string; label: string; height?: number }
 const { id, label, height } = Astro.props;
 const d = demo(id);
 ---
-<div class="live" data-live={id} data-label={label} style={`--height:${height ?? d.height}px;--phone:${height ?? d.phone}px;--still:${d.width}px`}>
-  <img class="still light" src={url(`stills/${id}-light.png`)} alt="" width={d.width} height={d.height} loading="lazy" />
-  <img class="still dark" src={url(`stills/${id}-dark.png`)} alt="" width={d.width} height={d.height} loading="lazy" />
+<link rel="preload" as="fetch" type="application/wasm" href={url('live/demos_bg.wasm')} crossorigin="anonymous" />
+<div class="live" data-live={id} data-label={label} style={`--height:${height ?? d.height}px;--phone:${height ?? d.phone}px`}>
+  <p class="wait">Loading the demo</p>
   <p class="failed">This demo needs WebAssembly, which did not start here.</p>
 </div>
 
@@ -14,12 +16,16 @@ const d = demo(id);
   .live { position: relative; height: var(--height); overflow: hidden; background: var(--page); }
   .live :global(canvas) { display: block; position: absolute; inset: 0; width: 100% !important; height: 100% !important; outline: none; opacity: 0; }
   .live[data-state='live'] :global(canvas) { opacity: 1; }
+  /* A finger scrolls the page until the demo is in use, as the wheel does. */
+  .live:not([data-focus]) :global(canvas) { touch-action: pan-y pinch-zoom !important; }
   @media (max-width: 620px) { .live { height: var(--phone); } }
-  .still { position: absolute; left: 0; top: 0; width: var(--still); max-width: none; height: auto; }
-  .live[data-state='live'] .still { visibility: hidden; }
-  :global([data-theme='dark']) .still.light, :global(:root:not([data-theme='dark'])) .still.dark { display: none; }
-  .failed { display: none; position: absolute; left: 16px; bottom: 12px; font-size: 0.86rem; color: var(--muted); background: var(--page); }
+  @media (prefers-reduced-motion: no-preference) { .live[data-state='live'] :global(canvas) { transition: opacity 0.16s ease-out; } }
+  p { position: absolute; left: 24px; top: 20px; font-size: 0.86rem; color: var(--muted); }
+  .failed, .live:is([data-state='live'], [data-state='failed']) .wait { display: none; }
   .live[data-state='failed'] .failed { display: block; }
+  /* Only on a slow connection. */
+  .wait { animation: late 0s 1.2s both; }
+  @keyframes late { from { visibility: hidden; } }
 </style>
 
 <script>
