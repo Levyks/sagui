@@ -168,16 +168,11 @@ impl Widget for TipWidget {
         let limit = (f64::from(theme.row.height) * 12.).min(c.max.width) - 2. * pad;
         self.lines.clear();
         for part in self.text.lines() {
-            let mut current = String::new();
-            for word in part.split_inclusive(' ') {
-                if !current.is_empty()
-                    && cx.measure_text(&format!("{current}{word}"), size).width > limit
-                {
-                    self.lines.push(std::mem::take(&mut current));
-                }
-                current.push_str(word);
-            }
-            self.lines.push(current);
+            let ranges = sagui_core::line_break::wrap(part, true, &|s| {
+                cx.measure_text(s, size).width <= limit
+            });
+            self.lines
+                .extend(ranges.into_iter().map(|r| part[r].to_string()));
         }
         let width = self
             .lines
