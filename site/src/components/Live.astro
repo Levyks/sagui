@@ -16,8 +16,6 @@ const d = demo(id);
   .live { position: relative; height: var(--height); overflow: hidden; background: var(--page); }
   .live :global(canvas) { display: block; position: absolute; inset: 0; width: 100% !important; height: 100% !important; outline: none; opacity: 0; }
   .live[data-state='live'] :global(canvas) { opacity: 1; }
-  /* A finger scrolls the page until the demo is in use, as the wheel does. */
-  .live:not([data-focus]) :global(canvas) { touch-action: pan-y pinch-zoom !important; }
   @media (max-width: 620px) { .live { height: var(--phone); } }
   @media (prefers-reduced-motion: no-preference) { .live[data-state='live'] :global(canvas) { transition: opacity 0.16s ease-out; } }
   p { position: absolute; left: 24px; top: 20px; font-size: 0.86rem; color: var(--muted); }

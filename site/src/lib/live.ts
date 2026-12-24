@@ -44,36 +44,32 @@ async function start(host: HTMLElement) {
 
   canvas.setAttribute('aria-label', host.dataset.label ?? 'Live demo');
   running.set(host, { js, look });
-  share(host, canvas);
+  share(host);
   // Two frames: one to lay out, one that is on screen.
   requestAnimationFrame(() => requestAnimationFrame(() => (host.dataset.state = 'live')));
 }
 
-/** Leaves the page its wheel, its shortcuts and a way out by keyboard. */
-function share(host: HTMLElement, canvas: HTMLCanvasElement) {
-  const inUse = () => document.activeElement === canvas;
-  // The wheel scrolls the page until the demo has been clicked.
+/** sagui leaves the page what it has no use for. This adds two things. */
+function share(host: HTMLElement) {
+  // Until a demo is used, the wheel and a moving finger are the page's, so that
+  // nobody who scrolls past a long table is caught in it.
+  const inUse = () => host.contains(document.activeElement);
   host.addEventListener('wheel', (e) => inUse() || e.stopImmediatePropagation(), { capture: true, passive: true });
-  // A touch that turned into scrolling the page did not mean to use the demo.
   let used = false;
   host.addEventListener('pointerdown', () => (used = inUse()), { capture: true });
-  // winit cancels every touch, and with it the scrolling.
-  host.addEventListener('touchstart', (e) => used || e.stopImmediatePropagation(), { capture: true, passive: true });
-  canvas.addEventListener('pointercancel', () => used || canvas.blur());
+  for (const type of ['touchstart', 'touchmove']) host.addEventListener(type, (e) => used || e.stopImmediatePropagation(), { capture: true, passive: true });
+
+  // Escape twice leaves by keyboard: Tab stays in the demo.
   let escaped = 0;
-  const keys = (e: KeyboardEvent) => {
-    const command = e.ctrlKey || e.metaKey;
-    const browsers = /^F([135-9]|1[0-2])$/.test(e.key) || (command && /^[rtwnlf+\-=0]$/i.test(e.key)) || (e.altKey && /^Arrow(Left|Right)$/.test(e.key));
-    if (browsers) return e.stopImmediatePropagation();
-    if (e.type === 'keydown' && e.key === 'Escape') {
-      if (e.timeStamp - escaped < 600) (canvas.blur(), host.closest<HTMLElement>('[data-demo]')?.focus());
-      escaped = e.timeStamp;
-    }
-  };
-  host.addEventListener('keydown', keys, { capture: true });
-  host.addEventListener('keyup', keys, { capture: true });
-  canvas.addEventListener('focus', () => (host.dataset.focus = tabbed ? 'keyboard' : ''));
-  canvas.addEventListener('blur', () => delete host.dataset.focus);
+  host.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (e.timeStamp - escaped < 600) host.closest<HTMLElement>('[data-demo]')?.focus({ preventScroll: true });
+    escaped = e.timeStamp;
+  }, { capture: true });
+
+  // The focus moves between the canvas and the hidden field for typing.
+  host.addEventListener('focusin', () => (host.dataset.focus ??= tabbed ? 'keyboard' : ''));
+  host.addEventListener('focusout', (e) => host.contains(e.relatedTarget as Node | null) || delete host.dataset.focus);
 }
 
 function show(entry: { js: Bindings; look: Look }) {

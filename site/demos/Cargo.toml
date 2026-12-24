@@ -20,7 +20,7 @@ console_error_panic_hook = "0.1"
 
 # The tests drive the examples without a window.
 [dev-dependencies]
-sagui = { path = "../../crates/sagui", default-features = false, features = ["headless", "sw"] }
+sagui = { path = "../../crates/sagui", default-features = false, features = ["headless"] }
 
 # Quick to rebuild while writing, quick enough to scroll 100,000 rows.
 [profile.dev]
