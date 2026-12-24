@@ -113,6 +113,24 @@ impl View for TextBox {
     }
 }
 
+const CLEAR_BUTTON_WIDTH: f64 = 24.0;
+
+impl TextBoxWidget {
+    /// The field itself, without the validation message below it.
+    fn box_rect(&self, bounds: Rect) -> Rect {
+        let height = self.editor.line_height + self.editor.padding.y_value();
+        Rect::from_origin_size(bounds.origin(), Size::new(bounds.width(), height))
+    }
+
+    fn clear_button_width(&self) -> f64 {
+        if self.clearable && !self.editor.cached_text().is_empty() {
+            CLEAR_BUTTON_WIDTH
+        } else {
+            0.0
+        }
+    }
+}
+
 impl Widget for TextBoxWidget {
     fn localization_changed(&mut self, localization: &Localization) {
         if let Some(key) = self.placeholder_key {
@@ -137,7 +155,8 @@ impl Widget for TextBoxWidget {
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let (mut changed, mut deps) = self.editor.update_reactive();
+        let (text_changed, mut deps) = self.editor.update_reactive();
+        let mut changed = text_changed;
         let (prop_changed, pdeps) = reactive::track_reads(|| {
             let mut any = false;
             if self.placeholder_key.is_none() {
@@ -158,7 +177,7 @@ impl Widget for TextBoxWidget {
                     any = true;
                 }
             }
-            self.layout_changed = width_changed || err_layout;
+            self.layout_changed = text_changed || width_changed || err_layout;
             any || width_changed || clear_changed
         });
         deps.extend(pdeps);
@@ -173,9 +192,7 @@ impl Widget for TextBoxWidget {
         constraints: BoxConstraints,
     ) -> Size {
         let font_size = self.editor.font_size;
-        let display = self.editor.cached_text().to_owned();
-        self.editor
-            .recompute_char_offsets(&display, |s| cx.measure_text(s, font_size));
+        self.editor.measure(|s| cx.measure_text(s, font_size));
         let w = self.width.min(constraints.max.width);
         let extra_h = if self.cached_error.is_some() {
             18.0
@@ -186,23 +203,23 @@ impl Widget for TextBoxWidget {
         Size::new(w, h)
     }
 
+    fn arrange(&mut self, _cx: &mut TreeLayoutCx<'_>, _children: &[NodeId], bounds: Rect) {
+        self.editor.right_reserve = self.clear_button_width();
+        self.editor.arrange(self.box_rect(bounds));
+    }
+
+    fn tick(&mut self, now: std::time::Duration) -> (bool, bool) {
+        self.editor.tick(now)
+    }
+
+    fn ime_cursor_area(&self, bounds: Rect) -> Option<Rect> {
+        Some(self.editor.caret_rect(self.box_rect(bounds)))
+    }
+
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
-        let box_h = self.editor.line_height + self.editor.padding.y_value();
-        let box_rect = Rect::from_origin_size(bounds.origin(), Size::new(bounds.width(), box_h));
-        let right_pad = if self.clearable && !self.editor.cached_text().is_empty() {
-            24.0
-        } else {
-            0.0
-        };
-        self.editor.paint(
-            cx,
-            box_rect,
-            state,
-            self.editor.cached_text(),
-            &self.placeholder,
-            right_pad,
-        );
-        if self.clearable && !self.editor.cached_text().is_empty() {
+        let box_rect = self.box_rect(bounds);
+        self.editor.paint(cx, box_rect, state, &self.placeholder);
+        if self.clear_button_width() > 0.0 {
             let c = Point::new(box_rect.x1 - 14.0, box_rect.center().y);
             crate::icons::draw_close_x(cx, c, 4.0, cx.theme().muted_text);
         }
@@ -225,24 +242,21 @@ impl Widget for TextBoxWidget {
         bounds: Rect,
         state: NodeFlags,
     ) -> Propagation {
-        if self.clearable
-            && !self.editor.cached_text().is_empty()
+        let box_rect = self.box_rect(bounds);
+        self.editor.right_reserve = self.clear_button_width();
+        if self.clear_button_width() > 0.0
             && let Event::PointerDown {
                 pos,
                 button: MouseButton::Left,
                 ..
             } = *event
+            && pos.x >= box_rect.x1 - CLEAR_BUTTON_WIDTH
+            && pos.y <= box_rect.y1
         {
-            let box_h = self.editor.line_height + self.editor.padding.y_value();
-            if pos.x >= bounds.x1 - 24.0 && pos.y <= bounds.y0 + box_h {
-                self.editor.set_full_text(String::new());
-                cx.request_layout();
-                return Propagation::Stop;
-            }
+            let outcome = self.editor.buf.replace_all("");
+            return self.editor.finish(cx, box_rect, outcome);
         }
-        let display = self.editor.cached_text().to_owned();
-        self.editor
-            .handle_event(cx, event, bounds, state, &display, true)
+        self.editor.handle_event(cx, event, box_rect, state)
     }
 
     #[cfg(feature = "a11y")]
@@ -265,7 +279,7 @@ impl Widget for TextBoxWidget {
         &mut self,
         cx: &mut Cx<'_>,
         req: &sagui_core::accesskit::ActionRequest,
-        _bounds: Rect,
+        bounds: Rect,
         state: NodeFlags,
     ) {
         if state.contains(NodeFlags::DISABLED) {
@@ -274,8 +288,8 @@ impl Widget for TextBoxWidget {
         if req.action == sagui_core::accesskit::Action::SetValue
             && let Some(sagui_core::accesskit::ActionData::Value(val)) = &req.data
         {
-            self.editor.set_full_text(val.to_string());
-            cx.request_layout();
+            let outcome = self.editor.buf.replace_all(val);
+            self.editor.finish(cx, self.box_rect(bounds), outcome);
         }
     }
 }

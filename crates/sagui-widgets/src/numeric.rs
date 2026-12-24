@@ -1,11 +1,14 @@
+use crate::text_edit::SingleLineEditor;
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
-use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
+use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::Localization;
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{
+    CursorType, Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget,
+};
 use smallvec::SmallVec;
 
 pub(crate) fn finite_range(min: f64, max: f64) -> (f64, f64) {
@@ -31,7 +34,10 @@ pub struct NumericUpDown {
     width: ReactiveProp<f64>,
 }
 
-/// Numeric stepper input with plus/minus buttons, keyboard input, and mouse-wheel support.
+/// Numeric input with plus/minus buttons, typing, Up/Down/PageUp/PageDown and mouse wheel.
+///
+/// A typed number is applied while typing if it is within the range. Enter or leaving the
+/// field clamps it to the range and formats it; text that is not a number is discarded.
 pub fn numeric_up_down(value: RwSignal<f64>) -> NumericUpDown {
     NumericUpDown {
         value,
@@ -68,6 +74,9 @@ impl NumericUpDown {
 
 struct NumericUpDownWidget {
     locale: Localization,
+    editor: SingleLineEditor,
+    /// The text was typed and may differ from the formatted value.
+    typed: bool,
     source: NumericUpDown,
     cached: f64,
     min: f64,
@@ -81,8 +90,17 @@ struct NumericUpDownWidget {
 
 impl View for NumericUpDown {
     fn build(self, tree: &mut UiTree) -> NodeId {
+        let mut editor = SingleLineEditor::new(
+            RwSignal::new(String::new()),
+            13.5,
+            Insets::new(10.0, 0.0, 10.0, 0.0),
+        );
+        editor.accept = Some(|c| c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | ','));
+        editor.right_reserve = NumericUpDownWidget::BTN_W + 4.0;
         tree.insert_widget(
             NumericUpDownWidget {
+                editor,
+                typed: false,
                 locale: tree.localization().clone(),
                 source: self,
                 cached: 0.0,
@@ -102,11 +120,65 @@ impl View for NumericUpDown {
 impl NumericUpDownWidget {
     const BTN_W: f64 = 24.0;
 
-    fn bump(&mut self, delta: f64) {
-        let next = (self.cached + delta).clamp(self.min, self.max);
+    fn rounded(&self, value: f64) -> f64 {
         let scale = 10f64.powi(self.decimals as i32);
-        let rounded = (next * scale).round() / scale;
-        self.source.value.set(rounded.clamp(self.min, self.max));
+        (value * scale).round() / scale
+    }
+
+    /// Sets the value and shows it formatted.
+    fn set_value(&mut self, cx: &mut Cx<'_>, value: f64) {
+        self.cached = value.clamp(self.min, self.max);
+        self.source.value.set(self.cached);
+        self.show_value();
+        let font_size = self.editor.font_size;
+        self.editor.measure(|s| cx.measure_text(s, font_size));
+        cx.request_layout();
+    }
+
+    fn bump(&mut self, cx: &mut Cx<'_>, delta: f64) {
+        let next = (self.cached + delta).clamp(self.min, self.max);
+        self.set_value(cx, self.rounded(next));
+    }
+
+    fn show_value(&mut self) {
+        self.typed = false;
+        let text = self.formatted();
+        if text != self.editor.cached_text() {
+            self.editor.buf.load(text);
+            let end = self.editor.buf.char_len();
+            self.editor.buf.select(end, end);
+        }
+    }
+
+    /// Reads the typed text, in the format of the locale or with a plain decimal point.
+    fn parse(&self) -> Option<f64> {
+        let text = self.editor.cached_text();
+        let separator = self.locale.formats().decimal_separator;
+        let grouping = if separator == ',' { '.' } else { ',' };
+        let plain = if text.contains(separator) || separator == '.' {
+            text.replace(grouping, "").replace(separator, ".")
+        } else {
+            text.to_owned()
+        };
+        plain.parse().ok().filter(|v: &f64| v.is_finite())
+    }
+
+    /// Applies a number while it is being typed, leaving the text alone.
+    fn apply_typed(&mut self) {
+        self.typed = true;
+        if let Some(value) = self.parse()
+            && (self.min..=self.max).contains(&value)
+        {
+            self.cached = self.rounded(value).clamp(self.min, self.max);
+            self.source.value.set(self.cached);
+        }
+    }
+
+    fn commit(&mut self, cx: &mut Cx<'_>) {
+        if self.typed {
+            let value = self.parse().unwrap_or(self.cached);
+            self.set_value(cx, self.rounded(value));
+        }
     }
 
     fn formatted(&self) -> String {
@@ -132,6 +204,7 @@ impl NumericUpDownWidget {
 impl Widget for NumericUpDownWidget {
     fn localization_changed(&mut self, localization: &Localization) {
         self.locale = localization.clone();
+        self.show_value();
     }
 
     fn initial_flags(&self) -> NodeFlags {
@@ -147,7 +220,12 @@ impl Widget for NumericUpDownWidget {
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        reactive::track_reads(|| {
+        let (text_changed, text_deps) = self.editor.update_reactive();
+        if text_changed {
+            // Edited from the context menu.
+            self.apply_typed();
+        }
+        let (changed, mut deps) = reactive::track_reads(|| {
             let source = &self.source;
             let range = finite_range(source.min.eval(), source.max.eval());
             let range_changed = range != (self.min, self.max);
@@ -158,16 +236,44 @@ impl Widget for NumericUpDownWidget {
             self.layout_changed = source.width.update(&mut self.width);
             let format_changed = source.decimals.update(&mut self.decimals);
             let step_changed = source.step.update(&mut self.step);
-            self.layout_changed || range_changed || value_changed || format_changed || step_changed
+            if value_changed || format_changed {
+                self.show_value();
+            }
+            self.layout_changed |= text_changed || value_changed || format_changed;
+            self.layout_changed || range_changed || step_changed
+        });
+        deps.extend(text_deps);
+        (changed, deps)
+    }
+
+    fn cursor(&self) -> Option<CursorType> {
+        Some(if self.hover_btn.is_some() {
+            CursorType::Default
+        } else {
+            CursorType::Text
         })
+    }
+
+    fn arrange(&mut self, _cx: &mut TreeLayoutCx<'_>, _children: &[NodeId], bounds: Rect) {
+        self.editor.arrange(bounds);
+    }
+
+    fn tick(&mut self, now: std::time::Duration) -> (bool, bool) {
+        self.editor.tick(now)
+    }
+
+    fn ime_cursor_area(&self, bounds: Rect) -> Option<Rect> {
+        Some(self.editor.caret_rect(bounds))
     }
 
     fn measure(
         &mut self,
-        _cx: &mut TreeLayoutCx<'_>,
+        cx: &mut TreeLayoutCx<'_>,
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
+        let font_size = self.editor.font_size;
+        self.editor.measure(|s| cx.measure_text(s, font_size));
         Size::new(self.width.min(constraints.max.width), 32.0)
     }
 
@@ -183,13 +289,7 @@ impl Widget for NumericUpDownWidget {
             };
         cx.stroke_rounded_rect(rr, border, 1.0);
 
-        // Value text
-        cx.draw_text(
-            self.formatted(),
-            Point::new(bounds.x0 + 10.0, bounds.y0 + (bounds.height() - 16.0) * 0.5),
-            13.5,
-            theme.text,
-        );
+        self.editor.paint_text(cx, bounds, state, "");
 
         // Stepper divider and up/down buttons
         let div_x = bounds.x1 - Self::BTN_W;
@@ -230,19 +330,17 @@ impl Widget for NumericUpDownWidget {
     ) -> Propagation {
         match *event {
             Event::PointerLeave => {
-                if self.hover_btn.is_some() {
-                    self.hover_btn = None;
+                if self.hover_btn.take().is_some() {
                     cx.request_paint();
                 }
-                Propagation::Continue
             }
-            Event::PointerMove { pos, .. } => {
+            Event::PointerMove { pos, .. } if !self.editor.buf.is_dragging() => {
                 let next = self.hit_stepper(bounds, pos);
                 if next != self.hover_btn {
                     self.hover_btn = next;
                     cx.request_paint();
                 }
-                Propagation::Continue
+                return Propagation::Continue;
             }
             Event::PointerDown {
                 pos,
@@ -250,56 +348,47 @@ impl Widget for NumericUpDownWidget {
                 ..
             } => {
                 if let Some(is_up) = self.hit_stepper(bounds, pos) {
-                    self.bump(if is_up { self.step } else { -self.step });
-                    cx.request_paint();
+                    self.editor.fresh_focus = false;
+                    self.bump(cx, if is_up { self.step } else { -self.step });
                     return Propagation::Stop;
                 }
-                Propagation::Continue
             }
             Event::PointerWheel { delta_y, .. } => {
                 if delta_y.abs() > 0.01 {
-                    let sign = if delta_y > 0.0 { 1.0 } else { -1.0 };
-                    self.bump(sign * self.step);
-                    cx.request_paint();
+                    self.bump(cx, self.step.copysign(delta_y));
                     return Propagation::Stop;
                 }
-                Propagation::Continue
+                return Propagation::Continue;
             }
-            Event::KeyDown { key, .. } if state.contains(NodeFlags::FOCUSED) => match key {
-                Key::Up => {
-                    self.bump(self.step);
-                    cx.request_paint();
-                    Propagation::Stop
+            Event::FocusLost => self.commit(cx),
+            Event::KeyDown { key, modifiers }
+                if state.contains(NodeFlags::FOCUSED) && modifiers.is_empty() =>
+            {
+                let steps = match key {
+                    Key::Up => 1.0,
+                    Key::Down => -1.0,
+                    Key::PageUp => 10.0,
+                    Key::PageDown => -10.0,
+                    Key::Enter => {
+                        // Not consumed: Enter may also trigger a default button.
+                        self.commit(cx);
+                        return Propagation::Continue;
+                    }
+                    _ => 0.0,
+                };
+                if steps != 0.0 {
+                    self.bump(cx, steps * self.step);
+                    return Propagation::Stop;
                 }
-                Key::Down => {
-                    self.bump(-self.step);
-                    cx.request_paint();
-                    Propagation::Stop
-                }
-                Key::PageUp => {
-                    self.bump(self.step * 10.0);
-                    cx.request_paint();
-                    Propagation::Stop
-                }
-                Key::PageDown => {
-                    self.bump(-self.step * 10.0);
-                    cx.request_paint();
-                    Propagation::Stop
-                }
-                Key::Home => {
-                    self.source.value.set(self.min);
-                    cx.request_paint();
-                    Propagation::Stop
-                }
-                Key::End => {
-                    self.source.value.set(self.max);
-                    cx.request_paint();
-                    Propagation::Stop
-                }
-                _ => Propagation::Continue,
-            },
-            _ => Propagation::Continue,
+            }
+            _ => {}
         }
+        let before = self.editor.cached_text().to_owned();
+        let propagation = self.editor.handle_event(cx, event, bounds, state);
+        if before != self.editor.cached_text() {
+            self.apply_typed();
+        }
+        propagation
     }
 
     #[cfg(feature = "a11y")]
@@ -329,17 +418,14 @@ impl Widget for NumericUpDownWidget {
     ) {
         match req.action {
             sagui_core::accesskit::Action::Increment => {
-                self.bump(self.step);
-                cx.request_paint();
+                self.bump(cx, self.step);
             }
             sagui_core::accesskit::Action::Decrement => {
-                self.bump(-self.step);
-                cx.request_paint();
+                self.bump(cx, -self.step);
             }
             sagui_core::accesskit::Action::SetValue => {
                 if let Some(sagui_core::accesskit::ActionData::NumericValue(v)) = &req.data {
-                    self.source.value.set(v.clamp(self.min, self.max));
-                    cx.request_paint();
+                    self.set_value(cx, *v);
                 }
             }
             _ => {}

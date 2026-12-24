@@ -1,25 +1,135 @@
-//! Shared text editing core (`TextBuffer` + `SingleLineEditor`) used by `TextBox`,
-//! `PasswordBox`, and `MultiLineTextBox`.
+//! Shared text editing engine: [`TextBuffer`] (text, caret, selection, undo, IME, context
+//! menu) used by every text widget, and [`SingleLineEditor`] on top of it for one-line ones.
+//!
+//! Widgets translate key presses with [`command_for`], resolve motions that depend on their
+//! layout, and let [`TextBuffer::execute`] do the rest.
 
+use crate::edit_command::{EditCommand, Motion, command_for};
 use crate::menu::{MenuItem, localized_popup_menu};
+use crate::text_boundary::{self as boundary, char_to_byte};
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
-use sagui_core::event::{Event, ImeEvent, Key, Modifiers, MouseButton, Propagation};
+use sagui_core::event::{Event, ImeEvent, MouseButton, Propagation};
 use sagui_core::geometry::{Insets, Point, Rect, RoundedRect, Size};
 use sagui_core::id::SignalId;
 use sagui_core::localization::Message;
 use sagui_core::reactive::{self, RwSignal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{Cx, NodeFlags};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
 
-/// Shared reactive text buffer with caret, selection, bounded undo/redo, and context menu.
+pub(crate) const SELECTION_COLOR: Color = Color::rgba(59, 130, 246, 90);
+
+const MAX_UNDO: usize = 200;
+/// How often a drag held outside the text scrolls it further.
+const DRAG_SCROLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// What the user may do with the text of a widget.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct EditPolicy {
+    pub editable: bool,
+    /// Masked text is neither copied nor split into words, which would reveal its shape.
+    pub concealed: bool,
+    pub multiline: bool,
+    /// Characters that may be entered (`None` = all).
+    pub accept: Option<fn(char) -> bool>,
+}
+
+impl EditPolicy {
+    fn filter(&self, text: &str) -> String {
+        text.replace("\r\n", "\n")
+            .chars()
+            .filter(|&c| !c.is_control() || self.multiline && matches!(c, '\n' | '\t'))
+            .filter(|&c| self.accept.is_none_or(|accept| accept(c)))
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// Not for this widget: let the event bubble.
+    Ignored,
+    /// Consumed without a visible change.
+    Handled,
+    /// Caret or selection changed.
+    Moved,
+    /// The text changed.
+    Edited,
+}
+
+#[derive(Debug, Clone)]
+struct Snapshot {
+    text: String,
+    caret: usize,
+    anchor: usize,
+}
+
+/// Consecutive edits of the same kind (other than `Other`) undo together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EditKind {
+    Typing,
+    Backspace,
+    Delete,
+    Other,
+}
+
+/// Text being composed with an IME. It is part of the text until committed or cancelled.
+struct Preedit {
+    before: Snapshot,
+    start: usize,
+    end: usize,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Granularity {
+    Char,
+    Word,
+    Line,
+}
+
+/// A mouse selection in progress; `origin` is the word or line it started on.
+#[derive(Debug, Clone, Copy)]
+struct Drag {
+    granularity: Granularity,
+    origin: (usize, usize),
+}
+
+/// Edits requested by the context menu, which runs outside of the widget.
+#[derive(Debug, Clone)]
+enum MenuEdit {
+    Undo,
+    DeleteSelection,
+    Paste(String),
+    SelectAll,
+}
+
+#[derive(Clone)]
+struct MenuQueue {
+    edits: Rc<RefCell<Vec<MenuEdit>>>,
+    changed: RwSignal<u64>,
+}
+
+impl MenuQueue {
+    fn push(&self, edit: MenuEdit) {
+        self.edits.borrow_mut().push(edit);
+        self.changed.update(|n| *n = n.wrapping_add(1));
+    }
+}
+
+/// Reactive text with caret, selection, bounded undo/redo, IME composition and context menu.
 pub(crate) struct TextBuffer {
-    pub text: RwSignal<String>,
+    text: RwSignal<String>,
     pub cached_text: String,
     pub caret: usize,
     pub anchor: usize,
-    undo_stack: Vec<(String, usize)>,
-    redo_stack: Vec<(String, usize)>,
+    undo_stack: Vec<Snapshot>,
+    redo_stack: Vec<Snapshot>,
+    last_edit: Option<EditKind>,
+    preedit: Option<Preedit>,
+    drag: Option<Drag>,
+    menu: MenuQueue,
 }
 
 impl TextBuffer {
@@ -32,6 +142,13 @@ impl TextBuffer {
             anchor: initial_len,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            last_edit: None,
+            preedit: None,
+            drag: None,
+            menu: MenuQueue {
+                edits: Rc::default(),
+                changed: RwSignal::new(0),
+            },
         }
     }
 
@@ -39,262 +156,549 @@ impl TextBuffer {
         self.cached_text.chars().count()
     }
 
-    pub fn clamp_indices(&mut self) {
+    fn clamp_indices(&mut self) {
         let len = self.char_len();
-        self.caret = self.caret.min(len);
-        self.anchor = self.anchor.min(len);
+        self.caret = boundary::snap_to_grapheme(&self.cached_text, self.caret.min(len));
+        self.anchor = boundary::snap_to_grapheme(&self.cached_text, self.anchor.min(len));
     }
 
     pub fn selection_chars(&self) -> Option<(usize, usize)> {
-        if self.caret == self.anchor {
-            None
-        } else {
-            Some((self.caret.min(self.anchor), self.caret.max(self.anchor)))
-        }
+        (self.caret != self.anchor).then(|| self.selection_or_caret())
     }
 
-    pub fn char_to_byte(s: &str, char_idx: usize) -> usize {
-        s.char_indices()
-            .nth(char_idx)
-            .map(|(b, _)| b)
-            .unwrap_or(s.len())
+    fn selection_or_caret(&self) -> (usize, usize) {
+        (self.caret.min(self.anchor), self.caret.max(self.anchor))
     }
 
-    pub fn selected_slice(&self) -> Option<String> {
+    pub fn preedit_chars(&self) -> Option<(usize, usize)> {
+        self.preedit.as_ref().map(|p| (p.start, p.end))
+    }
+
+    fn selected_slice(&self) -> Option<&str> {
         let (start, end) = self.selection_chars()?;
-        let b0 = Self::char_to_byte(&self.cached_text, start);
-        let b1 = Self::char_to_byte(&self.cached_text, end);
-        Some(self.cached_text[b0..b1].to_owned())
+        let b0 = char_to_byte(&self.cached_text, start);
+        let b1 = char_to_byte(&self.cached_text, end);
+        Some(&self.cached_text[b0..b1])
     }
 
-    pub fn replace_selection(&mut self, replacement: &str) {
-        self.clamp_indices();
-        if self.undo_stack.len() >= 100 {
-            self.undo_stack.remove(0);
+    pub fn select(&mut self, anchor: usize, caret: usize) {
+        self.anchor = anchor;
+        self.caret = caret;
+        self.last_edit = None;
+    }
+
+    pub fn select_all(&mut self) {
+        self.select(0, self.char_len());
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            text: self.cached_text.clone(),
+            caret: self.caret,
+            anchor: self.anchor,
         }
-        self.undo_stack.push((self.cached_text.clone(), self.caret));
+    }
+
+    fn restore(&mut self, snapshot: Snapshot) {
+        self.cached_text = snapshot.text;
+        self.caret = snapshot.caret;
+        self.anchor = snapshot.anchor;
+        self.last_edit = None;
+    }
+
+    fn publish(&self) {
+        self.text.set(self.cached_text.clone());
+    }
+
+    /// Replaces `start..end` as one undoable step (or as part of the previous one).
+    fn replace(&mut self, kind: EditKind, (start, end): (usize, usize), with: &str) -> Outcome {
+        if start == end && with.is_empty() {
+            return Outcome::Handled;
+        }
+        let b0 = char_to_byte(&self.cached_text, start);
+        let b1 = char_to_byte(&self.cached_text, end);
+        let starts_word = || {
+            self.cached_text[..b0].ends_with(char::is_whitespace)
+                && !with.starts_with(char::is_whitespace)
+        };
+        let joins = kind != EditKind::Other
+            && self.last_edit == Some(kind)
+            && self.caret == self.anchor
+            && !(kind == EditKind::Typing && starts_word());
+        if !joins {
+            if self.undo_stack.len() >= MAX_UNDO {
+                self.undo_stack.remove(0);
+            }
+            self.undo_stack.push(self.snapshot());
+        }
         self.redo_stack.clear();
-        let (start, end) = (self.caret.min(self.anchor), self.caret.max(self.anchor));
-        let mut next = self.cached_text.clone();
-        let b0 = Self::char_to_byte(&next, start);
-        let b1 = Self::char_to_byte(&next, end);
-        next.replace_range(b0..b1, replacement);
-        let new_caret = start + replacement.chars().count();
-        self.caret = new_caret;
-        self.anchor = new_caret;
-        self.cached_text = next.clone();
-        self.text.set(next);
-    }
-
-    pub fn set_full_text(&mut self, next: String) {
-        self.caret = next.chars().count();
+        // Deleting a selection is a step of its own.
+        self.last_edit = Some(kind)
+            .filter(|&k| k == EditKind::Typing || self.caret == self.anchor)
+            .filter(|&k| k != EditKind::Other);
+        self.cached_text.replace_range(b0..b1, with);
+        self.caret = start + with.chars().count();
         self.anchor = self.caret;
-        self.text.set(next);
+        self.publish();
+        Outcome::Edited
     }
 
-    pub fn undo(&mut self) -> bool {
-        if let Some((prev_text, prev_caret)) = self.undo_stack.pop() {
-            self.redo_stack.push((self.cached_text.clone(), self.caret));
-            self.cached_text = prev_text.clone();
-            self.caret = prev_caret.min(self.char_len());
-            self.anchor = self.caret;
-            self.text.set(prev_text);
-            true
-        } else {
-            false
+    /// Replaces the selection with typed text.
+    pub fn insert_typed(&mut self, text: &str, policy: EditPolicy) -> Outcome {
+        let text = policy.filter(text);
+        if !policy.editable || text.is_empty() {
+            return Outcome::Handled;
         }
-    }
-
-    pub fn redo(&mut self) -> bool {
-        if let Some((next_text, next_caret)) = self.redo_stack.pop() {
-            self.undo_stack.push((self.cached_text.clone(), self.caret));
-            self.cached_text = next_text.clone();
-            self.caret = next_caret.min(self.char_len());
-            self.anchor = self.caret;
-            self.text.set(next_text);
-            true
+        self.cancel_preedit();
+        let kind = if text.contains('\n') {
+            EditKind::Other
         } else {
-            false
-        }
+            EditKind::Typing
+        };
+        self.replace(kind, self.selection_or_caret(), &text)
     }
 
+    /// Replaces the whole text as one undoable step (clear button, assistive technology).
+    pub fn replace_all(&mut self, text: &str) -> Outcome {
+        self.cancel_preedit();
+        self.replace(EditKind::Other, (0, self.char_len()), text)
+    }
+
+    /// Loads unrelated text, forgetting the undo history.
+    pub fn load(&mut self, text: String) {
+        self.cached_text = text;
+        self.forget_history();
+        self.clamp_indices();
+        self.publish();
+    }
+
+    fn forget_history(&mut self) {
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.last_edit = None;
+        self.preedit = None;
+        self.drag = None;
+    }
+
+    fn undo(&mut self) -> Outcome {
+        let Some(previous) = self.undo_stack.pop() else {
+            return Outcome::Handled;
+        };
+        self.redo_stack.push(self.snapshot());
+        self.restore(previous);
+        self.publish();
+        Outcome::Edited
+    }
+
+    fn redo(&mut self) -> Outcome {
+        let Some(next) = self.redo_stack.pop() else {
+            return Outcome::Handled;
+        };
+        self.undo_stack.push(self.snapshot());
+        self.restore(next);
+        self.publish();
+        Outcome::Edited
+    }
+
+    /// Picks up outside writes to the text and edits requested by the context menu.
+    /// Returns whether anything changed.
     pub fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let (next, deps) = reactive::track_reads(|| self.text.get());
-        let changed = next != self.cached_text;
+        let (next, deps) = reactive::track_reads(|| {
+            self.menu.changed.get();
+            self.text.get()
+        });
+        let mut changed = next != self.cached_text;
         if changed {
+            // Like in a browser, text set by the application starts a new history: undo must
+            // not bring back the contents of another document.
             self.cached_text = next;
+            self.forget_history();
             self.clamp_indices();
+        }
+        let edits = std::mem::take(&mut *self.menu.edits.borrow_mut());
+        for edit in edits {
+            self.cancel_preedit();
+            match edit {
+                MenuEdit::Undo => {
+                    self.undo();
+                }
+                MenuEdit::DeleteSelection => {
+                    self.replace(EditKind::Other, self.selection_or_caret(), "");
+                }
+                MenuEdit::Paste(text) => {
+                    self.replace(EditKind::Other, self.selection_or_caret(), &text);
+                }
+                MenuEdit::SelectAll => self.select_all(),
+            }
+            changed = true;
         }
         (changed, deps)
     }
 
-    /// Opens the standard right-click Cut / Copy / Paste `PopupMenu`.
-    pub fn open_context_menu(
-        &self,
-        cx: &mut Cx<'_>,
-        pos: Point,
-        allow_copy_cut: bool,
-        allow_newlines: bool,
-    ) {
-        self.open_context_menu_with(cx, pos, allow_copy_cut, allow_newlines, true);
-    }
-
-    /// Like [`open_context_menu`](Self::open_context_menu); when `editable` is false, Cut
-    /// and Paste are shown disabled and only Copy is actionable.
-    pub fn open_context_menu_with(
-        &self,
-        cx: &mut Cx<'_>,
-        pos: Point,
-        allow_copy_cut: bool,
-        allow_newlines: bool,
-        editable: bool,
-    ) {
-        let text_sig = self.text;
-        let selected = if allow_copy_cut {
-            self.selected_slice()
-        } else {
-            None
-        };
-        let sel_range = self.selection_chars();
-        let caret = self.caret;
-        let mut items = Vec::new();
-
-        if let Some(sel) = selected {
-            let (a, b) = sel_range.unwrap();
-            let sel_cut = sel.clone();
-            if !editable {
-                items.push((Message::Cut, MenuItem::disabled("")));
-                items.push((
-                    Message::Copy,
-                    MenuItem::action("", move |cx| {
-                        cx.clipboard_set(&sel);
-                    }),
-                ));
-                items.push((Message::Paste, MenuItem::disabled("")));
-                cx.open_popup(pos, localized_popup_menu(items).min_width(130.0));
-                return;
+    /// Where a motion that does not depend on the layout leads.
+    pub fn text_motion(&self, motion: Motion, policy: EditPolicy) -> Option<usize> {
+        let text = &self.cached_text;
+        Some(match motion {
+            Motion::Left => boundary::prev_grapheme(text, self.caret),
+            Motion::Right => boundary::next_grapheme(text, self.caret),
+            Motion::WordLeft if policy.concealed => 0,
+            Motion::WordRight if policy.concealed => self.char_len(),
+            Motion::WordLeft => boundary::word_left(text, self.caret),
+            Motion::WordRight => {
+                let to_next_start = cfg!(any(windows, target_arch = "wasm32"));
+                boundary::word_right(text, self.caret, to_next_start)
             }
-            items.push((
-                Message::Cut,
-                MenuItem::action("", move |cx| {
-                    cx.clipboard_set(&sel_cut);
-                    text_sig.update(|s| {
-                        let ba = Self::char_to_byte(s, a);
-                        let bb = Self::char_to_byte(s, b);
-                        s.replace_range(ba..bb, "");
-                    });
-                }),
-            ));
-            items.push((
-                Message::Copy,
-                MenuItem::action("", move |cx| {
-                    cx.clipboard_set(&sel);
-                }),
-            ));
-        } else {
-            items.push((Message::Cut, MenuItem::disabled("")));
-            items.push((Message::Copy, MenuItem::disabled("")));
-        }
-
-        if !editable {
-            items.push((Message::Paste, MenuItem::disabled("")));
-            cx.open_popup(pos, localized_popup_menu(items).min_width(130.0));
-            return;
-        }
-
-        items.push((
-            Message::Paste,
-            MenuItem::action("", move |cx| {
-                if let Some(clip) = cx.clipboard_get() {
-                    let clean: String = if allow_newlines {
-                        clip.replace("\r\n", "\n")
-                    } else {
-                        clip.chars().filter(|c| !c.is_control()).collect()
-                    };
-                    if !clean.is_empty() {
-                        let (a, b) = sel_range.unwrap_or((caret, caret));
-                        text_sig.update(|s| {
-                            let ba = Self::char_to_byte(s, a);
-                            let bb = Self::char_to_byte(s, b);
-                            s.replace_range(ba..bb, &clean);
-                        });
-                    }
+            Motion::ParagraphBackward => {
+                let start = boundary::line_range(text, self.caret).0;
+                if start == self.caret && start > 0 {
+                    boundary::line_range(text, start - 1).0
+                } else {
+                    start
                 }
-            }),
-        ));
-
-        cx.open_popup(pos, localized_popup_menu(items).min_width(130.0));
+            }
+            Motion::ParagraphForward => {
+                (boundary::line_range(text, self.caret).1 + 1).min(self.char_len())
+            }
+            Motion::DocStart => 0,
+            Motion::DocEnd => self.char_len(),
+            Motion::Up
+            | Motion::Down
+            | Motion::PageUp
+            | Motion::PageDown
+            | Motion::LineStart
+            | Motion::LineEnd => return None,
+        })
     }
 
-    /// Handles shared Ctrl/Meta shortcuts (`A`, `C`, `X`, `V`, `Z`, `Y`).
-    /// Returns `true` if handled.
-    pub fn handle_ctrl_shortcut(
+    /// Runs a command. `target` is where the motion of the command leads, if it has one and
+    /// the widget supports it. The widget handles `ContextMenu` itself.
+    pub fn execute(
         &mut self,
         cx: &mut Cx<'_>,
-        key: Key,
-        shift: bool,
-        allow_copy_cut: bool,
-        allow_newlines: bool,
-    ) -> bool {
-        match key {
-            Key::Char('a') | Key::Char('A') => {
-                self.anchor = 0;
-                self.caret = self.char_len();
-                cx.request_paint();
-                true
-            }
-            Key::Char('c') | Key::Char('C') if allow_copy_cut => {
-                if let Some(sel) = self.selected_slice() {
-                    cx.clipboard_set(&sel);
-                }
-                true
-            }
-            Key::Char('x') | Key::Char('X') if allow_copy_cut => {
-                if let Some(sel) = self.selected_slice() {
-                    cx.clipboard_set(&sel);
-                    self.replace_selection("");
-                    cx.request_layout();
-                }
-                true
-            }
-            Key::Char('v') | Key::Char('V') => {
-                if let Some(clip) = cx.clipboard_get() {
-                    let clean: String = if allow_newlines {
-                        clip.replace("\r\n", "\n")
-                    } else {
-                        clip.chars().filter(|c| !c.is_control()).collect()
-                    };
-                    if !clean.is_empty() {
-                        self.replace_selection(&clean);
-                        cx.request_layout();
+        command: EditCommand,
+        target: Option<usize>,
+        policy: EditPolicy,
+    ) -> Outcome {
+        if self.preedit.is_some() {
+            // The IME owns the keyboard until it commits or cancels.
+            return Outcome::Handled;
+        }
+        match command {
+            EditCommand::Move(motion) => {
+                let Some(mut target) = target else {
+                    return Outcome::Ignored;
+                };
+                if let Some((start, end)) = self.selection_chars() {
+                    match motion {
+                        Motion::Left => target = start,
+                        Motion::Right => target = end,
+                        _ => {}
                     }
                 }
-                true
+                self.select(target, target);
+                Outcome::Moved
             }
-            Key::Char('z') | Key::Char('Z') => {
-                let changed = if shift { self.redo() } else { self.undo() };
-                if changed {
-                    cx.request_layout();
+            EditCommand::Select(_) => {
+                let Some(target) = target else {
+                    return Outcome::Ignored;
+                };
+                self.select(self.anchor, target);
+                Outcome::Moved
+            }
+            EditCommand::Delete(motion) => {
+                if !policy.editable {
+                    return Outcome::Ignored;
                 }
-                true
-            }
-            Key::Char('y') | Key::Char('Y') => {
-                if self.redo() {
-                    cx.request_layout();
+                if let Some(selection) = self.selection_chars() {
+                    return self.replace(EditKind::Other, selection, "");
                 }
-                true
+                let (kind, target) = match motion {
+                    Motion::Left => (
+                        EditKind::Backspace,
+                        Some(boundary::backspace_start(&self.cached_text, self.caret)),
+                    ),
+                    Motion::Right => (EditKind::Delete, target),
+                    _ => (EditKind::Other, target),
+                };
+                let Some(target) = target else {
+                    return Outcome::Ignored;
+                };
+                let range = (target.min(self.caret), target.max(self.caret));
+                self.replace(kind, range, "")
             }
-            _ => false,
+            EditCommand::SelectAll => {
+                self.select_all();
+                Outcome::Moved
+            }
+            EditCommand::Copy | EditCommand::Cut => {
+                let cut = command == EditCommand::Cut;
+                if policy.concealed || cut && !policy.editable {
+                    return Outcome::Handled;
+                }
+                let Some(selected) = self.selected_slice() else {
+                    return Outcome::Handled;
+                };
+                cx.clipboard_set(selected);
+                if cut {
+                    self.replace(EditKind::Other, self.selection_or_caret(), "")
+                } else {
+                    Outcome::Handled
+                }
+            }
+            EditCommand::Paste => {
+                if !policy.editable {
+                    return Outcome::Handled;
+                }
+                let text = policy.filter(&cx.clipboard_get().unwrap_or_default());
+                if text.is_empty() {
+                    return Outcome::Handled;
+                }
+                self.replace(EditKind::Other, self.selection_or_caret(), &text)
+            }
+            EditCommand::Undo if policy.editable => self.undo(),
+            EditCommand::Redo if policy.editable => self.redo(),
+            EditCommand::Undo | EditCommand::Redo => Outcome::Handled,
+            EditCommand::InsertNewline if policy.editable && policy.multiline => {
+                self.replace(EditKind::Other, self.selection_or_caret(), "\n")
+            }
+            EditCommand::InsertNewline | EditCommand::ContextMenu => Outcome::Ignored,
         }
+    }
+
+    // --- IME ---
+
+    /// Removes text that is still being composed and brings back what it replaced.
+    fn cancel_preedit(&mut self) -> bool {
+        let Some(preedit) = self.preedit.take() else {
+            return false;
+        };
+        self.restore(preedit.before);
+        true
+    }
+
+    pub fn handle_ime(&mut self, event: &ImeEvent, policy: EditPolicy) -> Outcome {
+        if !policy.editable {
+            return Outcome::Ignored;
+        }
+        match event {
+            ImeEvent::Enabled => Outcome::Ignored,
+            ImeEvent::Commit(text) => self.insert_typed(text, policy),
+            ImeEvent::Preedit { text, cursor } if !text.is_empty() && policy.accept.is_none() => {
+                self.cancel_preedit();
+                let before = self.snapshot();
+                let (start, end) = self.selection_or_caret();
+                let b0 = char_to_byte(&self.cached_text, start);
+                let b1 = char_to_byte(&self.cached_text, end);
+                self.cached_text.replace_range(b0..b1, text);
+                let cursor = cursor.map_or(text.len(), |(_, end)| end);
+                let before_cursor = text.get(..cursor).unwrap_or(text);
+                self.caret = start + before_cursor.chars().count();
+                self.anchor = self.caret;
+                self.preedit = Some(Preedit {
+                    before,
+                    start,
+                    end: start + text.chars().count(),
+                });
+                self.publish();
+                Outcome::Edited
+            }
+            ImeEvent::Preedit { .. } | ImeEvent::Disabled => {
+                if self.cancel_preedit() {
+                    self.publish();
+                    Outcome::Edited
+                } else {
+                    Outcome::Ignored
+                }
+            }
+        }
+    }
+
+    // --- Mouse ---
+
+    fn unit_at(&self, granularity: Granularity, over: usize, concealed: bool) -> (usize, usize) {
+        match granularity {
+            _ if concealed => (0, self.char_len()),
+            Granularity::Char => (over, over),
+            Granularity::Word => boundary::word_at(&self.cached_text, over),
+            Granularity::Line => {
+                let (start, end) = boundary::line_range(&self.cached_text, over);
+                (start, (end + 1).min(self.char_len()))
+            }
+        }
+    }
+
+    /// Starts a selection: `idx` is the caret position nearest to the pointer, `over` the
+    /// character under it. Two clicks select a word, three a line, Shift extends.
+    pub fn pointer_down(
+        &mut self,
+        idx: usize,
+        over: usize,
+        clicks: u8,
+        shift: bool,
+        concealed: bool,
+    ) {
+        if self.preedit.is_some() {
+            return;
+        }
+        let idx = boundary::snap_to_grapheme(&self.cached_text, idx);
+        let granularity = match clicks {
+            _ if shift => Granularity::Char,
+            2 => Granularity::Word,
+            3.. => Granularity::Line,
+            _ => Granularity::Char,
+        };
+        let origin = match granularity {
+            Granularity::Char if shift => (self.anchor, self.anchor),
+            Granularity::Char => (idx, idx),
+            _ => self.unit_at(granularity, over, concealed),
+        };
+        self.drag = Some(Drag {
+            granularity,
+            origin,
+        });
+        let caret = if shift { idx } else { origin.1 };
+        self.select(origin.0, caret);
+    }
+
+    /// Extends the selection started by [`pointer_down`](Self::pointer_down).
+    pub fn pointer_drag(&mut self, idx: usize, over: usize, concealed: bool) {
+        let Some(drag) = self.drag else {
+            return;
+        };
+        let (start, end) = match drag.granularity {
+            Granularity::Char => {
+                let idx = boundary::snap_to_grapheme(&self.cached_text, idx);
+                (idx, idx)
+            }
+            granularity => self.unit_at(granularity, over, concealed),
+        };
+        if start < drag.origin.0 {
+            self.select(drag.origin.1, start);
+        } else {
+            self.select(drag.origin.0, end.max(drag.origin.1));
+        }
+    }
+
+    pub fn is_dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    pub fn end_drag(&mut self) {
+        self.drag = None;
+    }
+
+    /// Before a context menu opens: a click outside of the selection moves the caret there.
+    pub fn prepare_context_menu(&mut self, idx: usize) {
+        let inside = self
+            .selection_chars()
+            .is_some_and(|(start, end)| (start..=end).contains(&idx));
+        if !inside && self.preedit.is_none() {
+            let idx = boundary::snap_to_grapheme(&self.cached_text, idx);
+            self.select(idx, idx);
+        }
+    }
+
+    pub fn open_context_menu(&self, cx: &mut Cx<'_>, pos: Point, policy: EditPolicy) {
+        let action = |enabled: bool, run: Box<dyn Fn(&mut Cx<'_>)>| {
+            if enabled {
+                MenuItem::action("", run)
+            } else {
+                MenuItem::disabled("")
+            }
+        };
+        let edit = |edit: MenuEdit| -> Box<dyn Fn(&mut Cx<'_>)> {
+            let menu = self.menu.clone();
+            Box::new(move |_| menu.push(edit.clone()))
+        };
+        let selected = self.selected_slice().map(str::to_owned);
+        let has_selection = selected.is_some();
+        let copyable = has_selection && !policy.concealed;
+        let selected = selected.unwrap_or_default();
+        let (cut_text, menu) = (selected.clone(), self.menu.clone());
+        let cut = Box::new(move |cx: &mut Cx<'_>| {
+            cx.clipboard_set(&cut_text);
+            menu.push(MenuEdit::DeleteSelection);
+        });
+        let copy = Box::new(move |cx: &mut Cx<'_>| cx.clipboard_set(&selected));
+        let menu = self.menu.clone();
+        let paste = Box::new(move |cx: &mut Cx<'_>| {
+            let text = policy.filter(&cx.clipboard_get().unwrap_or_default());
+            if !text.is_empty() {
+                menu.push(MenuEdit::Paste(text));
+            }
+        });
+        let editable = policy.editable;
+        let can_undo = editable && !self.undo_stack.is_empty();
+        let items = vec![
+            (Some(Message::Undo), action(can_undo, edit(MenuEdit::Undo))),
+            (None, MenuItem::separator()),
+            (Some(Message::Cut), action(editable && copyable, cut)),
+            (Some(Message::Copy), action(copyable, copy)),
+            (Some(Message::Paste), action(editable, paste)),
+            (
+                Some(Message::Delete),
+                action(editable && has_selection, edit(MenuEdit::DeleteSelection)),
+            ),
+            (None, MenuItem::separator()),
+            (
+                Some(Message::SelectAll),
+                action(!self.cached_text.is_empty(), edit(MenuEdit::SelectAll)),
+            ),
+        ];
+        cx.open_popup(pos, localized_popup_menu(items).min_width(130.0));
     }
 }
 
+/// Repeats a drag that is held outside of the text, so the text keeps scrolling.
+#[derive(Debug, Default)]
+pub(crate) struct DragScroll {
+    pos: Option<Point>,
+    last: Option<Duration>,
+}
+
+impl DragScroll {
+    /// Records the last drag position, `None` if the text needs no scrolling.
+    pub fn set(&mut self, pos: Option<Point>) {
+        self.pos = pos;
+        if pos.is_none() {
+            self.last = None;
+        }
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.pos.is_some()
+    }
+
+    /// The position to repeat the drag at, if it is time to.
+    pub fn due(&mut self, now: Duration) -> Option<Point> {
+        let pos = self.pos?;
+        let last = *self.last.get_or_insert(now);
+        if now.saturating_sub(last) < DRAG_SCROLL_INTERVAL {
+            return None;
+        }
+        self.last = Some(now);
+        Some(pos)
+    }
+}
+
+/// A one-line text field without its frame.
 pub(crate) struct SingleLineEditor {
     pub buf: TextBuffer,
     pub font_size: f64,
     pub padding: Insets,
-    pub char_x: Vec<f64>,
+    /// Shown instead of every character.
+    pub mask: Option<char>,
+    pub accept: Option<fn(char) -> bool>,
+    /// Width kept free at the right edge for buttons.
+    pub right_reserve: f64,
     pub line_height: f64,
+    /// x offset of the caret before each char (`len + 1` entries).
+    char_x: Vec<f64>,
+    scroll_x: f64,
+    bounds: Rect,
+    /// Focus arrived and nothing happened since: everything is selected.
+    pub fresh_focus: bool,
+    drag_scroll: DragScroll,
 }
 
 impl SingleLineEditor {
@@ -303,8 +707,15 @@ impl SingleLineEditor {
             buf: TextBuffer::new(text),
             font_size,
             padding,
-            char_x: vec![0.0],
+            mask: None,
+            accept: None,
+            right_reserve: 0.0,
             line_height: font_size * 1.25,
+            char_x: vec![0.0],
+            scroll_x: 0.0,
+            bounds: Rect::ZERO,
+            fresh_focus: false,
+            drag_scroll: DragScroll::default(),
         }
     }
 
@@ -312,47 +723,94 @@ impl SingleLineEditor {
         &self.buf.cached_text
     }
 
-    pub fn set_full_text(&mut self, next: String) {
-        self.buf.set_full_text(next);
+    fn policy(&self) -> EditPolicy {
+        EditPolicy {
+            editable: true,
+            concealed: self.mask.is_some(),
+            multiline: false,
+            accept: self.accept,
+        }
     }
 
     pub fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         self.buf.update_reactive()
     }
 
-    pub fn recompute_char_offsets(&mut self, display_text: &str, measure: impl Fn(&str) -> Size) {
+    pub fn display_text(&self) -> String {
+        match self.mask {
+            Some(mask) => mask.to_string().repeat(self.buf.char_len()),
+            None => self.buf.cached_text.clone(),
+        }
+    }
+
+    /// Recomputes the caret offsets. Call whenever text, mask or font changed.
+    pub fn measure(&mut self, measure: impl Fn(&str) -> Size) {
+        use unicode_segmentation::UnicodeSegmentation;
+        let display = self.display_text();
         self.char_x.clear();
         self.char_x.push(0.0);
-        let mut prefix = String::with_capacity(display_text.len());
-        for ch in display_text.chars() {
-            prefix.push(ch);
-            self.char_x.push(measure(&prefix).width);
+        let mut end = 0;
+        for cluster in display.graphemes(true) {
+            end += cluster.len();
+            let x = measure(&display[..end]).width;
+            self.char_x
+                .extend(std::iter::repeat_n(x, cluster.chars().count()));
         }
         self.line_height = measure("Ag").height;
     }
 
-    pub fn hit_char_index(&self, local_x: f64) -> usize {
-        if self.char_x.len() <= 1 || local_x <= 0.0 {
-            return 0;
-        }
-        for i in 0..self.char_x.len() - 1 {
-            let mid = (self.char_x[i] + self.char_x[i + 1]) * 0.5;
-            if local_x < mid {
-                return i;
-            }
-        }
-        self.char_x.len() - 1
+    /// Horizontal extent of the visible text.
+    fn view(&self, bounds: Rect) -> (f64, f64) {
+        let x0 = bounds.x0 + self.padding.x0;
+        let x1 = bounds.x1 - self.padding.x1.max(self.right_reserve);
+        (x0, x1.max(x0 + 1.0))
     }
 
-    pub fn paint(
-        &self,
-        cx: &mut PaintCx<'_>,
-        bounds: Rect,
-        state: NodeFlags,
-        display_text: &str,
-        placeholder: &str,
-        right_reserve: f64,
-    ) {
+    pub fn arrange(&mut self, bounds: Rect) {
+        self.bounds = bounds;
+        self.clamp_scroll(bounds);
+    }
+
+    fn clamp_scroll(&mut self, bounds: Rect) {
+        let (x0, x1) = self.view(bounds);
+        let width = self.char_x.last().copied().unwrap_or(0.0) + 2.0;
+        self.scroll_x = self.scroll_x.clamp(0.0, (width - (x1 - x0)).max(0.0));
+    }
+
+    fn x_of(&self, idx: usize) -> f64 {
+        let last = self.char_x.len() - 1;
+        self.char_x[idx.min(last)]
+    }
+
+    fn reveal_caret(&mut self, bounds: Rect) {
+        let (x0, x1) = self.view(bounds);
+        let x = self.x_of(self.buf.caret);
+        if x < self.scroll_x {
+            self.scroll_x = x;
+        } else if x + 2.0 > self.scroll_x + (x1 - x0) {
+            self.scroll_x = x + 2.0 - (x1 - x0);
+        }
+        self.clamp_scroll(bounds);
+    }
+
+    /// The caret position nearest to window coordinate `x`, and the char under it.
+    fn hit(&self, x: f64, bounds: Rect) -> (usize, usize) {
+        let x = x - self.view(bounds).0 + self.scroll_x;
+        let over = self.char_x[1..].partition_point(|&end| end <= x);
+        let nearest = (0..self.char_x.len() - 1)
+            .find(|&i| x < (self.char_x[i] + self.char_x[i + 1]) * 0.5)
+            .unwrap_or(self.char_x.len() - 1);
+        (nearest, over)
+    }
+
+    pub fn caret_rect(&self, bounds: Rect) -> Rect {
+        let x = self.view(bounds).0 - self.scroll_x + self.x_of(self.buf.caret);
+        let y = bounds.y0 + (bounds.height() - self.line_height) * 0.5;
+        Rect::new(x, y + 1.0, x + 1.5, y + self.line_height - 1.0)
+    }
+
+    /// Paints the standard frame and the text.
+    pub fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags, placeholder: &str) {
         let theme = *cx.theme();
         let rr = RoundedRect::from_rect(bounds, 5.0);
         cx.fill_rounded_rect(rr, theme.surface_bg);
@@ -364,58 +822,99 @@ impl SingleLineEditor {
             (theme.border, 1.0)
         };
         cx.stroke_rounded_rect(rr, border_color, border_w);
+        self.paint_text(cx, bounds, state, placeholder);
+    }
 
-        let text_x = bounds.x0 + self.padding.x0;
+    pub fn paint_text(
+        &self,
+        cx: &mut PaintCx<'_>,
+        bounds: Rect,
+        state: NodeFlags,
+        placeholder: &str,
+    ) {
+        let theme = *cx.theme();
+        let focused = state.contains(NodeFlags::FOCUSED);
+        let (x0, x1) = self.view(bounds);
+        let text_x = x0 - self.scroll_x;
         let text_y = bounds.y0 + (bounds.height() - self.line_height) * 0.5;
-        let clip_right = (bounds.x1 - 2.0 - right_reserve).max(bounds.x0 + 2.0);
-        let inner_clip = Rect::new(
-            bounds.x0 + 2.0,
+        // A little slack keeps glyph overhang and the caret at column 0 visible.
+        let clip = Rect::new(
+            x0 - 2.0,
             bounds.y0 + 2.0,
-            clip_right,
+            x1 + 2.0,
             (bounds.y1 - 2.0).max(bounds.y0 + 2.0),
         );
-
-        cx.with_clip(inner_clip, |cx| {
-            if let Some((s, e)) = self.buf.selection_chars()
-                && state.contains(NodeFlags::FOCUSED)
-            {
-                let sx0 = text_x + self.char_x.get(s).copied().unwrap_or(0.0);
-                let sx1 = text_x + self.char_x.get(e).copied().unwrap_or(0.0);
+        cx.with_clip(clip, |cx| {
+            if focused && let Some((start, end)) = self.buf.selection_chars() {
+                let (s0, s1) = (text_x + self.x_of(start), text_x + self.x_of(end));
                 cx.fill_rect(
-                    Rect::new(sx0, text_y, sx1, text_y + self.line_height),
-                    Color::rgba(59, 130, 246, 90),
+                    Rect::new(s0, text_y, s1, text_y + self.line_height),
+                    SELECTION_COLOR,
                 );
             }
-
-            if self.buf.cached_text.is_empty() && !placeholder.is_empty() {
-                cx.draw_text(
-                    placeholder.to_owned(),
-                    Point::new(text_x, text_y),
-                    self.font_size,
-                    theme.muted_text,
-                );
+            let (text, x, color) = if self.buf.cached_text.is_empty() && !placeholder.is_empty() {
+                (placeholder.to_owned(), x0, theme.muted_text)
             } else {
-                cx.draw_text(
-                    display_text.to_owned(),
-                    Point::new(text_x, text_y),
-                    self.font_size,
-                    theme.text,
-                );
-            }
-
-            if state.contains(NodeFlags::FOCUSED) {
-                let cx_pos = text_x + self.char_x.get(self.buf.caret).copied().unwrap_or(0.0);
+                (self.display_text(), text_x, theme.text)
+            };
+            cx.draw_text(text, Point::new(x, text_y), self.font_size, color);
+            if let Some((start, end)) = self.buf.preedit_chars() {
+                let y = text_y + self.line_height - 1.0;
                 cx.fill_rect(
                     Rect::new(
-                        cx_pos,
-                        text_y + 1.0,
-                        cx_pos + 1.5,
-                        text_y + self.line_height - 1.0,
+                        text_x + self.x_of(start),
+                        y,
+                        text_x + self.x_of(end),
+                        y + 1.0,
                     ),
                     theme.text,
                 );
             }
+            if focused {
+                cx.fill_rect(self.caret_rect(bounds), theme.text);
+            }
         });
+    }
+
+    /// Shows the result of a command and says whether it consumed the event.
+    pub fn finish(&mut self, cx: &mut Cx<'_>, bounds: Rect, outcome: Outcome) -> Propagation {
+        match outcome {
+            Outcome::Ignored => return Propagation::Continue,
+            Outcome::Handled => {}
+            Outcome::Moved => {
+                self.reveal_caret(bounds);
+                cx.request_paint();
+            }
+            Outcome::Edited => {
+                let font_size = self.font_size;
+                self.measure(|s| cx.measure_text(s, font_size));
+                self.reveal_caret(bounds);
+                cx.request_layout();
+            }
+        }
+        Propagation::Stop
+    }
+
+    fn drag_to(&mut self, pos: Point, bounds: Rect) {
+        let (idx, over) = self.hit(pos.x, bounds);
+        self.buf.pointer_drag(idx, over, self.mask.is_some());
+        self.reveal_caret(bounds);
+        let (x0, x1) = self.view(bounds);
+        let outside = pos.x < x0 || pos.x > x1;
+        self.drag_scroll.set(outside.then_some(pos));
+    }
+
+    /// Keeps scrolling while a drag is held outside; see `Widget::tick`.
+    pub fn tick(&mut self, now: Duration) -> (bool, bool) {
+        let before = (self.buf.caret, self.scroll_x);
+        if let Some(pos) = self.drag_scroll.due(now) {
+            self.drag_to(pos, self.bounds);
+            if before == (self.buf.caret, self.scroll_x) {
+                self.drag_scroll.set(None);
+            }
+        }
+        let changed = before != (self.buf.caret, self.scroll_x);
+        (changed, self.drag_scroll.is_active())
     }
 
     pub fn handle_event(
@@ -424,138 +923,117 @@ impl SingleLineEditor {
         event: &Event,
         bounds: Rect,
         state: NodeFlags,
-        display_text: &str,
-        allow_copy_cut: bool,
     ) -> Propagation {
+        let policy = self.policy();
+        let focused = state.contains(NodeFlags::FOCUSED);
+        let fresh_focus = match event {
+            Event::PointerMove { .. } | Event::PointerLeave => false,
+            _ => std::mem::take(&mut self.fresh_focus),
+        };
         match event {
+            Event::FocusGained => {
+                self.fresh_focus = true;
+                self.buf.select_all();
+                cx.request_paint();
+                Propagation::Continue
+            }
+            Event::FocusLost => {
+                self.buf.end_drag();
+                self.drag_scroll.set(None);
+                if self.buf.handle_ime(&ImeEvent::Disabled, policy) == Outcome::Edited {
+                    self.finish(cx, bounds, Outcome::Edited);
+                }
+                // Like in a browser, an unfocused field shows the start of its text.
+                self.scroll_x = 0.0;
+                cx.request_paint();
+                Propagation::Continue
+            }
             Event::PointerDown {
                 pos,
                 button: MouseButton::Right,
                 ..
             } => {
-                self.buf.open_context_menu(cx, *pos, allow_copy_cut, false);
+                let idx = self.hit(pos.x, bounds).0;
+                if fresh_focus {
+                    self.buf.select(idx, idx);
+                }
+                self.buf.prepare_context_menu(idx);
+                self.buf.open_context_menu(cx, *pos, policy);
+                cx.request_paint();
                 Propagation::Stop
             }
             Event::PointerDown {
                 pos,
                 button: MouseButton::Left,
-                ..
+                click_count,
+                modifiers,
             } => {
-                let font_size = self.font_size;
-                self.recompute_char_offsets(display_text, |s| cx.measure_text(s, font_size));
-                let idx = self.hit_char_index(pos.x - (bounds.x0 + self.padding.x0));
-                self.buf.caret = idx;
-                self.buf.anchor = idx;
+                let (idx, over) = self.hit(pos.x, bounds);
+                let shift = modifiers.contains(sagui_core::event::Modifiers::SHIFT) && !fresh_focus;
+                self.buf
+                    .pointer_down(idx, over, *click_count, shift, policy.concealed);
                 cx.request_paint();
                 Propagation::Stop
             }
-            Event::PointerMove { pos, .. } if state.contains(NodeFlags::PRESSED) => {
-                let idx = self.hit_char_index(pos.x - (bounds.x0 + self.padding.x0));
-                if idx != self.buf.caret {
-                    self.buf.caret = idx;
+            Event::PointerMove { pos, .. } if self.buf.is_dragging() => {
+                let before = (self.buf.caret, self.buf.anchor, self.scroll_x);
+                self.drag_to(*pos, bounds);
+                if before != (self.buf.caret, self.buf.anchor, self.scroll_x)
+                    || self.drag_scroll.is_active()
+                {
                     cx.request_paint();
                 }
                 Propagation::Stop
             }
-            Event::TextInput(s) if state.contains(NodeFlags::FOCUSED) => {
-                let filtered: String = s.chars().filter(|c| !c.is_control()).collect();
-                if !filtered.is_empty() {
-                    self.buf.replace_selection(&filtered);
-                    cx.request_layout();
-                }
-                Propagation::Stop
-            }
-            Event::KeyDown { key, modifiers } if state.contains(NodeFlags::FOCUSED) => {
-                let shift = modifiers.contains(Modifiers::SHIFT);
-                let ctrl =
-                    modifiers.contains(Modifiers::CTRL) || modifiers.contains(Modifiers::META);
-
-                if ctrl
-                    && self
-                        .buf
-                        .handle_ctrl_shortcut(cx, *key, shift, allow_copy_cut, false)
-                {
-                    return Propagation::Stop;
-                }
-
-                match key {
-                    Key::Left => {
-                        if !shift && self.buf.selection_chars().is_some() {
-                            self.buf.caret = self.buf.caret.min(self.buf.anchor);
-                            self.buf.anchor = self.buf.caret;
-                        } else if self.buf.caret > 0 {
-                            self.buf.caret -= 1;
-                            if !shift {
-                                self.buf.anchor = self.buf.caret;
-                            }
-                        }
-                        cx.request_paint();
-                        Propagation::Stop
-                    }
-                    Key::Right => {
-                        let len = self.buf.char_len();
-                        if !shift && self.buf.selection_chars().is_some() {
-                            self.buf.caret = self.buf.caret.max(self.buf.anchor);
-                            self.buf.anchor = self.buf.caret;
-                        } else if self.buf.caret < len {
-                            self.buf.caret += 1;
-                            if !shift {
-                                self.buf.anchor = self.buf.caret;
-                            }
-                        }
-                        cx.request_paint();
-                        Propagation::Stop
-                    }
-                    Key::Home => {
-                        self.buf.caret = 0;
-                        if !shift {
-                            self.buf.anchor = 0;
-                        }
-                        cx.request_paint();
-                        Propagation::Stop
-                    }
-                    Key::End => {
-                        self.buf.caret = self.buf.char_len();
-                        if !shift {
-                            self.buf.anchor = self.buf.caret;
-                        }
-                        cx.request_paint();
-                        Propagation::Stop
-                    }
-                    Key::Backspace => {
-                        if self.buf.selection_chars().is_some() {
-                            self.buf.replace_selection("");
-                            cx.request_layout();
-                        } else if self.buf.caret > 0 {
-                            self.buf.anchor = self.buf.caret - 1;
-                            self.buf.replace_selection("");
-                            cx.request_layout();
-                        }
-                        Propagation::Stop
-                    }
-                    Key::Delete => {
-                        if self.buf.selection_chars().is_some() {
-                            self.buf.replace_selection("");
-                            cx.request_layout();
-                        } else if self.buf.caret < self.buf.char_len() {
-                            self.buf.anchor = self.buf.caret + 1;
-                            self.buf.replace_selection("");
-                            cx.request_layout();
-                        }
-                        Propagation::Stop
-                    }
-                    _ => Propagation::Continue,
-                }
-            }
-            Event::Ime(ImeEvent::Commit(s)) if state.contains(NodeFlags::FOCUSED) => {
-                if !s.is_empty() {
-                    self.buf.replace_selection(s);
-                    cx.request_layout();
-                    return Propagation::Stop;
-                }
+            Event::PointerUp { .. } | Event::PointerCancel => {
+                self.buf.end_drag();
+                self.drag_scroll.set(None);
                 Propagation::Continue
             }
+            Event::TextInput(text) if focused => {
+                let outcome = self.buf.insert_typed(text, policy);
+                self.finish(cx, bounds, outcome)
+            }
+            Event::Ime(ime) if focused => {
+                let outcome = self.buf.handle_ime(ime, policy);
+                self.finish(cx, bounds, outcome)
+            }
+            Event::KeyDown { key, modifiers } if focused => {
+                let Some(command) = command_for(*key, *modifiers) else {
+                    return Propagation::Continue;
+                };
+                if command == EditCommand::ContextMenu {
+                    let caret = self.caret_rect(bounds);
+                    self.buf
+                        .open_context_menu(cx, Point::new(caret.x0, caret.y1), policy);
+                    return Propagation::Stop;
+                }
+                let target = match command {
+                    EditCommand::Move(m) | EditCommand::Select(m) | EditCommand::Delete(m) => {
+                        self.resolve(m, policy)
+                    }
+                    _ => None,
+                };
+                let outcome = self.buf.execute(cx, command, target, policy);
+                self.finish(cx, bounds, outcome)
+            }
             _ => Propagation::Continue,
+        }
+    }
+
+    /// Vertical motions mean nothing on one line: they are left to whoever contains the
+    /// field (suggestion lists, spinners).
+    fn resolve(&self, motion: Motion, policy: EditPolicy) -> Option<usize> {
+        match motion {
+            Motion::LineStart => Some(0),
+            Motion::LineEnd => Some(self.buf.char_len()),
+            Motion::Up
+            | Motion::Down
+            | Motion::PageUp
+            | Motion::PageDown
+            | Motion::ParagraphBackward
+            | Motion::ParagraphForward => None,
+            _ => self.buf.text_motion(motion, policy),
         }
     }
 }

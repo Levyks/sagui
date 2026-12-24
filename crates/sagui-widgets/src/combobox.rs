@@ -1,8 +1,9 @@
 use crate::menu::{MenuItem, popup_menu};
 use crate::metrics::{CONTROL_FONT_SIZE, CONTROL_PADDING_Y};
+use crate::text_edit::SingleLineEditor;
 use rustc_hash::FxHashSet;
-use sagui_core::event::{Event, Key, MouseButton, Propagation};
-use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
+use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
+use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
@@ -39,7 +40,8 @@ impl ComboBox {
         self
     }
 
-    /// Enables inline search/filter typing when focused.
+    /// Makes the box a text field that filters the dropdown while typing. Leaving it selects
+    /// the item whose name was typed in full, or else shows the selected item again.
     pub fn editable(mut self, editable: impl IntoReactive<bool>) -> Self {
         self.editable = editable.into_reactive();
         self
@@ -64,14 +66,31 @@ struct ComboBoxWidget {
     width: f64,
     editable: bool,
     layout_changed: bool,
+    /// The text field of an editable box: the selected item, or what the user typed.
+    editor: SingleLineEditor,
+    typed: bool,
+    /// What the dropdown is filtered by: the typed text, or empty.
     filter_query: RwSignal<String>,
+    /// Counts dropdown choices, to notice choosing the item that is selected already.
+    picked: RwSignal<u64>,
+    seen_picked: u64,
     item_formatter: Option<ItemFormatFn>,
 }
 
 impl View for ComboBox {
     fn build(self, tree: &mut UiTree) -> NodeId {
+        let mut editor = SingleLineEditor::new(
+            RwSignal::new(String::new()),
+            CONTROL_FONT_SIZE,
+            Insets::new(10.0, CONTROL_PADDING_Y, 10.0, CONTROL_PADDING_Y),
+        );
+        editor.right_reserve = ComboBoxWidget::CHEVRON_WIDTH;
         tree.insert_widget(
             ComboBoxWidget {
+                editor,
+                typed: false,
+                picked: RwSignal::new(0),
+                seen_picked: 0,
                 selected: self.selected,
                 cached_selected: 0,
                 cached_selected_key: None,
@@ -92,6 +111,56 @@ impl View for ComboBox {
 }
 
 impl ComboBoxWidget {
+    const CHEVRON_WIDTH: f64 = 24.0;
+
+    fn selected_text(&self) -> String {
+        self.items
+            .get(self.cached_selected)
+            .map(|s| self.format_item(self.cached_selected, s))
+            .unwrap_or_default()
+    }
+
+    /// Puts the selected item into the text field, dropping what was typed.
+    fn show_selected(&mut self, text: String) {
+        self.typed = false;
+        self.set_query(String::new());
+        if text != self.editor.cached_text() {
+            self.editor.buf.load(text);
+            // Typing replaces the old selection instead of appending to it.
+            self.editor.buf.select_all();
+        }
+    }
+
+    fn set_query(&self, query: String) {
+        if self.filter_query.get_untracked() != query {
+            self.filter_query.set(query);
+        }
+    }
+
+    fn text_edited(&mut self) {
+        self.typed = true;
+        self.set_query(self.editor.cached_text().to_owned());
+    }
+
+    fn commit(&mut self, cx: &mut Cx<'_>) {
+        if !self.typed {
+            return;
+        }
+        let text = self.editor.cached_text().to_lowercase();
+        let found = self.items.iter().enumerate().position(|(i, item)| {
+            item.to_lowercase() == text || self.format_item(i, item).to_lowercase() == text
+        });
+        if let Some(index) = found {
+            self.selected.set(index);
+            self.cached_selected = index;
+            self.cached_selected_key = self.items.get(index).cloned();
+        }
+        self.show_selected(self.selected_text());
+        let font_size = self.editor.font_size;
+        self.editor.measure(|s| cx.measure_text(s, font_size));
+        cx.request_layout();
+    }
+
     fn unique_item_index(&self, key: &str) -> Option<usize> {
         let mut matches = self
             .items
@@ -114,8 +183,58 @@ impl ComboBoxWidget {
         }
     }
 
+    fn paint_chevron(&self, cx: &mut PaintCx<'_>, bounds: Rect) {
+        let color = cx.theme().muted_text;
+        crate::icons::draw_chevron_down(
+            cx,
+            Point::new(bounds.x1 - 14.0, bounds.y0 + bounds.height() * 0.5),
+            color,
+        );
+    }
+
+    fn editable_event(
+        &mut self,
+        cx: &mut Cx<'_>,
+        event: &Event,
+        bounds: Rect,
+        state: NodeFlags,
+    ) -> Propagation {
+        let focused = state.contains(NodeFlags::FOCUSED);
+        match *event {
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.open_dropdown(cx, bounds);
+                let on_chevron = pos.x >= bounds.x1 - Self::CHEVRON_WIDTH;
+                if std::mem::take(&mut self.editor.fresh_focus) || on_chevron {
+                    // The first click keeps everything selected, ready to type a search.
+                    cx.request_paint();
+                    return Propagation::Stop;
+                }
+            }
+            Event::KeyDown {
+                key: Key::Down | Key::Up | Key::Enter,
+                modifiers,
+            } if focused && (modifiers - Modifiers::ALT).is_empty() => {
+                self.open_dropdown(cx, bounds);
+                return Propagation::Stop;
+            }
+            Event::FocusLost => self.commit(cx),
+            _ => {}
+        }
+        let before = self.editor.cached_text().to_owned();
+        let propagation = self.editor.handle_event(cx, event, bounds, state);
+        if before != self.editor.cached_text() {
+            self.text_edited();
+        }
+        propagation
+    }
+
     fn open_dropdown(&self, cx: &mut Cx<'_>, bounds: Rect) {
         let selected = self.selected;
+        let picked = self.picked;
         let items_source = self.source_items.clone();
         let query_source = self.filter_query;
         let formatter = self.item_formatter.clone();
@@ -132,6 +251,7 @@ impl ComboBoxWidget {
                         .map_or_else(|| label.clone(), |fmt| fmt(i, label));
                     MenuItem::action(display, move |_| {
                         selected.set(i);
+                        picked.update(|n| *n = n.wrapping_add(1));
                     })
                 })
                 .collect::<Vec<MenuItem>>()
@@ -165,7 +285,12 @@ impl Widget for ComboBoxWidget {
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        reactive::track_reads(|| {
+        let (text_changed, text_deps) = self.editor.update_reactive();
+        if text_changed {
+            // Edited from the context menu.
+            self.text_edited();
+        }
+        let ((changed, shown), mut deps) = reactive::track_reads(|| {
             let old_selected_key = self.cached_selected_key.clone();
             let items_changed = self.source_items.update(&mut self.items);
             self.layout_changed = self.source_width.update(&mut self.width);
@@ -189,8 +314,38 @@ impl Widget for ComboBoxWidget {
             }
             self.cached_selected_key = self.items.get(self.cached_selected).cloned();
             self.items_initialized = true;
-            items_changed | self.layout_changed | editable_changed | selection_changed
-        })
+            let picked = self.picked.get();
+            let was_picked = std::mem::replace(&mut self.seen_picked, picked) != picked;
+            let shown = self.editable.then(|| self.selected_text());
+            let refresh = !self.typed || selection_changed || was_picked;
+            (
+                items_changed | self.layout_changed | editable_changed | selection_changed,
+                shown.filter(|_| refresh),
+            )
+        });
+        let mut changed = changed | text_changed;
+        if let Some(text) = shown
+            && (self.typed || text != self.editor.cached_text())
+        {
+            self.show_selected(text);
+            self.layout_changed = true;
+            changed = true;
+        }
+        self.layout_changed |= text_changed;
+        deps.extend(text_deps);
+        (changed, deps)
+    }
+
+    fn arrange(&mut self, _cx: &mut TreeLayoutCx<'_>, _children: &[NodeId], bounds: Rect) {
+        self.editor.arrange(bounds);
+    }
+
+    fn tick(&mut self, now: std::time::Duration) -> (bool, bool) {
+        self.editor.tick(now)
+    }
+
+    fn ime_cursor_area(&self, bounds: Rect) -> Option<Rect> {
+        self.editable.then(|| self.editor.caret_rect(bounds))
     }
 
     fn measure(
@@ -199,12 +354,21 @@ impl Widget for ComboBoxWidget {
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
+        if self.editable {
+            let font_size = self.editor.font_size;
+            self.editor.measure(|s| cx.measure_text(s, font_size));
+        }
         let h = cx.measure_text("Ag", CONTROL_FONT_SIZE).height + 2.0 * CONTROL_PADDING_Y;
         Size::new(self.width.min(constraints.max.width), h)
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
+        if self.editable {
+            self.editor.paint(cx, bounds, state, "");
+            self.paint_chevron(cx, bounds);
+            return;
+        }
         let rr = RoundedRect::from_rect(bounds, 5.0);
         cx.fill_rounded_rect(rr, theme.surface_bg);
         let (border_color, border_w) = if state.contains(NodeFlags::FOCUSED) {
@@ -216,14 +380,7 @@ impl Widget for ComboBoxWidget {
         };
         cx.stroke_rounded_rect(rr, border_color, border_w);
 
-        let display_text = if self.editable && !self.filter_query.get().is_empty() {
-            self.filter_query.get()
-        } else {
-            self.items
-                .get(self.cached_selected)
-                .map(|s| self.format_item(self.cached_selected, s))
-                .unwrap_or_default()
-        };
+        let display_text = self.selected_text();
         // The display text must never paint over the chevron or outside the
         // control — combo box text is always interior-clipped like MewUI's.
         let text_clip = Rect::new(
@@ -240,11 +397,7 @@ impl Widget for ComboBoxWidget {
                 theme.text,
             );
         });
-        crate::icons::draw_chevron_down(
-            cx,
-            Point::new(bounds.x1 - 14.0, bounds.y0 + bounds.height() * 0.5),
-            theme.muted_text,
-        );
+        self.paint_chevron(cx, bounds);
     }
 
     fn event(
@@ -254,6 +407,9 @@ impl Widget for ComboBoxWidget {
         bounds: Rect,
         state: NodeFlags,
     ) -> Propagation {
+        if self.editable {
+            return self.editable_event(cx, event, bounds, state);
+        }
         match event {
             Event::PointerDown {
                 pos,
@@ -261,21 +417,6 @@ impl Widget for ComboBoxWidget {
                 ..
             } if bounds.contains(*pos) => {
                 self.open_dropdown(cx, bounds);
-                Propagation::Stop
-            }
-            Event::TextInput(ch) if self.editable && state.contains(NodeFlags::FOCUSED) => {
-                self.filter_query.update(|query| query.push_str(ch));
-                cx.request_paint();
-                Propagation::Stop
-            }
-            Event::KeyDown {
-                key: Key::Backspace,
-                ..
-            } if self.editable && state.contains(NodeFlags::FOCUSED) => {
-                self.filter_query.update(|query| {
-                    query.pop();
-                });
-                cx.request_paint();
                 Propagation::Stop
             }
             Event::KeyDown {

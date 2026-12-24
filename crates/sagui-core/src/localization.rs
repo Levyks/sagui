@@ -18,10 +18,13 @@ pub enum Message {
     FilePath,
     FileCancel,
     FileOpen,
+    Undo,
+    Delete,
+    SelectAll,
 }
 
 impl Message {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 15] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -34,7 +37,21 @@ impl Message {
         Self::FilePath,
         Self::FileCancel,
         Self::FileOpen,
+        Self::Undo,
+        Self::Delete,
+        Self::SelectAll,
     ];
+
+    /// English text of keys added after the first release, so that custom catalogs written
+    /// before them stay complete.
+    fn default_text(self) -> Option<&'static str> {
+        match self {
+            Self::Undo => Some("Undo"),
+            Self::Delete => Some("Delete"),
+            Self::SelectAll => Some("Select all"),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,7 +177,11 @@ impl Localization {
         for key in Message::ALL {
             let entry = &mut catalog[key as usize];
             if entry.is_empty() {
-                *entry = fallback.ok_or(MissingMessage(key))?.message(key).to_owned();
+                *entry = fallback
+                    .map(|f| f.message(key))
+                    .or(key.default_text())
+                    .ok_or(MissingMessage(key))?
+                    .to_owned();
             }
         }
         Ok(Self(Arc::new(Catalog {
@@ -267,6 +288,9 @@ pub mod packs {
                 (Cut, "Cut"),
                 (Copy, "Copy"),
                 (Paste, "Paste"),
+                (Undo, "Undo"),
+                (Delete, "Delete"),
+                (SelectAll, "Select all"),
                 (PasswordShow, "Show"),
                 (PasswordHide, "Hide"),
                 (FileHome, "Home"),
@@ -321,6 +345,9 @@ pub mod packs {
                 (Cut, "Recortar"),
                 (Copy, "Copiar"),
                 (Paste, "Colar"),
+                (Undo, "Desfazer"),
+                (Delete, "Excluir"),
+                (SelectAll, "Selecionar tudo"),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Início"),
@@ -375,6 +402,9 @@ pub mod packs {
                 (Cut, "Cortar"),
                 (Copy, "Copiar"),
                 (Paste, "Pegar"),
+                (Undo, "Deshacer"),
+                (Delete, "Eliminar"),
+                (SelectAll, "Seleccionar todo"),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Inicio"),
@@ -418,6 +448,9 @@ pub mod packs {
                 (Cut, "剪切"),
                 (Copy, "复制"),
                 (Paste, "粘贴"),
+                (Undo, "撤销"),
+                (Delete, "删除"),
+                (SelectAll, "全选"),
                 (PasswordShow, "显示"),
                 (PasswordHide, "隐藏"),
                 (FileHome, "主目录"),
@@ -471,6 +504,9 @@ pub mod packs {
                 (Cut, "Ausschneiden"),
                 (Copy, "Kopieren"),
                 (Paste, "Einfügen"),
+                (Undo, "Rückgängig"),
+                (Delete, "Löschen"),
+                (SelectAll, "Alles auswählen"),
                 (PasswordShow, "Anzeigen"),
                 (PasswordHide, "Ausblenden"),
                 (FileHome, "Persönlicher Ordner"),
@@ -524,6 +560,9 @@ pub mod packs {
                 (Cut, "Couper"),
                 (Copy, "Copier"),
                 (Paste, "Coller"),
+                (Undo, "Annuler"),
+                (Delete, "Supprimer"),
+                (SelectAll, "Tout sélectionner"),
                 (PasswordShow, "Afficher"),
                 (PasswordHide, "Masquer"),
                 (FileHome, "Dossier personnel"),
@@ -567,6 +606,9 @@ pub mod packs {
                 (Cut, "切り取り"),
                 (Copy, "コピー"),
                 (Paste, "貼り付け"),
+                (Undo, "元に戻す"),
+                (Delete, "削除"),
+                (SelectAll, "すべて選択"),
                 (PasswordShow, "表示"),
                 (PasswordHide, "非表示"),
                 (FileHome, "ホーム"),

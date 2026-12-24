@@ -2,13 +2,15 @@
 //! ([`MultiLineTextBox::language`]), read-only mode, word wrap, line numbers, and
 //! horizontal + vertical scrolling.
 
+use crate::edit_command::{EditCommand, Motion, command_for};
 use crate::label::{IntoTextSource, TextSource};
 use crate::scroll::{Scrollbar, ScrollbarOutcome};
 use crate::syntax::{self, SyntaxLanguage, Token, token_color};
-use crate::text_edit::TextBuffer;
+use crate::text_boundary::snap_to_grapheme;
+use crate::text_edit::{DragScroll, EditPolicy, Outcome, SELECTION_COLOR, TextBuffer};
 use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::color::Color;
-use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
+use sagui_core::event::{Event, ImeEvent, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
@@ -16,6 +18,7 @@ use sagui_core::render::PaintCx;
 use sagui_core::style::{FontFamily, FontSpec, FontWeight};
 use sagui_core::tree::{CursorType, Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
+use unicode_segmentation::UnicodeSegmentation;
 
 pub struct MultiLineTextBox {
     text: RwSignal<String>,
@@ -154,6 +157,7 @@ struct MultiLineTextBoxWidget {
     /// Sticky x for consecutive Up/Down moves.
     goal_x: Option<f64>,
     reveal_caret: bool,
+    drag_scroll: DragScroll,
     vbar: Scrollbar,
     hbar: Scrollbar,
 }
@@ -191,6 +195,7 @@ impl View for MultiLineTextBox {
                 upstream: false,
                 goal_x: None,
                 reveal_caret: false,
+                drag_scroll: DragScroll::default(),
                 vbar: Scrollbar::default(),
                 hbar: Scrollbar::horizontal(),
             },
@@ -333,13 +338,23 @@ impl MultiLineTextBoxWidget {
                 xs.extend((1..=chars.len()).map(|i| i as f64 * advance));
             } else {
                 let mut x = 0.0;
-                for &c in &chars {
-                    let w = *self.char_widths.entry(c).or_insert_with(|| {
-                        let mut tmp = [0u8; 4];
-                        measure(c.encode_utf8(&mut tmp), &font).width
-                    });
-                    x += w;
-                    xs.push(x);
+                for cluster in part.graphemes(true) {
+                    let mut cs = cluster.chars();
+                    let n = match (cs.next(), cs.next()) {
+                        (Some(c), None) => {
+                            x += *self
+                                .char_widths
+                                .entry(c)
+                                .or_insert_with(|| measure(cluster, &font).width);
+                            1
+                        }
+                        // Emoji sequences and combined accents are drawn as one character.
+                        _ => {
+                            x += measure(cluster, &font).width;
+                            cluster.chars().count()
+                        }
+                    };
+                    xs.extend(std::iter::repeat_n(x, n));
                 }
             }
             let len = chars.len();
@@ -473,13 +488,67 @@ impl MultiLineTextBoxWidget {
         (line.start + col, upstream)
     }
 
-    fn hit(&self, pos: Point, bounds: Rect) -> (usize, bool) {
+    /// The caret position nearest to `pos`, its affinity, and the char under `pos`.
+    fn hit(&self, pos: Point, bounds: Rect) -> (usize, bool, usize) {
         if self.rows.is_empty() {
-            return (0, false);
+            return (0, false, 0);
         }
         let y = pos.y - (bounds.y0 + self.padding.y0) + self.scroll_y;
         let r = ((y / self.line_height).floor().max(0.0) as usize).min(self.rows.len() - 1);
-        self.col_in_row(r, pos.x - self.text_left(bounds) + self.scroll_x)
+        let x = pos.x - self.text_left(bounds) + self.scroll_x;
+        let (idx, upstream) = self.col_in_row(r, x);
+        let row = self.rows[r];
+        let line = &self.lines[row.line];
+        let ends = &line.xs[row.start + 1..=row.end.max(row.start)];
+        let under = ends.partition_point(|&end| end - line.xs[row.start] <= x);
+        (idx, upstream, line.start + row.start + under)
+    }
+
+    fn policy(&self) -> EditPolicy {
+        EditPolicy {
+            editable: !self.read_only,
+            concealed: false,
+            multiline: true,
+            accept: None,
+        }
+    }
+
+    /// Where `motion` leads: char index, affinity, and the x to keep for vertical motions.
+    fn resolve(&self, motion: Motion, bounds: Rect) -> Option<(usize, bool, Option<f64>)> {
+        let vertical = |rows: isize| {
+            let r = self.caret_row();
+            let last = self.rows.len().saturating_sub(1);
+            let target = r.saturating_add_signed(rows).min(last);
+            if target == r {
+                // Already on the first or last row: go to its edge.
+                let idx = if rows < 0 { 0 } else { self.buf.char_len() };
+                return (idx, false, None);
+            }
+            let x = self.goal_x.unwrap_or_else(|| self.caret_x_in_row());
+            let (idx, upstream) = self.col_in_row(target, x);
+            let idx = snap_to_grapheme(&self.buf.cached_text, idx);
+            (idx, upstream, Some(x))
+        };
+        let view_h = bounds.height() - self.padding.y_value() - self.bottom_reserve(bounds);
+        let page = ((view_h / self.line_height).floor() as isize - 1).max(1);
+        Some(match motion {
+            Motion::Up => vertical(-1),
+            Motion::Down => vertical(1),
+            Motion::PageUp => vertical(-page),
+            Motion::PageDown => vertical(page),
+            Motion::LineStart | Motion::LineEnd => {
+                let r = self.caret_row();
+                let row = *self.rows.get(r)?;
+                let start = self.lines[row.line].start;
+                if motion == Motion::LineStart {
+                    (start + row.start, false, None)
+                } else {
+                    let upstream = !self.is_last_row_of_line(r) && row.end > row.start;
+                    (start + row.end, upstream, None)
+                }
+            }
+            _ => (self.buf.text_motion(motion, self.policy())?, false, None),
+        })
     }
 
     /// Scrolls so the caret is inside the viewport on both axes.
@@ -508,14 +577,6 @@ impl MultiLineTextBoxWidget {
         self.clamp_scroll(bounds);
     }
 
-    fn set_caret(&mut self, idx: usize, upstream: bool, shift: bool) {
-        self.buf.caret = idx;
-        self.upstream = upstream;
-        if !shift {
-            self.buf.anchor = idx;
-        }
-    }
-
     /// Caret moved without editing: reveal it and repaint.
     fn after_move(&mut self, cx: &mut Cx<'_>, bounds: Rect) {
         self.scroll_caret_into_view(bounds);
@@ -532,6 +593,66 @@ impl MultiLineTextBoxWidget {
         self.scroll_caret_into_view(bounds);
         self.reveal_caret = true;
         cx.request_layout();
+    }
+
+    /// Shows the result of a command and says whether it consumed the event.
+    fn finish(&mut self, cx: &mut Cx<'_>, bounds: Rect, outcome: Outcome) -> Propagation {
+        match outcome {
+            Outcome::Ignored => return Propagation::Continue,
+            Outcome::Handled => {}
+            Outcome::Moved => self.after_move(cx, bounds),
+            Outcome::Edited => self.after_edit(cx, bounds),
+        }
+        Propagation::Stop
+    }
+
+    fn execute(&mut self, cx: &mut Cx<'_>, bounds: Rect, command: EditCommand) -> Propagation {
+        let policy = self.policy();
+        if command == EditCommand::ContextMenu {
+            let caret = self.caret_rect(bounds);
+            self.buf
+                .open_context_menu(cx, Point::new(caret.x0, caret.y1), policy);
+            return Propagation::Stop;
+        }
+        let resolved = match command {
+            EditCommand::Move(m) | EditCommand::Select(m) | EditCommand::Delete(m) => {
+                self.resolve(m, bounds)
+            }
+            _ => None,
+        };
+        let target = resolved.map(|(idx, ..)| idx);
+        let outcome = self.buf.execute(cx, command, target, policy);
+        if outcome == Outcome::Moved {
+            let resolved = resolved.filter(|(idx, ..)| *idx == self.buf.caret);
+            self.upstream = resolved.is_some_and(|(_, upstream, _)| upstream);
+            self.goal_x = resolved.and_then(|(.., x)| x);
+        }
+        self.finish(cx, bounds, outcome)
+    }
+
+    fn drag_to(&mut self, pos: Point, bounds: Rect) {
+        let (idx, upstream, under) = self.hit(pos, bounds);
+        self.buf.pointer_drag(idx, under, false);
+        self.upstream = upstream && self.buf.caret == idx;
+        self.scroll_caret_into_view(bounds);
+        let left = self.text_left(bounds);
+        let view = Rect::new(
+            left,
+            bounds.y0 + self.padding.y0,
+            left + self.view_w(bounds),
+            bounds.y1 - self.padding.y1 - self.bottom_reserve(bounds),
+        );
+        let outside = pos.y < view.y0
+            || pos.y > view.y1
+            || !self.word_wrap && (pos.x < view.x0 || pos.x > view.x1);
+        self.drag_scroll.set(outside.then_some(pos));
+    }
+
+    fn caret_rect(&self, bounds: Rect) -> Rect {
+        let x = self.text_left(bounds) - self.scroll_x + self.caret_x_in_row();
+        let y = bounds.y0 + self.padding.y0 - self.scroll_y
+            + self.caret_row() as f64 * self.line_height;
+        Rect::new(x, y + 1.0, x + 1.5, y + self.line_height - 2.0)
     }
 
     fn handle_scrollbars(&mut self, cx: &mut Cx<'_>, event: &Event, bounds: Rect) -> bool {
@@ -602,9 +723,23 @@ impl MultiLineTextBoxWidget {
                     if newline_selected {
                         x1 += self.font_size * 0.35;
                     }
+                    cx.fill_rect(Rect::new(x0, y, x1, y + self.line_height), SELECTION_COLOR);
+                }
+            }
+
+            if let Some((p0, p1)) = self.buf.preedit_chars() {
+                let a = p0.max(line.start + row.start);
+                let b = p1.min(line.start + row.end);
+                if a < b {
+                    let y = y + self.line_height - 2.0;
                     cx.fill_rect(
-                        Rect::new(x0, y, x1, y + self.line_height),
-                        Color::rgba(59, 130, 246, 90),
+                        Rect::new(
+                            ox + line.xs[a - line.start],
+                            y,
+                            ox + line.xs[b - line.start],
+                            y + 1.0,
+                        ),
+                        theme.text,
                     );
                 }
             }
@@ -650,13 +785,7 @@ impl MultiLineTextBoxWidget {
         }
 
         if focused && !self.read_only && !self.rows.is_empty() {
-            let r = self.caret_row();
-            let x = self.text_left(bounds) - self.scroll_x + self.caret_x_in_row();
-            let y = base_y + r as f64 * self.line_height;
-            cx.fill_rect(
-                Rect::new(x, y + 1.0, x + 1.5, y + self.line_height - 2.0),
-                theme.text,
-            );
+            cx.fill_rect(self.caret_rect(bounds), theme.text);
         }
     }
 }
@@ -701,7 +830,14 @@ impl Widget for MultiLineTextBoxWidget {
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        let caret = self.buf.caret;
         let (mut changed, mut deps) = self.buf.update_reactive();
+        if changed {
+            self.upstream = false;
+            self.goal_x = None;
+            // An edit from the context menu moved the caret; an outside write need not scroll.
+            self.reveal_caret |= self.buf.caret != caret;
+        }
         let (prop_changed, pdeps) = reactive::track_reads(|| {
             let next_ph = self.placeholder_source.eval();
             let ph_changed = next_ph != self.placeholder;
@@ -818,12 +954,7 @@ impl Widget for MultiLineTextBoxWidget {
                     theme.muted_text,
                 );
                 if focused && !self.read_only {
-                    let x = self.text_left(bounds);
-                    let y = bounds.y0 + self.padding.y0;
-                    cx.fill_rect(
-                        Rect::new(x, y + 1.0, x + 1.5, y + self.line_height - 2.0),
-                        theme.text,
-                    );
+                    cx.fill_rect(self.caret_rect(bounds), theme.text);
                 }
             } else {
                 self.paint_rows(cx, bounds, text_clip, focused, &font);
@@ -844,6 +975,22 @@ impl Widget for MultiLineTextBoxWidget {
                 self.hbar_content(bounds),
             );
         }
+    }
+
+    fn tick(&mut self, now: std::time::Duration) -> (bool, bool) {
+        let state = |w: &Self| (w.buf.caret, w.scroll_x, w.scroll_y);
+        let before = state(self);
+        if let Some(pos) = self.drag_scroll.due(now) {
+            self.drag_to(pos, self.bounds);
+            if before == state(self) {
+                self.drag_scroll.set(None);
+            }
+        }
+        (before != state(self), self.drag_scroll.is_active())
+    }
+
+    fn ime_cursor_area(&self, bounds: Rect) -> Option<Rect> {
+        (!self.read_only).then(|| self.caret_rect(bounds))
     }
 
     fn claims_touch_drag(&self, pos: Point, _dx: f64, _dy: f64, bounds: Rect) -> bool {
@@ -873,37 +1020,52 @@ impl Widget for MultiLineTextBoxWidget {
         if self.handle_scrollbars(cx, event, bounds) {
             return Propagation::Stop;
         }
-        let editable = !self.read_only;
+        let policy = self.policy();
+        let focused = state.contains(NodeFlags::FOCUSED);
         match event {
+            Event::FocusLost => {
+                self.buf.end_drag();
+                self.drag_scroll.set(None);
+                if self.buf.handle_ime(&ImeEvent::Disabled, policy) == Outcome::Edited {
+                    self.after_edit(cx, bounds);
+                }
+                Propagation::Continue
+            }
             Event::PointerDown {
                 pos,
                 button: MouseButton::Right,
                 ..
             } => {
-                self.buf
-                    .open_context_menu_with(cx, *pos, true, true, editable);
+                self.buf.prepare_context_menu(self.hit(*pos, bounds).0);
+                self.buf.open_context_menu(cx, *pos, policy);
+                cx.request_paint();
                 Propagation::Stop
             }
             Event::PointerDown {
                 pos,
                 button: MouseButton::Left,
+                click_count,
                 modifiers,
-                ..
             } => {
-                let (idx, upstream) = self.hit(*pos, bounds);
-                self.set_caret(idx, upstream, modifiers.contains(Modifiers::SHIFT));
+                let (idx, upstream, under) = self.hit(*pos, bounds);
+                let shift = modifiers.contains(Modifiers::SHIFT);
+                self.buf
+                    .pointer_down(idx, under, *click_count, shift, false);
+                self.upstream = upstream && self.buf.caret == idx;
                 self.goal_x = None;
                 cx.request_paint();
                 Propagation::Stop
             }
-            Event::PointerMove { pos, .. } if state.contains(NodeFlags::PRESSED) => {
-                let (idx, upstream) = self.hit(*pos, bounds);
-                if idx != self.buf.caret || upstream != self.upstream {
-                    self.buf.caret = idx;
-                    self.upstream = upstream;
-                    self.after_move(cx, bounds);
-                }
+            Event::PointerMove { pos, .. } if self.buf.is_dragging() => {
+                self.drag_to(*pos, bounds);
+                self.goal_x = None;
+                cx.request_paint();
                 Propagation::Stop
+            }
+            Event::PointerUp { .. } | Event::PointerCancel => {
+                self.buf.end_drag();
+                self.drag_scroll.set(None);
+                Propagation::Continue
             }
             Event::PointerWheel {
                 delta_x,
@@ -938,106 +1100,18 @@ impl Widget for MultiLineTextBoxWidget {
                 }
                 Propagation::Continue
             }
-            Event::TextInput(s) if state.contains(NodeFlags::FOCUSED) && editable => {
-                let filtered: String = s
-                    .chars()
-                    .filter(|&c| !c.is_control() || c == '\n')
-                    .collect();
-                if !filtered.is_empty() {
-                    self.buf.replace_selection(&filtered);
-                    self.after_edit(cx, bounds);
-                }
-                Propagation::Stop
+            Event::TextInput(text) if focused && policy.editable => {
+                let outcome = self.buf.insert_typed(text, policy);
+                self.finish(cx, bounds, outcome)
             }
-            Event::KeyDown { key, modifiers } if state.contains(NodeFlags::FOCUSED) => {
-                let shift = modifiers.contains(Modifiers::SHIFT);
-                let ctrl =
-                    modifiers.contains(Modifiers::CTRL) || modifiers.contains(Modifiers::META);
-
-                if ctrl {
-                    let mutating = matches!(
-                        key,
-                        Key::Char('x' | 'X' | 'v' | 'V' | 'z' | 'Z' | 'y' | 'Y')
-                    );
-                    if mutating && !editable {
-                        return Propagation::Stop;
-                    }
-                    if self.buf.handle_ctrl_shortcut(cx, *key, shift, true, true) {
-                        if mutating {
-                            self.after_edit(cx, bounds);
-                        }
-                        return Propagation::Stop;
-                    }
-                }
-
-                match key {
-                    Key::Enter if editable => {
-                        self.buf.replace_selection("\n");
-                        self.after_edit(cx, bounds);
-                        Propagation::Stop
-                    }
-                    Key::Left => {
-                        let idx = self.buf.caret.saturating_sub(1);
-                        self.set_caret(idx, false, shift);
-                        self.goal_x = None;
-                        self.after_move(cx, bounds);
-                        Propagation::Stop
-                    }
-                    Key::Right => {
-                        let idx = (self.buf.caret + 1).min(self.buf.char_len());
-                        self.set_caret(idx, false, shift);
-                        self.goal_x = None;
-                        self.after_move(cx, bounds);
-                        Propagation::Stop
-                    }
-                    Key::Up | Key::Down => {
-                        let r = self.caret_row();
-                        let target = if *key == Key::Up {
-                            r.checked_sub(1)
-                        } else {
-                            Some(r + 1).filter(|&n| n < self.rows.len())
-                        };
-                        if let Some(target) = target {
-                            let x = self.goal_x.unwrap_or_else(|| self.caret_x_in_row());
-                            let (idx, upstream) = self.col_in_row(target, x);
-                            self.set_caret(idx, upstream, shift);
-                            self.goal_x = Some(x);
-                            self.after_move(cx, bounds);
-                        }
-                        Propagation::Stop
-                    }
-                    Key::Home | Key::End => {
-                        if let Some(&row) = self.rows.get(self.caret_row()) {
-                            let start = self.lines[row.line].start;
-                            if *key == Key::Home {
-                                self.set_caret(start + row.start, false, shift);
-                            } else {
-                                let r = self.caret_row();
-                                let upstream = !self.is_last_row_of_line(r) && row.end > row.start;
-                                self.set_caret(start + row.end, upstream, shift);
-                            }
-                            self.goal_x = None;
-                            self.after_move(cx, bounds);
-                        }
-                        Propagation::Stop
-                    }
-                    Key::Backspace | Key::Delete if editable => {
-                        if self.buf.selection_chars().is_none() {
-                            if *key == Key::Backspace && self.buf.caret > 0 {
-                                self.buf.anchor = self.buf.caret - 1;
-                            } else if *key == Key::Delete && self.buf.caret < self.buf.char_len() {
-                                self.buf.anchor = self.buf.caret + 1;
-                            } else {
-                                return Propagation::Stop;
-                            }
-                        }
-                        self.buf.replace_selection("");
-                        self.after_edit(cx, bounds);
-                        Propagation::Stop
-                    }
-                    _ => Propagation::Continue,
-                }
+            Event::Ime(ime) if focused => {
+                let outcome = self.buf.handle_ime(ime, policy);
+                self.finish(cx, bounds, outcome)
             }
+            Event::KeyDown { key, modifiers } if focused => match command_for(*key, *modifiers) {
+                Some(command) => self.execute(cx, bounds, command),
+                None => Propagation::Continue,
+            },
             _ => Propagation::Continue,
         }
     }
@@ -1076,8 +1150,8 @@ impl Widget for MultiLineTextBoxWidget {
         if req.action == sagui_core::accesskit::Action::SetValue
             && let Some(sagui_core::accesskit::ActionData::Value(val)) = &req.data
         {
-            self.buf.set_full_text(val.to_string());
-            self.after_edit(cx, bounds);
+            let outcome = self.buf.replace_all(val);
+            self.finish(cx, bounds, outcome);
         }
     }
 }

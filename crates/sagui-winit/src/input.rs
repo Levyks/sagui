@@ -1,16 +1,17 @@
 //! Input translation (winit keys, mouse buttons, borderless resize edges, OS clipboard).
 
-use sagui_core::event::{Key, MouseButton};
-use sagui_core::geometry::Point;
+use sagui_core::event::{ImeEvent, Key, Modifiers, MouseButton};
+use sagui_core::geometry::{Point, Rect};
 #[cfg(not(target_arch = "wasm32"))]
 use sagui_core::platform::Clipboard;
 use sagui_core::touch::TouchPhase;
-use winit::dpi::PhysicalPosition;
+use sagui_core::tree::UiTree;
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
 use winit::event::{
-    MouseButton as WinitMouseButton, MouseScrollDelta, TouchPhase as WinitTouchPhase,
+    Ime, MouseButton as WinitMouseButton, MouseScrollDelta, TouchPhase as WinitTouchPhase,
 };
-use winit::keyboard::{Key as WinitKey, NamedKey};
-use winit::window::{CursorIcon, ResizeDirection};
+use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
+use winit::window::{CursorIcon, ResizeDirection, Window};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct OsClipboard(pub(crate) arboard::Clipboard);
@@ -109,14 +110,101 @@ pub(crate) fn map_key(key: &WinitKey) -> Option<Key> {
         WinitKey::Named(NamedKey::End) => Some(Key::End),
         WinitKey::Named(NamedKey::PageUp) => Some(Key::PageUp),
         WinitKey::Named(NamedKey::PageDown) => Some(Key::PageDown),
+        WinitKey::Named(NamedKey::Insert) => Some(Key::Insert),
+        WinitKey::Named(NamedKey::ContextMenu) => Some(Key::ContextMenu),
+        WinitKey::Named(named) => function_key(*named).map(Key::F),
         WinitKey::Character(s) => s.chars().next().map(Key::Char),
         _ => None,
     }
 }
 
+fn function_key(key: NamedKey) -> Option<u8> {
+    const KEYS: [NamedKey; 12] = [
+        NamedKey::F1,
+        NamedKey::F2,
+        NamedKey::F3,
+        NamedKey::F4,
+        NamedKey::F5,
+        NamedKey::F6,
+        NamedKey::F7,
+        NamedKey::F8,
+        NamedKey::F9,
+        NamedKey::F10,
+        NamedKey::F11,
+        NamedKey::F12,
+    ];
+    let index = KEYS.iter().position(|k| *k == key)?;
+    Some(index as u8 + 1)
+}
+
+pub(crate) fn map_ime(ime: Ime) -> ImeEvent {
+    match ime {
+        Ime::Enabled => ImeEvent::Enabled,
+        Ime::Preedit(text, cursor) => ImeEvent::Preedit { text, cursor },
+        Ime::Commit(text) => ImeEvent::Commit(text),
+        Ime::Disabled => ImeEvent::Disabled,
+    }
+}
+
+/// Tells the IME where the caret is, if it moved, so that its candidate list opens there.
+pub(crate) fn update_ime_area(window: &Window, tree: &UiTree, last: &mut Option<Rect>) {
+    let area = tree.ime_cursor_area();
+    if area == *last {
+        return;
+    }
+    *last = area;
+    if let Some(area) = area {
+        window.set_ime_cursor_area(
+            LogicalPosition::new(area.x0, area.y0),
+            LogicalSize::new(area.width(), area.height()),
+        );
+    }
+}
+
+pub(crate) fn map_modifiers(state: ModifiersState) -> Modifiers {
+    let mut m = Modifiers::empty();
+    m.set(Modifiers::SHIFT, state.shift_key());
+    m.set(Modifiers::CTRL, state.control_key());
+    m.set(Modifiers::ALT, state.alt_key());
+    m.set(Modifiers::META, state.super_key());
+    m
+}
+
+/// The text a key press enters, or `None` if it is a shortcut or a control key.
+pub(crate) fn typed_text(text: Option<&str>, modifiers: Modifiers) -> Option<&str> {
+    let text = text.filter(|t| !t.is_empty() && !t.chars().all(char::is_control))?;
+    let held = modifiers & (Modifiers::CTRL | Modifiers::ALT | Modifiers::META);
+    let types = if held.is_empty() {
+        true
+    } else if cfg!(target_os = "macos") {
+        // Option enters special characters.
+        held == Modifiers::ALT
+    } else {
+        // AltGr may be reported as Ctrl+Alt. It enters symbols and accented letters, while
+        // plain letters and digits with Ctrl+Alt are shortcuts.
+        held == Modifiers::CTRL | Modifiers::ALT && !text.chars().all(|c| c.is_ascii_alphanumeric())
+    };
+    types.then_some(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcuts_do_not_type_but_alt_gr_does() {
+        let alt_gr = Modifiers::CTRL | Modifiers::ALT;
+        assert_eq!(typed_text(Some("a"), Modifiers::SHIFT), Some("a"));
+        assert_eq!(typed_text(Some("a"), Modifiers::CTRL), None);
+        assert_eq!(typed_text(Some("\r"), Modifiers::empty()), None);
+        assert_eq!(typed_text(None, Modifiers::empty()), None);
+        if !cfg!(target_os = "macos") {
+            assert_eq!(typed_text(Some("/"), alt_gr), Some("/"));
+            assert_eq!(typed_text(Some("ą"), alt_gr), Some("ą"));
+            assert_eq!(typed_text(Some("s"), alt_gr), None);
+            assert_eq!(typed_text(Some("/"), Modifiers::ALT), None);
+        }
+    }
 
     #[test]
     fn physical_input_is_divided_by_the_scale_factor() {

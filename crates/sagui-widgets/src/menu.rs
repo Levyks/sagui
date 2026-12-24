@@ -186,7 +186,7 @@ fn menu_signature(items: &[MenuItem], out: &mut Vec<String>) {
 /// Floating popup menu view rendered in `UiTree`'s overlay layer (supports nested submenus).
 pub struct PopupMenu {
     items: ReactiveProp<Vec<MenuItem>>,
-    localized_labels: Vec<Message>,
+    localized_labels: Vec<Option<Message>>,
     min_width: f64,
     depth: usize,
 }
@@ -200,8 +200,8 @@ pub fn popup_menu(items: impl IntoReactive<Vec<MenuItem>>) -> PopupMenu {
     }
 }
 
-pub(crate) fn localized_popup_menu(items: Vec<(Message, MenuItem)>) -> PopupMenu {
-    let (localized_labels, items): (Vec<Message>, Vec<MenuItem>) = items.into_iter().unzip();
+pub(crate) fn localized_popup_menu(items: Vec<(Option<Message>, MenuItem)>) -> PopupMenu {
+    let (localized_labels, items): (Vec<_>, Vec<_>) = items.into_iter().unzip();
     let mut menu = popup_menu(items);
     menu.localized_labels = localized_labels;
     menu
@@ -224,7 +224,7 @@ impl PopupMenu {
 struct PopupMenuWidget {
     source_items: ReactiveProp<Vec<MenuItem>>,
     items: Vec<MenuItem>,
-    localized_labels: Vec<Message>,
+    localized_labels: Vec<Option<Message>>,
     min_width: f64,
     depth: usize,
     item_rects: Vec<Rect>,
@@ -368,7 +368,9 @@ impl Widget for PopupMenuWidget {
 
     fn localization_changed(&mut self, localization: &Localization) {
         for (item, &key) in self.items.iter_mut().zip(&self.localized_labels) {
-            if let MenuItem::Action { label, .. } | MenuItem::Submenu { label, .. } = item {
+            if let (Some(key), MenuItem::Action { label, .. } | MenuItem::Submenu { label, .. }) =
+                (key, item)
+            {
                 *label = TextSource::Static(localization.message(key).to_string());
             }
         }

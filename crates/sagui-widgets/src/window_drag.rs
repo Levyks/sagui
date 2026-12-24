@@ -76,7 +76,7 @@ impl Widget for WindowDragAreaWidget {
             ..
         } = *event
         {
-            if self.double_click_maximize && click_count >= 2 {
+            if self.double_click_maximize && click_count == 2 {
                 cx.toggle_maximize_window();
             } else {
                 cx.drag_window();

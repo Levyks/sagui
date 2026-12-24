@@ -2,7 +2,7 @@
 
 use crate::label::{IntoTextSource, TextSource};
 use crate::metrics::{CONTROL_FONT_SIZE, CONTROL_PADDING_Y};
-use crate::text_edit::SingleLineEditor;
+use crate::text_edit::{Outcome, SingleLineEditor};
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
@@ -10,7 +10,9 @@ use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{
+    CursorType, Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget,
+};
 use smallvec::SmallVec;
 
 pub struct PasswordBox {
@@ -61,15 +63,18 @@ struct PasswordBoxWidget {
     layout_changed: bool,
     mask_char: char,
     revealed: bool,
+    toggle_hovered: bool,
     toggle_width: f64,
 }
 
 impl View for PasswordBox {
     fn build(self, tree: &mut UiTree) -> NodeId {
+        let mut editor = SingleLineEditor::new(self.text, self.font_size, self.padding);
+        editor.mask = Some(self.mask_char);
         tree.insert_widget(
             PasswordBoxWidget {
                 locale: tree.localization().clone(),
-                editor: SingleLineEditor::new(self.text, self.font_size, self.padding),
+                editor,
                 placeholder_source: self.placeholder,
                 placeholder: String::new(),
                 width_prop: self.width,
@@ -77,6 +82,7 @@ impl View for PasswordBox {
                 layout_changed: false,
                 mask_char: self.mask_char,
                 revealed: false,
+                toggle_hovered: false,
                 toggle_width: 44.0,
             },
             SmallVec::new(),
@@ -86,16 +92,6 @@ impl View for PasswordBox {
 
 impl PasswordBoxWidget {
     const TOGGLE_FONT_SIZE: f64 = 11.5;
-
-    fn display_text(&self) -> String {
-        if self.revealed {
-            self.editor.cached_text().to_owned()
-        } else {
-            self.mask_char
-                .to_string()
-                .repeat(self.editor.cached_text().chars().count())
-        }
-    }
 
     fn toggle_rect(&self, bounds: Rect) -> Rect {
         Rect::new(
@@ -125,13 +121,14 @@ impl Widget for PasswordBoxWidget {
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let (mut changed, mut deps) = self.editor.update_reactive();
+        let (text_changed, mut deps) = self.editor.update_reactive();
+        let mut changed = text_changed;
         let (prop_changed, pdeps) = reactive::track_reads(|| {
             let next_ph = self.placeholder_source.eval();
             let ph_changed = next_ph != self.placeholder;
             self.placeholder = next_ph;
             let width_changed = self.width_prop.update(&mut self.width);
-            self.layout_changed = width_changed;
+            self.layout_changed = text_changed || width_changed;
             ph_changed || width_changed
         });
         deps.extend(pdeps);
@@ -146,9 +143,7 @@ impl Widget for PasswordBoxWidget {
         constraints: BoxConstraints,
     ) -> Size {
         let font_size = self.editor.font_size;
-        let display = self.display_text();
-        self.editor
-            .recompute_char_offsets(&display, |s| cx.measure_text(s, font_size));
+        self.editor.measure(|s| cx.measure_text(s, font_size));
         self.toggle_width = [Message::PasswordShow, Message::PasswordHide]
             .into_iter()
             .map(|key| {
@@ -162,16 +157,29 @@ impl Widget for PasswordBoxWidget {
         Size::new(w, h)
     }
 
+    fn arrange(&mut self, _cx: &mut TreeLayoutCx<'_>, _children: &[NodeId], bounds: Rect) {
+        self.editor.right_reserve = self.toggle_width;
+        self.editor.arrange(bounds);
+    }
+
+    fn cursor(&self) -> Option<CursorType> {
+        Some(if self.toggle_hovered {
+            CursorType::Pointer
+        } else {
+            CursorType::Text
+        })
+    }
+
+    fn tick(&mut self, now: std::time::Duration) -> (bool, bool) {
+        self.editor.tick(now)
+    }
+
+    fn ime_cursor_area(&self, bounds: Rect) -> Option<Rect> {
+        Some(self.editor.caret_rect(bounds))
+    }
+
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
-        let display = self.display_text();
-        self.editor.paint(
-            cx,
-            bounds,
-            state,
-            &display,
-            &self.placeholder,
-            self.toggle_width,
-        );
+        self.editor.paint(cx, bounds, state, &self.placeholder);
 
         let toggle = self.toggle_rect(bounds);
         let key = if self.revealed {
@@ -205,22 +213,13 @@ impl Widget for PasswordBoxWidget {
             && self.toggle_rect(bounds).contains(*pos)
         {
             self.revealed = !self.revealed;
-            let font_size = self.editor.font_size;
-            let display = self.display_text();
-            self.editor
-                .recompute_char_offsets(&display, |s| cx.measure_text(s, font_size));
-            cx.request_paint();
-            return Propagation::Stop;
+            self.editor.mask = (!self.revealed).then_some(self.mask_char);
+            return self.editor.finish(cx, bounds, Outcome::Edited);
         }
-        if let Event::PointerMove { pos, .. } = event
-            && state.contains(NodeFlags::PRESSED)
-            && self.toggle_rect(bounds).contains(*pos)
-        {
-            return Propagation::Stop;
+        if let Event::PointerMove { pos, .. } = event {
+            self.toggle_hovered = self.toggle_rect(bounds).contains(*pos);
         }
-        let display = self.display_text();
-        self.editor
-            .handle_event(cx, event, bounds, state, &display, self.revealed)
+        self.editor.handle_event(cx, event, bounds, state)
     }
 
     #[cfg(feature = "a11y")]
@@ -242,7 +241,7 @@ impl Widget for PasswordBoxWidget {
         &mut self,
         cx: &mut Cx<'_>,
         req: &sagui_core::accesskit::ActionRequest,
-        _bounds: Rect,
+        bounds: Rect,
         state: NodeFlags,
     ) {
         if state.contains(NodeFlags::DISABLED) {
@@ -251,8 +250,8 @@ impl Widget for PasswordBoxWidget {
         if req.action == sagui_core::accesskit::Action::SetValue
             && let Some(sagui_core::accesskit::ActionData::Value(val)) = &req.data
         {
-            self.editor.set_full_text(val.to_string());
-            cx.request_layout();
+            let outcome = self.editor.buf.replace_all(val);
+            self.editor.finish(cx, bounds, outcome);
         }
     }
 }

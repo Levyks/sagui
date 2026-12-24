@@ -80,6 +80,8 @@ let locale = packs::brazilian_portuguese()
 `Message::ALL`, optionally falling back to another catalog for gaps. Because
 missing messages are a typed error (`MissingMessage`), an incomplete catalog
 fails loudly at construction instead of silently mixing languages at runtime.
+The exception is keys added since 0.3.3 (`Undo`, `Delete`, `SelectAll`): they
+default to English, so catalogs written for earlier versions keep working.
 
 ## What is deliberately out of scope
 

@@ -52,8 +52,8 @@ use input::OsClipboard;
     feature = "wgpu"
 ))]
 use input::{
-    logical_point, map_key, map_mouse_button, map_touch_phase, resize_cursor, resize_direction_at,
-    wheel_lines,
+    logical_point, map_ime, map_key, map_modifiers, map_mouse_button, map_touch_phase,
+    resize_cursor, resize_direction_at, typed_text, update_ime_area, wheel_lines,
 };
 #[cfg(all(
     any(
@@ -71,7 +71,7 @@ use win32::{
 
 use sagui_core::color::Color;
 use sagui_core::event::{ClickTracker, Event, Key, Modifiers, MouseButton};
-use sagui_core::geometry::{Point, Size};
+use sagui_core::geometry::{Point, Rect, Size};
 use sagui_core::platform::{AppConfig, PlatformHost, RootBuilder, TrayIconConfig, UiDispatcher};
 use sagui_core::reactive::{ReadSignal, RwSignal};
 use sagui_core::render::RenderList;
@@ -92,7 +92,7 @@ use std::sync::Arc;
 use web_time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event::{ElementState, Ime, WindowEvent};
+use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{CursorIcon, Icon, Window, WindowId, WindowLevel};
 
@@ -269,6 +269,7 @@ impl PlatformHost for WinitPlatformHost {
             bench_phase_frames: 0,
             cursor_pos: Point::ORIGIN,
             clicks: ClickTracker::default(),
+            ime_area: None,
             touch: TouchGesture::new(),
             modifiers: Modifiers::empty(),
         };
@@ -363,6 +364,7 @@ pub(crate) struct WinitAppHandler {
     bench_phase_frames: u64,
     cursor_pos: Point,
     clicks: ClickTracker,
+    ime_area: Option<Rect>,
     touch: TouchGesture,
     pub(crate) modifiers: Modifiers,
 }
@@ -457,6 +459,9 @@ impl WinitAppHandler {
 
         let phase_start = Instant::now();
         self.tree.paint(&mut self.render_list);
+        if let Some(window) = &self.window {
+            update_ime_area(window, &self.tree, &mut self.ime_area);
+        }
         let paint_us = phase_start.elapsed().as_secs_f64() * 1e6;
         let dirty = self.tree.take_dirty_region();
 
@@ -1289,6 +1294,11 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             return;
         }
 
+        // Every window reports modifiers, and all of them use the same state.
+        if let WindowEvent::ModifiersChanged(mods) = &event {
+            self.modifiers = map_modifiers(mods.state());
+        }
+
         // Handle events directed at any secondary top-level window opened via `Cx::open_window`.
         if let Some(idx) = self
             .secondary_windows
@@ -1331,23 +1341,6 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 if let Some(w) = &self.window {
                     w.request_redraw();
                 }
-            }
-            WindowEvent::ModifiersChanged(mods) => {
-                let state = mods.state();
-                let mut m = Modifiers::empty();
-                if state.shift_key() {
-                    m.insert(Modifiers::SHIFT);
-                }
-                if state.control_key() {
-                    m.insert(Modifiers::CTRL);
-                }
-                if state.alt_key() {
-                    m.insert(Modifiers::ALT);
-                }
-                if state.super_key() {
-                    m.insert(Modifiers::META);
-                }
-                self.modifiers = m;
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let scale = self
@@ -1459,15 +1452,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 }
             }
             WindowEvent::Ime(ime) => {
-                let ev = match ime {
-                    Ime::Enabled => Event::Ime(sagui_core::event::ImeEvent::Enabled),
-                    Ime::Preedit(text, cursor) => {
-                        Event::Ime(sagui_core::event::ImeEvent::Preedit { text, cursor })
-                    }
-                    Ime::Commit(text) => Event::Ime(sagui_core::event::ImeEvent::Commit(text)),
-                    Ime::Disabled => Event::Ime(sagui_core::event::ImeEvent::Disabled),
-                };
-                self.tree.dispatch_event(&ev);
+                self.tree.dispatch_event(&Event::Ime(map_ime(ime)));
                 if self.tree.needs_redraw()
                     && let Some(w) = &self.window
                 {
@@ -1489,15 +1474,9 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     self.tree.dispatch_event(&ev);
                 }
                 if event.state == ElementState::Pressed
-                    && !self
-                        .modifiers
-                        .intersects(Modifiers::CTRL | Modifiers::ALT | Modifiers::META)
-                    && let Some(text) = &event.text
+                    && let Some(text) = typed_text(event.text.as_deref(), self.modifiers)
                 {
-                    let s = text.as_str();
-                    if !s.is_empty() && !s.chars().all(char::is_control) {
-                        self.tree.dispatch_event(&Event::TextInput(s.to_owned()));
-                    }
+                    self.tree.dispatch_event(&Event::TextInput(text.to_owned()));
                 }
                 if self.tree.close_requested() {
                     event_loop.exit();

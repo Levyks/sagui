@@ -118,6 +118,11 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
+    Insert,
+    /// The menu key next to the right Ctrl key.
+    ContextMenu,
+    /// A function key: `F(1)` is F1.
+    F(u8),
     Char(char),
 }
 
@@ -204,30 +209,29 @@ impl Event {
 /// Counts consecutive presses of the same button at about the same place.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ClickTracker {
-    last: Option<(Duration, Point, MouseButton)>,
+    last: Option<(Duration, Point, MouseButton, u8)>,
 }
 
 impl ClickTracker {
     const MAX_INTERVAL: Duration = Duration::from_millis(500);
 
-    /// Records a press and returns its click count (1 or 2). A second press counts as a
-    /// double click if it is at most `tolerance` DIPs away on each axis.
+    /// Records a press and returns its click count (1 to 3, then 1 again). A press continues
+    /// the count if it is quick and at most `tolerance` DIPs away on each axis.
     pub fn press(&mut self, now: Duration, pos: Point, button: MouseButton, tolerance: f64) -> u8 {
-        match self.last {
-            Some((t, p, b))
-                if b == button
+        let count = match self.last {
+            Some((t, p, b, count))
+                if count < 3
+                    && b == button
                     && now.saturating_sub(t) <= Self::MAX_INTERVAL
                     && (p.x - pos.x).abs() <= tolerance
                     && (p.y - pos.y).abs() <= tolerance =>
             {
-                self.last = None;
-                2
+                count + 1
             }
-            _ => {
-                self.last = Some((now, pos, button));
-                1
-            }
-        }
+            _ => 1,
+        };
+        self.last = Some((now, pos, button, count));
+        count
     }
 }
 

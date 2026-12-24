@@ -115,6 +115,11 @@ impl UiTree {
                         }
                     }
                     self.needs_paint = true;
+                } else if button == MouseButton::Right
+                    && let Some(focusable) = hit.and_then(|id| self.nearest_focusable(id))
+                {
+                    // Keyboard shortcuts must act on what the context menu acts on.
+                    self.set_focus(Some(focusable));
                 }
                 if let Some(target) = hit {
                     self.bubble_event(target, event);

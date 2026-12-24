@@ -4,9 +4,12 @@ use crate::WinitAppHandler;
 use crate::backend::WindowRenderer;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::input::OsClipboard;
-use crate::input::{logical_point, map_key, map_mouse_button, map_touch_phase, wheel_lines};
-use sagui_core::event::{Event, Modifiers};
-use sagui_core::geometry::{Point, Size};
+use crate::input::{
+    logical_point, map_ime, map_key, map_mouse_button, map_touch_phase, typed_text,
+    update_ime_area, wheel_lines,
+};
+use sagui_core::event::{ClickTracker, Event};
+use sagui_core::geometry::{Point, Rect, Size};
 use sagui_core::render::RenderList;
 use sagui_core::touch::TouchGesture;
 use sagui_core::tree::{NewWindowRequest, UiTree, WindowCommand};
@@ -23,6 +26,8 @@ pub(crate) struct SecondaryWindow {
     pub(crate) tree: UiTree,
     pub(crate) render_list: RenderList,
     pub(crate) cursor_pos: Point,
+    pub(crate) clicks: ClickTracker,
+    pub(crate) ime_area: Option<Rect>,
     pub(crate) touch: TouchGesture,
     pub(crate) animating: bool,
     #[cfg(feature = "a11y")]
@@ -84,6 +89,8 @@ impl WinitAppHandler {
             tree,
             render_list: RenderList::new(),
             cursor_pos: Point::ORIGIN,
+            clicks: ClickTracker::default(),
+            ime_area: None,
             touch: TouchGesture::new(),
             animating: false,
             #[cfg(feature = "a11y")]
@@ -111,6 +118,7 @@ impl WinitAppHandler {
         sec.tree.set_theme(theme);
         sec.tree.layout(logical);
         sec.tree.paint(&mut sec.render_list);
+        update_ime_area(&sec.window, &sec.tree, &mut sec.ime_area);
         let dirty = sec.tree.take_dirty_region();
         #[cfg(feature = "a11y")]
         sec.a11y_adapter
@@ -184,6 +192,7 @@ impl WinitAppHandler {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
+                let now = self.start_time.elapsed();
                 if let Some(btn) = map_mouse_button(button)
                     && let Some(sec) = self.secondary_windows.get_mut(idx)
                 {
@@ -191,7 +200,7 @@ impl WinitAppHandler {
                         ElementState::Pressed => Event::PointerDown {
                             pos: sec.cursor_pos,
                             button: btn,
-                            click_count: 1,
+                            click_count: sec.clicks.press(now, sec.cursor_pos, btn, 4.0),
                             modifiers,
                         },
                         ElementState::Released => Event::PointerUp {
@@ -267,17 +276,21 @@ impl WinitAppHandler {
                         sec.tree.dispatch_event(&ev);
                     }
                     if event.state == ElementState::Pressed
-                        && !modifiers.intersects(Modifiers::CTRL | Modifiers::ALT | Modifiers::META)
-                        && let Some(text) = &event.text
+                        && let Some(text) = typed_text(event.text.as_deref(), modifiers)
                     {
-                        let s = text.as_str();
-                        if !s.is_empty() && !s.chars().all(char::is_control) {
-                            sec.tree.dispatch_event(&Event::TextInput(s.to_owned()));
-                        }
+                        sec.tree.dispatch_event(&Event::TextInput(text.to_owned()));
                     }
                     if sec.tree.close_requested() {
                         close_this = true;
                     } else if sec.tree.needs_redraw() {
+                        sec.window.request_redraw();
+                    }
+                }
+            }
+            WindowEvent::Ime(ime) => {
+                if let Some(sec) = self.secondary_windows.get_mut(idx) {
+                    sec.tree.dispatch_event(&Event::Ime(map_ime(ime)));
+                    if sec.tree.needs_redraw() {
                         sec.window.request_redraw();
                     }
                 }

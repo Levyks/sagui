@@ -461,6 +461,8 @@ mod tests;
 mod editor_tests;
 
 #[cfg(test)]
+mod text_input_tests;
+#[cfg(test)]
 mod text_layout_tests;
 
 #[cfg(test)]

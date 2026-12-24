@@ -48,6 +48,7 @@ kurbo = "0.13"
 rustc-hash = "2"
 slotmap = "1"
 smallvec = "1"
+unicode-segmentation = "1"
 web-time = "1"
 
 # Windowing, rendering & platform

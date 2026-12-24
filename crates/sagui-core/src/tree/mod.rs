@@ -389,6 +389,11 @@ pub trait Widget: 'static {
     ) {
     }
 
+    /// Where the caret of a focused text widget is, so an IME can place its candidate window.
+    fn ime_cursor_area(&self, _bounds: Rect) -> Option<Rect> {
+        None
+    }
+
     /// Advances any widget-local animations to `now`.
     /// Returns `(visual_changed, still_active)`.
     fn tick(&mut self, _now: web_time::Duration) -> (bool, bool) {
@@ -913,6 +918,12 @@ impl UiTree {
 
     pub fn focused(&self) -> Option<NodeId> {
         self.focused
+    }
+
+    /// Caret rectangle of the focused text widget (see [`Widget::ime_cursor_area`]).
+    pub fn ime_cursor_area(&self) -> Option<Rect> {
+        let node = self.nodes.get(self.focused?)?;
+        node.widget.as_ref()?.ime_cursor_area(node.bounds)
     }
 
     pub fn insert_widget(

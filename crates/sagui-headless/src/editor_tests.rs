@@ -183,9 +183,10 @@ fn textbox_read_only_allows_selection_and_copy_but_no_edits() {
     app.press_key(Key::Char('c'), CTRL);
     assert_eq!(app.clipboard_text().as_deref(), Some("beta"));
 
-    // Context menu: Copy works, Paste is disabled.
+    // Context menu on the selection: Copy works, Paste is disabled.
     let b = app.bounds_of(id);
-    app.right_click_at(Point::new(b.x0 + 30.0, b.y0 + 12.0));
+    let on_selection = Point::new(b.x0 + 30.0, b.y0 + PAD_Y + LINE_H * 1.5);
+    app.right_click_at(on_selection);
     assert!(app.has_open_popups());
     let copy = find_text(&app, "Copy").1;
     let paste = find_text(&app, "Paste").1;
@@ -193,7 +194,7 @@ fn textbox_read_only_allows_selection_and_copy_but_no_edits() {
     app.click_at(Point::new(copy.x + 2.0, copy.y + 4.0));
     assert_eq!(app.clipboard_text().as_deref(), Some("beta"));
     app.set_clipboard_text("PASTED");
-    app.right_click_at(Point::new(b.x0 + 30.0, b.y0 + 12.0));
+    app.right_click_at(on_selection);
     app.click_at(Point::new(paste.x + 2.0, paste.y + 4.0));
     assert_eq!(text.get(), "alpha\nbeta");
 }

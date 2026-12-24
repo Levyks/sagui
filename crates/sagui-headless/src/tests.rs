@@ -620,9 +620,10 @@ fn textbox_typing_caret_selection_and_clipboard_roundtrip() {
         .padding(10.0),
     );
 
-    // Focus via Tab (caret starts at end of "Hello").
+    // Focus via Tab selects everything; End moves behind "Hello".
     app.press_key(Key::Tab, Modifiers::empty());
     assert_eq!(app.focused(), Some(tb_id));
+    app.press_key(Key::End, Modifiers::empty());
 
     app.type_text(" sagui");
     assert_eq!(text.get(), "Hello sagui");
@@ -1502,12 +1503,14 @@ fn numeric_up_down_steps_clamps_and_handles_keys() {
             .contains(&formats.format_decimal(12.5, 1).as_str())
     );
 
-    // Press Up -> 15.0, End -> 20.0, Home -> 0.0
+    // Press Up -> 15.0, PageUp -> 20.0, PageDown -> 0.0; Home and End move the caret.
     app.press_key(Key::Up, Modifiers::empty());
     assert_eq!(val.get(), 15.0);
-    app.press_key(Key::End, Modifiers::empty());
+    app.press_key(Key::PageUp, Modifiers::empty());
     assert_eq!(val.get(), 20.0);
     app.press_key(Key::Home, Modifiers::empty());
+    assert_eq!(val.get(), 20.0);
+    app.press_key(Key::PageDown, Modifiers::empty());
     assert_eq!(val.get(), 0.0);
 }
 
@@ -1971,15 +1974,17 @@ fn textbox_right_click_context_menu_copies_and_pastes() {
         assert!(app.drawn_texts().contains(&locale.message(key)));
     }
 
-    // Click "Copy" (second item: menu opens at `center`, padding 4px, item_h 28px -> y = center.y + 4 + 28 + 14)
-    app.click_at(Point::new(center.x + 30.0, center.y + 4.0 + 28.0 + 14.0));
+    // Undo, separator (9px), Cut, Copy, Paste: the menu opens at `center` with 4px padding
+    // and 28px items.
+    let copy_y = center.y + 4.0 + 28.0 + 9.0 + 28.0 + 14.0;
+    app.click_at(Point::new(center.x + 30.0, copy_y));
     assert_eq!(app.clipboard_text().as_deref(), Some("Hello"));
     assert!(!app.has_open_popups());
 
-    // Set clipboard to "World", right-click again, and click "Paste" (third item -> y = center.y + 4 + 56 + 14)
+    // Set clipboard to "World", right-click again, and click "Paste"
     app.set_clipboard_text("World");
     app.right_click_at(center);
-    app.click_at(Point::new(center.x + 30.0, center.y + 4.0 + 56.0 + 14.0));
+    app.click_at(Point::new(center.x + 30.0, copy_y + 28.0));
     assert_eq!(text.get(), "World");
 }
 
@@ -1995,19 +2000,21 @@ fn textbox_undo_and_redo_ctrl_z_ctrl_y() {
 
     app.click_at(app.center_of(tb_id));
     app.press_key(Key::End, Modifiers::empty());
+    // Each word is one undo step.
     app.type_text("B");
+    app.type_text(" ");
     app.type_text("C");
-    assert_eq!(text.get(), "ABC");
+    assert_eq!(text.get(), "AB C");
 
     app.press_key(Key::Char('z'), Modifiers::CTRL);
-    assert_eq!(text.get(), "AB");
+    assert_eq!(text.get(), "AB ");
     app.press_key(Key::Char('z'), Modifiers::CTRL);
     assert_eq!(text.get(), "A");
 
     app.press_key(Key::Char('y'), Modifiers::CTRL);
-    assert_eq!(text.get(), "AB");
+    assert_eq!(text.get(), "AB ");
     app.press_key(Key::Char('z'), Modifiers::CTRL | Modifiers::SHIFT);
-    assert_eq!(text.get(), "ABC");
+    assert_eq!(text.get(), "AB C");
 }
 
 #[test]
