@@ -7,10 +7,10 @@ Use one model for a list, table and dropdown. The source is a writable signal co
 | `grid_view(columns, rows, selected_index)` | `table(rows, key).columns([…]).selected(selected_key)` |
 | `list_box(selected_index, labels)` | `list(rows, key).label(…).selected(selected_key)` |
 | `combo_box(selected_index, labels)` | `select(rows, key).label(…).selected(selected_key)` |
-| `SelectionSet` of indices | `signal(Vec::<K>::new())` with `.selected_many(…)` on `list` and `select`, or a `HashSet` with `.multi_selection(…)` on `table` |
+| `SelectionSet` of indices | `signal(Vec::<K>::new())` or `signal(HashSet::<K>::new())` with `.selected_many(…)` on `list`, `table` and `tree`; `select` takes the `Vec` |
 | `tree_view(selected_id, roots)` | [Typed trees and checkboxes](tree.md) |
 
-Use `select` instead of `combo_box` in new code: it searches, shows several choices and can create items. The legacy constructors remain for applications with index-based selection.
+Use `select` instead of `combo_box` in new code: it searches, shows several choices and can create items. The legacy constructors remain for applications with index-based selection.  See [moving from the index controls](migrating-to-0.5.md) for every method of the old controls.
 
 ## One source, three presentations
 
