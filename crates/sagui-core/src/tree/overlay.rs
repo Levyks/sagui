@@ -1195,15 +1195,19 @@ impl UiTree {
     /// Tab: popups that do not keep focus close, then focus moves.
     pub(super) fn tab_focus(&mut self, back: bool) {
         self.tab_back = back;
-        if let Some(layer) = self.popups
-            && (layer.tab)(self, back)
-        {
-            return;
+        let before = self.focused;
+        if !self.popups.is_some_and(|layer| (layer.tab)(self, back)) {
+            if back {
+                self.focus_prev();
+            } else {
+                self.focus_next();
+            }
         }
-        if back {
-            self.focus_prev();
-        } else {
-            self.focus_next();
+        if self.focused != before
+            && let Some(id) = self.focused
+            && let Some(widget) = self.nodes.get_mut(id).and_then(|n| n.widget.as_mut())
+        {
+            widget.focused_by_tab();
         }
     }
 
