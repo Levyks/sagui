@@ -720,3 +720,28 @@ fn layers_place_each_child_by_its_alignment() {
     assert_eq!((corner.x1, corner.y1), (below.x1, below.y1));
     assert_eq!(ui.button("Full").bounds(), below);
 }
+
+#[test]
+fn a_file_dialog_fits_360_dips_on_its_own_and_in_a_dialog() {
+    let view = || {
+        file_dialog_view(
+            "Open a file",
+            signal("C:/projects".to_owned()),
+            signal(vec!["licence.txt".to_owned()]),
+            signal(None),
+            |_, _| {},
+            |_| {},
+        )
+    };
+    let mut alone = TestApp::builder()
+        .size(360, 480)
+        .mount(move || col![view()]);
+    alone.expect_no_overflow();
+    assert!(alone.button("Open").bounds().x1 <= 360.0);
+    let open = signal(true);
+    let mut inside = TestApp::builder()
+        .size(360, 480)
+        .mount(move || col![dialog(open, view)]);
+    inside.expect_no_overflow();
+    assert!(inside.button("Open").bounds().x1 <= 360.0);
+}
