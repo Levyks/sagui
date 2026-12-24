@@ -29,6 +29,9 @@ type ItemView<T> = Rc<dyn Fn(Row<T>) -> AnyView>;
 type Predicate<T> = Rc<dyn Fn(&T) -> bool>;
 type Menu<T> = Rc<dyn Fn(&mut Cx<'_>, &T, Point)>;
 type Retry = Rc<dyn Fn()>;
+type Height<T> = Rc<dyn Fn(&T) -> f64>;
+type Activate<K> = Rc<dyn Fn(&K)>;
+type Group<T> = Rc<dyn Fn(&T) -> String>;
 
 /// Identity of a key for the parts of the list that are not generic over it.
 pub(crate) fn key_id(key: &impl Hash) -> u64 {
@@ -142,6 +145,8 @@ pub(crate) struct ListPane {
     fitted: FxHashMap<u64, Fitted>,
     /// Size of a sample string. It changes with the text service and scale.
     probe: Size,
+    /// Width of the painted status text.
+    status_width: f64,
     status: Option<(Shown, Option<NodeId>)>,
     /// Position of the status view among the children.
     status_child: usize,
@@ -178,6 +183,7 @@ impl ListPane {
             type_ahead: TypeAhead::new(),
             fitted: FxHashMap::default(),
             probe: Size::ZERO,
+            status_width: 0.,
             status: None,
             status_child: usize::MAX,
             row_height: 1.,
@@ -202,6 +208,7 @@ impl ListPane {
             f64::from(theme.typography.label.line_height + 2. * theme.metrics.gap_label);
         self.rows.padding = f64::from(theme.row.padding_x);
         self.rows.min_extent = row_height;
+        self.rows.margin = f64::from(theme.metrics.gap_label);
         let len = self.model.len();
         let heights = self.model.has_heights();
         self.rows.measured = self.model.has_views() && !heights;
@@ -547,6 +554,10 @@ impl Widget for ListPane {
         }
         cx.realize(ids);
         self.fit_text(cx);
+        let body = f64::from(theme.typography.body.size);
+        self.status_width = self
+            .status_text()
+            .map_or(0., |text| cx.measure_text(text, body).width);
         // Painted text follows the items even when nothing moved.
         cx.request_paint();
         self.model.near(self.rows.realized.clone());
@@ -655,7 +666,10 @@ impl Widget for ListPane {
             cx.with_clip(self.rows.viewport, |cx| {
                 cx.draw_text(
                     text.to_owned(),
-                    Point::new(rect.x0 + padding, rect.center().y - self.probe.height * 0.5),
+                    Point::new(
+                        rect.center().x - self.status_width * 0.5,
+                        rect.center().y - self.probe.height * 0.5,
+                    ),
                     size,
                     colors.muted,
                 );
@@ -904,9 +918,9 @@ pub(crate) struct ListData<T: 'static, K: 'static> {
     last: Option<Binding<Option<K>>>,
     label: Option<Label<T>>,
     view: Option<ItemView<T>>,
-    heights: Option<Rc<dyn Fn(&T) -> f64>>,
+    heights: Option<Height<T>>,
     disabled: Option<Predicate<T>>,
-    on_activate: Option<Rc<dyn Fn(&K)>>,
+    on_activate: Option<Activate<K>>,
     menu: Option<Menu<T>>,
     cursor: Option<K>,
     /// The single selection the cursor last followed.
@@ -1113,14 +1127,14 @@ pub struct List<T: 'static, K: 'static> {
     engine: Box<dyn FnOnce() -> Engine<T, K>>,
     label: Option<Label<T>>,
     view: Option<ItemView<T>>,
-    heights: Option<Rc<dyn Fn(&T) -> f64>>,
+    heights: Option<Height<T>>,
     selected: Option<Binding<Option<K>>>,
     many: Option<Selection<K>>,
     disabled: Option<Predicate<T>>,
     filter: Option<Predicate<T>>,
-    group: Option<Rc<dyn Fn(&T) -> String>>,
+    group: Option<Group<T>>,
     separators: bool,
-    on_activate: Option<Rc<dyn Fn(&K)>>,
+    on_activate: Option<Activate<K>>,
     menu: Option<Menu<T>>,
     status: StatusViews,
     handle: Option<ScrollHandle>,

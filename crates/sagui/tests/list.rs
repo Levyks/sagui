@@ -196,11 +196,13 @@ fn groups_have_sticky_headers_and_named_semantics() {
 fn several_can_be_chosen_in_order_and_disabled_rows_are_skipped() {
     let rows = people(8);
     let many = signal(Vec::<u32>::new());
+    let last = signal(None::<u32>);
     let mut ui = TestApp::builder().size(300, 400).mount(|| {
         list(rows, |p| p.id)
             .label(|p| &p.name)
             .disabled_if(|p| p.id == 2)
             .selected_many(many)
+            .selected(last)
     });
     ui.by_role(Role::ListBoxOption).name("Person 3").click();
     let at = ui
@@ -225,6 +227,13 @@ fn several_can_be_chosen_in_order_and_disabled_rows_are_skipped() {
     assert_eq!(many.get(), [3, 4, 5]);
     ui.press_key(Key::Char('a'), Modifiers::CTRL);
     assert_eq!(many.get().len(), 7);
+    ui.by_role(Role::ListBoxOption).name("Person 6").click();
+    assert_eq!(many.get(), [6]);
+    assert_eq!(
+        last.get(),
+        Some(6),
+        "`selected` follows the last chosen row"
+    );
     assert!(
         ui.by_role(Role::ListBox)
             .resolve()
@@ -533,4 +542,71 @@ fn accessibility_actions_select_a_row() {
         .perform(Action::Click);
     assert_eq!(selected.get(), Some(2));
     ui.assert_accessible();
+}
+
+#[test]
+fn choosing_may_change_the_source_at_once() {
+    use sagui::core::reactive::Effect;
+    let rows = signal(vec![1u32, 2, 3]);
+    let selected = signal(None::<u32>);
+    let many = signal(Vec::<u32>::new());
+    let mut ui = TestApp::builder().size(300, 500).mount(|| {
+        Effect::new(move || {
+            if selected.get() == Some(2) {
+                rows.update(|r| r.push(4));
+            }
+        });
+        Effect::new(move || {
+            if many.with(|m| m.len()) == 2 {
+                rows.update(|r| r.push(5));
+            }
+        });
+        col![
+            list(rows, |n| *n)
+                .format_label(u32::to_string)
+                .selected(selected)
+                .height(200),
+            list(rows, |n| *n)
+                .format_label(|n| format!("m{n}"))
+                .selected_many(many)
+                .height(200),
+        ]
+    });
+    ui.by_role(Role::ListBoxOption).name("2").click();
+    ui.expect_text("4");
+    ui.by_role(Role::ListBoxOption).name("m1").click();
+    ui.press_key(Key::Down, Modifiers::SHIFT);
+    ui.expect_text("m5");
+}
+
+#[test]
+fn a_virtual_list_reads_memos_and_remote_sources() {
+    use sagui::core::reactive::Memo;
+    let count = signal(2u32);
+    let requests: Requests = Rc::default();
+    let log = requests.clone();
+    let source = remote(move |query, reply| log.borrow_mut().push_back((query.offset, reply)));
+    let mut ui = TestApp::builder().size(300, 400).mount(|| {
+        let doubled = Memo::new(move || (0..count.get()).map(|n| n * 2).collect::<Vec<_>>());
+        col![
+            virtual_list(doubled, |row| label(move || format!(
+                "memo {}",
+                row.with(|n| *n)
+            )))
+            .height(100),
+            virtual_list(source, |row| label(move || format!(
+                "far {}",
+                row.with(|n| *n)
+            )))
+            .height(100),
+        ]
+    });
+    count.set(3);
+    ui.pump_frame();
+    ui.expect_text("memo 4");
+    let (offset, reply) = requests.borrow_mut().pop_front().unwrap();
+    assert_eq!(offset, 0);
+    reply.page(vec![7u32], false);
+    ui.run_tasks();
+    ui.expect_text("far 7");
 }

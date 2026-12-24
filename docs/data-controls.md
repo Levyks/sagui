@@ -73,9 +73,73 @@ fn editable_names(names: Signal<Vec<(u64, String)>>, editing: Signal<Option<u64>
 }
 ```
 
-Use `.cell_view` after a text column to keep the formatted text for sorting and semantic queries while rendering a custom view. Use `.row` with a list to replace the row content. Cell and row builders borrow an item during construction. Capture its key for callbacks and look up the current model entry when the callback runs.
+Use `.cell_view` after a text column to keep the formatted text for sorting and semantic queries while rendering a custom view. Cell builders borrow an item during construction. Capture its key for callbacks and look up the current model entry when the callback runs. Lists work differently: see [Lists](#lists).
 
 Only visible custom cells are mounted. A source revision or scrolling an item out of view can unmount its content. Keep drafts and persistent state in a model keyed by identity. Selection and scrolling reuse the model index. A source change, header sort or filter dependency change rebuilds it.
+
+## Lists
+
+A list shows one column. Rows are a line of text from `.label` or `.format_label`, or a view of their own from `.item`. An `.item` view gets a `Row<T>`, a handle that reads the current item, so editing an item updates its row without building it again.
+
+```rust
+use sagui::prelude::*;
+
+struct Device {
+    id: u64,
+    name: String,
+    site: String,
+    retired: bool,
+}
+
+fn devices(rows: Signal<Vec<Device>>, picked: Signal<Vec<u64>>) -> impl View {
+    list(rows, |d| d.id)
+        .label(|d| &d.name)
+        .item(|row| {
+            col![
+                label(move || row.with(|d| d.name.clone())),
+                label(move || row.with(|d| d.site.clone())),
+            ]
+        })
+        .group_by(|d| d.site.clone())
+        .separators()
+        .disabled_if(|d| d.retired)
+        .selected_many(picked)
+        .on_activate(|id| println!("open {id}"))
+        .row_menu(|d| {
+            let name = d.name.clone();
+            vec![MenuItem::action("Print name", move |_| println!("{name}"))]
+        })
+}
+```
+
+- Keep `.label` next to `.item`: it is the row's accessible name and what typing searches.
+- `.selected` takes one key. `.selected_many` takes a `Vec` in the order chosen, and `.multi_selection` a `HashSet`.
+- Up, Down, Page Up, Page Down, Home and End move the selection. Shift extends it, Ctrl moves without choosing, Space toggles, Ctrl+A selects all. Enter or a double click calls `.on_activate`. The menu key or Shift+F10 opens `.row_menu`.
+- Rows take the theme's row height, or the height of their view. `.row_height` sets it per item and is called for every item when the data changes.
+- `.group_by` headings stay at the top while their group scrolls.
+- A `remote` source loads the next page as the end comes near. `.empty`, `.loading` and `.failed` replace the localized defaults.
+- `.scroll_handle` reads and moves the position, and `scroll_to_key` reveals an item.
+
+## Virtual lists and grids
+
+`virtual_list` and `virtual_grid` show any view for thousands of items and build only those in sight. The first argument is a count, and then the view gets an index, or a source (a `Vec` signal, a memo or a `remote`), and then it gets a `Row<T>`.
+
+```rust
+use sagui::prelude::*;
+
+fn lines() -> impl View {
+    virtual_list(100_000usize, |i| label(format!("Line {i}")))
+}
+
+fn photos(names: Signal<Vec<(u64, String)>>) -> impl View {
+    virtual_grid(names, 120.0, 80.0, |photo| {
+        label(move || photo.with(|p| p.1.clone()))
+    })
+    .key(|p| p.0)
+}
+```
+
+A view that scrolls out of sight is dropped, and its state goes with it: focus, a half typed draft, an open section. Keep what must last in your model, by key. Without `.key`, views are told apart by position, so set it when items are inserted or removed. `.item_size` fixes the length of every item, which is cheaper than measuring, and `.horizontal()` lays them side by side.
 
 ## Text, empty lists and cell helpers
 

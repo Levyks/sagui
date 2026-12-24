@@ -111,6 +111,8 @@ pub(crate) struct VirtualRows {
     /// Item views take their own length, at least `min_extent`.
     pub measured: bool,
     pub min_extent: f64,
+    /// Space above and below a measured view inside its item.
+    pub margin: f64,
     /// First item of each group, ascending. Only with one lane.
     pub groups: Vec<usize>,
     /// Length of a group header.
@@ -141,6 +143,7 @@ impl VirtualRows {
             padding: 0.,
             measured: false,
             min_extent: 0.,
+            margin: 0.,
             groups: Vec::new(),
             header: 0.,
             footer: 0.,
@@ -572,7 +575,7 @@ impl VirtualRows {
             } else {
                 size.height
             };
-            let length = length.max(self.min_extent).max(1.) + self.gap;
+            let length = (length + 2. * self.margin).max(self.min_extent).max(1.) + self.gap;
             if let Extents::Sizes { sizes, valid, .. } = &mut self.extents
                 && let Some(known) = sizes.get_mut(item)
                 && *known != length

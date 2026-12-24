@@ -20,6 +20,7 @@ use std::{cell::Cell, hash::Hash, rc::Rc};
 
 type KeyHash<T> = Box<dyn Fn(&T) -> u64>;
 type ViewOf<A> = Rc<dyn Fn(A) -> AnyView>;
+type Slice<T> = Rc<dyn Fn(&mut dyn FnMut(&[T]))>;
 
 /// What `virtual_list` and `virtual_grid` build views from.
 ///
@@ -174,7 +175,7 @@ fn keyed<T: 'static>(
 /// A local list without keys: items are told apart by position.
 struct Positional<T: 'static> {
     /// Tracked: the length, and the item at a position.
-    with: Rc<dyn Fn(&mut dyn FnMut(&[T]))>,
+    with: Slice<T>,
     revision: Box<dyn Fn() -> u64>,
     view: ViewOf<Row<T>>,
     seen: u64,
