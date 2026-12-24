@@ -55,6 +55,8 @@ pub(crate) struct Handlers {
     failed: Cell<bool>,
 }
 
+// Only an engine that hears of a page's moves asks these.
+#[cfg_attr(not(any(windows, feature = "headless")), allow(dead_code))]
 impl Handlers {
     /// Whether the page may go to `url`; `by_app` if the app asked for it.
     pub fn allows(&self, url: &str, by_app: bool) -> bool {
@@ -87,11 +89,13 @@ impl Handlers {
     }
 }
 
+#[cfg_attr(not(any(windows, feature = "headless")), allow(dead_code))]
 fn has_scheme(url: &str, scheme: &str) -> bool {
     url.split_once(':')
         .is_some_and(|(s, _)| s.eq_ignore_ascii_case(scheme))
 }
 
+#[cfg_attr(not(any(windows, feature = "headless")), allow(dead_code))]
 /// Whether a new window for `url` may be handed to the system, which would start
 /// whatever program claims the address.
 pub(crate) fn opens_outside(url: &str) -> bool {
@@ -107,6 +111,7 @@ pub(crate) trait Backend: NativeView {
 }
 
 /// What a backend is made from.
+#[cfg_attr(not(any(windows, feature = "headless")), allow(dead_code))]
 pub(crate) struct Start<'a> {
     pub host: &'a dyn Any,
     pub events: NativeEvents,
@@ -260,7 +265,9 @@ fn backend(start: Start<'_>) -> Result<Box<dyn Backend>, WebViewError> {
     };
     #[cfg(windows)]
     return super::windows_view::start(start);
-    #[cfg(not(windows))]
+    #[cfg(target_arch = "wasm32")]
+    return super::web::start(start);
+    #[cfg(not(any(windows, target_arch = "wasm32")))]
     {
         let _ = start;
         Err(WebViewError::Unsupported)
