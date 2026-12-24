@@ -104,9 +104,9 @@ fn build() -> impl View {
             .align(Alignment::Center),
             grid_view(
                 vec![
-                    GridColumn::new("Crate", 170.0),
-                    GridColumn::new("Role", 100.0),
-                    GridColumn::new("Files", 70.0),
+                    GridColumn::new("Crate", 141.0),
+                    GridColumn::new("Role", 82.0),
+                    GridColumn::new("Files", 52.0),
                     GridColumn::new("Status", 110.0),
                 ],
                 detail_rows,
@@ -127,7 +127,7 @@ fn build() -> impl View {
                 label("Selection").font_size(15.0).bold(),
                 // The detail pane derives entirely from signals — no
                 // event wiring beyond the selection itself.
-                label(move || match detail_selected.get() {
+                text_block(move || match detail_selected.get() {
                     Some(i) => detail_rows
                         .get()
                         .get(i)
@@ -140,6 +140,7 @@ fn build() -> impl View {
                         .unwrap_or_else(|| "Row no longer exists".into()),
                     None => "Nothing selected".into(),
                 })
+                .wrapping(TextWrapping::Wrap)
                 .font_size(13.0),
                 button("Remove selected").on_click(move |_| {
                     if let Some(i) = detail_selected.get() {

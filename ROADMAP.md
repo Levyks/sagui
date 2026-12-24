@@ -7,9 +7,9 @@
 | Field | Current value |
 | --- | --- |
 | Baseline | `ccc0b797f49abdec7749047e07867c4cd088a1ea` on `main`, workspace 0.3.3, Rust 1.92 minimum |
-| Active release | 0.3.4 |
-| Next action | P23–P24. Review final matrix, visual captures and packages. |
-| Last verified task | P21 P22 |
+| Active release | 0.4.0 next, patch ready for local v0.3.4 tag |
+| Next action | 0.4.0 foundations. Implement ownership, composition and testable consumer examples. |
+| Last verified task | P23 P24 |
 | Open blockers | None recorded. Record unavailable targets and unverified behavior here as discovered. |
 
 **After a context reset**, read this file, check `git status --short --branch` and `git log -3 --oneline`, and inspect the current diff before resuming. Preserve unrelated work. The initial checkout had untracked `design/`, `review/` and `framework-bench/`. The plan is self-contained. Older reviews describe earlier revisions. Recheck claims before acting. The optional `design/0.4/` renders and patches are experiments, never a patch queue to apply blindly.
@@ -26,6 +26,7 @@
 | 0.3.4 | P10 P11 P12 P13 P14 P15 P17 P18 | Reproduced eight control failures and a mixed-sort cycle. 189 headless and 11 widget tests pass including all tab placements, disabled controls, hidden IME, mixed checkbox and thumb refresh. | P20. Validate bitmap boundaries and failed resize. |
 | 0.3.4 | P20 | Malformed-image regression failed before validation. 25 tests passed across widgets, tiny-gdi, GDI, Direct2D and software. GDI readback survived rejected resize. | P21–P24. Finish guides, package checks and release verification. |
 | 0.3.4 | P21 P22 | hello_world builds. The isolated guide counter passed under headless alone. Documented renderer selection, 0.3 limitations, wrapping and capture behavior. | P23–P24. Review final matrix, visual captures and packages. |
+| 0.3.4 | P23 P24 | 231 workspace tests incl. wgpu passed. All matrix checks passed on Windows x64 and wasm32 build. Isolated consumer and guide passed. Compared eight 125% renders and corrected multiline detail and column widths. Assembled 10 archives offline without lockfile, inspected contents and dependency order. No publication. | 0.4.0 foundations. Implement ownership, composition and testable consumer examples. |
 
 ## 0.3.4 — Compatible corrections
 
@@ -66,8 +67,8 @@ Primary files include `sagui-core/src/tree/layout.rs`, `diagnostics.rs`, `sagui-
 - [x] **P20** Check bitmap dimensions, signed native conversions, row strides, buffer lengths and multiplication before native operations or slice creation. Preserve a valid GDI canvas on failed resize. Verify GDI and GDI+ synchronization before CPU readback. Test validation helpers without allocating oversized buffers.
 - [x] **P21** Correct the Windows backend comment in `hello_world.rs` and audit quick starts. Distinguish the default `sw` feature from priority among multiple compiled backends. Document current scrolling and wrapping behavior, unsupported transforms and unused built-in style classes.
 - [x] **P22** Correct `docs/headless-testing.md`. Describe the command-only smoke capture, potentially clipped recorded text, real constructor signatures and virtual-clock limits. Compile the examples and test their assertions.
-- [ ] **P23** Run the patch verification matrix below, repeat P03 consumers unchanged and inspect visual changes. Record regression tests, remaining limitations and any target that was unavailable.
-- [ ] **P24** Prepare 0.3.4 release notes. Update workspace and internal dependency versions, README, guides and catalog version references together. Check package contents, dependency order and a clean consumer build. Preserve a reproducible 0.3.4 revision before starting breaking work.
+- [x] **P23** Run the patch verification matrix below, repeat P03 consumers unchanged and inspect visual changes. Record regression tests, remaining limitations and any target that was unavailable.
+- [x] **P24** Prepare 0.3.4 release notes. Update workspace and internal dependency versions, README, guides and catalog version references together. Check package contents, dependency order and a clean consumer build. Preserve a reproducible 0.3.4 revision before starting breaking work.
 
 ### 0.3.4 verification
 
@@ -80,7 +81,7 @@ cargo test -p sagui-headless --lib
 cargo check -p sagui-headless --no-default-features
 cargo check -p sagui --no-default-features --features headless
 cargo test -p sagui-sw
-cargo check -p sagui --examples --features locale-pt-br,tray
+cargo check -p sagui --examples --features "locale-pt-br,tray"
 cargo clippy --workspace --all-targets
 cargo test --workspace
 cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo

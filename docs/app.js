@@ -184,7 +184,7 @@ docsThemeBtn.addEventListener("click", () => {
 });
 
 document.getElementById("qs-cargo").innerHTML = highlightRust(`[dependencies]
-sagui = { git = "https://github.com/Levyks/sagui", features = ["gdi"] }
+sagui = "0.3.4"  # software renderer
 # Minimal Windows binary (~799 KiB measured 2026-12, without UIA a11y / OS dialogs):
 # sagui = { git = "https://github.com/Levyks/sagui", default-features = false, features = ["winit", "gdi"] }`);
 

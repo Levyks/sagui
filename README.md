@@ -73,8 +73,12 @@ cargo run
 Minimal footprint builds disable everything optional:
 
 ```toml
-sagui = { version = "0.3.3", default-features = false, features = ["winit", "gdi"] }
+sagui = { version = "0.3.4", default-features = false, features = ["winit", "gdi"] }
 ```
+
+Automatic desktop backend selection tries the compiled backends in order of Direct2D, GDI, wgpu and software. The default build includes only software.
+
+**0.3 limitations.** Built-in widgets use theme colors directly. Attaching a `StyleSheet` class does not override their paint. All four renderers ignore transform commands, and `rotation_decorator` does not rotate its child. The wgpu path only draws images up to 32 × 32. For wrapping forms, [disable horizontal scrolling](docs/layout-contract.md#wrapping-in-a-scroll-viewer).
 
 ## Why sagui
 
@@ -85,7 +89,7 @@ sagui = { version = "0.3.3", default-features = false, features = ["winit", "gdi
 - **Real accessibility** — inspectable and drivable by Inspect.exe, FlaUI, pywinauto, and screen readers.
 - **Deterministic headless testing** — UI tests run as fast as unit tests: real layout, input routing, popups, and accessibility trees with a virtual clock. See [docs/headless-testing.md](docs/headless-testing.md).
 - **Layout you can reason about** — an explicit, documented [overflow/clipping contract](docs/layout-contract.md) instead of framework magic, plus a DevTools overlay whose overflow counter makes violations visible.
-- **40+ widgets** — `SyntaxViewer` and a highlighting `MultiLineTextBox` (Rust/JSON/C#/XML, `{{placeholder}}` spans, read-only, word wrap), `Calendar`, `TextBlock`/`MarkupTextBlock`, `GridView` (sortable/resizable, virtualized), `TreeView`, `ListBox` (virtualized), `TabControl`, `NavigationView`, `ComboBox`, `ColorPicker`, `DatePicker`, `NumericUpDown`, `Popup`, `BusyIndicator`, `AdornerLayer`, `Splitter` (px/auto/star panes), `Canvas`, `Viewbox`, `UniformGrid`, and the full set of standard controls — plus vector `PathGeometry`, gradients, dashed strokes, image filters, `ThemeSeed` + `StyleSheet`, `CommandRouter` + multi-key `InputMap`, IME, and in-app drag-and-drop.
+- **40+ widgets** — `SyntaxViewer` and a highlighting `MultiLineTextBox` (Rust/JSON/C#/XML, `{{placeholder}}` spans, read-only, word wrap), `Calendar`, `TextBlock`/`MarkupTextBlock`, `GridView` (sortable/resizable, virtualized), `TreeView`, `ListBox` (virtualized), `TabControl`, `NavigationView`, `ComboBox`, `ColorPicker`, `DatePicker`, `NumericUpDown`, `Popup`, `BusyIndicator`, `AdornerLayer`, `Splitter` (px/auto/star panes), `Canvas`, `Viewbox`, `UniformGrid`, and the full set of standard controls — plus vector `PathGeometry`, gradients, dashed strokes, image filters, `ThemeSeed`, `CommandRouter` + multi-key `InputMap`, IME, and in-app drag-and-drop.
 
 ## Workspace crates
 
