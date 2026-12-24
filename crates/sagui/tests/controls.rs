@@ -631,3 +631,27 @@ fn a_range_slider_is_touched_when_focus_leaves_a_handle() {
     key(&mut ui, Key::Tab);
     assert!(ui.drawn_texts().iter().any(|t| t.contains("wider")));
 }
+
+#[test]
+fn a_stretched_slider_and_range_slider_use_the_whole_width() {
+    let value = signal(0.0);
+    let span = signal((0.0, 100.0));
+    let mut ui = TestApp::builder().size(640, 200).mount(|| {
+        col![
+            slider(value, 0.0, 100.0)
+                .accessible_label("Volume")
+                .fill_width(),
+            range_slider(span, 0.0, 100.0).fill_width(),
+        ]
+        .width(600.0)
+    });
+    let one = ui.by_role(Role::Slider).name("Volume").bounds();
+    assert_eq!(one.width(), 600.0);
+    ui.click_at(sagui::core::geometry::Point::new(
+        one.x0 + 300.0,
+        one.center().y,
+    ));
+    assert!((value.get() - 50.0).abs() <= 1.0, "{}", value.get());
+    let high = ui.by_role(Role::Slider).name("Maximum").bounds();
+    assert!(high.x1 > 599.0, "{high:?}");
+}
