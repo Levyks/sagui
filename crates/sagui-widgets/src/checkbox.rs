@@ -23,6 +23,7 @@ pub struct CheckBox {
 }
 
 /// Creates a two-way reactive `CheckBox` bound to `checked`.
+#[inline(never)]
 pub fn checkbox(text: impl IntoTextSource, checked: impl Bind<bool>) -> CheckBox {
     CheckBox {
         modifiers: Default::default(),
