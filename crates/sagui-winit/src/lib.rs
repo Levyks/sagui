@@ -696,6 +696,9 @@ impl WinitAppHandler {
         if let Some(window) = &self.window {
             update_ime_area(window, &self.tree, &mut self.ime_area);
         }
+        // Native views move before the frame is presented, so that the frame is
+        // clipped around where they are now.
+        self.tree.sync_native_views(window);
         let paint_us = phase_start.elapsed().as_secs_f64() * 1e6;
         let dirty = self.tree.pending_damage();
 

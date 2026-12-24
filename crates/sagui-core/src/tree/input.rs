@@ -176,6 +176,10 @@ impl UiTree {
                     // Keyboard shortcuts must act on what the context menu acts on.
                     self.set_focus(Some(focusable));
                 }
+                if self.native.is_some() {
+                    let focusable = hit.and_then(|id| self.press_focus(id));
+                    self.native_press(focusable);
+                }
                 self.keep_pointer = false;
                 if let Some(target) = hit {
                     self.bubble_event(target, event);

@@ -391,6 +391,14 @@ impl Overlay {
         self.options.focus == PopupFocus::None
     }
 
+    pub(super) fn is_modal(&self) -> bool {
+        self.options.modal
+    }
+
+    pub(super) fn dismiss(&self) -> Dismiss {
+        self.options.dismiss
+    }
+
     /// The widget that accessibility reports as having opened this popup.
     #[cfg(feature = "a11y")]
     pub(super) fn opener(&self) -> Option<NodeId> {
@@ -1087,6 +1095,9 @@ impl UiTree {
             if moved && !inside {
                 break;
             }
+        }
+        if let Some(native) = &mut self.native {
+            native.back = back;
         }
         if back {
             self.focus_prev();
