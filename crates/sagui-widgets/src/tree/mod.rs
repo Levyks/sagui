@@ -1,0 +1,500 @@
+//! Keyed, virtualized tree. The check model stores branch intent separately
+//! from derived state, so unseen descendants can inherit an earlier gesture.
+//!
+//! `model` turns the source into entries and visible rows, `widget` handles
+//! state and input, `paint` draws and describes them.
+
+mod model;
+mod paint;
+mod widget;
+
+use crate::{
+    IntoSource, Reply, ScrollHandle,
+    engine::{Engine, Source},
+};
+use sagui_core::{
+    id::{NodeId, SignalId},
+    platform::UiDispatcher,
+    reactive::{self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal},
+    render::Icon,
+    tree::{AnyView, Modifiers, UiTree, View, ViewExt},
+};
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    hash::Hash,
+    rc::Rc,
+};
+
+/// The mark of a check box.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CheckState {
+    #[default]
+    Unchecked,
+    Checked,
+    Mixed,
+}
+
+/// Who decides what a check toggle changes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CheckBehavior {
+    /// Every row is checked on its own.
+    Independent,
+    /// A toggle applies to all descendants, and a parent shows what they hold.
+    #[default]
+    Cascade,
+    /// The application writes the decision in [`Tree::on_check`].
+    Custom,
+}
+
+/// What happens to the scroll position when the items of the source change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollBehavior {
+    /// Stay where the view was, for live updates.
+    #[default]
+    Keep,
+    /// Go to the first row, for a new set of results.
+    Top,
+}
+
+/// The checks of a tree.
+#[derive(Clone, Debug)]
+pub struct CheckSet<K> {
+    rules: HashMap<K, bool>,
+    states: HashMap<K, CheckState>,
+}
+impl<K: Eq + Hash> Default for CheckSet<K> {
+    fn default() -> Self {
+        Self {
+            rules: HashMap::new(),
+            states: HashMap::new(),
+        }
+    }
+}
+impl<K: Eq + Hash> CheckSet<K> {
+    /// The mark of `key`. A parent's mark summarizes all of its descendants,
+    /// shown or hidden by a filter.
+    pub fn state(&self, key: &K) -> CheckState {
+        self.states.get(key).copied().unwrap_or_else(|| {
+            if self.rules.get(key) == Some(&true) {
+                CheckState::Checked
+            } else {
+                CheckState::Unchecked
+            }
+        })
+    }
+    pub fn set(&mut self, key: K, value: bool) {
+        self.states.remove(&key);
+        self.rules.insert(key, value);
+    }
+    /// Enumerate checked keys after reconciliation with the tree, including
+    /// branches, and keys kept by [`Tree::keep_missing_checks`].
+    pub fn checked(&self) -> impl Iterator<Item = &K> {
+        let kept = self
+            .rules
+            .iter()
+            .filter(|(k, on)| **on && !self.states.contains_key(k));
+        self.states
+            .iter()
+            .filter_map(|(k, v)| (*v == CheckState::Checked).then_some(k))
+            .chain(kept.map(|(k, _)| k))
+    }
+    pub fn clear(&mut self) {
+        self.states.clear();
+        self.rules.clear();
+    }
+}
+
+/// What a custom row or a trailing view is built from. It is rebuilt when any
+/// of these change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TreeRow<K> {
+    pub key: K,
+    pub label: String,
+    pub depth: usize,
+    pub branch: bool,
+    /// Open on screen, also when only a filter opened it.
+    pub expanded: bool,
+    pub selected: bool,
+    pub current: bool,
+    pub disabled: bool,
+    pub loading: bool,
+    pub checked: Option<CheckState>,
+    /// Checked leaves at or below this row. Zero when the tree has no checks.
+    pub checked_count: usize,
+    /// Leaves at or below this row that can be checked, hidden ones included.
+    /// Disabled and non-checkable rows are not counted, and a branch that is not
+    /// loaded yet counts as one. Zero when the tree has no checks.
+    pub leaf_count: usize,
+}
+
+type Children<T> = Box<dyn Fn(&T) -> &[T]>;
+type RowBuilder<K> = Box<dyn Fn(TreeRow<K>) -> AnyView>;
+/// Gets the dispatcher of the tree, for [`Tree::load_children`].
+type Loader<T, K> = Box<dyn FnMut(&K, TreeLoad<T, K>, Option<&UiDispatcher>)>;
+type KeyHandler<K> = Box<dyn FnMut(&K)>;
+type CheckHandler<K> = Box<dyn FnMut(&K, bool)>;
+type Predicate<T> = Box<dyn Fn(&T) -> bool>;
+type IconOf<T> = Box<dyn Fn(&T) -> Option<Icon>>;
+type StateOf<K> = Box<dyn Fn(&K) -> CheckState>;
+
+enum Load<T> {
+    Pending(u64),
+    Ready(Vec<T>),
+    Failed(String),
+}
+type Loads<T, K> = RwSignal<HashMap<K, Load<T>>>;
+
+/// Completion on the UI thread. A collapse, replaced model or unmount cancels it.
+pub struct TreeLoad<T: 'static, K: 'static> {
+    key: K,
+    loads: Loads<T, K>,
+    ticket: u64,
+    ancestors: Vec<K>,
+    /// The local source, and when the request was made.
+    source: Option<SignalId>,
+    epoch: u64,
+    expanded: RwSignal<HashSet<K>>,
+    /// Set while a filter opens branches without touching `expanded`.
+    filtering: Rc<Cell<bool>>,
+}
+impl<T, K: Eq + Hash> TreeLoad<T, K> {
+    pub fn complete(self, children: Vec<T>) -> bool {
+        self.finish(Load::Ready(children))
+    }
+    pub fn fail(self) -> bool {
+        self.finish(Load::Failed(String::new()))
+    }
+    fn finish(self, value: Load<T>) -> bool {
+        let replaced = || {
+            self.source.is_some_and(|id| {
+                reactive::dependencies_changed_since(&std::iter::once(id).collect(), self.epoch)
+            })
+        };
+        let open = || {
+            self.filtering.get()
+                || self.expanded.with(|s| {
+                    s.contains(&self.key) && self.ancestors.iter().all(|key| s.contains(key))
+                })
+        };
+        if !self.loads.is_alive()
+            || !self.expanded.is_alive()
+            || replaced()
+            || !open()
+            || !self
+                .loads
+                .with(|m| matches!(m.get(&self.key), Some(Load::Pending(t)) if *t == self.ticket))
+        {
+            return false;
+        }
+        self.loads.update(|m| {
+            m.insert(self.key, value);
+        });
+        true
+    }
+}
+
+/// A keyed tree of rows. Create one with [`tree`].
+pub struct Tree<T: 'static, K: 'static> {
+    modifiers: Modifiers,
+    source: Option<Source<T>>,
+    key: Rc<dyn Fn(&T) -> K>,
+    label: Box<dyn Fn(&T) -> String>,
+    children: Children<T>,
+    disabled: Predicate<T>,
+    checkable: Predicate<T>,
+    lazy: Predicate<T>,
+    filter: Option<Predicate<T>>,
+    filter_text: Option<ReactiveProp<String>>,
+    icon: Option<IconOf<T>>,
+    selected: Option<RwSignal<Option<K>>>,
+    selected_many: Option<Binding<HashSet<K>>>,
+    expanded: Option<RwSignal<HashSet<K>>>,
+    checked: Option<RwSignal<CheckSet<K>>>,
+    check_state: Option<StateOf<K>>,
+    behavior: CheckBehavior,
+    local_checks: bool,
+    check_visible_only: bool,
+    keep_missing: bool,
+    render: Option<RowBuilder<K>>,
+    trailing: Option<RowBuilder<K>>,
+    loader: Option<Loader<T, K>>,
+    on_check: Option<CheckHandler<K>>,
+    on_activate: Option<KeyHandler<K>>,
+    activate_on_click: bool,
+    toggle_on_label_click: bool,
+    on_source_change: ScrollBehavior,
+    scroll_handle: Option<ScrollHandle>,
+    row_height: Option<f64>,
+    lines: bool,
+    group_roots: bool,
+}
+
+/// A tree over `source`, a `Vec` signal, a memo or a [`remote`](crate::remote)
+/// loader of the top rows. `key` must be unique in the whole tree and stable.
+///
+/// A remote source shows loading, error with retry and empty rows, asks for the
+/// next page when the end comes into view, and gets [`Tree::filter_text`] as its
+/// search text.
+pub fn tree<T: 'static, K: Clone + Eq + Hash + 'static>(
+    source: impl IntoSource<T>,
+    key: impl Fn(&T) -> K + 'static,
+) -> Tree<T, K> {
+    Tree {
+        modifiers: Default::default(),
+        source: Some(source.into_source()),
+        key: Rc::new(key),
+        label: Box::new(|_| String::new()),
+        children: Box::new(|_| &[]),
+        disabled: Box::new(|_| false),
+        checkable: Box::new(|_| true),
+        lazy: Box::new(|_| false),
+        filter: None,
+        filter_text: None,
+        icon: None,
+        selected: None,
+        selected_many: None,
+        expanded: None,
+        checked: None,
+        check_state: None,
+        behavior: CheckBehavior::Cascade,
+        local_checks: false,
+        check_visible_only: false,
+        keep_missing: false,
+        render: None,
+        trailing: None,
+        loader: None,
+        on_check: None,
+        on_activate: None,
+        activate_on_click: false,
+        toggle_on_label_click: false,
+        on_source_change: ScrollBehavior::Keep,
+        scroll_handle: None,
+        row_height: None,
+        lines: true,
+        group_roots: false,
+    }
+}
+
+impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
+    common_modifiers!();
+    common_width!();
+    common_height!();
+    common_size!();
+
+    pub fn children(mut self, get: impl Fn(&T) -> &[T] + 'static) -> Self {
+        self.children = Box::new(get);
+        self
+    }
+    pub fn label(mut self, get: impl Fn(&T) -> &str + 'static) -> Self {
+        self.label = Box::new(move |t| get(t).into());
+        self
+    }
+    pub fn format_label(mut self, get: impl Fn(&T) -> String + 'static) -> Self {
+        self.label = Box::new(get);
+        self
+    }
+    /// An icon before the label. Rows that get `None` have no room for one.
+    pub fn icon(mut self, get: impl Fn(&T) -> Option<Icon> + 'static) -> Self {
+        self.icon = Some(Box::new(get));
+        self
+    }
+    pub fn disabled_if(mut self, get: impl Fn(&T) -> bool + 'static) -> Self {
+        self.disabled = Box::new(get);
+        self
+    }
+    pub fn checkable_if(mut self, get: impl Fn(&T) -> bool + 'static) -> Self {
+        self.checkable = Box::new(get);
+        self
+    }
+
+    /// Shows only the items `keep` accepts, and their ancestors, which open
+    /// while the filter lasts. `expanded` is not written, so what was open comes
+    /// back when every item is accepted again. Signals read by `keep` are
+    /// tracked. Hidden rows keep their checks and still count for their parents.
+    /// Items of a lazy branch that is not loaded are not searched.
+    pub fn filter(mut self, keep: impl Fn(&T) -> bool + 'static) -> Self {
+        self.filter = Some(Box::new(keep));
+        self
+    }
+    /// Like [`filter`](Self::filter), matching labels that contain `text`,
+    /// ignoring case and accents. A new text scrolls to the top. Empty text
+    /// shows everything. With a remote source the text is sent to the loader
+    /// instead.
+    pub fn filter_text(mut self, text: impl IntoReactive<String>) -> Self {
+        self.filter_text = Some(text.into_reactive());
+        self
+    }
+
+    /// Children fetched when a branch that has none is first opened. `has`
+    /// tells which items are branches. Complete the [`TreeLoad`] on the UI
+    /// thread. See [`load_children`](Self::load_children) to answer from another
+    /// thread.
+    pub fn lazy(
+        mut self,
+        has: impl Fn(&T) -> bool + 'static,
+        mut load: impl FnMut(&K, TreeLoad<T, K>) + 'static,
+    ) -> Self {
+        self.lazy = Box::new(has);
+        self.loader = Some(Box::new(move |key, request, _| load(key, request)));
+        self
+    }
+    /// Like [`lazy`](Self::lazy), answered with a [`Reply`], which can move to a
+    /// worker thread when `T` is `Send`. Dropping it unanswered is a failure.
+    /// All children are expected in one answer: `has_more`, totals and cursors
+    /// are ignored.
+    pub fn load_children(
+        mut self,
+        has: impl Fn(&T) -> bool + 'static,
+        mut load: impl FnMut(&K, Reply<T>) + 'static,
+    ) -> Self {
+        self.lazy = Box::new(has);
+        self.loader = Some(Box::new(move |key, request, dispatcher| {
+            let dispatcher = dispatcher
+                .expect("load_children needs a tree whose host set a dispatcher")
+                .clone();
+            let reply = crate::engine::request(dispatcher, move |answer| {
+                match answer {
+                    Ok(children) => request.complete(children),
+                    Err(message) => request.finish(Load::Failed(message)),
+                };
+            });
+            load(key, reply);
+        }));
+        self
+    }
+
+    /// The selected row, or with [`selected_many`](Self::selected_many) the row
+    /// chosen last. A key that leaves a local source is dropped.
+    pub fn selected(mut self, s: RwSignal<Option<K>>) -> Self {
+        self.selected = Some(s);
+        self
+    }
+    /// Several selected rows: Ctrl adds or removes one, Shift takes a range of
+    /// the rows on screen, by pointer or arrow keys.
+    pub fn selected_many(mut self, s: impl Bind<HashSet<K>>) -> Self {
+        self.selected_many = Some(s.bind());
+        self
+    }
+    pub fn expanded(mut self, s: RwSignal<HashSet<K>>) -> Self {
+        self.expanded = Some(s);
+        self
+    }
+    pub fn checked(mut self, s: RwSignal<CheckSet<K>>) -> Self {
+        self.checked = Some(s);
+        self
+    }
+    pub fn checkboxes(mut self) -> Self {
+        self.local_checks = true;
+        self
+    }
+    pub fn check_behavior(mut self, behavior: CheckBehavior) -> Self {
+        self.behavior = behavior;
+        self
+    }
+    /// The marks of a [`CheckBehavior::Custom`] tree, mixed included. It is
+    /// called for every item, also hidden ones, and signals it reads are
+    /// tracked. It replaces the marks of [`checked`](Self::checked).
+    pub fn check_state(mut self, state: impl Fn(&K) -> CheckState + 'static) -> Self {
+        self.check_state = Some(Box::new(state));
+        self
+    }
+    /// While a filter hides rows, a parent's check box changes only the leaves
+    /// on screen. By default it changes all descendants, hidden ones included,
+    /// because that is what the parent's mark stands for. A matching group with
+    /// no matching item under it stands for all of them.
+    pub fn check_visible_only(mut self) -> Self {
+        self.check_visible_only = true;
+        self
+    }
+    /// Keeps the checks of keys that leave the source, so they return with the
+    /// item. By default a local source drops them. A remote source never does.
+    pub fn keep_missing_checks(mut self) -> Self {
+        self.keep_missing = true;
+        self
+    }
+    pub fn on_check(mut self, f: impl FnMut(&K, bool) + 'static) -> Self {
+        self.on_check = Some(Box::new(f));
+        self
+    }
+    /// Runs for Enter and for a double click on a row's label.
+    pub fn on_activate(mut self, f: impl FnMut(&K) + 'static) -> Self {
+        self.on_activate = Some(Box::new(f));
+        self
+    }
+    /// A single click on the label activates, instead of a double click.
+    pub fn activate_on_click(mut self) -> Self {
+        self.activate_on_click = true;
+        self
+    }
+    /// A click on the label also toggles the row's check box.
+    pub fn toggle_on_label_click(mut self) -> Self {
+        self.toggle_on_label_click = true;
+        self
+    }
+    /// What the scroll position does when the source's items change (default
+    /// [`ScrollBehavior::Keep`]).
+    pub fn on_source_change(mut self, behavior: ScrollBehavior) -> Self {
+        self.on_source_change = behavior;
+        self
+    }
+    /// Lets the app read and move the position. `scroll_to_key` waits until the
+    /// row is shown: it does not open its ancestors.
+    pub fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
+        self.scroll_handle = Some(handle);
+        self
+    }
+    /// Height of a row, at least 24 (default: the theme's row height).
+    pub fn row_height(mut self, h: impl Into<f64>) -> Self {
+        self.row_height = Some(h.into().max(24.));
+        self
+    }
+    /// Lines that connect children to their parent (default true).
+    pub fn lines(mut self, lines: bool) -> Self {
+        self.lines = lines;
+        self
+    }
+    /// Sets top rows in semibold, with a line between top-level groups.
+    pub fn group_roots(mut self) -> Self {
+        self.group_roots = true;
+        self
+    }
+    /// Replaces the label with a view. Disclosure, check box and icon remain.
+    pub fn row<V: View + 'static>(mut self, render: impl Fn(TreeRow<K>) -> V + 'static) -> Self {
+        self.render = Some(Box::new(move |r| render(r).boxed()));
+        self
+    }
+    /// A view at the end of each row, such as a count. Return an empty view for
+    /// rows that show nothing.
+    pub fn trailing<V: View + 'static>(
+        mut self,
+        render: impl Fn(TreeRow<K>) -> V + 'static,
+    ) -> Self {
+        self.trailing = Some(Box::new(move |r| render(r).boxed()));
+        self
+    }
+}
+
+impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Tree<T, K> {
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        tree.mount(move |tree| {
+            let modifiers = std::mem::take(&mut self.modifiers);
+            if self.local_checks && self.checked.is_none() {
+                self.checked = Some(reactive::signal(CheckSet::default()));
+            }
+            assert!(
+                self.behavior != CheckBehavior::Custom || self.on_check.is_some(),
+                "custom checking requires on_check"
+            );
+            assert!(
+                self.behavior == CheckBehavior::Custom || self.check_state.is_none(),
+                "check_state requires CheckBehavior::Custom"
+            );
+            let source = self.source.take().expect("a tree is built once");
+            let key = self.key.clone();
+            let engine = Engine::new(source, move |item| key(item));
+            engine.start();
+            widget::insert(self, engine, tree, modifiers)
+        })
+    }
+}

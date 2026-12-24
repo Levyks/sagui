@@ -366,6 +366,7 @@ pub use toggle::{ToggleSwitch, toggle_switch};
 pub use toolbar::{ToolBar, tool_bar, tool_bar_host};
 pub use tooltip::tooltip_view;
 pub use tooltip::{ToolTip, ToolTipPlacement, tooltip};
+pub use tree::ScrollBehavior;
 pub use treeview::{TreeLoadCompletion, TreeNode, TreeView, tree_view};
 pub use uniform_grid::{UniformGrid, uniform_grid};
 pub use viewbox::{Stretch, StretchDirection, Viewbox, viewbox};

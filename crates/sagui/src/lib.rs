@@ -226,6 +226,7 @@ pub mod prelude {
         )
     ))]
     pub use crate::AppRunExt as _;
+    pub use sagui_widgets::ScrollBehavior;
     #[cfg(feature = "winit")]
     pub use sagui_winit::RenderBackend;
     #[cfg(all(feature = "winit", feature = "dialogs", not(target_arch = "wasm32")))]
