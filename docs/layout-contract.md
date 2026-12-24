@@ -184,9 +184,11 @@ Scrolling is vertical by default. Use `.horizontal()` for a single horizontal ax
 
 While a scrollbar is shown, `scroll`, `virtual_list` and `virtual_grid` give their content the width (or height) beside it, and the full size while nothing overflows. `.overlay_scrollbars(true)` draws the bar over the content instead.
 
-### Placing a child across a column
+### Placing a child across a column or row
 
 `.h_align(Alignment::Center)` (or `End`, `Start`) on a child of a column places it in the width of the column at its own size, whatever `.align(…)` the column has. A child that fills the width, with `.fill_width()` or because controls of its kind do, is given all of it and places itself inside, up to its maximum.
+
+In a row and in a line of a `wrap_panel`, `.v_align(…)` does the same up and down, and in a cell of a `grid` or `uniform_grid` both do.
 
 That is how to make a centred page of at most 560, which takes the whole window when that is narrower:
 

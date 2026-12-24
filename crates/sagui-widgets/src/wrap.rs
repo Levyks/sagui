@@ -195,7 +195,14 @@ impl Widget for WrapPanelWidget {
             for (i, &child) in children.iter().enumerate().take(end).skip(start) {
                 let mut item = size(i);
                 let room = line_h - item.height;
-                let down = match self.align {
+                // The item's own setting goes before the panel's.
+                let (_, own) = cx.alignment(child);
+                let align = if own != Alignment::Stretch {
+                    own
+                } else {
+                    self.align
+                };
+                let down = match align {
                     Alignment::Start => 0.0,
                     Alignment::Center => room * 0.5,
                     Alignment::End => room,

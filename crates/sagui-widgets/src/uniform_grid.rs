@@ -165,10 +165,9 @@ impl Widget for UniformGridWidget {
             let c = i % cols;
             let x = bounds.x0 + c as f64 * (cell_w + self.spacing);
             let y = bounds.y0 + r as f64 * (cell_h + self.spacing);
-            cx.arrange_child(
-                child,
-                Rect::from_origin_size(Point::new(x, y), Size::new(cell_w, cell_h)),
-            );
+            let cell = Rect::from_origin_size(Point::new(x, y), Size::new(cell_w, cell_h));
+            let cell = crate::stack::aligned_in_cell(cx, child, cell);
+            cx.arrange_child(child, cell);
         }
     }
 
