@@ -248,11 +248,10 @@ impl<'a> Cx<'a> {
         self.clipboard.set_text(text);
     }
 
-    /// Puts files on the clipboard, to be pasted in a file manager, a mail or a
-    /// chat. `false` if that could not be done, as in a browser, and for an empty
-    /// list.
-    pub fn clipboard_set_files(&mut self, paths: &[std::path::PathBuf]) -> bool {
-        !paths.is_empty() && self.clipboard.set_files(paths)
+    /// See [`Clipboard::as_any`].
+    #[doc(hidden)]
+    pub fn clipboard_any(&mut self) -> Option<&mut dyn std::any::Any> {
+        self.clipboard.as_any()
     }
 
     pub fn measure_text(&self, text: &str, font_size: f64) -> Size {
