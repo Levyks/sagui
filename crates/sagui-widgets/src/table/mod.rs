@@ -1,0 +1,464 @@
+//! The data table: typed, keyed and virtual. See [`table`] and [`Column`].
+//!
+//! The pieces: [`column`] is what the application declares, `model` the only
+//! generic code, `grid` the widget's state and layout, `header`, `body`,
+//! `keyboard` and `semantics` its faces, and the rest are behaviours a table
+//! only links when it asks for them.
+
+mod body;
+mod column;
+mod configure;
+mod copy;
+mod edit;
+mod grid;
+mod header;
+mod keyboard;
+mod layout;
+mod menu;
+mod model;
+mod picks;
+#[cfg(feature = "a11y")]
+mod semantics;
+mod state;
+mod tip;
+
+pub use column::Column;
+pub use edit::CellEditor;
+pub use state::{TableSelection, TableState, table_state};
+
+use crate::engine::{Engine, IntoSource, Row};
+use crate::scroll::{ScrollHandle, ScrollLink};
+use crate::{CheckState, MenuItem};
+use column::{Data, Kind, Spec};
+use grid::{Core, Inner, Plugin, Slots, TableWidget, Words};
+use sagui_core::{
+    geometry::{Point, Rect},
+    id::NodeId,
+    reactive::{Bind, Binding, signal},
+    tree::{UiTree, View, ViewExt},
+};
+use std::{cell::Cell, collections::HashSet, hash::Hash, rc::Rc};
+
+type Label<T> = Rc<dyn Fn(&T) -> String>;
+type RowMenuParts<T> = (model::Menu<T>, fn() -> Box<dyn Plugin>);
+type MakeEngine<T, K> = Box<dyn FnOnce() -> Engine<T, K>>;
+type Predicate<T> = Rc<dyn Fn(&T) -> bool>;
+
+/// A keyed table of any item type. See [`table`].
+pub struct Table<T: 'static, K: 'static> {
+    modifiers: sagui_core::tree::Modifiers,
+    engine: MakeEngine<T, K>,
+    columns: Vec<Column<T>>,
+    state: Option<TableState>,
+    single: Option<Binding<Option<K>>>,
+    multi: Option<Binding<HashSet<K>>>,
+    matching: Option<Binding<TableSelection<K>>>,
+    filter: Option<Predicate<T>>,
+    disabled_rows: Option<Predicate<T>>,
+    group: Option<Label<T>>,
+    label: Option<Label<T>>,
+    on_activate: Option<Rc<dyn Fn(K)>>,
+    height: Option<model::RowHeight<T>>,
+    detail: Option<model::Detail<T>>,
+    row_menu: Option<RowMenuParts<T>>,
+    row_height: Option<f64>,
+    row_lines: bool,
+    cell_navigation: bool,
+    configurable: Option<fn(usize) -> Box<dyn Plugin>>,
+    copy: Option<fn(bool) -> Box<dyn Plugin>>,
+    copy_headers: bool,
+    scroll: Option<ScrollHandle>,
+    slots: Slots,
+}
+
+/// A table of the items of a signal, a memo or a [`remote`](crate::remote)
+/// source. `key` names each item and must be unique.
+///
+/// Columns are [`Column`] values. Only the rows and columns on screen are built,
+/// and a cell view stays while its row does, so typing in it survives changes
+/// to the data. The source keeps its order: sorting and filtering only change
+/// what is shown.
+///
+/// Without `.selected`, `.multi_selection` or `.selection`, one row can still be
+/// highlighted. A key that leaves a local source leaves the selection; a
+/// filtered out one stays.
+///
+/// Keys: arrows, Home, End and Page Up and Down move the selection (Shift for a
+/// range, Ctrl to move without selecting). Space toggles, Ctrl+A selects all,
+/// Escape clears a multiple selection, Enter activates or edits, F2 edits, and
+/// Up from the first row goes to the header, where Enter sorts (Shift adds a
+/// column) and Shift+arrows resize.
+///
+/// ```
+/// use sagui_core::reactive::{signal, RwSignal};
+/// use sagui_widgets::{Column, table};
+/// struct Order { id: u64, customer: String, total: f64 }
+///
+/// fn orders(rows: RwSignal<Vec<Order>>) -> impl sagui_core::tree::View {
+///     table(rows, |o| o.id).columns([
+///         Column::check(),
+///         Column::text("Customer", |o: &Order| &o.customer).flex(2),
+///         Column::number("Total", |o: &Order| o.total)
+///             .format(|v| format!("$ {v:.2}"))
+///             .footer(|rows| format!("$ {:.2}", rows.map(|o| o.total).sum::<f64>())),
+///     ])
+/// }
+/// ```
+pub fn table<T: 'static, K: Clone + Eq + Hash + 'static>(
+    items: impl IntoSource<T> + 'static,
+    key: impl Fn(&T) -> K + 'static,
+) -> Table<T, K> {
+    Table {
+        modifiers: Default::default(),
+        engine: Box::new(move || Engine::new(items, key)),
+        columns: Vec::new(),
+        state: None,
+        single: None,
+        multi: None,
+        matching: None,
+        filter: None,
+        disabled_rows: None,
+        group: None,
+        label: None,
+        on_activate: None,
+        height: None,
+        detail: None,
+        row_menu: None,
+        row_height: None,
+        row_lines: false,
+        cell_navigation: false,
+        configurable: None,
+        copy: None,
+        copy_headers: false,
+        scroll: None,
+        slots: Slots::default(),
+    }
+}
+
+impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
+    common_modifiers!();
+    common_size!();
+    common_width!();
+    common_height!();
+
+    /// The columns, in order. Calling it again adds more.
+    pub fn columns(mut self, columns: impl IntoIterator<Item = Column<T>>) -> Self {
+        self.columns.extend(columns);
+        self
+    }
+
+    /// Keeps sort, widths, order and visibility in a handle the application
+    /// can read, set and save.
+    pub fn state(mut self, state: TableState) -> Self {
+        self.state = Some(state);
+        self
+    }
+
+    /// The selected key. Next to `.multi_selection`, the key last addressed.
+    pub fn selected(mut self, value: impl Bind<Option<K>>) -> Self {
+        self.single = Some(value.bind());
+        self
+    }
+
+    /// Any number of rows. Ctrl toggles one, Shift takes a range in the order
+    /// shown.
+    pub fn multi_selection(mut self, value: impl Bind<HashSet<K>>) -> Self {
+        self.multi = Some(value.bind());
+        self
+    }
+
+    /// Like `.multi_selection`, but "select all" on a remote source also means
+    /// the rows that are not loaded. Replaces `.selected` and
+    /// `.multi_selection`.
+    pub fn selection(mut self, value: impl Bind<TableSelection<K>>) -> Self {
+        self.matching = Some(value.bind());
+        self
+    }
+
+    /// Shows only the items the predicate accepts. Signals it reads are
+    /// tracked. A remote source is never filtered here.
+    pub fn filter(mut self, predicate: impl Fn(&T) -> bool + 'static) -> Self {
+        self.filter = Some(Rc::new(predicate));
+        self
+    }
+
+    /// Rows that cannot be selected, activated or edited.
+    pub fn disabled_if(mut self, predicate: impl Fn(&T) -> bool + 'static) -> Self {
+        self.disabled_rows = Some(Rc::new(predicate));
+        self
+    }
+
+    /// The name of a row for accessibility and tests. Default: the first
+    /// column.
+    pub fn label(self, label: impl Fn(&T) -> &str + 'static) -> Self {
+        self.format_label(move |item| label(item).to_owned())
+    }
+
+    pub fn format_label(mut self, label: impl Fn(&T) -> String + 'static) -> Self {
+        self.label = Some(Rc::new(label));
+        self
+    }
+
+    /// The height of every row. Default: the theme's row height.
+    pub fn row_height(mut self, height: impl Into<f64>) -> Self {
+        self.row_height = Some(height.into().max(16.));
+        self
+    }
+
+    /// A height for each row. It is asked of every row when the data changes,
+    /// so it should be cheap.
+    pub fn row_heights(mut self, height: impl Fn(&T) -> f64 + 'static) -> Self {
+        self.height = Some(Rc::new(height));
+        self
+    }
+
+    /// A hairline under each row.
+    pub fn row_lines(mut self) -> Self {
+        self.row_lines = true;
+        self
+    }
+
+    /// Arrow keys move a cursor over cells instead of rows. Enter edits the
+    /// cell or goes into its view, and Escape comes back.
+    pub fn cell_navigation(mut self) -> Self {
+        self.cell_navigation = true;
+        self
+    }
+
+    /// Runs on a double click or Enter on a row.
+    pub fn on_activate(mut self, activate: impl Fn(K) + 'static) -> Self {
+        self.on_activate = Some(Rc::new(activate));
+        self
+    }
+
+    /// The context menu of a row: right click, the menu key or Shift+F10. The
+    /// row is selected first, so the menu can act on the selection.
+    pub fn row_menu(mut self, menu: impl Fn(&T) -> Vec<MenuItem> + 'static) -> Self {
+        self.row_menu = Some((Rc::new(menu), menu::RowMenu::plugin));
+        self
+    }
+
+    /// A view that opens under a row from a chevron column. Its height is the
+    /// view's own.
+    pub fn detail<V: View + 'static>(mut self, detail: impl Fn(Row<T>) -> V + 'static) -> Self {
+        self.detail = Some(Rc::new(move |row| detail(row).boxed()));
+        self
+    }
+
+    /// Groups rows with the same label under a header that folds, with the
+    /// column footers of the group. Groups are in order of first appearance. A
+    /// remote source keeps its order and gets a header wherever the label
+    /// changes.
+    pub fn group_by(mut self, label: impl Fn(&T) -> String + 'static) -> Self {
+        self.group = Some(Rc::new(label));
+        self
+    }
+
+    /// Lets the user drag headers to reorder columns and choose from the
+    /// header's context menu which ones show.
+    pub fn configurable_columns(mut self) -> Self {
+        self.configurable = Some(|columns| Box::new(configure::Configure::new(columns)));
+        self
+    }
+
+    /// Ctrl+C copies the selected rows as tab separated text, or the cell
+    /// under the cursor with `.cell_navigation()`.
+    pub fn copyable(mut self) -> Self {
+        self.copy = Some(|headers| Box::new(copy::Copy { headers }));
+        self
+    }
+
+    /// Like [`copyable`](Self::copyable), with the column titles as first line.
+    pub fn copy_headers(mut self) -> Self {
+        self.copy_headers = true;
+        self.copyable()
+    }
+
+    /// Lets the application read and move the position, and scroll to a key.
+    pub fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
+        self.scroll = Some(handle);
+        self
+    }
+
+    /// Shown instead of rows when there are none. Default: "No items".
+    pub fn empty<V: View + 'static>(mut self, view: impl Fn() -> V + 'static) -> Self {
+        self.slots.empty = Some(Rc::new(move || view().boxed()));
+        self
+    }
+
+    /// Shown while a remote source loads its first rows.
+    pub fn loading<V: View + 'static>(mut self, view: impl Fn() -> V + 'static) -> Self {
+        self.slots.loading = Some(Rc::new(move || view().boxed()));
+        self
+    }
+
+    /// Shown when a remote source failed before giving rows. Gets the message
+    /// and a function that asks again. A later page that fails is reported in
+    /// a strip over the last rows.
+    pub fn error<V: View + 'static>(
+        mut self,
+        view: impl Fn(String, Rc<dyn Fn()>) -> V + 'static,
+    ) -> Self {
+        self.slots.error = Some(Rc::new(move |message, retry| view(message, retry).boxed()));
+        self
+    }
+}
+
+/// Unique ids, from the ids given or else the titles.
+fn ids(specs: &[Spec]) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::with_capacity(specs.len());
+    for (column, spec) in specs.iter().enumerate() {
+        let mut id = spec.id.clone().unwrap_or_else(|| spec.title.eval());
+        if ids.contains(&id) {
+            id = format!("{id}#{column}");
+        }
+        ids.push(id);
+    }
+    ids
+}
+
+impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        tree.mount(move |tree| {
+            assert!(
+                !self.columns.is_empty(),
+                "table() needs at least one column"
+            );
+            if self.detail.is_some() {
+                self.columns.insert(0, Column::expander());
+            }
+            let mut specs = Vec::with_capacity(self.columns.len());
+            let mut data: Vec<Data<T>> = Vec::with_capacity(self.columns.len());
+            let mut editing = None;
+            for column in self.columns {
+                editing = editing.or(column.editing);
+                specs.push(column.spec);
+                data.push(column.data);
+            }
+            let ids = ids(&specs);
+            let state = self.state.unwrap_or_else(table_state);
+            sagui_core::reactive::untracked(|| {
+                if state.saved.with(|s| s.0.hidden.is_none()) {
+                    let hidden = specs
+                        .iter()
+                        .zip(&ids)
+                        .filter(|(spec, _)| spec.hidden)
+                        .map(|(_, id)| id.clone())
+                        .collect();
+                    state.set_hidden(hidden);
+                }
+            });
+            let has_check = specs.iter().any(|s| s.kind == Kind::Check);
+            let has_footer = data.iter().any(|d| d.footer.is_some());
+            let name_column = specs.iter().zip(&data).position(|(spec, d)| {
+                spec.kind == Kind::Data && !matches!(d.value, column::Value::View(_, None))
+            });
+
+            let engine = (self.engine)();
+            let picks: Box<dyn picks::Picks<T, K>> = match self.matching {
+                Some(value) => Box::new(picks::Matching {
+                    value,
+                    anchor: None,
+                }),
+                None => {
+                    // Check boxes need somewhere to keep several rows.
+                    let multi = self.multi.or_else(|| {
+                        (has_check && self.single.is_none()).then(|| signal(HashSet::new()).bind())
+                    });
+                    Box::new(picks::Chosen::new(self.single, multi, || signal(None)))
+                }
+            };
+            engine.set_filter(self.filter);
+            engine.set_disabled(self.disabled_rows);
+            engine.set_group(self.group);
+            let mut model = model::Items::new(engine.clone(), picks, data);
+            model.label = self.label;
+            model.name_column = name_column;
+            model.on_activate = self.on_activate;
+            model.height = self.height;
+            model.detail = self.detail;
+            let (row_menu, menu_plugin) = match self.row_menu {
+                Some((menu, plugin)) => (Some(menu), Some(plugin)),
+                None => (None, None),
+            };
+            model.row_menu = row_menu;
+            let decimal = model.decimal.clone();
+            if tree.language_tag().is_some() {
+                decimal.set(tree.localization().formats().decimal_separator);
+            }
+
+            let columns = specs.len();
+            let mut core = Core {
+                id: Rc::new(Cell::new(NodeId::default())),
+                titles: vec![String::new(); columns],
+                specs,
+                ids,
+                state,
+                saved: Default::default(),
+                shown: Vec::new(),
+                columns: Default::default(),
+                auto: vec![None; columns],
+                fit: None,
+                look: Default::default(),
+                words: Words::default(),
+                scroll: Point::ZERO,
+                link: ScrollLink::new(self.scroll),
+                lines: Default::default(),
+                display: None,
+                groups: Vec::new(),
+                collapsed: Default::default(),
+                expanded: Default::default(),
+                detail_heights: Default::default(),
+                wrapped: Default::default(),
+                rows: 0,
+                total: None,
+                status: crate::engine::Status::Ready,
+                has_more: false,
+                revision: 0,
+                header_check: CheckState::Unchecked,
+                has_footer,
+                footers: Vec::new(),
+                group_footers: Vec::new(),
+                slot_widths: (0., 0.),
+                cursor: None,
+                column: 0,
+                header_cursor: None,
+                cell_navigation: self.cell_navigation,
+                row_lines: self.row_lines,
+                row_height: self.row_height,
+                hover: Default::default(),
+                resizing: None,
+                pressed_header: None,
+                bounds: Rect::ZERO,
+                header: Rect::ZERO,
+                body: Rect::ZERO,
+                footer: Rect::ZERO,
+            };
+            core.saved = sagui_core::reactive::untracked(|| state.saved.with(|s| s.0.clone()));
+            grid::apply_sort(&mut core, &mut model);
+            engine.start();
+
+            let waker = signal(0);
+            let mut plugins: Vec<Box<dyn Plugin>> = Vec::new();
+            if let Some(editing) = editing {
+                plugins.push(editing());
+            }
+            if let Some(copy) = self.copy {
+                plugins.push(copy(self.copy_headers));
+            }
+            if let Some(menu) = menu_plugin {
+                plugins.push(menu());
+            }
+            if let Some(configure) = self.configurable {
+                plugins.push(configure(columns));
+            }
+            plugins.push(Box::new(tip::Tip::new(move || waker.update(|n| *n += 1))));
+
+            let id = core.id.clone();
+            let inner = Inner::new(core, Box::new(model), self.slots, waker);
+            let node = tree.insert_widget(TableWidget { inner, plugins }, Default::default());
+            id.set(node);
+            self.modifiers.apply(tree, node)
+        })
+    }
+}

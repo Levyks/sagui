@@ -966,7 +966,7 @@ fn engine_bench() {
     let build = |host: &mut Host, filtered: bool| {
         let root = host.tree.mount(|tree| {
             let mut table = crate::table(model, |i: &Item| i.id)
-                .column("Name", text)
+                .columns([crate::Column::computed("Name", text)])
                 .selected(chosen);
             if filtered {
                 table = table.filter(move |i| i.id % 10 != hidden.get() % 10);

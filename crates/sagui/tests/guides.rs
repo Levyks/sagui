@@ -15,16 +15,16 @@ mod cells {
         if order.late { "Late" } else { "On time" }
     }
 
-    // `+ use<>` says that the returned view borrows nothing from `order`.
-    fn status_cell(order: &Order) -> impl View + use<> {
-        text(status(order)).bold()
+    // The handle follows the order, so the text changes without a new cell.
+    fn status_cell(order: Row<Order>) -> impl View {
+        text(move || order.with(|order| status(order).to_owned())).bold()
     }
 
     fn orders(rows: Signal<Vec<Order>>) -> impl View {
-        table(rows, |order| order.id)
-            .column_text("Customer", |order| &order.customer)
-            .column("Status", |order| status(order).to_owned())
-            .cell_view(status_cell)
+        table(rows, |order| order.id).columns([
+            Column::text("Customer", |order: &Order| &order.customer),
+            Column::view("Status", status_cell).as_text(|order| status(order).to_owned()),
+        ])
     }
 
     #[test]
@@ -112,7 +112,7 @@ mod locate {
         let mut ui = TestApp::builder().mount(|| {
             let people = signal(vec![(1u32, "Ada")]);
             table(people, |person| person.0)
-                .column_text("Name", |person| person.1)
+                .columns([Column::text("Name", |person: &(u32, &str)| person.1)])
                 .selected(selected)
         });
 
