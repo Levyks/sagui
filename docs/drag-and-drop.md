@@ -87,7 +87,7 @@ make that zone cover the whole window.
 
 ## Reordering
 
-`on_reorder` lets the user move items. So far tabs have it.
+`on_reorder` lets the user move items. Tabs and tables have it.
 
 ```rust,ignore
 keyed_tabs(rows, selected, key, title, page)
@@ -107,6 +107,27 @@ Tabs move by dragging a header, after a long press with a finger, or with
 Ctrl+Shift+PageUp and PageDown on the selected tab. The selection stays on the moved
 tab, and a strip that overflows scrolls while a header is held near one of its ends.
 A strip does not take headers from another.
+
+Table rows move by dragging a row, after a long press with a finger, or with Alt+Up
+and Alt+Down on the row under the cursor. A selected row takes the whole selection
+with it, and `moved` lists it in the order shown; rows that were apart end up together.
+A press on a check box, a detail arrow or a column header starts no row drag. The
+table scrolls while rows are held near its top or bottom.
+
+```rust,ignore
+table(rows, |task| task.id)
+    .columns(columns)
+    .on_reorder(move |moved: Reorder<u32>| {
+        rows.update(|rows| {
+            moved.apply(rows, |task| task.id);
+        })
+    })
+```
+
+A table does not move rows while it is sorted, filtered to fewer rows, grouped or
+remote, because what it shows is then not the order being changed. If your code can
+make sense of a move there, ask for it with `.reorder_in_any_view(true)`: the target
+and side are those on screen.
 
 Screen readers are told the new position, in the app's language, once the list shows
 it. A move your code ignores says nothing.
