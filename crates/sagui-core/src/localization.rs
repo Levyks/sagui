@@ -38,7 +38,7 @@ pub enum Message {
 }
 
 impl Message {
-    pub const ALL: &'static [Self] = &[
+    pub const ALL: [Self; 22] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
