@@ -565,6 +565,9 @@ pub(crate) struct InputOptions<T> {
     /// choice controls in their box. The flag says whether an error is on show,
     /// and without it an outline is painted around the whole control.
     pub invalid: Option<Rc<Cell<bool>>>,
+    /// Given by controls made of several focus stops, which mark the field
+    /// touched themselves when focus leaves one of them.
+    pub touched: Option<RwSignal<bool>>,
     /// A custom control: its error shows as soon as its value changes.
     custom: bool,
     focus: Option<NodeRef>,
@@ -585,6 +588,7 @@ impl<T> Default for InputOptions<T> {
             error: None,
             counter: None,
             invalid: None,
+            touched: None,
             custom: false,
             focus: None,
             natural_height: false,
@@ -843,6 +847,7 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
                 })
             }
         };
+        let touched = self.touched.take().unwrap_or_else(|| signal(false));
         InputControl {
             node: Rc::new(Cell::new(NodeId::default())),
             locale,
@@ -850,7 +855,7 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
             inner,
             binding,
             options: self,
-            touched: signal(false),
+            touched,
             registration: None,
             check,
             error,

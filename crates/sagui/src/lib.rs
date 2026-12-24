@@ -175,7 +175,7 @@ pub mod prelude {
         items_control, label, list_box, localized_button, markup_text_block, menu_bar,
         message_box_view, multi_line_text_box, nav_factory_item, nav_item, navigation_view,
         numeric_up_down, orient_image, password_box, path_shape, popup, progress_bar,
-        progress_ring, prompt_icon, radio_button, repeat_button, scroll_viewer, segmented_control,
+        progress_ring, prompt_icon, radio_button, repeat_button, scroll_viewer, segmented,
         shadow_decorator, shape_ellipse, shape_line, shape_rect, show, slider, split_button,
         syntax_viewer, tab_control, tab_factory_item, tab_item, text_block, text_box, toast_host,
         toggle_button, toggle_switch, tool_bar, tool_bar_host, tooltip, transition_content,
@@ -199,6 +199,7 @@ pub mod prelude {
     pub use sagui_widgets::{Skeleton, skeleton, skeleton_text};
     pub use sagui_widgets::{ToastId, ToastRef, Toasts, toasts};
     pub use sagui_widgets::{VirtualGrid, VirtualList, virtual_grid, virtual_list};
+    pub use sagui_widgets::{badge, count_pill, icon_button, radio_group, range_slider};
     pub use sagui_widgets::{breakpoints, responsive};
     pub use sagui_widgets::{
         button::{ButtonStyle, ButtonVariant},
@@ -225,6 +226,7 @@ pub mod prelude {
         )
     ))]
     pub use crate::AppRunExt as _;
+    pub use sagui_widgets::ScrollBehavior;
     #[cfg(feature = "winit")]
     pub use sagui_winit::RenderBackend;
     #[cfg(all(feature = "winit", feature = "dialogs", not(target_arch = "wasm32")))]

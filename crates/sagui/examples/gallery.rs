@@ -340,7 +340,7 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
     let password_sig = RwSignal::new("s3cr3t!".to_owned());
     let bold_toggle = RwSignal::new(true);
     let italic_toggle = RwSignal::new(false);
-    let seg_idx = RwSignal::new(1usize);
+    let seg_idx = RwSignal::new("Week");
     let spinner_on = RwSignal::new(true);
     let nav_idx = RwSignal::new(0usize);
     let toast_msg = toasts();
@@ -397,7 +397,7 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
                         password_box(password_sig)
                             .placeholder("Password")
                             .width(200.0),
-                        segmented_control(seg_idx, ["Day", "Week", "Month"]),
+                        segmented(["Day", "Week", "Month"], seg_idx).label(|p| p),
                         progress_ring().size(28.0).active(spinner_on),
                     ))
                     .spacing(12.0),

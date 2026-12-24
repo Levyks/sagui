@@ -135,6 +135,37 @@ impl<T> Drop for Reply<T> {
 }
 
 type Receiver = Rc<dyn Fn()>;
+
+/// A single request outside a [`remote`] source, for one branch of a tree.
+/// `done` runs on the UI thread with the items, or with the failure message.
+pub(crate) fn request<T: 'static>(
+    dispatcher: UiDispatcher,
+    done: impl FnOnce(Result<Vec<T>, String>) + 'static,
+) -> Reply<T> {
+    let receiver = NEXT_RECEIVER.fetch_add(1, Ordering::Relaxed);
+    let mailbox = Mailbox::<T>::default();
+    let answers = mailbox.clone();
+    let done = std::cell::Cell::new(Some(done));
+    let accept = move || {
+        let answer = answers.lock().ok().and_then(|mut answers| answers.pop());
+        let removed = RECEIVERS.with(|r| r.borrow_mut().remove(&receiver));
+        drop(removed);
+        if let (Some((_, answer)), Some(done)) = (answer, done.take()) {
+            done(match answer {
+                Answer::Page { items, .. } => Ok(items),
+                Answer::Failed(message) => Err(message),
+            });
+        }
+    };
+    RECEIVERS.with(|r| r.borrow_mut().insert(receiver, Rc::new(accept)));
+    Reply {
+        mailbox,
+        request: 0,
+        receiver,
+        dispatcher,
+        answered: false,
+    }
+}
 thread_local! {
     static RECEIVERS: RefCell<HashMap<usize, Receiver>> = RefCell::new(HashMap::new());
 }

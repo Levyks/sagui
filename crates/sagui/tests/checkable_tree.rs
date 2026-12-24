@@ -408,3 +408,486 @@ fn toggling_a_leaf_touches_ancestors_and_realized_rows_only() {
     ui.tree_item("Configuration").expect_unchecked();
     ui.tree_item("Siblings").expect_unchecked();
 }
+
+fn labels(ui: &mut sagui::headless::TestHarness) -> Vec<String> {
+    ui.semantics()
+        .iter()
+        .filter(|node| node.node.role() == sagui::headless::Role::TreeItem)
+        .filter_map(|node| node.node.label().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn filter_shows_matches_and_ancestors_and_restores_what_was_open() {
+    let query = signal(String::new());
+    let expanded = signal(HashSet::from([7]));
+    let mut ui = TestApp::builder()
+        .size(400, 400)
+        .mount(|| model(signal(items())).expanded(expanded).filter_text(query));
+    query.set("WRITE".into());
+    ui.pump_frame();
+    assert_eq!(
+        labels(&mut ui),
+        ["Zeus NG", "Configuration", "Write parameters"]
+    );
+    assert_eq!(
+        expanded.get(),
+        HashSet::from([7]),
+        "expanded is not written"
+    );
+    // Closing a branch while filtering is temporary as well.
+    ui.tree_item("Configuration").collapse();
+    ui.tree_item("Write parameters").expect_hidden();
+    assert_eq!(expanded.get(), HashSet::from([7]));
+    query.set("read".into());
+    ui.pump_frame();
+    assert_eq!(
+        labels(&mut ui),
+        ["Zeus NG", "Configuration", "Read", "Odin F40", "Read"]
+    );
+    query.set("nothing like it".into());
+    ui.pump_frame();
+    assert!(labels(&mut ui).is_empty());
+    ui.expect_text("No items");
+    query.set(String::new());
+    ui.pump_frame();
+    assert_eq!(labels(&mut ui), ["Zeus NG", "Odin F40", "Read"]);
+}
+
+#[test]
+fn filter_text_ignores_case_and_accents() {
+    let query = signal("configuracao".to_string());
+    let mut ui = TestApp::builder().mount(|| {
+        tree(
+            signal(vec![
+                Item(1, "CONFIGURAÇÃO", vec![]),
+                Item(2, "Outro", vec![]),
+            ]),
+            |i| i.0,
+        )
+        .label(|i| i.1)
+        .filter_text(query)
+    });
+    assert_eq!(labels(&mut ui), ["CONFIGURAÇÃO"]);
+    // Decomposed input.
+    query.set("c\u{327}a\u{303}o".into());
+    ui.pump_frame();
+    assert_eq!(labels(&mut ui), ["CONFIGURAÇÃO"]);
+}
+
+#[test]
+fn a_filter_predicate_tracks_signals_and_leaves_the_tree_alone_when_all_match() {
+    let only = signal(None::<u32>);
+    let mut ui = TestApp::builder()
+        .mount(|| model(signal(items())).filter(move |i| only.get().is_none_or(|id| i.0 == id)));
+    assert_eq!(labels(&mut ui), ["Zeus NG", "Odin F40"]);
+    only.set(Some(3));
+    ui.pump_frame();
+    assert_eq!(
+        labels(&mut ui),
+        ["Zeus NG", "Configuration", "Write parameters"]
+    );
+    only.set(None);
+    ui.pump_frame();
+    assert_eq!(labels(&mut ui), ["Zeus NG", "Odin F40"]);
+}
+
+#[test]
+fn checks_of_hidden_rows_survive_and_parents_count_them() {
+    let query = signal(String::new());
+    let checks = signal(CheckSet::default());
+    let mut ui = TestApp::builder()
+        .size(400, 400)
+        .mount(|| model(signal(items())).checked(checks).filter_text(query));
+    query.set("write".into());
+    ui.pump_frame();
+    ui.tree_item("Write parameters").check();
+    // The only row on screen is checked, but its sibling is not.
+    ui.tree_item("Configuration").expect_mixed();
+    query.set("diag".into());
+    ui.pump_frame();
+    assert_eq!(checks.with(|c| c.state(&3)), CheckState::Checked);
+    ui.tree_item("Zeus NG").expect_mixed();
+    // A parent's box stands for everything below it, hidden rows included.
+    ui.tree_item("Zeus NG").check();
+    for id in [1, 2, 3, 4, 5] {
+        assert_eq!(checks.with(|c| c.state(&id)), CheckState::Checked, "{id}");
+    }
+}
+
+#[test]
+fn check_visible_only_changes_the_rows_on_screen() {
+    let query = signal(String::new());
+    let checks = signal(CheckSet::default());
+    let mut ui = TestApp::builder().size(400, 400).mount(|| {
+        model(signal(items()))
+            .checked(checks)
+            .filter_text(query)
+            .check_visible_only()
+    });
+    query.set("write".into());
+    ui.pump_frame();
+    // `check()` would expect the parent to end up checked. It stays mixed.
+    ui.tree_item("Zeus NG").perform(Action::Click);
+    let state = |id| checks.with(|c| c.state(&id));
+    assert_eq!(state(3), CheckState::Checked);
+    assert_eq!(state(4), CheckState::Unchecked);
+    assert_eq!(state(5), CheckState::Unchecked);
+    ui.tree_item("Zeus NG").expect_mixed();
+    // The visible rows are all checked, so the parent's box clears them.
+    ui.tree_item("Zeus NG").perform(Action::Click);
+    assert_eq!(state(3), CheckState::Unchecked);
+    // A matching group with nothing matching below stands for all of it.
+    query.set("odin".into());
+    ui.pump_frame();
+    ui.tree_item("Odin F40").check();
+    assert_eq!(state(8), CheckState::Checked);
+}
+
+#[test]
+fn missing_checks_are_dropped_unless_asked_to_keep_them() {
+    for keep in [false, true] {
+        let source = signal(vec![Item(1, "Kept", vec![]), Item(2, "Gone", vec![])]);
+        let checks = signal(CheckSet::default());
+        let mut ui = TestApp::builder().mount(|| {
+            let tree = model(source).checked(checks);
+            if keep {
+                tree.keep_missing_checks()
+            } else {
+                tree
+            }
+        });
+        ui.tree_item("Gone").check();
+        source.set(vec![Item(1, "Kept", vec![])]);
+        ui.pump_frame();
+        assert_eq!(checks.with(|c| c.checked().count()), usize::from(keep));
+        source.set(vec![Item(1, "Kept", vec![]), Item(2, "Gone", vec![])]);
+        ui.pump_frame();
+        if keep {
+            ui.tree_item("Gone").expect_checked();
+        } else {
+            ui.tree_item("Gone").expect_unchecked();
+        }
+    }
+}
+
+#[test]
+fn custom_check_states_can_be_mixed() {
+    let granted = signal(HashSet::from([3u32]));
+    let mut ui = TestApp::builder().mount(|| {
+        model(signal(items()))
+            .expanded(signal(HashSet::from([1])))
+            .check_behavior(CheckBehavior::Custom)
+            .check_state(move |key| {
+                granted.with(|set| match key {
+                    1 if set.is_empty() => CheckState::Unchecked,
+                    1 => CheckState::Mixed,
+                    key if set.contains(key) => CheckState::Checked,
+                    _ => CheckState::Unchecked,
+                })
+            })
+            .on_check(move |key, on| {
+                granted.update(|set| {
+                    if on {
+                        set.insert(*key);
+                    } else {
+                        set.remove(key);
+                    }
+                })
+            })
+    });
+    ui.tree_item("Zeus NG").expect_mixed();
+    ui.tree_item("Diagnostics").check();
+    assert!(granted.with(|set| set.contains(&5)));
+    granted.set(HashSet::new());
+    ui.pump_frame();
+    ui.tree_item("Zeus NG").expect_unchecked();
+    ui.tree_item("Diagnostics").expect_unchecked();
+}
+
+#[test]
+fn activation_by_enter_double_click_and_single_click() {
+    let activated = signal(Vec::new());
+    let selected = signal(None);
+    let checks = signal(CheckSet::default());
+    let mut ui = TestApp::builder().mount(|| {
+        model(signal(items()))
+            .selected(selected)
+            .checked(checks)
+            .on_activate(move |key| activated.update(|v| v.push(*key)))
+    });
+    ui.tree_item("Odin F40").click();
+    assert_eq!((selected.get(), activated.get()), (Some(7), vec![]));
+    ui.tree_item("Odin F40").double_click();
+    assert_eq!(activated.get(), [7]);
+    ui.press_key(Key::Enter, Modifiers::empty());
+    assert_eq!(activated.get(), [7, 7]);
+    ui.press_key(Key::Space, Modifiers::empty());
+    ui.tree_item("Odin F40").expect_checked();
+    assert_eq!(activated.get(), [7, 7], "Space only checks");
+
+    let activated = signal(0);
+    let mut ui = TestApp::builder().mount(|| {
+        model(signal(items()))
+            .checkboxes()
+            .activate_on_click()
+            .toggle_on_label_click()
+            .on_activate(move |_| activated.update(|n| *n += 1))
+    });
+    ui.tree_item("Odin F40").click();
+    assert_eq!(activated.get(), 1);
+    ui.tree_item("Odin F40").expect_checked();
+    ui.tree_item("Odin F40").expand();
+    assert_eq!(activated.get(), 1, "the chevron does not activate");
+}
+
+#[test]
+fn source_changes_keep_the_position_or_go_to_the_top() {
+    for top in [false, true] {
+        let rows = |from: u32| (from..from + 100).map(|i| Item(i, "row", vec![])).collect();
+        let source = signal(rows(0));
+        let query = signal(String::new());
+        let handle = scroll_handle();
+        let mut ui = TestApp::builder().size(300, 200).mount(|| {
+            let tree = model(source)
+                .scroll_handle(handle)
+                .filter_text(query)
+                .height(200);
+            if top {
+                tree.on_source_change(ScrollBehavior::Top)
+            } else {
+                tree
+            }
+        });
+        handle.set(Point::new(0., 600.));
+        ui.pump_frame();
+        assert_eq!(handle.offset().y, 600.);
+        source.set(rows(1000));
+        ui.pump_frame();
+        assert_eq!(handle.offset().y, if top { 0. } else { 600. });
+        handle.set(Point::new(0., 600.));
+        ui.pump_frame();
+        query.set("ro".into());
+        ui.pump_frame();
+        assert_eq!(handle.offset().y, 0., "a new search starts at the top");
+        handle.scroll_to_key(1050u32);
+        ui.pump_frame();
+        assert!(handle.offset().y > 1000.);
+    }
+}
+
+#[test]
+fn several_rows_are_selected_with_ctrl_and_shift() {
+    let many = signal(HashSet::new());
+    let last = signal(None);
+    let mut ui = TestApp::builder().size(400, 400).mount(|| {
+        model(signal(items()))
+            .expanded(signal(HashSet::from([1])))
+            .selected(last)
+            .selected_many(many)
+    });
+    let center =
+        |ui: &mut sagui::headless::TestHarness, name: &str| ui.tree_item(name).bounds().center();
+    let configuration = center(&mut ui, "Configuration");
+    let locked = center(&mut ui, "Locked");
+    let odin = center(&mut ui, "Odin F40");
+    ui.click_at(configuration);
+    assert_eq!(many.get(), HashSet::from([2]));
+    ui.click_at_with_modifiers(odin, Modifiers::CTRL);
+    assert_eq!(many.get(), HashSet::from([2, 7]));
+    ui.click_at_with_modifiers(configuration, Modifiers::CTRL);
+    assert_eq!(many.get(), HashSet::from([7]));
+    ui.click_at(configuration);
+    ui.click_at_with_modifiers(odin, Modifiers::SHIFT);
+    // The disabled row is not taken.
+    assert_eq!(many.get(), HashSet::from([2, 5, 7]));
+    ui.click_at(locked);
+    assert_eq!(many.get(), HashSet::from([2, 5, 7]));
+    ui.click_at(configuration);
+    ui.press_key(Key::Down, Modifiers::SHIFT);
+    assert_eq!(many.get(), HashSet::from([2, 5]));
+    ui.tree_item("Diagnostics").expect_selected();
+    assert_eq!(last.get(), Some(5));
+}
+
+struct Node(u32, String, bool);
+fn node(id: u32, name: &str, branch: bool) -> Node {
+    Node(id, name.into(), branch)
+}
+
+#[test]
+fn loaded_children_show_loading_failure_retry_and_empty_rows() {
+    let replies = Rc::new(RefCell::new(Vec::<Reply<Node>>::new()));
+    let out = replies.clone();
+    let expanded = signal(HashSet::new());
+    let mut ui = TestApp::builder().size(400, 300).mount(|| {
+        tree(
+            signal(vec![node(1, "First", true), node(2, "Second", true)]),
+            |n| n.0,
+        )
+        .label(|n| &n.1)
+        .expanded(expanded)
+        .load_children(|n| n.2, move |_, reply| out.borrow_mut().push(reply))
+    });
+    ui.tree_item("First").expand();
+    ui.expect_text("Loading\u{2026}");
+    let take = || replies.borrow_mut().pop().expect("a request");
+    take().fail("Server is down");
+    ui.run_until_idle();
+    ui.by_text("Retry").expect_visible();
+    ui.button("Retry").click();
+    ui.expect_text("Loading\u{2026}");
+    // A dropped reply is a failure too.
+    drop(take());
+    ui.run_until_idle();
+    ui.button("Retry").click();
+    // Answered from a worker thread.
+    let reply = take();
+    std::thread::spawn(move || reply.page(vec![node(3, "Child", false)], false))
+        .join()
+        .unwrap();
+    ui.run_until_idle();
+    ui.tree_item("Child").expect_visible();
+    ui.tree_item("Second").expand();
+    take().page(Vec::new(), false);
+    ui.run_until_idle();
+    ui.expect_text("No items");
+    ui.assert_accessible();
+}
+
+#[test]
+fn the_keyboard_retries_a_failed_branch() {
+    let loads = Rc::new(std::cell::Cell::new(0));
+    let count = loads.clone();
+    let mut ui = TestApp::builder().mount(|| {
+        tree(signal(vec![node(1, "First", true)]), |n| n.0)
+            .label(|n| &n.1)
+            .lazy(
+                |n| n.2,
+                move |_, request| {
+                    count.set(count.get() + 1);
+                    request.fail();
+                },
+            )
+    });
+    ui.press_key(Key::Tab, Modifiers::empty());
+    ui.press_key(Key::Right, Modifiers::empty());
+    assert_eq!(loads.get(), 1);
+    ui.press_key(Key::Right, Modifiers::empty());
+    assert_eq!(loads.get(), 2);
+}
+
+#[test]
+fn remote_top_rows_load_page_retry_and_search() {
+    type Asked = Rc<RefCell<Vec<(Query, Reply<Node>)>>>;
+    let asked = Asked::default();
+    let out = asked.clone();
+    let query = signal(String::new());
+    let mut ui = TestApp::builder().size(300, 200).mount(|| {
+        let source = remote(move |query, reply| out.borrow_mut().push((query, reply)))
+            .page_size(20)
+            .debounce(std::time::Duration::ZERO);
+        tree(source, |n: &Node| n.0)
+            .label(|n| &n.1)
+            .filter_text(query)
+            .height(200)
+    });
+    ui.run_until_idle();
+    ui.expect_text("Loading\u{2026}");
+    let take = || asked.borrow_mut().pop().expect("a request");
+    take().1.fail("No network");
+    ui.run_until_idle();
+    ui.by_text("No network").expect_visible();
+    ui.button("Retry").click();
+    ui.run_until_idle();
+    let page = |from: u32| (from..from + 20).map(|i| node(i, &format!("Row {i}"), false));
+    take().1.page(page(0).collect(), true);
+    ui.run_until_idle();
+    ui.tree_item("Row 0").expect_visible();
+    assert!(asked.borrow().is_empty(), "no page before the end is near");
+    ui.wheel_at(Point::new(100., 100.), 0., -100.);
+    ui.run_until_idle();
+    let (next, reply) = take();
+    assert_eq!(next.offset, 20);
+    reply.page(page(20).collect(), false);
+    ui.run_until_idle();
+    ui.tree_item("Row 39").scroll_into_view();
+    query.set("zz".into());
+    ui.run_until_idle();
+    let (next, reply) = take();
+    assert_eq!(next.text, "zz");
+    reply.page(Vec::new(), false);
+    ui.run_until_idle();
+    ui.expect_text("No items");
+}
+
+#[test]
+fn trailing_views_get_counts_and_follow_the_checks() {
+    let checks = signal(CheckSet::default());
+    let mut ui = TestApp::builder().size(400, 400).mount(|| {
+        model(signal(items()))
+            .checked(checks)
+            .expanded(signal(HashSet::from([1])))
+            .trailing(|row| {
+                text(if row.branch {
+                    format!("{}: {} of {}", row.label, row.checked_count, row.leaf_count)
+                } else {
+                    String::new()
+                })
+            })
+    });
+    // Disabled rows are not counted.
+    ui.expect_text("Zeus NG: 0 of 3");
+    ui.expect_text("Configuration: 0 of 2");
+    ui.tree_item("Diagnostics").check();
+    ui.expect_text("Zeus NG: 1 of 3");
+    ui.tree_item("Configuration").check();
+    ui.expect_text("Zeus NG: 3 of 3");
+    ui.expect_text("Configuration: 2 of 2");
+    ui.expect_no_overflow();
+}
+
+#[test]
+fn independent_checks_keep_counts_too() {
+    let mut ui = TestApp::builder().size(400, 400).mount(|| {
+        model(signal(items()))
+            .checkboxes()
+            .check_behavior(CheckBehavior::Independent)
+            .expanded(signal(HashSet::from([1])))
+            .trailing(|row| text(format!("{}={}", row.key, row.checked_count)))
+    });
+    ui.tree_item("Diagnostics").check();
+    ui.expect_text("1=1");
+    ui.tree_item("Diagnostics").uncheck();
+    ui.expect_text("1=0");
+}
+
+#[test]
+fn a_matching_lazy_branch_can_be_opened_while_filtering() {
+    let query = signal(String::new());
+    let pending = Rc::new(RefCell::new(None));
+    let out = pending.clone();
+    let expanded = signal(HashSet::new());
+    let mut ui = TestApp::builder().mount(|| {
+        tree(signal(vec![node(1, "Later", true)]), |n| n.0)
+            .label(|n| &n.1)
+            .expanded(expanded)
+            .filter_text(query)
+            .lazy(|n| n.2, move |_, load| *out.borrow_mut() = Some(load))
+    });
+    query.set("lat".into());
+    ui.pump_frame();
+    assert!(
+        pending.borrow().is_none(),
+        "a filter does not load by itself"
+    );
+    ui.tree_item("Later").expand();
+    let load = pending.borrow_mut().take().expect("a request");
+    assert!(load.complete(vec![node(2, "Later too", false), node(3, "Other", false)]));
+    ui.pump_frame();
+    assert_eq!(labels(&mut ui), ["Later", "Later too"]);
+    query.set(String::new());
+    ui.pump_frame();
+    assert_eq!(labels(&mut ui), ["Later"]);
+    assert_eq!(expanded.get(), HashSet::new());
+}
