@@ -515,6 +515,43 @@ impl<K: Clone + Eq + Hash + 'static> Keyed<K> {
         self.signals.view.get()
     }
 
+    /// What the keys alone answer. Tracked, like [`Engine::with`].
+    fn peek<R>(&self, f: impl FnOnce(&Core<K>) -> R) -> R {
+        let _ = self.signals.view.get();
+        f(&self.core.borrow())
+    }
+
+    /// How many rows are on screen.
+    pub(crate) fn len(&self) -> usize {
+        self.peek(|core| core.view.visible.rows.len())
+    }
+
+    /// The key of the row on screen.
+    pub(crate) fn key(&self, row: usize) -> Option<K> {
+        self.peek(|core| {
+            let &slot = core.view.visible.rows.get(row)?;
+            core.keys.slots.get(slot as usize)?.clone()
+        })
+    }
+
+    /// Where the key is on screen. `None` when it is filtered out or unknown.
+    pub(crate) fn position(&self, key: &K) -> Option<usize> {
+        self.peek(|core| {
+            let &slot = core.keys.by_key.get(key)?;
+            core.view.visible.row_of(slot as usize)
+        })
+    }
+
+    /// Whether the source has the key, shown or not.
+    pub(crate) fn contains(&self, key: &K) -> bool {
+        self.peek(|core| core.keys.by_key.contains_key(key))
+    }
+
+    /// Reads the first row and label of each group.
+    pub(crate) fn with_groups<R>(&self, f: impl FnOnce(&[(usize, Rc<str>)]) -> R) -> R {
+        self.peek(|core| f(&core.view.visible.groups))
+    }
+
     /// The rows without their items, so that what only needs keys is compiled
     /// once for each key type. Tracked. Do not call back into the engine from
     /// `f`.

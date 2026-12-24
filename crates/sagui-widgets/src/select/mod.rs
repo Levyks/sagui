@@ -299,7 +299,7 @@ fn build_pane<T: 'static, K: Clone + Eq + Hash + 'static>(
 ) -> NodeId {
     let config = &shared.config;
     let mut data = ListData::new(
-        shared.engine.clone(),
+        &shared.engine,
         Some(Selection::Several(Box::new(shared.mirror.bind()))),
     );
     data.single = !shared.many;
@@ -308,9 +308,10 @@ fn build_pane<T: 'static, K: Clone + Eq + Hash + 'static>(
     if shared.many {
         data.selector.max = config.max;
     }
-    data.label = Some(config.label.clone());
-    data.disabled = config.disabled.clone();
-    data.description = config.description.clone();
+    data.set_label(&shared.engine, config.label.clone());
+    if let Some(description) = config.description.clone() {
+        data.set_description(&shared.engine, description);
+    }
     data.query = Some(link.query);
     data.mark = config.mark;
     // It opens at what is chosen, unless opened by typing a search.
@@ -326,17 +327,18 @@ fn build_pane<T: 'static, K: Clone + Eq + Hash + 'static>(
     } else {
         data.cursor = first;
     }
-    data.view = config.option.clone().map(|option| {
+    if let Some(option) = config.option.clone() {
         let (mirror, query) = (shared.mirror, link.query);
-        Rc::new(move |row, key: &K| {
+        let make: ItemView<T, K> = Rc::new(move |row, key: &K| {
             let key = key.clone();
             let state = OptionState {
                 selected: Rc::new(move || mirror.with(|keys| keys.contains(&key))),
                 query,
             };
             option(row, state)
-        }) as ItemView<T, K>
-    });
+        });
+        data.set_view(&shared.engine, make, config.disabled.clone());
+    }
     let mut model: Box<dyn ListModel> = Box::new(data);
     if let Some(wrap) = config.wrap {
         let lead = config.select_all.map(|make| make(&shared, tree));

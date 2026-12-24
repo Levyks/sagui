@@ -1,5 +1,5 @@
 //! `on_reorder` of a list: its rows, as [`crate::row_drag`] sees them.
-use crate::engine::Engine;
+use crate::engine::Keyed;
 use crate::list::ListModel;
 use crate::reorder::Reorder;
 use crate::row_drag::{RowDrag, Rows, group_of};
@@ -35,12 +35,9 @@ pub(crate) trait PaneReorder {
 }
 
 /// Makes it. Only `on_reorder` names it, so other lists link no drag and drop.
-pub(crate) type Make<T, K> =
-    Box<dyn FnOnce(&mut UiTree, Engine<T, K>, bool) -> Box<dyn PaneReorder>>;
+pub(crate) type Make<K> = Box<dyn FnOnce(&mut UiTree, Keyed<K>, bool) -> Box<dyn PaneReorder>>;
 
-pub(crate) fn plugin<T: 'static, K: Clone + Eq + Hash + 'static>(
-    report: Rc<dyn Fn(Reorder<K>)>,
-) -> Make<T, K> {
+pub(crate) fn plugin<K: Clone + Eq + Hash + 'static>(report: Rc<dyn Fn(Reorder<K>)>) -> Make<K> {
     Box::new(move |tree, engine, any_view| {
         tree.use_drag_and_drop();
         let mut drag = RowDrag::new(report);
@@ -53,29 +50,29 @@ pub(crate) fn plugin<T: 'static, K: Clone + Eq + Hash + 'static>(
     })
 }
 
-struct ListReorder<T: 'static, K: 'static> {
-    engine: Engine<T, K>,
+struct ListReorder<K: 'static> {
+    engine: Keyed<K>,
     any_view: bool,
     drag: RowDrag<K>,
 }
 
 /// The pane's rows for the length of one call.
-struct PaneRows<'a, T: 'static, K: 'static> {
+struct PaneRows<'a, K: 'static> {
     model: &'a mut dyn ListModel,
     rows: &'a mut VirtualRows,
-    engine: &'a Engine<T, K>,
+    engine: &'a Keyed<K>,
     any_view: bool,
 }
 
-impl<T: 'static, K: Clone + Eq + Hash + 'static> Rows<K> for PaneRows<'_, T, K> {
+impl<K: Clone + Eq + Hash + 'static> Rows<K> for PaneRows<'_, K> {
     fn len(&self) -> usize {
         self.model.len()
     }
     fn key(&self, row: usize) -> Option<K> {
-        self.engine.with(|rows| rows.key(row).cloned())
+        self.engine.key(row)
     }
     fn position(&self, key: &K) -> Option<usize> {
-        self.engine.with(|rows| rows.position(key))
+        self.engine.position(key)
     }
     fn selected(&self, row: usize) -> bool {
         self.model.selected(row)
@@ -150,7 +147,7 @@ macro_rules! pane {
     };
 }
 
-impl<T: 'static, K: Clone + Eq + Hash + 'static> PaneReorder for ListReorder<T, K> {
+impl<K: Clone + Eq + Hash + 'static> PaneReorder for ListReorder<K> {
     fn localize(&mut self, localization: &Localization) {
         self.drag.localize(localization);
     }
