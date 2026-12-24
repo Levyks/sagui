@@ -12,7 +12,7 @@ use std::time::Duration;
 /// Answers to requests that are not table pages, delivered on the UI thread.
 pub enum Outcome {
     /// How many orders match the request with this number.
-    Counted(u64, usize),
+    Counted(u64, Option<usize>),
     Saved(Result<(u32, bool), String>),
     Deleted(Result<usize, String>),
     Loaded(u32, Result<Box<Order>, String>),
@@ -50,6 +50,9 @@ pub struct State {
     /// The order in the form, with id 0 for a new one.
     pub editing: RwSignal<Option<Order>>,
     pub saving: RwSignal<bool>,
+    /// Why the last save failed. Shown in the form, which stays open: a toast
+    /// would be out of reach of a screen reader behind a dialog.
+    pub save_error: RwSignal<Option<String>>,
     /// What the confirm dialog is about to delete.
     pub deleting: RwSignal<Option<TableSelection<u32>>>,
     pub notes: Toasts,
@@ -76,6 +79,7 @@ impl State {
             detail: signal(Detail::Closed),
             editing: signal(None),
             saving: signal(false),
+            save_error: signal(None),
             deleting: signal(None),
             notes: toasts(),
             outcomes: signal(None),
@@ -98,7 +102,7 @@ impl State {
                 // Late answers to older requests are ignored.
                 if request >= newest.get() {
                     newest.set(request);
-                    self.total.set(Some(total));
+                    self.total.set(total);
                 }
             }
             Outcome::Saved(Ok((id, created))) => {
@@ -117,7 +121,7 @@ impl State {
             // The form stays open, with what was typed, so it can be sent again.
             Outcome::Saved(Err(error)) => {
                 self.saving.set(false);
-                self.notes.danger(error);
+                self.save_error.set(Some(error));
             }
             Outcome::Deleted(Ok(count)) => {
                 self.selection.set(TableSelection::default());
@@ -183,8 +187,13 @@ impl State {
         });
     }
 
+    pub fn edit(self, order: Order) {
+        self.save_error.set(None);
+        self.editing.set(Some(order));
+    }
+
     pub fn new_order(self) {
-        self.editing.set(Some(Order {
+        self.edit(Order {
             id: 0,
             customer: 0,
             customer_name: String::new(),
@@ -194,11 +203,12 @@ impl State {
             price: 0.0,
             status: Status::Pending,
             notes: String::new(),
-        }));
+        });
     }
 
     pub fn save(self, order: Order) {
         self.saving.set(true);
+        self.save_error.set(None);
         let created = order.id == 0;
         let sender = self.sender();
         self.server.get_untracked().send(move |db| {

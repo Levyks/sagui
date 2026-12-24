@@ -67,7 +67,10 @@ pub fn page(state: State) -> impl View {
                 .stretch(),
             ),
             dialog(in_dialog, move || details::panel(state, true))
-                .title("Order details")
+                .title(move || match state.detail.with(Clone::clone) {
+                    Detail::Open(order) => format!("Order #{}", order.id),
+                    _ => "Order details".to_owned(),
+                })
                 .width(380.0),
         ]
         .stretch()
@@ -131,7 +134,7 @@ fn filters(state: State) -> impl View {
             .search()
             .clearable()
             .missing_label(move |id| state.server.get_untracked().customer_name(*id))
-            .width(200)
+            .width(220)
             .accessible_label("Customer"),
         date_range_picker(state.dates)
             .placeholder("Any date")
@@ -158,8 +161,10 @@ fn selection_bar(state: State) -> impl View {
                         .selection
                         .with(|s| matches!(s, TableSelection::AllMatching { .. }));
                     match (count(), all) {
-                        (n, true) => format!("{n} selected, including rows not loaded yet"),
-                        (n, false) => format!("{n} selected"),
+                        (n, true) if n > 1 && Some(n) == state.total.get() => {
+                            format!("All {n} matching orders selected")
+                        }
+                        (n, _) => format!("{n} selected"),
                     }
                 })
                 .flex(1),
@@ -200,10 +205,13 @@ fn orders_table(state: State) -> Table<Order, u32> {
         state.server.get_untracked().send(move |db| match db {
             Ok(db) => {
                 let (rows, total) = db.find(&filter, &query.sort, query.offset, query.limit);
-                let _ = sender.send(Outcome::Counted(request, total));
+                let _ = sender.send(Outcome::Counted(request, Some(total)));
                 reply.page_of(rows, total);
             }
-            Err(error) => reply.fail(error),
+            Err(error) => {
+                let _ = sender.send(Outcome::Counted(request, None));
+                reply.fail(error);
+            }
         });
     });
 
@@ -218,8 +226,7 @@ fn orders_table(state: State) -> Table<Order, u32> {
             let only = move || TableSelection::Keys([id].into());
             vec![
                 MenuItem::action("Open", move |_| state.open(id)).icon(icons::EXTERNAL_LINK),
-                MenuItem::action("Edit", move |_| state.editing.set(Some(order.clone())))
-                    .icon(icons::PENCIL),
+                MenuItem::action("Edit", move |_| state.edit(order.clone())).icon(icons::PENCIL),
                 MenuItem::separator(),
                 MenuItem::action("Delete", move |_| state.deleting.set(Some(only())))
                     .icon(icons::TRASH_2)
@@ -263,11 +270,11 @@ fn columns(state: State) -> Vec<Column<Order>> {
         Column::text("Customer", |o: &Order| &o.customer_name)
             .id("customer")
             .flex(3)
-            .min_width(150),
+            .min_width(104),
         Column::text("Product", |o: &Order| &o.product)
             .id("product")
             .flex(3)
-            .min_width(150),
+            .min_width(104),
         Column::view("Status", |row: Row<Order>| {
             // The colour of a badge is fixed, so a new status builds a new one.
             switch(Memo::new(move || row.with(|o| o.status)), |status| {
@@ -287,7 +294,8 @@ fn columns(state: State) -> Vec<Column<Order>> {
 
 fn footer(state: State) -> impl View {
     text(move || match state.total.get() {
-        None => "Loading orders…".into(),
+        // The table says itself when it is loading or has failed.
+        None => String::new(),
         Some(1) => "1 order".into(),
         Some(n) => format!("{n} orders"),
     })

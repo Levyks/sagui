@@ -274,7 +274,7 @@ impl Server {
         let server = self.clone();
         std::thread::spawn(move || {
             std::thread::sleep(server.latency);
-            if server.unreliable.load(Ordering::Relaxed) && count % 4 == 0 {
+            if server.unreliable.load(Ordering::Relaxed) && count.is_multiple_of(4) {
                 job(Err(DOWN.into()));
             } else {
                 job(Ok(&mut server.db.lock().unwrap()));

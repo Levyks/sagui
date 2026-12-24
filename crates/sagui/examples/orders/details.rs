@@ -6,7 +6,8 @@ use crate::state::{Detail, State};
 use sagui::icons;
 use sagui::prelude::*;
 
-/// `in_dialog` leaves out the padding, which a dialog has of its own.
+/// `in_dialog` leaves out the heading and the padding, which a dialog has of
+/// its own.
 pub fn panel(state: State, in_dialog: bool) -> impl View {
     let padding = Insets::uniform(if in_dialog { 0.0 } else { 16.0 });
     switch(state.detail, move |detail| match detail {
@@ -20,28 +21,32 @@ pub fn panel(state: State, in_dialog: bool) -> impl View {
                 .action(button("Try again").on_click(move || state.open(id)))
                 .boxed()
         }
-        Detail::Open(order) => col![open_order(state, order)]
+        Detail::Open(order) => col![open_order(state, order, in_dialog)]
             .padding(padding)
             .stretch()
             .boxed(),
     })
 }
 
-fn open_order(state: State, order: &Order) -> impl View + use<> {
+fn open_order(state: State, order: &Order, in_dialog: bool) -> impl View + use<> {
     let edit = order.clone();
     let id = order.id;
     let date = order
         .date
         .format_localized(sagui::localization::packs::english().formats());
+    let close = move || state.detail.set(Detail::Closed);
     col![
-        row![
-            text(format!("Order #{id}")).heading(),
-            spacer(),
-            icon_button(icons::X, "Close details")
-                .quiet()
-                .on_click(move || state.detail.set(Detail::Closed)),
-        ]
-        .align(Alignment::Center),
+        show(
+            !in_dialog,
+            row![
+                text(format!("Order #{id}")).heading(),
+                spacer(),
+                icon_button(icons::X, "Close details")
+                    .quiet()
+                    .on_click(close),
+            ]
+            .align(Alignment::Center),
+        ),
         row![status_badge(order.status)],
         fact("Customer", order.customer_name.clone()),
         fact("Date", date),
@@ -62,13 +67,15 @@ fn open_order(state: State, order: &Order) -> impl View + use<> {
         row![
             button("Edit")
                 .icon(icons::PENCIL)
-                .on_click(move || state.editing.set(Some(edit.clone()))),
+                .on_click(move || state.edit(edit.clone())),
             button("Delete")
                 .danger()
                 .icon(icons::TRASH_2)
                 .on_click(move || {
                     state.deleting.set(Some(TableSelection::Keys([id].into())));
                 }),
+            spacer(),
+            show(in_dialog, button("Close").quiet().on_click(close)),
         ]
         .gap(8),
     ]

@@ -31,7 +31,12 @@ pub fn dialogs(state: State) -> impl View {
                 }
             )
             .width(440.0),
-        dialog(deleting, move || confirm_delete(state)).title("Delete orders?"),
+        dialog(deleting, move || confirm_delete(state)).title(move || {
+            match deleted_count(state) {
+                1 => "Delete order?".to_owned(),
+                _ => "Delete orders?".to_owned(),
+            }
+        }),
     ]
 }
 
@@ -65,7 +70,9 @@ fn order_form(state: State) -> impl View {
             }
             Err(error) => reply.fail(error),
         });
-    });
+    })
+    // Shows the customer of the order being edited as its value.
+    .preload();
     let current_name = old.customer_name.clone();
 
     form![
@@ -109,6 +116,12 @@ fn order_form(state: State) -> impl View {
             "Notes",
             multi_line_text_box(notes).max_length(200).rows(2, 4),
         ),
+        show(
+            move || state.save_error.with(Option::is_some),
+            text(move || state.save_error.get().unwrap_or_default())
+                .danger()
+                .wrap(),
+        ),
         dialog_buttons((
             button("Cancel").on_click(move || state.editing.set(None)),
             button(if new { "Create order" } else { "Save changes" })
@@ -145,10 +158,7 @@ fn order_form(state: State) -> impl View {
 }
 
 fn confirm_delete(state: State) -> impl View {
-    let count = state
-        .deleting
-        .with(|s| s.as_ref().map_or(0, |s| state.selected_count(s)));
-    let message = match count {
+    let message = match deleted_count(state) {
         1 => "1 order will be deleted. This cannot be undone.".to_owned(),
         n => format!("{n} orders will be deleted. This cannot be undone."),
     };
@@ -166,4 +176,10 @@ fn confirm_delete(state: State) -> impl View {
         )),
     ]
     .gap(16)
+}
+
+fn deleted_count(state: State) -> usize {
+    state
+        .deleting
+        .with(|s| s.as_ref().map_or(0, |s| state.selected_count(s)))
 }

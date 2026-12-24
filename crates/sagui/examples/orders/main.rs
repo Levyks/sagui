@@ -1,9 +1,10 @@
 //! An order management app: a remote table with server side sort, search and
 //! filters, details, forms and dialogs, and a layout that is remembered.
 //!
-//! `cargo run -p sagui --features icons --example orders`
+//! `cargo run -p sagui --features icons --example orders`. Ctrl+K lists the commands.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod commands;
 mod data;
 mod details;
 mod editor;
@@ -46,7 +47,10 @@ fn app(server: Server, store: &Store, prefs: layout::Prefs) -> impl View + use<>
     // The pane does not collapse by itself yet (`PaneDisplayMode::Auto` does
     // nothing), so a narrow window gets a collapsed one.
     let pages = breakpoints(move || shell(state).collapsed(true)).at(700.0, move || shell(state));
-    toast_host(state.notes, stack![pages, editor::dialogs(state)])
+    toast_host(
+        state.notes,
+        stack![pages, editor::dialogs(state), commands::palette(state)],
+    )
 }
 
 fn shell(state: State) -> NavigationView {
