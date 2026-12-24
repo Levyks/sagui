@@ -3,7 +3,7 @@ use super::column::Kind;
 use super::grid::{Inner, Plugin};
 use crate::engine::Engine;
 use crate::reorder::Reorder;
-use crate::row_drag::{RowDrag, Rows};
+use crate::row_drag::{RowDrag, Rows, group_of};
 use sagui_core::{
     event::{Event, Propagation},
     geometry::{Point, Rect},
@@ -68,6 +68,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Rows<K> for TableRows<'_, T, K>
     }
     fn multiple(&self) -> bool {
         self.table.model.multiple()
+    }
+    fn group(&self, row: usize) -> usize {
+        group_of(self.engine, row)
     }
     fn name(&self, row: usize) -> String {
         self.table.model.name(row).unwrap_or_default()

@@ -2,7 +2,7 @@
 use crate::engine::Engine;
 use crate::list::ListModel;
 use crate::reorder::Reorder;
-use crate::row_drag::{RowDrag, Rows};
+use crate::row_drag::{RowDrag, Rows, group_of};
 use crate::virtual_rows::VirtualRows;
 use sagui_core::{
     event::{Event, Propagation},
@@ -80,6 +80,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Rows<K> for PaneRows<'_, T, K> 
     }
     fn multiple(&self) -> bool {
         self.model.multiple()
+    }
+    fn group(&self, row: usize) -> usize {
+        group_of(self.engine, row)
     }
     fn name(&self, row: usize) -> String {
         self.model.label(row).unwrap_or_default()
