@@ -316,3 +316,95 @@ fn keys_stay_with_the_menu_bar_from_inside_a_submenu() {
     ui.type_text("q");
     assert_eq!(value.get(), "");
 }
+
+/// Presses at `at(bounds)` of the view under test, with focus in a field above it.
+fn press_beside_a_field<V: View>(
+    view: impl FnOnce() -> V + 'static,
+    at: impl FnOnce(Rect) -> Point,
+    what: &str,
+) {
+    let mut ui = app(move || col![email(), view().test_id("under")].gap(8));
+    ui.input("Email").click();
+    let field = ui.focused();
+    let bounds = ui.by_test_id("under").bounds();
+    ui.click_at(at(bounds));
+    assert_eq!(ui.focused(), field, "{what}");
+}
+
+fn many() -> Signal<Vec<u32>> {
+    signal((0..200).collect())
+}
+
+fn right_edge(b: Rect) -> Point {
+    Point::new(b.x1 - 9.0, b.y1 - 30.0)
+}
+
+fn bottom_edge(b: Rect) -> Point {
+    Point::new(b.x1 - 30.0, b.y1 - 9.0)
+}
+
+#[test]
+fn the_scroll_bars_of_data_views_leave_the_focus() {
+    press_beside_a_field(
+        || {
+            list(many(), |n: &u32| *n)
+                .format_label(|n| n.to_string())
+                .height(150.0)
+        },
+        right_edge,
+        "list",
+    );
+    let wide = || {
+        table(many(), |n: &u32| *n)
+            .columns([
+                Column::computed("A", |n: &u32| n.to_string()).width(500),
+                Column::computed("B", |n: &u32| n.to_string()).width(500),
+            ])
+            .height(150.0)
+    };
+    press_beside_a_field(wide, right_edge, "table");
+    press_beside_a_field(wide, bottom_edge, "table, across");
+}
+
+#[test]
+fn the_scroll_bars_and_gutter_of_text_areas_leave_the_focus() {
+    let long = || "a long line of text that goes on and on and on\n".repeat(100);
+    let area = move || multi_line_text_box(signal(long())).size(200.0, 120.0);
+    press_beside_a_field(area, right_edge, "text area");
+    let code = move || {
+        code_box(signal(long()))
+            .line_numbers(true)
+            .word_wrap(false)
+            .size(200.0, 120.0)
+    };
+    press_beside_a_field(code, right_edge, "code box");
+    press_beside_a_field(code, bottom_edge, "code box, across");
+    press_beside_a_field(code, |b| Point::new(b.x0 + 8.0, b.y0 + 30.0), "gutter");
+    press_beside_a_field(
+        move || {
+            code_box("fn main() {}")
+                .line_numbers(true)
+                .size(200.0, 120.0)
+        },
+        |b| Point::new(b.x0 + 8.0, b.y0 + 30.0),
+        "read-only gutter",
+    );
+}
+
+#[test]
+fn a_text_area_still_takes_the_focus_on_its_text() {
+    let mut ui = app(|| {
+        col![
+            email(),
+            code_box(signal("fn main() {}".to_string()))
+                .line_numbers(true)
+                .size(200.0, 120.0)
+                .test_id("under")
+        ]
+    });
+    ui.input("Email").click();
+    let field = ui.focused();
+    let b = ui.by_test_id("under").bounds();
+    ui.click_at(b.center());
+    assert!(ui.focused().is_some_and(|id| Some(id) != field));
+}

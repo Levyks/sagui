@@ -1192,6 +1192,9 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
     fn wants_focus_on_press(&self) -> bool {
         self.inner.wants_focus_on_press()
     }
+    fn keeps_focus_on_press(&self, pos: Point, b: Rect) -> bool {
+        self.inner.keeps_focus_on_press(pos, self.editor_rect(b))
+    }
 
     fn debug_name(&self) -> &'static str {
         self.inner.debug_name()

@@ -1030,6 +1030,10 @@ impl Widget for ListPane {
             .is_some_and(|fold| fold.leaving(child) && fold.sliding())
     }
 
+    fn keeps_focus_on_press(&self, pos: Point, _bounds: Rect) -> bool {
+        self.rows.on_scrollbar(pos)
+    }
+
     fn hit_test_overlay(&self, _: Rect, position: Point) -> bool {
         // The scrollbar, and a stuck header that covers the rows under it.
         self.rows.on_scrollbar(position)

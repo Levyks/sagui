@@ -527,6 +527,12 @@ impl UiTree {
         let focusable = self.nearest_focusable(target)?;
         let node = self.nodes.get(focusable)?;
         let widget = node.widget.as_ref()?;
+        // The scroll bar or gutter of a text field is not its text.
+        if self.focused.is_some_and(|id| id != focusable)
+            && widget.keeps_focus_on_press(self.pointer, node.bounds)
+        {
+            return None;
+        }
         if widget.ime_cursor_area(node.bounds).is_some() {
             return Some(focusable);
         }
