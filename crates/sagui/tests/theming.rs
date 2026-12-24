@@ -113,22 +113,18 @@ fn a_theme_closure_restyles_when_its_signals_change() {
 }
 
 #[test]
-fn app_theme_takes_a_base_or_a_live_source() {
+fn app_theme_takes_a_theme_a_pair_or_a_live_source() {
     let app = App::new()
         .theme(Theme::windows())
         .theme_mode(ThemeMode::Dark);
-    assert!(!app.config().theme.is_dynamic());
-    assert_eq!(app.config().theme.eval(), Theme::windows());
+    assert!(matches!(app.config().theme, ThemeSource::Fixed(t) if t == Theme::windows()));
     assert_eq!(app.config().theme_mode, ThemeMode::Dark);
     assert_eq!(App::new().config().theme_mode, ThemeMode::System);
-    assert_eq!(App::new().config().theme.eval(), Theme::indigo());
-    assert!(
-        App::new()
-            .theme(|| Theme::windows())
-            .config()
-            .theme
-            .is_dynamic()
-    );
-    let live = signal(Theme::indigo().dark());
-    assert!(App::new().theme(live).config().theme.is_dynamic());
+    assert!(matches!(App::new().config().theme, ThemeSource::Fixed(t) if t == Theme::indigo()));
+    let pair = App::new().theme((Theme::indigo(), Theme::windows().dark()));
+    assert!(matches!(pair.config().theme, ThemeSource::Pair(..)));
+    let closure = App::new().theme(Theme::windows);
+    assert!(matches!(closure.config().theme, ThemeSource::Live(_)));
+    let live = App::new().theme(signal(Theme::indigo()));
+    assert!(matches!(live.config().theme, ThemeSource::Live(_)));
 }

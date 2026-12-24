@@ -138,7 +138,7 @@ pub mod prelude {
     pub use sagui_core::style::{
         Accent, Alignment, ButtonTokens, CheckTokens, Colors, ContainerTokens, Density, Dock,
         FloatingTokens, FontFamily, FontSpec, FontWeight, InputTokens, IntoThemeSource, Metrics,
-        RowTokens, TextStyle, Theme, ThemeMode, Typography, WindowBackdrop,
+        RowTokens, TextStyle, Theme, ThemeMode, ThemeSource, Typography, WindowBackdrop,
     };
     pub use sagui_core::tree::{AnyView, props::theme_scope};
     pub use sagui_core::tree::{

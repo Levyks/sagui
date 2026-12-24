@@ -66,22 +66,25 @@ impl App {
 
     /// Sets the theme of every window. Defaults to `Theme::indigo()`.
     ///
-    /// A fixed [`Theme`](crate::style::Theme) is the base of the look:
-    /// [`theme_mode`](Self::theme_mode) picks its light or dark colours, by
-    /// default following the operating system, even when the theme passed here
-    /// is already dark.
+    /// - A [`Theme`](crate::style::Theme) follows the system's light/dark
+    ///   setting, also while running: `App::theme(Theme::windows())`.
+    /// - A theme whose mode was chosen keeps it:
+    ///   `App::theme(Theme::indigo().dark())` is dark on a light system.
+    /// - A pair follows the system and uses each theme exactly as configured:
+    ///   `App::theme((light, dark))`. The title bar follows the system here, so
+    ///   the second theme should be a dark one.
+    /// - A signal, memo or closure owns the theme: neither the system nor
+    ///   `theme_mode` changes it.
     ///
-    /// A signal, memo or closure owns the theme instead: its value is used as
-    /// is, and neither the operating system nor `theme_mode` changes it.
-    ///
-    /// The native title bar follows the `dark` flag of the theme in use.
+    /// [`theme_mode`](Self::theme_mode) overrides the first three. The native
+    /// title bar follows the `dark` flag of the theme in use.
     pub fn theme(mut self, theme: impl IntoThemeSource) -> Self {
         self.config.theme = theme.into_theme_source();
         self
     }
 
-    /// Chooses light or dark for a fixed theme. Defaults to
-    /// [`ThemeMode::System`].
+    /// Forces light or dark, even on a theme whose mode was chosen. With a pair
+    /// it picks that theme. Defaults to [`ThemeMode::System`], no override.
     pub fn theme_mode(mut self, mode: ThemeMode) -> Self {
         self.config.theme_mode = mode;
         self

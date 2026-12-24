@@ -30,16 +30,22 @@ a very dark one is lightened in dark mode.
 ## Applying it
 
 ```rust,ignore
-// Follows the operating system's light/dark setting, also while running.
+// Follows the system's light/dark setting, also while running.
 App::new().theme(Theme::windows())
 
-// Always dark.
-App::new().theme(Theme::indigo()).theme_mode(ThemeMode::Dark)
+// The mode was chosen, so it stays dark on a light system.
+App::new().theme(Theme::indigo().dark())
+
+// Follows the system, with a theme of your own for each mode.
+App::new().theme((light, dark))
+
+// Overrides whatever the theme says.
+App::new().theme(Theme::indigo()).theme_mode(ThemeMode::Light)
 
 // The application decides: a signal, memo or closure is used as is.
-let dark = signal(false);
+let night = signal(false);
 App::new().theme(move || {
-    if dark.get() {
+    if night.get() {
         Theme::indigo().dark()
     } else {
         Theme::indigo()
@@ -47,10 +53,16 @@ App::new().theme(move || {
 })
 ```
 
-With a fixed `Theme`, `theme_mode` (default `ThemeMode::System`) chooses the
-colours, even if the theme you pass is already `.dark()`. A signal or closure
-always wins over the operating system. The native title bar follows the theme's
-`dark` flag.
+| `App::theme(..)` | `ThemeMode::System` (default) | `ThemeMode::Light` / `Dark` |
+| --- | --- | --- |
+| A theme | Follows the system | That mode |
+| A theme made with `.dark()` or `.light()` | Stays as chosen | That mode |
+| `(light, dark)` | The one the system asks for | That one of the two |
+| Signal, memo or closure | Its value | Its value |
+
+Only `.dark()` and `.light()` choose a mode. The native title bar follows the
+theme's `dark` flag. With a pair it follows the system, so give a dark theme as
+the second one.
 
 `theme_scope(theme, view)` restyles one part of the window.
 
@@ -65,9 +77,15 @@ let theme = Theme::indigo().configure(|t| {
 
 Nothing is recomputed from an edit, so put `configure` last. Changing between
 light and dark (by `.dark()`, `.light()` or by following the system) loads the
-colours of that mode again, which drops colour edits; size edits stay. If you
-need your own colours in both modes, pass a closure to `App::theme` and set them
-there according to `dark`.
+colours of that mode again, which drops colour edits; size edits stay. To keep
+your own colours in both modes and still follow the system, pass a pair, which
+is used exactly as configured:
+
+```rust,ignore
+let light = Theme::indigo().configure(|t| t.colors.window = Color::from_hex(0xF4F1EA));
+let dark = Theme::indigo().dark().configure(|t| t.colors.window = Color::from_hex(0x14130F));
+App::new().theme((light, dark))
+```
 
 For one button, `.style` receives the finished style:
 

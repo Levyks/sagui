@@ -276,7 +276,7 @@ enum Preset {
 /// Start from [`Theme::indigo`] (the default) or [`Theme::windows`] and chain
 /// [`dark`](Self::dark), [`accent`](Self::accent), [`radius`](Self::radius),
 /// [`density`](Self::density) and [`configure`](Self::configure).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 pub struct Theme {
     /// Dark colours. Also sets the native title bar.
     pub dark: bool,
@@ -302,6 +302,43 @@ pub struct Theme {
     /// Light and dark colours of the chosen accent. Derived once in `accent`,
     /// so apps that never call it do not link the derivation.
     accent_colors: Option<[AccentColors; 2]>,
+    /// Set by `dark` and `light`: the app chose a mode, so a theme given to
+    /// `App::theme` no longer follows the system.
+    pinned: bool,
+}
+
+/// Compares how two themes look, not whether their mode was chosen.
+impl PartialEq for Theme {
+    fn eq(&self, other: &Self) -> bool {
+        // Destructured so that a new field cannot be forgotten.
+        let Self {
+            dark,
+            colors,
+            metrics,
+            typography,
+            button,
+            input,
+            check,
+            container,
+            row,
+            floating,
+            preset,
+            accent_colors,
+            pinned: _,
+        } = *self;
+        dark == other.dark
+            && colors == other.colors
+            && metrics == other.metrics
+            && typography == other.typography
+            && button == other.button
+            && input == other.input
+            && check == other.check
+            && container == other.container
+            && row == other.row
+            && floating == other.floating
+            && preset == other.preset
+            && accent_colors == other.accent_colors
+    }
 }
 
 impl Default for Theme {
@@ -398,18 +435,23 @@ impl Theme {
             },
             preset,
             accent_colors: None,
+            pinned: false,
         }
     }
 
-    /// The same theme with dark colours. Colour edits made with
+    /// The same theme with dark colours. Passed to `App::theme`, it stays dark
+    /// whatever the system setting is. Colour edits made with
     /// [`configure`](Self::configure) are replaced when this changes the mode.
-    pub fn dark(self) -> Self {
+    pub fn dark(mut self) -> Self {
+        self.pinned = true;
         self.mode(true)
     }
 
-    /// The same theme with light colours. Colour edits made with
+    /// The same theme with light colours. Passed to `App::theme`, it stays
+    /// light whatever the system setting is. Colour edits made with
     /// [`configure`](Self::configure) are replaced when this changes the mode.
-    pub fn light(self) -> Self {
+    pub fn light(mut self) -> Self {
+        self.pinned = true;
         self.mode(false)
     }
 
@@ -506,6 +548,10 @@ impl Theme {
     /// Changes any token by hand, for example
     /// `.configure(|t| t.button.radius = 0.0)`. Nothing is recomputed from the
     /// edit, so call it after `dark`, `light` and `accent`.
+    ///
+    /// Following the system loads the colours of the other mode, which drops
+    /// colour edits. To keep your own colours in both modes, give `App::theme`
+    /// a pair: `App::theme((light, dark))` uses each exactly as configured.
     pub fn configure(mut self, edit: impl FnOnce(&mut Self)) -> Self {
         edit(&mut self);
         self
@@ -527,10 +573,11 @@ impl Theme {
     }
 }
 
-/// Which colours a fixed theme passed to `App::theme` shows.
+/// Forces light or dark, over what the theme given to `App::theme` says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ThemeMode {
-    /// Light or dark with the operating system, following later changes.
+    /// No override. A theme follows the operating system, also while running,
+    /// unless `.dark()` or `.light()` chose its mode.
     #[default]
     System,
     /// Always light.
@@ -539,15 +586,70 @@ pub enum ThemeMode {
     Dark,
 }
 
-/// What `App::theme` accepts: a [`Theme`], or a signal, memo or closure that
-/// yields one.
+/// Where the theme of an application comes from.
+// One value per application, so the unequal variants cost nothing.
+#[allow(clippy::large_enum_variant)]
+pub enum ThemeSource {
+    /// One theme.
+    Fixed(Theme),
+    /// The theme for a light system and the one for a dark system.
+    Pair(Theme, Theme),
+    /// A signal, memo or closure that owns the theme.
+    Live(ReactiveProp<Theme>),
+}
+
+impl ThemeSource {
+    /// The theme to show. `system_dark` is `None` where the system does not say.
+    pub fn resolve(&self, mode: ThemeMode, system_dark: Option<bool>) -> Theme {
+        let forced = match mode {
+            ThemeMode::System => None,
+            ThemeMode::Light => Some(false),
+            ThemeMode::Dark => Some(true),
+        };
+        match self {
+            Self::Fixed(theme) => forced
+                .or(system_dark.filter(|_| !theme.pinned))
+                .map_or(*theme, |dark| theme.mode(dark)),
+            Self::Pair(light, dark) => {
+                if forced.or(system_dark) == Some(true) {
+                    *dark
+                } else {
+                    *light
+                }
+            }
+            Self::Live(source) => source.eval(),
+        }
+    }
+
+    /// Whether a change of the system setting changes the theme.
+    pub fn follows_os(&self, mode: ThemeMode) -> bool {
+        mode == ThemeMode::System
+            && match self {
+                Self::Fixed(theme) => !theme.pinned,
+                Self::Pair(..) => true,
+                Self::Live(_) => false,
+            }
+    }
+}
+
+/// What `App::theme` accepts: a [`Theme`], a `(light, dark)` pair of themes, or
+/// a signal, memo or closure that yields one theme.
 pub trait IntoThemeSource {
-    fn into_theme_source(self) -> ReactiveProp<Theme>;
+    fn into_theme_source(self) -> ThemeSource;
 }
 
 impl<T: IntoReactive<Theme>> IntoThemeSource for T {
-    fn into_theme_source(self) -> ReactiveProp<Theme> {
-        self.into_reactive()
+    fn into_theme_source(self) -> ThemeSource {
+        match self.into_reactive() {
+            ReactiveProp::Static(theme) => ThemeSource::Fixed(theme),
+            live => ThemeSource::Live(live),
+        }
+    }
+}
+
+impl IntoThemeSource for (Theme, Theme) {
+    fn into_theme_source(self) -> ThemeSource {
+        ThemeSource::Pair(self.0, self.1)
     }
 }
 
@@ -844,3 +946,7 @@ const WINDOWS_DARK: Colors = translucent(
 #[cfg(test)]
 #[path = "theme_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "source_tests.rs"]
+mod source_tests;

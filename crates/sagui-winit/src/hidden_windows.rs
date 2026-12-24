@@ -408,23 +408,31 @@ fn hidden_native_window_lifecycle() {
     assert!(bound.completed);
     drop(bound);
 
-    // A forced mode ignores the OS, on the trees and on the title bar.
-    let mut forced = ForcedModeCase {
-        app: WinitAppHandler::new(
-            AppConfig {
-                theme_mode: ThemeMode::Dark,
-                ..AppConfig::default()
-            },
-            Some(Box::new(|tree| Probe::Secondary.build(tree))),
-            vec![RenderBackend::Software],
-            event_loop.create_proxy(),
-        ),
-        completed: false,
-    };
-    forced.app.hidden = true;
-    event_loop.run_app_on_demand(&mut forced).unwrap();
-    assert!(forced.completed);
-    drop(forced);
+    // A forced mode, or a theme whose mode was chosen, ignores the OS, on the
+    // trees and on the title bar.
+    for config in [
+        AppConfig {
+            theme_mode: ThemeMode::Dark,
+            ..AppConfig::default()
+        },
+        AppConfig {
+            theme: Theme::indigo().dark().into_theme_source(),
+            ..AppConfig::default()
+        },
+    ] {
+        let mut forced = ForcedModeCase {
+            app: WinitAppHandler::new(
+                config,
+                Some(Box::new(|tree| Probe::Secondary.build(tree))),
+                vec![RenderBackend::Software],
+                event_loop.create_proxy(),
+            ),
+            completed: false,
+        };
+        forced.app.hidden = true;
+        event_loop.run_app_on_demand(&mut forced).unwrap();
+        assert!(forced.completed);
+    }
 
     // The tray exit callback uses this exact dispatcher route, with no OS
     // tray icon or interactive dialog needed to test shutdown.

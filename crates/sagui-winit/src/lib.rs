@@ -75,9 +75,9 @@ use sagui_core::color::Color;
 use sagui_core::event::{ClickTracker, Event, Key, Modifiers, MouseButton};
 use sagui_core::geometry::{Point, Rect, Size};
 use sagui_core::platform::{AppConfig, PlatformHost, RootBuilder, TrayIconConfig, UiDispatcher};
-use sagui_core::reactive::{ReactiveProp, ReadSignal, RwSignal};
+use sagui_core::reactive::{ReadSignal, RwSignal};
 use sagui_core::render::RenderList;
-use sagui_core::style::{ThemeMode, WindowBackdrop};
+use sagui_core::style::{ThemeMode, ThemeSource, WindowBackdrop};
 use sagui_core::touch::TouchGesture;
 use sagui_core::tree::{ExternalPopupRequest, UiTree, WindowCommand};
 #[cfg(any(
@@ -232,9 +232,8 @@ struct TrayPopupWindow {
 pub(crate) struct WinitAppHandler {
     #[cfg(test)]
     hidden: bool,
-    /// The base theme whose light or dark colours follow the OS. `None` when
-    /// the app forced a mode or supplied a live theme.
-    os_theme_base: Option<sagui_core::style::Theme>,
+    /// The app's theme while it follows the OS light/dark setting.
+    os_theme: Option<ThemeSource>,
     /// What the main window's title bar was last told, when not following the OS.
     title_dark: bool,
     pub(crate) backend_chain: Vec<RenderBackend>,
@@ -430,18 +429,14 @@ impl WinitAppHandler {
             backend_chain[0]
                 .create_text_measurer(config.font_family.as_deref(), config.font_bytes.clone()),
         );
-        let os_theme_base = match config.theme {
-            ReactiveProp::Static(base) => {
-                tree.set_theme(match config.theme_mode {
-                    ThemeMode::System => base,
-                    ThemeMode::Light => base.light(),
-                    ThemeMode::Dark => base.dark(),
-                });
-                (config.theme_mode == ThemeMode::System).then_some(base)
-            }
-            live => {
+        let os_theme = match config.theme {
+            ThemeSource::Live(live) => {
                 tree.bind_theme(live);
                 None
+            }
+            source => {
+                tree.set_theme(source.resolve(config.theme_mode, None));
+                source.follows_os(config.theme_mode).then_some(source)
             }
         };
         #[cfg(not(target_arch = "wasm32"))]
@@ -452,7 +447,7 @@ impl WinitAppHandler {
         WinitAppHandler {
             #[cfg(test)]
             hidden: false,
-            os_theme_base,
+            os_theme,
             title_dark: false,
             backend_chain,
             resolved_backend: None,
@@ -532,7 +527,7 @@ impl WinitAppHandler {
     /// Puts the OS light/dark preference on the main tree, which the other
     /// windows copy, unless the app chose a mode or its own theme.
     fn follow_os_theme(&mut self, os: Option<winit::window::Theme>) {
-        if let Some(theme) = theme_for_os(self.os_theme_base, os) {
+        if let Some(theme) = theme_for_os(self.os_theme.as_ref(), os) {
             self.tree.set_theme(theme);
         }
     }
@@ -541,7 +536,7 @@ impl WinitAppHandler {
     /// choose, which is what a theme following the OS needs: an explicit value
     /// would stop winit reporting later changes on some platforms.
     fn native_theme(&self, dark: bool) -> Option<winit::window::Theme> {
-        self.os_theme_base.is_none().then_some(if dark {
+        self.os_theme.is_none().then_some(if dark {
             winit::window::Theme::Dark
         } else {
             winit::window::Theme::Light
@@ -1821,17 +1816,13 @@ fn drain_window_commands(
     close
 }
 
-/// The theme the OS light/dark preference puts on the trees, if any: `base`
-/// in that mode, when the app follows the OS at all.
+/// The theme the OS light/dark preference puts on the trees, if any.
 fn theme_for_os(
-    base: Option<sagui_core::style::Theme>,
+    following: Option<&ThemeSource>,
     os: Option<winit::window::Theme>,
 ) -> Option<sagui_core::style::Theme> {
-    let base = base?;
-    Some(match os? {
-        winit::window::Theme::Dark => base.dark(),
-        winit::window::Theme::Light => base.light(),
-    })
+    let dark = os? == winit::window::Theme::Dark;
+    Some(following?.resolve(ThemeMode::System, Some(dark)))
 }
 
 fn map_cursor_type(c: sagui_core::tree::CursorType) -> CursorIcon {
@@ -1857,16 +1848,17 @@ fn map_cursor_type(c: sagui_core::tree::CursorType) -> CursorIcon {
 #[cfg(test)]
 mod theme_tests {
     use super::theme_for_os;
-    use sagui_core::style::{Accent, Theme};
+    use sagui_core::style::{Accent, IntoThemeSource, Theme};
     use winit::window::Theme as Os;
 
     #[test]
-    fn os_theme_applies_the_base_theme_in_that_mode() {
-        let base = Some(Theme::windows().accent(Accent::Red));
-        let dark = Some(Theme::windows().accent(Accent::Red).dark());
-        assert_eq!(theme_for_os(base, Some(Os::Dark)), dark);
-        assert_eq!(theme_for_os(base, Some(Os::Light)), base);
-        assert_eq!(theme_for_os(base, None), None);
+    fn os_theme_applies_only_while_following() {
+        let base = Theme::windows().accent(Accent::Red);
+        let source = base.into_theme_source();
+        let apply = |os| theme_for_os(Some(&source), os);
+        assert_eq!(apply(Some(Os::Dark)), Some(base.dark()));
+        assert_eq!(apply(Some(Os::Light)), Some(base));
+        assert_eq!(apply(None), None);
         assert_eq!(theme_for_os(None, Some(Os::Dark)), None);
     }
 }
