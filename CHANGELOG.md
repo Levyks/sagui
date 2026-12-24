@@ -4,6 +4,11 @@
 
 A new look and new data controls, with breaking changes. Read [Migrating from 0.4](docs/migrating-to-0.5.md) before upgrading.
 
+**Browser**
+
+- Two fingers over the canvas now zoom the page, unless the application is already using the first one.
+- The component catalog draws with Canvas 2D.
+
 **Default renderers**
 
 - `cargo add sagui` gives the best setup of each platform, through the new default feature `native`: Direct2D with GDI behind it on Windows, Canvas 2D in the browser, software on Linux and macOS. A default Windows or browser build no longer compiles the software renderer.
