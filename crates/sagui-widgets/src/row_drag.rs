@@ -13,7 +13,8 @@ use sagui_core::{
 };
 use std::{hash::Hash, rc::Rc};
 
-/// The rows of a widget, numbered from the top.
+/// The rows of a widget, numbered from the top. The defaults are those of a flat
+/// list; a tree overrides them.
 pub(crate) trait Rows<K> {
     fn len(&self) -> usize;
     fn key(&self, row: usize) -> Option<K>;
@@ -43,6 +44,52 @@ pub(crate) trait Rows<K> {
     fn choose(&mut self, row: usize);
     /// Scrolls a row into view.
     fn reveal(&mut self, row: usize);
+
+    /// The row and what goes with it: the selection, if it is part of it.
+    fn moved_with(&self, row: usize) -> Vec<usize> {
+        if self.multiple() && self.selected(row) {
+            (0..self.len()).filter(|&r| self.selected(r)).collect()
+        } else {
+            vec![row]
+        }
+    }
+    /// Where a drop at `pos` would put `moved` (ascending), if that changes
+    /// anything.
+    fn aim(&self, pos: Point, moved: &[usize]) -> Option<(usize, DropEdge)> {
+        let target = self.row_at(pos)?;
+        let edge = drop_edge(pos.y, self.rect(target)?, false);
+        order(self.len(), moved, target, edge)?;
+        Some((target, edge))
+    }
+    /// Whether this arrow with Alt moves rows.
+    fn moves_with(&self, key: Key) -> bool {
+        matches!(key, Key::Up | Key::Down)
+    }
+    /// Where that takes `moved`.
+    fn step(&self, moved: &[usize], key: Key) -> Option<(usize, DropEdge)> {
+        step(self.len(), moved, key == Key::Down)
+    }
+    /// Whether the application takes this move.
+    fn allowed(&self, _moved: &[usize], _target: usize, _edge: DropEdge) -> bool {
+        true
+    }
+    /// What to say of a move, if the rows now show it: `at` is where the moved
+    /// ones are, in the order reported.
+    fn outcome(
+        &self,
+        words: &MoveWords,
+        at: &[Option<usize>],
+        target: Option<usize>,
+        edge: DropEdge,
+        name: &str,
+    ) -> Option<String> {
+        let first = landed(at, target, edge)?;
+        Some(words.moved(name, at.len(), first + 1, self.len()))
+    }
+    /// Keeps a row that has just moved in view.
+    fn follow(&mut self, row: usize, _edge: DropEdge) {
+        self.reveal(row);
+    }
 }
 
 /// The rows being dragged. `owner` keeps one widget from taking another's.
@@ -68,7 +115,7 @@ pub(crate) struct RowDrag<K> {
     awaiting: Option<Awaiting<K>>,
     say: Option<String>,
     /// The first of the rows that just arrived, to scroll to.
-    follow: Option<K>,
+    follow: Option<(K, DropEdge)>,
     /// A selected row was pressed: a release without a drag clicks it.
     clicked: Option<K>,
     dragging: bool,
@@ -93,22 +140,13 @@ impl<K: Clone + Eq + Hash + 'static> RowDrag<K> {
         self.words.localize(localization);
     }
 
-    /// The row and what goes with it: the selection, if it is part of it.
-    fn with(rows: &dyn Rows<K>, row: usize) -> Vec<usize> {
-        if rows.multiple() && rows.selected(row) {
-            (0..rows.len()).filter(|&r| rows.selected(r)).collect()
-        } else {
-            vec![row]
-        }
-    }
-
     /// Starts a drag from the row at `pos`. Returns it.
     fn pick_up(&mut self, rows: &dyn Rows<K>, cx: &mut Cx<'_>, pos: Point) -> Option<usize> {
         if !rows.movable() {
             return None;
         }
         let row = rows.grip(pos)?;
-        let moved = Self::with(rows, row);
+        let moved = rows.moved_with(row);
         let keys: Vec<K> = moved.iter().filter_map(|&r| rows.key(r)).collect();
         let mut label = rows.name(row);
         match keys.len() {
@@ -144,10 +182,9 @@ impl<K: Clone + Eq + Hash + 'static> RowDrag<K> {
         let held = drag.data.get::<Held<K>>()?;
         let mut moved: Vec<usize> = held.keys.iter().filter_map(|k| rows.position(k)).collect();
         moved.sort_unstable();
-        let target = rows.row_at(drag.pos)?;
-        let edge = drop_edge(drag.pos.y, rows.rect(target)?, false);
-        order(rows.len(), &moved, target, edge)?;
-        Some((moved, target, edge))
+        let (target, edge) = rows.aim(drag.pos, &moved)?;
+        rows.allowed(&moved, target, edge)
+            .then_some((moved, target, edge))
     }
 
     /// Reports a move to the application.
@@ -264,16 +301,20 @@ impl<K: Clone + Eq + Hash + 'static> RowDrag<K> {
                 }
                 Some(Propagation::Stop)
             }
-            Event::KeyDown {
-                key: key @ (Key::Up | Key::Down),
-                modifiers,
-            } if *modifiers == Modifiers::ALT && state.contains(NodeFlags::FOCUSED) => {
+            Event::KeyDown { key, modifiers }
+                if *modifiers == Modifiers::ALT
+                    && state.contains(NodeFlags::FOCUSED)
+                    && rows.moves_with(*key) =>
+            {
                 let cursor = rows.cursor()?;
                 if !rows.movable() {
                     return None;
                 }
-                let moved = Self::with(rows, cursor);
-                if let Some((target, edge)) = step(rows.len(), &moved, *key == Key::Down) {
+                let moved = rows.moved_with(cursor);
+                if let Some((target, edge)) = rows
+                    .step(&moved, *key)
+                    .filter(|&(target, edge)| rows.allowed(&moved, target, edge))
+                {
                     self.report(rows, cx, &moved, target, edge);
                 }
                 Some(Propagation::Stop)
@@ -295,12 +336,10 @@ impl<K: Clone + Eq + Hash + 'static> RowDrag<K> {
             return;
         };
         let at: Vec<_> = wait.moved.iter().map(|k| rows.position(k)).collect();
-        if let Some(first) = landed(&at, rows.position(&wait.target), wait.edge) {
-            self.say = Some(
-                self.words
-                    .moved(&wait.name, at.len(), first + 1, rows.len()),
-            );
-            self.follow = wait.moved.into_iter().next();
+        let target = rows.position(&wait.target);
+        self.say = rows.outcome(&self.words, &at, target, wait.edge, &wait.name);
+        if self.say.is_some() {
+            self.follow = wait.moved.into_iter().next().map(|key| (key, wait.edge));
         }
     }
 
@@ -312,8 +351,10 @@ impl<K: Clone + Eq + Hash + 'static> RowDrag<K> {
     /// Once the widget has laid the new rows out: keeps the moved ones in view and
     /// says where they went.
     pub fn settle(&mut self, rows: &mut dyn Rows<K>, cx: &mut Cx<'_>) {
-        if let Some(row) = self.follow.take().and_then(|key| rows.position(&key)) {
-            rows.reveal(row);
+        if let Some((key, edge)) = self.follow.take()
+            && let Some(row) = rows.position(&key)
+        {
+            rows.follow(row, edge);
             cx.request_layout();
         }
         if let Some(say) = self.say.take() {

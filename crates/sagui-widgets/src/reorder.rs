@@ -111,7 +111,6 @@ pub(crate) fn step(len: usize, moved: &[usize], forward: bool) -> Option<(usize,
 }
 
 /// A keyboard move of one tree node.
-#[allow(dead_code)] // For the tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TreeStep {
     Up,
@@ -123,7 +122,6 @@ pub(crate) enum TreeStep {
 }
 
 /// Where `step` takes node `at`, among `len` nodes numbered in preorder.
-#[allow(dead_code)] // For the tree.
 pub(crate) fn tree_step(
     len: usize,
     at: usize,
@@ -140,7 +138,6 @@ pub(crate) fn tree_step(
 }
 
 /// Whether `node` is one of `moved` or under one, where nothing may be dropped.
-#[allow(dead_code)] // For the tree.
 pub(crate) fn within(
     node: usize,
     moved: &[usize],
@@ -155,6 +152,8 @@ pub(crate) struct MoveWords {
     one: String,
     many: String,
     unnamed: String,
+    into: String,
+    many_into: String,
 }
 
 impl MoveWords {
@@ -164,6 +163,26 @@ impl MoveWords {
         self.unnamed = localization
             .message(Message::ReorderMovedUnnamed)
             .to_owned();
+        self.into = localization.message(Message::ReorderMovedInto).to_owned();
+        self.many_into = localization
+            .message(Message::ReorderMovedManyInto)
+            .to_owned();
+    }
+
+    /// For a move into another item, in a tree.
+    pub(crate) fn moved_into(&self, name: &str, count: usize, target: &str) -> String {
+        let template = if count == 1 {
+            &self.into
+        } else {
+            &self.many_into
+        };
+        // The target last, so that braces in a name are left as they are.
+        let (before, after) = template.split_once("{target}").unwrap_or((template, ""));
+        let fill = |part: &str| {
+            part.replace("{count}", &count.to_string())
+                .replace("{name}", name)
+        };
+        format!("{}{target}{}", fill(before), fill(after))
     }
 
     /// `position` counts from one. `name` is used when a single item moved, and

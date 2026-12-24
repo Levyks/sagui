@@ -87,7 +87,7 @@ make that zone cover the whole window.
 
 ## Reordering
 
-`on_reorder` lets the user move items. Tabs, tables and lists have it.
+`on_reorder` lets the user move items. Tabs, tables, lists and trees have it.
 
 ```rust,ignore
 keyed_tabs(rows, selected, key, title, page)
@@ -132,6 +132,26 @@ and side are those on screen.
 Lists work the same way, with the same keys and `.reorder_in_any_view`, and do not
 move rows while filtered to fewer of them, grouped or remote. A list of your own views
 with no `.label` announces "the item" for a single one. Dropdowns do not reorder.
+
+Trees also take drops *into* a node (`DropEdge::Into`): on branches, or on any node
+when `.can_drop` is set, which then decides every move.
+
+```rust,ignore
+tree(folders, |f| f.id)
+    .children(|f| &f.children)
+    .label(|f| &f.name)
+    .can_drop(move |moved| moved.edge != DropEdge::Into || is_folder(moved.target))
+    .on_reorder(move |moved| move_folders(folders, moved))
+```
+
+A node never goes into itself or under itself. A selection moves as its topmost nodes,
+since each takes what is under it. Just below an open folder is the first place inside
+it. Keys: Alt+Up and Alt+Down among siblings, Alt+Right into the sibling above and
+Alt+Left out, after the parent. After a move into a closed folder, it opens. A tree
+does not move nodes while a filter hides some, or when its source is remote.
+`Reorder::apply` is for flat lists: a tree's data is nested, so apply the move yourself.
+Children fetched by `load_children` are not part of your data, and a move among them
+that only the loader knows of is not announced until the tree is given new items.
 
 Screen readers are told the new position, in the app's language, once the list shows
 it. A move your code ignores says nothing.

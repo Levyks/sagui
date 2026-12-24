@@ -45,6 +45,9 @@ pub(super) trait TreeItems {
     /// Where the item at `old` before the last walk is now.
     fn moved(&self, old: usize) -> Option<usize>;
     fn position(&self, key: RowKey<'_>) -> Option<usize>;
+    /// The key of an item, and where a key is, for reordering.
+    fn key_ref(&self, i: usize) -> Option<&dyn std::any::Any>;
+    fn index_of(&self, key: &dyn std::any::Any) -> Option<usize>;
 
     fn expanded_revision(&self) -> u64;
     fn with_expanded(&self, f: &mut OpenReader<'_>);
@@ -255,6 +258,12 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
     }
     fn position(&self, key: RowKey<'_>) -> Option<usize> {
         self.index.get(key.get::<K>()?).copied()
+    }
+    fn key_ref(&self, i: usize) -> Option<&dyn std::any::Any> {
+        Some(self.key(i)?)
+    }
+    fn index_of(&self, key: &dyn std::any::Any) -> Option<usize> {
+        self.index.get(key.downcast_ref::<K>()?).copied()
     }
 
     fn expanded_revision(&self) -> u64 {
