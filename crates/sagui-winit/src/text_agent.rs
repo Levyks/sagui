@@ -3,13 +3,18 @@
 //! a form field. So a hidden one stands next to the canvas and has the keyboard
 //! while a text field of the application has the focus.
 //!
+//! The field holds the text around the application's caret ([`Mirror`]), so that the
+//! keyboard can suggest, correct and delete in it. What it does there reaches the
+//! application as [`Event::ReplaceText`], and the field is written again only when
+//! the application's text or selection differs from it.
+//!
 //! Keys go on to the canvas as they came, so winit handles them as it always has.
-//! Only what arrives without a key, text and edits, is translated here.
 
+use crate::mirror::{Mirror, byte_at, units_at};
 use sagui_core::event::{Event, ImeEvent};
 use sagui_core::geometry::{Point, Rect};
 use sagui_core::id::NodeId;
-use sagui_core::tree::{TextInputKind, UiTree};
+use sagui_core::tree::{TextInputKind, TextInputState, UiTree};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
@@ -19,9 +24,8 @@ use web_sys::{
     KeyboardEvent, KeyboardEventInit, MouseEvent,
 };
 
-/// What a hidden field always holds, so that a keyboard has something to delete and
-/// reports Backspace. It is never the text of the application's field, which the
-/// keyboard therefore cannot see, correct or keep.
+/// What the field holds where the text is not mirrored, a password or a widget that
+/// does not give its text: something to delete, so that the keyboard says Backspace.
 const FILLER: &str = "  ";
 
 /// How far a finger may move and still have tapped, as in `sagui_core::touch`.
@@ -42,6 +46,10 @@ struct Shared {
     taken: Cell<bool>,
     /// The focus is moving between our own elements.
     quiet: Cell<bool>,
+    /// What the focused field holds, `None` while that is [`FILLER`].
+    mirror: RefCell<Option<Mirror>>,
+    /// The text the keyboard is composing.
+    composed: RefCell<String>,
     /// The last press was the middle button's, which is not for typing.
     middle: Cell<bool>,
 }
@@ -86,6 +94,35 @@ pub(crate) fn keep_page_still(canvas: &HtmlCanvasElement) {
     set(canvas, "focus", still_focus(canvas));
 }
 
+/// Tells the on-screen keyboard what it is typing into.
+fn describe(field: &HtmlElement, kind: TextInputKind) {
+    let multiline = matches!(kind, TextInputKind::Multiline | TextInputKind::Code);
+    let words = matches!(kind, TextInputKind::Text | TextInputKind::Multiline);
+    for (name, value) in [
+        (
+            "inputmode",
+            if kind == TextInputKind::Decimal {
+                "decimal"
+            } else {
+                "text"
+            },
+        ),
+        ("enterkeyhint", if multiline { "enter" } else { "done" }),
+        ("autocorrect", if words { "on" } else { "off" }),
+        // A line may hold a name or an address; prose starts sentences.
+        (
+            "autocapitalize",
+            if kind == TextInputKind::Multiline {
+                "sentences"
+            } else {
+                "off"
+            },
+        ),
+    ] {
+        let _ = field.set_attribute(name, value);
+    }
+}
+
 fn focused(element: &Element) -> bool {
     element.matches(":focus").unwrap_or(false)
 }
@@ -106,14 +143,81 @@ impl Shared {
         (self.wake)();
     }
 
-    fn reset(&self, field: &HtmlElement) {
-        set(field, "value", FILLER);
-        let end = wasm_bindgen::JsValue::from(FILLER.len() as u32);
+    fn write(&self, field: &HtmlElement, value: &str, (anchor, caret): (usize, usize)) {
+        if self.value(field) != value {
+            set(field, "value", value);
+        }
+        let from = units_at(value, anchor.min(caret));
+        let to = units_at(value, anchor.max(caret));
+        let direction = if caret < anchor {
+            "backward"
+        } else {
+            "forward"
+        };
         if let Ok(select) = js_sys::Reflect::get(field, &"setSelectionRange".into())
             && let Some(select) = select.dyn_ref::<js_sys::Function>()
         {
-            let _ = select.call2(field, &end, &end);
+            let _ = select.call3(field, &from.into(), &to.into(), &direction.into());
         }
+    }
+
+    fn reset(&self, field: &HtmlElement) {
+        let end = FILLER.len();
+        self.write(field, FILLER, (end, end));
+    }
+
+    fn property(field: &HtmlElement, name: &str) -> wasm_bindgen::JsValue {
+        js_sys::Reflect::get(field, &name.into()).unwrap_or_default()
+    }
+
+    fn value(&self, field: &HtmlElement) -> String {
+        Self::property(field, "value")
+            .as_string()
+            .unwrap_or_default()
+    }
+
+    /// Anchor and caret of `field`, in bytes of its `value`.
+    fn selection(field: &HtmlElement, value: &str) -> (usize, usize) {
+        let at = |name| {
+            let units = Self::property(field, name).as_f64().unwrap_or_default();
+            byte_at(value, units as u32)
+        };
+        let (from, to) = (at("selectionStart"), at("selectionEnd"));
+        if Self::property(field, "selectionDirection")
+            .as_string()
+            .as_deref()
+            == Some("backward")
+        {
+            (to, from)
+        } else {
+            (from, to)
+        }
+    }
+
+    /// Tells the application what the keyboard did to a mirrored field, if that is
+    /// the kind the field is. `always` also reports an unchanged field, for the
+    /// sake of the composition's underline.
+    fn report(&self, field: &HtmlElement, always: bool) -> bool {
+        let value = self.value(field);
+        let selection = Self::selection(field, &value);
+        let event = {
+            let mut mirror = self.mirror.borrow_mut();
+            let Some(mirror) = mirror.as_mut() else {
+                return false;
+            };
+            if !always && (mirror.value != value || mirror.selection == selection) {
+                return true;
+            }
+            let edit = mirror.change(value, selection);
+            Event::ReplaceText {
+                range: edit.range,
+                text: edit.text,
+                selection: edit.selection,
+                composing: mirror.composing(&self.composed.borrow()),
+            }
+        };
+        self.push(event);
+        true
     }
 
     /// Sends the canvas a key event, which winit handles like the browser's own.
@@ -185,6 +289,15 @@ impl Shared {
         if event.is_composing() || kind.contains("Composition") {
             return;
         }
+        // What is a key to the application stays one. The rest happens in a mirrored
+        // field, and is reported from there.
+        let key = matches!(
+            kind.as_str(),
+            "insertLineBreak" | "insertParagraph" | "historyUndo" | "historyRedo"
+        );
+        if !key && self.mirror.borrow().is_some() {
+            return;
+        }
         match kind.as_str() {
             "insertLineBreak" | "insertParagraph" => self.stroke("Enter", false, false),
             "deleteContentBackward" => self.stroke("Backspace", false, false),
@@ -219,16 +332,16 @@ impl Shared {
     /// Something changed the field after all: an edit that could not be prevented,
     /// the end of a composition, or text filled in without `beforeinput`.
     fn input(&self, field: &HtmlElement, event: &web_sys::Event) {
+        if self.quiet.get() || self.report(field, true) {
+            return;
+        }
         let input = event.dyn_ref::<InputEvent>();
         if self.composing.get() || input.is_some_and(InputEvent::is_composing) {
             return;
         }
         let composed = input.is_some_and(|i| i.input_type().contains("Composition"));
         if !self.taken.replace(false) && !composed {
-            let value = js_sys::Reflect::get(field, &"value".into())
-                .ok()
-                .and_then(|value| value.as_string())
-                .unwrap_or_default();
+            let value = self.value(field);
             let text = value.strip_prefix(FILLER).unwrap_or(&value);
             if !text.is_empty() && !FILLER.starts_with(text) {
                 self.push(Event::TextInput(text.to_owned()));
@@ -238,11 +351,20 @@ impl Shared {
     }
 
     fn composition(&self, field: &HtmlElement, event: &CompositionEvent) {
+        if self.quiet.get() {
+            return;
+        }
         let text = event.data().unwrap_or_default();
+        let mirrored = self.mirror.borrow().is_some();
         match event.type_().as_str() {
             "compositionstart" => {
                 self.composing.set(true);
                 self.dropped.set(false);
+                return;
+            }
+            "compositionupdate" if mirrored => {
+                // The `input` that follows reports it.
+                *self.composed.borrow_mut() = text;
                 return;
             }
             "compositionupdate" => {
@@ -252,6 +374,10 @@ impl Shared {
             _ => {}
         }
         self.composing.set(false);
+        self.composed.borrow_mut().clear();
+        if self.report(field, true) {
+            return;
+        }
         if !self.dropped.replace(false) {
             self.push(Event::Ime(ImeEvent::Preedit {
                 text: String::new(),
@@ -283,6 +409,7 @@ impl TextAgent {
                 ("autocorrect", "off"),
                 ("autocapitalize", "off"),
                 ("spellcheck", "false"),
+                ("wrap", "off"),
             ] {
                 field.set_attribute(name, value).ok()?;
             }
@@ -311,6 +438,8 @@ impl TextAgent {
             dropped: Cell::new(false),
             taken: Cell::new(false),
             quiet: Cell::new(false),
+            mirror: RefCell::default(),
+            composed: RefCell::default(),
             middle: Cell::new(false),
         });
         let mut agent = Self {
@@ -378,6 +507,13 @@ impl TextAgent {
             let (holder, own) = (shared.clone(), field.clone());
             agent.listen(field, "input", false, move |event| {
                 holder.input(&own, &event);
+            });
+            // The keyboard moved the caret, as by a swipe on its space bar.
+            let (holder, own) = (shared.clone(), field.clone());
+            agent.listen(field, "selectionchange", false, move |_| {
+                if !holder.quiet.get() && !holder.composing.get() && focused(&own) {
+                    holder.report(&own, false);
+                }
             });
             for kind in ["compositionstart", "compositionupdate", "compositionend"] {
                 let (holder, own) = (shared.clone(), field.clone());
@@ -462,31 +598,63 @@ impl TextAgent {
         let moved_on = self.node != tree.focused();
         self.node = tree.focused();
         if held.as_ref() != Some(&field) || self.kind != kind {
-            let multiline = matches!(kind, TextInputKind::Multiline | TextInputKind::Code);
-            let decimal = kind == TextInputKind::Decimal;
-            let _ = field.set_attribute("inputmode", if decimal { "decimal" } else { "text" });
-            let _ = field.set_attribute("enterkeyhint", if multiline { "enter" } else { "done" });
+            describe(&field, kind);
         }
-        let composing_elsewhere = moved_on && self.shared.composing.get();
+        let state = (kind != TextInputKind::Password)
+            .then(|| tree.text_input_state())
+            .flatten();
+        let stale = match (&*self.shared.mirror.borrow(), state) {
+            (Some(mirror), Some(state)) => !mirror.agrees(state),
+            (None, None) => false,
+            _ => true,
+        };
+        let held_here = held.as_ref() == Some(&field);
+        // The keyboard's word is given up when the application moved on, or changed
+        // or refused what was composed.
+        let give_up = self.shared.composing.get() && (moved_on || stale);
         // A keyboard reads how it should look when its field gets the focus.
-        let again =
-            held.as_ref() == Some(&field) && (reopen || composing_elsewhere || self.kind != kind);
+        let again = held_here && (reopen || give_up || self.kind != kind);
         self.kind = kind;
-        if again || held.as_ref() != Some(&field) {
-            self.shared.dropped.set(composing_elsewhere);
+        if again || !held_here {
+            self.shared.dropped.set(give_up);
             self.shared.quiet.set(true);
             if again {
                 let _ = field.blur();
             }
-            self.shared.reset(&field);
+            if give_up {
+                self.shared.composing.set(false);
+                self.shared.composed.borrow_mut().clear();
+                if let Some(state) = state {
+                    let caret = state.selection.1;
+                    self.shared.push(Event::ReplaceText {
+                        range: caret..caret,
+                        text: String::new(),
+                        selection: state.selection,
+                        composing: None,
+                    });
+                }
+            }
+            self.fill(&field, state);
             // A browser that moves the page for the focused field must find it at
             // the caret already.
             self.place = None;
             self.place(&field, area);
             let _ = still_focus(&field).call0(&field);
             self.shared.quiet.set(false);
+        } else if stale {
+            self.fill(&field, state);
         }
         self.place(&field, area);
+    }
+
+    /// Writes the field anew: the text around the caret, or the filler.
+    fn fill(&self, field: &HtmlElement, state: Option<TextInputState<'_>>) {
+        let mirror = state.map(Mirror::of);
+        match &mirror {
+            Some(mirror) => self.shared.write(field, &mirror.value, mirror.selection),
+            None => self.shared.reset(field),
+        }
+        *self.shared.mirror.borrow_mut() = mirror;
     }
 
     /// Puts the field at the caret, where an input method shows its candidates,

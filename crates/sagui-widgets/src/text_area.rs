@@ -21,6 +21,7 @@ use sagui_core::localization::Localization;
 use sagui_core::reactive::{self, Binding, ReactiveProp};
 use sagui_core::render::PaintCx;
 use sagui_core::style::{FontFamily, FontSpec, FontWeight, Theme};
+use sagui_core::tree::TextInputState;
 use sagui_core::tree::{CursorType, Cx, NodeFlags, TextInputKind, TreeLayoutCx, UiTree, Widget};
 
 use std::cell::Cell;
@@ -931,6 +932,17 @@ impl TextAreaWidget {
                 let outcome = self.buf.handle_ime(ime, policy);
                 self.finish(cx, bounds, outcome)
             }
+            Event::ReplaceText {
+                range,
+                text,
+                selection,
+                composing,
+            } if focused => {
+                let outcome =
+                    self.buf
+                        .replace_text(policy, range, text, *selection, composing.as_ref());
+                self.finish(cx, bounds, outcome)
+            }
             Event::KeyDown { key, modifiers } if focused => match command_for(*key, *modifiers) {
                 Some(command) => self.execute(cx, bounds, command),
                 None => Propagation::Continue,
@@ -1233,6 +1245,10 @@ impl Widget for TextAreaWidget {
 
     fn ime_cursor_area(&self, bounds: Rect) -> Option<Rect> {
         (!self.read_only).then(|| self.caret_rect(bounds))
+    }
+
+    fn text_input_state(&self) -> Option<TextInputState<'_>> {
+        (!self.read_only).then(|| self.buf.input_state())
     }
 
     fn text_input_kind(&self) -> TextInputKind {

@@ -9,6 +9,7 @@ use sagui_core::reactive::{
     self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal, ValidationError, signal,
 };
 use sagui_core::render::PaintCx;
+use sagui_core::tree::TextInputState;
 use sagui_core::tree::{
     CursorType, Cx, NodeFlags, ReactiveInvalidation, TextInputKind, TreeLayoutCx, UiTree, View,
     Widget,
@@ -759,6 +760,10 @@ impl Widget for NumericWidget {
 
     fn ime_cursor_area(&self, bounds: Rect) -> Option<Rect> {
         (!self.editor.read_only).then(|| self.editor.caret_rect(bounds))
+    }
+
+    fn text_input_state(&self) -> Option<TextInputState<'_>> {
+        self.editor.input_state()
     }
 
     fn text_input_kind(&self) -> TextInputKind {

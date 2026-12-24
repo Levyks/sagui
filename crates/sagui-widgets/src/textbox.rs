@@ -11,6 +11,7 @@ use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal, signal};
 use sagui_core::render::PaintCx;
+use sagui_core::tree::TextInputState;
 use sagui_core::tree::{
     CursorType, Cx, NodeFlags, ReactiveInvalidation, TextInputKind, TreeLayoutCx, UiTree, View,
     Widget,
@@ -513,6 +514,11 @@ impl Widget for TextBoxWidget {
 
     fn ime_cursor_area(&self, bounds: Rect) -> Option<Rect> {
         (!self.editor.read_only).then(|| self.editor.caret_rect(bounds))
+    }
+
+    fn text_input_state(&self) -> Option<TextInputState<'_>> {
+        // A password is not handed to the keyboard.
+        self.editor.input_state().filter(|_| self.secret.is_none())
     }
 
     fn text_input_kind(&self) -> TextInputKind {

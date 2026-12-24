@@ -7,6 +7,7 @@ use crate::{
 };
 use rustc_hash::FxHashSet;
 use sagui_core::tree::TextInputKind;
+use sagui_core::tree::TextInputState;
 use sagui_core::{
     event::{Event, ImeEvent, Key, Propagation},
     geometry::Insets,
@@ -1534,6 +1535,9 @@ impl<I: Widget + ?Sized> Widget for InputControl<I> {
     }
     fn text_input_kind(&self) -> TextInputKind {
         self.inner.text_input_kind()
+    }
+    fn text_input_state(&self) -> Option<TextInputState<'_>> {
+        self.inner.text_input_state()
     }
     fn paint_bounds(&self, bounds: Rect) -> Rect {
         let own = self.inner.paint_bounds(self.editor_rect(bounds));

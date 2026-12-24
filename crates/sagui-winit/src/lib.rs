@@ -21,6 +21,8 @@ mod files;
 #[cfg(all(test, windows, feature = "sw"))]
 mod hidden_windows;
 mod input;
+#[cfg(any(target_arch = "wasm32", test))]
+mod mirror;
 mod motion;
 mod secondary;
 #[cfg(target_arch = "wasm32")]

@@ -247,7 +247,10 @@ impl UiTree {
                 self.route_key(event, key, modifiers);
                 self.in_key_event = false;
             }
-            Event::KeyUp { .. } | Event::TextInput(_) | Event::Ime(_) => {
+            Event::KeyUp { .. }
+            | Event::TextInput(_)
+            | Event::Ime(_)
+            | Event::ReplaceText { .. } => {
                 let start = self.menu_owner().or(self.focused).or(self.root);
                 if let Some(start) = start {
                     self.bubble_event(start, event);

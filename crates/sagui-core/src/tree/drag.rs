@@ -453,7 +453,8 @@ impl Gesture for Session {
             | Event::KeyDown { .. }
             | Event::KeyUp { .. }
             | Event::TextInput(_)
-            | Event::Ime(_) => Step::Used,
+            | Event::Ime(_)
+            | Event::ReplaceText { .. } => Step::Used,
             _ => Step::Pass,
         }
     }
