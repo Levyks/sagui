@@ -28,6 +28,7 @@ use sagui_core::{
 };
 use smallvec::{SmallVec, smallvec};
 use std::{
+    any::Any,
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::{Rc, Weak},
@@ -864,23 +865,20 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
             UNMARKED.set(true);
         }
         let locale = tree.language_tag().map(|_| tree.localization().clone());
-        let mut control = self.wrap(locale, binding, inner);
-        let registration = current().map(|form| control.join(&form, false));
-        let node = control.node.clone();
-        let id = tree.insert_widget(control, children);
-        node.set(id);
-        if let Some(registration) = registration {
-            registration.id.set(Some(id));
-        }
-        id
+        let inner: Box<dyn Widget> = Box::new(inner);
+        let control = self.wrap(locale, binding, inner);
+        place(tree, control, children)
     }
 
-    fn wrap<W: Widget>(
+    /// What depends on the value's type: the rules, the asynchronous check and
+    /// the handlers. Everything the control does with them it does through
+    /// [`Value`], so that it exists once.
+    fn wrap<I: Widget + ?Sized>(
         mut self,
         locale: Option<Localization>,
         binding: Binding<T>,
-        inner: W,
-    ) -> InputControl<T, W> {
+        inner: Box<I>,
+    ) -> InputControl<I> {
         let bound_error = binding.error_signal();
         let validators = std::mem::take(&mut self.validator);
         let explicit = Rc::new(self.error.take());
@@ -917,13 +915,29 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
             }
         };
         let touched = self.touched.take().unwrap_or_else(|| signal(false));
+        let value = Box::new(Model {
+            binding,
+            change: self.change.take(),
+            missing: self.missing.take(),
+        });
         InputControl {
             node: Rc::new(Cell::new(NodeId::default())),
             locale,
             editor_height: None,
             inner,
-            binding,
-            options: self,
+            value,
+            options: Shown {
+                label: self.label,
+                hint: self.hint,
+                submit: self.submit,
+                counter: self.counter,
+                report: self.report,
+                invalid: self.invalid,
+                required: self.required,
+                custom: self.custom,
+                focus: self.focus,
+                natural_height: self.natural_height,
+            },
             touched,
             app_error,
             registration: None,
@@ -948,17 +962,104 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
     }
 }
 
+/// Puts a wrapped editor in the tree and in the form being built.
+fn place(
+    tree: &mut UiTree,
+    mut control: InputControl<dyn Widget>,
+    children: SmallVec<[NodeId; 8]>,
+) -> NodeId {
+    let registration = current().map(|form| control.join(&form, false));
+    let node = control.node.clone();
+    let id = tree.insert_widget(control, children);
+    node.set(id);
+    if let Some(registration) = registration {
+        registration.id.set(Some(id));
+    }
+    id
+}
+
+/// Whether the value differs from what it was, and putting that back.
+type Baseline = (Box<dyn Fn() -> bool>, Box<dyn Fn()>);
+
+/// A value as it was, to tell later whether it changed.
+type Snapshot = Box<dyn Any>;
+
+/// The bound value and what needs its type.
+trait Value {
+    fn snapshot(&self) -> Snapshot;
+    fn differs(&self, old: &dyn Any) -> bool;
+    fn has_change(&self) -> bool;
+    /// Calls the change handler with the value.
+    fn change(&mut self, cx: &mut Cx<'_>);
+    /// Whether the value is what the required rule asks for.
+    fn missing(&self) -> bool;
+    /// Against the value of this moment.
+    fn baseline(&self) -> Baseline;
+}
+
+struct Model<T: 'static> {
+    binding: Binding<T>,
+    change: Option<Change<T>>,
+    missing: Option<Missing<T>>,
+}
+
+impl<T: Clone + PartialEq + 'static> Value for Model<T> {
+    fn snapshot(&self) -> Snapshot {
+        Box::new(self.binding.get())
+    }
+    fn differs(&self, old: &dyn Any) -> bool {
+        old.downcast_ref::<T>()
+            .is_some_and(|old| self.binding.with(|new| new != old))
+    }
+    fn has_change(&self) -> bool {
+        self.change.is_some()
+    }
+    fn change(&mut self, cx: &mut Cx<'_>) {
+        if let Some(change) = &mut self.change {
+            change(self.binding.get(), cx);
+        }
+    }
+    fn missing(&self) -> bool {
+        self.missing
+            .as_ref()
+            .is_some_and(|missing| self.binding.with(|value| missing(value)))
+    }
+    fn baseline(&self) -> Baseline {
+        let initial = reactive::untracked(|| self.binding.get());
+        let (dirty, reset) = (self.binding.clone(), self.binding.clone());
+        let baseline = initial.clone();
+        (
+            Box::new(move || dirty.with(|v| *v != baseline)),
+            Box::new(move || reset.set(initial.clone())),
+        )
+    }
+}
+
+/// What of [`InputOptions`] the control keeps: none of it needs the value.
+struct Shown {
+    label: Option<TextSource>,
+    hint: Option<TextSource>,
+    submit: Option<Submit>,
+    counter: Option<TextSource>,
+    report: Option<RwSignal<bool>>,
+    invalid: Option<Rc<Cell<bool>>>,
+    required: bool,
+    custom: bool,
+    focus: Option<NodeRef>,
+    natural_height: bool,
+}
+
 /// Decorate the actual leaf. Its node ID, focus, hit testing and semantics
 /// remain on the editor whether or not a caption is present.
-struct InputControl<T: 'static, W> {
+struct InputControl<I: ?Sized> {
     /// This widget's node, to ask the tree how its height was set.
     node: Rc<Cell<NodeId>>,
     locale: Option<Localization>,
     /// Height of a single-line editor. `None` fills the node.
     editor_height: Option<f64>,
-    inner: W,
-    binding: Binding<T>,
-    options: InputOptions<T>,
+    inner: Box<I>,
+    value: Box<dyn Value>,
+    options: Shown,
     touched: RwSignal<bool>,
     /// The error the application sets, apart from what the rules find.
     app_error: Rc<Option<ReactiveProp<Option<ValidationError>>>>,
@@ -978,7 +1079,7 @@ struct InputControl<T: 'static, W> {
     label_width: f64,
     counter_width: f64,
     composing: bool,
-    preedit_base: Option<T>,
+    preedit_base: Option<Snapshot>,
     pending_change: bool,
     top: f64,
     bottom: f64,
@@ -1016,19 +1117,16 @@ fn wrap(text: &str, width: f64, measure: impl Fn(&str) -> f64) -> Vec<String> {
     lines
 }
 
-impl<T: Clone + PartialEq, W: Widget> InputControl<T, W> {
+impl<I: Widget + ?Sized> InputControl<I> {
     fn join(&mut self, form: &FormState, late: bool) -> Rc<Registration> {
-        let initial = reactive::untracked(|| self.binding.get());
-        let dirty = self.binding.clone();
-        let reset = self.binding.clone();
-        let baseline = initial.clone();
+        let (dirty, reset) = self.value.baseline();
         let invalid = self.error.clone();
         let registration = Rc::new(Registration {
             id: Cell::new(None),
             touched: self.touched,
             invalid: Box::new(move || invalid().is_some()),
-            reset: Box::new(move || reset.set(initial.clone())),
-            dirty: Box::new(move || dirty.with(|v| *v != baseline)),
+            reset,
+            dirty,
             check: self.check.clone(),
             focus: self.options.focus.clone(),
             bounds: Cell::new(Rect::ZERO),
@@ -1108,11 +1206,7 @@ impl<T: Clone + PartialEq, W: Widget> InputControl<T, W> {
     fn waits(&self, error: &ValidationError) -> bool {
         // By its key, which is how the error of `#[form(required)]` arrives too.
         error.key == Some(Message::Required)
-            || self
-                .options
-                .missing
-                .as_ref()
-                .is_some_and(|missing| self.binding.with(|value| missing(value)))
+            || self.value.missing()
                 && self
                     .app_error
                     .as_ref()
@@ -1148,27 +1242,24 @@ impl<T: Clone + PartialEq, W: Widget> InputControl<T, W> {
     fn touch(&self) {
         self.touched.set_if_changed(true);
     }
-    fn value_before(&self) -> Option<T> {
+    fn value_before(&self) -> Option<Snapshot> {
         let wanted = self.registration.is_some()
-            || self.options.change.is_some()
+            || self.value.has_change()
             || !reactive::untracked(|| self.touched.get());
-        wanted.then(|| self.binding.get())
+        wanted.then(|| self.value.snapshot())
     }
-    fn notify(&mut self, cx: &mut Cx<'_>, before: Option<T>) {
-        if let Some(old) = before {
-            let value = self.binding.get();
-            if old != value {
-                self.touch();
-                if let Some(change) = &mut self.options.change {
-                    change(value, cx);
-                }
-            }
+    fn notify(&mut self, cx: &mut Cx<'_>, before: Option<Snapshot>) {
+        if let Some(old) = before
+            && self.value.differs(&*old)
+        {
+            self.touch();
+            self.value.change(cx);
         }
     }
 }
 
 #[cfg(feature = "a11y")]
-impl<T: Clone + PartialEq, W: Widget> InputControl<T, W> {
+impl<I: Widget + ?Sized> InputControl<I> {
     /// Required, invalid and the hint or error text.
     fn describe_state(&self, node: &mut sagui_core::accesskit::Node) {
         if self.options.required {
@@ -1187,7 +1278,7 @@ impl<T: Clone + PartialEq, W: Widget> InputControl<T, W> {
     }
 }
 
-impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
+impl<I: Widget + ?Sized> Widget for InputControl<I> {
     fn set_sensitive_redaction(&mut self, enabled: bool) {
         self.inner.set_sensitive_redaction(enabled);
     }
@@ -1314,9 +1405,8 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
         // binding before this pass. Context-menu edits are applied inside it.
         let before = reactive::untracked(|| self.value_before());
         let (changed, mut deps) = self.inner.update_reactive();
-        self.pending_change = changed
-            && before
-                .is_some_and(|old| reactive::untracked(|| self.binding.with(|new| *new != old)));
+        self.pending_change =
+            changed && before.is_some_and(|old| reactive::untracked(|| self.value.differs(&*old)));
         let (decoration_changed, more) = reactive::track_reads(|| self.refresh());
         deps.extend(more);
         self.decoration_changed = decoration_changed;
@@ -1477,9 +1567,7 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
             }
             if own {
                 self.touch();
-                if let Some(change) = &mut self.options.change {
-                    change(self.binding.get(), cx);
-                }
+                self.value.change(cx);
             }
             return Propagation::Stop;
         }
@@ -1680,7 +1768,7 @@ mod forwarding {
         let mut control = InputOptions::default().wrap(
             None,
             sagui_core::reactive::Bind::bind(signal(false)),
-            Probe::default(),
+            Box::new(Probe::default()),
         );
         let area = Rect::new(0.0, 0.0, 10.0, 10.0);
         assert_eq!(control.initial_flags(), NodeFlags::FOCUSABLE);
