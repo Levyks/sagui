@@ -24,6 +24,18 @@ pub(crate) fn effective_value(value: f64, (min, max): (f64, f64)) -> f64 {
     }
 }
 
+/// The developer warning for a value that the field cannot show as it is.
+#[cfg(any(debug_assertions, test))]
+fn range_warning(value: f64, range: (f64, f64)) -> Option<String> {
+    let (min, max) = range;
+    (!(min..=max).contains(&value)).then(|| {
+        format!(
+            "sagui: number input value {value} is outside its range {min}..={max}; \
+             the field shows it clamped. Set the limits with .range(..)."
+        )
+    })
+}
+
 pub struct NumericUpDown {
     modifiers: sagui_core::tree::Modifiers,
     options: crate::form::InputOptions<f64>,
@@ -107,6 +119,13 @@ impl NumericUpDown {
 impl View for NumericUpDown {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
+        #[cfg(debug_assertions)]
+        reactive::untracked(|| {
+            let range = finite_range(self.min.eval(), self.max.eval());
+            if let Some(warning) = range_warning(self.value.get(), range) {
+                eprintln!("{warning}");
+            }
+        });
         let id = {
             let mut editor = SingleLineEditor::new(
                 RwSignal::new(String::new()),
@@ -463,6 +482,25 @@ impl Widget for NumericUpDownWidget {
                 }
             }
             _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::range_warning;
+
+    #[test]
+    fn warns_only_for_values_outside_the_range() {
+        for value in [0., 50., 100.] {
+            assert_eq!(range_warning(value, (0., 100.)), None);
+        }
+        for value in [-1., 8080., f64::NAN] {
+            assert!(range_warning(value, (0., 100.)).is_some());
+        }
+        let warning = range_warning(8080., (0., 100.)).unwrap();
+        for part in ["sagui:", "8080", "0..=100", ".range(..)"] {
+            assert!(warning.contains(part), "{warning}");
         }
     }
 }
