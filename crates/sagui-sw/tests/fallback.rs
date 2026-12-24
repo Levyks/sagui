@@ -6,9 +6,6 @@ use sagui_core::style::{FontSpec, FontWeight};
 use sagui_sw::{SoftwareRenderer, load_default_system_font};
 use std::path::Path;
 
-const W: usize = 240;
-const H: usize = 60;
-
 /// The files are the machine's own, so a test without them has nothing to see.
 fn missing(files: &[&str]) -> bool {
     let absent = !cfg!(windows)
