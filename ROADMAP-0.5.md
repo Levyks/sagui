@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 124/135 tasks. 0.4.1: 16/16, 0.5.0: 108/119 |
-| Next action | merge the focus fixes and the size work |
-| Last verified task | M16 |
+| Progress | 127/135 tasks. 0.4.1: 16/16, 0.5.0: 111/119 |
+| Next action | E01 approval by the author, then E04, E05 and E08 |
+| Last verified task | M17 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -65,6 +65,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24, be663aa | M10 M11 | native view slot and sagui-webview: 18 crate tests, 33 browser checks in Chrome and Firefox by the agent, real window on Direct2D and GDI after the merge | macOS compiled only, never run; Linux shows no pages |
 | 2026-12-24, ed19f96 | M12 | full check green with 1,706 tests; catalog checks pass in Chrome and Firefox with canvas and software after the merge | Safari not tried |
 | 2026-12-24, f8a23f2 | M16 | 26 new tests, full check green after the merge, key delivery checked in a real window | a tab drag in a real window, in the final round |
+| 2026-12-24, afc9798 | M14 M15 M17 | full check green after the merge; typing in 50,000 lines 48 ms to 1.1 ms; no highlighter symbols in a plain text box (link map) | monospace bold in software and wgpu, and glyph fallback, are being looked at |
 
 ## Decisions already made
 
@@ -370,10 +371,10 @@ table(orders, |o| o.id)
 - [x] **M11** Add an optional `sagui-webview` crate with `web_view(url)`, `.on_navigate` and `.on_message`, on the system engine and never a shipped one: Windows, macOS and the web build; on Linux it offers to open the page in the system's browser. (Changed on 2026-12-24: showing pages on Linux X11 needs GTK running inside the window's event loop and cannot be tried on the author's machine, so it is left for after 0.5.0.) Overlapping popups stay usable, Tab goes in and out, and tests run without an engine. Start with a proof in a real Windows window on GDI and Direct2D and stop if it does not feel right. Say what was only compiled.
 - [x] **M12** Add a Canvas 2D renderer for the browser build behind its own feature: the browser draws shapes, curves, gradients and text, with text measured in the same font. The software renderer stays as fallback and for pixel tests. Report download size and frame times against it, and which browsers were not tried. Asked for by the author on 2026-12-24.
 - [ ] **M13** Bring ordinary pages in GDI and Direct2D back to the drawing cost of 0.4.1. Icons, arrows and tree lines became paths in 0.5 and are rasterized on the CPU every frame: up to 17 ms more per frame for a tree with lines at 4K. Found by measurement on 2026-12-24.
-- [ ] **M14** Improve `MultiLineTextBox` (added by the author): right columns for tabs, CJK and emoji in code mode; undo that stores changes instead of copies of the text; work per edit in proportion to the edit; a handle to read and set the selection, insert, scroll to a line and make undoable changes; Redo in the menu. It stays a form field on a plain `String`.
-- [ ] **M15** Italic text (added by the author), in every renderer and text measurer, the browser included.
+- [x] **M14** Improve `MultiLineTextBox` (added by the author): right columns for tabs, CJK and emoji in code mode; undo that stores changes instead of copies of the text; work per edit in proportion to the edit; a handle to read and set the selection, insert, scroll to a line and make undoable changes; Redo in the menu. It stays a form field on a plain `String`.
+- [x] **M15** Italic text (added by the author), in every renderer and text measurer, the browser included.
 - [x] **M16** Move a tab from one tab strip to another (added by the author), for split groups, by dragging and with a keyboard equivalent.
-- [ ] **M17** Split a `code_box` out of `MultiLineTextBox` (hard requirement of the author, 2026-12-24). The text box becomes a plain field without languages or line numbers; `code_box` has highlighting, line numbers and `.read_only(true)`, and replaces `SyntaxViewer`. Both share one engine, and a plain text box does not link the highlighter. Languages are values (`.language(syntax::JSON)`), can change at runtime and can be defined by the app; `SyntaxLanguage` goes away and a language nobody names is not in the binary. `{{placeholder}}` colouring is opt-in. A full code editor stays out of 0.5.0.
+- [x] **M17** Split a `code_box` out of `MultiLineTextBox` (hard requirement of the author, 2026-12-24). The text box becomes a plain field without languages or line numbers; `code_box` has highlighting, line numbers and `.read_only(true)`, and replaces `SyntaxViewer`. Both share one engine, and a plain text box does not link the highlighter. Languages are values (`.language(syntax::JSON)`), can change at runtime and can be defined by the app; `SyntaxLanguage` goes away and a language nobody names is not in the binary. `{{placeholder}}` colouring is opt-in. A full code editor stays out of 0.5.0.
 
 ### Verification and release
 
