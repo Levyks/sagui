@@ -15,7 +15,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 132/144 tasks. 0.4.1: 16/16, 0.5.0: 116/128 |
+| Progress | 132/145 tasks. 0.4.1: 16/16, 0.5.0: 116/129 |
 | Next action | typing on a phone, then E04, E05 and E08 |
 | Last verified task | M03 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
@@ -388,6 +388,7 @@ table(orders, |o| o.id)
 - [ ] **M24** Scroll views leave room for their bar, a documented (or one step) way to centre a page of limited width, and names people look for: `memo(..)` is added.
 - [ ] **M25** Break long words after `/`, `-`, `.` and the like before splitting them at a letter, and Chinese, Japanese and Korean between characters.
 - [ ] **M26** Leftovers taken back in, since the author wants nothing deferred: a middle click and the selected tab in the overflow menu of tabs, less code for each new row type in the engine, table, list and select, and Linux: run sagui there, and show web pages on X11.
+- [ ] **M27** Ship the documentation with the crate (asked for by the author on 2026-12-24): today the package has no README and no guides. Plan: a `README.md` in `crates/sagui` that is also the front page of the repository; the guides move to `crates/sagui/docs` and appear on docs.rs as a `guide` module from the same files; links that work on GitHub, in the package and on docs.rs; fragments marked so that they are not doctests while the compiled examples stay tested; the web catalog, 0.4 migration and benchmark notes stay outside; a README line for every other published crate; a CI check of the package contents. Done last, since every other task edits these files.
 
 ### Verification and release
 
