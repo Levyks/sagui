@@ -381,12 +381,12 @@ impl Widget for ButtonGroupWidget {
                 total_h = total_h.max(sz.height);
             }
         }
-        let pad = group_padding(cx.theme()) * 2.0;
+        let pad = self.padding(cx.theme()) * 2.0;
         constraints.constrain(Size::new(total_w + pad, total_h + pad))
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
-        let pad = group_padding(cx.theme());
+        let pad = self.padding(cx.theme());
         let mut cursor = if self.vertical {
             bounds.y0 + pad
         } else {
@@ -426,14 +426,13 @@ impl Widget for ButtonGroupWidget {
             },
             foreground: theme.colors.text,
             border: Some(theme.colors.field),
-            radius: f64::from(theme.button.radius) + group_padding(&theme),
+            radius: f64::from(theme.button.radius) + self.padding(&theme),
         };
         crate::button::paint_surface(cx, bounds, &style);
         if !self.outlined {
             return;
         }
-        let pad = group_padding(&theme);
-        let mut at = pad;
+        let mut at = 0.0;
         for size in self
             .child_sizes
             .iter()
@@ -457,7 +456,14 @@ impl Widget for ButtonGroupWidget {
     }
 }
 
-/// Space between the group's outline and its buttons.
-fn group_padding(theme: &sagui_core::style::Theme) -> f64 {
-    f64::from(theme.metrics.gap_label) * 0.5
+impl ButtonGroupWidget {
+    /// Space between the group's outline and its buttons. Outlined buttons get
+    /// none, so that the group is as tall as a button beside it.
+    fn padding(&self, theme: &sagui_core::style::Theme) -> f64 {
+        if self.outlined {
+            0.0
+        } else {
+            f64::from(theme.metrics.gap_label) * 0.5
+        }
+    }
 }
