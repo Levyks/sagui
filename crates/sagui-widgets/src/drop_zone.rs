@@ -26,7 +26,7 @@ pub struct DropZone<C> {
 ///
 /// Values dragged inside the window are taken with
 /// [`ViewExt::on_drop`], which works on this view like on any other. See
-/// `docs/drag-and-drop.md` for what each platform reports.
+/// `crates/sagui/docs/drag-and-drop.md` for what each platform reports.
 pub fn drop_zone<C: View>(child: C) -> DropZone<C> {
     DropZone {
         modifiers: Default::default(),

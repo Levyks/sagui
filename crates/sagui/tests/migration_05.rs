@@ -1,4 +1,4 @@
-//! The examples in `docs/migrating-to-0.5.md`, copied so that they are compiled
+//! The examples in `crates/sagui/docs/migrating-to-0.5.md`, copied so that they are compiled
 //! and run.
 #![cfg(feature = "headless")]
 use sagui::{

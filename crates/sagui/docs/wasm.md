@@ -1,6 +1,6 @@
 # Running sagui in a browser
 
-The browser host mounts one canvas in `#sagui-root` and draws it with one of two renderers: the software renderer (`sw`) or the browser's Canvas 2D context (`canvas`). The [component catalog](../crates/sagui-wasm-demo/src/catalog.rs) uses the same controls and retained layout as desktop apps. Generated JavaScript bindings and the WASM module are build products.
+The browser host mounts one canvas in `#sagui-root` and draws it with one of two renderers: the software renderer (`sw`) or the browser's Canvas 2D context (`canvas`). The [component catalog](../../sagui-wasm-demo/src/catalog.rs) uses the same controls and retained layout as desktop apps. Generated JavaScript bindings and the WASM module are build products.
 
 ## Build and serve the catalog
 
@@ -16,7 +16,7 @@ cargo install wasm-bindgen-cli --version $version --locked
 python -m http.server 8080 --bind 127.0.0.1 --directory docs
 ```
 
-Visit [the local catalog](http://127.0.0.1:8080/). The catalog draws with Canvas 2D, as a default build does, and so does the Pages workflow. With `-Software` the script also stages the pinned Inter face and its [license](../tests/consumer/fonts/Inter-LICENSE), which that renderer needs.
+Visit [the local catalog](http://127.0.0.1:8080/). The catalog draws with Canvas 2D, as a default build does, and so does the Pages workflow. With `-Software` the script also stages the pinned Inter face and its [license](../../../tests/consumer/fonts/Inter-LICENSE), which that renderer needs.
 
 ## Choose a renderer
 
@@ -29,7 +29,7 @@ Visit [the local catalog](http://127.0.0.1:8080/). The catalog draws with Canvas
 
 Choose `canvas` unless the page must look the same on every machine or you compare pixels. With both features enabled, `canvas` is used. The demo does; `--no-default-features --features sw` builds it with the software renderer.
 
-Release builds of this repository's catalog and of the small [counter](../crates/sagui-wasm-demo/examples/web_counter.rs), in bytes, before and after gzip. JavaScript glue (about 70 KB, 12 KB gzipped) is not included.
+Release builds of this repository's catalog and of the small [counter](../../sagui-wasm-demo/examples/web_counter.rs), in bytes, before and after gzip. JavaScript glue (about 70 KB, 12 KB gzipped) is not included.
 
 | | `canvas` | `sw` |
 | --- | --- | --- |
@@ -49,7 +49,7 @@ sagui = "0.5"
 wasm-bindgen = "0.2"
 ```
 
-Export a startup function with `#[wasm_bindgen]`. With `sw`, supply font bytes to `App::font_bytes` before starting the application; see [fonts](#fonts) for `canvas`. See [the demo bridge](../crates/sagui-wasm-demo/src/lib.rs) and [its JavaScript caller](app.js). Set the CSS dimensions of the canvas explicitly. The backing bitmap follows the CSS size and device scale. A 680 × 320 canvas needs 850 × 400 physical pixels at 125% scaling.
+Export a startup function with `#[wasm_bindgen]`. With `sw`, supply font bytes to `App::font_bytes` before starting the application; see [fonts](#fonts) for `canvas`. See [the demo bridge](../../sagui-wasm-demo/src/lib.rs) and [its JavaScript caller](../../../docs/app.js). Set the CSS dimensions of the canvas explicitly. The backing bitmap follows the CSS size and device scale. A 680 × 320 canvas needs 850 × 400 physical pixels at 125% scaling.
 
 ## Put it on a page
 
@@ -121,7 +121,7 @@ node scripts/browser-smoke.mjs
 
 The script starts an ephemeral loopback server, tests focus, typing, tree interaction, theme changes, idle behavior and partial presentation at 100% and 125%, compares partial redraws with full ones, then closes its browser and server. Pass `--renderer=sw` when the staged build uses it, which also needs `docs/font.ttf` beside the page, and `--browser=firefox` to run in an installed Firefox, which gets a temporary profile under `target/`. Set `FIREFOX` if it is not in the default Windows location.
 
-Typing has its own check, on a [page with one field of each kind](../crates/sagui-wasm-demo/examples/web_fields.html):
+Typing has its own check, on a [page with one field of each kind](../../sagui-wasm-demo/examples/web_fields.html):
 
 ```powershell
 cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo --example web_fields
