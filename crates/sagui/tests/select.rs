@@ -598,3 +598,33 @@ fn a_hundred_thousand_items_build_only_what_is_shown() {
     println!("open {open:?}, per keystroke {typed:?}");
     assert_eq!(options(&mut ui)[0], "Item 9999");
 }
+
+#[test]
+fn a_form_sees_the_select_as_dirty_and_resets_it() {
+    let state = FormState::new();
+    let one = signal(Some("Chile"));
+    let many = signal(vec!["Austria"]);
+    let joined = state.clone();
+    let mut ui = TestApp::builder().size(320, 480).mount(|| {
+        form((
+            select_of(countries()).field_label("Country").selected(one),
+            select_of(countries())
+                .field_label("Countries")
+                .selected_many(many),
+            reset_button("Reset"),
+        ))
+        .state(joined)
+    });
+    assert!(!state.dirty());
+    ui.select("Country").choose("Brazil");
+    ui.select("Countries").choose("Brazil").close();
+    assert!(state.dirty());
+    assert_eq!(many.get(), ["Austria", "Brazil"]);
+
+    ui.button("Reset").click();
+    assert_eq!(one.get(), Some("Chile"));
+    assert_eq!(many.get(), ["Austria"]);
+    assert!(!state.dirty());
+    ui.select("Country").expect_value("Chile");
+    ui.select("Countries").expect_values(&["Austria"]);
+}
