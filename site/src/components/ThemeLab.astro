@@ -1,0 +1,62 @@
+---
+// One demo and the theme it runs with.
+import Live from './Live.astro';
+const accents = [['Indigo', '#674acd'], ['Blue', '#0b62c4'], ['Teal', '#0f766e'], ['Green', '#1a7f37'], ['Amber', '#a15c00'], ['Red', '#c1272d'], ['Pink', '#b8257a']];
+---
+<div class="lab" data-lab>
+  <form>
+    <fieldset><legend>Preset</legend>
+      <label><input type="radio" name="preset" value="indigo" checked />Indigo</label>
+      <label><input type="radio" name="preset" value="windows" />Windows</label>
+    </fieldset>
+    <fieldset class="accents"><legend>Accent</legend>
+      {accents.map(([name, color], i) => <label title={name} style={`--c:${color}`}><input type="radio" name="accent" value={i} data-name={name} checked={i === 0} aria-label={name} /></label>)}
+    </fieldset>
+    <fieldset><legend>Density</legend>
+      {['Comfortable', 'Compact', 'Touch'].map((d, i) => <label><input type="radio" name="density" value={i} data-name={d} checked={i === 0} />{d}</label>)}
+    </fieldset>
+    <label class="radius"><span>Corner radius <output>preset</output></span><input type="range" name="radius" min="0" max="16" value="7" /></label>
+  </form>
+  <div class="view" data-demo tabindex="-1"><Live id="look" label="A settings page in the chosen theme" height={372} /></div>
+  <pre aria-live="polite"><code>Theme::indigo()</code></pre>
+</div>
+<style>
+  .lab { display: grid; grid-template-columns: 250px minmax(0, 1fr); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  form { display: grid; align-content: start; gap: 18px; padding: 22px; border-right: 1px solid var(--line); background: var(--surface); grid-row: 1 / 3; }
+  fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+  legend, .radius span { padding: 0; margin-bottom: 7px; font-size: 0.88rem; font-weight: 550; }
+  label { display: inline-flex; align-items: center; gap: 6px; font-size: 0.92rem; }
+  input { accent-color: var(--accent); margin: 0; }
+  .accents { gap: 8px; }
+  .accents input { appearance: none; width: 22px; height: 22px; border-radius: 50%; background: var(--c); cursor: pointer; }
+  .accents input:checked { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--c); }
+  .radius { display: block; }
+  .radius span { display: flex; justify-content: space-between; }
+  .radius output { font-weight: 400; color: var(--muted); }
+  .radius input { width: 100%; }
+  .view { min-width: 0; outline: none; }
+  pre { padding: 14px 24px; border-top: 1px solid var(--line); font-size: 0.86rem; overflow-x: auto; background: var(--surface); }
+  @media (max-width: 800px) { .lab { grid-template-columns: minmax(0, 1fr); } form { grid-row: auto; border-right: 0; border-bottom: 1px solid var(--line); } }
+</style>
+<script>
+  import { restyle } from '../lib/live';
+  for (const lab of document.querySelectorAll<HTMLElement>('[data-lab]')) {
+    const form = lab.querySelector('form')!;
+    const host = lab.querySelector<HTMLElement>('[data-live]')!;
+    let rounded = false;
+    form.addEventListener('submit', (e) => e.preventDefault());
+    form.addEventListener('input', (e) => {
+      if ((e.target as HTMLInputElement).name === 'radius') rounded = true;
+      const picked = (name: string) => form.querySelector<HTMLInputElement>(`[name=${name}]:checked`)!;
+      const windows = picked('preset').value === 'windows';
+      const radius = rounded ? Number((form.elements.namedItem('radius') as HTMLInputElement).value) : -1;
+      restyle(host, { windows, accent: +picked('accent').value, density: +picked('density').value, radius });
+      form.querySelector('output')!.textContent = rounded ? `${radius}` : 'preset';
+      const calls = [];
+      if (+picked('accent').value) calls.push(`.accent(Accent::${picked('accent').dataset.name})`);
+      if (rounded) calls.push(`.radius(${radius}.0)`);
+      if (+picked('density').value) calls.push(`.density(Density::${picked('density').dataset.name})`);
+      lab.querySelector('code')!.textContent = [`Theme::${windows ? 'windows' : 'indigo'}()`, ...calls].join('\n    ');
+    });
+  }
+</script>

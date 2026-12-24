@@ -1,0 +1,13 @@
+---
+import Base from '../layouts/Base.astro';
+import Footer from '../components/Footer.astro';
+import { url } from '../lib/demos';
+---
+<Base title="Page not found">
+  <main id="main" class="wrap">
+    <h1>There is no page here</h1>
+    <p>It may have moved in the new site. Try the <a href={url('components/')}>components</a>, the <a href={url('guides/getting-started/')}>guides</a>, or search with Ctrl K.</p>
+  </main>
+  <Footer />
+</Base>
+<style>main { padding: 96px 0 40px; } p { margin-top: 12px; color: var(--muted); }</style>

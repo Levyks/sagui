@@ -1,0 +1,49 @@
+---
+// The showcase applications in one window, a tab for each.
+import Live from './Live.astro';
+import { apps } from '../data/apps';
+import { url } from '../lib/demos';
+---
+<section class="apps" aria-label="Example applications">
+  <div role="tablist" aria-label="Example applications">
+    {apps.map((a, i) => <button type="button" role="tab" id={`tab-${a.id}`} aria-controls={`app-${a.id}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}>{a.name}</button>)}
+  </div>
+  {apps.map((a, i) => (
+    <div role="tabpanel" id={`app-${a.id}`} aria-labelledby={`tab-${a.id}`} hidden={i > 0}>
+      <div class="window" data-demo tabindex="-1"><Live id={a.id} label={a.name} height={600} /></div>
+      <p>{a.about} <a href={url(`showcase/#${a.id}`)}>Read its source</a></p>
+    </div>
+  ))}
+</section>
+<style>
+  [role='tablist'] { display: flex; gap: 22px; margin-bottom: 14px; }
+  [role='tab'] { padding: 4px 0 6px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font-weight: 500; }
+  [role='tab']:hover { color: var(--text); }
+  [role='tab'][aria-selected='true'] { color: var(--text); border-color: var(--text); }
+  .window { border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; box-shadow: var(--shadow); outline: none; }
+  .window:has(:global([data-focus])) { border-color: var(--accent); }
+  p { margin-top: 16px; color: var(--muted); font-size: 0.95rem; max-width: 76ch; }
+</style>
+<script>
+  for (const list of document.querySelectorAll('.apps [role=tablist]')) {
+    const tabs = [...list.querySelectorAll<HTMLElement>('[role=tab]')];
+    const pick = (tab: HTMLElement) => {
+      for (const t of tabs) {
+        t.setAttribute('aria-selected', String(t === tab));
+        t.tabIndex = t === tab ? 0 : -1;
+        document.getElementById(t.getAttribute('aria-controls')!)!.hidden = t !== tab;
+      }
+    };
+    list.addEventListener('click', (e) => {
+      const tab = (e.target as Element).closest<HTMLElement>('[role=tab]');
+      if (tab) pick(tab);
+    });
+    list.addEventListener('keydown', (e) => {
+      const step = { ArrowLeft: -1, ArrowRight: 1 }[(e as KeyboardEvent).key];
+      if (!step) return;
+      const next = tabs[(tabs.indexOf(document.activeElement as HTMLElement) + step + tabs.length) % tabs.length];
+      pick(next);
+      next.focus();
+    });
+  }
+</script>

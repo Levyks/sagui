@@ -1,0 +1,27 @@
+---
+import Base from '../layouts/Base.astro';
+import Footer from '../components/Footer.astro';
+import Measures from '../components/Measures.astro';
+import { sizes, speeds } from '../data/measures';
+const pending = [...sizes, ...speeds].every((m) => m.value === null);
+---
+<Base title="Performance" section="performance">
+  <main id="main" class="wrap">
+    <h1>Performance</h1>
+    <p class="lead">What a sagui program weighs, and how long it takes to do things.</p>
+    {pending && <p class="pending">The numbers for this release have not been taken yet. They are measured last, on an idle machine, when the code no longer changes.</p>}
+    <div class="numbers"><Measures title="Program size" items={sizes} /><Measures title="Speed and memory" items={speeds} /></div>
+    <h2>How they are measured</h2>
+    <p>Release builds with fat LTO, one codegen unit and stripped symbols. Times are the median of several fresh processes, with the 95th percentile beside it. The programs and the scripts are in the repository, so the same commands can be run on your machine.</p>
+  </main>
+  <Footer />
+</Base>
+<style>
+  main { padding-top: 56px; }
+  h1 { font-size: clamp(2.1rem, 4.4vw, 3rem); letter-spacing: -0.03em; }
+  .lead { margin-top: 12px; font-size: 1.12rem; color: var(--muted); }
+  .pending { margin-top: 28px; padding: 14px 18px; border: 1px solid var(--line-strong); border-radius: 8px; max-width: 68ch; }
+  .numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 48px 72px; margin-top: 48px; }
+  h2 { margin-top: 72px; font-size: 1.4rem; }
+  h2 + p { margin-top: 10px; max-width: 68ch; color: var(--muted); }
+</style>

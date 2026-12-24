@@ -1,0 +1,128 @@
+---
+import Base from '../layouts/Base.astro';
+import Footer from '../components/Footer.astro';
+import Apps from '../components/Apps.astro';
+import Live from '../components/Live.astro';
+import Source from '../components/Source.astro';
+import ThemeLab from '../components/ThemeLab.astro';
+import Measures from '../components/Measures.astro';
+import { demo, url } from '../lib/demos';
+import { flat } from '../data/controls';
+import { sizes, speeds } from '../data/measures';
+const test = `#[test]
+fn increments() {
+    let mut ui = TestApp::builder().size(360, 160).mount(counter);
+
+    ui.button("Increment").click();
+
+    ui.expect_text("Count: 1");
+    ui.expect_no_overflow();
+}`;
+const backends = [
+  ['sw', 'Windows, Linux, macOS, browser', 'Drawn on the CPU. The default, and the reference for snapshots.'],
+  ['gdi', 'Windows', 'GDI+ shapes and ClearType text.'],
+  ['d2d', 'Windows', 'Direct2D and DirectWrite.'],
+  ['wgpu', 'Desktop', 'Whole frames on the GPU.'],
+  ['headless', 'Anywhere', 'No window. For tests.'],
+];
+---
+<Base title="sagui">
+  <main id="main" class="wrap">
+    <header>
+      <h1>Desktop interfaces in&nbsp;plain&nbsp;Rust</h1>
+      <div>
+        <p>sagui is a GUI toolkit made of functions and signals. It brings {flat().length} kinds of controls, draws them itself, and lets you test them without opening a window.</p>
+        <div class="go">
+          <a class="button primary" href={url('guides/getting-started/')}>Get started</a>
+          <a class="button" href={url('components/')}>Browse components</a>
+        </div>
+      </div>
+    </header>
+
+    <Apps />
+    <p class="real">Not pictures: these are sagui applications, compiled to WebAssembly and running in this page.</p>
+
+    <section>
+      <div class="intro">
+        <h2>Write a function, get a view</h2>
+        <p>A view function runs once. After that, a signal updates the text or the property that reads it, and nothing around it is built again.</p>
+      </div>
+      <div class="pair" data-demo tabindex="-1">
+        <Source code={demo('counter').source} name="counter.rs" />
+        <Live id="counter" label="Counter" height={330} />
+      </div>
+    </section>
+
+    <section>
+      <div class="intro">
+        <h2>One line to look like yours</h2>
+        <p>Two presets, any accent, three densities, light and dark. Contrast is worked out from the accent you give. Every token underneath can be set too.</p>
+        <p><a href={url('guides/theming/')}>Theming guide</a></p>
+      </div>
+      <ThemeLab />
+    </section>
+
+    <section>
+      <div class="intro">
+        <h2>Tests that click the button</h2>
+        <p><code>cargo test</code> builds the real interface, finds controls by role and name, and sends them real events. It needs no window, no display server and no waiting. It can save a picture as well.</p>
+        <p><a href={url('guides/headless-testing/')}>Testing guide</a></p>
+      </div>
+      <div class="box"><Source code={test} name="tests/counter.rs" /></div>
+    </section>
+
+    <section>
+      <div class="intro">
+        <h2>Take only the renderer you ship</h2>
+        <p>Each one is a Cargo feature. The same interface runs on all of them.</p>
+        <p><a href={url('guides/rendering/')}>Rendering guide</a></p>
+      </div>
+      <table class="backends">
+        <thead><tr><th>Feature</th><th>Runs on</th><th></th></tr></thead>
+        <tbody>{backends.map(([id, where, what]) => <tr><th scope="row"><code>{id}</code></th><td>{where}</td><td>{what}</td></tr>)}</tbody>
+      </table>
+    </section>
+
+    <section>
+      <div class="intro">
+        <h2>Measured at every release</h2>
+        <p>Program size and speed, with the method beside them so you can repeat it.</p>
+        <p><a href={url('performance/')}>All measurements</a></p>
+      </div>
+      <div class="numbers"><Measures title="Program size" items={sizes.slice(0, 4)} /><Measures title="Speed" items={speeds.slice(0, 4)} /></div>
+    </section>
+  </main>
+  <Footer />
+</Base>
+<style>
+  header { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 32px 64px; align-items: end; padding: 76px 0 52px; }
+  h1 { font-size: clamp(2.5rem, 5.4vw, 4.1rem); line-height: 1.03; letter-spacing: -0.035em; font-weight: 620; }
+  header p { font-size: 1.14rem; line-height: 1.55; color: var(--muted); max-width: 48ch; }
+  .go { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+  .real { margin-top: 4px; font-size: 0.95rem; color: var(--muted); }
+  section { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 28px 56px; margin-top: 112px; }
+  h2 { font-size: 1.62rem; letter-spacing: -0.022em; }
+  .intro p { margin-top: 12px; color: var(--muted); }
+  .intro a { color: var(--text); font-weight: 500; }
+  .intro code { font-size: 0.88em; color: var(--text); }
+  .pair { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; outline: none; }
+  .pair > :global(.live) { border-left: 1px solid var(--line); height: auto; min-height: 170px; }
+  .box { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; align-self: start; }
+  .backends { width: 100%; border-collapse: collapse; align-self: start; }
+  .backends th, .backends td { padding: 12px 20px 12px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: baseline; font-weight: 400; }
+  .backends thead th { padding-top: 0; font-size: 0.88rem; color: var(--muted); }
+  .backends td:last-child { color: var(--muted); }
+  .numbers { display: grid; grid-template-columns: 1fr 1fr; gap: 32px 48px; }
+  @media (max-width: 940px) {
+    header, section { grid-template-columns: minmax(0, 1fr); }
+    header { padding: 44px 0 36px; }
+    section { margin-top: 80px; }
+    .intro { max-width: 60ch; }
+  }
+  @media (max-width: 680px) {
+    .pair { grid-template-columns: minmax(0, 1fr); }
+    .pair > :global(.live) { border-left: 0; border-top: 1px solid var(--line); grid-row: 1; }
+    .numbers { grid-template-columns: 1fr; }
+    .backends td:last-child, .backends thead th:last-child { display: none; }
+  }
+</style>

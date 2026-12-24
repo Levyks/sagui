@@ -1,0 +1,39 @@
+---
+import Base from '../layouts/Base.astro';
+import Footer from '../components/Footer.astro';
+import Live from '../components/Live.astro';
+import Source from '../components/Source.astro';
+import { apps } from '../data/apps';
+import { demo } from '../lib/demos';
+---
+<Base title="Showcase" section="showcase">
+  <main id="main" class="wrap">
+    <h1>Showcase</h1>
+    <p class="lead">Small applications, each in one file. They run here as they would on a desktop.</p>
+    {apps.map((a) => (
+      <article id={a.id}>
+        <div class="about"><h2>{a.name}</h2><p>{a.about}</p></div>
+        <div class="window" data-demo tabindex="-1"><Live id={a.id} label={a.name} /></div>
+        <div class="under">
+          <p>{a.made}</p>
+          <div class="box"><Source code={demo(a.id).source} name={`${a.id}.rs`} clamp={18} /></div>
+        </div>
+      </article>
+    ))}
+  </main>
+  <Footer />
+</Base>
+<style>
+  main { padding-top: 56px; }
+  h1 { font-size: clamp(2.1rem, 4.4vw, 3rem); letter-spacing: -0.03em; }
+  .lead { margin-top: 12px; font-size: 1.12rem; color: var(--muted); }
+  article { margin-top: 72px; }
+  .about { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 8px 56px; align-items: baseline; margin-bottom: 18px; }
+  h2 { font-size: 1.62rem; letter-spacing: -0.022em; }
+  .about p, .under p { color: var(--muted); }
+  .window { border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; box-shadow: var(--shadow); outline: none; }
+  .window:has(:global([data-focus])) { border-color: var(--accent); }
+  .under { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 20px 56px; margin-top: 28px; }
+  .box { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  @media (max-width: 860px) { .about, .under { grid-template-columns: minmax(0, 1fr); } }
+</style>
