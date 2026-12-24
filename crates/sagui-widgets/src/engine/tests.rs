@@ -321,7 +321,9 @@ fn memo_and_read_only_sources_work() {
 fn groups_gather_rows_in_order_of_first_appearance() {
     let mut host = Host::new();
     let engine = engine(&mut host, signal(items(&["b1", "a1", "b2", "a2"])));
-    engine.set_group(Some(Rc::new(|i: &Item| i.name[..1].to_owned())));
+    engine.set_group(Some(Grouping::new(Rc::new(|i: &Item| {
+        i.name[..1].to_owned()
+    }))));
     assert_eq!(names(&engine), ["b1", "b2", "a1", "a2"]);
     let groups = engine.with(|rows| {
         rows.groups()

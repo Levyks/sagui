@@ -4,6 +4,7 @@
 //! The input only holds a factory, so one without suggestions links none of this.
 
 use super::Choice;
+use crate::engine::Grouping;
 use crate::{
     engine::{Engine, IntoSource, Status},
     list::{ListData, ListPane, PaneStyle, Picker},
@@ -43,9 +44,9 @@ pub(crate) fn factory<T: Choice>(source: impl IntoSource<T> + 'static) -> Sugges
     Box::new(move || {
         let engine = Engine::new(source, T::key);
         engine.set_disabled(Some(Rc::new(T::disabled)));
-        engine.set_group(Some(Rc::new(|item: &T| {
+        engine.set_group(Some(Grouping::new(Rc::new(|item: &T| {
             item.group().map(|g| g.into_owned()).unwrap_or_default()
-        })));
+        }))));
         engine.set_matcher(Some(Rc::new(|item: &T, text| {
             crate::fold::matches_words(&item.label(), text)
         })));
