@@ -408,6 +408,72 @@ fn hidden_native_window_lifecycle() {
     windowless.app.hidden = true;
     event_loop.run_app_on_demand(&mut windowless).unwrap();
     assert!(windowless.app.initialized && windowless.app.window.is_none());
+
+    // A mounted view gets the host dispatcher, and the loop wakes for a
+    // debounced callback without any input.
+    let fired = Rc::new(Cell::new(false));
+    let posted = Rc::new(Cell::new(false));
+    let mut services = ServicesCase {
+        app: WinitAppHandler::new(
+            AppConfig::default(),
+            Some(Box::new({
+                let (fired, posted) = (fired.clone(), posted.clone());
+                move |tree| {
+                    tree.mount(|tree| {
+                        sagui_core::timer::debounce(Duration::from_millis(30), move || {
+                            fired.set(true)
+                        })
+                        .call();
+                        let flag = sagui_core::reactive::signal(false);
+                        let observe = posted.clone();
+                        sagui_core::reactive::Effect::new(move || {
+                            if flag.get() {
+                                observe.set(true);
+                            }
+                        });
+                        let ui = sagui_core::host::ui_dispatcher().expect("set before the root");
+                        let sender = ui.latest_channel(move |value| flag.set(value));
+                        std::thread::spawn(move || sender.send(true).unwrap());
+                        ().build(tree)
+                    })
+                }
+            })),
+            vec![RenderBackend::Software],
+            event_loop.create_proxy(),
+        ),
+        fired,
+        posted,
+        deadline: Instant::now() + Duration::from_secs(10),
+    };
+    services.app.hidden = true;
+    event_loop.run_app_on_demand(&mut services).unwrap();
+}
+
+struct ServicesCase {
+    app: WinitAppHandler,
+    fired: Rc<Cell<bool>>,
+    posted: Rc<Cell<bool>>,
+    deadline: Instant,
+}
+
+impl ApplicationHandler<TrayUserEvent> for ServicesCase {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        self.app.resumed(el);
+    }
+    fn user_event(&mut self, el: &ActiveEventLoop, event: TrayUserEvent) {
+        self.app.user_event(el, event);
+    }
+    fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        assert!(Instant::now() < self.deadline, "timer or task never ran");
+        self.app.about_to_wait(el);
+        if self.fired.get() && self.posted.get() {
+            // Drops the window before leaving, or the on-demand loop stalls.
+            self.app.user_event(el, TrayUserEvent::Shutdown);
+        } else if !matches!(el.control_flow(), ControlFlow::WaitUntil(_)) {
+            el.set_control_flow(ControlFlow::WaitUntil(self.deadline));
+        }
+    }
 }
 
 struct ShutdownCase {
