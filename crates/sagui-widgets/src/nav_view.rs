@@ -572,7 +572,7 @@ impl Widget for NavigationViewWidget {
         let toggle = self.toggle_rect(bounds);
         let keyboard = state.contains(NodeFlags::FOCUS_VISIBLE);
         let highlight = |cx: &mut PaintCx<'_>, rect: Rect| {
-            cx.fill_rounded_rect(chrome::rounded(rect, theme.row.radius), c.hover);
+            cx.fill_rounded_rect(chrome::rounded(rect, theme.row.radius), c.pressed);
         };
         if self.hover_toggle {
             highlight(cx, toggle);
