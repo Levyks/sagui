@@ -1,5 +1,5 @@
 #![cfg(feature = "headless")]
-use sagui::core::accesskit::Action;
+use sagui::core::accesskit::{Action, Role};
 use sagui::{headless::TestApp, prelude::*};
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
@@ -1164,4 +1164,169 @@ fn a_view_in_a_row_slides_with_its_row() {
     );
     ui.advance_time(ms(300));
     assert!((gap(&ui) - before).abs() < 0.01);
+}
+
+/// What a tree with a button on every row saw, mounted with motion on and
+/// Zeus and Configuration open.
+struct Views {
+    ui: TestApp,
+    expanded: RwSignal<HashSet<u32>>,
+    items: RwSignal<Vec<Item>>,
+    pressed: Rc<RefCell<Vec<String>>>,
+    built: Rc<RefCell<Vec<String>>>,
+    selected: RwSignal<Option<u32>>,
+    shown: RwSignal<bool>,
+}
+
+/// The button is the whole row (`row`) or its `trailing` view. Pressing it
+/// closes the branch `close` names, if any.
+fn button_rows(custom: bool, close: Option<u32>) -> Views {
+    let expanded = signal(HashSet::from([1, 2]));
+    let selected = signal(None);
+    let shown = signal(true);
+    let rows = signal(items());
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    let built = Rc::new(RefCell::new(Vec::new()));
+    let (seen, made) = (pressed.clone(), built.clone());
+    let ui = TestApp::builder()
+        .size(400, 400)
+        .reduced_motion(false)
+        .mount(move || {
+            when(shown, move || {
+                let (seen, made) = (seen.clone(), made.clone());
+                let view = move |row: TreeRow<u32>| {
+                    made.borrow_mut().push(row.label.clone());
+                    let (seen, name) = (seen.clone(), row.label.clone());
+                    button(format!("view {}", row.label)).on_click(move || {
+                        seen.borrow_mut().push(name.clone());
+                        if let Some(branch) = close {
+                            expanded.update(|open| {
+                                open.remove(&branch);
+                            });
+                        }
+                    })
+                };
+                let tree = model(rows).expanded(expanded).selected(selected);
+                if custom {
+                    tree.row(view)
+                } else {
+                    tree.trailing(view)
+                }
+            })
+        });
+    Views {
+        ui,
+        expanded,
+        items: rows,
+        pressed,
+        built,
+        selected,
+        shown,
+    }
+}
+
+/// The names screen readers are told.
+fn named(ui: &TestApp) -> Vec<String> {
+    ui.accessibility_tree()
+        .nodes
+        .iter()
+        .filter_map(|(_, n)| n.label().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn views_of_leaving_rows_are_drawn_and_nothing_else() {
+    for custom in [true, false] {
+        let mut v = button_rows(custom, None);
+        let view = "view Write parameters";
+        let at = drawn(&v.ui, view)[0];
+        let point = v.ui.button(view).bounds().center();
+        v.ui.tree_item("Configuration").collapse();
+        v.ui.advance_time(ms(60));
+        let mid = drawn(&v.ui, view);
+        assert_eq!(mid.len(), 1, "custom {custom}: gone mid-slide");
+        assert!(mid[0] < at, "custom {custom}: {mid:?} from {at}");
+        if custom {
+            assert!(drawn(&v.ui, "Write parameters").is_empty(), "plain label");
+        }
+        assert!(!named(&v.ui).iter().any(|n| n == view), "custom {custom}: read");
+        let moved = point + sagui_core::geometry::Vec2::new(0., mid[0] - at);
+        v.ui.click_at(moved);
+        for _ in 0..16 {
+            v.ui.press_key(Key::Tab, Modifiers::empty());
+            v.ui.press_key(Key::Enter, Modifiers::empty());
+        }
+        let pressed = v.pressed.borrow();
+        assert!(
+            !pressed.iter().any(|n| n == "Write parameters"),
+            "custom {custom}: {pressed:?}"
+        );
+        drop(pressed);
+        v.ui.advance_time(ms(300));
+        assert!(drawn(&v.ui, view).is_empty(), "custom {custom}: still there");
+        assert!(!v.ui.is_animating());
+    }
+}
+
+#[test]
+fn focus_in_a_leaving_view_moves_to_the_branch_row() {
+    for custom in [true, false] {
+        // Its own press closes the branch it is in, or a screen reader does.
+        for close in [Some(2), None] {
+            let mut v = button_rows(custom, close);
+            v.ui.button("view Write parameters").click();
+            if close.is_none() {
+                v.ui.button("view Write parameters").expect_focused();
+                v.ui.tree_item("Configuration").collapse();
+            }
+            v.ui.by_role(Role::Tree).expect_focused();
+            v.ui.press_key(Key::Enter, Modifiers::empty());
+            assert_eq!(v.selected.get(), Some(2), "custom {custom} {close:?}");
+        }
+    }
+}
+
+#[test]
+fn reopening_while_closing_keeps_the_views() {
+    for custom in [true, false] {
+        let mut v = button_rows(custom, None);
+        let builds = |v: &Views| {
+            let built = v.built.borrow();
+            built.iter().filter(|n| *n == "Write parameters").count()
+        };
+        let once = builds(&v);
+        v.ui.tree_item("Configuration").collapse();
+        v.ui.advance_time(ms(60));
+        v.ui.tree_item("Configuration").expand();
+        v.ui.advance_time(ms(30));
+        assert_eq!(builds(&v), once, "custom {custom}");
+        v.ui.button("view Write parameters").click();
+        assert_eq!(v.pressed.borrow().len(), 1);
+    }
+}
+
+#[test]
+fn a_slide_survives_its_row_or_its_tree_going_away() {
+    for custom in [true, false] {
+        let mut v = button_rows(custom, None);
+        v.ui.tree_item("Configuration").collapse();
+        v.ui.advance_time(ms(60));
+        v.items.update(|items| {
+            items[0].2[0].2.remove(0);
+        });
+        v.ui.advance_time(ms(1));
+        assert!(drawn(&v.ui, "view Write parameters").is_empty());
+        v.ui.advance_time(ms(300));
+        assert!(!v.ui.is_animating());
+
+        let mut v = button_rows(custom, None);
+        v.ui.tree_item("Configuration").collapse();
+        v.ui.advance_time(ms(60));
+        v.shown.set(false);
+        v.ui.advance_time(ms(1));
+        v.expanded.set(HashSet::new());
+        v.ui.advance_time(ms(300));
+        assert!(drawn(&v.ui, "view Write parameters").is_empty());
+        assert!(!v.ui.is_animating());
+    }
 }

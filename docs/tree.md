@@ -55,8 +55,13 @@ A branch the user opens or closes slides, and its arrow turns. Rows, input and
 assistive technology are in their final places at once, and only drawing lags,
 so the cost does not grow with the size of the branch. Anything else jumps: a
 change from the application, a filter, new data, or a key repeating faster than
-the rows move. Reduced motion in the system turns it off. A row on its way out
-is drawn without its trailing view, and a row drawn by `row` as its plain label.
+the rows move. Reduced motion in the system turns it off.
+
+Rows on their way out are drawn as they were, custom rows and trailing views
+included, but no longer take clicks or focus and are not read. Their views are
+kept for the slide, so opening the branch again before it ends does not build
+them again. Focus that was in one of them, or in any view of a branch that
+closes, moves to the branch row.
 
 ## Loading
 

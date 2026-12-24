@@ -205,8 +205,8 @@ impl TreeWidget {
         if let Some(icon) = entry.icon {
             cx.draw_icon(icon, self.square(parts.icon), ink);
         }
-        // A row of the application's own that has left is drawn as its label.
-        if !self.options.has_row || at.is_none() {
+        // A row of the application's own draws itself, on its way out too.
+        if !self.options.has_row || at.is_none() && !self.has_view(i) {
             // A label that changed without a layout is drawn whole.
             let text = self
                 .fitted

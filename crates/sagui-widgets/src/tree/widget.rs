@@ -17,7 +17,7 @@ use rustc_hash::FxHashSet;
 use sagui_core::{
     animation::RevealFrame,
     event::{Event, Key, Modifiers, MouseButton, Propagation},
-    geometry::{BoxConstraints, Point, Rect, Size},
+    geometry::{BoxConstraints, Point, Rect, Size, Vec2},
     host::ui_dispatcher,
     id::{NodeId, SignalId},
     localization::{Localization, Message},
@@ -130,6 +130,12 @@ struct Mounted {
     trailing: Option<NodeId>,
 }
 
+impl Mounted {
+    fn views(&self) -> impl Iterator<Item = NodeId> {
+        [self.content, self.trailing].into_iter().flatten()
+    }
+}
+
 struct Seen {
     source: u64,
     expanded: u64,
@@ -170,6 +176,8 @@ pub(super) struct TreeWidget {
     pub(super) motion: Motion,
     /// The row of each mounted view, kept while rows move.
     view_rows: Vec<usize>,
+    /// Children from this one on are views of rows that are leaving.
+    leaving: usize,
     /// Set while the shortened labels are up to date.
     placed: Option<Placed>,
     /// Shortened labels of the realized rows.
@@ -218,6 +226,7 @@ pub(super) fn insert(
             mounted: HashMap::new(),
             motion: Motion::default(),
             view_rows: Vec::new(),
+            leaving: usize::MAX,
             placed: None,
             fitted: HashMap::new(),
             hovered: None,
@@ -232,6 +241,11 @@ pub(super) fn insert(
 }
 
 impl TreeWidget {
+    /// Whether the row of `i` is drawn by a mounted view of the application.
+    pub(super) fn has_view(&self, i: usize) -> bool {
+        self.mounted.get(&i).is_some_and(|m| m.content.is_some())
+    }
+
     pub(super) fn has_checks(&self) -> bool {
         self.options.has_checks
     }
@@ -786,6 +800,31 @@ impl TreeWidget {
         self.fitted.insert(i, fit);
     }
 
+    /// Arranges the views of one row. Returns the room left for its label.
+    fn arrange_views(
+        &self,
+        cx: &mut TreeLayoutCx<'_>,
+        mounted: &Mounted,
+        parts: &Parts,
+    ) -> Rect {
+        let mut label = parts.label;
+        if let Some(id) = mounted.trailing {
+            let max = Size::new(label.width(), parts.row.height());
+            let size = cx.measure_child(id, BoxConstraints::new(Size::ZERO, max));
+            let x = label.x1 - size.width;
+            let y = parts.row.center().y - size.height / 2.;
+            cx.arrange_child(id, Rect::from_origin_size((x, y), size));
+            if size.width > 0. {
+                label.x1 = (x - self.geo.label_gap).max(label.x0);
+            }
+        }
+        if let Some(id) = mounted.content {
+            cx.measure_child(id, BoxConstraints::tight(label.size()));
+            cx.arrange_child(id, label);
+        }
+        label
+    }
+
     /// Mounts the views of the rows in sight and fits their labels.
     fn place(&mut self, cx: &mut TreeLayoutCx<'_>, bounds: Rect) {
         let theme = *cx.theme();
@@ -809,6 +848,24 @@ impl TreeWidget {
         let mut ids = Vec::new();
         let frame = self.motion.painted();
         self.view_rows.clear();
+        // Rows on their way out keep their views until they are there.
+        let ghosts = std::mem::take(&mut self.motion.ghosts);
+        let outgoing: Vec<_> = ghosts
+            .iter()
+            .enumerate()
+            .filter(|_| frame.is_some())
+            .filter_map(|(k, &i)| Some((k, i, self.mounted.remove(&i)?)))
+            .collect();
+        // First, so that the rows built below show where focus went.
+        for (i, mounted) in outgoing.iter().map(|(_, i, m)| (i, m)).chain(&self.mounted) {
+            if self.row_position(*i).is_none()
+                && mounted.views().any(|id| cx.take_focus_from(id))
+            {
+                let entries = &self.model.entries;
+                self.current = std::iter::successors(entries[*i].parent, |&p| entries[p].parent)
+                    .find(|&p| self.model.flat.binary_search(&p).is_ok());
+            }
+        }
         let displaced = frame.map_or(0..0, |frame| self.displaced(&frame));
         for pos in self.range().chain(displaced) {
             let Some(&i) = self.model.flat.get(pos) else {
@@ -833,21 +890,8 @@ impl TreeWidget {
                         }
                     }
                 };
-                if let Some(id) = mounted.trailing {
-                    let max = Size::new(label.width(), parts.row.height());
-                    let size = cx.measure_child(id, BoxConstraints::new(Size::ZERO, max));
-                    let x = label.x1 - size.width;
-                    let y = parts.row.center().y - size.height / 2.;
-                    cx.arrange_child(id, Rect::from_origin_size((x, y), size));
-                    if size.width > 0. {
-                        label.x1 = (x - self.geo.label_gap).max(label.x0);
-                    }
-                }
-                if let Some(id) = mounted.content {
-                    cx.measure_child(id, BoxConstraints::tight(label.size()));
-                    cx.arrange_child(id, label);
-                }
-                for id in [mounted.content, mounted.trailing].into_iter().flatten() {
+                label = self.arrange_views(cx, &mounted, &parts);
+                for id in mounted.views() {
                     ids.push(id);
                     if frame.is_some() {
                         self.view_rows.push(pos);
@@ -859,16 +903,25 @@ impl TreeWidget {
                 self.fit_label(cx, &theme, i, label.width(), &mut fitted);
             }
         }
-        // Rows on their way out keep their shortened labels.
-        for k in 0..self.motion.ghosts.len() {
-            let i = self.motion.ghosts[k];
+        self.leaving = ids.len();
+        // Their views stay where they were, and are drawn on their way.
+        let mut outgoing = outgoing.into_iter().peekable();
+        for (k, &i) in ghosts.iter().enumerate() {
             let e = &self.model.entries[i];
-            let width = self
-                .parts(bounds, 0, e.depth, e.icon.is_some())
-                .label
-                .width();
-            self.fit_label(cx, &theme, i, width, &mut fitted);
+            let parent = frame.map_or(0, |frame| frame.first.saturating_sub(1));
+            let down = Vec2::new(0., (k + 1) as f64 * self.geo.row);
+            let parts = self.parts(bounds + down, parent, e.depth, e.icon.is_some());
+            let mut label = parts.label;
+            if let Some((_, _, mounted)) = outgoing.next_if(|row| row.0 == k) {
+                label = self.arrange_views(cx, &mounted, &parts);
+                ids.extend(mounted.views());
+                realized.insert(i, mounted);
+            }
+            if !self.options.has_row {
+                self.fit_label(cx, &theme, i, label.width(), &mut fitted);
+            }
         }
+        self.motion.ghosts = ghosts;
         cx.realize(ids);
         self.mounted = realized;
     }
@@ -963,7 +1016,8 @@ impl Widget for TreeWidget {
     fn child_clip(&self, b: Rect, child: usize) -> Option<ChildClip> {
         let mut clip = b.inset(-1.);
         if let Some(frame) = self.motion.painted()
-            && self.view_rows.get(child).is_some_and(|&p| p >= frame.first)
+            && (child >= self.leaving
+                || self.view_rows.get(child).is_some_and(|&p| p >= frame.first))
         {
             clip.y0 = clip.y0.max(self.moving_top(b, &frame));
         }
@@ -971,9 +1025,17 @@ impl Widget for TreeWidget {
     }
     fn child_paint_offset(&self, child: usize) -> f64 {
         match (self.motion.painted(), self.view_rows.get(child)) {
+            (Some(frame), _) if child >= self.leaving => frame.ghost_offset(),
             (Some(frame), Some(&pos)) => frame.offset(pos),
             _ => 0.,
         }
+    }
+    fn is_child_visible(&self, child: usize) -> bool {
+        child < self.leaving
+    }
+    // What is on its way out is drawn, but can no longer be reached.
+    fn paints_hidden_child(&self, child: usize) -> bool {
+        child >= self.leaving && self.motion.painted().is_some()
     }
     fn hit_test_overlay(&self, b: Rect, p: Point) -> bool {
         self.bar.hit_track(b, p, self.scroll, self.content_height())
