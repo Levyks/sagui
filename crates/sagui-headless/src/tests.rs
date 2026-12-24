@@ -1531,24 +1531,17 @@ fn date_picker_opens_calendar_and_selects_date() {
         app.drawn_texts()
             .contains(&date.get().format_localized(formats).as_str())
     );
-    app.click_at(app.center_of(id));
+    app.by_role(sagui_core::accesskit::Role::Button)
+        .name("Open calendar")
+        .click();
     assert!(app.has_open_popups());
-    assert!(
-        app.drawn_texts()
-            .contains(&formats.format_month_year(2026, 12, false).as_str())
-    );
+    assert!(app.drawn_texts().contains(&"December 2026"));
 
-    // Grid starts at x = b.x0 + 10, y = popup_y0 + 10 + 28 + 20 = popup_y0 + 58.
-    let b = app.bounds_of(id);
-    let popup_y0 = b.y1 + 4.0;
-    app.click_at(Point::new(
-        b.x0 + 10.0 + 3.5 * 28.0,
-        popup_y0 + 58.0 + 2.5 * 28.0,
-    ));
+    app.by_role(sagui_core::accesskit::Role::GridCell)
+        .name("Thursday, 17 December 2026")
+        .click();
     assert!(!app.has_open_popups());
-    assert_ne!(date.get().day, 1);
-    assert_eq!(date.get().year, 2026);
-    assert_eq!(date.get().month, 12);
+    assert_eq!(date.get(), SimpleDate::new(2026, 12, 17));
 }
 
 #[cfg(feature = "locale-pt-br")]
@@ -1580,7 +1573,7 @@ fn brazilian_portuguese_localizes_controls_and_accessibility_values() {
         "31/12/2026",
         "1,25",
         "Mostrar senha",
-        "dez. de 2026",
+        "dezembro de 2026",
         "sáb.",
     ] {
         assert!(app.drawn_texts().contains(&text), "missing {text}");
@@ -1618,7 +1611,9 @@ fn brazilian_portuguese_localizes_controls_and_accessibility_values() {
         assert!(app.drawn_texts().contains(&text), "missing {text}");
     }
     app.press_key(Key::Escape, Modifiers::empty());
-    app.click(picker_id);
+    app.by_role(sagui_core::accesskit::Role::Button)
+        .name(brazilian_portuguese().message(Message::OpenCalendar))
+        .click();
     assert!(app.drawn_texts().contains(&"dezembro de 2026"));
     assert_eq!(date.get().format_iso(), "2026-12-31");
 
@@ -1706,7 +1701,7 @@ fn live_locale_updates_open_menus_and_preserves_focus_and_edits() {
         "Abrir documento selecionado",
         "1,25",
         "31/12/2026",
-        "dez. de 2026",
+        "dezembro de 2026",
         "Ocultar",
         "••••••",
     ] {
@@ -1741,11 +1736,11 @@ fn live_locale_updates_open_menus_and_preserves_focus_and_edits() {
     assert_eq!(app.clipboard_text().as_deref(), Some("draft"));
     assert!(!app.has_open_popups());
 
-    app.click(picker_id);
+    app.by_role(sagui_core::accesskit::Role::Button)
+        .name(brazilian_portuguese().message(Message::OpenCalendar))
+        .click();
     assert!(app.drawn_texts().contains(&"dezembro de 2026"));
-    let bounds = app.bounds_of(picker_id);
-    let next_month = Point::new(bounds.x0 + 194.0, bounds.y1 + 21.0);
-    app.click_at(next_month);
+    app.press_key(Key::PageDown, Modifiers::empty());
     assert!(app.drawn_texts().contains(&"janeiro de 2027"));
     locale.set(english());
     app.pump_frame();
@@ -1847,6 +1842,10 @@ fn custom_localization_validates_and_aligns_calendar_days() {
         date_separator: '/',
         month_year: "{year} {month}".into(),
         decimal_separator: '.',
+        weekday_names: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(str::to_owned),
+        long_date: "{weekday} {day} {month} {year}".into(),
+        hour12: false,
+        day_periods: ["am", "pm"].map(str::to_owned),
     };
     assert_eq!(
         Localization::new(formats.clone(), [(Message::Cut, "Cut")], None).unwrap_err(),
@@ -1879,26 +1878,26 @@ fn custom_localization_validates_and_aligns_calendar_days() {
         .filter(|text| ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].contains(text))
         .collect();
     assert_eq!(weekdays, ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]);
-    let bounds = app.bounds_of(id);
-    let cell_width = (bounds.width() - 16.0) / 7.0;
-    let first_row = bounds.y0 + 68.0;
-    app.click_at(Point::new(bounds.x0 + 8.0 + 0.5 * cell_width, first_row));
-    assert_eq!(date.get().day, 15);
-    app.click_at(Point::new(bounds.x0 + 8.0 + 6.5 * cell_width, first_row));
+    // February 2026 starts on a Sunday, the last column when weeks start on
+    // Monday, after six days of January.
+    let cell = |app: &mut TestHarness, name: &str| {
+        app.by_role(sagui_core::accesskit::Role::GridCell)
+            .name(name)
+            .bounds()
+    };
+    let first = cell(&mut app, "Mon 26 Month 1 2026");
+    let last = cell(&mut app, "Sun 1 Month 2 2026");
+    assert_eq!(first.y0, last.y0);
+    assert!((last.x0 - first.x0 - 6.0 * first.width()).abs() < 0.5);
+    app.click_at(last.center());
     assert_eq!(date.get().day, 1);
 
     app.click(picker_id);
-    let picker_bounds = app.bounds_of(picker_id);
-    let popup_first_row = picker_bounds.y1 + 4.0 + 58.0 + 14.0;
-    app.click_at(Point::new(
-        picker_bounds.x0 + 10.0 + 0.5 * 28.0,
-        popup_first_row,
-    ));
+    assert!(!app.has_open_popups(), "the text only takes the caret");
+    app.press_key(Key::Down, Modifiers::ALT);
     assert!(app.has_open_popups());
-    app.click_at(Point::new(
-        picker_bounds.x0 + 10.0 + 6.5 * 28.0,
-        popup_first_row + 28.0,
-    ));
+    app.press_key(Key::Down, Modifiers::empty());
+    app.press_key(Key::Enter, Modifiers::empty());
     assert_eq!(date.get().day, 8);
     assert!(!app.has_open_popups());
 }
@@ -1916,15 +1915,10 @@ fn color_picker_opens_popup_and_selects_preset_color() {
     app.click_at(app.center_of(id));
     assert!(app.has_open_popups());
 
-    // Click second preset swatch (red: rgb(220, 38, 38)) at the bottom of the popup.
-    let b = app.bounds_of(id);
-    let popup_y0 = b.y1 + 4.0;
-    let presets_y = popup_y0 + 10.0 + 160.0 + 8.0 + 16.0 + 8.0 + 10.0;
-    let sw = (160.0 - 7.0 * 4.0) / 8.0;
-    app.click_at(Point::new(
-        b.x0 + 10.0 + 1.0 * (sw + 4.0) + sw * 0.5,
-        presets_y,
-    ));
+    // The second preset swatch is red.
+    app.by_role(sagui_core::accesskit::Role::ListBoxOption)
+        .name("#DC2626")
+        .click();
     assert_eq!(color.get(), Color::rgb(220, 38, 38));
     assert!(app.drawn_texts().contains(&"#DC2626"));
 }
