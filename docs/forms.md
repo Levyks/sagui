@@ -52,6 +52,10 @@ let price = Binding::new(
 number_input(price).label("Price").decimals(2)
 ```
 
+## Input height
+
+Text, password and number inputs keep the height of their label, editor and message. When a grid row or a stretched stack is taller, the spare space stays below the message, so an error in one cell does not resize the editor beside it. `.height(..)` sets the height of the whole input, label and message included, and the editor takes what is left. Multiline editors fill the height they are given.
+
 ## Validation and events
 
 The form tracks text, password, number, multiline and checkbox values mounted during its build. `FormState` is a cloneable handle to one form. Clone the handle before passing it to `.state(...)` if other controls need it.

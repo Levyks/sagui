@@ -380,7 +380,14 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
     ) -> NodeId {
         let form = current();
         let bound_error = binding.error_signal();
-        if form.is_none()
+        // Single-line editors keep their natural height, so they are wrapped even
+        // without decorations. Other controls go on filling what they are given.
+        let natural_height = matches!(
+            inner.debug_name(),
+            "TextBoxWidget" | "PasswordBoxWidget" | "NumericUpDownWidget"
+        );
+        if !natural_height
+            && form.is_none()
             && self.label.is_none()
             && self.hint.is_none()
             && self.submit.is_none()
@@ -431,10 +438,14 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
                 .push(Rc::downgrade(&registration));
             registration
         });
+        let node = Rc::new(Cell::new(NodeId::default()));
         let locale = tree.language_tag().map(|_| tree.localization().clone());
         let id = tree.insert_widget(
             InputControl {
+                node: node.clone(),
                 locale,
+                natural_height,
+                editor_height: None,
                 inner,
                 binding,
                 options: self,
@@ -452,6 +463,7 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
             },
             smallvec![],
         );
+        node.set(id);
         if let Some(reg) = registration {
             reg.id.set(Some(id));
         }
@@ -462,7 +474,12 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
 /// Decorate the actual leaf. Its node ID, focus, hit testing and semantics
 /// remain on the editor whether or not a caption is present.
 struct InputControl<T: 'static, W> {
+    /// This widget's node, to ask the tree how its height was set.
+    node: Rc<Cell<NodeId>>,
     locale: Option<Localization>,
+    natural_height: bool,
+    /// Height of a single-line editor. `None` fills the node.
+    editor_height: Option<f64>,
     inner: W,
     binding: Binding<T>,
     options: InputOptions<T>,
@@ -482,7 +499,12 @@ struct InputControl<T: 'static, W> {
 impl<T: Clone + PartialEq, W: Widget> InputControl<T, W> {
     fn editor_rect(&self, bounds: Rect) -> Rect {
         let y0 = (bounds.y0 + self.top).min(bounds.y1);
-        Rect::new(bounds.x0, y0, bounds.x1, (bounds.y1 - self.bottom).max(y0))
+        let mut y1 = bounds.y1 - self.bottom;
+        if let Some(height) = self.editor_height {
+            // Surplus height stays below the message.
+            y1 = y1.min(y0 + height);
+        }
+        Rect::new(bounds.x0, y0, bounds.x1, y1.max(y0))
     }
     fn message_text(&self) -> Option<&str> {
         Some(match self.message.as_ref()? {
@@ -601,6 +623,12 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
             Size::new(c.max.width, (c.max.height - extra).max(0.)),
         );
         let size = self.inner.measure(cx, children, inner);
+        // Height the app asked for (`height`, `min_size`) goes to the editor, as does a
+        // tight parent such as the window. Flex shares and stretching do not.
+        let node = self.node.get();
+        let (low, high) = cx.flex_limits(node, true);
+        let asked = low == high || (cx.flex(node) == 0. && c.min.height > 0.);
+        self.editor_height = (self.natural_height && !asked).then_some(size.height);
         c.constrain(Size::new(size.width, size.height + extra))
     }
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
