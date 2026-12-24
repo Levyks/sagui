@@ -14,6 +14,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - `code_box` for code, JSON and XML, with highlighting, line numbers and a read-only form. Languages are values such as `syntax::JSON`, and you can define your own. Enter keeps the indentation, Tab and Shift+Tab indent, and Escape then Tab leaves the box.
 - `text_handle` reads and sets the selection of a text box, inserts, replaces, scrolls and undoes. Undo stores changes instead of copies, and typing in long texts is many times faster.
 - Tabs move between strips connected with `tab_link` and `.linked`, by dragging or with Ctrl+Alt+PageUp and PageDown.
+- `row![..].align_controls()` and the same on `wrap_panel` line views up on their inputs, so that a button sits level with the fields beside it whatever labels and messages they have.
 - `memo(..)`, short for `Memo::new(..)`.
 - `toast_host(..).placement(..)` and `.inset(..)`, `cx.clipboard_set_files(..)`, `wrap_panel(..).align(..)`, and readers such as `get_untracked` where `Memo`, `ReadSignal` and `Binding` lacked them.
 - Italic text: `.italic()` on labels, text blocks and markup runs, in every renderer.
