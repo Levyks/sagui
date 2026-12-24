@@ -1,24 +1,59 @@
-//! Build retained Rust views with [`prelude`] and use [`widget_prelude`] to implement custom controls.
+//! Sagui is a retained GUI library for desktop and WebAssembly. You compose views
+//! with Rust functions, share state through copyable signals and test the same
+//! controls without opening a window.
 //!
-//! ```
+#![cfg_attr(feature = "winit", doc = "```no_run")]
+#![cfg_attr(not(feature = "winit"), doc = "```ignore")]
 //! use sagui::prelude::*;
+//!
 //! fn counter() -> impl View {
 //!     let count = signal(0);
 //!     col![
-//!         text(move || format!("Count: {}", count.get())),
-//!         button("Increment").primary().on_click(move || count.update(|v| *v += 1)),
-//!     ].gap(8)
+//!         text(move || format!("Count: {}", count.get())).heading(),
+//!         button("Increment").primary().on_click(move || count.update(|n| *n += 1)),
+//!     ]
+//!     .gap(12)
+//!     .padding(20)
+//! }
+//!
+//! fn main() {
+//!     App::new().title("Counter").size(360, 160).run(counter);
 //! }
 //! ```
 //!
-//! Enable `headless` for semantic queries, `pixels` for software snapshots and
-//! `derive` for optional typed model helpers. The default feature `native` draws with
-//! Direct2D (then GDI) on Windows, Canvas 2D in the browser and software elsewhere.
+//! Applications import [`prelude`]. Custom controls import [`widget_prelude`].
+//!
+#![cfg_attr(
+    all(docsrs, feature = "derive", not(doctest)),
+    doc = "The [guides](guide) start with [a tutorial](guide/getting_started/index.html)."
+)]
+#![cfg_attr(
+    not(all(docsrs, feature = "derive", not(doctest))),
+    doc = concat!(
+        "The [guides](https://github.com/Levyks/sagui/tree/v",
+        env!("CARGO_PKG_VERSION"),
+        "/crates/sagui/docs) start with `getting-started.md`. They are also in this package, in `docs`."
+    )
+)]
+//!
+//! # Features
+//!
+//! The default feature `native` draws with Direct2D (then GDI) on Windows, Canvas 2D
+//! in the browser and software elsewhere. Enable `headless` for semantic queries,
+//! `pixels` for software snapshots and `derive` for optional typed model helpers.
+
+/// The guides: the Markdown files of the `docs` folder of this package.
+// Only for the published documentation. The files have many fragments of code,
+// so they must not become doctests.
+#[cfg(all(docsrs, feature = "derive", not(doctest)))]
+pub mod guide {
+    sagui_derive::__guides!("docs");
+}
 
 pub use sagui_core as core;
 pub use sagui_widgets as widgets;
 
-/// Lucide icon constants for [`icon()`](prelude::icon()). See `docs/icons.md`.
+/// Lucide icon constants for [`icon()`](prelude::icon()). See `crates/sagui/docs/icons.md`.
 #[cfg(feature = "icons")]
 pub use sagui_icons as icons;
 
