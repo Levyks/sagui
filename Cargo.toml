@@ -14,6 +14,7 @@ members = [
     "crates/sagui-gdi",
     "crates/sagui-d2d",
     "crates/sagui-wasm-demo",
+    "crates/sagui-webview",
 ]
 
 [workspace.package]
