@@ -824,7 +824,7 @@ fn a_labelled_box_takes_the_control_height_and_a_bare_one_does_not() {
         let bare = signal(false);
         let mut ui = TestApp::builder()
             .size(300.0, 300.0)
-            .theme(Theme::indigo().density(density))
+            .theme(Theme::sagui().density(density))
             .mount(move || {
                 vstack((
                     checkbox("Check", on),
