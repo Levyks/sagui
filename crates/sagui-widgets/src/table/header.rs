@@ -1,7 +1,7 @@
 //! The header row: titles, sort marks, the select-all box, resizing and the
 //! click that sorts.
 use super::column::Kind;
-use super::grid::{Core, Fitted, Hover, Inner};
+use super::grid::{Core, Fitted, Hover, Inner, SEMIBOLD};
 use crate::CheckState;
 use crate::engine::Sort;
 use sagui_core::{
@@ -9,7 +9,7 @@ use sagui_core::{
     event::{Event, Modifiers, MouseButton, Propagation},
     geometry::{Point, Rect},
     render::PaintCx,
-    style::{Alignment, FontSpec, FontWeight},
+    style::Alignment,
     tree::{Cx, NodeFlags},
 };
 
@@ -235,7 +235,7 @@ fn title(
             middle - f64::from(theme.typography.label.line_height) * 0.5,
         ),
         look.heading,
-        FontSpec::new(Default::default(), FontWeight::Semibold),
+        SEMIBOLD,
         color,
     );
     if let Some((order, descending)) = sorted {
