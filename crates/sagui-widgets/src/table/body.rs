@@ -11,10 +11,8 @@ use sagui_core::{
     tree::{Cx, NodeFlags},
 };
 
-const SEMIBOLD: FontSpec = FontSpec {
-    family: sagui_core::style::FontFamily::System,
-    weight: FontWeight::Semibold,
-};
+const SEMIBOLD: FontSpec =
+    FontSpec::new(sagui_core::style::FontFamily::System, FontWeight::Semibold);
 
 pub(crate) fn paint(table: &Inner, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
     let theme = cx.theme();

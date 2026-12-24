@@ -10,7 +10,17 @@ pub struct FontData {
     bytes: Arc<[u8]>,
     offset: u32,
     key: swash::CacheKey,
+    italic: Option<Arc<ItalicFace>>,
 }
+
+/// The file holding a face's italic, read the first time italic text asks.
+struct ItalicFace {
+    path: &'static str,
+    face: std::sync::OnceLock<Option<FontData>>,
+}
+
+/// How far text with no italic face leans, in degrees.
+pub const ITALIC_SKEW_DEGREES: f32 = 12.0;
 
 impl FontData {
     /// Return glyph IDs and logical advances with identical mapping for
@@ -33,7 +43,45 @@ impl FontData {
         let font = FontRef::from_index(&bytes, 0)?;
         let offset = font.offset;
         let key = font.key;
-        Some(Self { bytes, offset, key })
+        Some(Self {
+            bytes,
+            offset,
+            key,
+            italic: None,
+        })
+    }
+
+    /// Whether the face is itself italic or oblique, so it needs no slant.
+    pub fn is_italic(&self) -> bool {
+        self.as_ref().attributes().style() != swash::Style::Normal
+    }
+
+    /// The first of `candidates` that can be read, each a face and the file of
+    /// its italic (empty for none).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn load(candidates: &[(&str, &'static str)]) -> Option<Self> {
+        for &(path, italic) in candidates {
+            if let Ok(bytes) = std::fs::read(path)
+                && let Some(mut font) = Self::from_bytes(bytes)
+            {
+                font.italic = (!italic.is_empty()).then(|| {
+                    Arc::new(ItalicFace {
+                        path: italic,
+                        face: Default::default(),
+                    })
+                });
+                return Some(font);
+            }
+        }
+        None
+    }
+
+    fn italic_face(&self) -> Option<&Self> {
+        let italic = self.italic.as_deref()?;
+        italic
+            .face
+            .get_or_init(|| Self::from_bytes(std::fs::read(italic.path).ok()?))
+            .as_ref()
     }
 
     #[inline]
@@ -51,31 +99,48 @@ impl FontData {
 pub fn load_default_system_font() -> Option<FontData> {
     #[cfg(target_os = "windows")]
     let candidates = [
-        r"C:\Windows\Fonts\segoeui.ttf",
-        r"C:\Windows\Fonts\arial.ttf",
-        r"C:\Windows\Fonts\calibri.ttf",
+        (
+            r"C:\Windows\Fonts\segoeui.ttf",
+            r"C:\Windows\Fonts\segoeuii.ttf",
+        ),
+        (
+            r"C:\Windows\Fonts\arial.ttf",
+            r"C:\Windows\Fonts\ariali.ttf",
+        ),
+        (
+            r"C:\Windows\Fonts\calibri.ttf",
+            r"C:\Windows\Fonts\calibrii.ttf",
+        ),
     ];
     #[cfg(target_os = "macos")]
     let candidates = [
-        "/System/Library/Fonts/SFNS.ttf",
-        "/System/Library/Fonts/Helvetica.ttc",
-        "/Library/Fonts/Arial.ttf",
+        (
+            "/System/Library/Fonts/SFNS.ttf",
+            "/System/Library/Fonts/SFNSItalic.ttf",
+        ),
+        ("/System/Library/Fonts/Helvetica.ttc", ""),
+        (
+            "/Library/Fonts/Arial.ttf",
+            "/Library/Fonts/Arial Italic.ttf",
+        ),
     ];
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let candidates = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans.ttf",
-        "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
+        (
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
+        ),
+        (
+            "/usr/share/fonts/TTF/DejaVuSans.ttf",
+            "/usr/share/fonts/TTF/DejaVuSans-Oblique.ttf",
+        ),
+        (
+            "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
+            "/usr/share/fonts/liberation/LiberationSans-Italic.ttf",
+        ),
     ];
 
-    for path in candidates {
-        if let Ok(bytes) = std::fs::read(path)
-            && let Some(font) = FontData::from_bytes(bytes)
-        {
-            return Some(font);
-        }
-    }
-    None
+    FontData::load(&candidates)
 }
 
 /// On WebAssembly there is no local filesystem; pass a TTF via `App::font_bytes(...)`.
@@ -89,27 +154,38 @@ pub fn load_default_system_font() -> Option<FontData> {
 pub fn load_bold_system_font() -> Option<FontData> {
     #[cfg(target_os = "windows")]
     let candidates = [
-        r"C:\Windows\Fonts\segoeuib.ttf",
-        r"C:\Windows\Fonts\arialbd.ttf",
+        (
+            r"C:\Windows\Fonts\segoeuib.ttf",
+            r"C:\Windows\Fonts\segoeuiz.ttf",
+        ),
+        (
+            r"C:\Windows\Fonts\arialbd.ttf",
+            r"C:\Windows\Fonts\arialbi.ttf",
+        ),
     ];
     #[cfg(target_os = "macos")]
     let candidates = [
-        "/System/Library/Fonts/SFNS.ttf",
-        "/Library/Fonts/Arial Bold.ttf",
+        (
+            "/System/Library/Fonts/SFNS.ttf",
+            "/System/Library/Fonts/SFNSItalic.ttf",
+        ),
+        (
+            "/Library/Fonts/Arial Bold.ttf",
+            "/Library/Fonts/Arial Bold Italic.ttf",
+        ),
     ];
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let candidates = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+        (
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf",
+        ),
+        (
+            "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/TTF/DejaVuSans-BoldOblique.ttf",
+        ),
     ];
-    for path in candidates {
-        if let Ok(bytes) = std::fs::read(path)
-            && let Some(font) = FontData::from_bytes(bytes)
-        {
-            return Some(font);
-        }
-    }
-    None
+    FontData::load(&candidates)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -123,7 +199,10 @@ pub fn load_bold_system_font() -> Option<FontData> {
 pub fn load_semibold_system_font() -> Option<FontData> {
     #[cfg(target_os = "windows")]
     {
-        FontData::from_bytes(std::fs::read(r"C:\Windows\Fonts\seguisb.ttf").ok()?)
+        FontData::load(&[(
+            r"C:\Windows\Fonts\seguisb.ttf",
+            r"C:\Windows\Fonts\seguisbi.ttf",
+        )])
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -136,27 +215,29 @@ pub fn load_semibold_system_font() -> Option<FontData> {
 pub fn load_monospace_system_font() -> Option<FontData> {
     #[cfg(target_os = "windows")]
     let candidates = [
-        r"C:\Windows\Fonts\consola.ttf",
-        r"C:\Windows\Fonts\cour.ttf",
+        (
+            r"C:\Windows\Fonts\consola.ttf",
+            r"C:\Windows\Fonts\consolai.ttf",
+        ),
+        (r"C:\Windows\Fonts\cour.ttf", r"C:\Windows\Fonts\couri.ttf"),
     ];
     #[cfg(target_os = "macos")]
     let candidates = [
-        "/System/Library/Fonts/Menlo.ttc",
-        "/System/Library/Fonts/Monaco.ttf",
+        ("/System/Library/Fonts/Menlo.ttc", ""),
+        ("/System/Library/Fonts/Monaco.ttf", ""),
     ];
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let candidates = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-        "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+        (
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Oblique.ttf",
+        ),
+        (
+            "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+            "/usr/share/fonts/TTF/DejaVuSansMono-Oblique.ttf",
+        ),
     ];
-    for path in candidates {
-        if let Ok(bytes) = std::fs::read(path)
-            && let Some(font) = FontData::from_bytes(bytes)
-        {
-            return Some(font);
-        }
-    }
-    None
+    FontData::load(&candidates)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -196,9 +277,11 @@ impl SwashTextMeasurer {
         service
     }
 
-    /// Resolve the exact font used by both measurement and paint.
+    /// Resolve the exact font used by both measurement and paint. For italic
+    /// that is the italic file beside the upright face, or the upright face
+    /// itself, which the caller then slants (see [`FontData::is_italic`]).
     pub fn resolve(&self, spec: &FontSpec) -> Option<&FontData> {
-        match (&spec.family, spec.weight) {
+        let upright = match (&spec.family, spec.weight) {
             (FontFamily::Monospace, _) => {
                 self.mono.get_or_init(load_monospace_system_font).as_ref()
             }
@@ -210,7 +293,11 @@ impl SwashTextMeasurer {
                 .or_else(|| self.bold.get_or_init(load_bold_system_font).as_ref()),
             _ => None,
         }
-        .or(self.font.as_ref())
+        .or(self.font.as_ref())?;
+        Some(match spec.italic {
+            true => upright.italic_face().unwrap_or(upright),
+            false => upright,
+        })
     }
 
     fn measure_with(font: Option<&FontData>, text: &str, font_size: f64) -> Size {
@@ -415,5 +502,26 @@ fn missing_semibold_face_measures_and_draws_bold() {
     assert_eq!(
         service.resolve(&semibold).map(|font| font.as_ref().key),
         service.resolve(&bold).map(|font| font.as_ref().key)
+    );
+}
+
+#[test]
+fn italic_uses_the_italic_file_and_a_supplied_face_is_kept() {
+    let service = SwashTextMeasurer::new(load_default_system_font());
+    let spec = FontSpec::default();
+    for spec in [spec.clone().italic(), spec.clone(), spec.clone().italic()] {
+        let face = service.resolve(&spec);
+        if cfg!(target_os = "windows") {
+            assert_eq!(face.map(FontData::is_italic), Some(spec.italic), "{spec:?}");
+        }
+    }
+    let Some(face) = load_default_system_font() else {
+        return;
+    };
+    let pinned = SwashTextMeasurer::pinned(FontData::from_bytes(face.bytes.to_vec()).unwrap());
+    let italic = spec.italic();
+    assert_eq!(
+        pinned.resolve(&italic).map(FontData::is_italic),
+        Some(false)
     );
 }
