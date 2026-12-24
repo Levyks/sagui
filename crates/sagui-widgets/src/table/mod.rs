@@ -610,15 +610,6 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
                 reorder.as_mut().map(|make| make as &mut MakeReorder<'_>),
             )
         };
-        mount(tree, Box::new(make))
+        crate::mount_out_of_line(tree, Box::new(make))
     }
-}
-
-/// Reads the source and builds the table.
-type Build<'a> = Box<dyn FnOnce(&mut UiTree) -> NodeId + 'a>;
-
-/// Out of line, so that mounting is compiled once.
-#[inline(never)]
-fn mount(tree: &mut UiTree, make: Build<'_>) -> NodeId {
-    tree.mount(move |tree| make(tree))
 }
