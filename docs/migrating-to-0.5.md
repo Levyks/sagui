@@ -643,4 +643,5 @@ fn lazy() -> impl View {
 - **`sagui_widgets::metrics`.** Its `CONTROL_FONT_SIZE` and `CONTROL_PADDING_Y` served the old controls. Take sizes from the theme: `theme.metrics.control_height` and `theme.typography`.
 - **Tabs.** `tab_control` is not a data control and stays.
 - **Toasts over dialogs.** While a modal popup is open, toasts that would lie over it now wait until there is room.
+- **Suggestions.** `.suggestions(..)` no longer opens when the only suggestion is exactly the text.
 - **Too narrow.** `segmented`, a horizontal `radio_group` and `breadcrumbs` given less width than their texts cut them with an ellipsis; 0.4 drew past their edge. `expect_no_overflow()` now fails for one too narrow even for that.
