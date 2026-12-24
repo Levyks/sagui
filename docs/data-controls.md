@@ -113,7 +113,7 @@ fn orders(rows: Signal<Vec<Order>>, open: Signal<Option<u64>>) -> impl View {
 
 **State.** `table_state()` holds sort, widths, order and hidden columns. Read them to save them and set them to restore. A click on a header sorts, Shift adds a column. `.configurable_columns()` lets the user drag headers and hide columns from the header menu.
 
-**Selection.** `.selected` for one key, `.multi_selection` for a set, or `.selection` for a `TableSelection` that can say "everything that matches, except these", which is what Ctrl+A means on a remote source.
+**Selection.** `.selected` for one key, `.selected_many` for a set, or `.selection` for a `TableSelection` that can say "everything that matches, except these", which is what Ctrl+A means on a remote source.
 
 **Remote data.** Give `remote(..)` instead of a signal. The table asks for the rows on screen, shows placeholders and passes the sort in the query. `.sortable(true)` turns sorting on for a column the server sorts. `.loading`, `.empty` and `.error` replace the built-in states. Column footers add up only the rows that are loaded.
 

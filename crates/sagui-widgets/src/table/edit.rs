@@ -339,6 +339,14 @@ impl Plugin for Editing {
         }
     }
 
+    #[cfg(feature = "a11y")]
+    fn cell_of(&self, node: NodeId) -> Option<(u64, usize)> {
+        self.active
+            .as_ref()
+            .filter(|a| a.node == Some(node))
+            .map(|a| (a.token, a.column))
+    }
+
     fn has_pending(&self) -> bool {
         self.active
             .as_ref()

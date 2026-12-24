@@ -281,7 +281,7 @@ fn a_check_column_selects_ranges_and_everything() {
     let mut ui = TestApp::builder().size(400, 300).mount(|| {
         table(rows, |o: &Order| o.id)
             .columns([Column::check(), customer()])
-            .multi_selection(chosen)
+            .selected_many(chosen)
     });
     let check =
         |ui: &mut TestApp, name: &str| ui.by_role(Role::CheckBox).name(name).bounds().center();
@@ -485,7 +485,7 @@ fn cell_navigation_copies_a_cell_and_rows_copy_as_a_sheet() {
     let mut ui = TestApp::builder().size(400, 300).mount(|| {
         table(rows, |o: &Order| o.id)
             .columns([customer(), city()])
-            .multi_selection(chosen)
+            .selected_many(chosen)
             .copy_headers()
     });
     ui.row("Ada").select();
