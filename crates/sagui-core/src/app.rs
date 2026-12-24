@@ -4,7 +4,7 @@ use crate::color::Color;
 use crate::geometry::Size;
 use crate::platform::{AppConfig, PlatformHost, TrayIconConfig, UiDispatcher};
 use crate::reactive::RwSignal;
-use crate::style::{Theme, WindowBackdrop};
+use crate::style::{IntoThemeSource, ThemeMode, WindowBackdrop};
 use crate::tree::View;
 
 /// Platform-agnostic builder for configuring and running a `sagui` application.
@@ -64,14 +64,26 @@ impl App {
         self
     }
 
-    /// Binds every window of the application to a reactive `RwSignal<Theme>`.
+    /// Sets the theme of every window. Defaults to `Theme::indigo()`.
     ///
-    /// The signal then owns the theme: the OS light/dark setting is not read, and
-    /// changing it does nothing. Without this call, desktop windows start on the
-    /// built-in light or dark theme that matches the OS and follow later changes.
-    /// The native title bar follows the OS in both cases.
-    pub fn theme(mut self, theme: RwSignal<Theme>) -> Self {
-        self.config.theme = Some(theme);
+    /// A fixed [`Theme`](crate::style::Theme) is the base of the look:
+    /// [`theme_mode`](Self::theme_mode) picks its light or dark colours, by
+    /// default following the operating system, even when the theme passed here
+    /// is already dark.
+    ///
+    /// A signal, memo or closure owns the theme instead: its value is used as
+    /// is, and neither the operating system nor `theme_mode` changes it.
+    ///
+    /// The native title bar follows the `dark` flag of the theme in use.
+    pub fn theme(mut self, theme: impl IntoThemeSource) -> Self {
+        self.config.theme = theme.into_theme_source();
+        self
+    }
+
+    /// Chooses light or dark for a fixed theme. Defaults to
+    /// [`ThemeMode::System`].
+    pub fn theme_mode(mut self, mode: ThemeMode) -> Self {
+        self.config.theme_mode = mode;
         self
     }
 

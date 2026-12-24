@@ -7,7 +7,7 @@ use sagui::{
 use std::collections::HashSet;
 #[test]
 fn permission_states() {
-    for (mode, t, scale) in [("light", Theme::LIGHT, 1.), ("dark", Theme::DARK, 1.25)] {
+    for (mode, t, scale) in [("light", Theme::indigo(), 1.), ("dark", Theme::indigo().dark(), 1.25)] {
         let font =
             FontData::from_bytes(include_bytes!("../fonts/Inter-Regular.ttf").to_vec()).unwrap();
         let mut ui = TestApp::builder()

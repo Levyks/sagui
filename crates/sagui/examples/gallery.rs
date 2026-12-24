@@ -86,8 +86,8 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
         (
             "View",
             vec![
-                MenuItem::action("Light Theme", move |_| theme_sig.set(Theme::LIGHT)),
-                MenuItem::action("Dark Theme", move |_| theme_sig.set(Theme::DARK)),
+                MenuItem::action("Light Theme", move |_| theme_sig.update(|t| *t = t.light())),
+                MenuItem::action("Dark Theme", move |_| theme_sig.update(|t| *t = t.dark())),
                 MenuItem::separator(),
                 MenuItem::action("Controls Tab", move |_| active_tab.set(0)),
                 MenuItem::action("Layouts Tab", move |_| active_tab.set(1)),
@@ -119,11 +119,7 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
                 tooltip(
                     button("Toggle Light / Dark").primary().on_click(move || {
                         theme_sig.update(|t| {
-                            *t = if *t == Theme::LIGHT {
-                                Theme::DARK
-                            } else {
-                                Theme::LIGHT
-                            };
+                            *t = if t.dark { t.light() } else { t.dark() };
                         });
                     }),
                     "Switches the live reactive Theme across all widgets",
@@ -432,7 +428,7 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
                 hstack((
                     image_view(sample_img).size(64.0, 64.0).bordered(),
                     custom_paint(220.0, 64.0, |cx, bounds| {
-                        let accent = cx.theme().accent;
+                        let accent = cx.theme().colors.accent;
                         cx.draw_line(
                             Point::new(bounds.x0 + 8.0, bounds.y1 - 12.0),
                             Point::new(bounds.x1 - 8.0, bounds.y0 + 12.0),
@@ -508,13 +504,13 @@ fn parse_backend(args: &[String]) -> RenderBackend {
 }
 
 fn main() {
-    let theme_sig = RwSignal::new(Theme::LIGHT);
+    let theme_sig = RwSignal::new(Theme::indigo());
     let args: Vec<String> = std::env::args().collect();
 
     #[cfg(feature = "sw")]
     if support::capture_if_requested(780., 560., || {
         if args.iter().any(|a| a == "--dark") {
-            theme_sig.set(Theme::DARK);
+            theme_sig.set(Theme::indigo().dark());
         }
         build_gallery(
             theme_sig,

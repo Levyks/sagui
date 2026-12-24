@@ -29,7 +29,7 @@ thread_local! {
 /// Launches the live `sagui` component catalog inside `#sagui-root`.
 pub fn run_catalog(font_bytes: Option<Vec<u8>>, initial_slot: usize) {
     let active_slot = RwSignal::new(initial_slot);
-    let theme = RwSignal::new(Theme::LIGHT);
+    let theme = RwSignal::new(Theme::indigo());
 
     BRIDGE.with(|cell| {
         *cell.borrow_mut() = Some(CatalogBridge {
@@ -88,9 +88,11 @@ pub fn select_view(slot: usize) {
 pub fn set_dark_theme(is_dark: bool) {
     BRIDGE.with(|cell| {
         if let Some(bridge) = cell.borrow().as_ref() {
-            bridge
-                .theme
-                .set(if is_dark { Theme::DARK } else { Theme::LIGHT });
+            bridge.theme.set(if is_dark {
+                Theme::indigo().dark()
+            } else {
+                Theme::indigo()
+            });
             if let Some(disp) = &bridge.dispatcher {
                 disp.post(|| {});
             }

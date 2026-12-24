@@ -383,41 +383,41 @@ impl Widget for NavigationViewWidget {
         let theme = *cx.theme();
         let pane_w = self.current_pane_w();
         let pane = Rect::new(bounds.x0, bounds.y0, bounds.x0 + pane_w, bounds.y1);
-        cx.fill_rect(pane, theme.surface_bg);
+        cx.fill_rect(pane, theme.colors.surface);
         cx.draw_line(
             Point::new(pane.x1, bounds.y0),
             Point::new(pane.x1, bounds.y1),
-            theme.border,
+            theme.colors.hairline,
             1.0,
         );
 
         // Crisp vector hamburger toggle icon (3 horizontal bars)
         let toggle = self.toggle_rect(bounds);
         if self.hover_toggle {
-            cx.fill_rounded_rect(RoundedRect::from_rect(toggle, 5.0), theme.surface_alt_bg);
+            cx.fill_rounded_rect(RoundedRect::from_rect(toggle, 5.0), theme.colors.hover);
         }
         crate::icons::draw_hamburger(
             cx,
             toggle.x0 + 10.0,
             toggle.y0 + toggle.height() * 0.5,
             14.0,
-            theme.text,
+            theme.colors.text,
         );
 
         for (i, title) in self.titles.iter().enumerate() {
             let rect = self.item_rect(bounds, i);
             let is_sel = i == self.cached_selected;
             if is_sel {
-                cx.fill_rounded_rect(RoundedRect::from_rect(rect, 5.0), theme.surface_alt_bg);
+                cx.fill_rounded_rect(RoundedRect::from_rect(rect, 5.0), theme.colors.hover);
                 cx.fill_rounded_rect(
                     RoundedRect::from_rect(
                         Rect::new(rect.x0 + 2.0, rect.y0 + 7.0, rect.x0 + 5.0, rect.y1 - 7.0),
                         2.0,
                     ),
-                    theme.accent,
+                    theme.colors.accent,
                 );
             } else if self.hovered_item == Some(i) {
-                cx.fill_rounded_rect(RoundedRect::from_rect(rect, 5.0), theme.window_bg);
+                cx.fill_rounded_rect(RoundedRect::from_rect(rect, 5.0), theme.colors.window);
             }
             let text = if self.collapsed {
                 self.badges.get(i).cloned().unwrap_or_default()
@@ -429,11 +429,11 @@ impl Widget for NavigationViewWidget {
                 Point::new(rect.x0 + 12.0, rect.y0 + 8.0),
                 13.5,
                 if !self.enabled.get(i).copied().unwrap_or(false) {
-                    theme.muted_text
+                    theme.colors.muted
                 } else if is_sel {
-                    theme.accent
+                    theme.colors.accent
                 } else {
-                    theme.text
+                    theme.colors.text
                 },
             );
         }

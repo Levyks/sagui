@@ -144,9 +144,9 @@ impl Widget for ToggleSwitchWidget {
         let track_rr = RoundedRect::from_rect(track, track_h * 0.5);
 
         let track_bg = if self.cached_on {
-            theme.accent
+            theme.colors.accent
         } else {
-            theme.border
+            theme.colors.control
         };
         cx.fill_rounded_rect(track_rr, track_bg);
 
@@ -162,7 +162,7 @@ impl Widget for ToggleSwitchWidget {
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
             cx.stroke_rounded_rect(
                 RoundedRect::from_rect(track.inflate(2.0, 2.0), (track_h + 4.0) * 0.5),
-                theme.focus_ring,
+                theme.colors.focus_ring,
                 1.75,
             );
         }
@@ -174,7 +174,7 @@ impl Widget for ToggleSwitchWidget {
                 self.text.clone(),
                 Point::new(text_x, text_y),
                 self.font_size,
-                theme.text,
+                theme.colors.text,
             );
         };
         let avail_text_w = (bounds.x1 - text_x).max(0.0);

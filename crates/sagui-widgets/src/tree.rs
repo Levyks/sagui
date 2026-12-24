@@ -767,8 +767,8 @@ impl<T, K: Clone + Eq + Hash> Widget for TreeWidget<T, K> {
     fn paint(&self, cx: &mut PaintCx<'_>, b: Rect, state: NodeFlags) {
         let t = *cx.theme();
         let frame = RoundedRect::from_rect(b, 6.);
-        cx.fill_rounded_rect(frame, t.surface_bg);
-        cx.stroke_rounded_rect(frame, t.border, 1.);
+        cx.fill_rounded_rect(frame, t.colors.surface);
+        cx.stroke_rounded_rect(frame, t.colors.hairline, 1.);
         cx.with_clip(b.inset(-1.), |cx| {
             for pos in self.range() {
                 let i = self.flat[pos];
@@ -776,19 +776,23 @@ impl<T, K: Clone + Eq + Hash> Widget for TreeWidget<T, K> {
                 let r = self.row(i);
                 let (rect, arrow, check, label) = self.parts(b, pos);
                 let disabled = r.disabled || state.contains(NodeFlags::DISABLED);
-                let color = if disabled { t.muted_text } else { t.text };
+                let color = if disabled {
+                    t.colors.muted
+                } else {
+                    t.colors.text
+                };
                 crate::data::paint_row(cx, rect, state, r.selected, self.hovered == Some(i));
                 if state.contains(NodeFlags::FOCUS_VISIBLE)
                     && self.current.as_ref() == Some(&entry.key)
                 {
                     cx.stroke_rounded_rect(
                         RoundedRect::from_rect(rect.inset(-1.), 4.),
-                        t.focus_ring,
+                        t.colors.focus_ring,
                         1.5,
                     );
                 }
                 if r.branch {
-                    crate::icons::disclosure(cx, arrow.center(), r.expanded, t.muted_text);
+                    crate::icons::disclosure(cx, arrow.center(), r.expanded, t.colors.muted);
                 }
                 if let Some(value) = r.checked {
                     crate::icons::check(cx, check.center(), value, disabled, false);

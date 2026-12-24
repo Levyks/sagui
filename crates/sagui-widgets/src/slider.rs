@@ -219,9 +219,9 @@ impl Widget for SliderWidget {
         let track_t = 4.0;
         let t = self.normalized();
         let ring = if state.contains(NodeFlags::FOCUS_VISIBLE) {
-            theme.focus_ring
+            theme.colors.focus_ring
         } else {
-            theme.accent
+            theme.colors.accent
         };
 
         if self.vertical {
@@ -232,7 +232,10 @@ impl Widget for SliderWidget {
                 Point::new(cx_mid - track_t * 0.5, track_y0),
                 Size::new(track_t, track_h),
             );
-            cx.fill_rounded_rect(RoundedRect::from_rect(track, track_t * 0.5), theme.track);
+            cx.fill_rounded_rect(
+                RoundedRect::from_rect(track, track_t * 0.5),
+                theme.colors.track,
+            );
 
             let fill_h = track_h * t;
             let thumb_cy = track_y0 + track_h - fill_h;
@@ -241,7 +244,10 @@ impl Widget for SliderWidget {
                     Point::new(cx_mid - track_t * 0.5, thumb_cy),
                     Size::new(track_t, fill_h),
                 );
-                cx.fill_rounded_rect(RoundedRect::from_rect(fill, track_t * 0.5), theme.accent);
+                cx.fill_rounded_rect(
+                    RoundedRect::from_rect(fill, track_t * 0.5),
+                    theme.colors.accent,
+                );
             }
             let thumb = Rect::from_center_size(
                 Point::new(cx_mid, thumb_cy),
@@ -261,7 +267,10 @@ impl Widget for SliderWidget {
             Point::new(track_x0, cy - track_t * 0.5),
             Size::new(track_w, track_t),
         );
-        cx.fill_rounded_rect(RoundedRect::from_rect(track, track_t * 0.5), theme.track);
+        cx.fill_rounded_rect(
+            RoundedRect::from_rect(track, track_t * 0.5),
+            theme.colors.track,
+        );
 
         let fill_w = track_w * t;
         if fill_w > 0.5 {
@@ -269,7 +278,10 @@ impl Widget for SliderWidget {
                 Point::new(track_x0, cy - track_t * 0.5),
                 Size::new(fill_w, track_t),
             );
-            cx.fill_rounded_rect(RoundedRect::from_rect(fill, track_t * 0.5), theme.accent);
+            cx.fill_rounded_rect(
+                RoundedRect::from_rect(fill, track_t * 0.5),
+                theme.colors.accent,
+            );
         }
 
         if let Some(freq) = self.tick_frequency {
@@ -281,7 +293,7 @@ impl Widget for SliderWidget {
                 cx.draw_line(
                     Point::new(tx, cy + 9.0),
                     Point::new(tx, cy + 14.0),
-                    theme.muted_text,
+                    theme.colors.muted,
                     1.0,
                 );
                 v += freq;

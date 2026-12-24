@@ -282,7 +282,7 @@ impl Widget for SyntaxViewerWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = *cx.theme();
         let rr = RoundedRect::from_rect(bounds, 6.0);
-        cx.fill_rounded_rect(rr, theme.surface_bg);
+        cx.fill_rounded_rect(rr, theme.colors.surface);
 
         let gutter_w = self.gutter_w();
         if self.line_numbers {
@@ -291,12 +291,12 @@ impl Widget for SyntaxViewerWidget {
                 bounds,
                 6.0,
                 bounds.x0 + gutter_w,
-                theme.surface_alt_bg,
-                theme.surface_bg,
+                theme.colors.hover,
+                theme.colors.surface,
             );
         }
         // Border on top of the gutter so the rounded outline stays intact.
-        cx.stroke_rounded_rect(rr, theme.border, 1.0);
+        cx.stroke_rounded_rect(rr, theme.colors.hairline, 1.0);
 
         let first = (self.scroll_y / self.line_height).floor().max(0.0) as usize;
         let visible = (bounds.height() / self.line_height).ceil() as usize + 2;
@@ -324,7 +324,7 @@ impl Widget for SyntaxViewerWidget {
                             Point::new(bounds.x0 + 6.0, y),
                             self.font_size,
                             mono.clone(),
-                            theme.muted_text,
+                            theme.colors.muted,
                         );
                     }
                 },

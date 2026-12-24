@@ -184,7 +184,9 @@ impl SwashTextMeasurer {
             (FontFamily::Monospace, _) => {
                 self.mono.get_or_init(load_monospace_system_font).as_ref()
             }
-            (_, FontWeight::Bold) => self.bold.get_or_init(load_bold_system_font).as_ref(),
+            (_, FontWeight::Semibold | FontWeight::Bold) => {
+                self.bold.get_or_init(load_bold_system_font).as_ref()
+            }
             _ => None,
         }
         .or(self.font.as_ref())

@@ -104,7 +104,7 @@ impl Widget for SeparatorWidget {
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
-        let color = cx.theme().border;
+        let color = cx.theme().colors.hairline;
         match self.orientation {
             Orientation::Horizontal => {
                 let y = bounds.y0 + bounds.height() * 0.5;

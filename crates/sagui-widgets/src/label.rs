@@ -294,9 +294,9 @@ impl Widget for LabelWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let color = self.color.unwrap_or_else(|| {
             if self.muted {
-                cx.theme().muted_text
+                cx.theme().colors.muted
             } else {
-                cx.theme().text
+                cx.theme().colors.text
             }
         });
         let paint_text = |cx: &mut PaintCx<'_>| {

@@ -461,7 +461,7 @@ impl Widget for TextBlockWidget {
         constraints: BoxConstraints,
     ) -> Size {
         if self.source.use_body_size {
-            self.font_size = cx.theme().body_size as f64;
+            self.font_size = f64::from(cx.theme().typography.body.size);
         }
         let max_width = constraints.max.width;
         let measure = |s: &str| cx.measure_text_styled(s, self.font_size, &self.font).width;
@@ -492,14 +492,19 @@ impl Widget for TextBlockWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = *cx.theme();
         let col = self.color.unwrap_or(if self.muted {
-            theme.muted_text
+            theme.colors.muted
         } else {
-            theme.text
+            theme.colors.text
         });
         let line_h = self.font_size * 1.38;
 
         if self.selected_all {
-            let sel_bg = Color::rgba(theme.accent.r, theme.accent.g, theme.accent.b, 60);
+            let sel_bg = Color::rgba(
+                theme.colors.accent.r,
+                theme.colors.accent.g,
+                theme.colors.accent.b,
+                60,
+            );
             cx.fill_rect(bounds, sel_bg);
         }
 
@@ -773,9 +778,9 @@ impl Widget for MarkupTextBlockWidget {
             let pos = Point::new(bounds.x0 + rel.x0, bounds.y0 + rel.y0);
             let col = run.color.unwrap_or_else(|| {
                 if run.on_click.is_some() {
-                    theme.accent
+                    theme.colors.accent
                 } else {
-                    theme.text
+                    theme.colors.text
                 }
             });
             cx.draw_text_styled(run.text.clone(), pos, self.font_size, run.font.clone(), col);

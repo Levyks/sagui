@@ -1,0 +1,195 @@
+use super::*;
+
+const NAMED: [Accent; 10] = [
+    Accent::Indigo,
+    Accent::Blue,
+    Accent::Purple,
+    Accent::Pink,
+    Accent::Red,
+    Accent::Orange,
+    Accent::Amber,
+    Accent::Green,
+    Accent::Teal,
+    Accent::Cyan,
+];
+
+/// A 6x6x6 colour cube, greys, and the awkward extremes.
+fn custom_accents() -> Vec<Accent> {
+    let steps = [0u8, 51, 102, 153, 204, 255];
+    let mut out = Vec::new();
+    for r in steps {
+        for g in steps {
+            for b in steps {
+                out.push(Color::rgb(r, g, b));
+            }
+        }
+    }
+    out.extend((0..=255).step_by(17).map(|v: u16| {
+        let v = v as u8;
+        Color::rgb(v, v, v)
+    }));
+    out.extend([0xCCFF00, 0xFFFF00, 0x39FF14, 0x000080].map(Color::from_hex));
+    out.into_iter().map(Accent::Custom).collect()
+}
+
+fn check(name: &str, theme: Theme, failures: &mut Vec<String>) {
+    let c = theme.colors;
+    let mut need = |what: &str, fg: Color, bg: Color, min: f64| {
+        let ratio = Theme::contrast(fg, bg);
+        if ratio < min {
+            failures.push(format!("{name}: {what} is {ratio:.2}, needs {min}"));
+        }
+    };
+    let backgrounds = [
+        ("window", c.window),
+        ("surface", c.surface),
+        ("surface_raised", c.surface_raised),
+        ("selection", c.selection),
+        ("selection_inactive", c.selection_inactive),
+    ];
+    for (bg_name, bg) in backgrounds {
+        need(&format!("text on {bg_name}"), c.text, bg, 4.5);
+        need(&format!("muted on {bg_name}"), c.muted, bg, 4.5);
+        need(&format!("control on {bg_name}"), c.control, bg, 3.0);
+    }
+    for (bg_name, bg) in [("hover", c.hover), ("pressed", c.pressed)] {
+        need(&format!("text on {bg_name}"), c.text, bg, 4.5);
+    }
+    for (bg_name, bg) in &backgrounds[..3] {
+        need(&format!("accent_ink on {bg_name}"), c.accent_ink, *bg, 4.5);
+        need(&format!("focus_ring on {bg_name}"), c.focus_ring, *bg, 3.0);
+    }
+    need("on_accent", c.on_accent, c.accent, 4.5);
+    need("on_pill", c.on_pill, c.pill, 4.5);
+    need("on_primary", c.on_primary, c.primary, 4.5);
+    need("on_primary hover", c.on_primary, c.primary_hover, 4.5);
+    need("on_primary pressed", c.on_primary, c.primary_pressed, 4.5);
+    for (ink_name, ink, soft) in [
+        ("danger", c.danger, c.danger_soft),
+        ("success", c.success, c.success_soft),
+        ("warning", c.warning, c.warning_soft),
+    ] {
+        need(&format!("{ink_name} on window"), ink, c.window, 4.5);
+        need(&format!("{ink_name} on surface"), ink, c.surface, 4.5);
+        need(&format!("{ink_name} on its soft"), ink, soft, 4.5);
+    }
+}
+
+#[test]
+fn every_preset_mode_and_accent_is_readable() {
+    let custom = custom_accents();
+    assert!(custom.len() >= 200);
+    let mut failures = Vec::new();
+    for base in [Theme::indigo(), Theme::windows()] {
+        let accents = NAMED.iter().chain(&custom).map(|a| Some(*a));
+        for accent in std::iter::once(None).chain(accents) {
+            let theme = accent.map_or(base, |a| base.accent(a));
+            for theme in [theme.light(), theme.dark()] {
+                let name = format!("{:?} {accent:?} dark={}", base.preset, theme.dark);
+                check(&name, theme, &mut failures);
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} failures, first ones:\n{}",
+        failures.len(),
+        failures[..failures.len().min(20)].join("\n")
+    );
+}
+
+#[test]
+fn modifiers_give_the_same_theme_in_any_order() {
+    for base in [Theme::indigo(), Theme::windows()] {
+        let a = base
+            .dark()
+            .accent(Accent::Green)
+            .radius(12.0)
+            .density(Density::Touch);
+        let b = base
+            .density(Density::Touch)
+            .radius(12.0)
+            .accent(Accent::Green)
+            .dark();
+        assert_eq!(a, b);
+        assert_eq!(a.light().dark(), a);
+    }
+}
+
+#[test]
+fn presets_match_the_specification() {
+    let hex = Color::from_hex;
+    let t = Theme::default();
+    assert_eq!(t, Theme::indigo());
+    assert_eq!(
+        (t.colors.primary, t.colors.accent),
+        (hex(0x202024), hex(0x674ACD))
+    );
+    assert_eq!((t.metrics.radius, t.metrics.container_radius), (7.0, 9.0));
+    assert_eq!(t.colors.window, hex(0xFCFCFD));
+    assert_eq!(t.dark().colors.window, hex(0x18181D));
+    let w = Theme::windows();
+    assert_eq!(w.colors.field_bottom, hex(0x858585));
+    assert_eq!((w.metrics.radius, w.metrics.check_radius), (4.0, 3.0));
+    assert_eq!(w.row.accent_bar, 3.0);
+    assert_eq!(t.row.accent_bar, 0.0);
+}
+
+#[test]
+fn accent_replaces_only_accent_colours() {
+    let base = Theme::indigo();
+    let blue = base.accent(Accent::Blue).colors;
+    assert_eq!(blue.accent, Color::from_hex(0x2C5CC5));
+    assert_eq!(blue.selection, Color::from_hex(0xEAF0FD));
+    assert_eq!(blue.primary, base.colors.primary);
+    assert_eq!(blue.window, base.colors.window);
+    assert_eq!(
+        base.dark().accent(Accent::Blue).colors.pill,
+        Color::from_hex(0x384669)
+    );
+    // The Windows main button is the accent.
+    let w = Theme::windows().accent(Accent::Red).colors;
+    assert_eq!(w.primary, w.accent);
+    assert_eq!(w.on_primary, w.on_accent);
+}
+
+#[test]
+fn radius_and_density_update_every_widget_token() {
+    let t = Theme::indigo().radius(14.0);
+    assert_eq!(
+        (t.button.radius, t.input.radius, t.metrics.radius),
+        (14.0, 14.0, 14.0)
+    );
+    assert_eq!((t.container.radius, t.floating.radius), (18.0, 18.0));
+    assert_eq!(t.check.radius, 8.0);
+    assert_eq!(Theme::windows().radius(0.0).container.radius, 0.0);
+    for (density, height) in [
+        (Density::Compact, 26.0),
+        (Density::Comfortable, 32.0),
+        (Density::Touch, 44.0),
+    ] {
+        let t = Theme::indigo().density(density);
+        assert_eq!(
+            [
+                t.metrics.control_height,
+                t.metrics.row_height,
+                t.button.height,
+                t.input.height,
+                t.row.height
+            ],
+            [height; 5]
+        );
+    }
+}
+
+#[test]
+fn configure_keeps_edits_until_the_mode_changes() {
+    let edited = Theme::indigo().configure(|t| {
+        t.button.radius = 0.0;
+        t.colors.window = Color::BLACK;
+    });
+    assert_eq!(edited.light().colors.window, Color::BLACK);
+    let dark = edited.dark();
+    assert_eq!(dark.colors, Theme::indigo().dark().colors);
+    assert_eq!(dark.button.radius, 0.0);
+}

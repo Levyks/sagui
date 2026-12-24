@@ -472,11 +472,11 @@ impl Widget for TreeViewWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
         let rr = RoundedRect::from_rect(bounds, 6.0);
-        cx.fill_rounded_rect(rr, theme.surface_bg);
+        cx.fill_rounded_rect(rr, theme.colors.surface);
         let border_color = if state.contains(NodeFlags::FOCUS_VISIBLE) {
-            theme.focus_ring
+            theme.colors.focus_ring
         } else {
-            theme.border
+            theme.colors.hairline
         };
         cx.stroke_rounded_rect(rr, border_color, 1.0);
 
@@ -510,9 +510,9 @@ impl Widget for TreeViewWidget {
                     cx.fill_rounded_rect(
                         RoundedRect::from_rect(row_rect, 4.),
                         if state.contains(NodeFlags::FOCUSED) {
-                            theme.selection
+                            theme.colors.selection
                         } else {
-                            theme.selection_inactive
+                            theme.colors.selection_inactive
                         },
                     );
                     cx.fill_rounded_rect(
@@ -525,24 +525,21 @@ impl Widget for TreeViewWidget {
                             ),
                             1.5,
                         ),
-                        theme.accent,
+                        theme.colors.accent,
                     );
                 } else if is_hov {
-                    cx.fill_rounded_rect(
-                        RoundedRect::from_rect(row_rect, 4.0),
-                        theme.surface_alt_bg,
-                    );
+                    cx.fill_rounded_rect(RoundedRect::from_rect(row_rect, 4.0), theme.colors.hover);
                 }
 
                 let x_base = bounds.x0 + 8.0 + row.depth as f64 * self.indent;
                 let text_y = y + (self.row_height - 15.0) * 0.5;
-                let text_color = theme.text;
+                let text_color = theme.colors.text;
                 if row.has_children {
                     crate::icons::disclosure(
                         cx,
                         Point::new(x_base + 4., y + self.row_height * 0.5),
                         row.expanded,
-                        theme.muted_text,
+                        theme.colors.muted,
                     );
                 }
                 cx.draw_text(

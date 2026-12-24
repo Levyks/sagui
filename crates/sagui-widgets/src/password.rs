@@ -178,7 +178,7 @@ impl Widget for PasswordBoxWidget {
             .fold(44.0, f64::max);
         let w = self.width.min(constraints.max.width);
         let h = (self.editor.line_height + self.editor.padding.y_value())
-            .max(cx.theme().control_height as f64);
+            .max(f64::from(cx.theme().input.height));
         Size::new(w, h)
     }
 
@@ -219,7 +219,7 @@ impl Widget for PasswordBoxWidget {
             lbl,
             Point::new(toggle.x0 + 6.0, ly),
             lbl_size,
-            cx.theme().accent,
+            cx.theme().colors.accent,
         );
     }
 

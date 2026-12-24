@@ -49,7 +49,7 @@ impl Surface {
             width: (self.viewport.width * scale).round() as u32,
             height: (self.viewport.height * scale).round() as u32,
             scale,
-            clear: self.tree.theme().window_bg,
+            clear: self.tree.theme().colors.window,
             damage: self.tree.pending_damage(),
             list: &self.list,
         };
@@ -168,7 +168,7 @@ fn focus_rings_and_scroll_match_full_replay_across_theme_size_and_scale() {
         modifiers: Modifiers::empty(),
     });
     surface.refresh();
-    surface.tree.set_theme(Theme::DARK);
+    surface.tree.set_theme(Theme::indigo().dark());
     surface.record();
     assert_eq!(surface.tree.pending_damage(), None);
     surface.present();

@@ -211,7 +211,7 @@ fn actions_share_enablement_across_input_routes() {
 }
 #[test]
 fn scoped_theme_updates_do_not_change_siblings() {
-    let theme = signal(Theme::DARK);
+    let theme = signal(Theme::indigo().dark());
     let mut ui = TestHarness::new(col![
         button("One").primary(),
         theme_scope(theme, button("Two").primary()),
@@ -228,10 +228,16 @@ fn scoped_theme_updates_do_not_change_siblings() {
             })
             .collect::<Vec<_>>()
     };
-    assert_eq!(colors(&ui), [Theme::LIGHT.accent, Theme::DARK.accent]);
-    theme.set(Theme::light().density(sagui::core::style::Density::Touch));
+    assert_eq!(
+        colors(&ui),
+        [
+            Theme::indigo().colors.primary,
+            Theme::indigo().dark().colors.primary
+        ]
+    );
+    theme.set(Theme::indigo().density(sagui::core::style::Density::Touch));
     ui.pump_frame();
-    assert_eq!(colors(&ui), [Theme::LIGHT.accent; 2]);
+    assert_eq!(colors(&ui), [Theme::indigo().colors.primary; 2]);
     assert_eq!(ui.button("Two").bounds().height(), 44.);
 }
 
@@ -281,11 +287,10 @@ fn custom_content_and_styled_buttons_route_as_one_action() {
             .primary()
             .danger()
             .on_click(move || n.update(|n| *n += 1))
-            .style(|t, _| ButtonStyle {
-                background: t.success,
-                foreground: t.surface_bg,
-                border: None,
-                radius: 6.,
+            .style(|style, t, _| ButtonStyle {
+                background: t.colors.success,
+                foreground: t.colors.surface,
+                ..style
             }),
     );
     ui.button("Save").click();
@@ -348,7 +353,7 @@ fn responsive_locale_matrix() {
     use sagui::localization::packs;
     for width in [320, 480, 800, 1280] {
         for scale in [1., 1.25, 1.5, 2.] {
-            for theme in [Theme::LIGHT, Theme::DARK] {
+            for theme in [Theme::indigo(), Theme::indigo().dark()] {
                 for (locale, title, save) in [
                     (packs::english(), "Settings", "Save"),
                     (packs::brazilian_portuguese(), "Configurações", "Salvar"),

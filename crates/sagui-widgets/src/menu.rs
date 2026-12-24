@@ -608,8 +608,8 @@ impl Widget for PopupMenuWidget {
         cx.fill_rounded_rect(shadow, Color::rgba(0, 0, 0, 40));
 
         let rr = RoundedRect::from_rect(bounds, 6.0);
-        cx.fill_rounded_rect(rr, theme.surface_bg);
-        cx.stroke_rounded_rect(rr, theme.border, 1.0);
+        cx.fill_rounded_rect(rr, theme.colors.surface);
+        cx.stroke_rounded_rect(rr, theme.colors.hairline, 1.0);
 
         // Rows scrolled out of view must not draw past the menu.
         cx.with_clip(bounds.inflate(-1.0, -1.0), |cx| {
@@ -619,7 +619,7 @@ impl Widget for PopupMenuWidget {
                         let mid_y = rect.y0 + rect.height() * 0.5;
                         cx.fill_rect(
                             Rect::new(rect.x0 + 6.0, mid_y, rect.x1 - 6.0, mid_y + 1.0),
-                            theme.border,
+                            theme.colors.hairline,
                         );
                     }
                     MenuItem::Action { label, enabled, .. } => {
@@ -627,14 +627,17 @@ impl Widget for PopupMenuWidget {
                         let hovered = is_enabled
                             && (self.hovered == Some(i) || self.keyboard_highlight == Some(i));
                         if hovered {
-                            cx.fill_rounded_rect(RoundedRect::from_rect(rect, 4.0), theme.accent);
+                            cx.fill_rounded_rect(
+                                RoundedRect::from_rect(rect, 4.0),
+                                theme.colors.accent,
+                            );
                         }
                         let color = if !is_enabled {
-                            theme.muted_text
+                            theme.colors.muted
                         } else if hovered {
-                            theme.accent_text
+                            theme.colors.on_accent
                         } else {
-                            theme.text
+                            theme.colors.text
                         };
                         cx.draw_text(
                             label.eval(),
@@ -650,14 +653,17 @@ impl Widget for PopupMenuWidget {
                                 || self.keyboard_highlight == Some(i)
                                 || self.open_submenu == Some(i));
                         if highlighted {
-                            cx.fill_rounded_rect(RoundedRect::from_rect(rect, 4.0), theme.accent);
+                            cx.fill_rounded_rect(
+                                RoundedRect::from_rect(rect, 4.0),
+                                theme.colors.accent,
+                            );
                         }
                         let color = if !is_enabled {
-                            theme.muted_text
+                            theme.colors.muted
                         } else if highlighted {
-                            theme.accent_text
+                            theme.colors.on_accent
                         } else {
-                            theme.text
+                            theme.colors.text
                         };
                         cx.draw_text(
                             label.eval(),
@@ -971,21 +977,21 @@ impl Widget for MenuBarWidget {
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = *cx.theme();
-        cx.fill_rect(bounds, theme.surface_bg);
+        cx.fill_rect(bounds, theme.colors.surface);
         cx.fill_rect(
             Rect::new(bounds.x0, bounds.y1 - 1.0, bounds.x1, bounds.y1),
-            theme.border,
+            theme.colors.hairline,
         );
 
         for (i, ((title, _), &rect)) in self.menus.iter().zip(&self.item_rects).enumerate() {
             if self.hovered == Some(i) {
-                cx.fill_rounded_rect(RoundedRect::from_rect(rect, 4.0), theme.surface_alt_bg);
+                cx.fill_rounded_rect(RoundedRect::from_rect(rect, 4.0), theme.colors.hover);
             }
             cx.draw_text(
                 title.eval(),
                 Point::new(rect.x0 + 9.0, rect.y0 + 3.0),
                 13.5,
-                theme.text,
+                theme.colors.text,
             );
         }
     }

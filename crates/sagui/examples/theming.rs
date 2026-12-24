@@ -1,20 +1,32 @@
-//! Live reactive theme switching: one `Theme` signal drives every widget.
+//! Live theme switching: a closure builds the `Theme` from signals.
 //!
 //! Run with: cargo run --example theming
 
 use sagui::prelude::*;
 
 fn main() {
-    let theme = RwSignal::new(Theme::LIGHT);
+    let dark = RwSignal::new(false);
+    let blue = RwSignal::new(false);
+    let windows = RwSignal::new(false);
 
     App::new()
         .title("sagui — Theming")
-        .size(440.0, 380.0)
-        // Binding a signal makes the theme reactive: `set` re-renders
-        // the whole tree against the new palette without a rebuild.
-        .theme(theme)
+        .size(440.0, 480.0)
+        // The closure re-runs when a signal it reads changes, and every window
+        // restyles without rebuilding. To follow the OS light/dark setting
+        // instead, pass a plain `Theme`.
+        .theme(move || {
+            let mut theme = if windows.get() {
+                Theme::windows()
+            } else {
+                Theme::indigo()
+            };
+            if blue.get() {
+                theme = theme.accent(Accent::Blue);
+            }
+            if dark.get() { theme.dark() } else { theme }
+        })
         .run(move || {
-            let dark = RwSignal::new(false);
             let checked = RwSignal::new(true);
             let volume = RwSignal::new(40.0f64);
             let tab = RwSignal::new(0usize);
@@ -22,11 +34,15 @@ fn main() {
             scroll_viewer(
                 vstack((
                     label("Theming").font_size(22.0).bold(),
-                    label("Every control below restyles live when the theme changes.").muted(),
+                    label("Every control below restyles when the theme changes.").muted(),
                     toggle_switch("Dark mode", dark),
-                    button("Or toggle with a button").on_click(move || {
-                        dark.update(|d| *d = !*d);
-                    }),
+                    toggle_switch("Windows look", windows),
+                    toggle_switch("Blue accent", blue),
+                    button("Toggle dark with the main button")
+                        .primary()
+                        .on_click(move || {
+                            dark.update(|d| *d = !*d);
+                        }),
                     hstack((
                         checkbox("CheckBox", checked),
                         radio_button("Radio A", 0usize, tab),
@@ -38,28 +54,13 @@ fn main() {
                     card(
                         vstack((
                             label("Card surfaces follow the theme").font_size(14.5),
-                            label(
-                                "Backgrounds, borders, text and accents all come \
-                                   from the same Theme palette.",
-                            )
-                            .font_size(12.5)
-                            .muted(),
+                            label("Backgrounds, borders, text and accents all come from it.")
+                                .font_size(12.5)
+                                .muted(),
                         ))
                         .spacing(6.0)
                         .padding(12.0),
                     ),
-                    // Keep the theme signal in sync with the toggle.
-                    // Effects are the escape hatch for signal-to-signal logic.
-                    {
-                        Effect::new(move || {
-                            theme.set(if dark.get() {
-                                Theme::DARK
-                            } else {
-                                Theme::LIGHT
-                            });
-                        });
-                        label("")
-                    },
                 ))
                 .spacing(14.0)
                 .padding(20.0),

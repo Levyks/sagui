@@ -661,14 +661,18 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
                 } else {
                     self.label.clone()
                 };
-                cx.draw_text(caption, bounds.origin(), 14., theme.text);
+                cx.draw_text(caption, bounds.origin(), 14., theme.colors.text);
             }
             let origin = Point::new(bounds.x0, editor.y1 + 3.);
             if let Some(error) = self.message_text() {
-                cx.stroke_rounded_rect(RoundedRect::from_rect(editor, 5.), theme.danger, 1.5);
-                cx.draw_text(error.to_owned(), origin, 12., theme.danger);
+                cx.stroke_rounded_rect(
+                    RoundedRect::from_rect(editor, 5.),
+                    theme.colors.danger,
+                    1.5,
+                );
+                cx.draw_text(error.to_owned(), origin, 12., theme.colors.danger);
             } else if !self.hint.is_empty() {
-                cx.draw_text(self.hint.clone(), origin, 12., theme.muted_text);
+                cx.draw_text(self.hint.clone(), origin, 12., theme.colors.muted);
             }
         });
     }

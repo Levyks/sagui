@@ -537,11 +537,11 @@ impl Widget for SplitterWidget {
         let theme = *cx.theme();
         let (_, bar, _) = self.split_rects(bounds);
         let color = if self.dragging {
-            theme.accent
+            theme.colors.accent
         } else if self.hovered_bar {
-            theme.muted_text
+            theme.colors.muted
         } else {
-            theme.border
+            theme.colors.hairline
         };
         cx.fill_rect(bar, color);
     }

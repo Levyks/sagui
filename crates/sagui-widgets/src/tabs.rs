@@ -507,7 +507,7 @@ impl Widget for TabControlWidget {
             TabPlacement::Right => Rect::new(r.x0, r.y0 + inset, r.x0 + t, r.y1 - inset),
         };
         if self.style != TabStyle::Pill {
-            cx.fill_rect(edge(strip, 1., 0.), theme.divider);
+            cx.fill_rect(edge(strip, 1., 0.), theme.colors.hairline);
         }
         cx.with_clip(strip, |cx| {
             for (i, (label, &rect)) in self.headers.iter().zip(&self.header_rects).enumerate() {
@@ -529,11 +529,12 @@ impl Widget for TabControlWidget {
                                 marker.y0 = rect.y0 + 4.;
                                 marker.y1 = rect.y1 - 4.;
                             }
-                            cx.fill_rect(marker, theme.accent);
+                            cx.fill_rect(marker, theme.colors.accent);
                         }
-                        TabStyle::Pill => {
-                            cx.fill_rounded_rect(RoundedRect::from_rect(rect, 14.), theme.selection)
-                        }
+                        TabStyle::Pill => cx.fill_rounded_rect(
+                            RoundedRect::from_rect(rect, 14.),
+                            theme.colors.selection,
+                        ),
                         TabStyle::Card => {
                             let mut card = rect;
                             match self.placement {
@@ -542,30 +543,30 @@ impl Widget for TabControlWidget {
                                 TabPlacement::Left => card.x1 = strip.x1,
                                 TabPlacement::Right => card.x0 = strip.x0,
                             }
-                            cx.fill_rect(card, theme.surface_bg);
-                            cx.stroke_rect(card, theme.border, 1.);
-                            cx.fill_rect(edge(card, 1.5, 0.5), theme.surface_bg);
+                            cx.fill_rect(card, theme.colors.surface);
+                            cx.stroke_rect(card, theme.colors.hairline, 1.);
+                            cx.fill_rect(edge(card, 1.5, 0.5), theme.colors.surface);
                         }
                     }
                 } else if hovered && self.style == TabStyle::Pill {
-                    cx.fill_rounded_rect(RoundedRect::from_rect(rect, 14.), theme.surface_alt_bg);
+                    cx.fill_rounded_rect(RoundedRect::from_rect(rect, 14.), theme.colors.hover);
                 }
                 if active && state.contains(NodeFlags::FOCUS_VISIBLE) {
                     cx.stroke_rounded_rect(
                         RoundedRect::from_rect(rect.inset(-1.5), 6.0),
-                        theme.focus_ring,
+                        theme.colors.focus_ring,
                         1.75,
                     );
                 }
 
                 let text_color = if !self.enabled.get(i).copied().unwrap_or(false) {
-                    theme.muted_text
+                    theme.colors.muted
                 } else if active {
-                    theme.accent_ink
+                    theme.colors.accent_ink
                 } else if hovered {
-                    theme.text
+                    theme.colors.text
                 } else {
-                    theme.muted_text
+                    theme.colors.muted
                 };
                 // Tab header text is interior-clipped to its own header rect —
                 // squeezed tabs must not ink over neighboring tabs.
@@ -589,7 +590,7 @@ impl Widget for TabControlWidget {
                         cx,
                         Point::new(rect.x1 - 12.0, rect.center().y),
                         3.5,
-                        theme.muted_text,
+                        theme.colors.muted,
                     );
                 }
             }

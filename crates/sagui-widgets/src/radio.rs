@@ -133,11 +133,11 @@ impl<T: PartialEq + Clone + 'static> Widget for RadioButtonWidget<T> {
         let outer = Rect::from_origin_size(Point::new(bounds.x0, cy), Size::new(d, d));
         let outer_rr = RoundedRect::from_rect(outer, d * 0.5);
 
-        cx.fill_rounded_rect(outer_rr, theme.surface_bg);
+        cx.fill_rounded_rect(outer_rr, theme.colors.surface);
         let stroke_color = if self.is_selected || state.contains(NodeFlags::HOVERED) {
-            theme.accent
+            theme.colors.accent
         } else {
-            theme.border
+            theme.colors.control
         };
         cx.stroke_rounded_rect(outer_rr, stroke_color, 1.75);
 
@@ -146,13 +146,16 @@ impl<T: PartialEq + Clone + 'static> Widget for RadioButtonWidget<T> {
                 Point::new(outer.x0 + 4.5, outer.y0 + 4.5),
                 Size::new(d - 9.0, d - 9.0),
             );
-            cx.fill_rounded_rect(RoundedRect::from_rect(inner, (d - 9.0) * 0.5), theme.accent);
+            cx.fill_rounded_rect(
+                RoundedRect::from_rect(inner, (d - 9.0) * 0.5),
+                theme.colors.accent,
+            );
         }
 
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
             cx.stroke_rounded_rect(
                 RoundedRect::from_rect(outer.inflate(2.0, 2.0), (d + 4.0) * 0.5),
-                theme.focus_ring,
+                theme.colors.focus_ring,
                 1.75,
             );
         }
@@ -164,7 +167,7 @@ impl<T: PartialEq + Clone + 'static> Widget for RadioButtonWidget<T> {
                 self.text.clone(),
                 Point::new(text_x, text_y),
                 self.font_size,
-                theme.text,
+                theme.colors.text,
             );
         };
         let avail_text_w = (bounds.x1 - text_x).max(0.0);

@@ -75,9 +75,9 @@ use sagui_core::color::Color;
 use sagui_core::event::{ClickTracker, Event, Key, Modifiers, MouseButton};
 use sagui_core::geometry::{Point, Rect, Size};
 use sagui_core::platform::{AppConfig, PlatformHost, RootBuilder, TrayIconConfig, UiDispatcher};
-use sagui_core::reactive::{ReadSignal, RwSignal};
+use sagui_core::reactive::{ReactiveProp, ReadSignal, RwSignal};
 use sagui_core::render::RenderList;
-use sagui_core::style::WindowBackdrop;
+use sagui_core::style::{ThemeMode, WindowBackdrop};
 use sagui_core::touch::TouchGesture;
 use sagui_core::tree::{ExternalPopupRequest, UiTree, WindowCommand};
 #[cfg(any(
@@ -232,8 +232,11 @@ struct TrayPopupWindow {
 pub(crate) struct WinitAppHandler {
     #[cfg(test)]
     hidden: bool,
-    /// The app supplied `App::theme`, which then owns every tree's theme.
-    theme_bound: bool,
+    /// The base theme whose light or dark colours follow the OS. `None` when
+    /// the app forced a mode or supplied a live theme.
+    os_theme_base: Option<sagui_core::style::Theme>,
+    /// What the main window's title bar was last told, when not following the OS.
+    title_dark: bool,
     pub(crate) backend_chain: Vec<RenderBackend>,
     pub(crate) resolved_backend: Option<RenderBackend>,
     pub(crate) font_family: Option<String>,
@@ -427,9 +430,20 @@ impl WinitAppHandler {
             backend_chain[0]
                 .create_text_measurer(config.font_family.as_deref(), config.font_bytes.clone()),
         );
-        if let Some(theme_sig) = config.theme {
-            tree.bind_theme(theme_sig);
-        }
+        let os_theme_base = match config.theme {
+            ReactiveProp::Static(base) => {
+                tree.set_theme(match config.theme_mode {
+                    ThemeMode::System => base,
+                    ThemeMode::Light => base.light(),
+                    ThemeMode::Dark => base.dark(),
+                });
+                (config.theme_mode == ThemeMode::System).then_some(base)
+            }
+            live => {
+                tree.bind_theme(live);
+                None
+            }
+        };
         #[cfg(not(target_arch = "wasm32"))]
         if let Ok(clip) = arboard::Clipboard::new() {
             tree.set_clipboard(OsClipboard(clip));
@@ -438,7 +452,8 @@ impl WinitAppHandler {
         WinitAppHandler {
             #[cfg(test)]
             hidden: false,
-            theme_bound: config.theme.is_some(),
+            os_theme_base,
+            title_dark: false,
             backend_chain,
             resolved_backend: None,
             font_family: config.font_family,
@@ -515,10 +530,44 @@ impl WinitAppHandler {
     }
 
     /// Puts the OS light/dark preference on the main tree, which the other
-    /// windows copy, unless the app chose its own theme.
+    /// windows copy, unless the app chose a mode or its own theme.
     fn follow_os_theme(&mut self, os: Option<winit::window::Theme>) {
-        if let Some(theme) = theme_for_os(self.theme_bound, os) {
+        if let Some(theme) = theme_for_os(self.os_theme_base, os) {
             self.tree.set_theme(theme);
+        }
+    }
+
+    /// The title bar a new window of this theme asks for. `None` lets the OS
+    /// choose, which is what a theme following the OS needs: an explicit value
+    /// would stop winit reporting later changes on some platforms.
+    fn native_theme(&self, dark: bool) -> Option<winit::window::Theme> {
+        self.os_theme_base.is_none().then_some(if dark {
+            winit::window::Theme::Dark
+        } else {
+            winit::window::Theme::Light
+        })
+    }
+
+    /// Keeps each title bar with the `dark` flag of its window's theme.
+    fn sync_title_bars(&mut self) {
+        let dark = self.tree.theme().dark;
+        if dark != self.title_dark
+            && let Some(window) = &self.window
+        {
+            self.title_dark = dark;
+            if let Some(theme) = self.native_theme(dark) {
+                window.set_theme(Some(theme));
+            }
+        }
+        for index in 0..self.secondary_windows.len() {
+            let secondary = &self.secondary_windows[index];
+            let dark = secondary.tree.theme().dark;
+            if dark != secondary.title_dark {
+                if let Some(theme) = self.native_theme(dark) {
+                    secondary.window.set_theme(Some(theme));
+                }
+                self.secondary_windows[index].title_dark = dark;
+            }
         }
     }
 
@@ -545,6 +594,7 @@ impl WinitAppHandler {
                 secondary.window.request_redraw();
             }
         }
+        self.sync_title_bars();
         for popup in &mut self.tray_popups {
             popup.tree.set_theme(self.tree.theme());
             popup.tree.process_reactive_updates();
@@ -622,7 +672,7 @@ impl WinitAppHandler {
         let phase_start = Instant::now();
         let clear = self
             .background
-            .unwrap_or_else(|| self.tree.theme().window_bg);
+            .unwrap_or_else(|| self.tree.theme().colors.window);
         renderer.set_language_tag(self.tree.language_tag());
         let mut frame_timings = RenderFrameTimings::default();
         if let Err(error) = renderer.render_frame(
@@ -739,7 +789,7 @@ impl WinitAppHandler {
             .a11y_adapter
             .update_if_active(|| popup.tree.build_accessibility_update(""));
 
-        let clear = popup.tree.theme().surface_bg;
+        let clear = popup.tree.theme().colors.surface;
         popup.renderer.set_language_tag(popup.tree.language_tag());
         if let Err(error) = popup.renderer.render_frame(
             phys.width,
@@ -1130,6 +1180,8 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         if let sagui_core::platform::WindowStartupLocation::Manual(pt) = self.startup_location {
             attrs = attrs.with_position(winit::dpi::LogicalPosition::new(pt.x, pt.y));
         }
+        self.title_dark = self.tree.theme().dark;
+        attrs = attrs.with_theme(self.native_theme(self.title_dark));
         let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
         self.follow_os_theme(window.theme());
         if self.startup_location == sagui_core::platform::WindowStartupLocation::CenterScreen
@@ -1769,16 +1821,16 @@ fn drain_window_commands(
     close
 }
 
-/// The theme the OS light/dark preference puts on the trees, if any. A theme
-/// from `App::theme` always wins, so the signal and the windows cannot disagree.
+/// The theme the OS light/dark preference puts on the trees, if any: `base`
+/// in that mode, when the app follows the OS at all.
 fn theme_for_os(
-    app_theme_bound: bool,
+    base: Option<sagui_core::style::Theme>,
     os: Option<winit::window::Theme>,
 ) -> Option<sagui_core::style::Theme> {
-    use sagui_core::style::Theme;
-    os.filter(|_| !app_theme_bound).map(|os| match os {
-        winit::window::Theme::Dark => Theme::DARK,
-        winit::window::Theme::Light => Theme::LIGHT,
+    let base = base?;
+    Some(match os? {
+        winit::window::Theme::Dark => base.dark(),
+        winit::window::Theme::Light => base.light(),
     })
 }
 
@@ -1805,14 +1857,16 @@ fn map_cursor_type(c: sagui_core::tree::CursorType) -> CursorIcon {
 #[cfg(test)]
 mod theme_tests {
     use super::theme_for_os;
-    use sagui_core::style::Theme;
+    use sagui_core::style::{Accent, Theme};
     use winit::window::Theme as Os;
 
     #[test]
-    fn os_theme_applies_only_without_an_app_signal() {
-        assert_eq!(theme_for_os(false, Some(Os::Dark)), Some(Theme::DARK));
-        assert_eq!(theme_for_os(false, Some(Os::Light)), Some(Theme::LIGHT));
-        assert_eq!(theme_for_os(false, None), None);
-        assert_eq!(theme_for_os(true, Some(Os::Dark)), None);
+    fn os_theme_applies_the_base_theme_in_that_mode() {
+        let base = Some(Theme::windows().accent(Accent::Red));
+        let dark = Some(Theme::windows().accent(Accent::Red).dark());
+        assert_eq!(theme_for_os(base, Some(Os::Dark)), dark);
+        assert_eq!(theme_for_os(base, Some(Os::Light)), base);
+        assert_eq!(theme_for_os(base, None), None);
+        assert_eq!(theme_for_os(None, Some(Os::Dark)), None);
     }
 }

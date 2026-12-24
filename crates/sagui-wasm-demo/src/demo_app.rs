@@ -90,7 +90,7 @@ impl Widget for EasingDemoWidget {
         let theme = *cx.theme();
         let rows = [
             ("Linear", self.linear.value(), Color::rgb(14, 165, 233)),
-            ("EaseOutCubic", self.ease_out.value(), theme.accent),
+            ("EaseOutCubic", self.ease_out.value(), theme.colors.accent),
             (
                 "EaseInOutCubic",
                 self.ease_in_out.value(),
@@ -104,10 +104,15 @@ impl Widget for EasingDemoWidget {
 
         for (i, (name, val, col)) in rows.iter().enumerate() {
             let y = bounds.y0 + 12.0 + i as f64 * 40.0;
-            cx.draw_text(*name, Point::new(bounds.x0, y + 2.0), 13.0, theme.text);
+            cx.draw_text(
+                *name,
+                Point::new(bounds.x0, y + 2.0),
+                13.0,
+                theme.colors.text,
+            );
 
             let track = Rect::new(track_x0, y + 6.0, track_x0 + track_w, y + 14.0);
-            cx.fill_rounded_rect(RoundedRect::from_rect(track, 4.0), theme.scrollbar_track);
+            cx.fill_rounded_rect(RoundedRect::from_rect(track, 4.0), theme.colors.track);
 
             let fill_w = (track_w * val.clamp(0.0, 1.0)).max(0.0);
             if fill_w > 1.0 {
@@ -117,7 +122,7 @@ impl Widget for EasingDemoWidget {
 
             let knob_x = track_x0 + fill_w;
             cx.fill_circle(Point::new(knob_x, y + 10.0), 8.0, *col);
-            cx.stroke_circle(Point::new(knob_x, y + 10.0), 8.0, theme.surface_bg, 2.0);
+            cx.stroke_circle(Point::new(knob_x, y + 10.0), 8.0, theme.colors.surface, 2.0);
         }
     }
 }
@@ -406,7 +411,7 @@ pub fn build_full_app_demo() -> impl View {
                         cx.draw_line(
                             Point::new(bounds.x0 + 8.0, gy),
                             Point::new(bounds.x1 - 8.0, gy),
-                            theme.border,
+                            theme.colors.hairline,
                             1.0,
                         );
                     }
@@ -419,8 +424,8 @@ pub fn build_full_app_demo() -> impl View {
                             bounds.x0 + 12.0 + (i + 1) as f64 * step_x,
                             bounds.y1 - 12.0 - samples[i + 1] * (bounds.height() - 24.0),
                         );
-                        cx.draw_line(p0, p1, theme.accent, 2.2);
-                        cx.fill_circle(p0, 3.2, theme.accent);
+                        cx.draw_line(p0, p1, theme.colors.accent, 2.2);
+                        cx.fill_circle(p0, 3.2, theme.colors.accent);
                     }
                 }),
             ),

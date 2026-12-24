@@ -479,7 +479,7 @@ impl<K: PartialEq + 'static, V: View + 'static> Widget for TransitionContentWidg
     fn paint_overlay(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         if self.kind == ContentTransitionKind::Fade && self.progress.value() < 0.99 {
             let alpha = ((1.0 - self.progress.value()) * 220.0).clamp(0.0, 220.0) as u8;
-            let s = cx.theme().surface_bg;
+            let s = cx.theme().colors.surface;
             let bg = Color::rgba(s.r, s.g, s.b, alpha);
             cx.fill_rect(bounds, bg);
         }
@@ -1096,8 +1096,12 @@ impl Widget for BusyIndicatorWidget {
         let card_h = if self.message.is_some() { 76.0 } else { 64.0 };
         let center = bounds.center();
         let card = Rect::from_center_size(center, Size::new(card_w, card_h));
-        cx.fill_rounded_rect(RoundedRect::from_rect(card, 10.0), theme.surface_bg);
-        cx.stroke_rounded_rect(RoundedRect::from_rect(card, 10.0), theme.border, 1.0);
+        cx.fill_rounded_rect(RoundedRect::from_rect(card, 10.0), theme.colors.surface);
+        cx.stroke_rounded_rect(
+            RoundedRect::from_rect(card, 10.0),
+            theme.colors.hairline,
+            1.0,
+        );
 
         let ring_center = Point::new(
             center.x,
@@ -1108,13 +1112,13 @@ impl Widget for BusyIndicatorWidget {
             },
         );
         let r = 13.0;
-        cx.stroke_circle(ring_center, r, theme.border, 2.5);
+        cx.stroke_circle(ring_center, r, theme.colors.hairline, 2.5);
         for i in 0..8 {
             let a = self.angle + (i as f64) * 0.28;
             let p0 = Point::new(ring_center.x + a.cos() * r, ring_center.y + a.sin() * r);
             let a2 = a + 0.26;
             let p1 = Point::new(ring_center.x + a2.cos() * r, ring_center.y + a2.sin() * r);
-            cx.draw_line(p0, p1, theme.accent, 2.5);
+            cx.draw_line(p0, p1, theme.colors.accent, 2.5);
         }
 
         if let Some(ref msg) = self.message {
@@ -1123,7 +1127,7 @@ impl Widget for BusyIndicatorWidget {
                 Point::new(card.x0 + 16.0, center.y + 12.0),
                 12.5,
                 FontSpec::default(),
-                theme.text,
+                theme.colors.text,
             );
         }
     }

@@ -824,13 +824,13 @@ impl SingleLineEditor {
     pub fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags, placeholder: &str) {
         let theme = *cx.theme();
         let rr = RoundedRect::from_rect(bounds, 5.0);
-        cx.fill_rounded_rect(rr, theme.surface_bg);
+        cx.fill_rounded_rect(rr, theme.colors.surface);
         let (border_color, border_w) = if state.contains(NodeFlags::FOCUSED) {
-            (theme.accent, 2.0)
+            (theme.colors.accent, 2.0)
         } else if state.contains(NodeFlags::HOVERED) {
-            (theme.muted_text, 1.25)
+            (theme.colors.muted, 1.25)
         } else {
-            (theme.border, 1.0)
+            (theme.colors.field, 1.0)
         };
         cx.stroke_rounded_rect(rr, border_color, border_w);
         self.paint_text(cx, bounds, state, placeholder);
@@ -864,9 +864,9 @@ impl SingleLineEditor {
                 );
             }
             let (text, x, color) = if self.buf.cached_text.is_empty() && !placeholder.is_empty() {
-                (placeholder.to_owned(), x0, theme.muted_text)
+                (placeholder.to_owned(), x0, theme.colors.muted)
             } else {
-                (self.display_text(), text_x, theme.text)
+                (self.display_text(), text_x, theme.colors.text)
             };
             cx.draw_text(text, Point::new(x, text_y), self.font_size, color);
             if let Some((start, end)) = self.buf.preedit_chars() {
@@ -878,11 +878,11 @@ impl SingleLineEditor {
                         text_x + self.x_of(end),
                         y + 1.0,
                     ),
-                    theme.text,
+                    theme.colors.text,
                 );
             }
             if focused {
-                cx.fill_rect(self.caret_rect(bounds), theme.text);
+                cx.fill_rect(self.caret_rect(bounds), theme.colors.text);
             }
         });
     }

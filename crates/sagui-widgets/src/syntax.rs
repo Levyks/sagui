@@ -72,11 +72,11 @@ impl Token {
 
 /// Theme-aware color for a token kind.
 pub fn token_color(kind: TokenKind, theme: &Theme) -> Color {
-    let dark = theme.window_bg.r < 128;
+    let dark = theme.dark;
     let pick = |d: u32, l: u32| Color::from_hex(if dark { d } else { l });
     match kind {
-        TokenKind::Plain => theme.text,
-        TokenKind::Comment => theme.muted_text,
+        TokenKind::Plain => theme.colors.text,
+        TokenKind::Comment => theme.colors.muted,
         TokenKind::Keyword => pick(0xC084FC, 0x7C3AED),
         TokenKind::StringLit | TokenKind::AttrValue => pick(0x86EFAC, 0x15803D),
         TokenKind::Number => pick(0xFCA5A5, 0xDC2626),

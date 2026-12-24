@@ -201,8 +201,8 @@ impl Widget for SegmentedControlWidget {
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = *cx.theme();
-        cx.fill_rounded_rect(RoundedRect::from_rect(bounds, 7.0), theme.surface_bg);
-        cx.stroke_rounded_rect(RoundedRect::from_rect(bounds, 7.0), theme.border, 1.0);
+        cx.fill_rounded_rect(RoundedRect::from_rect(bounds, 7.0), theme.colors.surface);
+        cx.stroke_rounded_rect(RoundedRect::from_rect(bounds, 7.0), theme.colors.field, 1.0);
 
         let segs = self.segment_rects(bounds);
         for (i, ((opt, &w), seg)) in self
@@ -214,14 +214,14 @@ impl Widget for SegmentedControlWidget {
         {
             let is_sel = i == self.cached_selected;
             if is_sel {
-                cx.fill_rounded_rect(RoundedRect::from_rect(seg, 5.0), theme.accent);
+                cx.fill_rounded_rect(RoundedRect::from_rect(seg, 5.0), theme.colors.accent);
             } else if self.hovered_idx == Some(i) {
-                cx.fill_rounded_rect(RoundedRect::from_rect(seg, 5.0), theme.surface_alt_bg);
+                cx.fill_rounded_rect(RoundedRect::from_rect(seg, 5.0), theme.colors.hover);
             }
             let fg = if is_sel {
-                theme.accent_text
+                theme.colors.on_accent
             } else {
-                theme.text
+                theme.colors.text
             };
             let ty = seg.y0 + (seg.height() - self.line_height) * 0.5;
             // `w` is the label width + 22px padding; center it in the (stretched) segment.

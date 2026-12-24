@@ -19,7 +19,7 @@ pub fn capture_if_requested<V: View>(width: f64, height: f64, build: impl FnOnce
     let mut tree = UiTree::new();
     tree.set_dpi_scale(scale);
     if args.iter().any(|a| a == "--dark") {
-        tree.set_theme(Theme::DARK);
+        tree.set_theme(Theme::indigo().dark());
     }
     let render = |renderer: &mut dyn FrameRenderer,
                   measurer: Box<dyn sagui_core::render::TextMeasurer>| {
@@ -34,7 +34,7 @@ pub fn capture_if_requested<V: View>(width: f64, height: f64, build: impl FnOnce
                 width: (width * scale).round() as u32,
                 height: (height * scale).round() as u32,
                 scale,
-                clear: tree.theme().window_bg,
+                clear: tree.theme().colors.window,
                 damage: None,
                 list: &list,
             })

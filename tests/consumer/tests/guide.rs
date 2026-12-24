@@ -6,7 +6,7 @@ fn save_a_contact() {
     let mut ui = TestApp::builder()
         .size(400, 240)
         .scale(1.25)
-        .theme(Theme::dark())
+        .theme(Theme::indigo().dark())
         .mount(|| {
             let name = signal(String::new());
             let saved = signal(false);

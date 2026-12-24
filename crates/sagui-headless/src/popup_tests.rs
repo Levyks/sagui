@@ -383,7 +383,7 @@ fn bottom_combo(density: Density, height: Option<f64>) -> (Rect, Rect) {
     }
     let mut ui = TestHarness::builder()
         .size(300., 300.)
-        .theme(Theme::LIGHT.density(density))
+        .theme(Theme::indigo().density(density))
         .mount(|| {
             vstack((
                 button("spacer").frame_height(300. - height.unwrap_or(48.) - 4.),

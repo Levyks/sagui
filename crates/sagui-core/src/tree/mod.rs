@@ -20,7 +20,7 @@ use crate::geometry::{BoxConstraints, Point, Rect, Size};
 use crate::id::{NodeId, SignalId};
 use crate::localization::Localization;
 use crate::platform::{Clipboard, MemoryClipboard};
-use crate::reactive::{self, ReactiveScope, ReadSignal, RwSignal};
+use crate::reactive::{self, IntoReactive, ReactiveProp, ReactiveScope, ReadSignal};
 use crate::render::{ApproximateTextMeasurer, PaintCx, RenderList, TextMeasurer};
 use crate::style::Theme;
 use bitflags::bitflags;
@@ -259,16 +259,17 @@ impl<'a> TreeLayoutCx<'a> {
         self.tree.mark_node_paint_dirty(self.current);
     }
 
-    pub fn theme(&self) -> Theme {
+    /// The theme of this node: the nearest `theme_scope`, or the tree's.
+    pub fn theme(&self) -> &Theme {
         let mut current = Some(self.current);
         while let Some(id) = current {
             let node = &self.tree.nodes[id];
-            if let Some(theme) = node.props.scoped_theme {
+            if let Some(theme) = &node.props.scoped_theme {
                 return theme;
             }
             current = node.parent;
         }
-        self.tree.theme()
+        &self.tree.theme
     }
     pub fn measure_child(&mut self, child: NodeId, constraints: BoxConstraints) -> Size {
         self.tree.measure_node(child, constraints)
@@ -696,7 +697,7 @@ pub struct UiTree {
     command_router: crate::command::CommandRouter,
     dpi_scale: f64,
     theme: Theme,
-    theme_signal: Option<RwSignal<Theme>>,
+    theme_source: Option<ReactiveProp<Theme>>,
     localization: Option<Localization>,
     localization_signal: Option<ReadSignal<Localization>>,
     last_reactive_epoch: u64,
@@ -819,8 +820,8 @@ impl UiTree {
             input_map: crate::command::InputMap::new(),
             command_router: crate::command::CommandRouter::new(),
             dpi_scale: 1.0,
-            theme: Theme::LIGHT,
-            theme_signal: None,
+            theme: Theme::indigo(),
+            theme_source: None,
             localization,
             localization_signal: None,
             last_reactive_epoch: reactive::current_epoch(),
@@ -851,11 +852,12 @@ impl UiTree {
         }
     }
 
-    /// Binds the tree's active `Theme` to a reactive `RwSignal<Theme>`.
-    pub fn bind_theme(&mut self, signal: RwSignal<Theme>) {
+    /// Binds the tree's active `Theme` to a signal, memo or closure.
+    pub fn bind_theme(&mut self, source: impl IntoReactive<Theme>) {
+        let source = source.into_reactive();
         self.invalidate_all_layout();
-        self.theme = signal.get();
-        self.theme_signal = Some(signal);
+        self.theme = source.eval();
+        self.theme_source = Some(source);
         self.invalidate_all_paint();
     }
 
@@ -1210,7 +1212,7 @@ impl UiTree {
                 return;
             };
             f(&mut node.props);
-            let (_, _, deps) = node.props.eval_reactive();
+            let (_, _, _, deps) = node.props.eval_reactive();
             if node.props.enabled_prop.is_some() {
                 node.local_disabled = !node.props.cached_enabled;
             }
@@ -1642,8 +1644,8 @@ impl UiTree {
         if let Some(signal) = self.localization_signal {
             self.apply_localization(signal.get_untracked());
         }
-        if let Some(sig) = self.theme_signal {
-            let next = sig.get();
+        if let Some(source) = &self.theme_source {
+            let next = source.eval();
             if next != self.theme {
                 self.theme = next;
                 self.invalidate_all_layout();
@@ -1677,9 +1679,8 @@ impl UiTree {
                     let Some(node) = self.nodes.get_mut(node_id) else {
                         continue;
                     };
-                    let old_theme = node.props.scoped_theme;
-                    let (layout_changed, paint_changed, pdeps) = node.props.eval_reactive();
-                    let theme_changed = old_theme != node.props.scoped_theme;
+                    let (layout_changed, paint_changed, theme_changed, pdeps) =
+                        node.props.eval_reactive();
                     if node.props.enabled_prop.is_some() {
                         node.local_disabled = !node.props.cached_enabled;
                     }

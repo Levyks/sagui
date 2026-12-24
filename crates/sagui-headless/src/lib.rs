@@ -153,7 +153,7 @@ impl TestHarness {
         };
         let (width, height) = (extent(self.viewport.width), extent(self.viewport.height));
         let record = |renderer: &mut dyn Renderer| {
-            renderer.begin_frame(width, height, scale, self.tree.theme().window_bg);
+            renderer.begin_frame(width, height, scale, self.tree.theme().colors.window);
             renderer.replay(&self.render_list);
             renderer.end_frame();
         };
@@ -167,7 +167,7 @@ impl TestHarness {
 
     pub fn bind_theme(
         mut self,
-        theme: sagui_core::reactive::RwSignal<sagui_core::style::Theme>,
+        theme: impl sagui_core::reactive::IntoReactive<sagui_core::style::Theme>,
     ) -> Self {
         self.tree.bind_theme(theme);
         self.pump_frame();
