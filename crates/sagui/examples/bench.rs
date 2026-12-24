@@ -14,7 +14,7 @@ fn build_bench_scene() -> impl View {
             .map(|i| format!("Virtualized Benchmark Row #{i:04}"))
             .collect::<Vec<_>>(),
     );
-    let selected = RwSignal::new(Some(3usize));
+    let selected = RwSignal::new(Some("Virtualized Benchmark Row #0003".to_owned()));
     let checked = RwSignal::new(true);
     let toggled = RwSignal::new(true);
     let progress = RwSignal::new(68.0);
@@ -58,8 +58,11 @@ fn build_bench_scene() -> impl View {
             .spacing(12.0),
             card(
                 vstack((
-                    label("Virtualized ListBox (2,000 rows)").font_size(14.0),
-                    list_box(selected, items).size(360.0, 380.0),
+                    label("Virtualized list (2,000 rows)").font_size(14.0),
+                    list(items, String::clone)
+                        .label(|row| row)
+                        .selected(selected)
+                        .size(360.0, 380.0),
                 ))
                 .spacing(8.0),
             ),

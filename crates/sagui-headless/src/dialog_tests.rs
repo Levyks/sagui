@@ -275,3 +275,40 @@ fn losing_window_focus_keeps_dialogs() {
     assert!(open.get());
     ui.by_role(Role::Dialog).expect_visible();
 }
+
+#[test]
+fn file_dialog_keeps_the_chosen_name_while_entries_move() {
+    let entries = signal(vec!["a.txt".to_string(), "b.txt".to_string()]);
+    let selected = signal(None::<usize>);
+    let mut ui = TestHarness::new(sagui_widgets::file_dialog_view(
+        "Open",
+        signal(String::new()),
+        entries,
+        selected,
+        |_, _| {},
+        |_| {},
+    ))
+    .with_size(800., 600.);
+    assert!(
+        ui.drawn_texts().contains(&"Desktop"),
+        "the places are listed"
+    );
+    let at = ui
+        .by_role(Role::ListBoxOption)
+        .name("b.txt")
+        .bounds()
+        .center();
+    ui.click_at(at);
+    assert_eq!(selected.get(), Some(1));
+
+    entries.set(vec!["0.txt".into(), "a.txt".into(), "b.txt".into()]);
+    ui.pump_frame();
+    assert_eq!(selected.get(), Some(2));
+    ui.by_role(Role::ListBoxOption)
+        .name("b.txt")
+        .expect_selected();
+
+    entries.set(vec!["c.txt".into()]);
+    ui.pump_frame();
+    assert_eq!(selected.get(), None);
+}

@@ -89,21 +89,26 @@ fn main() {
         list.pump_frame();
     });
     let selection = RwSignal::new(None);
-    let roots = RwSignal::new(
-        (0..100_000)
-            .map(|i| TreeNode::leaf(i.to_string(), format!("Item {i}")))
-            .collect(),
-    );
     let mut tree;
     #[cfg(not(feature = "candidate"))]
     {
+        let roots = RwSignal::new(
+            (0..100_000)
+                .map(|i| TreeNode::leaf(i.to_string(), format!("Item {i}")))
+                .collect(),
+        );
         tree = TestHarness::new(tree_view(selection, roots));
     }
     #[cfg(feature = "candidate")]
     {
+        let roots = RwSignal::new(
+            (0..100_000)
+                .map(|i| (i.to_string(), format!("Item {i}")))
+                .collect::<Vec<_>>(),
+        );
         tree = TestHarness::new(
-            sagui::widgets::tree(roots, |n: &TreeNode| n.id.clone())
-                .label(|n| &n.label)
+            sagui::widgets::tree(roots, |n: &(String, String)| n.0.clone())
+                .label(|n| &n.1)
                 .selected(selection),
         );
     }

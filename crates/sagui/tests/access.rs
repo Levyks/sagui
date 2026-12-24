@@ -1651,13 +1651,9 @@ table_of_controls! {
 
 /// Exported functions that have no row, and why.
 const NOT_DRIVEN: &[(&str, &str)] = &[
-    ("combo_box", "being removed"),
-    ("list_box", "being removed"),
-    ("grid_view", "being removed"),
-    ("tree_view", "being removed"),
     (
         "file_dialog_view",
-        "made of list_box until that is replaced",
+        "gap: made of list and buttons, not driven as a whole yet",
     ),
     ("select_of", "select with its parts filled in"),
     ("table_state", "state, not a view"),

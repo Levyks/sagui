@@ -536,7 +536,6 @@ fn cases() -> Vec<Case> {
         plain("multi_line_text_box", || {
             multi_line_text_box(signal(String::from("one\ntwo"))).frame_height(300.0)
         }),
-        used("combo_box", || combo_box(signal(0), texts()), press),
         used("select", || select(signal(texts()), |s| s.clone()), press),
         used(
             "color_picker",
@@ -567,21 +566,10 @@ fn cases() -> Vec<Case> {
                     .frame_height(300.0),
             ))
         }),
-        plain("list_box", || {
-            list_box(signal(Some(0)), signal(texts())).frame_height(400.0)
-        }),
         plain("items_control", || {
             items_control(texts(), |_, s| label(s.clone()))
         }),
         plain("grid", || grid((label("cell"),))),
-        plain("grid_view", || {
-            grid_view(
-                vec![GridColumn::new("Name", 200.0)],
-                signal(vec![vec!["a".to_owned()], vec!["b".to_owned()]]),
-                signal(Some(0)),
-            )
-            .frame_height(400.0)
-        }),
         plain("table", || {
             table(signal(texts()), |s| s.clone())
                 .columns([Column::text("Name", |s: &String| s)])
@@ -591,18 +579,6 @@ fn cases() -> Vec<Case> {
             tree(signal(texts()), |s| s.clone())
                 .format_label(String::clone)
                 .frame_height(500.0)
-        }),
-        plain("tree_view", || {
-            tree_view(
-                signal(None),
-                signal(vec![TreeNode::branch(
-                    "a",
-                    "A",
-                    true,
-                    vec![TreeNode::leaf("b", "B")],
-                )]),
-            )
-            .frame_height(400.0)
         }),
         plain("command_palette", || {
             command_palette()
@@ -653,14 +629,7 @@ fn expected(case: &str, leak: &str) -> bool {
 
 /// Widgets that still paint on their own account, in files that belong to work
 /// under way. Take a name out once its widget is clean; the test says when.
-const PENDING: &[&str] = &[
-    "combo_box",
-    "list_box",
-    // Its two lists are `list_box`.
-    "file_dialog_view",
-    "grid_view",
-    "tree_view",
-];
+const PENDING: &[&str] = &[];
 
 #[test]
 fn every_public_widget_paints_from_the_theme() {
