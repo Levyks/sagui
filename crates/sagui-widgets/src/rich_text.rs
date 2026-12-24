@@ -350,6 +350,8 @@ struct TextBlockWidget {
     muted: bool,
     padding: Insets,
     line_height: f64,
+    /// The height the text engine gives one line of glyphs.
+    glyph_height: f64,
     source: TextBlock,
     raw_text: String,
     display_text: String,
@@ -386,6 +388,7 @@ impl View for TextBlock {
                     muted: false,
                     padding: Insets::ZERO,
                     line_height: 0.0,
+                    glyph_height: 0.0,
                     source: self,
                     raw_text: String::new(),
                     display_text: String::new(),
@@ -484,6 +487,9 @@ impl Widget for TextBlockWidget {
         } else {
             self.font_size * 1.38
         };
+        self.glyph_height = cx
+            .measure_text_styled("Ag", self.font_size, &self.font)
+            .height;
         let max_width = (constraints.max.width - self.padding.x_value()).max(0.0);
         let measure = |s: &str| cx.measure_text_styled(s, self.font_size, &self.font).width;
         self.cached_lines = wrap_lines(&self.display_text, max_width, self.wrapping, &measure)
@@ -516,8 +522,8 @@ impl Widget for TextBlockWidget {
         let theme = cx.theme();
         let col = text_color(theme, self.color, self.source.tone, self.muted);
         let line_h = self.line_height;
-        // Centre the glyphs in a line box taller than the font needs.
-        let leading = ((line_h - self.font_size * 1.38) * 0.5).max(0.0);
+        // Centred as `label` and the table centre theirs, so that they line up.
+        let leading = (line_h - self.glyph_height) * 0.5;
 
         if self.selected_all {
             let sel_bg = theme.colors.accent.with_alpha(60);

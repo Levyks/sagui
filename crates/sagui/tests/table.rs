@@ -1237,3 +1237,31 @@ fn a_column_that_is_not_sortable_ignores_a_header_click() {
     ui.by_role(Role::ColumnHeader).name("Customer").click();
     assert!(state.sort().is_empty());
 }
+
+#[test]
+fn a_custom_cell_draws_its_text_level_with_a_plain_one() {
+    use sagui::core::render::RenderCommand;
+    let rows = signal(vec![1u32]);
+    let mut ui = TestApp::builder().size(400., 200.).mount(move || {
+        table(rows, |r| *r).columns([
+            Column::computed("A", |_: &u32| "plain".to_owned()),
+            Column::view("B", |_: Row<u32>| text("viewed")),
+            Column::view("C", |_: Row<u32>| label("labelled")),
+        ])
+    });
+    ui.run_until_idle();
+    let baseline = |wanted: &str| {
+        ui.commands()
+            .iter()
+            .find_map(|c| match c {
+                RenderCommand::DrawText { text, origin, .. } if text == wanted => Some(origin.y),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let (plain, viewed) = (baseline("plain"), baseline("viewed"));
+    assert!(
+        (plain - viewed).abs() < 0.01,
+        "plain text at {plain}, the view's at {viewed}"
+    );
+}
