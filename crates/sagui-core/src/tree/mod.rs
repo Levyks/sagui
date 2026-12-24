@@ -578,6 +578,21 @@ pub trait Widget: 'static {
     #[doc(hidden)]
     fn set_disabled(&mut self, _disabled: bool) {}
 
+    /// Sees each key pressed while this widget has the focus, before popups, shortcuts and
+    /// the event itself. True if the key ends here. A wrapper forwards it.
+    #[doc(hidden)]
+    fn preview_key(
+        &mut self,
+        _key: crate::event::Key,
+        _modifiers: crate::event::Modifiers,
+    ) -> bool {
+        false
+    }
+
+    /// Called after Tab or Shift+Tab moved the focus to this widget. A wrapper forwards it.
+    #[doc(hidden)]
+    fn focused_by_tab(&mut self) {}
+
     /// Default width policy in a column without explicit alignment.
     fn prefers_fill_width(&self) -> bool {
         false

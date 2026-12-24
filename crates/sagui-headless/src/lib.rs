@@ -601,6 +601,8 @@ impl SmokeSnapshot {
 mod tests;
 
 #[cfg(test)]
+mod code_indent_tests;
+#[cfg(test)]
 mod editor_tests;
 #[cfg(test)]
 mod handle_tests;

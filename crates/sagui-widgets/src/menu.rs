@@ -13,7 +13,7 @@ use sagui_core::style::Theme;
 use sagui_core::timer::{Debounced, debounce};
 use sagui_core::tree::{Cx, NodeFlags, PopupHandle, Side, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::{SmallVec, smallvec};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
@@ -1240,8 +1240,12 @@ struct MenuBarWidget {
     hovered: Option<usize>,
     /// The menu the keyboard is on.
     active: usize,
-    /// The menu last opened, and whether it still is.
-    shown: Option<(PopupHandle, Rc<Cell<bool>>)>,
+    /// The menu last opened.
+    shown: Option<PopupHandle>,
+    /// The title whose menu is open, and which opening it was: the menu before it
+    /// may report that it closed after this one opened.
+    open: sagui_core::reactive::RwSignal<Option<(usize, u32)>>,
+    openings: u32,
 }
 
 impl MenuBar {
@@ -1262,6 +1266,8 @@ impl View for MenuBar {
                     hovered: None,
                     active: 0,
                     shown: None,
+                    open: sagui_core::reactive::signal(None),
+                    openings: 0,
                 },
                 SmallVec::new(),
             )
@@ -1272,21 +1278,27 @@ impl View for MenuBar {
 
 impl MenuBarWidget {
     fn open(&mut self, cx: &mut Cx<'_>, index: usize) {
-        if let Some((menu, _)) = self.shown.take() {
+        if let Some(menu) = self.shown.take() {
             cx.close_popup_of(menu);
         }
         if let Some(&rect) = self.item_rects.get(index) {
-            let open = Rc::new(Cell::new(true));
-            let closed = open.clone();
+            self.openings = self.openings.wrapping_add(1);
+            let this = Some((index, self.openings));
+            let open = self.open;
+            open.set(this);
             // Depth 0: Left is the bar's, it has no menu to go back to.
             let mut view = popup_menu(self.menus[index].1.clone()).overlay_depth(0);
             view.in_bar = true;
             let menu = cx
                 .popup(view)
                 .anchor(rect)
-                .on_close(move |_| closed.set(false))
+                .on_close(move |_| {
+                    if open.get_untracked() == this {
+                        open.set(None);
+                    }
+                })
                 .open();
-            self.shown = Some((menu, open));
+            self.shown = Some(menu);
         }
     }
 }
@@ -1302,7 +1314,9 @@ impl Widget for MenuBarWidget {
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         reactive::track_reads(|| {
-            let mut next = Vec::new();
+            // The open title is painted as such, also after its menu closed by itself.
+            let open = self.open.get().map_or(0, |(index, _)| index + 1);
+            let mut next = vec![open.to_string()];
             for (title, items) in &self.menus {
                 next.push(title.eval());
                 menu_signature(items, &mut next);
@@ -1407,8 +1421,9 @@ impl Widget for MenuBarWidget {
             theme.colors.hairline,
         );
 
+        let open = self.open.get_untracked().map(|(index, _)| index);
         for (i, ((title, _), &rect)) in self.menus.iter().zip(&self.item_rects).enumerate() {
-            if self.hovered == Some(i) {
+            if open.or(self.hovered) == Some(i) {
                 cx.fill_rounded_rect(
                     chrome::rounded(rect, theme.floating.row_radius),
                     theme.colors.hover,
@@ -1443,7 +1458,7 @@ impl Widget for MenuBarWidget {
                     return Propagation::Continue;
                 }
                 // With a menu open, moving along the bar opens the next one.
-                let open = self.shown.as_ref().is_some_and(|(_, open)| open.get());
+                let open = self.open.get_untracked().is_some();
                 match key {
                     Key::Left | Key::Right => {
                         let step = if key == Key::Left { count - 1 } else { 1 };
@@ -1464,6 +1479,19 @@ impl Widget for MenuBarWidget {
                 let next = self.item_rects.iter().position(|r| r.contains(pos));
                 if next != self.hovered {
                     self.hovered = next;
+                    cx.request_paint();
+                    // With a menu open, pointing at another title opens that one.
+                    if let (Some(next), Some((open, _))) = (next, self.open.get_untracked())
+                        && next != open
+                    {
+                        self.active = next;
+                        self.open(cx, next);
+                    }
+                }
+                Propagation::Continue
+            }
+            Event::PointerLeave => {
+                if self.hovered.take().is_some() {
                     cx.request_paint();
                 }
                 Propagation::Continue

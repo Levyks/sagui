@@ -149,10 +149,12 @@ pub enum Message {
     PageFailed,
     /// The button that shows an embedded page in the system's browser instead.
     OpenInBrowser,
+    /// How the keyboard leaves a code box, where Tab indents.
+    CodeBoxLeave,
 }
 
 impl Message {
-    pub const ALL: [Self; 84] = [
+    pub const ALL: [Self; 85] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -237,6 +239,7 @@ impl Message {
         Self::NarrowColumn,
         Self::PageFailed,
         Self::OpenInBrowser,
+        Self::CodeBoxLeave,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -247,6 +250,7 @@ impl Message {
             Self::Redo => Some("Redo"),
             Self::PageFailed => Some("This page could not be shown"),
             Self::OpenInBrowser => Some("Open in browser"),
+            Self::CodeBoxLeave => Some("Press Escape, then Tab to leave"),
             Self::Delete => Some("Delete"),
             Self::SelectAll => Some("Select all"),
             Self::NoItems => Some("No items"),
@@ -668,6 +672,7 @@ pub mod packs {
                 (Retry, "Retry"),
                 (PageFailed, "This page could not be shown"),
                 (OpenInBrowser, "Open in browser"),
+                (CodeBoxLeave, "Press Escape, then Tab to leave"),
                 (TypeToSearch, "Type to search"),
                 (Remove, "Remove {}"),
                 (Create, "Create “{}”"),
@@ -812,6 +817,7 @@ pub mod packs {
                 (Retry, "Tentar novamente"),
                 (PageFailed, "Não foi possível mostrar esta página"),
                 (OpenInBrowser, "Abrir no navegador"),
+                (CodeBoxLeave, "Pressione Escape e depois Tab para sair"),
                 (TypeToSearch, "Digite para pesquisar"),
                 (Remove, "Remover {}"),
                 (Create, "Criar “{}”"),
@@ -960,6 +966,7 @@ pub mod packs {
                 (Retry, "Reintentar"),
                 (PageFailed, "No se pudo mostrar esta página"),
                 (OpenInBrowser, "Abrir en el navegador"),
+                (CodeBoxLeave, "Pulsa Escape y luego Tab para salir"),
                 (TypeToSearch, "Escribe para buscar"),
                 (Remove, "Quitar {}"),
                 (Create, "Crear “{}”"),
@@ -1090,6 +1097,7 @@ pub mod packs {
                 (Retry, "重试"),
                 (PageFailed, "无法显示此页面"),
                 (OpenInBrowser, "在浏览器中打开"),
+                (CodeBoxLeave, "按 Escape 键，再按 Tab 键即可离开"),
                 (TypeToSearch, "输入以搜索"),
                 (Remove, "移除 {}"),
                 (Create, "创建“{}”"),
@@ -1245,6 +1253,10 @@ pub mod packs {
                 (Retry, "Erneut versuchen"),
                 (PageFailed, "Diese Seite konnte nicht angezeigt werden"),
                 (OpenInBrowser, "Im Browser öffnen"),
+                (
+                    CodeBoxLeave,
+                    "Zum Verlassen Escape und dann die Tabulatortaste drücken",
+                ),
                 (TypeToSearch, "Zum Suchen tippen"),
                 (Remove, "{} entfernen"),
                 (Create, "„{}“ erstellen"),
@@ -1391,6 +1403,7 @@ pub mod packs {
                 (Retry, "Réessayer"),
                 (PageFailed, "Impossible d’afficher cette page"),
                 (OpenInBrowser, "Ouvrir dans le navigateur"),
+                (CodeBoxLeave, "Appuyez sur Échap, puis sur Tab pour quitter"),
                 (TypeToSearch, "Saisissez pour rechercher"),
                 (Remove, "Retirer {}"),
                 (Create, "Créer « {} »"),
@@ -1524,6 +1537,10 @@ pub mod packs {
                 (Retry, "再試行"),
                 (PageFailed, "このページを表示できませんでした"),
                 (OpenInBrowser, "ブラウザーで開く"),
+                (
+                    CodeBoxLeave,
+                    "移動するには Escape キーを押してから Tab キーを押します",
+                ),
                 (TypeToSearch, "入力して検索"),
                 (Remove, "{} を削除"),
                 (Create, "「{}」を作成"),

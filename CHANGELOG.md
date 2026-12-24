@@ -11,7 +11,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - `list` and `tree`: groups that close, check boxes, search, several selected rows, rows of different heights, connector lines, and drag to reorder with a keyboard equivalent.
 - `text_input(..).suggestions(..)`, `date_range_picker`, `time_input`, `range_slider`, `segmented`, `radio_group`, `badge`, `breadcrumbs`, `empty_state`, `skeleton`, `virtual_list`, `virtual_grid`, `form_field` and `command_palette`.
 - Drag and drop between views, and files dropped on a view with `drop_zone`.
-- `code_box` for code, JSON and XML, with highlighting, line numbers and a read-only form. Languages are values such as `syntax::JSON`, and you can define your own.
+- `code_box` for code, JSON and XML, with highlighting, line numbers and a read-only form. Languages are values such as `syntax::JSON`, and you can define your own. Enter keeps the indentation, Tab and Shift+Tab indent, and Escape then Tab leaves the box.
 - `text_handle` reads and sets the selection of a text box, inserts, replaces, scrolls and undoes. Undo stores changes instead of copies, and typing in long texts is many times faster.
 - Tabs move between strips connected with `tab_link` and `.linked`, by dragging or with Ctrl+Alt+PageUp and PageDown.
 - Italic text: `.italic()` on labels, text blocks and markup runs, in every renderer.
@@ -34,7 +34,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Check boxes, switches and radio buttons with a label are as tall as buttons and inputs, so they line up and are easier to hit. Row highlights stop before the scroll bar.
 - Pressing empty space or plain text takes the focus from a field, as in a browser. Tab goes on from there.
 - Outside a form, "required" shows only after the field was visited or changed.
-- Left and Right move between the open menus of a menu bar. Right no longer activates an ordinary item.
+- Left and Right move between the open menus of a menu bar. Right no longer activates an ordinary item. The bar lights the menu that is open, and pointing at another title opens that one.
 - Closing the selected tab selects the one that took its place, not the first. A middle click closes a closable tab.
 - Fixed and maximum sizes win over the minimum of a parent, and text is measured at the width it gets, so it no longer loses its last line.
 

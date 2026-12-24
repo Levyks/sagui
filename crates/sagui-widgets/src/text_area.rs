@@ -13,9 +13,11 @@ use crate::text_edit::{DragScroll, EditPolicy, Outcome, TextBuffer, TextLink, Te
 use crate::text_lines::{LineInfo, Lines, Shaper, Span};
 use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::color::Color;
-use sagui_core::event::{Event, ImeEvent, Modifiers, MouseButton, Propagation};
+use sagui_core::event::{Event, ImeEvent, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
+#[cfg(feature = "a11y")]
+use sagui_core::localization::Localization;
 use sagui_core::reactive::{self, Binding, ReactiveProp};
 use sagui_core::render::PaintCx;
 use sagui_core::style::{FontFamily, FontSpec, FontWeight, Theme};
@@ -39,6 +41,24 @@ pub(crate) trait CodeLayer {
     fn paint_gutter(&self, cx: &mut PaintCx<'_>, bounds: Rect, width: f64);
     /// The number of line `line`, counted from 0.
     fn paint_number(&self, cx: &mut PaintCx<'_>, line: usize, at: Point, size: f64);
+    /// [`Widget::preview_key`]; `editable` is whether the box can be typed in now.
+    fn preview_key(&mut self, key: Key, modifiers: Modifiers, editable: bool) -> bool;
+    fn focused_by_tab(&mut self);
+    /// The text was changed by something that sends no event.
+    #[cfg(feature = "a11y")]
+    fn touched(&mut self);
+    /// What showing code does with an event: `None` leaves it to the text editor.
+    fn event(
+        &mut self,
+        buf: &mut TextBuffer,
+        event: &Event,
+        policy: EditPolicy,
+        tab_width: usize,
+    ) -> Option<Outcome>;
+    #[cfg(feature = "a11y")]
+    fn localize(&mut self, localization: &Localization);
+    #[cfg(feature = "a11y")]
+    fn describe(&self, node: &mut sagui_core::accesskit::Node);
 }
 
 /// The code layer as it is handed to [`Area::build`], behind a thin pointer.
@@ -819,6 +839,12 @@ impl TextAreaWidget {
         }
         let policy = self.policy();
         let focused = state.contains(NodeFlags::FOCUSED);
+        if (focused || matches!(event, Event::FocusLost))
+            && let Some(code) = &mut self.code
+            && let Some(outcome) = code.event(&mut self.buf, event, policy, self.tab_width)
+        {
+            return self.finish(cx, bounds, outcome);
+        }
         match event {
             Event::FocusLost => {
                 self.buf.end_drag();
@@ -1167,6 +1193,26 @@ impl Widget for TextAreaWidget {
         }
     }
 
+    #[cfg(feature = "a11y")]
+    fn localization_changed(&mut self, localization: &Localization) {
+        if let Some(code) = &mut self.code {
+            code.localize(localization);
+        }
+    }
+
+    fn preview_key(&mut self, key: Key, modifiers: Modifiers) -> bool {
+        let editable = !self.read_only && !self.disabled;
+        self.code
+            .as_mut()
+            .is_some_and(|code| code.preview_key(key, modifiers, editable))
+    }
+
+    fn focused_by_tab(&mut self) {
+        if let Some(code) = &mut self.code {
+            code.focused_by_tab();
+        }
+    }
+
     fn set_disabled(&mut self, disabled: bool) {
         self.disabled = disabled;
         self.buf.publish_link(!self.read_only && !disabled);
@@ -1240,6 +1286,11 @@ impl Widget for TextAreaWidget {
             node.set_read_only();
         } else {
             node.add_action(sagui_core::accesskit::Action::SetValue);
+            if let Some(code) = &self.code
+                && !self.disabled
+            {
+                code.describe(&mut node);
+            }
         }
         Some(node)
     }
@@ -1258,6 +1309,9 @@ impl Widget for TextAreaWidget {
         if req.action == sagui_core::accesskit::Action::SetValue
             && let Some(sagui_core::accesskit::ActionData::Value(val)) = &req.data
         {
+            if let Some(code) = &mut self.code {
+                code.touched();
+            }
             let outcome = self.buf.replace_all(val);
             self.finish(cx, bounds, outcome);
             self.buf.publish_link(true);

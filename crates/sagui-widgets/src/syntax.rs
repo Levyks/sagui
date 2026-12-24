@@ -108,6 +108,7 @@ pub type HighlightLine = fn(line: &str, state: LineState, out: &mut Vec<Token>) 
 pub struct Language {
     name: &'static str,
     run: Run,
+    indent_after: &'static str,
 }
 
 #[derive(Clone, Copy)]
@@ -125,6 +126,7 @@ impl Language {
         Self {
             name,
             run: Run::Line(highlight),
+            indent_after: "",
         }
     }
 
@@ -133,7 +135,19 @@ impl Language {
         Self {
             name,
             run: Run::Data(c_like::line, rules),
+            indent_after: "",
         }
+    }
+
+    /// The characters after which Enter in [`code_box`](crate::code_box) indents the new
+    /// line one level more, such as `"{[("`. None unless this is called.
+    pub const fn indent_after(mut self, chars: &'static str) -> Self {
+        self.indent_after = chars;
+        self
+    }
+
+    pub(crate) const fn opening(&self) -> &'static str {
+        self.indent_after
     }
 
     pub const fn name(&self) -> &'static str {
@@ -152,6 +166,7 @@ impl Language {
 impl PartialEq for Language {
     fn eq(&self, other: &Self) -> bool {
         self.name == other.name
+            && self.indent_after == other.indent_after
             && match (self.run, other.run) {
                 (Run::Line(a), Run::Line(b)) => std::ptr::eq(a as *const (), b as *const ()),
                 (Run::Data(a, x), Run::Data(b, y)) => {
@@ -191,7 +206,7 @@ fn plain(_: &str, state: LineState, _: &mut Vec<Token>) -> LineState {
 pub const PLAIN: Language = Language::new("Plain text", plain);
 
 /// Rust, with nested comments, raw strings and lifetimes.
-pub const RUST: Language = Language::new("Rust", rust::line);
+pub const RUST: Language = Language::new("Rust", rust::line).indent_after("{[(");
 
 /// XML, SOAP envelopes and HTML-like markup.
 pub const XML: Language = Language::new("XML", xml::line);
@@ -206,7 +221,8 @@ pub const JSON: Language = Language::c_like(
         quotes: &[Quote::new("\"", "\"")],
         ..CLike::EMPTY
     },
-);
+)
+.indent_after("{[(");
 
 /// C#, with verbatim and raw strings.
 pub const CSHARP: Language = Language::c_like(
@@ -256,7 +272,8 @@ pub const CSHARP: Language = Language::c_like(
         capitalized_types: true,
         ..CLike::EMPTY
     },
-);
+)
+.indent_after("{[(");
 
 /// The colour of a token kind in `theme`.
 pub fn token_color(kind: TokenKind, theme: &Theme) -> Color {

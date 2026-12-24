@@ -526,6 +526,43 @@ impl TextBuffer {
         Some(len)
     }
 
+    /// Replaces `start..end` as one undoable step with all of `with`, filtered as pasted
+    /// text is, or changes nothing if it does not fit. Returns whether it did.
+    pub fn insert_whole(
+        &mut self,
+        policy: EditPolicy,
+        (start, end): (usize, usize),
+        with: &str,
+    ) -> bool {
+        let mut with = policy.filter(with);
+        let b0 = char_to_byte(&self.cached_text, start);
+        let b1 = char_to_byte(&self.cached_text, end);
+        let text = &self.cached_text;
+        if self.rules.any() {
+            let shape = |cut| {
+                self.rules
+                    .shape(&text[..b0], &text[b0..b1], &text[b1..], &with, cut)
+            };
+            let kept = shape(false);
+            if kept != shape(true) {
+                return false;
+            }
+            with = kept;
+        }
+        if let Some(mask) = &self.rules.mask {
+            let mut full = text.clone();
+            full.replace_range(b0..b1, &with);
+            if mask.conform(&full) != full {
+                return false;
+            }
+        }
+        if with.is_empty() && start == end {
+            return false;
+        }
+        self.apply(EditKind::Other, start, (b0, b1), &with);
+        true
+    }
+
     /// Replaces the selection with typed text.
     pub fn insert_typed(&mut self, text: &str, policy: EditPolicy) -> Outcome {
         let text = policy.filter(text);

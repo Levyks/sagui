@@ -281,6 +281,7 @@ fn read_only(source: Signal<String>) -> impl View {
 What differs:
 
 - The default language is `syntax::PLAIN`. `syntax_viewer` defaulted to Rust.
+- In what was the highlighting mode, Tab moved the focus. In an editable `code_box` it now indents, and Escape then Tab leaves. `.tab_indents(false)` keeps the old behaviour. Enter also keeps the indentation of the line.
 - `{{name}}` is coloured only with `.highlight_placeholders(true)`.
 - `.size(…)` and `.font_size(…)` take numbers. For a size that changes, use `.frame_width(…)` and `.frame_height(…)`.
 - A language is a value, and an application can write [its own](forms.md#your-own-language).
