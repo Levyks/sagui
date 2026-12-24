@@ -1,6 +1,6 @@
 # Rendering in sagui 0.5
 
-The default desktop build uses software rendering. Enable only the backends you intend to ship. When multiple are enabled, automatic selection tries Canvas (in the browser), Direct2D, GDI, wgpu, then software, skipping unavailable targets. An explicit `run_with_backend` request tries only that backend.
+The default feature `native` takes the best renderers of the target: Direct2D with GDI behind it on Windows, Canvas 2D in the browser, software on Linux, macOS and elsewhere. A default Windows or browser build does not compile the software renderer. Each renderer also has a feature of its own (`sw`, `gdi`, `d2d`, `canvas`, `wgpu`); with `default-features = false`, name `winit` and `native` or the renderers you ship. Naming a renderer of another platform does nothing. When several are built in, automatic selection tries Canvas (in the browser), Direct2D, GDI, wgpu, then software, skipping unavailable targets. An explicit `run_with_backend` request tries only that backend.
 
 ## When a backend fails
 

@@ -1,7 +1,7 @@
 # Benchmarks
 
 - `growth.py`: what one more page costs in binary size, by kind of page. Run it
-  before a release; the numbers in `docs/binary-size.md` come from it.
+  before a release; the numbers in `crates/sagui/docs/binary-size.md` come from it.
 - `size-limits.json`: the size limits `scripts/check-size.ps1` enforces.
 
 ## Size per item type: the split not yet made

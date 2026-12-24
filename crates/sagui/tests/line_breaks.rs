@@ -1,4 +1,5 @@
 //! Where the text that wraps ends its lines, outside `text_block`.
+#![cfg(feature = "headless")]
 
 use sagui::headless::TestApp;
 use sagui::prelude::*;

@@ -28,7 +28,7 @@ Built-in modifiers retain the builder type. For instance, `button("Add").margin(
 
 ## State and actions
 
-Local signal, memo and effect handles cannot cross threads. Create state in the root factory, dynamic factory or an explicit `ReactiveScope::run`. Dropping an owner invalidates its handles. Allocate shared state above shorter-lived views. A standalone signal outside an owner has thread lifetime. `show` retains state, `when` mounts and disposes, and `switch` replaces a page on key change. See [reactivity](reactivity.md).
+Local signal, memo and effect handles cannot cross threads. Create state in the root factory, dynamic factory or an explicit `ReactiveScope::run`. Dropping an owner invalidates its handles. Allocate shared state above shorter-lived views. A standalone signal outside an owner has thread lifetime. `show` retains state, `when` mounts and disposes, and `switch` replaces a page on key change. See [reactivity](../crates/sagui/docs/reactivity.md).
 
 ```rust
 use sagui::prelude::*;
@@ -50,16 +50,16 @@ A mounted action button registers its shortcut with its window. Explicit command
 
 ## Data and layout
 
-Replace positional selections with `Signal<Option<Key>>` and use stable unique keys. For instance, migrate `list_box(selected_index, names)` to `list(users, |u| u.id).label(|u| &u.name).selected(selected_id)`. Pass original records to [typed controls](data-controls.md). Use [checkable trees](tree.md) for nested selection. Checking and expanding no longer imply selection in the keyed API.
+Replace positional selections with `Signal<Option<Key>>` and use stable unique keys. For instance, migrate `list_box(selected_index, names)` to `list(users, |u| u.id).label(|u| &u.name).selected(selected_id)`. Pass original records to [typed controls](../crates/sagui/docs/data-controls.md). Use [checkable trees](../crates/sagui/docs/tree.md) for nested selection. Checking and expanding no longer imply selection in the keyed API.
 
-For model editing, replace separate value and error signals with `text_input(field!(user.email)).label("Email").required()`. The `derive` feature optionally generates `Store` and `Form` helpers. See [forms](forms.md) for submission, validation and reset behavior.
+For model editing, replace separate value and error signals with `text_input(field!(user.email)).label("Email").required()`. The `derive` feature optionally generates `Store` and `Form` helpers. See [forms](../crates/sagui/docs/forms.md) for submission, validation and reset behavior.
 
-In a bounded column use `scroll(content).flex(1)` between a toolbar and footer. Inputs, cards and data controls prefer filling width. Buttons hug their contents. Override locally with `fill_width` or `hug_width`. See [layout](layout-contract.md).
+In a bounded column use `scroll(content).flex(1)` between a toolbar and footer. Inputs, cards and data controls prefer filling width. Buttons hug their contents. Override locally with `fill_width` or `hug_width`. See [layout](../crates/sagui/docs/layout-contract.md).
 
 ## Appearance, rendering and tests
 
 Use `Theme::light()` or `Theme::dark()` and update individual tokens with Rust struct update syntax. `Density::Compact`, `Comfortable` and `Touch` select control height, spacing and radius presets. Common controls still respect measured text height and padding. The default text size is 14 DIP. Use `.heading()`, `.title()`, `.caption()` and `.code()` for text variants. Tabs default to an underline. Set `.style(TabStyle::Pill)` or `TabStyle::Card` explicitly for alternative strips.
 
-Remove `StyleSheet`, `StyleRule`, `VisualState`, `style_class` and stylesheet bindings. Replace them with typed style functions. The removed `PushTransform`, `PopTransform`, `with_transform` and transform decorators had no complete renderer implementation. Use layout for positioning and pre-transform vector geometry when appropriate. There is no interactive subtree transform replacement. Use `FrameRenderer::render` and handle `FrameError` before acknowledging damage. The wgpu frame and resize calls now return results. See [renderer contracts](rendering.md).
+Remove `StyleSheet`, `StyleRule`, `VisualState`, `style_class` and stylesheet bindings. Replace them with typed style functions. The removed `PushTransform`, `PopTransform`, `with_transform` and transform decorators had no complete renderer implementation. Use layout for positioning and pre-transform vector geometry when appropriate. There is no interactive subtree transform replacement. Use `FrameRenderer::render` and handle `FrameError` before acknowledging damage. The wgpu frame and resize calls now return results. See [renderer contracts](../crates/sagui/docs/rendering.md).
 
-For tests, replace `TestHarness::new(view()).with_size(w, h)` with `TestApp::builder().size(w, h).mount(view)`. Look up the default button using `ui.button("Save").click()`. Raw geometry APIs remain available. A complete [test and snapshot guide](headless-testing.md) explains ambiguity, clipping, DPI and password redaction.
+For tests, replace `TestHarness::new(view()).with_size(w, h)` with `TestApp::builder().size(w, h).mount(view)`. Look up the default button using `ui.button("Save").click()`. Raw geometry APIs remain available. A complete [test and snapshot guide](../crates/sagui/docs/headless-testing.md) explains ambiguity, clipping, DPI and password redaction.

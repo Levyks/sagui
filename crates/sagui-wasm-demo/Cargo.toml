@@ -15,10 +15,10 @@ workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["sw"]
-# The renderer to build with: the software one, or the browser's Canvas 2D.
-sw = ["sagui/sw"]
+default = ["canvas"]
+# The renderer to build with: the browser's Canvas 2D, or the software one.
 canvas = ["sagui/canvas"]
+sw = ["sagui/sw"]
 
 [[example]]
 name = "web_counter"
