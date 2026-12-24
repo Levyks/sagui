@@ -19,6 +19,8 @@ default = ["sw"]
 # The renderer to build with: the software one, or the browser's Canvas 2D.
 sw = ["sagui/sw"]
 canvas = ["sagui/canvas"]
+# Lets `sagui-inspect web` look into a debug build.
+inspect = ["sagui/inspect"]
 
 [[example]]
 name = "web_counter"

@@ -30,7 +30,7 @@ wgpu = ["dep:sagui-wgpu"]
 a11y = ["dep:accesskit", "dep:accesskit_winit", "sagui-core/a11y"]
 tray = ["dep:tray-icon", "dep:muda", "dep:sagui-widgets"]
 dialogs = ["dep:rfd"]
-inspect = ["dep:sagui-inspect", "sagui-core/inspect", "a11y"]
+inspect = ["dep:sagui-inspect", "dep:serde_json", "sagui-core/inspect", "a11y"]
 
 [dependencies]
 sagui-core.workspace = true
@@ -46,7 +46,7 @@ web-time.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 arboard.workspace = true
-sagui-inspect = { workspace = true, optional = true, features = ["engine"] }
+sagui-inspect = { workspace = true, optional = true, features = ["engine", "listen"] }
 tray-icon = { workspace = true, optional = true }
 muda = { workspace = true, optional = true }
 rfd = { workspace = true, optional = true }
@@ -60,6 +60,8 @@ windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 sagui-canvas = { workspace = true, optional = true }
+sagui-inspect = { workspace = true, optional = true, features = ["engine"] }
+serde_json = { version = "1", optional = true }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["CanvasRenderingContext2d", "CompositionEvent", "ContextAttributes2d", "CssStyleDeclaration", "DataTransfer", "Document", "AddEventListenerOptions", "DomRect", "Element", "Event", "EventTarget", "FocusEvent", "HtmlCanvasElement", "HtmlElement", "ImageData", "InputEvent", "KeyboardEvent", "KeyboardEventInit", "MediaQueryList", "MouseEvent", "Node", "ScrollIntoViewOptions", "ScrollLogicalPosition", "WheelEvent", "WheelEventInit", "Window"] }
+web-sys = { version = "0.3", features = ["CanvasRenderingContext2d", "CompositionEvent", "console", "ContextAttributes2d", "CssStyleDeclaration", "DataTransfer", "Document", "AddEventListenerOptions", "DomRect", "Element", "Event", "EventTarget", "FocusEvent", "HtmlCanvasElement", "History", "HtmlElement", "ImageData", "InputEvent", "KeyboardEvent", "KeyboardEventInit", "Location", "MediaQueryList", "MessageEvent", "MouseEvent", "Node", "ScrollIntoViewOptions", "ScrollLogicalPosition", "Storage", "WebSocket", "WheelEvent", "WheelEventInit", "Window"] }

@@ -13,6 +13,7 @@ The application needs the feature `inspect` of sagui and a debug build.
 
   sagui-inspect                       open the inspector window (also Ctrl+Shift+I in the app)
   sagui-inspect run -- cargo run ..   start an app in the background and wait for its window
+  sagui-inspect web URL [--no-open]   open a page with a sagui app in the browser
   sagui-inspect apps                  running apps that can be inspected
   sagui-inspect status                windows, sizes, theme and renderer
 
@@ -48,7 +49,15 @@ struct Words {
     options: Vec<(String, Option<String>)>,
 }
 
-const FLAGS: [&str; 6] = ["full", "no-source", "mark", "gone", "json", "help"];
+const FLAGS: [&str; 7] = [
+    "no-open",
+    "full",
+    "no-source",
+    "mark",
+    "gone",
+    "json",
+    "help",
+];
 
 impl Words {
     fn parse(args: Vec<String>) -> Result<Self, String> {
@@ -217,6 +226,17 @@ fn execute(command: &str, args: Vec<String>) -> Result<String, String> {
             words.done()?;
             crate::window::open(pick);
             return Ok(String::new());
+        }
+        "web" => {
+            let browse = !words.flag("no-open");
+            let url = words.next("the address of the page")?;
+            words.done()?;
+            keep_output_to_ourselves();
+            return crate::web::open(&url, browse);
+        }
+        "web-bridge" => {
+            words.done()?;
+            return crate::web::serve().map(|()| String::new());
         }
         "mcp" => {
             words.done()?;

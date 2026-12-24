@@ -1,29 +1,15 @@
-//! The side of the application: listens, and answers on the thread of its windows.
+//! The side of the application: answers on the thread of its windows.
 
 use crate::engine;
+use crate::job::Job;
 use crate::problems::{self, Pixels};
-use crate::protocol::{
-    self, Answer, Card, Item, Op, Picture, Reply, Request, Status, VERSION, WindowInfo,
-};
+use crate::protocol::{Item, Op, Picture, Reply, Request, Status, WindowInfo};
 use sagui_core::color::{Brush, Color};
 use sagui_core::geometry::{Point, Rect};
 use sagui_core::id::NodeId;
 use sagui_core::render::{RenderCommand, RenderList};
 use sagui_core::tree::UiTree;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
-use std::time::Duration;
-
-/// A line longer than this is not a request.
-const LONGEST: u64 = 4 << 20;
-
-pub struct Job {
-    request: Request,
-    answer: SyncSender<Reply>,
-}
+use std::sync::mpsc::Receiver;
 
 /// Draws a window, with what should be drawn on top. The text says if that is not how
 /// the window itself draws.
@@ -52,8 +38,11 @@ pub struct After {
 /// Lives as long as the application can be inspected.
 pub struct Connector {
     jobs: Receiver<Job>,
-    card: PathBuf,
+    /// Takes the application off the list when it ends.
+    #[cfg(all(feature = "listen", not(target_arch = "wasm32")))]
+    _open: Option<crate::listen::Open>,
     name: String,
+    pid: u32,
     /// Window and widget.
     selected: Option<(usize, NodeId)>,
     highlight: Option<(usize, NodeId)>,
@@ -63,60 +52,41 @@ pub struct Connector {
     revision: u64,
 }
 
-impl Drop for Connector {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.card);
-    }
-}
-
 impl Connector {
     /// Starts to listen. `wake` runs on another thread and must have the host call
     /// [`answer`](Self::answer) soon.
+    #[cfg(all(feature = "listen", not(target_arch = "wasm32")))]
     pub fn start(wake: impl Fn() + Send + Sync + 'static) -> std::io::Result<Self> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-        let mut secret = [0u8; 24];
-        getrandom::fill(&mut secret).map_err(|e| std::io::Error::other(e.to_string()))?;
-        let token: String = secret.iter().map(|b| format!("{b:02x}")).collect();
         let name = std::env::current_exe()
             .ok()
             .and_then(|p| Some(p.file_stem()?.to_string_lossy().into_owned()))
             .unwrap_or_else(|| "app".into());
-        let card = Card {
-            version: VERSION,
-            app: name.clone(),
-            pid: std::process::id(),
-            port: listener.local_addr()?.port(),
-            token: token.clone(),
-            started: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs()),
-            dir: std::env::current_dir()
-                .map_or(String::new(), |d| d.to_string_lossy().into_owned()),
-        };
-        let path = write_card(&card)?;
-        let (send, jobs) = channel();
-        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
-        std::thread::Builder::new()
-            .name("sagui-inspect".into())
-            .spawn(move || {
-                for stream in listener.incoming().flatten() {
-                    let (send, wake, token) = (send.clone(), wake.clone(), token.clone());
-                    let _ = std::thread::Builder::new()
-                        .name("sagui-inspect".into())
-                        .spawn(move || serve(stream, &token, &send, &*wake));
-                }
-            })?;
+        let dir =
+            std::env::current_dir().map_or(String::new(), |d| d.to_string_lossy().into_owned());
+        let pid = std::process::id();
+        let (jobs, open) = crate::listen::listen(&name, pid, dir, wake)?;
         Ok(Self {
+            _open: Some(open),
+            pid,
+            ..Self::over(jobs, name)
+        })
+    }
+
+    /// Answers what comes in on `jobs`, however it gets there.
+    pub fn over(jobs: Receiver<Job>, name: String) -> Self {
+        Self {
             jobs,
-            card: path,
+            #[cfg(all(feature = "listen", not(target_arch = "wasm32")))]
+            _open: None,
             name,
+            pid: 0,
             selected: None,
             highlight: None,
             picking: false,
             hovered: None,
             before: Vec::new(),
             revision: 0,
-        })
+        }
     }
 
     /// Counts a drawn frame.
@@ -218,7 +188,7 @@ impl Connector {
         let mut after = After::default();
         while let Ok(job) = self.jobs.try_recv() {
             let reply = self.reply(job.request, windows, &mut after);
-            let _ = job.answer.send(reply);
+            (job.answer)(reply);
         }
         after
     }
@@ -234,12 +204,22 @@ impl Connector {
             });
             Reply::Status(Status {
                 app: me.name.clone(),
-                pid: std::process::id(),
+                pid: me.pid,
                 revision: me.revision,
                 selected: chosen.map(|(_, id)| engine::id_text(id)),
                 selected_window: chosen.map_or(0, |(w, _)| w),
                 picking: me.picking,
-                windows: windows.iter().map(|w| w.info.clone()).collect(),
+                windows: windows
+                    .iter()
+                    .map(|w| {
+                        let mut info = w.info.clone();
+                        // The browser has no title for a canvas.
+                        if info.title.is_empty() {
+                            info.title.clone_from(&me.name);
+                        }
+                        info
+                    })
+                    .collect(),
             })
         };
         if matches!(request.op, Op::Status | Op::Hello { .. }) {
@@ -436,122 +416,4 @@ fn encode(pixels: &Pixels, area: Option<Rect>) -> Result<Picture, String> {
         png: base64::engine::general_purpose::STANDARD.encode(out),
         note: None,
     })
-}
-
-fn write_card(card: &Card) -> std::io::Result<PathBuf> {
-    let dir = protocol::cards_dir();
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("{}.json", card.pid));
-    let _ = std::fs::remove_file(&path);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        options.mode(0o600);
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-    }
-    options
-        .open(&path)?
-        .write_all(serde_json::to_string(card)?.as_bytes())?;
-    Ok(path)
-}
-
-fn say(stream: &mut TcpStream, answer: &Answer) -> std::io::Result<()> {
-    let mut line = serde_json::to_string(answer)?;
-    line.push('\n');
-    stream.write_all(line.as_bytes())
-}
-
-/// Compares without telling by its duration how much was right.
-fn same(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
-}
-
-fn serve(stream: TcpStream, token: &str, jobs: &Sender<Job>, wake: &dyn Fn()) {
-    let mut marked = false;
-    talk(stream, token, jobs, wake, &mut marked);
-    if marked {
-        // An inspector that is gone leaves nothing drawn in the application.
-        for op in [Op::Highlight { target: None }, Op::Pick { on: false }] {
-            let (send, _) = sync_channel(1);
-            let _ = jobs.send(Job {
-                request: Request {
-                    id: 0,
-                    window: None,
-                    op,
-                },
-                answer: send,
-            });
-        }
-        wake();
-    }
-}
-
-fn talk(stream: TcpStream, token: &str, jobs: &Sender<Job>, wake: &dyn Fn(), marked: &mut bool) {
-    let _ = stream.set_nodelay(true);
-    let Ok(mut out) = stream.try_clone() else {
-        return;
-    };
-    let mut lines = BufReader::new(stream);
-    let mut known = false;
-    // Whoever does not know the token soon is not an inspector.
-    let _ = out.set_read_timeout(Some(Duration::from_secs(5)));
-    loop {
-        let mut line = String::new();
-        match (&mut lines).take(LONGEST).read_line(&mut line) {
-            Ok(n) if n > 0 && line.ends_with('\n') => {}
-            _ => return,
-        }
-        let Ok(request) = serde_json::from_str::<Request>(&line) else {
-            return;
-        };
-        let id = request.id;
-        if !known {
-            let Op::Hello {
-                token: given,
-                version,
-            } = &request.op
-            else {
-                return;
-            };
-            if !same(given, token) {
-                return;
-            }
-            if *version != VERSION {
-                let message = format!(
-                    "The application speaks version {VERSION} and this inspector version {version}. \
-                     Install the sagui-inspector that matches the sagui of the application."
-                );
-                let _ = say(
-                    &mut out,
-                    &Answer {
-                        id,
-                        reply: error(message),
-                    },
-                );
-                return;
-            }
-            known = true;
-            let _ = out.set_read_timeout(None);
-        }
-        *marked |= matches!(request.op, Op::Highlight { .. } | Op::Pick { .. });
-        let (send, answer) = sync_channel(1);
-        if jobs
-            .send(Job {
-                request,
-                answer: send,
-            })
-            .is_err()
-        {
-            return;
-        }
-        wake();
-        let reply = answer.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| {
-            error("The application did not answer in 20 seconds. Its window may be busy or blocked.".into())
-        });
-        if say(&mut out, &Answer { id, reply }).is_err() {
-            return;
-        }
-    }
 }

@@ -282,6 +282,19 @@ pub struct Card {
     pub dir: String,
 }
 
+/// The first message of a page in a browser, to the bridge that `sagui-inspect web` starts.
+/// After it the page answers [`Request`]s like any application.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Page {
+    pub token: String,
+    pub version: u32,
+    /// The title of the application.
+    pub app: String,
+}
+
+/// What the address of a page carries after `#`, before the port, a dot and the token.
+pub const PAGE_KEY: &str = "sagui-inspect=";
+
 /// Where the cards are.
 pub fn cards_dir() -> std::path::PathBuf {
     let base = if cfg!(windows) {

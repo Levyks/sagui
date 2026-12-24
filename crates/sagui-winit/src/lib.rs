@@ -21,8 +21,10 @@ mod files;
 #[cfg(all(test, windows, feature = "sw"))]
 mod hidden_windows;
 mod input;
-#[cfg(all(feature = "inspect", debug_assertions, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "inspect", debug_assertions))]
 mod inspect;
+#[cfg(all(feature = "inspect", debug_assertions, target_arch = "wasm32"))]
+mod inspect_page;
 #[cfg(any(target_arch = "wasm32", test))]
 mod mirror;
 mod motion;
@@ -260,7 +262,7 @@ pub(crate) struct WinitAppHandler {
     text_agent: Option<text_agent::TextAgent>,
     #[cfg(target_arch = "wasm32")]
     page_share: Option<page_share::PageShare>,
-    #[cfg(all(feature = "inspect", debug_assertions, not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "inspect", debug_assertions))]
     inspector: Option<inspect::Inspector>,
 }
 
@@ -352,8 +354,8 @@ impl WinitAppHandler {
         backend_chain: Vec<RenderBackend>,
         proxy: EventLoopProxy<TrayUserEvent>,
     ) -> Self {
-        #[cfg(all(feature = "inspect", debug_assertions, not(target_arch = "wasm32")))]
-        let inspector = inspect::start(proxy.clone());
+        #[cfg(all(feature = "inspect", debug_assertions))]
+        let inspector = inspect::start(proxy.clone(), &config.title);
         let mut tree = match config.localization_signal {
             Some(signal) => UiTree::with_localization_signal(signal),
             None => config
@@ -476,7 +478,7 @@ impl WinitAppHandler {
             text_agent: None,
             #[cfg(target_arch = "wasm32")]
             page_share: None,
-            #[cfg(all(feature = "inspect", debug_assertions, not(target_arch = "wasm32")))]
+            #[cfg(all(feature = "inspect", debug_assertions))]
             inspector,
         }
     }
@@ -623,7 +625,7 @@ impl WinitAppHandler {
 
         let phase_start = Instant::now();
         self.tree.paint(&mut self.render_list);
-        #[cfg(all(feature = "inspect", debug_assertions, not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "inspect", debug_assertions))]
         Self::inspector_marks(&mut self.inspector, 0, &self.tree, &mut self.render_list);
         if let Some(window) = &self.window {
             update_ime_area(window, &self.tree, &mut self.ime_area);
@@ -1140,7 +1142,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         if let sagui_core::platform::WindowStartupLocation::Manual(pt) = self.startup_location {
             attrs = attrs.with_position(winit::dpi::LogicalPosition::new(pt.x, pt.y));
         }
-        #[cfg(all(feature = "inspect", debug_assertions, not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "inspect", debug_assertions))]
         if inspect::in_background() {
             attrs = attrs.with_active(false);
         }
@@ -1238,7 +1240,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        #[cfg(all(feature = "inspect", debug_assertions, not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "inspect", debug_assertions))]
         self.serve_inspector(event_loop);
         #[cfg(target_arch = "wasm32")]
         self.type_and_follow();
@@ -1433,7 +1435,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         window_id: WindowId,
         event: WindowEvent,
     ) {
-        #[cfg(all(feature = "inspect", debug_assertions, not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "inspect", debug_assertions))]
         if self.inspector_takes(window_id, &event) {
             return;
         }

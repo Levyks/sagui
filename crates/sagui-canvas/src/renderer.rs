@@ -113,6 +113,41 @@ impl CanvasRenderer {
     /// it is called when a font arrives or the browser hands back a lost context.
     /// `None` if the canvas already has a context of another kind.
     pub fn new(canvas: HtmlCanvasElement, wake: impl Fn() + 'static) -> Option<Self> {
+        let renderer = Self::plain(canvas)?;
+        WAKE.set(Some(Rc::new(wake)));
+        // Web fonts named by the page load when first used, and lost canvases
+        // come back blank. Both need everything again.
+        let again = Closure::<dyn FnMut()>::new(stale);
+        let function = again.as_ref().unchecked_ref();
+        let _ = renderer
+            .canvas
+            .add_event_listener_with_callback("contextrestored", function);
+        if let Some(document) = web_sys::window().and_then(|w| w.document()) {
+            let _ = document
+                .fonts()
+                .add_event_listener_with_callback("loadingdone", function);
+        }
+        again.forget();
+        Some(renderer)
+    }
+
+    /// Draws on a canvas that is not on the page, to be read with [`pixels`](Self::pixels).
+    pub fn offscreen() -> Option<Self> {
+        let document = web_sys::window()?.document()?;
+        Self::plain(document.create_element("canvas").ok()?.dyn_into().ok()?)
+    }
+
+    /// The last frame as red, green, blue and opacity.
+    pub fn pixels(&self) -> Option<Vec<u8>> {
+        let (width, height) = (self.canvas.width(), self.canvas.height());
+        let data = self
+            .context
+            .get_image_data(0.0, 0.0, f64::from(width), f64::from(height))
+            .ok()?;
+        Some(data.data().0)
+    }
+
+    fn plain(canvas: HtmlCanvasElement) -> Option<Self> {
         let options = ContextAttributes2d::new();
         options.set_alpha(false);
         let context = canvas
@@ -120,18 +155,6 @@ impl CanvasRenderer {
             .ok()??
             .dyn_into()
             .ok()?;
-        WAKE.set(Some(Rc::new(wake)));
-        // Web fonts named by the page load when first used, and lost canvases
-        // come back blank. Both need everything again.
-        let again = Closure::<dyn FnMut()>::new(stale);
-        let function = again.as_ref().unchecked_ref();
-        let _ = canvas.add_event_listener_with_callback("contextrestored", function);
-        if let Some(document) = web_sys::window().and_then(|w| w.document()) {
-            let _ = document
-                .fonts()
-                .add_event_listener_with_callback("loadingdone", function);
-        }
-        again.forget();
         Some(Self {
             canvas,
             context,

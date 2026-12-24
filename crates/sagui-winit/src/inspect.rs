@@ -3,7 +3,7 @@
 
 use crate::{RenderBackend, TrayUserEvent, WinitAppHandler, map_key};
 use sagui_core::color::Color;
-use sagui_core::event::{Key, Modifiers};
+use sagui_core::event::Key;
 use sagui_core::geometry::Point;
 use sagui_core::render::{Frame, FrameRenderer, RenderCommand, RenderList};
 use sagui_core::tree::UiTree;
@@ -22,24 +22,29 @@ pub(crate) struct Inspector {
     swallow: bool,
 }
 
-/// Starts listening, unless `SAGUI_INSPECT=0`.
-pub(crate) fn start(proxy: EventLoopProxy<TrayUserEvent>) -> Option<Inspector> {
-    if std::env::var("SAGUI_INSPECT").is_ok_and(|v| v == "0") {
-        return None;
-    }
+/// Starts listening, unless `SAGUI_INSPECT=0`. A page connects to the inspector instead,
+/// if its address says where.
+pub(crate) fn start(proxy: EventLoopProxy<TrayUserEvent>, title: &str) -> Option<Inspector> {
     let wake = move || {
         let _ = proxy.send_event(TrayUserEvent::Dispatch(Box::new(|| {})));
     };
-    match Connector::start(wake) {
-        Ok(connector) => Some(Inspector {
-            connector,
-            swallow: false,
-        }),
-        Err(error) => {
-            eprintln!("sagui: this application cannot be inspected: {error}");
-            None
+    #[cfg(target_arch = "wasm32")]
+    let connector = crate::inspect_page::connect(title, wake)
+        .map(|jobs| Connector::over(jobs, title.to_owned()))?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let connector = {
+        let _ = title;
+        if std::env::var("SAGUI_INSPECT").is_ok_and(|v| v == "0") {
+            return None;
         }
-    }
+        Connector::start(wake)
+            .inspect_err(|e| eprintln!("sagui: this application cannot be inspected: {e}"))
+            .ok()?
+    };
+    Some(Inspector {
+        connector,
+        swallow: false,
+    })
 }
 
 /// Whether windows should open without taking the keyboard from what the user does.
@@ -48,6 +53,7 @@ pub(crate) fn in_background() -> bool {
 }
 
 /// Opens the inspector for this application.
+#[cfg(not(target_arch = "wasm32"))]
 fn launch() {
     let program = std::env::var_os("SAGUI_INSPECTOR").unwrap_or_else(|| "sagui-inspect".into());
     let pid = std::process::id().to_string();
@@ -118,6 +124,21 @@ impl Painter {
                 )
             })
         };
+        #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
+        if self.backend == RenderBackend::Canvas {
+            let mut renderer = sagui_canvas::CanvasRenderer::offscreen()?;
+            renderer.render(frame).ok()?;
+            let rgba = renderer.pixels()?;
+            return Some((
+                Pixels {
+                    width,
+                    height,
+                    scale,
+                    rgba,
+                },
+                None,
+            ));
+        }
         #[cfg(all(feature = "gdi", windows))]
         if self.backend == RenderBackend::Gdi || cfg!(not(feature = "sw")) {
             let mut renderer = sagui_gdi::GdiRenderer::with_default_family(self.family.clone());
@@ -179,6 +200,10 @@ impl WinitAppHandler {
         let Some(mut inspector) = self.inspector.take() else {
             return;
         };
+        // A browser draws no hidden tab, so there may have been no first frame.
+        if self.window.is_some() && self.tree.viewport().width <= 0.0 {
+            self.tree.layout(self.initial_size);
+        }
         let after = {
             let backend = self.active_backend();
             let (family, bytes) = (self.font_family.clone(), self.font_bytes.clone());
@@ -291,7 +316,10 @@ impl WinitAppHandler {
             && event.state == ElementState::Pressed
         {
             let key = map_key(&event.logical_key);
-            if self.modifiers == Modifiers::CTRL | Modifiers::SHIFT
+            // In a browser these are the keys of its own developer tools.
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.modifiers
+                == sagui_core::event::Modifiers::CTRL | sagui_core::event::Modifiers::SHIFT
                 && matches!(key, Some(Key::Char('i' | 'I')))
             {
                 if !event.repeat {

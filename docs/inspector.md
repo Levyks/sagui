@@ -47,6 +47,24 @@ A widget is given as its name (`Save`), its kind and name (`"button Save"`), an 
 
 `sagui-inspect --help` has all commands. `--json` prints JSON, and a command that fails ends with a code other than 0.
 
+## Pages in a browser
+
+Build your page with the feature `inspect` and without `--release`, serve it as you always do, and open it with
+
+```sh
+sagui-inspect web http://localhost:8080
+```
+
+From then on the page is an application like any other: in the window, for the commands and for MCP. It has a small odd number in place of a process id, and Pick, pictures, clicks and source lines work the same. Nothing has to be installed or turned on in the browser.
+
+`--no-open` prints the address instead, for a browser of your choice on this computer. The part behind `#sagui-inspect=` tells the page where to connect. The page takes it out of its address and remembers it for the tab, so you can load the page again after a build.
+
+Differences from a desktop application:
+
+- Ctrl+Shift+I stays with the browser. Run `sagui-inspect` for the window.
+- A hidden tab answers, but browsers slow it down and do not draw it.
+- Bringing a tab to the front is up to you.
+
 ## AI agents
 
 An agent that can run commands needs nothing else. Put this into the instructions of your project:
@@ -84,11 +102,11 @@ Text and controls that are only scrolled away do not count. Disabled and busy co
 
 - The application listens on `127.0.0.1` only, at a random port. A connection must first send a random token. The token is in a file in your user folder (`%LOCALAPPDATA%\sagui-inspect` on Windows, `$XDG_RUNTIME_DIR/.sagui-inspect` elsewhere), which is removed when the application closes.
 - Any program that runs as you can read that file, and can then use the application as you could.
+- A page cannot listen, so `sagui-inspect web` starts a bridge that does, also on `127.0.0.1` only and with a token. It ends by itself after half an hour without a page. A page connects to nothing but this computer, and only if its address says so.
 - `SAGUI_INSPECT=0` keeps an application from listening.
 
 ## Limits
 
-- Not in the browser build.
 - Values of signals cannot be seen, and nothing can be edited live.
 - Native parts, such as system dialogs, menus of the system and web views, are not in the tree or in pictures.
-- With Direct2D and wgpu, pictures are drawn by the software renderer, and text can differ slightly.
+- With Direct2D and wgpu, pictures are drawn by another renderer, and text can differ slightly.

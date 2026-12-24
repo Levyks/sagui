@@ -4,6 +4,7 @@ mod cli;
 mod mcp;
 mod session;
 mod watch;
+mod web;
 mod window;
 
 fn main() -> std::process::ExitCode {

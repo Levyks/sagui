@@ -22,12 +22,14 @@ path = "src/main.rs"
 inspect = ["sagui/inspect"]
 
 [dependencies]
-sagui-inspect.workspace = true
+sagui-inspect = { workspace = true, features = ["listen"] }
 sagui = { path = "../sagui", version = "0.4.1", default-features = false, features = ["winit", "sw", "a11y", "icons", "locale-en"] }
 base64 = "0.23"
 serde = "1"
 serde_json = "1"
 png = "0.18"
+# The connection to pages in a browser.
+tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console"] }
