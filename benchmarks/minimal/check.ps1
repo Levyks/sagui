@@ -1,0 +1,77 @@
+<#
+.SYNOPSIS
+Fails when an app links what only an optional feature needs.
+.DESCRIPTION
+Builds two apps and reads their linker maps. `minimal` has every basic control and
+no optional feature: none of the symbols below may be in it. `full` uses the
+features: every symbol must be in it, so that a renamed type cannot make the check
+pass by matching nothing. Windows only (MSVC link maps).
+
+A new optional feature that brings its own type gets a line in the table and a use
+in src/bin/full.rs.
+
+Why it is needed: a trait object with one implementor, passed as
+`Option<Box<dyn Trait>>`, can be linked into every app. The vtable half of its `None`
+is undefined, so the compiler may write the only vtable in as a constant. Tests do
+not see it; the binary does.
+#>
+$ErrorActionPreference = 'Stop'
+
+# Feature = module and type, as their names appear in symbols.
+$symbols = [ordered]@{
+    'code box'            = 'code_box', 'Code'
+    'Rust highlighting'   = 'syntax', 'rust'
+    'XML highlighting'    = 'syntax', 'xml'
+    'keyword highlighting' = 'syntax', 'c_like'
+    'text handle'         = 'text_handle', 'Link'
+    'text suggestions'    = 'suggest', 'Suggestions'
+    'select search'       = 'search', 'Line'
+    'select chips'        = 'chips', 'Chips'
+    'list reorder'        = 'list_reorder', 'ListReorder'
+    'list group folding'  = 'list_fold', 'Folding'
+    'table columns menu'  = 'configure', 'Configure'
+    'table copy'          = 'copy', 'Copy'
+    'table editing'       = 'edit', 'Editing'
+    'table row menu'      = 'menu', 'RowMenu'
+    'table reorder'       = 'reorder', 'TableReorder'
+    'table search'        = 'search', 'Search'
+    'tree reorder'        = 'reorder', 'Plugin'
+    'tab reorder'         = 'tabs', 'TabReorder'
+    'linked tabs'         = 'link', 'Linked'
+    'remote source'       = 'remote', 'RemoteSource'
+    'drag and drop'       = 'drag', 'Session'
+    'native views'        = 'native', 'NativeState'
+}
+
+$flags = $env:RUSTFLAGS
+Push-Location $PSScriptRoot
+try {
+    $env:RUSTFLAGS = '-C link-arg=/MAP -C symbol-mangling-version=v0'
+    cargo build --release
+    if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
+    $target = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory
+}
+finally {
+    $env:RUSTFLAGS = $flags
+    Pop-Location
+}
+
+$maps = @{}
+foreach ($app in 'minimal', 'full') {
+    $maps[$app] = Get-Content -Raw (Join-Path $target "release/deps/$app.map")
+}
+
+$leaked = @()
+$stale = @()
+foreach ($feature in $symbols.Keys) {
+    $module, $type = $symbols[$feature]
+    # `<length><name>`, maybe with a back reference to the module between the two.
+    $pattern = "$($module.Length)$module(I?NtB[0-9A-Za-z]*_)?$($type.Length)$type"
+    if ($maps.minimal -cmatch $pattern) { $leaked += $feature }
+    if ($maps.full -cnotmatch $pattern) { $stale += $feature }
+}
+
+if ($stale) { Write-Host "Not found in the app that uses them, fix the table: $($stale -join ', ')" }
+if ($leaked) { Write-Host "Linked into an app that does not use them: $($leaked -join ', ')" }
+if ($stale -or $leaked) { exit 1 }
+Write-Host "None of $($symbols.Count) optional features is linked into the minimal app."
