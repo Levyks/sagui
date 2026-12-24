@@ -10,7 +10,7 @@ Use one model for a list, table and dropdown. The source is a writable signal co
 | `SelectionSet` of indices | `signal(Vec::<K>::new())` with `.selected_many(…)` on `list` and `select`, or a `HashSet` with `.multi_selection(…)` on `table` |
 | `tree_view(selected_id, roots)` | [Typed trees and checkboxes](tree.md) |
 
-The legacy constructors remain available for applications with index-based selection and for editable combo boxes.
+Use `select` instead of `combo_box` in new code: it searches, shows several choices and can create items. The legacy constructors remain for applications with index-based selection.
 
 ## One source, three presentations
 
@@ -51,10 +51,163 @@ fn inventory(products: Signal<Vec<Product>>) -> impl View {
 ```
 
 - Choose immutable unique keys, such as a database ID. Duplicate keys panic with both source positions, even for filtered items. Display names may repeat.
-- A filter or a sort changes display order only. A filtered-out key remains selected, so clearing the filter restores its highlight. Removing a key from the source clears its selection. Reloading the source in a single update keeps matching keys.
+- A filter or a sort changes display order only. A filtered-out key remains selected, so clearing the filter restores its highlight. On a list or table, removing a key from the source clears its selection; a select keeps it. Reloading the source in a single update keeps matching keys.
 - Click a header to cycle through ascending, descending and original order. The default comparator orders numeric values before text and compares text case-insensitively. Use `.sort_by` after a column to compare actual model values. Drag a header divider to resize a column.
 - On a table, use a `HashSet` signal with `.multi_selection` for Ctrl toggles and Shift ranges. Ranges follow the visible order. If you also bind `.selected`, it tracks the last addressed key.
 - Use `.label` and `.column_text` for borrowed strings. Use `.format_label` and `.column` for computed strings. A table's first column supplies its row name by default. Override the name with `.label`.
+
+## Select
+
+`select(rows, key)` is a field that opens the list. The value is a signal of `Option<K>`, or of `Vec<K>` with `.selected_many`.
+
+```rust
+use sagui::prelude::*;
+
+struct Country {
+    code: u32,
+    name: String,
+    region: String,
+}
+
+fn address(countries: Signal<Vec<Country>>, chosen: Signal<Option<u32>>) -> impl View {
+    select(countries, |c| c.code)
+        .label(|c| &c.name)
+        .group_by(|c| c.region.clone())
+        .field_label("Country")
+        .placeholder("Choose a country")
+        .search()
+        .clearable()
+        .required()
+        .selected(chosen)
+}
+```
+
+- `.label` names the items; `.field_label` is the caption of the control. `.hint`, `.required`, `.validate`, `.validate_async`, `.validation_error` and `.on_change` work as on text inputs, and the select joins a `form`.
+- A chosen key stays when its item is filtered out, removed or not loaded yet. The field shows the label it had, or `.missing_label(|key| ..)`, or "…".
+- `.search()` types in the field itself and ignores case and accents. `.search_by` replaces the rule for local items.
+- `.clearable()` adds a button and the Delete key. `.disabled_if` lists items that cannot be chosen.
+- `.allow_custom(|text| Some(key))` offers "Create “text”". Add the item to your source in `.on_change`.
+- `.option(|row, state| ..)` draws the rows and `.value_view(|row| ..)` the closed field. Keep `.label` next to them: it is what typing, search and screen readers use.
+
+### Keys
+
+| Key | Closed | Open |
+| --- | --- | --- |
+| Enter, Space, Up, Down, Alt+Down, F4 | Opens | Enter chooses; Space chooses without `.search()` |
+| Letters | Opens at the matching item, or starts a search | Moves to the match, or searches |
+| Escape, Tab, Alt+Up, F4 | | Closes without choosing |
+| Delete | Clears, with `.clearable()` | |
+| Backspace | With chips: highlights the last, then removes it | The same while the search text is empty |
+
+### Several choices
+
+```rust
+use sagui::prelude::*;
+
+fn labels(tags: Signal<Vec<String>>, chosen: Signal<Vec<String>>) -> impl View {
+    select_of(tags)
+        .field_label("Tags")
+        .search()
+        .select_all()
+        .max_selected(5)
+        .selected_many(chosen)
+        .validate(|tags| (!tags.is_empty()).then_some(()).ok_or("Add a tag"))
+}
+```
+
+The choices are chips in the order chosen, on up to `.max_chip_rows(2)` rows, then "+3". Call `.selected_many` before `.validate`, `.required` and `.on_change`, which then receive the `Vec`. The dropdown stays open while choosing. `.select_all()` covers what the search shows.
+
+### Items that describe themselves
+
+`select_of(rows)` takes items implementing `Choice`: a key and a label, and optionally disabled, a group and a description. Strings and integers already do. An enum needs a few lines and no derive:
+
+```rust
+use sagui::prelude::*;
+use std::borrow::Cow;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Priority {
+    Low,
+    High,
+}
+
+impl Choice for Priority {
+    type Key = Priority;
+
+    fn key(&self) -> Priority {
+        *self
+    }
+
+    fn label(&self) -> Cow<'_, str> {
+        match self {
+            Priority::Low => "Low".into(),
+            Priority::High => "High".into(),
+        }
+    }
+}
+
+fn priority(value: Signal<Option<Priority>>) -> impl View {
+    select_of(signal(vec![Priority::Low, Priority::High]))
+        .field_label("Priority")
+        .selected(value)
+}
+```
+
+### Remote items
+
+A `remote` source gets the search text in `Query::text` and answers through a `Reply`, from any thread. It waits `.debounce` after typing, asks nothing below `.min_chars`, ignores late answers and loads the next page as the end comes near. A dropped reply is a failure, shown with a Retry button (Enter presses it). Keys must be unique across pages.
+
+```rust
+use sagui::{
+    prelude::*,
+    widgets::{Query, Reply, remote},
+};
+use std::thread;
+
+fn fetch(query: &Query) -> Result<Vec<String>, String> {
+    Ok(vec![format!("{} {}", query.text, query.offset)])
+}
+
+fn people(value: Signal<Option<String>>) -> impl View {
+    let source = remote(|query: Query, reply: Reply<String>| {
+        thread::spawn(move || match fetch(&query) {
+            Ok(found) => reply.page(found, false),
+            Err(error) => reply.fail(error),
+        });
+    })
+    .min_chars(2);
+    select_of(source)
+        .field_label("Owner")
+        .search()
+        .selected(value)
+}
+```
+
+With an async runtime, spawn on its handle instead. The reply is `Send`:
+
+```rust,ignore
+let runtime = tokio::runtime::Handle::current();
+let source = remote(move |query: Query, reply: Reply<Person>| {
+    runtime.spawn(async move {
+        match client.people(&query.text, query.offset).await {
+            Ok(page) => reply.page(page.items, page.has_more),
+            Err(error) => reply.fail(error.to_string()),
+        }
+    });
+});
+```
+
+### Testing
+
+In `sagui-headless`, `ui.select(..)` finds a select by its caption:
+
+```rust,ignore
+ui.select("Country").search("bra").choose("Brazil");
+ui.select("Country").expect_value("Brazil");
+ui.select("Tags").remove("design").expect_values(&["docs"]);
+```
+
+The [runnable example](../crates/sagui/examples/select.rs) has all four shapes and tests a slow source that fails.
 
 ## Interactive cells
 
@@ -143,7 +296,7 @@ A view that scrolls out of sight is dropped, and its state goes with it: focus, 
 
 ## Text, empty lists and cell helpers
 
-Plain cells and headers that do not fit their column end in an ellipsis. Sorting, accessible names and `by_text` in tests keep the whole string, while `drawn_texts()` reports the shortened one that was painted. Custom cell content starts where plain text starts and is centred vertically in the row. A dropdown with nothing to list opens one disabled "No items" row, in the current language. A custom locale can change it with `Message::NoItems`.
+Plain cells and headers that do not fit their column end in an ellipsis. Sorting, accessible names and `by_text` in tests keep the whole string, while `drawn_texts()` reports the shortened one that was painted. Custom cell content starts where plain text starts and is centred vertically in the row. A list or dropdown with nothing to show says "No items", in the current language. A custom locale can change it with `Message::NoItems`.
 
 In edition 2024 a returned `impl View` borrows from every reference argument unless it says otherwise. A cell or row helper takes the item by reference and its view must not borrow it, so add `+ use<>`:
 
@@ -181,6 +334,8 @@ The [runnable example](../crates/sagui/examples/data_table.rs) exercises typed s
 
 ```powershell
 cargo run -p sagui --example data_table
+cargo run -p sagui --example select
+cargo test -p sagui --features headless --example select
 cargo test -p sagui --features headless --example data_table
 cargo test -p sagui --no-default-features --features "headless,locale-en" --test typed_data
 ```

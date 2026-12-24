@@ -266,3 +266,119 @@ mod virtual_lists {
             .expect_text("a.png");
     }
 }
+
+/// docs/data-controls.md
+mod selects {
+    mod address {
+        use sagui::prelude::*;
+
+        struct Country {
+            code: u32,
+            name: String,
+            region: String,
+        }
+
+        fn address(countries: Signal<Vec<Country>>, chosen: Signal<Option<u32>>) -> impl View {
+            select(countries, |c| c.code)
+                .label(|c| &c.name)
+                .group_by(|c| c.region.clone())
+                .field_label("Country")
+                .placeholder("Choose a country")
+                .search()
+                .clearable()
+                .required()
+                .selected(chosen)
+        }
+
+        #[test]
+        fn renders() {
+            let _ui = sagui::headless::TestApp::builder()
+                .mount(|| address(signal(Vec::new()), signal(None)));
+        }
+    }
+    mod labels {
+        use sagui::prelude::*;
+
+        fn labels(tags: Signal<Vec<String>>, chosen: Signal<Vec<String>>) -> impl View {
+            select_of(tags)
+                .field_label("Tags")
+                .search()
+                .select_all()
+                .max_selected(5)
+                .selected_many(chosen)
+                .validate(|tags| (!tags.is_empty()).then_some(()).ok_or("Add a tag"))
+        }
+
+        #[test]
+        fn renders() {
+            let _ui = sagui::headless::TestApp::builder()
+                .mount(|| labels(signal(vec!["a".to_owned()]), signal(Vec::new())));
+        }
+    }
+    mod priority {
+        use sagui::prelude::*;
+        use std::borrow::Cow;
+
+        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+        enum Priority {
+            Low,
+            High,
+        }
+
+        impl Choice for Priority {
+            type Key = Priority;
+
+            fn key(&self) -> Priority {
+                *self
+            }
+
+            fn label(&self) -> Cow<'_, str> {
+                match self {
+                    Priority::Low => "Low".into(),
+                    Priority::High => "High".into(),
+                }
+            }
+        }
+
+        fn priority(value: Signal<Option<Priority>>) -> impl View {
+            select_of(signal(vec![Priority::Low, Priority::High]))
+                .field_label("Priority")
+                .selected(value)
+        }
+
+        #[test]
+        fn renders() {
+            let _ui = sagui::headless::TestApp::builder().mount(|| priority(signal(None)));
+        }
+    }
+    mod people {
+        use sagui::{
+            prelude::*,
+            widgets::{Query, Reply, remote},
+        };
+        use std::thread;
+
+        fn fetch(query: &Query) -> Result<Vec<String>, String> {
+            Ok(vec![format!("{} {}", query.text, query.offset)])
+        }
+
+        fn people(value: Signal<Option<String>>) -> impl View {
+            let source = remote(|query: Query, reply: Reply<String>| {
+                thread::spawn(move || match fetch(&query) {
+                    Ok(found) => reply.page(found, false),
+                    Err(error) => reply.fail(error),
+                });
+            })
+            .min_chars(2);
+            select_of(source)
+                .field_label("Owner")
+                .search()
+                .selected(value)
+        }
+
+        #[test]
+        fn renders() {
+            let _ui = sagui::headless::TestApp::builder().mount(|| people(signal(None)));
+        }
+    }
+}
