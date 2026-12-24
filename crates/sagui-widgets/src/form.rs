@@ -205,9 +205,7 @@ impl FormState {
     /// Checks every mounted field. A field with a pending asynchronous check is
     /// not valid yet. Submission ignores hidden and disabled fields.
     pub fn is_valid(&self) -> bool {
-        self.fields()
-            .iter()
-            .all(|f| !(f.invalid)() && !f.pending())
+        self.fields().iter().all(|f| !(f.invalid)() && !f.pending())
     }
     pub fn reset(&self) {
         reactive::batch(|| {
@@ -324,9 +322,9 @@ impl<C: ViewTuple> View for Form<C> {
             let callback = Rc::new(RefCell::new(self.submit));
             *self.state.0.submit.borrow_mut() = Rc::downgrade(&callback);
             let guard = BuildGuard::enter(&self.state);
-            let gap = self.gap.unwrap_or_else(|| {
-                ReactiveProp::Static(f64::from(tree.theme().metrics.gap_field))
-            });
+            let gap = self
+                .gap
+                .unwrap_or_else(|| ReactiveProp::Static(f64::from(tree.theme().metrics.gap_field)));
             let child = vstack(self.children).gap(gap).build(tree);
             drop(guard);
             let id = tree.insert_widget(FormWidget(self.state, callback), smallvec![child]);
@@ -482,6 +480,9 @@ pub fn form_field<T: Clone + PartialEq + 'static, V: View>(
         modifiers: Default::default(),
         options: InputOptions {
             custom: true,
+            // What a custom control looks like is unknown, so it gets the message
+            // only and no outline.
+            invalid: Some(Rc::default()),
             ..InputOptions::default()
         },
         value: value.bind(),
@@ -560,7 +561,9 @@ pub(crate) struct InputOptions<T> {
     pub error: Option<ReactiveProp<Option<ValidationError>>>,
     /// Text under the editor, at the end of the line: a character count.
     pub counter: Option<TextSource>,
-    /// Set by editors that paint their own frame, so they can show the error in it.
+    /// Set by widgets that show the error themselves: editors in their frame,
+    /// choice controls in their box. The flag says whether an error is on show,
+    /// and without it an outline is painted around the whole control.
     pub invalid: Option<Rc<Cell<bool>>>,
     /// A custom control: its error shows as soon as its value changes.
     custom: bool,
@@ -715,8 +718,9 @@ fn start_check<T: Clone + PartialEq + 'static>(
     let generation = Rc::new(Cell::new(0u64));
     let receiver = NEXT_RECEIVER.fetch_add(1, Ordering::Relaxed);
     let mailbox = Mailbox::default();
-    let dispatcher = ui_dispatcher()
-        .expect("validate_async() needs a tree whose host set a dispatcher (UiTree::set_dispatcher)");
+    let dispatcher = ui_dispatcher().expect(
+        "validate_async() needs a tree whose host set a dispatcher (UiTree::set_dispatcher)",
+    );
     let (answers, current) = (mailbox.clone(), generation.clone());
     RECEIVERS.with(|r| {
         r.borrow_mut().insert(
@@ -782,12 +786,30 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
 
     /// Like [`insert`](Self::insert), for editors with child views.
     pub(crate) fn insert_with_children<W: Widget>(
-        mut self,
+        self,
         tree: &mut UiTree,
         binding: Binding<T>,
         inner: W,
         children: SmallVec<[NodeId; 8]>,
     ) -> NodeId {
+        let locale = tree.language_tag().map(|_| tree.localization().clone());
+        let mut control = self.wrap(locale, binding, inner);
+        let registration = current().map(|form| control.join(&form, false));
+        let node = control.node.clone();
+        let id = tree.insert_widget(control, children);
+        node.set(id);
+        if let Some(registration) = registration {
+            registration.id.set(Some(id));
+        }
+        id
+    }
+
+    fn wrap<W: Widget>(
+        mut self,
+        locale: Option<Localization>,
+        binding: Binding<T>,
+        inner: W,
+    ) -> InputControl<T, W> {
         let bound_error = binding.error_signal();
         let validators = std::mem::take(&mut self.validator);
         let explicit = self.error.take();
@@ -821,10 +843,8 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
                 })
             }
         };
-        let node = Rc::new(Cell::new(NodeId::default()));
-        let locale = tree.language_tag().map(|_| tree.localization().clone());
-        let mut control = InputControl {
-            node: node.clone(),
+        InputControl {
+            node: Rc::new(Cell::new(NodeId::default())),
             locale,
             editor_height: None,
             inner,
@@ -849,14 +869,7 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
             top: 0.,
             bottom: 0.,
             decoration_changed: false,
-        };
-        let registration = current().map(|form| control.join(&form, false));
-        let id = tree.insert_widget(control, children);
-        node.set(id);
-        if let Some(registration) = registration {
-            registration.id.set(Some(id));
         }
-        id
     }
 }
 
@@ -1101,6 +1114,14 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
         self.inner.scroll_to_rect(viewport, target)
     }
     #[cfg(feature = "a11y")]
+    fn find_virtual_items(&self, role: sagui_core::accesskit::Role, name: &str) -> Vec<usize> {
+        self.inner.find_virtual_items(role, name)
+    }
+    #[cfg(feature = "a11y")]
+    fn reveal_virtual_item(&mut self, index: usize) {
+        self.inner.reveal_virtual_item(index);
+    }
+    #[cfg(feature = "a11y")]
     fn named_role(&self) -> Option<sagui_core::accesskit::Role> {
         self.inner.named_role()
     }
@@ -1130,7 +1151,7 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
         }
     }
     fn has_pending_change(&self) -> bool {
-        self.pending_change
+        self.pending_change || self.inner.has_pending_change()
     }
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         // Direct user edits and application writes have already changed the
@@ -1286,7 +1307,13 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
     }
     fn event(&mut self, cx: &mut Cx<'_>, event: &Event, b: Rect, state: NodeFlags) -> Propagation {
         if matches!(event, Event::PendingChange) {
-            if std::mem::take(&mut self.pending_change) {
+            let own = std::mem::take(&mut self.pending_change);
+            if self.inner.has_pending_change() {
+                let before = self.value_before().filter(|_| !own);
+                self.inner.event(cx, event, self.editor_rect(b), state);
+                self.notify(cx, before);
+            }
+            if own {
                 self.touch();
                 if let Some(change) = &mut self.options.change {
                     change(self.binding.get(), cx);
@@ -1381,5 +1408,137 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
         self.inner
             .on_accessibility_action(cx, req, self.editor_rect(b), state);
         self.notify(cx, before);
+    }
+}
+
+#[cfg(all(test, feature = "a11y"))]
+mod forwarding {
+    use super::*;
+    use sagui_core::accesskit::{Node, Role};
+    use sagui_core::tree::{ChildClip, SemanticChild};
+
+    /// Answers every query of the trait with something other than the default.
+    #[derive(Default)]
+    struct Probe {
+        revealed: Vec<usize>,
+        redacted: bool,
+    }
+
+    impl Widget for Probe {
+        fn set_sensitive_redaction(&mut self, enabled: bool) {
+            self.redacted = enabled;
+        }
+        fn initial_flags(&self) -> NodeFlags {
+            NodeFlags::FOCUSABLE
+        }
+        fn child_clip(&self, bounds: Rect, _: usize) -> Option<ChildClip> {
+            Some(ChildClip::rect(bounds))
+        }
+        fn blocks_outside_press(&self) -> bool {
+            false
+        }
+        fn scrolls_when_short(&self) -> bool {
+            true
+        }
+        fn hit_test_overlay(&self, _: Rect, _: Point) -> bool {
+            true
+        }
+        fn hit_test_visible(&self) -> bool {
+            false
+        }
+        fn debug_name(&self) -> &'static str {
+            "Probe"
+        }
+        fn prefers_fill_width(&self) -> bool {
+            true
+        }
+        fn is_collapsed(&self) -> bool {
+            true
+        }
+        fn is_child_visible(&self, _: usize) -> bool {
+            false
+        }
+        fn has_pending_change(&self) -> bool {
+            true
+        }
+        fn reactive_invalidation(&self) -> ReactiveInvalidation {
+            ReactiveInvalidation::PaintOnly
+        }
+        fn cursor(&self) -> Option<CursorType> {
+            Some(CursorType::Text)
+        }
+        fn measure(&mut self, _: &mut TreeLayoutCx<'_>, _: &[NodeId], c: BoxConstraints) -> Size {
+            c.min
+        }
+        fn paint_bounds(&self, bounds: Rect) -> Rect {
+            bounds.inflate(50.0, 50.0)
+        }
+        fn paint(&self, _: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {}
+        fn claims_touch_drag(&self, _: Point, _: f64, _: f64, _: Rect) -> bool {
+            true
+        }
+        fn named_role(&self) -> Option<Role> {
+            Some(Role::Image)
+        }
+        fn scroll_to_rect(&mut self, _: Rect, _: Rect) -> bool {
+            true
+        }
+        fn find_virtual_items(&self, _: Role, _: &str) -> Vec<usize> {
+            vec![3]
+        }
+        fn reveal_virtual_item(&mut self, index: usize) {
+            self.revealed.push(index);
+        }
+        fn semantic_leaf(&self) -> bool {
+            true
+        }
+        fn semantic_children(&self, bounds: Rect) -> Vec<SemanticChild> {
+            vec![SemanticChild::new("a", bounds, Node::new(Role::Button))]
+        }
+        fn ime_cursor_area(&self, bounds: Rect) -> Option<Rect> {
+            Some(bounds)
+        }
+        fn tick(&mut self, _: Duration) -> (bool, bool) {
+            (true, true)
+        }
+    }
+
+    #[test]
+    fn the_wrapper_answers_as_the_widget_it_wraps() {
+        let mut control = InputOptions::default().wrap(
+            None,
+            sagui_core::reactive::Bind::bind(signal(false)),
+            Probe::default(),
+        );
+        let area = Rect::new(0.0, 0.0, 10.0, 10.0);
+        assert_eq!(control.initial_flags(), NodeFlags::FOCUSABLE);
+        assert!(control.child_clip(area, 0).is_some());
+        assert!(!control.blocks_outside_press());
+        assert!(control.scrolls_when_short());
+        assert!(control.hit_test_overlay(area, Point::ZERO));
+        assert!(!control.hit_test_visible());
+        assert_eq!(control.debug_name(), "Probe");
+        assert!(control.prefers_fill_width());
+        assert!(control.is_collapsed());
+        assert!(!control.is_child_visible(0));
+        assert!(control.has_pending_change());
+        assert_eq!(
+            control.reactive_invalidation(),
+            ReactiveInvalidation::PaintOnly
+        );
+        assert_eq!(control.cursor(), Some(CursorType::Text));
+        assert!(control.paint_bounds(area).x0 <= -50.0);
+        assert!(control.claims_touch_drag(Point::ZERO, 1.0, 0.0, area));
+        assert_eq!(control.named_role(), Some(Role::Image));
+        assert!(control.scroll_to_rect(area, area));
+        assert_eq!(control.find_virtual_items(Role::Button, "a"), [3]);
+        control.reveal_virtual_item(3);
+        assert_eq!(control.inner.revealed, [3]);
+        assert!(control.semantic_leaf());
+        assert_eq!(control.semantic_children(area).len(), 1);
+        assert_eq!(control.ime_cursor_area(area), Some(area));
+        assert_eq!(control.tick(Duration::ZERO), (true, true));
+        control.set_sensitive_redaction(true);
+        assert!(control.inner.redacted);
     }
 }

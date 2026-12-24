@@ -6,6 +6,7 @@ use sagui::{
     core::{
         accesskit::{Action, Invalid, Role},
         localization::{Localization, Message, packs},
+        render::RenderCommand,
     },
     headless::TestApp,
     prelude::*,
@@ -124,14 +125,8 @@ fn clear_and_show_are_named_buttons_and_clearing_is_a_user_edit() {
 #[test]
 fn read_only_text_can_be_copied_but_not_changed() {
     let text = signal(String::from("fixed"));
-    let mut ui = TestApp::builder().mount(|| {
-        col![
-            text_input(text)
-                .label("Id")
-                .read_only(true)
-                .clearable(true)
-        ]
-    });
+    let mut ui = TestApp::builder()
+        .mount(|| col![text_input(text).label("Id").read_only(true).clearable(true)]);
     assert!(ui.input("Id").resolve().node.is_read_only());
     ui.input("Id").click();
     ui.input("Id").expect_focused();
@@ -296,6 +291,7 @@ fn a_typed_number_out_of_range_is_an_error_and_the_buttons_clamp() {
     assert_eq!(saved.get(), 1);
 }
 
+#[cfg(feature = "locale-pt-br")]
 #[test]
 fn numbers_follow_the_separators_of_the_locale() {
     let price = signal(1_234_567.5_f64);
@@ -448,9 +444,9 @@ fn a_checkbox_without_decorations_joins_late_too() {
     let extra = signal(false);
     let agreed = signal(false);
     let state = FormState::new();
-    let mut ui = TestApp::builder().size(400, 300).mount(|| {
-        form![when(extra, move || checkbox("Agree", agreed))].state(state.clone())
-    });
+    let mut ui = TestApp::builder()
+        .size(400, 300)
+        .mount(|| form![when(extra, move || checkbox("Agree", agreed))].state(state.clone()));
     extra.set(true);
     ui.pump_frame();
     ui.checkbox("Agree").check();
@@ -459,6 +455,7 @@ fn a_checkbox_without_decorations_joins_late_too() {
 
 // --- I14 ---
 
+#[cfg(feature = "locale-pt-br")]
 #[test]
 fn built_in_and_message_errors_follow_the_locale() {
     let mut ui = TestApp::builder()
@@ -482,13 +479,8 @@ fn built_in_and_message_errors_follow_the_locale() {
 
 #[test]
 fn required_is_marked_in_words() {
-    let mut ui = TestApp::builder().mount(|| {
-        col![
-            text_input(signal(String::new()))
-                .label("Name")
-                .required()
-        ]
-    });
+    let mut ui = TestApp::builder()
+        .mount(|| col![text_input(signal(String::new())).label("Name").required()]);
     ui.expect_text("Name");
     ui.expect_text("(required)");
     assert!(ui.input("Name").resolve().node.is_required());
@@ -578,4 +570,72 @@ fn inputs_take_their_sizes_from_the_theme() {
     let runs = ui.text_runs();
     let text = runs.iter().find(|r| r.text == "one").unwrap();
     assert_eq!(text.bounds.x0, field.x0 + 30.0);
+}
+
+#[cfg(all(feature = "derive", feature = "locale-pt-br"))]
+#[test]
+fn the_derived_required_rule_follows_the_locale() {
+    #[derive(Form)]
+    struct Account {
+        #[form(required)]
+        name: String,
+    }
+    let account = signal(Account {
+        name: String::new(),
+    });
+    let mut ui = TestApp::builder()
+        .locale(packs::brazilian_portuguese())
+        .mount(|| {
+            col![
+                text_input(signal(String::new()))
+                    .label("Nome")
+                    .validation_error(move || account.with(|a| a.field_error("name")))
+            ]
+        });
+    ui.expect_text("Este campo é obrigatório");
+}
+
+/// Outlines in the danger colour of the theme.
+fn danger_outlines(ui: &TestApp) -> Vec<Rect> {
+    let danger = Theme::default().colors.danger;
+    ui.commands()
+        .iter()
+        .filter_map(|command| match command {
+            RenderCommand::StrokeRoundedRect { rect, brush, .. } if *brush == danger.into() => {
+                Some(rect.rect())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_invalid_checkbox_marks_its_box_and_a_custom_control_only_says_why() {
+    let agreed = ValidatedSignal::new(false, |on| {
+        if *on {
+            Ok(())
+        } else {
+            Err("Please agree".into())
+        }
+    });
+    let state = FormState::new();
+    let mut ui = TestApp::builder()
+        .size(400, 300)
+        .theme(Theme::default())
+        .mount(|| {
+            form![
+                checkbox("Agree to the terms", &agreed),
+                form_field(signal(0_u8), button("Rate"))
+                    .label("Rating")
+                    .validate(|_| Err("Rate it")),
+                submit_button("Save"),
+            ]
+            .state(state.clone())
+        });
+    ui.button("Save").click();
+    ui.expect_text("Please agree");
+    ui.expect_text("Rate it");
+    let outlines = danger_outlines(&ui);
+    assert_eq!(outlines.len(), 1, "{outlines:?}");
+    assert!(outlines[0].width() <= 20.0, "only the box: {outlines:?}");
 }
