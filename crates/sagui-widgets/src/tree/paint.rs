@@ -27,6 +27,10 @@ impl TreeWidget {
         cx.with_clip(b.inset(-1.), |cx| {
             // The lines of all rows are one path, so their number costs nothing.
             let mut lines = PathGeometry::new();
+            if self.options.lines {
+                // A branch and a few levels above it, for each row.
+                lines.ops.reserve(self.range().len() * 6);
+            }
             let mut ring = None;
             for pos in self.range() {
                 let Some(&i) = self.model.flat.get(pos) else {

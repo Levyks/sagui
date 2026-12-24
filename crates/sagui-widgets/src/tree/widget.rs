@@ -833,6 +833,7 @@ impl Widget for TreeWidget {
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         let (_, mut reads) = self.link.poll();
         let ((), more) = reactive::track_reads(|| self.refresh());
+        reads.reserve(more.len() + self.deps.len());
         reads.extend(more);
         reads.extend(self.deps.iter().copied());
         (true, reads)
@@ -884,7 +885,8 @@ impl Widget for TreeWidget {
             }
         }
         self.link.publish(Point::new(0., self.scroll), max);
-        if self.items.has_more() && self.range().end >= self.model.flat.len() {
+        // The cheap test first: asking the source reads a signal.
+        if self.range().end >= self.model.flat.len() && self.items.has_more() {
             self.items.load_more();
         }
     }
