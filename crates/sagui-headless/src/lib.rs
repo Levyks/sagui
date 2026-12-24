@@ -602,6 +602,8 @@ mod tests;
 
 #[cfg(test)]
 mod editor_tests;
+#[cfg(test)]
+mod handle_tests;
 
 #[cfg(test)]
 mod text_input_tests;

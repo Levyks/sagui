@@ -156,6 +156,36 @@ fn query() -> impl View {
 }
 ```
 
+## Selection, edits and scrolling from the application
+
+A `TextHandle`, made with `text_handle()` and attached with `.text_handle(h)`, works with `text_box`, `multi_line_text_box` and `code_box`. It reads the selection (`h.selection()`, byte offsets) and whether there is something to undo or redo, and it selects, inserts, replaces, undoes, redoes, scrolls to a line and reveals a position. What it edits is one undo step and calls `on_change`, as if the user had done it; writing the signal instead clears the undo history. No request takes the focus, so a toolbar button keeps it.
+
+`replace_all` keeps the caret and the scroll position, so formatting a document does not jump to its end. `replace` keeps a selection outside the replaced range on the same text. Only `insert` is cut to `max_length`, like a paste. On a read-only box the edits, `undo` and `redo` do nothing.
+
+```rust
+/// Puts each field of a flat object on its own line.
+fn format_json(source: &str) -> String {
+    source.replace(',', ",\n")
+}
+
+fn json_editor(json: Signal<String>) -> impl View {
+    let editor = text_handle();
+    col![
+        row![
+            button("Format JSON")
+                .on_click(move || editor.replace_all(format_json(&json.get()))),
+            button("Undo")
+                .enabled(move || editor.can_undo())
+                .on_click(move || editor.undo()),
+            button("Redo")
+                .enabled(move || editor.can_redo())
+                .on_click(move || editor.redo()),
+        ],
+        code_box(json).language(syntax::JSON).text_handle(editor),
+    ]
+}
+```
+
 ## Input height
 
 Text, password and number inputs keep the height of their label, editor and message. When a grid row or a stretched stack is taller, the spare space stays below the message, so an error in one cell does not resize the editor beside it. `.height(..)` sets the height of the whole input, label and message included, and the editor takes what is left. Multiline editors fill the height they are given.
