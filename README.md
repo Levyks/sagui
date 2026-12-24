@@ -60,6 +60,7 @@ fn increments() {
 | [Data controls](docs/data-controls.md) | typed tables, lists, selection and virtualization |
 | [Navigation and feedback](docs/navigation-and-feedback.md) | navigation, toasts, badges, empty states, segmented and date ranges |
 | [Checkable trees](docs/tree.md) | mixed states, cascading, lazy loading and custom rows |
+| [Binary size](docs/binary-size.md) | release settings, what each further page costs, what `panic = "abort"` changes |
 | [Rendering](docs/rendering.md) | backend contracts, damage, supported operations and text limits |
 | [Layout & overflow contract](docs/layout-contract.md) | the five rules that prevent clipping/overflow surprises — read this once |
 | [Reactivity matrix](docs/reactivity.md) | binding API reference and invalidation contracts |
