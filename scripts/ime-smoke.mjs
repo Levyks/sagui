@@ -11,7 +11,8 @@ const chrome = browser === 'chrome';
 
 // Canvas coordinates of the fields.
 const NAME = [150, 32], OTHER = [150, 76], PASSWORD = [100, 120], SHOW = [301, 121],
-    AMOUNT = [80, 164], NOTES = [150, 240], BUTTON = [59, 330], BLANK = [170, 390];
+    AMOUNT = [80, 164], NOTES = [150, 240], BUTTON = [59, 330], BLANK = [170, 390],
+    CODE = [150, 468], TIME = [60, 606], READ_ONLY = [150, 738];
 
 // Which pointer event, if any, the browser was handling when the focus moved. iOS
 // only opens a keyboard for a focus made inside the event of the finger itself.
@@ -29,7 +30,7 @@ const server = await serve(directory);
 const failures = [];
 try {
     for (const phone of [false, true]) {
-        const page = await open(browser, {width: 500, height: 800, preload, touch: phone, deviceScaleFactor: phone ? 2 : 1});
+        const page = await open(browser, {width: 500, height: 900, preload, touch: phone, deviceScaleFactor: phone ? 2 : 1});
         try {
             await run(page, phone);
             assert.deepEqual(page.errors, []);
@@ -220,6 +221,14 @@ async function run(page, phone) {
     // Tab selects the whole field, so this replaces it.
     await check('typing after Tab', 't', () => value('other'));
 
+    await press(CODE);
+    await check('code takes several lines', ['TEXTAREA', 'enter'],
+        async () => [await active(), await page.eval('document.activeElement.enterKeyHint')]);
+    await press(TIME);
+    await check('a time is typed, so it has a keyboard', 'TEXTAREA', active);
+    await press(READ_ONLY);
+    await check('a read-only field has none', 'CANVAS', active);
+
     // Leaving the page is losing the focus; moving between the two elements is not.
     await page.eval(`(() => { window.blurs = 0; ${canvas}.addEventListener('blur', () => window.blurs++); })()`);
     await press(BUTTON);
@@ -305,7 +314,7 @@ async function run(page, phone) {
     })()`);
     for (let i = 0; i < 100 && !await page.eval('!!document.getElementById("second").dataset.values'); i++) await wait(100);
     await wait(300);
-    await page.eval('document.querySelector("#second canvas").scrollIntoView({block: "center", behavior: "instant"})');
+    await page.eval('document.querySelector("#second canvas").scrollIntoView({block: "start", behavior: "instant"})');
     await wait(300);
     const [left, top] = await page.eval('(() => { const r = document.querySelector("#second canvas").getBoundingClientRect(); return [r.x, r.y]; })()');
     await (phone ? page.tap : page.click)(left + NAME[0], top + NAME[1]);

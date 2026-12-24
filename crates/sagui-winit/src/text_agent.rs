@@ -479,9 +479,12 @@ impl TextAgent {
                 let _ = field.blur();
             }
             self.shared.reset(&field);
+            // A browser that moves the page for the focused field must find it at
+            // the caret already.
+            self.place = None;
+            self.place(&field, area);
             let _ = still_focus(&field).call0(&field);
             self.shared.quiet.set(false);
-            self.place = None;
         }
         self.place(&field, area);
     }

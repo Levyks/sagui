@@ -22,6 +22,10 @@ fn fields() -> impl View {
     let amount = signal(0.0_f64);
     let notes = signal(String::new());
     let presses = signal(0);
+    let code = signal(String::new());
+    let time = signal(None::<SimpleTime>);
+    let date = signal(SimpleDate::new(2026, 1, 15));
+    let signed = signal(0.0_f64);
     col![
         text_box(name).placeholder("Name").width(300.0),
         text_box(other).placeholder("Other").width(300.0),
@@ -29,6 +33,14 @@ fn fields() -> impl View {
         numeric_up_down(amount).range(0.0, 1000.0),
         multi_line_text_box(notes),
         button("A button").on_click(move || presses.update(|n| *n += 1)),
+        // Not driven by the check, but worth a try on a phone.
+        code_box(code).width(300.0),
+        time_input(time),
+        date_picker(date),
+        numeric_up_down(signed),
+        text_box(signal("Read only".to_owned()))
+            .read_only(true)
+            .width(300.0),
         // An empty label whose text is rebuilt on every change, to tell the page.
         text(move || {
             let values = format!(
@@ -54,7 +66,7 @@ fn fields() -> impl View {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn start(mount: Option<String>) {
-    let mut app = App::new().title("Fields").size(340.0, 420.0);
+    let mut app = App::new().title("Fields").size(340.0, 900.0);
     if let Some(id) = mount {
         app = app.mount_id(id);
     }
