@@ -597,3 +597,36 @@ fn files_nothing_takes_reach_the_root_one_by_one() {
     ui.drop_files(Point::new(5.0, 5.0), ["a", "b"]);
     assert_eq!(*seen.borrow(), paths(&["a", "b"]));
 }
+
+#[test]
+fn files_a_host_reports_one_by_one_arrive_together() {
+    let calls = log::<Vec<PathBuf>>();
+    let c = calls.clone();
+    let view =
+        drop_zone(label("zone").height(80.0)).on_files(move |files, _| c.borrow_mut().push(files));
+    let mut ui = TestHarness::new(view);
+    let at = ui.by_text("zone").center();
+    let tree = &mut ui.tree;
+    for name in ["a", "b"] {
+        tree.file_hovered(name.into());
+    }
+    assert!(tree.files_waiting());
+    assert!(tree.deliver_files(at), "still hovering");
+    for name in ["a", "b"] {
+        tree.file_dropped(name.into());
+    }
+    assert!(!tree.deliver_files(at));
+    assert!(!tree.files_waiting());
+    assert_eq!(*calls.borrow(), [paths(&["a", "b"])]);
+}
+
+#[test]
+fn without_a_drop_target_a_reported_file_goes_straight_to_the_root() {
+    let seen = log::<PathBuf>();
+    let mut ui = TestHarness::new(RootView(seen.clone()));
+    let tree = &mut ui.tree;
+    tree.file_hovered("a".into());
+    assert!(!tree.files_waiting(), "nothing to gather for");
+    tree.file_dropped("a".into());
+    assert_eq!(*seen.borrow(), paths(&["a"]));
+}
