@@ -169,13 +169,16 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Values<T, K> {
                     }
                     match item.or_else(|| known.get(key).cloned()) {
                         Some(text) => Chosen { text, known: true },
-                        None => Chosen {
-                            text: shared
-                                .config
-                                .missing
-                                .as_ref()
-                                .map_or_else(|| "…".to_owned(), |f| f(key)),
-                            known: false,
+                        None => match &shared.config.missing {
+                            // What the app says to show is as good as a label.
+                            Some(missing) => Chosen {
+                                text: missing(key),
+                                known: true,
+                            },
+                            None => Chosen {
+                                text: "…".to_owned(),
+                                known: false,
+                            },
                         },
                     }
                 })

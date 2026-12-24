@@ -1,6 +1,7 @@
 //! What writing the `orders` example ran into.
 #![cfg(feature = "headless")]
 
+use sagui::core::render::RenderCommand;
 use sagui::headless::TestApp;
 use sagui::prelude::*;
 use sagui::widgets::{nav_item, navigation_view, toast_host};
@@ -117,4 +118,30 @@ fn an_automatic_navigation_pane_collapses_in_a_narrow_window() {
     });
     let content = ui.button("Content").bounds();
     assert!(content.x0 < 100.0, "the pane takes {} DIP", content.x0);
+}
+
+#[test]
+fn a_select_showing_its_missing_label_is_not_greyed() {
+    let mut ui = TestApp::builder().size(400, 200).mount(|| {
+        col![
+            select_of(signal(vec!["Chile"]))
+                .missing_label(|key| format!("Unknown {key}"))
+                .selected(signal(Some("Peru"))),
+            select_of(signal(vec!["Chile"])).selected(signal(Some("Nowhere"))),
+        ]
+    });
+    ui.pump_frame();
+    let colors = ui.theme().colors;
+    let ink = |wanted: &str| {
+        ui.commands()
+            .iter()
+            .find_map(|command| match command {
+                RenderCommand::DrawText { text, color, .. } if text == wanted => Some(*color),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{wanted} was not drawn"))
+    };
+    assert_eq!(ink("Unknown Peru"), colors.text);
+    // Still on its way: nothing says what to show.
+    assert_eq!(ink("\u{2026}"), colors.muted);
 }

@@ -70,9 +70,7 @@ fn order_form(state: State) -> impl View {
             }
             Err(error) => reply.fail(error),
         });
-    })
-    // Shows the customer of the order being edited as its value.
-    .preload();
+    });
     let current_name = old.customer_name.clone();
 
     form![
