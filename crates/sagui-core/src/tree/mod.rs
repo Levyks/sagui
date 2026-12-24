@@ -997,6 +997,8 @@ pub struct UiTree {
     pressed: Option<NodeId>,
     /// The last button pressed, until it is released.
     press: Option<press::Press>,
+    /// The press before, and the click it counted as.
+    last_click: Option<(press::Press, u8)>,
     /// Where the pointer was last seen.
     pointer: Point,
     /// The last [`Event::PointerMove`] was where the pointer already was.
@@ -1203,6 +1205,7 @@ impl UiTree {
             tab_back: false,
             pressed: None,
             press: None,
+            last_click: None,
             pointer: Point::ORIGIN,
             pointer_rested: false,
             drag: None,

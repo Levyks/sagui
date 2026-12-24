@@ -617,6 +617,7 @@ pub(crate) struct Inner {
 pub(crate) struct TableWidget {
     pub inner: Inner,
     pub plugins: Vec<Box<dyn Plugin>>,
+    pub(crate) clicks: crate::clicks::Clicks,
 }
 
 impl Inner {
