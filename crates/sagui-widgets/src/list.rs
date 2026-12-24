@@ -378,7 +378,8 @@ impl ListPane {
             Key::Enter => {
                 if let Some(row) = cursor {
                     if picker || !self.model.selected(row) {
-                        self.model.choose(row, false, false);
+                        let toggle = picker && self.model.multiple();
+                        self.model.choose(row, toggle, false);
                     }
                     self.activate(cx, row);
                 }
@@ -1433,5 +1434,32 @@ mod tests {
         tree.layout(Size::new(300., height));
         press(&mut tree, Key::Enter);
         assert_eq!(selected.get(), Some(0));
+    }
+
+    #[test]
+    fn enter_ticks_one_more_in_a_multiple_dropdown() {
+        let source = signal((0..5u32).collect::<Vec<_>>());
+        let many = signal(vec![3u32]);
+        let mut tree = UiTree::new();
+        let root = tree.mount(|tree| {
+            let engine = Engine::new(source, |n: &u32| *n);
+            engine.start();
+            let data = ListData::new(engine, Some(Selection::Ordered(many.bind())));
+            let style = PaneStyle {
+                picker: Some(Picker { max_rows: 8 }),
+                separators: false,
+            };
+            ListPane::insert(tree, Box::new(data), style, StatusViews::default(), None)
+        });
+        tree.set_root(root);
+        tree.layout(Size::new(300., 300.));
+        for key in [Key::Home, Key::Enter] {
+            tree.dispatch_event(&Event::KeyDown {
+                key,
+                modifiers: Modifiers::empty(),
+            });
+            tree.layout(Size::new(300., 300.));
+        }
+        assert_eq!(many.get(), [3, 0]);
     }
 }
