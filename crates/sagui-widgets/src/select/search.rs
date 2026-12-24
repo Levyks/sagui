@@ -104,6 +104,10 @@ fn fold_char(c: char) -> impl Iterator<Item = char> {
 
 /// Text as search compares it.
 pub(crate) fn fold(text: &str) -> String {
+    // Most labels, and a long list is folded on every keystroke.
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
     text.chars().flat_map(fold_char).collect()
 }
 
