@@ -46,10 +46,10 @@ use std::rc::Rc;
 /// let json = signal(String::from("{}"));
 /// let editor = text_handle();
 /// let view = vstack((
-///     button("Format").on_click(move |_| editor.replace_all(json.get().replace(',', ",\n"))),
+///     button("Format").on_click(move || editor.replace_all(json.get().replace(',', ",\n"))),
 ///     button("Undo")
 ///         .enabled(move || editor.can_undo())
-///         .on_click(move |_| editor.undo()),
+///         .on_click(move || editor.undo()),
 ///     multi_line_text_box(json).text_handle(editor),
 /// ));
 /// ```
