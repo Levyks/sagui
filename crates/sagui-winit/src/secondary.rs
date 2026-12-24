@@ -1,6 +1,5 @@
 //! Secondary top-level window lifecycle, rendering, and event dispatch (`Cx::open_window`).
 
-use crate::WinitAppHandler;
 use crate::backend::WindowRenderer;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::input::OsClipboard;
@@ -8,11 +7,12 @@ use crate::input::{
     logical_point, map_ime, map_key, map_mouse_button, map_touch_phase, typed_text,
     update_ime_area, wheel_lines,
 };
+use crate::{FrameSchedule, WinitAppHandler, drain_window_commands};
 use sagui_core::event::{ClickTracker, Event};
 use sagui_core::geometry::{Point, Rect, Size};
 use sagui_core::render::RenderList;
 use sagui_core::touch::TouchGesture;
-use sagui_core::tree::{NewWindowRequest, UiTree, WindowCommand};
+use sagui_core::tree::{NewWindowRequest, UiTree};
 use std::sync::Arc;
 use web_time::Instant;
 use winit::dpi::LogicalSize;
@@ -29,7 +29,7 @@ pub(crate) struct SecondaryWindow {
     pub(crate) clicks: ClickTracker,
     pub(crate) ime_area: Option<Rect>,
     pub(crate) touch: TouchGesture,
-    pub(crate) animating: bool,
+    pub(crate) schedule: FrameSchedule,
     #[cfg(feature = "a11y")]
     pub(crate) title: String,
     #[cfg(feature = "a11y")]
@@ -52,7 +52,7 @@ impl WinitAppHandler {
         if let Ok(clip) = arboard::Clipboard::new() {
             tree.set_clipboard(OsClipboard(clip));
         }
-        let root_id = (req.builder)(&mut tree);
+        let root_id = tree.mount(req.builder);
         tree.set_root(root_id);
 
         let mut attrs = Window::default_attributes()
@@ -81,7 +81,7 @@ impl WinitAppHandler {
         else {
             return;
         };
-        window.set_visible(true);
+        self.show(&window, false);
         window.request_redraw();
         self.secondary_windows.push(SecondaryWindow {
             window,
@@ -92,7 +92,7 @@ impl WinitAppHandler {
             clicks: ClickTracker::default(),
             ime_area: None,
             touch: TouchGesture::new(),
-            animating: false,
+            schedule: FrameSchedule::default(),
             #[cfg(feature = "a11y")]
             title: req.title,
             #[cfg(feature = "a11y")]
@@ -106,6 +106,9 @@ impl WinitAppHandler {
         let Some(sec) = self.secondary_windows.get_mut(idx) else {
             return;
         };
+        if !sec.schedule.ready() {
+            return;
+        }
         let phys = sec.window.inner_size();
         if phys.width == 0 || phys.height == 0 {
             return;
@@ -113,7 +116,7 @@ impl WinitAppHandler {
         let scale = sec.window.scale_factor();
         let logical = Size::new(phys.width as f64 / scale, phys.height as f64 / scale);
         sec.touch.tick(&mut sec.tree, elapsed);
-        sec.animating = sec.tree.tick_animations(elapsed) || sec.touch.is_flinging();
+        let animating = sec.tree.tick_animations(elapsed) || sec.touch.is_flinging();
         sec.tree.set_dpi_scale(scale);
         sec.tree.set_theme(theme);
         sec.tree.layout(logical);
@@ -136,13 +139,10 @@ impl WinitAppHandler {
             &sec.render_list,
             None,
         ) {
-            eprintln!("sagui: frame failed: {error}");
-            if error.is_retryable() {
-                sec.tree.invalidate_all_paint();
-                sec.window.request_redraw();
-            }
+            sec.schedule.failed(&error, &mut sec.tree);
             return;
         }
+        sec.schedule.presented(animating);
         sec.tree.take_dirty_region();
         sec.tree
             .finish_frame(sagui_core::diagnostics::HostFrameTimings {
@@ -164,11 +164,18 @@ impl WinitAppHandler {
                 .process_event(&secondary.window, &event);
         }
         let modifiers = self.modifiers;
-        let mut close_this = false;
-        let mut new_windows = Vec::new();
         match event {
             WindowEvent::CloseRequested => {
-                close_this = true;
+                self.secondary_windows.remove(idx);
+                return;
+            }
+            WindowEvent::Focused(true) if self.secondary_windows[idx].schedule.occluded => {
+                let sec = &mut self.secondary_windows[idx];
+                sec.schedule.reset(&mut sec.tree, &sec.window, false);
+            }
+            WindowEvent::Occluded(value) => {
+                let sec = &mut self.secondary_windows[idx];
+                sec.schedule.reset(&mut sec.tree, &sec.window, value);
             }
             WindowEvent::Focused(false) => {
                 if let Some(sec) = self.secondary_windows.get_mut(idx)
@@ -179,12 +186,14 @@ impl WinitAppHandler {
                 }
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                if let Some(sec) = self.secondary_windows.get(idx) {
-                    sec.window.request_redraw();
+                if let Some(sec) = self.secondary_windows.get_mut(idx) {
+                    sec.schedule.reset(&mut sec.tree, &sec.window, false);
                 }
             }
             WindowEvent::RedrawRequested => {
                 self.redraw_secondary_window(idx);
+                // FrameSchedule is the sole retry source after a failed present.
+                return;
             }
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some(sec) = self.secondary_windows.get_mut(idx) {
@@ -194,9 +203,6 @@ impl WinitAppHandler {
                         pos: sec.cursor_pos,
                         modifiers,
                     });
-                    if sec.tree.needs_redraw() {
-                        sec.window.request_redraw();
-                    }
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
@@ -218,20 +224,6 @@ impl WinitAppHandler {
                         },
                     };
                     sec.tree.dispatch_event(&ev);
-                    if sec.tree.close_requested()
-                        || sec
-                            .tree
-                            .take_window_commands()
-                            .into_iter()
-                            .any(|c| c == WindowCommand::Close)
-                    {
-                        close_this = true;
-                    } else {
-                        new_windows = sec.tree.take_new_window_requests();
-                        if sec.tree.needs_redraw() {
-                            sec.window.request_redraw();
-                        }
-                    }
                 }
             }
             WindowEvent::Touch(touch) => {
@@ -245,19 +237,6 @@ impl WinitAppHandler {
                         now,
                         modifiers,
                     );
-                    if sec.tree.close_requested()
-                        || sec
-                            .tree
-                            .take_window_commands()
-                            .contains(&WindowCommand::Close)
-                    {
-                        close_this = true;
-                    } else {
-                        new_windows = sec.tree.take_new_window_requests();
-                        if sec.tree.needs_redraw() || sec.touch.is_flinging() {
-                            sec.window.request_redraw();
-                        }
-                    }
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -269,9 +248,6 @@ impl WinitAppHandler {
                         delta_y: dy,
                         modifiers,
                     });
-                    if sec.tree.needs_redraw() {
-                        sec.window.request_redraw();
-                    }
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
@@ -288,34 +264,33 @@ impl WinitAppHandler {
                     {
                         sec.tree.dispatch_event(&Event::TextInput(text.to_owned()));
                     }
-                    if sec.tree.close_requested() {
-                        close_this = true;
-                    } else if sec.tree.needs_redraw() {
-                        sec.window.request_redraw();
-                    }
                 }
             }
             WindowEvent::Ime(ime) => {
                 if let Some(sec) = self.secondary_windows.get_mut(idx) {
                     sec.tree.dispatch_event(&Event::Ime(map_ime(ime)));
-                    if sec.tree.needs_redraw() {
-                        sec.window.request_redraw();
-                    }
                 }
             }
             WindowEvent::DroppedFile(path) => {
                 if let Some(sec) = self.secondary_windows.get_mut(idx) {
                     sec.tree.dispatch_event(&Event::FileDropped(path));
-                    if sec.tree.needs_redraw() {
-                        sec.window.request_redraw();
-                    }
                 }
             }
             _ => {}
         }
 
-        if close_this {
+        self.finish_secondary_event(event_loop, idx);
+    }
+
+    pub(crate) fn finish_secondary_event(&mut self, event_loop: &ActiveEventLoop, idx: usize) {
+        let Some(sec) = self.secondary_windows.get_mut(idx) else {
+            return;
+        };
+        let new_windows = sec.tree.take_new_window_requests();
+        if drain_window_commands(&mut sec.tree, Some(&sec.window), None) {
             self.secondary_windows.remove(idx);
+        } else if sec.schedule.ready() && (sec.tree.needs_redraw() || sec.touch.is_flinging()) {
+            sec.window.request_redraw();
         }
         for req in new_windows {
             self.spawn_secondary_window(event_loop, req);

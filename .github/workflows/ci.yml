@@ -141,7 +141,8 @@ jobs:
           cargo check -p sagui --no-default-features --features winit,wgpu,locale-en --examples
           cargo check -p sagui --all-features --all-targets
           cargo check --manifest-path tests/consumer/Cargo.toml --no-default-features --features gdi
-      - run: cargo test -p tiny-gdi -p sagui-gdi -p sagui-winit --lib
+      - run: cargo test -p tiny-gdi -p sagui-gdi --lib
+      - run: cargo test -p sagui-winit --lib --features tray,dialogs,a11y,locale-pt-br
       - run: cargo test --features conformance -p sagui-d2d --lib
       - run: cargo test -p sagui-wgpu --lib
 

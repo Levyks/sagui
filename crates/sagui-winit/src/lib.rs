@@ -5,6 +5,8 @@ pub mod backend;
 mod canvas;
 #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
 pub mod dialogs;
+#[cfg(all(test, windows, feature = "sw"))]
+mod hidden_windows;
 #[cfg(any(
     feature = "sw",
     all(feature = "gdi", windows),
@@ -186,98 +188,8 @@ impl PlatformHost for WinitPlatformHost {
             install_win32_ctrl_c_handler(proxy.clone());
         }
 
-        let mut tree = match config.localization_signal {
-            Some(signal) => UiTree::with_localization_signal(signal),
-            None => config
-                .localization
-                .map_or_else(UiTree::new, UiTree::with_localization),
-        };
-        let wake_pending = Rc::new(Cell::new(false));
-        let write_observer = sagui_core::reactive::observe_writes({
-            let proxy = proxy.clone();
-            let wake_pending = wake_pending.clone();
-            move || {
-                if !wake_pending.replace(true)
-                    && proxy.send_event(TrayUserEvent::ReactiveWake).is_err()
-                {
-                    wake_pending.set(false);
-                }
-            }
-        });
-        tree.set_text_measurer(
-            backend_chain[0]
-                .create_text_measurer(config.font_family.as_deref(), config.font_bytes.clone()),
-        );
-        if let Some(theme_sig) = config.theme {
-            tree.bind_theme(theme_sig);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Ok(clip) = arboard::Clipboard::new() {
-            tree.set_clipboard(OsClipboard(clip));
-        }
-
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-        let mut handler = WinitAppHandler {
-            backend_chain,
-            resolved_backend: None,
-            font_family: config.font_family,
-            font_bytes: config.font_bytes,
-            title: config.title,
-            title_signal: config.title_signal,
-            initial_size: config.size,
-            decorations: config.decorations,
-            resizable: config.resizable,
-            background: config.background,
-            icon_rgba: config.icon_rgba,
-            backdrop: config.backdrop,
-            on_file_drop: config.on_file_drop,
-            on_dispatcher_ready: config.on_dispatcher_ready,
-            min_size: config.min_size,
-            max_size: config.max_size,
-            startup_location: config.startup_location,
-            fullscreen: config.fullscreen,
-            always_on_top: config.always_on_top,
-            on_closing: config.on_closing,
-            maximized_signal: config.maximized_signal,
-            build_root,
-            initialized: false,
-            pending_tray: config.tray,
-            proxy,
-            wake_pending,
-            _write_observer: write_observer,
-            #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
-            live_tray: None,
-            tray_popups: Vec::new(),
-            secondary_windows: Vec::new(),
-            pending_popup_focus_check: false,
-            tree,
-            render_list: RenderList::new(),
-            window: None,
-            renderer: None,
-            #[cfg(feature = "a11y")]
-            a11y_adapter: None,
-            start_time: Instant::now(),
-            animating: false,
-            bench_out: config
-                .benchmark
-                .then(|| std::env::var("BENCH_OUT").ok())
-                .flatten(),
-            bench_stress: config.benchmark
-                && std::env::var("BENCH_STRESS").ok().as_deref() == Some("1"),
-            bench_first_frame_ms: None,
-            bench_stress_start: None,
-            bench_stress_frames: 0,
-            bench_done: false,
-            bench_profile: config.benchmark
-                && std::env::var("BENCH_PHASES").ok().as_deref() == Some("1"),
-            bench_phase_totals_us: [0.0; 7],
-            bench_phase_frames: 0,
-            cursor_pos: Point::ORIGIN,
-            clicks: ClickTracker::default(),
-            ime_area: None,
-            touch: TouchGesture::new(),
-            modifiers: Modifiers::empty(),
-        };
+        let mut handler = WinitAppHandler::new(config, build_root, backend_chain, proxy);
 
         #[cfg(not(target_arch = "wasm32"))]
         event_loop
@@ -299,7 +211,7 @@ impl PlatformHost for WinitPlatformHost {
     feature = "wgpu"
 ))]
 struct TrayPopupWindow {
-    animating: bool,
+    schedule: FrameSchedule,
     window: Arc<Window>,
     renderer: WindowRenderer,
     tree: UiTree,
@@ -318,6 +230,8 @@ struct TrayPopupWindow {
     feature = "wgpu"
 ))]
 pub(crate) struct WinitAppHandler {
+    #[cfg(test)]
+    hidden: bool,
     pub(crate) backend_chain: Vec<RenderBackend>,
     pub(crate) resolved_backend: Option<RenderBackend>,
     pub(crate) font_family: Option<String>,
@@ -358,7 +272,7 @@ pub(crate) struct WinitAppHandler {
     #[cfg(feature = "a11y")]
     a11y_adapter: Option<accesskit_winit::Adapter>,
     pub(crate) start_time: Instant,
-    animating: bool,
+    schedule: FrameSchedule,
     bench_out: Option<String>,
     bench_stress: bool,
     bench_first_frame_ms: Option<f64>,
@@ -410,7 +324,193 @@ fn handle_auxiliary_a11y_event(
     all(feature = "d2d", windows),
     feature = "wgpu"
 ))]
+#[derive(Default)]
+struct FrameSchedule {
+    occluded: bool,
+    failures: u8,
+    deadline: Option<Instant>,
+}
+
+#[cfg(any(
+    feature = "sw",
+    all(feature = "gdi", windows),
+    all(feature = "d2d", windows),
+    feature = "wgpu"
+))]
+impl FrameSchedule {
+    fn reset(&mut self, tree: &mut UiTree, window: &Window, occluded: bool) {
+        *self = Self {
+            occluded,
+            ..Self::default()
+        };
+        if !occluded {
+            tree.invalidate_all_paint();
+            window.request_redraw();
+        }
+    }
+
+    fn ready(&self) -> bool {
+        !self.occluded
+            && (self.failures == 0 || self.deadline.is_none_or(|at| at <= Instant::now()))
+    }
+
+    fn presented(&mut self, animating: bool) {
+        self.failures = 0;
+        self.deadline = animating.then(|| Instant::now() + Duration::from_millis(8));
+    }
+
+    fn failed(&mut self, error: &sagui_core::render::FrameError, tree: &mut UiTree) {
+        self.deadline = None;
+        self.failures = self.failures.saturating_add(1);
+        if matches!(error, sagui_core::render::FrameError::Occluded) {
+            self.occluded = true;
+            return;
+        }
+        eprintln!("sagui: frame failed: {error}");
+        if error.is_retryable() {
+            // Do not consume damage after a failed present. After three
+            // retries wait for new input, a resize or a visibility event.
+            tree.invalidate_all_paint();
+            if self.failures <= 3 {
+                let delay = 16_u64 << (self.failures - 1);
+                self.deadline = Some(Instant::now() + Duration::from_millis(delay));
+            }
+        }
+    }
+
+    fn wake(&mut self, window: &Window, now: Instant, next: &mut Option<Instant>) {
+        if let Some(at) = self.deadline {
+            if at <= now {
+                self.deadline = None;
+                window.request_redraw();
+            } else {
+                *next = Some(next.map_or(at, |old| old.min(at)));
+            }
+        }
+    }
+}
+
+#[cfg(any(
+    feature = "sw",
+    all(feature = "gdi", windows),
+    all(feature = "d2d", windows),
+    feature = "wgpu"
+))]
 impl WinitAppHandler {
+    fn new(
+        config: AppConfig,
+        build_root: Option<RootBuilder>,
+        backend_chain: Vec<RenderBackend>,
+        proxy: EventLoopProxy<TrayUserEvent>,
+    ) -> Self {
+        let mut tree = match config.localization_signal {
+            Some(signal) => UiTree::with_localization_signal(signal),
+            None => config
+                .localization
+                .map_or_else(UiTree::new, UiTree::with_localization),
+        };
+        let wake_pending = Rc::new(Cell::new(false));
+        let write_observer = sagui_core::reactive::observe_writes({
+            let proxy = proxy.clone();
+            let wake_pending = wake_pending.clone();
+            move || {
+                if !wake_pending.replace(true)
+                    && proxy.send_event(TrayUserEvent::ReactiveWake).is_err()
+                {
+                    wake_pending.set(false);
+                }
+            }
+        });
+        tree.set_text_measurer(
+            backend_chain[0]
+                .create_text_measurer(config.font_family.as_deref(), config.font_bytes.clone()),
+        );
+        if let Some(theme_sig) = config.theme {
+            tree.bind_theme(theme_sig);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Ok(clip) = arboard::Clipboard::new() {
+            tree.set_clipboard(OsClipboard(clip));
+        }
+
+        WinitAppHandler {
+            #[cfg(test)]
+            hidden: false,
+            backend_chain,
+            resolved_backend: None,
+            font_family: config.font_family,
+            font_bytes: config.font_bytes,
+            title: config.title,
+            title_signal: config.title_signal,
+            initial_size: config.size,
+            decorations: config.decorations,
+            resizable: config.resizable,
+            background: config.background,
+            icon_rgba: config.icon_rgba,
+            backdrop: config.backdrop,
+            on_file_drop: config.on_file_drop,
+            on_dispatcher_ready: config.on_dispatcher_ready,
+            min_size: config.min_size,
+            max_size: config.max_size,
+            startup_location: config.startup_location,
+            fullscreen: config.fullscreen,
+            always_on_top: config.always_on_top,
+            on_closing: config.on_closing,
+            maximized_signal: config.maximized_signal,
+            build_root,
+            initialized: false,
+            pending_tray: config.tray,
+            proxy,
+            wake_pending,
+            _write_observer: write_observer,
+            #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
+            live_tray: None,
+            tray_popups: Vec::new(),
+            secondary_windows: Vec::new(),
+            pending_popup_focus_check: false,
+            tree,
+            render_list: RenderList::new(),
+            window: None,
+            renderer: None,
+            #[cfg(feature = "a11y")]
+            a11y_adapter: None,
+            start_time: Instant::now(),
+            schedule: FrameSchedule::default(),
+            bench_out: config
+                .benchmark
+                .then(|| std::env::var("BENCH_OUT").ok())
+                .flatten(),
+            bench_stress: config.benchmark
+                && std::env::var("BENCH_STRESS").ok().as_deref() == Some("1"),
+            bench_first_frame_ms: None,
+            bench_stress_start: None,
+            bench_stress_frames: 0,
+            bench_done: false,
+            bench_profile: config.benchmark
+                && std::env::var("BENCH_PHASES").ok().as_deref() == Some("1"),
+            bench_phase_totals_us: [0.0; 7],
+            bench_phase_frames: 0,
+            cursor_pos: Point::ORIGIN,
+            clicks: ClickTracker::default(),
+            ime_area: None,
+            touch: TouchGesture::new(),
+            modifiers: Modifiers::empty(),
+        }
+    }
+
+    // Native lifecycle tests exercise the same surfaces without showing them
+    // or taking focus from a user's application.
+    fn show(&self, window: &Window, take_focus: bool) {
+        #[cfg(test)]
+        if self.hidden {
+            return;
+        }
+        window.set_visible(true);
+        if take_focus {
+            window.focus_window();
+        }
+    }
+
     fn request_reactive_redraws(&mut self) {
         if let Some(signal) = self.title_signal {
             let next = signal.get_untracked();
@@ -428,20 +528,25 @@ impl WinitAppHandler {
             window.request_redraw();
         }
         for secondary in &mut self.secondary_windows {
+            secondary.tree.set_theme(self.tree.theme());
             secondary.tree.process_reactive_updates();
-            if secondary.tree.needs_redraw() {
+            if secondary.schedule.ready() && secondary.tree.needs_redraw() {
                 secondary.window.request_redraw();
             }
         }
         for popup in &mut self.tray_popups {
+            popup.tree.set_theme(self.tree.theme());
             popup.tree.process_reactive_updates();
-            if popup.tree.needs_redraw() {
+            if popup.schedule.ready() && popup.tree.needs_redraw() {
                 popup.window.request_redraw();
             }
         }
     }
 
     fn redraw(&mut self) {
+        if !self.schedule.ready() {
+            return;
+        }
         let (Some(window), Some(renderer)) = (&self.window, &mut self.renderer) else {
             return;
         };
@@ -474,7 +579,7 @@ impl WinitAppHandler {
         let phase_start = Instant::now();
         let elapsed = self.start_time.elapsed();
         self.touch.tick(&mut self.tree, elapsed);
-        self.animating = self.tree.tick_animations(elapsed) || self.touch.is_flinging();
+        let animating = self.tree.tick_animations(elapsed) || self.touch.is_flinging();
         let tick_us = phase_start.elapsed().as_secs_f64() * 1e6;
 
         let phase_start = Instant::now();
@@ -518,13 +623,10 @@ impl WinitAppHandler {
             &self.render_list,
             Some(&mut frame_timings),
         ) {
-            eprintln!("sagui: frame failed: {error}");
-            if error.is_retryable() {
-                self.tree.invalidate_all_paint();
-                window.request_redraw();
-            }
+            self.schedule.failed(&error, &mut self.tree);
             return;
         }
+        self.schedule.presented(animating);
         self.tree.take_dirty_region();
         let render_us = phase_start.elapsed().as_secs_f64() * 1e6;
 
@@ -602,6 +704,9 @@ impl WinitAppHandler {
         let Some(popup) = self.tray_popups.get_mut(index) else {
             return;
         };
+        if !popup.schedule.ready() {
+            return;
+        }
         let phys = popup.window.inner_size();
         if phys.width == 0 || phys.height == 0 {
             return;
@@ -611,7 +716,7 @@ impl WinitAppHandler {
 
         let now = self.start_time.elapsed();
         popup.touch.tick(&mut popup.tree, now);
-        popup.animating = popup.tree.tick_animations(now) || popup.touch.is_flinging();
+        let animating = popup.tree.tick_animations(now) || popup.touch.is_flinging();
         popup.tree.set_dpi_scale(scale);
         popup.tree.set_theme(theme);
         popup.tree.layout(logical);
@@ -634,13 +739,10 @@ impl WinitAppHandler {
             &popup.render_list,
             None,
         ) {
-            eprintln!("sagui: frame failed: {error}");
-            if error.is_retryable() {
-                popup.tree.invalidate_all_paint();
-                popup.window.request_redraw();
-            }
+            popup.schedule.failed(&error, &mut popup.tree);
             return;
         }
+        popup.schedule.presented(animating);
         popup.tree.take_dirty_region();
         popup.tree.finish_frame(Default::default());
     }
@@ -727,7 +829,7 @@ impl WinitAppHandler {
         );
         tree.set_theme(self.tree.theme());
         tree.set_external_popups(true);
-        let root = builder(&mut tree);
+        let root = tree.mount(builder);
         tree.set_root(root);
 
         let desired = tree.measure_desired(Size::new(360.0, 600.0));
@@ -785,7 +887,7 @@ impl WinitAppHandler {
         );
         let idx = self.tray_popups.len();
         self.tray_popups.push(TrayPopupWindow {
-            animating: false,
+            schedule: FrameSchedule::default(),
             window: window.clone(),
             renderer,
             tree,
@@ -797,18 +899,23 @@ impl WinitAppHandler {
             a11y_adapter,
         });
         self.redraw_tray_popup(idx);
-        window.set_visible(true);
-        if take_focus {
-            window.focus_window();
-        }
+        self.show(&window, take_focus);
     }
 
     fn process_popup_external_requests(&mut self, event_loop: &ActiveEventLoop, source_idx: usize) {
-        let requests = match self.tray_popups.get_mut(source_idx) {
-            Some(p) => p.tree.take_external_popup_requests(),
-            None => return,
+        let Some(popup) = self.tray_popups.get_mut(source_idx) else {
+            return;
         };
-
+        let requests = popup.tree.take_external_popup_requests();
+        let windows = popup.tree.take_new_window_requests();
+        let close = drain_window_commands(&mut popup.tree, Some(&popup.window), None);
+        for req in windows {
+            self.spawn_secondary_window(event_loop, req);
+        }
+        if close {
+            self.tray_popups.truncate(source_idx);
+            return;
+        }
         for req in requests {
             match req {
                 ExternalPopupRequest::CloseAll => {
@@ -1070,7 +1177,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         let root_id = build(&mut self.tree);
         self.tree.set_root(root_id);
 
-        window.set_visible(true);
+        self.show(&window, false);
         window.request_redraw();
         self.window = Some(window);
         self.renderer = Some(renderer);
@@ -1091,7 +1198,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             event_loop.exit();
             return;
         }
-        if self.bench_stress {
+        if self.bench_stress && self.schedule.failures == 0 && !self.schedule.occluded {
             self.tree.invalidate_all_paint();
             if let Some(w) = &self.window {
                 w.request_redraw();
@@ -1099,31 +1206,18 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             event_loop.set_control_flow(ControlFlow::Poll);
             return;
         }
-        let any_anim = self.animating
-            || self.tray_popups.iter().any(|w| w.animating)
-            || self.secondary_windows.iter().any(|w| w.animating);
-        if any_anim {
-            if self.animating
-                && let Some(w) = &self.window
-            {
-                w.request_redraw();
-            }
-            for popup in &self.tray_popups {
-                if popup.animating {
-                    popup.window.request_redraw();
-                }
-            }
-            for sec in &self.secondary_windows {
-                if sec.animating {
-                    sec.window.request_redraw();
-                }
-            }
-            event_loop.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(8),
-            ));
-        } else {
-            event_loop.set_control_flow(ControlFlow::Wait);
+        let now = Instant::now();
+        let mut next = None;
+        if let Some(window) = &self.window {
+            self.schedule.wake(window, now, &mut next);
         }
+        for popup in &mut self.tray_popups {
+            popup.schedule.wake(&popup.window, now, &mut next);
+        }
+        for secondary in &mut self.secondary_windows {
+            secondary.schedule.wake(&secondary.window, now, &mut next);
+        }
+        event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: TrayUserEvent) {
@@ -1169,19 +1263,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                         &secondary.title,
                         a11y_event.window_event,
                     ) {
-                        let close = secondary.tree.close_requested()
-                            || secondary
-                                .tree
-                                .take_window_commands()
-                                .contains(&WindowCommand::Close);
-                        if close {
-                            self.secondary_windows.remove(index);
-                        } else {
-                            secondary.window.request_redraw();
-                            for request in secondary.tree.take_new_window_requests() {
-                                self.spawn_secondary_window(event_loop, request);
-                            }
-                        }
+                        self.finish_secondary_event(event_loop, index);
                     }
                     return;
                 }
@@ -1263,6 +1345,9 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         window_id: WindowId,
         event: WindowEvent,
     ) {
+        if let WindowEvent::ModifiersChanged(mods) = &event {
+            self.modifiers = map_modifiers(mods.state());
+        }
         // Handle events directed at any floating rendered tray popup / submenu window.
         if let Some(idx) = self
             .tray_popups
@@ -1287,6 +1372,10 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     self.tray_popups.clear();
                 }
                 WindowEvent::RedrawRequested => self.redraw_tray_popup(idx),
+                WindowEvent::Occluded(value) => {
+                    let p = &mut self.tray_popups[idx];
+                    p.schedule.reset(&mut p.tree, &p.window, value);
+                }
                 WindowEvent::CursorMoved { position, .. } => {
                     if let Some(p) = self.tray_popups.get_mut(idx) {
                         let scale = p.window.scale_factor();
@@ -1355,20 +1444,27 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                         w.request_redraw();
                     }
                 }
-                WindowEvent::KeyboardInput { event, .. }
-                    if event.state == ElementState::Pressed
-                        && map_key(&event.logical_key) == Some(Key::Escape) =>
-                {
-                    self.tray_popups.clear();
+                WindowEvent::KeyboardInput { event, .. } => {
+                    if let Some(key) = map_key(&event.logical_key) {
+                        if event.state == ElementState::Pressed && key == Key::Escape {
+                            self.tray_popups.clear();
+                            return;
+                        }
+                        let p = &mut self.tray_popups[idx];
+                        let modifiers = self.modifiers;
+                        p.tree.dispatch_event(&match event.state {
+                            ElementState::Pressed => Event::KeyDown { key, modifiers },
+                            ElementState::Released => Event::KeyUp { key, modifiers },
+                        });
+                        if p.tree.needs_redraw() {
+                            p.window.request_redraw();
+                        }
+                        self.process_popup_external_requests(event_loop, idx);
+                    }
                 }
                 _ => {}
             }
             return;
-        }
-
-        // Every window reports modifiers, and all of them use the same state.
-        if let WindowEvent::ModifiersChanged(mods) = &event {
-            self.modifiers = map_modifiers(mods.state());
         }
 
         // Handle events directed at any secondary top-level window opened via `Cx::open_window`.
@@ -1381,6 +1477,10 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             return;
         }
 
+        // Stale events from a destroyed secondary must not reach the main window.
+        if self.window.as_ref().is_none_or(|w| w.id() != window_id) {
+            return;
+        }
         #[cfg(feature = "a11y")]
         if let (Some(adapter), Some(window)) = (&mut self.a11y_adapter, &self.window) {
             adapter.process_event(window, &event);
@@ -1403,6 +1503,16 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     }
                 }
             }
+            WindowEvent::Focused(true) if self.schedule.occluded => {
+                if let Some(w) = &self.window {
+                    self.schedule.reset(&mut self.tree, w, false);
+                }
+            }
+            WindowEvent::Occluded(value) => {
+                if let Some(w) = &self.window {
+                    self.schedule.reset(&mut self.tree, w, value);
+                }
+            }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 if let (Some(sig), Some(w)) = (self.maximized_signal, &self.window) {
                     let is_max = w.is_maximized();
@@ -1411,7 +1521,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     }
                 }
                 if let Some(w) = &self.window {
-                    w.request_redraw();
+                    self.schedule.reset(&mut self.tree, w, false);
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -1480,9 +1590,6 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     },
                 };
                 self.tree.dispatch_event(&ev);
-                if self.process_window_commands(event_loop) {
-                    return;
-                }
                 if self.tree.needs_redraw()
                     && let Some(w) = &self.window
                 {
@@ -1514,9 +1621,6 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     self.start_time.elapsed(),
                     self.modifiers,
                 );
-                if self.process_window_commands(event_loop) {
-                    return;
-                }
                 if (self.tree.needs_redraw() || self.touch.is_flinging())
                     && let Some(w) = &self.window
                 {
@@ -1550,9 +1654,6 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 {
                     self.tree.dispatch_event(&Event::TextInput(text.to_owned()));
                 }
-                if self.process_window_commands(event_loop) {
-                    return;
-                }
                 if self.tree.needs_redraw()
                     && let Some(w) = &self.window
                 {
@@ -1564,9 +1665,6 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     cb(path.clone());
                 }
                 self.tree.dispatch_event(&Event::FileDropped(path));
-                if self.process_window_commands(event_loop) {
-                    return;
-                }
                 if self.tree.needs_redraw()
                     && let Some(w) = &self.window
                 {
@@ -1579,6 +1677,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     winit::window::Theme::Light => sagui_core::style::Theme::LIGHT,
                 };
                 self.tree.set_theme(next);
+                self.request_reactive_redraws();
                 if let Some(w) = &self.window {
                     w.request_redraw();
                 }
@@ -1588,6 +1687,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             }
             _ => {}
         }
+        self.process_window_commands(event_loop);
     }
 }
 
@@ -1603,48 +1703,57 @@ impl WinitAppHandler {
         for req in new_windows {
             self.spawn_secondary_window(event_loop, req);
         }
-        let cmds = self.tree.take_window_commands();
-        for cmd in cmds {
-            match cmd {
-                WindowCommand::Close => {
-                    self.tree.cancel_close_request();
-                    if self.on_closing.as_mut().is_some_and(|cb| !cb()) {
-                        continue;
-                    }
-                    event_loop.exit();
-                    return true;
-                }
-                WindowCommand::Minimize => {
-                    if let Some(w) = &self.window {
-                        w.set_minimized(true);
-                    }
-                }
-                WindowCommand::ToggleMaximize => {
-                    if let Some(w) = &self.window {
-                        let next = !w.is_maximized();
-                        w.set_maximized(next);
-                        if let Some(sig) = self.maximized_signal {
-                            sig.set(next);
-                        }
-                    }
-                }
-                WindowCommand::DragMove => {
-                    if let Some(w) = &self.window {
-                        let _ = w.drag_window();
-                    }
-                }
-            }
-        }
-        if self.tree.close_requested() {
-            self.tree.cancel_close_request();
-            if self.on_closing.as_mut().is_some_and(|cb| !cb()) {
-                return false;
-            }
+        if drain_window_commands(
+            &mut self.tree,
+            self.window.as_deref(),
+            self.maximized_signal,
+        ) && self.on_closing.as_mut().is_none_or(|cb| cb())
+        {
             event_loop.exit();
             return true;
         }
         false
     }
+}
+
+#[cfg(any(
+    feature = "sw",
+    all(feature = "gdi", windows),
+    all(feature = "d2d", windows),
+    feature = "wgpu"
+))]
+fn drain_window_commands(
+    tree: &mut UiTree,
+    window: Option<&Window>,
+    maximized: Option<RwSignal<bool>>,
+) -> bool {
+    let mut close = tree.close_requested();
+    tree.cancel_close_request();
+    for command in tree.take_window_commands() {
+        match command {
+            WindowCommand::Close => close = true,
+            WindowCommand::Minimize => {
+                if let Some(w) = window {
+                    w.set_minimized(true);
+                }
+            }
+            WindowCommand::ToggleMaximize => {
+                if let Some(w) = window {
+                    let next = !w.is_maximized();
+                    w.set_maximized(next);
+                    if let Some(signal) = maximized {
+                        signal.set(next);
+                    }
+                }
+            }
+            WindowCommand::DragMove => {
+                if let Some(w) = window {
+                    let _ = w.drag_window();
+                }
+            }
+        }
+    }
+    close
 }
 
 fn map_cursor_type(c: sagui_core::tree::CursorType) -> CursorIcon {
