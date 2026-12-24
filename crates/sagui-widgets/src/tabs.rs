@@ -21,6 +21,7 @@ use smallvec::SmallVec;
 const MORE_KEY: &str = "\u{0}more";
 
 type TabBuilder = dyn Fn(&mut UiTree) -> NodeId;
+type ToKey<K> = dyn Fn(&str) -> Option<K>;
 
 /// Cloneable tab descriptor. Keys are stable identity used when a reactive tab list is reordered.
 pub struct TabItem {
@@ -128,7 +129,7 @@ pub enum TabStyle {
 /// application's own key with [`keyed_tabs`].
 pub struct TabControl<K = String> {
     /// From the key of a [`TabItem`] back to the application's.
-    to_key: std::rc::Rc<dyn Fn(&str) -> Option<K>>,
+    to_key: std::rc::Rc<ToKey<K>>,
     reorder: Option<Box<dyn Reordering>>,
     modifiers: sagui_core::tree::Modifiers,
     selected: Binding<usize>,
