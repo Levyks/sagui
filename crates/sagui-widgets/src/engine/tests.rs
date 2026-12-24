@@ -813,3 +813,203 @@ fn appending_to_a_sorted_model_places_the_new_row() {
     model.update(Vec::clear);
     assert!(names(&engine).is_empty());
 }
+
+/// Costs at 100,000 rows next to the 0.4 table, which this crate still has:
+/// `cargo test -p sagui-widgets --release --lib engine_bench -- --ignored --nocapture`
+#[test]
+#[ignore = "benchmark, run by hand in release mode"]
+fn engine_bench() {
+    use std::time::Instant;
+    const N: u32 = 100_000;
+    fn time(label: &str, mut run: impl FnMut()) {
+        let mut samples: Vec<f64> = (0..7)
+            .map(|_| {
+                let started = Instant::now();
+                run();
+                started.elapsed().as_secs_f64() * 1e3
+            })
+            .collect();
+        samples.sort_by(f64::total_cmp);
+        println!("{label:<52}{:>9.3} ms", samples[3]);
+    }
+    let data = || {
+        (0..N)
+            .map(|i| {
+                item(
+                    i,
+                    &format!("Item {:06}", (u64::from(i) * 48_271) % u64::from(N)),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let text = |i: &Item| i.name.clone();
+    let value = || SortBy::Value(Rc::new(|i: &Item| SortValue::from_cell(&i.name)));
+    let compare = || SortBy::Compare(Rc::new(|a: &Item, b: &Item| a.name.cmp(&b.name)));
+
+    for sorted in [None, Some("text column"), Some("comparator")] {
+        println!("\nengine, sort: {}", sorted.unwrap_or("none"));
+        let apply = |engine: &TestEngine| match sorted {
+            Some("text column") => engine.set_sort(vec![sorter("name", false, value())]),
+            Some(_) => engine.set_sort(vec![sorter("name", false, compare())]),
+            None => {}
+        };
+        let mut host = Host::new();
+        let model = signal(data());
+        time("open", || {
+            let engine = engine(&mut host, model);
+            apply(&engine);
+            engine.revision();
+        });
+        let engine = engine(&mut host, model);
+        apply(&engine);
+        let hidden = signal(u32::MAX);
+        engine.revision();
+        let mut n = 0;
+        time("one item changes, same key and sort value", || {
+            model.update(|m| m[500].id = 500);
+            engine.revision();
+        });
+        time("one item changes its sort value", || {
+            n += 1;
+            model.update(|m| m[500].name = format!("Item {n:06}x"));
+            engine.revision();
+        });
+        time("one item changes its key", || {
+            n += 1;
+            model.update(|m| m[500].id = N + n);
+            engine.revision();
+        });
+        model.update(|m| m[500].id = 500);
+        let chosen = signal(None::<u32>);
+        let mut selector = Selector::new(Selection::Single(chosen.bind()));
+        engine.revision();
+        time("select a row in the middle", || {
+            engine.with(|rows| selector.choose(&rows, 50_000, false, false));
+            engine.with(|rows| rows.position(&chosen.get().unwrap()));
+        });
+        engine.set_filter(Some(Rc::new(move |i: &Item| {
+            i.id % 10 != hidden.get() % 10
+        })));
+        engine.revision();
+        time("filter changes (keeps 90%)", || {
+            hidden.update(|h| *h -= 1);
+            engine.revision();
+        });
+        if sorted.is_some() {
+            let mut descending = false;
+            engine.set_filter(None);
+            time("sort direction flips", || {
+                descending = !descending;
+                let by = if sorted == Some("comparator") {
+                    compare()
+                } else {
+                    value()
+                };
+                engine.set_sort(vec![sorter("name", descending, by)]);
+                engine.revision();
+            });
+        }
+    }
+
+    println!("\nengine, String keys");
+    let mut host = Host::new();
+    let model = signal(data());
+    let strings: Engine<Item, String> =
+        host.mount(|| Engine::new(model, |i: &Item| i.name.clone()));
+    strings.revision();
+    time("one item changes, same key", || {
+        model.update(|m| m[500].id = 500);
+        strings.revision();
+    });
+
+    println!("\nengine, remote with 100,000 rows loaded, page of 50");
+    let server = Server::default();
+    let remote_engine = engine(&mut host, server.source().page_size(N as usize));
+    server.take().1.page(data(), true);
+    host.run();
+    let mut next = N;
+    time("load a page (append)", || {
+        remote_engine.load_more();
+        let (_, reply) = server.take();
+        reply.page((next..next + 50).map(|i| item(i, "new")).collect(), true);
+        next += 50;
+        host.run();
+        remote_engine.revision();
+    });
+    let sparse = engine(&mut host, server.source());
+    server.take().1.page_of(data()[..50].to_vec(), N as usize);
+    host.run();
+    let mut at = 1000;
+    time("load a page (sparse, total 100,000)", || {
+        sparse.ensure_range(at..at + 50);
+        let (query, reply) = server.take();
+        let page = (query.offset..query.offset + query.limit)
+            .map(|i| item(i as u32, "new"))
+            .collect();
+        reply.page_of(page, N as usize);
+        host.run();
+        sparse.revision();
+        at += 1000;
+    });
+
+    println!("\n0.4 table, widget included (layout and paint)");
+    let mut host = Host::new();
+    let model = signal(data());
+    let chosen = signal(None::<u32>);
+    let hidden = signal(u32::MAX);
+    let mut list = RenderList::new();
+    let mut frame = |host: &mut Host| {
+        host.run();
+        host.tree.layout(Size::new(600., 600.));
+        host.tree.paint(&mut list);
+    };
+    let build = |host: &mut Host, filtered: bool| {
+        let root = host.tree.mount(|tree| {
+            let mut table = crate::table(model, |i: &Item| i.id)
+                .column("Name", text)
+                .selected(chosen);
+            if filtered {
+                table = table.filter(move |i| i.id % 10 != hidden.get() % 10);
+            }
+            table.build(tree)
+        });
+        host.tree.set_root(root);
+    };
+    time("open", || {
+        build(&mut host, false);
+        frame(&mut host);
+    });
+    time("one item changes", || {
+        model.update(|m| m[500].id = 500);
+        frame(&mut host);
+    });
+    let mut row = 50_000;
+    time("select a row in the middle", || {
+        row += 1;
+        chosen.set(Some(row));
+        frame(&mut host);
+    });
+    build(&mut host, true);
+    frame(&mut host);
+    time("filter changes (keeps 90%)", || {
+        hidden.update(|h| *h -= 1);
+        frame(&mut host);
+    });
+    build(&mut host, false);
+    frame(&mut host);
+    time("sort by the text column (header click)", || {
+        let pos = Point::new(100., 16.);
+        host.tree
+            .dispatch_event(&sagui_core::event::Event::PointerDown {
+                pos,
+                button: sagui_core::event::MouseButton::Left,
+                click_count: 1,
+                modifiers: Default::default(),
+            });
+        frame(&mut host);
+    });
+    time("one item changes while sorted", || {
+        model.update(|m| m[500].id = 500);
+        frame(&mut host);
+    });
+}
