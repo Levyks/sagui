@@ -276,6 +276,8 @@ pub(crate) struct WinitAppHandler {
     pub(crate) resolved_backend: Option<RenderBackend>,
     pub(crate) font_family: Option<String>,
     pub(crate) font_bytes: Option<Arc<[u8]>>,
+    #[cfg(target_arch = "wasm32")]
+    mount_id: Option<String>,
     title: String,
     title_signal: Option<ReadSignal<String>>,
     initial_size: Size,
@@ -299,8 +301,6 @@ pub(crate) struct WinitAppHandler {
     initialized: bool,
     pending_tray: Option<TrayIconConfig>,
     #[cfg(any(feature = "a11y", all(feature = "tray", not(target_arch = "wasm32"))))]
-    // Only the tray and the accessibility adapter read it again.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     proxy: EventLoopProxy<TrayUserEvent>,
     wake_pending: Rc<Cell<bool>>,
     _write_observer: sagui_core::reactive::SignalObserver,
@@ -510,6 +510,8 @@ impl WinitAppHandler {
             resolved_backend: None,
             font_family: config.font_family,
             font_bytes: config.font_bytes,
+            #[cfg(target_arch = "wasm32")]
+            mount_id: config.mount_id,
             title: config.title,
             title_signal: config.title_signal,
             initial_size: config.size,
@@ -1255,6 +1257,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         {
             use winit::platform::web::WindowExtWebSys;
             if let Some(canvas) = window.canvas() {
+                keep_page_still(&canvas);
                 let style = canvas.style();
                 // Otherwise the browser pans the page instead and cancels our touches.
                 let _ = style.set_property("touch-action", "none");
@@ -1262,7 +1265,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 let _ = style.set_property("height", &format!("{}px", self.initial_size.height));
                 if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
                     let host = doc
-                        .get_element_by_id("sagui-root")
+                        .get_element_by_id(self.mount_id.as_deref().unwrap_or("sagui-root"))
                         .or_else(|| doc.body().map(|b| b.into()));
                     if let Some(parent) = host {
                         let _ = parent.append_child(&canvas);
@@ -1995,6 +1998,22 @@ fn map_cursor_type(c: sagui_core::tree::CursorType) -> CursorIcon {
         CursorType::ResizeNWSE => CursorIcon::NwseResize,
         CursorType::Grab => CursorIcon::Grab,
         CursorType::Grabbing => CursorIcon::Grabbing,
+    }
+}
+
+/// winit focuses the canvas when it is pressed, and `focus()` scrolls the page
+/// to what it focuses. This canvas's own `focus` is told not to.
+#[cfg(target_arch = "wasm32")]
+fn keep_page_still(canvas: &web_sys::HtmlCanvasElement) {
+    use wasm_bindgen::JsCast;
+    let name = "focus".into();
+    let options = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&options, &"preventScroll".into(), &true.into());
+    if let Ok(focus) = js_sys::Reflect::get(canvas, &name) {
+        let still = focus
+            .unchecked_into::<js_sys::Function>()
+            .bind1(canvas, &options);
+        let _ = js_sys::Reflect::set(canvas, &name, &still);
     }
 }
 
