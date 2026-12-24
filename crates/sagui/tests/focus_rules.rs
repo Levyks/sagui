@@ -564,3 +564,29 @@ fn tabs_move_and_close_by_custom_actions() {
     custom(&mut ui, Role::Tab, "Three", "Close");
     assert_eq!(log.take(), ["close 2"]);
 }
+
+#[derive(Clone, PartialEq)]
+struct Folder(String, Vec<Folder>);
+
+#[test]
+fn tree_rows_go_into_and_out_of_a_branch_by_custom_actions() {
+    let log = Log::default();
+    let report = moves(&log);
+    let mut ui = mount(move || {
+        let leaf = |name: &str| Folder(name.into(), vec![]);
+        let all = vec![
+            leaf("One"),
+            Folder("Two".into(), vec![leaf("Child")]),
+            leaf("Three"),
+        ];
+        tree(signal(all), |f| f.0.clone())
+            .children(|f| &f.1)
+            .format_label(|f| f.0.clone())
+            .expanded(signal(["Two".to_owned()].into()))
+            .on_reorder(report)
+            .frame_height(150.0)
+    });
+    custom(&mut ui, Role::TreeItem, "Three", "Move into the item above");
+    custom(&mut ui, Role::TreeItem, "Child", "Move out a level");
+    assert_eq!(log.take(), ["Three Into Two", "Child After Two"]);
+}
