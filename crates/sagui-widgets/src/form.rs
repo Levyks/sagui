@@ -10,7 +10,7 @@ use sagui_core::{
     event::{Event, ImeEvent, Key, Propagation},
     geometry::{BoxConstraints, Point, Rect, RoundedRect, Size},
     id::{NodeId, SignalId},
-    localization::Localization,
+    localization::{Localization, Message},
     reactive::{self, Binding, IntoReactive, ReactiveProp, RwSignal, ValidationError, signal},
     render::PaintCx,
     tree::{
@@ -27,7 +27,8 @@ use std::{
 
 type Submit = Box<dyn FnMut(&mut Cx<'_>)>;
 type Change<T> = Box<dyn FnMut(T, &mut Cx<'_>)>;
-type Validator<T> = Box<dyn Fn(&T) -> Result<(), String>>;
+/// `Err(None)` is the built-in required rule, worded by the tree's locale.
+type Validator<T> = Box<dyn Fn(&T) -> Result<(), Option<String>>>;
 
 struct Registration {
     id: Cell<Option<NodeId>>,
@@ -294,6 +295,17 @@ pub(crate) struct InputOptions<T> {
     pub validator: Vec<Validator<T>>,
     pub required: bool,
     pub error: Option<ReactiveProp<Option<ValidationError>>>,
+    /// Set by single-line editors, which keep their own height when given more.
+    natural_height: bool,
+}
+
+impl<T: Default> InputOptions<T> {
+    pub(crate) fn single_line() -> Self {
+        Self {
+            natural_height: true,
+            ..Self::default()
+        }
+    }
 }
 
 macro_rules! input_methods {
@@ -307,7 +319,9 @@ macro_rules! input_methods {
             self
         }
         pub fn validate(mut self, f: impl Fn(&$ty) -> Result<(), String> + 'static) -> Self {
-            self.options.validator.push(Box::new(f));
+            self.options
+                .validator
+                .push(Box::new(move |value| f(value).map_err(Some)));
             self
         }
         pub fn validation_error(
@@ -348,21 +362,25 @@ pub(crate) use input_methods;
 
 macro_rules! string_methods {
     () => {
+        /// Rejects blank text and marks the label and the accessible node as required.
+        /// The message follows the tree's locale. Rules run in the order they are added.
         pub fn required(mut self) -> Self {
             self.options.required = true;
-            self.validate(|value| {
+            self.options.validator.push(Box::new(|value| {
                 if value.trim().is_empty() {
-                    Err("This field is required".to_owned())
+                    Err(None)
                 } else {
                     Ok(())
                 }
-            })
+            }));
+            self
         }
     };
 }
 pub(crate) use string_methods;
 
-type ErrorReader = Rc<dyn Fn() -> Option<ValidationError>>;
+/// The inner `None` stands for the localized required message.
+type ErrorReader = Rc<dyn Fn() -> Option<Option<ValidationError>>>;
 
 impl<T: Clone + PartialEq + 'static> InputOptions<T> {
     pub(crate) fn insert<W: Widget>(
@@ -373,7 +391,10 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
     ) -> NodeId {
         let form = current();
         let bound_error = binding.error_signal();
-        if form.is_none()
+        let natural_height = self.natural_height;
+        // Single-line editors are wrapped even without decorations, to keep their height.
+        if !natural_height
+            && form.is_none()
             && self.label.is_none()
             && self.hint.is_none()
             && self.submit.is_none()
@@ -393,7 +414,7 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
                 .and_then(|e| e.eval())
                 .or_else(|| bound_error.and_then(|m| m.get()))
             {
-                return Some(error);
+                return Some(Some(error));
             }
             if validators.is_empty() {
                 return None;
@@ -401,7 +422,8 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
             model.with(|v| {
                 validators
                     .iter()
-                    .find_map(|check| check(v).err().map(ValidationError::new))
+                    .find_map(|check| check(v).err())
+                    .map(|message| message.map(ValidationError::new))
             })
         });
         let registration = form.map(|form| {
@@ -423,8 +445,14 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
                 .push(Rc::downgrade(&registration));
             registration
         });
+        let node = Rc::new(Cell::new(NodeId::default()));
+        let locale = tree.language_tag().map(|_| tree.localization().clone());
         let id = tree.insert_widget(
             InputControl {
+                node: node.clone(),
+                locale,
+                natural_height,
+                editor_height: None,
                 inner,
                 binding,
                 options: self,
@@ -442,6 +470,7 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
             },
             smallvec![],
         );
+        node.set(id);
         if let Some(reg) = registration {
             reg.id.set(Some(id));
         }
@@ -452,6 +481,12 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
 /// Decorate the actual leaf. Its node ID, focus, hit testing and semantics
 /// remain on the editor whether or not a caption is present.
 struct InputControl<T: 'static, W> {
+    /// This widget's node, to ask the tree how its height was set.
+    node: Rc<Cell<NodeId>>,
+    locale: Option<Localization>,
+    natural_height: bool,
+    /// Height of a single-line editor. `None` fills the node.
+    editor_height: Option<f64>,
     inner: W,
     binding: Binding<T>,
     options: InputOptions<T>,
@@ -459,7 +494,7 @@ struct InputControl<T: 'static, W> {
     error: ErrorReader,
     label: String,
     hint: String,
-    message: Option<ValidationError>,
+    message: Option<Option<ValidationError>>,
     composing: bool,
     preedit_base: Option<T>,
     pending_change: bool,
@@ -471,7 +506,21 @@ struct InputControl<T: 'static, W> {
 impl<T: Clone + PartialEq, W: Widget> InputControl<T, W> {
     fn editor_rect(&self, bounds: Rect) -> Rect {
         let y0 = (bounds.y0 + self.top).min(bounds.y1);
-        Rect::new(bounds.x0, y0, bounds.x1, (bounds.y1 - self.bottom).max(y0))
+        let mut y1 = bounds.y1 - self.bottom;
+        if let Some(height) = self.editor_height {
+            // Surplus height stays below the message.
+            y1 = y1.min(y0 + height);
+        }
+        Rect::new(bounds.x0, y0, bounds.x1, y1.max(y0))
+    }
+    fn message_text(&self) -> Option<&str> {
+        Some(match self.message.as_ref()? {
+            Some(error) => &error.message,
+            None => self
+                .locale
+                .as_ref()
+                .map_or("This field is required", |l| l.message(Message::Required)),
+        })
     }
     fn touch(&self) {
         if let Some(reg) = &self.registration {
@@ -502,6 +551,7 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
         self.inner.debug_name()
     }
     fn localization_changed(&mut self, l: &Localization) {
+        self.locale = Some(l.clone());
         self.inner.localization_changed(l);
     }
     fn initial_flags(&self) -> NodeFlags {
@@ -580,6 +630,12 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
             Size::new(c.max.width, (c.max.height - extra).max(0.)),
         );
         let size = self.inner.measure(cx, children, inner);
+        // Height the app asked for (`height`, `min_size`) goes to the editor, as does a
+        // tight parent such as the window. Flex shares and stretching do not.
+        let node = self.node.get();
+        let (low, high) = cx.flex_limits(node, true);
+        let asked = low == high || (cx.flex(node) == 0. && c.min.height > 0.);
+        self.editor_height = (self.natural_height && !asked).then_some(size.height);
         c.constrain(Size::new(size.width, size.height + extra))
     }
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
@@ -608,9 +664,9 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
                 cx.draw_text(caption, bounds.origin(), 14., theme.text);
             }
             let origin = Point::new(bounds.x0, editor.y1 + 3.);
-            if let Some(error) = &self.message {
+            if let Some(error) = self.message_text() {
                 cx.stroke_rounded_rect(RoundedRect::from_rect(editor, 5.), theme.danger, 1.5);
-                cx.draw_text(error.message.clone(), origin, 12., theme.danger);
+                cx.draw_text(error.to_owned(), origin, 12., theme.danger);
             } else if !self.hint.is_empty() {
                 cx.draw_text(self.hint.clone(), origin, 12., theme.muted_text);
             }
@@ -682,9 +738,9 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
         if self.options.required {
             node.set_required();
         }
-        if let Some(error) = &self.message {
+        if let Some(error) = self.message_text() {
             node.set_invalid(sagui_core::accesskit::Invalid::True);
-            node.set_description(error.message.clone());
+            node.set_description(error.to_owned());
         } else if !self.hint.is_empty() {
             node.set_description(self.hint.clone());
         }

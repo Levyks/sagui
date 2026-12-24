@@ -65,6 +65,9 @@ fn store_impl(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
 
 /// Implement `FormModel` using `#[form(required)]` for nonblank strings and
 /// `#[form(validate = path)]` for a function from `&Field` to `Result<(), String>`.
+///
+/// `errors()` has no access to a locale, so the `required` message is always the English
+/// "This field is required". An input's `required()` rule follows the app locale.
 #[proc_macro_derive(Form, attributes(form))]
 pub fn form(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);

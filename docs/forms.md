@@ -49,8 +49,16 @@ let price = Binding::new(
     move || cents.get() as f64 / 100.0,
     move |dollars: f64| cents.set((100.0 * dollars).round() as i32),
 );
-number_input(price).label("Price").decimals(2)
+number_input(price).label("Price").decimals(2).range(0.0, 1_000_000.0)
 ```
+
+## Number ranges
+
+**`number_input` allows only 0 to 100 unless you call `.range(min, max)`.** A bound value outside the range, such as a year or a port number, is shown clamped. The signal keeps the original value until the user steps or types, so what is on screen and what you save can differ. Set a range for any number that is not a percentage. Debug builds print a warning when an input starts with a value outside its range.
+
+## Input height
+
+Text, password and number inputs keep the height of their label, editor and message. When a grid row or a stretched stack is taller, the spare space stays below the message, so an error in one cell does not resize the editor beside it. `.height(..)` sets the height of the whole input, label and message included, and the editor takes what is left. Multiline editors fill the height they are given.
 
 ## Validation and events
 
@@ -59,6 +67,7 @@ The form tracks text, password, number, multiline and checkbox values mounted du
 - `dirty()` compares current values to their values at mount. `reset()` restores that baseline and clears touch state. Keep an explicit saved snapshot if the application needs to discard to the last successful submission instead.
 - `touched()` becomes true after editing, focus loss or a validation attempt. Field errors are deferred until touch inside a form and shown immediately on standalone inputs.
 - `is_valid()` checks all registered fields. Both Enter and `submit_button` validate the currently interactive fields and focus the first invalid one. Hidden and disabled fields cannot block submission.
+- `.required()` rejects blank text. Its message follows the app locale, also while it is on screen. Text returned by your own `.validate(..)` rules is shown as written. The `#[form(required)]` derive always reports the English text.
 - `on_change(|value| …)` receives a changed user value, including keyboard paste, clear, history operations and accessibility writes. Direct application writes and IME preedit do not call it. Numeric fields publish rounded values in range and clamp on commit.
 - An input's own `on_submit(|| …)` consumes Enter and runs its local validation. Leave the input hook unset to bubble Enter to the form. Multiline editors retain newline behavior. Enter during composition does not submit.
 - Use `on_change_with(|value, cx| …)` and `on_submit_with(|cx| …)` to request focus or window actions. A shared action can be invoked from `on_submit(move || { save.invoke(); })`.
