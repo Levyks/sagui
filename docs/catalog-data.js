@@ -15,7 +15,7 @@ export const CATALOG = [
         slot: 57,
         code: `// Composing a realistic multi-page desktop app with sagui:
 toast_host(
-    toast_msg,
+    messages,
     dock_panel((
         vstack((top_menu, top_toolbar)).dock_top(),
         navigation_view(
@@ -360,16 +360,16 @@ toggle_switch("Auto-save documents", auto_save)`
   },
   {
     id: "segmented-control",
-    name: "SegmentedControl",
+    name: "Segmented",
     category: "Selection & Pickers",
-    description: "Horizontal multi-option pill selector with Left/Right keyboard navigation.",
+    description: "A strip of segments for one typed value, with Left/Right keyboard navigation.",
     variants: [
       {
         label: "Default",
         slot: 20,
-        code: `let range = signal(1usize);
+        code: `let range = signal("Week");
 
-segmented_control(range, ["Day", "Week", "Month", "Year"])`
+segmented(["Day", "Week", "Month", "Year"], range).label(|p| p)`
       }
     ]
   },
@@ -616,17 +616,24 @@ image_view(img)
     id: "toast-host",
     name: "ToastHost",
     category: "Display & Feedback",
-    description: "Wraps a root view to display a dismissible floating bottom-right notification banner whenever its signal is Some(text).",
+    description: "Wraps a root view and shows queued notifications in its corner, with levels, actions and timeouts.",
     variants: [
       {
         label: "Default",
         slot: 35,
-        code: `let toast = signal(Some("File saved successfully!".to_owned()));
+        code: `let messages = toasts();
+messages.success("File saved successfully!").persistent();
 
 toast_host(
-    toast,
-    button("Show Toast")
-        .on_click(move || toast.set(Some("Hello from sagui!".into()))),
+    messages,
+    hstack((
+        button("Show Toast").on_click(move || {
+            messages.show("New notification from sagui!");
+        }),
+        button("With undo").on_click(move || {
+            messages.show("Deleted").action("Undo", || {});
+        }),
+    )),
 )`
       }
     ]

@@ -53,6 +53,7 @@ fn increments() {
 | Guide | Contents |
 | :--- | :--- |
 | [Getting started](docs/getting-started.md) | ten-minute tutorial: signals, memos, effects, keyed collections, layout rules |
+| [Migration to 0.5](docs/migrating-to-0.5.md) | upgrading from 0.4: compile errors by old name and silent changes |
 | [Migration to 0.4](docs/migration-0.4.md) | breaking changes, typed styles, shared actions and worker communication |
 | [Forms](docs/forms.md) | validation, reset, live field projections and optional derives |
 | [Theming](docs/theming.md) | presets, accent, density, system light/dark, tokens and text presets |
