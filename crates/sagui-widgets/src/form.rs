@@ -434,6 +434,7 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
                 hint: String::new(),
                 message: None,
                 composing: false,
+                preedit_base: None,
                 pending_change: false,
                 top: 0.,
                 bottom: 0.,
@@ -460,6 +461,7 @@ struct InputControl<T: 'static, W> {
     hint: String,
     message: Option<ValidationError>,
     composing: bool,
+    preedit_base: Option<T>,
     pending_change: bool,
     top: f64,
     bottom: f64,
@@ -628,24 +630,35 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
         if enter && self.composing {
             return Propagation::Stop;
         }
-        match event {
-            Event::Ime(ImeEvent::Preedit { text, .. }) => self.composing = !text.is_empty(),
-            Event::Ime(ImeEvent::Commit(_) | ImeEvent::Disabled) => self.composing = false,
-            Event::FocusLost => {
-                self.composing = false;
-                self.touch();
+        let before = match event {
+            Event::Ime(ImeEvent::Preedit { text, .. }) if !text.is_empty() => {
+                if !self.composing {
+                    self.preedit_base = self.value_before();
+                }
+                self.composing = true;
+                None
             }
-            _ => {}
-        }
-        let before = if matches!(
-            event,
-            Event::PointerMove { .. }
-                | Event::PointerLeave
-                | Event::Ime(ImeEvent::Preedit { .. } | ImeEvent::Disabled)
-        ) {
-            None
-        } else {
-            self.value_before()
+            Event::Ime(ImeEvent::Commit(_)) => {
+                self.composing = false;
+                self.preedit_base.take().or_else(|| self.value_before())
+            }
+            Event::Ime(ImeEvent::Preedit { .. } | ImeEvent::Disabled) => {
+                self.composing = false;
+                self.preedit_base = None;
+                None
+            }
+            Event::FocusLost => {
+                let was_composing = std::mem::take(&mut self.composing);
+                self.preedit_base = None;
+                self.touch();
+                if was_composing {
+                    None
+                } else {
+                    self.value_before()
+                }
+            }
+            Event::PointerMove { .. } | Event::PointerLeave => None,
+            _ => self.value_before(),
         };
         let result = self.inner.event(cx, event, self.editor_rect(b), state);
         self.notify(cx, before);

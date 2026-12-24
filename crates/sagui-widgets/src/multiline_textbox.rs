@@ -104,6 +104,8 @@ struct LineInfo {
     chars: Vec<char>,
     /// `xs[i]` = x offset of the caret before char `i` (`len + 1` entries).
     xs: Vec<f64>,
+    /// Empty for ASCII. Otherwise maps each char offset to whether a line can break here.
+    boundaries: Vec<bool>,
     tokens: Vec<Token>,
 }
 
@@ -112,6 +114,9 @@ impl LineInfo {
         self.chars.len()
     }
 
+    fn can_break(&self, i: usize) -> bool {
+        self.boundaries.is_empty() || self.boundaries[i]
+    }
     fn width(&self) -> f64 {
         self.xs.last().copied().unwrap_or(0.0)
     }
@@ -373,7 +378,20 @@ impl MultiLineTextBoxWidget {
                 }
             }
             let len = chars.len();
+            let boundaries = if part.is_ascii() {
+                Vec::new()
+            } else {
+                let mut result = vec![false; len + 1];
+                let mut end = 0;
+                result[0] = true;
+                for g in part.graphemes(true) {
+                    end += g.chars().count();
+                    result[end] = true;
+                }
+                result
+            };
             self.lines.push(LineInfo {
+                boundaries,
                 start: char_pos,
                 chars,
                 xs,
@@ -416,14 +434,19 @@ impl MultiLineTextBoxWidget {
                     });
                     break;
                 }
-                let e = fit.max(s + 1);
-                let b = if line.chars[e].is_whitespace() {
-                    // The overflowing char is a space: let it hang at the row end.
+                // A cluster wider than the viewport still gets a whole line.
+                let mut e = fit;
+                while e > s && !line.can_break(e) {
+                    e -= 1;
+                }
+                let b = if e <= s {
+                    (s + 1..=n).find(|&k| line.can_break(k)).unwrap_or(n)
+                } else if line.chars[e].is_whitespace() && line.can_break(e + 1) {
                     e + 1
                 } else {
                     (s + 1..=e)
                         .rev()
-                        .find(|&k| line.chars[k - 1].is_whitespace())
+                        .find(|&k| line.chars[k - 1].is_whitespace() && line.can_break(k))
                         .unwrap_or(e)
                 };
                 self.rows.push(Row {

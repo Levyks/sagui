@@ -273,3 +273,35 @@ fn edit_callbacks_cover_clear_paste_history_and_context_commands() {
     ui.input("Name").expect_value("Popup");
     assert_eq!(changes.get().last().unwrap(), "Popup");
 }
+
+#[test]
+fn direct_commit_matches_preedit_but_counts_as_one_user_change() {
+    let count = signal(0);
+    let mut ui = TestApp::builder().mount(|| {
+        text_input(signal(String::new()))
+            .label("IME")
+            .on_change(move |_| count.update(|n| *n += 1))
+    });
+    ui.input("IME").click();
+    ui.dispatch(Event::Ime(ImeEvent::Preedit {
+        text: "日".into(),
+        cursor: None,
+    }));
+    ui.dispatch(Event::Ime(ImeEvent::Commit("日".into())));
+    assert_eq!(count.get(), 1);
+    ui.dispatch(Event::Ime(ImeEvent::Preedit {
+        text: "本".into(),
+        cursor: None,
+    }));
+    ui.dispatch(Event::Ime(ImeEvent::Disabled));
+    assert_eq!(count.get(), 1);
+}
+
+#[test]
+fn narrow_character_wrap_never_splits_a_cluster_or_indexes_past_the_last_char() {
+    let mut ui = TestApp::builder()
+        .size(20, 130)
+        .mount(|| multi_line_text_box(signal("á😃".to_owned())).word_wrap(true));
+    ui.pump_frame();
+    assert!(!ui.drawn_texts().contains(&"́"));
+}
