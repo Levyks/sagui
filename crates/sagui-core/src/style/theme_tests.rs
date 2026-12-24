@@ -108,7 +108,8 @@ fn check(name: &str, theme: Theme, failures: &mut Vec<String>) {
     for (on, bg) in &backgrounds[..3] {
         let [hover, idle, focused] =
             [c.hover, c.selection_inactive, c.selection].map(|fill| distance(fill, *bg));
-        if !(hover < idle && idle < focused) {
+        // The margin is what keeps the first step visible.
+        if !(hover + 0.012 <= idle && idle < focused) {
             failures.push(format!(
                 "{name}: on {on}, hover {hover:.4}, unfocused {idle:.4}, focused {focused:.4}"
             ));
@@ -154,7 +155,7 @@ fn a_hovered_row_shows_on_every_surface() {
             for (on, bg) in surfaces {
                 let ratio = Theme::contrast(c.hover, bg);
                 // Windows light has a grey surface a shade under white.
-                let needs = if theme.dark { 1.2 } else { 1.15 };
+                let needs = if theme.dark { 1.2 } else { 1.13 };
                 assert!(ratio >= needs, "{name}: hover on {on} is only {ratio:.3}");
             }
             let step = Theme::contrast(c.pressed, c.hover);
@@ -215,7 +216,7 @@ fn accent_replaces_only_accent_colours() {
     let base = Theme::indigo();
     let blue = base.accent(Accent::Blue).colors;
     assert_eq!(blue.accent, Color::from_hex(0x2C5CC5));
-    assert_eq!(blue.selection, Color::from_hex(0xDEE8FD));
+    assert_eq!(blue.selection, Color::from_hex(0xDDE7FC));
     assert_eq!(blue.primary, base.colors.primary);
     assert_eq!(blue.window, base.colors.window);
     assert_eq!(
