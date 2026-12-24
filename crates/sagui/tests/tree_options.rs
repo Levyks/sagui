@@ -6,6 +6,7 @@ use sagui::{
     headless::TestApp,
     prelude::*,
 };
+use std::collections::HashSet;
 
 struct Item {
     name: &'static str,
@@ -147,4 +148,33 @@ fn an_effect_starts_a_new_search_at_the_top() {
     query.set("Row".into());
     ui.run_until_idle();
     assert_eq!(scroll.offset().y, 0.);
+}
+
+/// A reorderable tree waits for the release before it takes a press on a
+/// selected row, so that the selection can be dragged.
+#[test]
+fn a_double_click_on_a_selected_branch_that_can_be_dragged_toggles_it_once() {
+    let items = fruit();
+    let open = signal(HashSet::new());
+    let chosen = signal(HashSet::new());
+    let mut ui = TestApp::builder().size(300., 300.).mount(move || {
+        tree(items, |i| i.name)
+            .children(|i| &i.children)
+            .label(|i| i.name)
+            .selected_many(chosen)
+            .expanded(open)
+            .on_reorder(|_| {})
+            .expand_on_click()
+    });
+    ui.by_role(Role::TreeItem).name("Fruit").click();
+    assert!(pear_shown(&mut ui));
+    assert!(chosen.get().contains("Fruit"));
+    // A click on the selected row toggles it too.
+    ui.advance_time(std::time::Duration::from_secs(1));
+    ui.by_role(Role::TreeItem).name("Fruit").click();
+    assert!(!pear_shown(&mut ui));
+    ui.advance_time(std::time::Duration::from_secs(1));
+    ui.by_role(Role::TreeItem).name("Fruit").double_click();
+    assert!(pear_shown(&mut ui), "toggled twice");
+    assert_eq!(open.get().len(), 1);
 }
