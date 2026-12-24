@@ -6,7 +6,7 @@
 
 use sagui::prelude::*;
 use sagui::winit::RenderBackend;
-use sagui_webview::{web_view, web_view_html};
+use sagui_webview::{web_view, web_view_handle};
 
 const PAGE: &str = r##"<!doctype html><meta charset="utf-8">
 <style>
@@ -62,7 +62,8 @@ fn build() -> impl View {
     let present = signal(true);
     let notes = toasts();
     let second = flag("--two").then(|| {
-        web_view_html("<body style='background:#d7f0ff'>second page <input></body>")
+        web_view("")
+            .html("<body style='background:#d7f0ff'>second page <input></body>")
             .frame_height(80.0)
     });
     let fruits = [
@@ -70,6 +71,7 @@ fn build() -> impl View {
     ]
     .map(String::from)
     .to_vec();
+    let page = web_view_handle();
     let root = col![
         row![
             button("Toolbar").on_click(|| say("sagui toolbar")),
@@ -82,8 +84,8 @@ fn build() -> impl View {
             button("Window").on_click_with(|cx| {
                 let view = col![
                     button("In the other window"),
-                    web_view_html(PAGE)
-                        .on_message(|m| say(format_args!("other: {m}")))
+                    web_view("").html(PAGE)
+                        .on_message(|m| say(format_args!("other: {}", m.text)))
                         .frame_height(200.0),
                 ]
                 .padding(8)
@@ -92,7 +94,16 @@ fn build() -> impl View {
             }),
         ]
         .gap(8),
-        text(move || status.get()),
+        row![
+            button("Back").on_click(move || page.back()),
+            button("Forward").on_click(move || page.forward()),
+            button("Reload").on_click(move || page.reload()),
+            button("Script").on_click(move || {
+                page.run_script("window.ipc.postMessage('script ran in ' + document.title)");
+            }),
+            text(move || status.get()),
+        ]
+        .gap(8),
         scroll_viewer(
             col![
                 text_box(name).placeholder("sagui field before"),
@@ -105,10 +116,11 @@ fn build() -> impl View {
                     "The page",
                     open,
                     when(present, move || {
-                        web_view_html(PAGE)
+                        web_view("").html(PAGE)
+                            .handle(page)
                             .on_message(move |m| {
-                                say(format_args!("page: {m}"));
-                                status.set(m.to_string());
+                                say(format_args!("page: {} from {}", m.text, m.url));
+                                status.set(m.text.clone());
                             })
                             .on_error(|e| say(format_args!("error: {e}")))
                             .frame_height(260.0)

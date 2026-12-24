@@ -1,32 +1,37 @@
 //! The WebView2 side of the slot, through wry.
 
-use super::{Page, Source, WebViewError};
+use super::WebViewError;
+use super::page::{Backend, Command, Handlers, Loaded, Start, opens_outside};
 use sagui_core::color::Color;
 use sagui_core::geometry::Rect;
-use sagui_core::tree::{NativeContent, NativeEvents, NativeFocus, NativePlacement, NativeView};
-use std::any::Any;
-use std::cell::RefCell;
+use sagui_core::tree::{NativeEvents, NativeFocus, NativePlacement, NativeView};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_MOVE_FOCUS_REASON, COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT,
     COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
-    COREWEBVIEW2_WEB_ERROR_STATUS, COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED,
-    CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2Controller, ICoreWebView2Controller3,
+    COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, COREWEBVIEW2_WEB_ERROR_STATUS,
+    COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, CreateCoreWebView2EnvironmentWithOptions,
+    ICoreWebView2, ICoreWebView2Controller, ICoreWebView2Controller3, ICoreWebView2Controller4,
     ICoreWebView2Environment,
 };
 use webview2_com::{
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
     FocusChangedEventHandler, MoveFocusRequestedEventHandler, NavigationCompletedEventHandler,
+    NavigationStartingEventHandler, NewWindowRequestedEventHandler, ProcessFailedEventHandler,
+    SourceChangedEventHandler, WebMessageReceivedEventHandler, take_pwstr,
 };
-use windows::core::{HSTRING, Interface, PCWSTR};
+use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Gdi::{
     CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, RGN_DIFF, SetWindowRgn,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, GetParent, HWND_MESSAGE, IsChild,
+    CreateWindowExW, DestroyWindow, GetParent, HWND_MESSAGE, IsChild, SW_SHOWNORMAL,
 };
 use wry::dpi::{PhysicalPosition, PhysicalSize};
 use wry::{WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
@@ -91,6 +96,11 @@ struct Arrived {
 
 struct Built {
     view: wry::WebView,
+    webview: ICoreWebView2,
+    /// The next navigation is the app's.
+    by_app: Rc<Cell<bool>>,
+    /// The first page is up, so commands can be run in it.
+    loaded: Rc<Cell<bool>>,
     controller: ICoreWebView2Controller,
     hwnd: HWND,
     bounds: Option<Px>,
@@ -102,10 +112,13 @@ struct Built {
 }
 
 struct Live {
-    page: Page,
     window: Arc<winit::window::Window>,
     events: NativeEvents,
+    handlers: Rc<Handlers>,
     background: Color,
+    source: Loaded,
+    /// Waiting for a page to run them in.
+    pending: Vec<Command>,
     arrived: Rc<RefCell<Arrived>>,
     warm: Rc<RefCell<Warm>>,
     built: Option<Built>,
@@ -131,134 +144,104 @@ fn default_data_folder() -> Option<std::path::PathBuf> {
     )
 }
 
-impl NativeContent for Page {
-    fn attach(
-        &self,
-        host: &dyn Any,
-        events: NativeEvents,
-        placement: &NativePlacement,
-    ) -> Result<Box<dyn NativeView>, String> {
-        match self.start(host, events, placement) {
-            Ok(live) => Ok(Box::new(live)),
-            Err(error) => {
-                self.report(&error);
-                Err(error.to_string())
+/// Asks for the environment and returns at once; the rest follows in `place`.
+pub(crate) fn start(start: Start<'_>) -> Result<Box<dyn Backend>, WebViewError> {
+    let window = start
+        .host
+        .downcast_ref::<Arc<winit::window::Window>>()
+        .ok_or(WebViewError::Unsupported)?
+        .clone();
+    super::runtime_version()?;
+    let folder = start
+        .data_folder
+        .or_else(default_data_folder)
+        .map(|path| HSTRING::from(path.as_os_str()))
+        .unwrap_or_default();
+    let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+    // SAFETY: a system class and a message-only parent; no pointers are kept.
+    let hidden = unsafe {
+        CreateWindowExW(
+            0,
+            class.as_ptr(),
+            std::ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        )
+    };
+    let warm = Rc::new(RefCell::new(Warm {
+        window: hidden,
+        controller: None,
+    }));
+    let arrived = Rc::new(RefCell::new(Arrived::default()));
+    let (state, keep, wake) = (arrived.clone(), warm.clone(), start.events.clone());
+    let handler = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
+        move |result, environment| {
+            if state.borrow().dropped {
+                return Ok(());
             }
-        }
-    }
-}
-
-impl Page {
-    fn report(&self, error: &WebViewError) {
-        if let Some(f) = &self.error {
-            f(error);
-        }
-    }
-
-    /// Asks for the environment and returns at once; the rest follows in `place`.
-    fn start(
-        &self,
-        host: &dyn Any,
-        events: NativeEvents,
-        placement: &NativePlacement,
-    ) -> Result<Live, WebViewError> {
-        let window = host
-            .downcast_ref::<Arc<winit::window::Window>>()
-            .ok_or(WebViewError::Unsupported)?
-            .clone();
-        super::runtime_version()?;
-        let folder = self
-            .data_folder
-            .clone()
-            .or_else(default_data_folder)
-            .map(|path| HSTRING::from(path.as_os_str()))
-            .unwrap_or_default();
-        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
-        // SAFETY: a system class and a message-only parent; no pointers are kept.
-        let hidden = unsafe {
-            CreateWindowExW(
-                0,
-                class.as_ptr(),
-                std::ptr::null(),
-                0,
-                0,
-                0,
-                0,
-                0,
-                HWND_MESSAGE,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null(),
-            )
-        };
-        let warm = Rc::new(RefCell::new(Warm {
-            window: hidden,
-            controller: None,
-        }));
-        let arrived = Rc::new(RefCell::new(Arrived::default()));
-        let (state, keep, wake) = (arrived.clone(), warm.clone(), events.clone());
-        let handler = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
-            move |result, environment| {
-                if state.borrow().dropped {
-                    return Ok(());
-                }
-                let environment = result.and_then(|()| {
-                    environment.ok_or_else(|| {
-                        windows::core::Error::from(windows::Win32::Foundation::E_POINTER)
-                    })
-                });
-                let started = environment.and_then(|environment| {
-                    state.borrow_mut().environment = Some(environment.clone());
-                    let (state, keep, wake) = (state.clone(), keep.clone(), wake.clone());
-                    let parent = windows::Win32::Foundation::HWND(keep.borrow().window.cast());
-                    let done = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
-                        move |result, controller| {
-                            let dropped = state.borrow().dropped;
-                            match (result, controller) {
-                                (_, Some(controller)) if dropped => {
-                                    // SAFETY: the controller just handed to us.
-                                    unsafe { controller.Close()? };
-                                }
-                                (Ok(()), Some(controller)) => {
-                                    keep.borrow_mut().controller = Some(controller);
-                                    state.borrow_mut().warm = true;
-                                }
-                                (result, _) => {
-                                    state.borrow_mut().error = result
-                                        .err()
-                                        .map(engine)
-                                        .or(Some(WebViewError::Engine("no controller".to_owned())));
-                                }
+            let environment = result.and_then(|()| {
+                environment.ok_or_else(|| {
+                    windows::core::Error::from(windows::Win32::Foundation::E_POINTER)
+                })
+            });
+            let started = environment.and_then(|environment| {
+                state.borrow_mut().environment = Some(environment.clone());
+                let (state, keep, wake) = (state.clone(), keep.clone(), wake.clone());
+                let parent = windows::Win32::Foundation::HWND(keep.borrow().window.cast());
+                let done = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
+                    move |result, controller| {
+                        let dropped = state.borrow().dropped;
+                        match (result, controller) {
+                            (_, Some(controller)) if dropped => {
+                                // SAFETY: the controller just handed to us.
+                                unsafe { controller.Close()? };
                             }
-                            wake.changed();
-                            Ok(())
-                        },
-                    ));
-                    // SAFETY: a COM call on the environment's thread.
-                    unsafe { environment.CreateCoreWebView2Controller(parent, &done) }
-                });
-                if let Err(error) = started {
-                    state.borrow_mut().error = Some(engine(error));
-                    wake.changed();
-                }
-                Ok(())
-            },
-        ));
-        // SAFETY: the strings and the handler live through the call.
-        unsafe {
-            CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &folder, None, &handler)
-        }
+                            (Ok(()), Some(controller)) => {
+                                keep.borrow_mut().controller = Some(controller);
+                                state.borrow_mut().warm = true;
+                            }
+                            (result, _) => {
+                                state.borrow_mut().error = result
+                                    .err()
+                                    .map(engine)
+                                    .or(Some(WebViewError::Engine("no controller".to_owned())));
+                            }
+                        }
+                        wake.changed();
+                        Ok(())
+                    },
+                ));
+                // SAFETY: a COM call on the environment's thread.
+                unsafe { environment.CreateCoreWebView2Controller(parent, &done) }
+            });
+            if let Err(error) = started {
+                state.borrow_mut().error = Some(engine(error));
+                wake.changed();
+            }
+            Ok(())
+        },
+    ));
+    // SAFETY: the strings and the handler live through the call.
+    unsafe { CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &folder, None, &handler) }
         .map_err(engine)?;
-        Ok(Live {
-            page: self.clone(),
-            window,
-            events,
-            background: placement.background,
-            arrived,
-            warm,
-            built: None,
-        })
-    }
+    Ok(Box::new(Live {
+        window,
+        events: start.events,
+        handlers: start.handlers,
+        background: start.placement.background,
+        source: start.source,
+        pending: Vec::new(),
+        arrived,
+        warm,
+        built: None,
+    }))
 }
 
 impl Live {
@@ -267,7 +250,6 @@ impl Live {
         environment: ICoreWebView2Environment,
         placement: &NativePlacement,
     ) -> Result<Built, WebViewError> {
-        let page = &self.page;
         let bg = self.background;
         let at = px(placement.bounds, placement.scale);
         let mut builder = WebViewBuilder::new()
@@ -276,26 +258,66 @@ impl Live {
             .with_visible(false)
             .with_bounds(at.rect())
             .with_background_color((bg.r, bg.g, bg.b, 255))
+            .with_devtools(cfg!(debug_assertions))
             .with_browser_extensions_enabled(false);
-        if let Some(allow) = page.navigate.clone() {
-            builder = builder.with_navigation_handler(move |url| allow(&url));
-        }
-        if let Some(message) = page.message.clone() {
-            builder = builder.with_ipc_handler(move |request| message(request.body()));
+        let listens = self.handlers.message.is_some();
+        if listens {
+            builder = builder.with_initialization_script(
+                "Object.defineProperty(window, 'ipc', { value: Object.freeze({ \
+                 postMessage: s => window.chrome.webview.postMessage(s) }) });",
+            );
         }
         let view = builder.build_as_child(&*self.window).map_err(engine)?;
         let controller = view.controller();
+        let webview = view.webview();
         let hwnd = view.hwnd().0 as HWND;
-        let (focus, leave, loaded) = (
-            self.events.clone(),
-            self.events.clone(),
-            self.events.clone(),
-        );
-        let error = page.error.clone();
-        let mut first = true;
-        let mut token = 0;
+        let by_app = Rc::new(Cell::new(false));
+        let loaded = Rc::new(Cell::new(false));
         // SAFETY: COM calls on the thread that made the controller; the handlers
         // live as long as it does.
+        unsafe {
+            self.listen_focus(&controller)?;
+            self.listen_pages(&webview, &by_app, &loaded)?;
+            webview
+                .Settings()
+                .and_then(|s| s.SetIsWebMessageEnabled(listens))
+                .map_err(engine)?;
+            // A file dropped on the page would become the page.
+            if let Ok(controller) = controller.cast::<ICoreWebView2Controller4>() {
+                let _ = controller.SetAllowExternalDrop(false);
+            }
+            // The page is drawn at the scale of the tree around it.
+            if let Ok(controller) = controller.cast::<ICoreWebView2Controller3>() {
+                let _ = controller.SetShouldDetectMonitorScaleChanges(false);
+                let _ = controller.SetRasterizationScale(placement.scale);
+            }
+        }
+        let mut built = Built {
+            view,
+            webview,
+            by_app,
+            loaded,
+            controller,
+            hwnd,
+            bounds: Some(at),
+            shape: None,
+            scale: placement.scale,
+            visible: false,
+            input: true,
+        };
+        built.load(&self.source)?;
+        Ok(built)
+    }
+
+    /// # Safety
+    /// On the controller's thread.
+    unsafe fn listen_focus(
+        &self,
+        controller: &ICoreWebView2Controller,
+    ) -> Result<(), WebViewError> {
+        let (focus, leave) = (self.events.clone(), self.events.clone());
+        let mut token = 0;
+        // SAFETY: as the caller's.
         unsafe {
             controller
                 .add_GotFocus(
@@ -320,55 +342,138 @@ impl Live {
                     &mut token,
                 )
                 .map_err(engine)?;
-            // The first load decides whether there is a page to show. Later
-            // failures are the engine's own error pages.
-            view.webview()
-                .add_NavigationCompleted(
-                    &NavigationCompletedEventHandler::create(Box::new(move |_, args| {
-                        let Some(args) = args else { return Ok(()) };
-                        let mut success = windows::core::BOOL::default();
-                        let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
-                        args.IsSuccess(&mut success)?;
-                        args.WebErrorStatus(&mut status)?;
-                        // Stopped by `on_navigate`, or by the next navigation.
-                        if !first || status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
-                            return Ok(());
-                        }
-                        first = false;
-                        if success.as_bool() {
-                            loaded.ready();
-                        } else {
-                            if let Some(f) = &error {
-                                f(&WebViewError::Load(format!("{status:?}")));
-                            }
-                            loaded.failed();
-                        }
-                        Ok(())
-                    })),
-                    &mut token,
-                )
-                .map_err(engine)?;
-            // The page is drawn at the scale of the tree around it.
-            if let Ok(controller) = controller.cast::<ICoreWebView2Controller3>() {
-                let _ = controller.SetShouldDetectMonitorScaleChanges(false);
-                let _ = controller.SetRasterizationScale(placement.scale);
+        }
+        Ok(())
+    }
+
+    /// # Safety
+    /// On the view's thread.
+    unsafe fn listen_pages(
+        &self,
+        webview: &ICoreWebView2,
+        by_app: &Rc<Cell<bool>>,
+        loaded: &Rc<Cell<bool>>,
+    ) -> Result<(), WebViewError> {
+        let mut token = 0;
+        // Set when `on_navigate` stops a redirect of the first page.
+        let refused = Rc::new(Cell::new(false));
+        let (handlers, asked, stopped) = (self.handlers.clone(), by_app.clone(), refused.clone());
+        let starting = NavigationStartingEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut url = PWSTR::null();
+            let mut redirect = BOOL::default();
+            // SAFETY: the event's own arguments; the string is ours to free.
+            unsafe {
+                args.Uri(&mut url)?;
+                args.IsRedirected(&mut redirect)?;
             }
+            let url = take_pwstr(url);
+            let by_app = !redirect.as_bool() && asked.replace(false);
+            if !handlers.allows(&url, by_app) {
+                stopped.set(true);
+                // SAFETY: as above.
+                unsafe { args.SetCancel(true)? };
+            }
+            Ok(())
+        }));
+        // The first load decides whether there is a page to show. Later failures
+        // are the engine's own error pages.
+        let (handlers, events, loaded) =
+            (self.handlers.clone(), self.events.clone(), loaded.clone());
+        let mut first = true;
+        let completed = NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut success = BOOL::default();
+            let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+            // SAFETY: the event's own arguments.
+            unsafe {
+                args.IsSuccess(&mut success)?;
+                args.WebErrorStatus(&mut status)?;
+            }
+            let cancelled = status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED;
+            // Cancelled by the next navigation, unless `on_navigate` did it.
+            if !first || (cancelled && !refused.get()) {
+                return Ok(());
+            }
+            first = false;
+            if success.as_bool() {
+                loaded.set(true);
+                events.ready();
+            } else {
+                let why = if refused.get() {
+                    "on_navigate refused a redirect".to_owned()
+                } else {
+                    format!("{status:?}")
+                };
+                handlers.fail(&WebViewError::Load(why), &events);
+            }
+            Ok(())
+        }));
+        let handlers = self.handlers.clone();
+        let message = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let (mut url, mut text) = (PWSTR::null(), PWSTR::null());
+            // SAFETY: the event's own arguments; the strings are ours to free.
+            // Only texts are messages, anything else is dropped.
+            unsafe {
+                args.Source(&mut url)?;
+                let url = take_pwstr(url);
+                if args.TryGetWebMessageAsString(&mut text).is_ok() {
+                    handlers.deliver(take_pwstr(text), url);
+                }
+            }
+            Ok(())
+        }));
+        let window = NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut url = PWSTR::null();
+            let mut clicked = BOOL::default();
+            // SAFETY: the event's own arguments; the string is ours to free.
+            unsafe {
+                args.SetHandled(true)?;
+                args.IsUserInitiated(&mut clicked)?;
+                args.Uri(&mut url)?;
+            }
+            let url = take_pwstr(url);
+            if clicked.as_bool() && opens_outside(&url) {
+                open_in_system(url);
+            }
+            Ok(())
+        }));
+        let (handlers, events) = (self.handlers.clone(), self.events.clone());
+        let crashed = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+            // SAFETY: the event's own arguments.
+            unsafe { args.ProcessFailedKind(&mut kind)? };
+            // The others leave the page up, or come back by themselves.
+            let what = match kind {
+                COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => "browser",
+                COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => "renderer",
+                _ => return Ok(()),
+            };
+            let why = format!("the {what} process ended");
+            handlers.fail(&WebViewError::Crashed(why), &events);
+            Ok(())
+        }));
+        // A move within the page starts no navigation, so the mark for it is
+        // taken back here. For a new page this comes after the question.
+        let moved = by_app.clone();
+        let source = SourceChangedEventHandler::create(Box::new(move |_, _| {
+            moved.set(false);
+            Ok(())
+        }));
+        // SAFETY: as the caller's.
+        unsafe {
+            webview
+                .add_NavigationStarting(&starting, &mut token)
+                .and_then(|()| webview.add_NavigationCompleted(&completed, &mut token))
+                .and_then(|()| webview.add_SourceChanged(&source, &mut token))
+                .and_then(|()| webview.add_WebMessageReceived(&message, &mut token))
+                .and_then(|()| webview.add_NewWindowRequested(&window, &mut token))
+                .and_then(|()| webview.add_ProcessFailed(&crashed, &mut token))
+                .map_err(engine)
         }
-        match &page.source {
-            Source::Url(url) => view.load_url(url),
-            Source::Html(html) => view.load_html(html),
-        }
-        .map_err(|e| WebViewError::Load(e.to_string()))?;
-        Ok(Built {
-            view,
-            controller,
-            hwnd,
-            bounds: Some(at),
-            shape: None,
-            scale: placement.scale,
-            visible: false,
-            input: true,
-        })
     }
 
     /// Makes the view once the engine is running, and reports what went wrong.
@@ -392,13 +497,71 @@ impl Live {
             }
         }
         if let Some(error) = error {
-            self.page.report(&error);
-            self.events.failed();
+            self.handlers.fail(&error, &self.events);
         }
     }
 }
 
+/// Off the engine's callback, where the shell must not run a message loop.
+fn open_in_system(url: String) {
+    std::thread::spawn(move || {
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (verb, url) = (wide("open"), wide(&url));
+        // SAFETY: two strings that end in a zero and live through the call.
+        unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                url.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+    });
+}
+
 impl Built {
+    fn load(&mut self, source: &Loaded) -> Result<(), WebViewError> {
+        self.by_app.set(true);
+        let asked = if source.html {
+            self.view.load_html(&source.text)
+        } else {
+            self.view.load_url(&source.text)
+        };
+        asked.map_err(|e| {
+            self.by_app.set(false);
+            WebViewError::Load(e.to_string())
+        })
+    }
+
+    fn run(&mut self, command: Command) {
+        let (mut can, webview) = (BOOL::default(), &self.webview);
+        // SAFETY: COM calls on the view's thread. A failure leaves the page as
+        // it is.
+        let _ = unsafe {
+            match command {
+                Command::Reload => {
+                    self.by_app.set(true);
+                    webview.Reload()
+                }
+                Command::Back if webview.CanGoBack(&mut can).is_ok() && can.as_bool() => {
+                    self.by_app.set(true);
+                    webview.GoBack()
+                }
+                Command::Forward if webview.CanGoForward(&mut can).is_ok() && can.as_bool() => {
+                    self.by_app.set(true);
+                    webview.GoForward()
+                }
+                Command::Run(script) => {
+                    let _ = self.view.evaluate_script(&script);
+                    Ok(())
+                }
+                _ => Ok(()),
+            }
+        };
+    }
+
     fn has_focus(&self) -> bool {
         // SAFETY: both take any handle, also a null one.
         unsafe {
@@ -471,6 +634,11 @@ impl NativeView for Live {
     fn place(&mut self, placement: &NativePlacement) {
         self.advance(placement);
         if let Some(built) = &mut self.built {
+            if built.loaded.get() {
+                for command in std::mem::take(&mut self.pending) {
+                    built.run(command);
+                }
+            }
             built.place(placement);
         }
     }
@@ -512,5 +680,21 @@ fn set_shape(hwnd: HWND, clip: &Px, holes: &[(Px, i32)]) {
             DeleteObject(hole);
         }
         SetWindowRgn(hwnd, shape, 1);
+    }
+}
+
+impl Backend for Live {
+    fn apply(&mut self, command: Command) {
+        match command {
+            Command::Load(source) => {
+                self.source = source;
+                if let Some(built) = &mut self.built
+                    && let Err(error) = built.load(&self.source)
+                {
+                    self.handlers.report(&error);
+                }
+            }
+            other => self.pending.push(other),
+        }
     }
 }

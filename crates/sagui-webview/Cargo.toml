@@ -13,6 +13,10 @@ categories.workspace = true
 [lints]
 workspace = true
 
+[features]
+# A stand-in for the engine in headless tests.
+headless = []
+
 [dependencies]
 sagui-core.workspace = true
 sagui-widgets.workspace = true
@@ -27,8 +31,19 @@ windows = "0.62"
 winit.workspace = true
 windows-sys = { workspace = true, features = [
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[dev-dependencies]
+sagui = { path = "../sagui", default-features = false, features = ["headless", "locale-en"] }
+
 [target.'cfg(windows)'.dev-dependencies]
 sagui = { path = "../sagui", default-features = false, features = ["winit", "gdi", "d2d", "a11y", "locale-en"] }
+
+[[example]]
+name = "webview_demo"
+
+[[test]]
+name = "stand_in"
+required-features = ["headless"]

@@ -2,13 +2,40 @@
 //! engine (WebView2 on Windows). Nothing is shipped with the app.
 //!
 //! ```no_run
-//! # use sagui_webview::web_view;
+//! # use sagui_webview::{web_view, web_view_handle};
+//! let handle = web_view_handle();
 //! let page = web_view("https://example.com")
+//!     .handle(handle)
 //!     .on_navigate(|url| url.starts_with("https://example.com/"))
-//!     .on_message(|text| println!("{text}"));
+//!     .on_message(|message| {
+//!         if message.url.starts_with("https://example.com/") {
+//!             println!("{}", message.text);
+//!         }
+//!     });
+//! handle.run_script("document.title = 'Hello'");
 //! ```
 //!
-//! The page calls `window.ipc.postMessage("..")` to reach `on_message`.
+//! # Messages
+//!
+//! The page calls `window.ipc.postMessage("..")` to reach
+//! [`on_message`](WebView::on_message). **Check [`WebMessage::url`] before acting
+//! on a message.** A web view goes where links, redirects and scripts take it, so
+//! the page talking to you may not be the one you asked for, and whatever it says
+//! is input from a stranger. Compare the whole origin (scheme, host and port), with
+//! the `/` after it: `https://example.com.evil.test/` also starts with
+//! `https://example.com`. [`on_navigate`](WebView::on_navigate) keeps the view on
+//! your own pages in the first place. Frames inside the page cannot send.
+//!
+//! # What a page cannot do
+//!
+//! Developer tools are only there in debug builds. A page cannot take the view to
+//! a `file:` address, and files cannot be dropped onto it. A link that asks for a
+//! new window opens in the system's browser, if the user clicked it and it is an
+//! `http`, `https` or `mailto` address; nothing else opens one. Without an
+//! `on_message` handler, messages go nowhere.
+//!
+//! What the engine itself asks the user about stays the engine's: camera,
+//! microphone and location prompts, and downloads.
 //!
 //! # Limits
 //!
@@ -24,27 +51,43 @@
 //! - Transforms, opacity and animations do not apply to the page.
 //! - The engine's processes take memory of their own, about 300 MB of working
 //!   set for one page.
+//! - [`html`](WebView::html) takes up to 2 MB of markup.
 //!
 //! Only Windows shows pages so far. The engine keeps its cache and cookies in
 //! `%LOCALAPPDATA%\<program name>\WebView2`, unless
 //! [`data_folder`](WebView::data_folder) says otherwise.
+//!
+//! # Tests
+//!
+//! With the `headless` feature, [`testing::install`] puts a stand-in in place of
+//! the engine, so that a headless test can see what a view was told and play the
+//! page's part.
 
 use sagui_core::localization::Message;
+use sagui_core::reactive::{IntoReactive, ReactiveProp, RwSignal, signal};
 use sagui_core::tree::{NativeCover, NativeStatus, UiTree, View, ViewExt, native_view};
 use sagui_widgets::{label, localized_button, vstack};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+mod page;
+#[cfg(feature = "headless")]
+pub mod testing;
 #[cfg(windows)]
 mod windows_view;
 
+use page::{Command, Handlers, Page, Source};
+
 /// Why a page could not be shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WebViewError {
     /// The system's web engine is not there, or would not start.
     Engine(String),
     /// The page could not be loaded. The text is the engine's reason.
     Load(String),
+    /// A process of the engine ended while the page was up.
+    Crashed(String),
     /// This platform or host has no web view.
     Unsupported,
 }
@@ -54,12 +97,23 @@ impl std::fmt::Display for WebViewError {
         match self {
             Self::Engine(why) => write!(f, "The web engine is not available: {why}"),
             Self::Load(why) => write!(f, "The page could not be loaded: {why}"),
+            Self::Crashed(why) => write!(f, "The page stopped working: {why}"),
             Self::Unsupported => f.write_str("Web pages cannot be shown here"),
         }
     }
 }
 
 impl std::error::Error for WebViewError {}
+
+/// What a page sent with `window.ipc.postMessage`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WebMessage {
+    pub text: String,
+    /// The address of the page that sent it. Check it, see the
+    /// [crate docs](crate#messages).
+    pub url: String,
+}
 
 /// The version of the installed web engine, or why there is none.
 pub fn runtime_version() -> Result<String, WebViewError> {
@@ -69,88 +123,137 @@ pub fn runtime_version() -> Result<String, WebViewError> {
     Err(WebViewError::Unsupported)
 }
 
-#[derive(Clone)]
-enum Source {
-    Url(String),
-    Html(String),
+/// Tells a web view what to do. Create one with [`web_view_handle`] and give it to
+/// [`WebView::handle`].
+///
+/// It is `Copy` and belongs to the component that made it, like a signal. What is
+/// asked before the view exists, or while its page is loading, waits for it. Use
+/// one handle per view.
+#[derive(Debug, Clone, Copy)]
+pub struct WebViewHandle {
+    queue: RwSignal<Vec<Command>>,
 }
 
-type Allow = Rc<dyn Fn(&str) -> bool>;
-type Text = Rc<dyn Fn(&str)>;
-type Failed = Rc<dyn Fn(&WebViewError)>;
+/// Creates a [`WebViewHandle`].
+pub fn web_view_handle() -> WebViewHandle {
+    WebViewHandle {
+        queue: signal(Vec::new()),
+    }
+}
 
-#[derive(Clone)]
-struct Page {
-    source: Source,
-    navigate: Option<Allow>,
-    message: Option<Text>,
-    error: Option<Failed>,
-    data_folder: Option<PathBuf>,
+impl WebViewHandle {
+    /// Loads the page again. A view that failed starts over.
+    pub fn reload(self) {
+        self.ask(Command::Reload);
+    }
+
+    /// Goes to the page before, if there is one.
+    pub fn back(self) {
+        self.ask(Command::Back);
+    }
+
+    /// Goes to the page after, if there is one.
+    pub fn forward(self) {
+        self.ask(Command::Forward);
+    }
+
+    /// Runs JavaScript in the page. What it returns is not reported; let the script
+    /// send it with `window.ipc.postMessage`. Never build a script out of text you
+    /// did not write without encoding it.
+    /// The engine counts it as the user's doing, so it may open a new window.
+    pub fn run_script(self, script: impl Into<String>) {
+        self.ask(Command::Run(script.into()));
+    }
+
+    fn ask(self, command: Command) {
+        self.queue.update(|queue| queue.push(command));
+    }
 }
 
 /// A web page. See [`web_view`].
-pub struct WebView(Page);
+pub struct WebView {
+    source: Source,
+    handlers: Handlers,
+    handle: Option<WebViewHandle>,
+    data_folder: Option<PathBuf>,
+}
 
-/// Shows the page at `url`. It fills the width and is 150 DIP tall unless sized.
+/// Shows the page at `url`, a text or anything reactive that gives one; the view
+/// follows it when it changes. It fills the width and is 150 DIP tall unless sized.
 ///
 /// Until the page has loaded the slot says so; if the engine or the page fails it
 /// says that instead, with a button to try again. The raw reason only goes to
 /// [`on_error`](WebView::on_error).
-pub fn web_view(url: impl Into<String>) -> WebView {
-    WebView::new(Source::Url(url.into()))
-}
-
-/// Shows a page written here.
-pub fn web_view_html(html: impl Into<String>) -> WebView {
-    WebView::new(Source::Html(html.into()))
+pub fn web_view(url: impl IntoReactive<String>) -> WebView {
+    WebView::new(url.into_reactive())
 }
 
 impl WebView {
-    fn new(source: Source) -> Self {
-        Self(Page {
-            source,
-            navigate: None,
-            message: None,
-            error: None,
+    fn new(url: ReactiveProp<String>) -> Self {
+        Self {
+            source: Source {
+                html: false,
+                text: url,
+            },
+            handlers: Handlers::default(),
+            handle: None,
             data_folder: None,
-        })
+        }
     }
 
-    /// Asked before the page goes anywhere; `false` stops it.
-    pub fn on_navigate(mut self, allow: impl Fn(&str) -> bool + 'static) -> Self {
-        self.0.navigate = Some(Rc::new(allow));
+    /// Shows this markup instead of the page at the URL.
+    pub fn html(mut self, html: impl IntoReactive<String>) -> Self {
+        self.source = Source {
+            html: true,
+            text: html.into_reactive(),
+        };
         self
     }
 
-    /// What the page sends with `window.ipc.postMessage`.
-    pub fn on_message(mut self, f: impl Fn(&str) + 'static) -> Self {
-        self.0.message = Some(Rc::new(f));
+    /// Reload, back, forward and scripts.
+    pub fn handle(mut self, handle: WebViewHandle) -> Self {
+        self.handle = Some(handle);
+        self
+    }
+
+    /// Asked before the page goes anywhere by itself, through a link, a redirect
+    /// or a script; `false` stops it. Not asked about what the app loads.
+    pub fn on_navigate(mut self, allow: impl Fn(&str) -> bool + 'static) -> Self {
+        self.handlers.navigate = Some(Box::new(allow));
+        self
+    }
+
+    /// What the page sends. **Check [`WebMessage::url`]**, see the
+    /// [crate docs](crate#messages).
+    pub fn on_message(mut self, f: impl Fn(&WebMessage) + 'static) -> Self {
+        self.handlers.message = Some(Box::new(f));
         self
     }
 
     /// Called when the engine or the page fails, with why.
     pub fn on_error(mut self, f: impl Fn(&WebViewError) + 'static) -> Self {
-        self.0.error = Some(Rc::new(f));
+        self.handlers.error = Some(Box::new(f));
         self
     }
 
     /// Where the engine keeps cookies and cache. Default: a folder named after the
     /// program under `%LOCALAPPDATA%`.
     pub fn data_folder(mut self, path: impl Into<PathBuf>) -> Self {
-        self.0.data_folder = Some(path.into());
+        self.data_folder = Some(path.into());
         self
     }
 }
 
 /// What the slot shows while there is no page to show.
 fn cover(cx: &NativeCover<'_>) -> impl View + use<> {
-    let text = cx.localization.message(match cx.status {
-        NativeStatus::Failed => Message::PageFailed,
-        _ => Message::Loading,
+    let failed = cx.status == NativeStatus::Failed;
+    let text = cx.localization.message(if failed {
+        Message::PageFailed
+    } else {
+        Message::Loading
     });
     let text = text.to_owned();
     let retry = cx.retry.clone();
-    let failed = cx.status == NativeStatus::Failed;
     let button = failed.then(|| localized_button(Message::Retry).on_click(move || retry()));
     vstack((
         label(text),
@@ -162,22 +265,12 @@ fn cover(cx: &NativeCover<'_>) -> impl View + use<> {
 
 impl View for WebView {
     fn build(self, tree: &mut UiTree) -> sagui_core::id::NodeId {
-        native_view(self.0).cover(cover).build(tree)
-    }
-}
-
-#[cfg(not(windows))]
-impl sagui_core::tree::NativeContent for Page {
-    fn attach(
-        &self,
-        _: &dyn std::any::Any,
-        _: sagui_core::tree::NativeEvents,
-        _: &sagui_core::tree::NativePlacement,
-    ) -> Result<Box<dyn sagui_core::tree::NativeView>, String> {
-        let error = WebViewError::Unsupported;
-        if let Some(f) = &self.error {
-            f(&error);
-        }
-        Err(error.to_string())
+        let page = Page::new(
+            self.source,
+            Rc::new(self.handlers),
+            self.handle,
+            self.data_folder,
+        );
+        native_view(page).cover(cover).build(tree)
     }
 }
