@@ -1155,6 +1155,9 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
     fn set_sensitive_redaction(&mut self, enabled: bool) {
         self.inner.set_sensitive_redaction(enabled);
     }
+    fn set_disabled(&mut self, disabled: bool) {
+        self.inner.set_disabled(disabled);
+    }
     fn wants_focus_on_press(&self) -> bool {
         self.inner.wants_focus_on_press()
     }
