@@ -76,6 +76,28 @@ impl UiTree {
         at
     }
 
+    /// The click a press on `press` counts as, given the host's `count`: a second or
+    /// third click needs the node of the one before. When that node was rebuilt, a
+    /// press within its parent will do.
+    pub(super) fn click_count(&self, press: &Press, count: u8) -> u8 {
+        // With no press before, there is only the host's word to go by.
+        let Some((last, before)) = &self.last_click else {
+            return count;
+        };
+        let same = if self.nodes.contains_key(last.target()) {
+            press.target() == last.target()
+        } else {
+            last.path
+                .get(1)
+                .is_some_and(|&(parent, _)| press.path.iter().any(|&(node, _)| node == parent))
+        };
+        if same {
+            count.min(before.saturating_add(1))
+        } else {
+            1
+        }
+    }
+
     /// The event as node `id` is to see it.
     pub(super) fn pressed_event(&self, press: &Press, id: NodeId, event: &Event) -> Event {
         let mut event = event.clone();
