@@ -1111,12 +1111,9 @@ impl Inner {
                     let message = self.core.failure().unwrap_or_default();
                     let table = self.core.state;
                     let retry: Rc<dyn Fn()> = Rc::new(move || table.retry());
-                    let gap = f64::from(cx.theme().metrics.gap_label);
                     Some(match view {
                         Some(view) => cx.mount_child(|| view(message, retry)),
-                        None => {
-                            cx.mount_child(|| crate::status::default_failed(message, retry, gap))
-                        }
+                        None => crate::status::mount_default_failed(cx, message, retry),
                     })
                 }
             },
