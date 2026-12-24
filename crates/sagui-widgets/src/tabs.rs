@@ -319,8 +319,9 @@ impl<K> TabControl<K> {
 impl<K: 'static> View for TabControl<K> {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
-        if self.reorder.is_some() {
-            tree.use_drag_and_drop();
+        // Through the trait, so that only `on_reorder` links drag and drop.
+        if let Some(reorder) = &self.reorder {
+            reorder.install(tree);
         }
         let id = {
             let initial_items = self.tabs.eval();
@@ -1101,6 +1102,7 @@ impl Widget for TabControlWidget {
 
 /// What `on_reorder` adds to the strip.
 trait Reordering {
+    fn install(&self, tree: &mut UiTree);
     fn localize(&mut self, localization: &Localization);
     /// `Some` when the event was for reordering and goes no further.
     fn event(
@@ -1195,6 +1197,10 @@ impl TabReorder {
 }
 
 impl Reordering for TabReorder {
+    fn install(&self, tree: &mut UiTree) {
+        tree.use_drag_and_drop();
+    }
+
     fn localize(&mut self, localization: &Localization) {
         self.words.localize(localization);
     }
