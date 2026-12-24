@@ -8,6 +8,7 @@ use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive;
 use sagui_core::render::PaintCx;
+use sagui_core::style::{FontFamily, FontSpec, FontWeight};
 use sagui_core::tree::{CursorType, Cx, NodeFlags, TreeLayoutCx, UiTree, View, ViewTuple, Widget};
 use smallvec::SmallVec;
 use std::time::Duration;
@@ -22,6 +23,7 @@ pub struct RepeatButton {
     on_click: Option<crate::button::ClickHandler>,
     delay: Duration,
     interval: Duration,
+    variant: ButtonVariant,
 }
 
 /// Creates a `RepeatButton` that fires once on press, then repeatedly every `interval` after `delay`.
@@ -32,6 +34,7 @@ pub fn repeat_button(text: impl IntoTextSource) -> RepeatButton {
         on_click: None,
         delay: Duration::from_millis(350),
         interval: Duration::from_millis(75),
+        variant: ButtonVariant::Secondary,
     }
 }
 
@@ -42,6 +45,12 @@ impl RepeatButton {
 
     pub fn on_click_with(mut self, f: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
         self.on_click = Some(Box::new(f));
+        self
+    }
+
+    /// The main button look. A repeat button is neutral without it.
+    pub fn primary(mut self) -> Self {
+        self.variant = ButtonVariant::Primary;
         self
     }
 
@@ -56,12 +65,23 @@ impl RepeatButton {
     }
 }
 
+/// The main button is semibold, as `button` is.
+fn label_font(variant: ButtonVariant) -> FontSpec {
+    let weight = if variant == ButtonVariant::Primary {
+        FontWeight::Semibold
+    } else {
+        FontWeight::Normal
+    };
+    FontSpec::new(FontFamily::System, weight)
+}
+
 struct RepeatButtonWidget {
     text_source: TextSource,
     cached_text: String,
     on_click: Option<crate::button::ClickHandler>,
     delay: Duration,
     interval: Duration,
+    variant: ButtonVariant,
     text_size: Size,
     held: bool,
     hold_started: Option<Duration>,
@@ -86,6 +106,7 @@ impl View for RepeatButton {
                     on_click: self.on_click,
                     delay: self.delay,
                     interval: self.interval,
+                    variant: self.variant,
                     text_size: Size::ZERO,
                     held: false,
                     hold_started: None,
@@ -153,7 +174,8 @@ impl Widget for RepeatButtonWidget {
     ) -> Size {
         let theme = *cx.theme();
         let size = f64::from(theme.typography.body.size);
-        self.text_size = cx.measure_text(&self.cached_text, size);
+        let font = label_font(self.variant);
+        self.text_size = cx.measure_text_styled(&self.cached_text, size, &font);
         constraints.constrain(Size::new(
             self.text_size.width + f64::from(theme.button.padding_x) * 2.0,
             (self.text_size.height + f64::from(theme.button.padding_y) * 2.0)
@@ -172,7 +194,7 @@ impl Widget for RepeatButtonWidget {
         } else {
             state
         };
-        let mut style = crate::button::colors(&theme, ButtonVariant::Primary, false, held);
+        let mut style = crate::button::colors(&theme, self.variant, false, held);
         if state.contains(NodeFlags::DISABLED) {
             crate::button::disable(&theme, &mut style);
         }
@@ -180,13 +202,14 @@ impl Widget for RepeatButtonWidget {
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
             crate::chrome::focus_ring(cx, bounds, theme.button.radius);
         }
-        cx.draw_text(
+        cx.draw_text_styled(
             self.cached_text.clone(),
             Point::new(
                 bounds.x0 + (bounds.width() - self.text_size.width).max(0.0) * 0.5,
                 bounds.y0 + (bounds.height() - self.text_size.height) * 0.5,
             ),
             f64::from(theme.typography.body.size),
+            label_font(self.variant),
             style.foreground,
         );
     }

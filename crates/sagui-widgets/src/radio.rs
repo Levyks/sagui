@@ -16,6 +16,7 @@ use sagui_core::tree::{
     CursorType, Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget,
 };
 use smallvec::SmallVec;
+use std::cell::Cell;
 use std::rc::Rc;
 
 // ---------------------------------------------------------------------------
@@ -30,6 +31,7 @@ fn radio_mark(
     disabled: bool,
     hovered: bool,
     focused: bool,
+    invalid: bool,
 ) {
     let theme = *cx.theme();
     let c = theme.colors;
@@ -42,9 +44,14 @@ fn radio_mark(
         };
         cx.fill_circle(center, radius, fill);
         cx.fill_circle(center, radius * 0.4, dot);
+        if invalid && !disabled {
+            cx.stroke_circle(center, radius - 0.5, c.danger, 1.0);
+        }
     } else {
         let (fill, edge) = match () {
             () if disabled => (c.disabled_fill, c.field),
+            () if invalid && hovered => (c.hover, c.danger),
+            () if invalid => (c.surface, c.danger),
             () if hovered => (c.hover, c.text),
             () => (c.surface, c.control),
         };
@@ -212,6 +219,7 @@ impl<T: PartialEq + Clone + 'static> Widget for RadioButtonWidget<T> {
             disabled,
             state.contains(NodeFlags::HOVERED),
             state.contains(NodeFlags::FOCUS_VISIBLE),
+            false,
         );
         let color = if disabled {
             theme.colors.disabled_text
@@ -338,6 +346,8 @@ pub(crate) struct Choices<T: 'static> {
     pub disabled: Option<Rule<T, bool>>,
     pub icon: Option<Rule<T, Option<Icon>>>,
     pub options: InputOptions<T>,
+    /// Set while the control has an error to show.
+    pub invalid: Rc<Cell<bool>>,
 }
 
 impl<T: Default + 'static> Choices<T> {
@@ -349,13 +359,14 @@ impl<T: Default + 'static> Choices<T> {
             disabled: None,
             icon: None,
             options: Default::default(),
+            invalid: Default::default(),
         }
     }
 }
 
 /// The builder methods `radio_group` and `segmented` share. The type has the
 /// `choices` field. `label` names the items, so the caption of the whole control
-/// is `title`.
+/// is `field_label`.
 macro_rules! choice_methods {
     () => {
         /// The text of each option. It is also its accessible name.
@@ -374,7 +385,7 @@ macro_rules! choice_methods {
             self
         }
         /// The caption above the control and its accessible name.
-        pub fn title(mut self, text: impl crate::label::IntoTextSource) -> Self {
+        pub fn field_label(mut self, text: impl crate::label::IntoTextSource) -> Self {
             self.choices.options.label = Some(text.into_text_source());
             self
         }
@@ -422,6 +433,7 @@ pub(crate) struct ChoiceState {
     pub icons: Vec<Option<Icon>>,
     pub selected: Option<usize>,
     pub hovered: Option<usize>,
+    pub invalid: Rc<Cell<bool>>,
 }
 
 impl ChoiceState {
@@ -489,10 +501,14 @@ pub(crate) fn insert_choices<T: Clone + PartialEq + Default + 'static, L: Look>(
 ) -> NodeId {
     let options = std::mem::take(&mut choices.options);
     let binding = choices.selected.clone();
+    let state = ChoiceState {
+        invalid: choices.invalid.clone(),
+        ..Default::default()
+    };
     let widget = ChoiceWidget {
         choices,
         items: Vec::new(),
-        state: ChoiceState::default(),
+        state,
         look,
         layout_changed: false,
     };
@@ -720,7 +736,7 @@ pub struct RadioGroup<T: 'static> {
 /// ```ignore
 /// radio_group([Plan::Free, Plan::Pro], plan)
 ///     .format_label(|p| p.to_string())
-///     .title("Plan")
+///     .field_label("Plan")
 /// ```
 pub fn radio_group<T: Clone + PartialEq + Default + 'static, M>(
     options: impl IntoOptions<T, M>,
@@ -794,14 +810,20 @@ impl Look for RadioLook {
         let mut size = Size::ZERO;
         for text in &self.text_sizes {
             let width = d + f64::from(theme.check.gap) + text.width;
-            let height = crate::chrome::choice_height(&theme, text.height.max(d));
+            let mut height = crate::chrome::choice_height(&theme, text.height.max(d));
+            if !self.horizontal {
+                // Stacked rows are as tall as menu rows (24, 28 or 44 DIPs by
+                // density) and touch, which gives the circles air between them.
+                height = height.max(theme.floating.row_height.into());
+            }
             let item = Rect::new(x, y, x + width, y + height);
             self.items.push(item);
             size = Size::new(size.width.max(item.x1), size.height.max(item.y1));
             if self.horizontal {
                 x = item.x1 + f64::from(theme.metrics.gap_field);
             } else {
-                y = item.y1 + f64::from(theme.metrics.gap_label);
+                // Rows touch: their height alone sets the pitch.
+                y = item.y1;
             }
         }
         size
@@ -831,6 +853,7 @@ impl Look for RadioLook {
                 disabled,
                 state.hovered == Some(i),
                 focused == Some(i),
+                state.invalid.get(),
             );
             let color = if disabled {
                 theme.colors.disabled_text

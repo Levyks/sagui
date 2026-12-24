@@ -9,6 +9,8 @@ use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
 use sagui_core::style::Theme;
 use sagui_core::tree::{Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
+use std::cell::Cell;
+use std::rc::Rc;
 
 pub struct ToggleSwitch {
     modifiers: sagui_core::tree::Modifiers,
@@ -51,6 +53,8 @@ struct ToggleSwitchWidget {
     text_size: Size,
     knob_anim: AnimatedValue,
     initialized: bool,
+    /// Set while there is an error to show.
+    invalid: Rc<Cell<bool>>,
 }
 
 impl ToggleSwitch {
@@ -81,6 +85,7 @@ impl View for ToggleSwitch {
                     Easing::EaseOutCubic,
                 ),
                 initialized: false,
+                invalid: Default::default(),
             };
             options.insert(tree, view.on.clone(), view)
         };
@@ -188,6 +193,13 @@ impl Widget for ToggleSwitchWidget {
         let radius = size.height * 0.5;
         let (fill, knob) = colors(&theme, self.cached_on, state);
         cx.fill_rounded_rect(RoundedRect::from_rect(track, radius), fill);
+        if self.invalid.get() && !state.contains(NodeFlags::DISABLED) {
+            cx.stroke_rounded_rect(
+                RoundedRect::from_rect(track, radius),
+                theme.colors.danger,
+                1.0,
+            );
+        }
 
         let inset = size.height / 6.0;
         let knob_d = size.height - inset * 2.0;

@@ -62,7 +62,8 @@ impl View for ToggleButton {
     }
 }
 
-/// A neutral button that fills with the accent while checked.
+/// A neutral button that takes the selection look while checked: a tinted fill,
+/// accent ink and an accent outline.
 fn colors(theme: &Theme, checked: bool, state: NodeFlags) -> ButtonStyle {
     let mut style = crate::button::colors(theme, ButtonVariant::Secondary, false, state);
     if state.contains(NodeFlags::DISABLED) {
@@ -72,8 +73,8 @@ fn colors(theme: &Theme, checked: bool, state: NodeFlags) -> ButtonStyle {
             style.border = Some(theme.colors.field);
         }
     } else if checked {
-        style.background = theme.colors.accent;
-        style.foreground = theme.colors.on_accent;
+        style.background = theme.colors.selection;
+        style.foreground = theme.colors.accent_ink;
         style.border = Some(theme.colors.accent);
     }
     style

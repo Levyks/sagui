@@ -14,6 +14,20 @@ fn key(ui: &mut TestApp, key: Key) {
     ui.press_key(key, Modifiers::default());
 }
 
+/// The colours of the filled rounded rectangles, in paint order.
+fn fills(ui: &TestApp) -> Vec<sagui::core::color::Color> {
+    ui.commands()
+        .iter()
+        .filter_map(|c| match c {
+            RenderCommand::FillRoundedRect {
+                brush: sagui::core::color::Brush::Solid(c),
+                ..
+            } => Some(*c),
+            _ => None,
+        })
+        .collect()
+}
+
 fn paths(ui: &TestApp) -> usize {
     ui.commands()
         .iter()
@@ -184,7 +198,7 @@ fn a_radio_group_in_a_form_has_a_caption_reports_changes_and_resets() {
     let mut ui = TestApp::builder().mount(|| {
         form((radio_group(PLANS, plan)
             .label(plan_name)
-            .title("Plan")
+            .field_label("Plan")
             .on_change(record),))
         .state(state.clone())
     });
@@ -464,18 +478,6 @@ fn badges_and_count_pills_read_their_text_and_zero_has_no_pill() {
     let mut ui = TestApp::builder().mount(|| col![badge("Active").success(), count_pill(count)]);
     ui.expect_text("Active");
     ui.expect_text("3");
-    let fills = |ui: &TestApp| {
-        ui.commands()
-            .iter()
-            .filter_map(|c| match c {
-                RenderCommand::FillRoundedRect {
-                    brush: sagui::core::color::Brush::Solid(c),
-                    ..
-                } => Some(*c),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-    };
     let colors = Theme::indigo().colors;
     assert_eq!(fills(&ui), [colors.success_soft, colors.pill]);
     count.set(0);
@@ -535,4 +537,47 @@ fn sizes_come_from_the_theme() {
     assert_eq!(ui.by_test_id("badge").bounds().height(), 40.0);
     assert_eq!(ui.by_test_id("ring").bounds().height(), 75.0);
     assert_eq!(ui.by_test_id("bar").bounds().height(), 15.0);
+}
+
+#[test]
+fn stacked_radios_have_a_row_of_pitch_at_each_density() {
+    for (density, pitch) in [
+        (Density::Compact, 24.0),
+        (Density::Comfortable, 28.0),
+        (Density::Touch, 44.0),
+    ] {
+        let choice = signal("a");
+        let mut ui = TestApp::builder()
+            .theme(Theme::indigo().density(density))
+            .mount(move || radio_group(["a", "b"], choice).label(|item| item));
+        let mut top = |name| ui.by_role(Role::RadioButton).name(name).bounds().y0;
+        assert_eq!(top("b") - top("a"), pitch, "{density:?}");
+    }
+}
+
+#[test]
+fn a_latched_toggle_button_is_tinted_not_solid() {
+    let on = signal(true);
+    let ui = TestApp::new(toggle_button("Bold", on));
+    let colors = Theme::default().colors;
+    assert!(fills(&ui).contains(&colors.selection));
+    assert!(!fills(&ui).contains(&colors.accent));
+}
+
+#[test]
+fn a_repeat_button_is_neutral_unless_primary() {
+    let colors = Theme::default().colors;
+    let neutral = TestApp::new(repeat_button("Up"));
+    assert!(!fills(&neutral).contains(&colors.primary));
+    let main = TestApp::new(repeat_button("Up").primary());
+    assert!(fills(&main).contains(&colors.primary));
+}
+
+#[test]
+fn the_chosen_segment_has_no_accent_fill() {
+    let choice = signal("a");
+    let ui = TestApp::new(segmented(["a", "b"], choice).label(|item| item));
+    let colors = Theme::default().colors;
+    assert!(fills(&ui).contains(&colors.disabled_fill));
+    assert!(!fills(&ui).contains(&colors.accent));
 }

@@ -1,11 +1,12 @@
 //! [`Segmented`]: one typed value chosen from a strip of segments.
 
 use crate::radio::{ChoiceState, Choices, IntoOptions, Look, choice_methods, insert_choices};
+use sagui_core::color::Color;
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::NodeId;
 use sagui_core::reactive::Bind;
 use sagui_core::render::{Icon, PaintCx};
-use sagui_core::style::Theme;
+use sagui_core::style::{FontFamily, FontSpec, FontWeight, Theme};
 use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View};
 
 /// A strip of segments for one typed value, made by [`segmented`].
@@ -62,26 +63,44 @@ impl<T: Clone + PartialEq + Default + 'static> View for Segmented<T> {
 struct SegmentLook {
     /// Natural width of each segment.
     widths: Vec<f64>,
-    text_sizes: Vec<Size>,
+    /// Each text at its normal and at its chosen weight.
+    text_sizes: Vec<[Size; 2]>,
     /// Space between the outline and the segments.
     inset: f64,
 }
 
-/// Fill and ink of one segment.
-fn colors(
-    theme: &Theme,
-    selected: bool,
-    hovered: bool,
-    disabled: bool,
-) -> (Option<sagui_core::color::Color>, sagui_core::color::Color) {
+/// The colours of the strip and its segments.
+struct Palette {
+    track: Color,
+    /// The raised piece under the chosen segment, and its outline.
+    piece: Color,
+    piece_edge: Color,
+    hover: Color,
+}
+
+/// A recessed track with a lighter piece on it. In dark mode the two are taken
+/// further apart than `surface` and `disabled_fill`, which would sink the piece.
+fn palette(theme: &Theme) -> Palette {
     let c = theme.colors;
-    match () {
-        () if selected && disabled => (Some(c.disabled_fill), c.disabled_text),
-        () if selected => (Some(c.accent), c.on_accent),
-        () if disabled => (None, c.disabled_text),
-        () if hovered => (Some(c.hover), c.text),
-        () => (None, c.text),
+    if theme.dark {
+        Palette {
+            track: c.window,
+            piece: c.pressed,
+            piece_edge: c.field,
+            hover: c.hover,
+        }
+    } else {
+        Palette {
+            track: c.disabled_fill,
+            piece: c.surface,
+            piece_edge: c.hairline,
+            hover: c.pressed,
+        }
     }
+}
+
+fn font(weight: FontWeight) -> FontSpec {
+    FontSpec::new(FontFamily::System, weight)
 }
 
 impl Look for SegmentLook {
@@ -97,20 +116,24 @@ impl Look for SegmentLook {
         _constraints: BoxConstraints,
     ) -> Size {
         let theme = *cx.theme();
-        let font = f64::from(theme.typography.body.size);
+        let size = f64::from(theme.typography.body.size);
         let icon = f64::from(theme.metrics.icon_size);
         let padding = f64::from(theme.button.padding_x);
         self.inset = f64::from(theme.metrics.gap_label) * 0.5;
         self.text_sizes = state
             .labels
             .iter()
-            .map(|label| cx.measure_text(label, font))
+            .map(|label| {
+                [FontWeight::Normal, FontWeight::Semibold]
+                    .map(|weight| cx.measure_text_styled(label, size, &self::font(weight)))
+            })
             .collect();
+        // Room for the chosen weight, so choosing does not move the segments.
         self.widths = self
             .text_sizes
             .iter()
             .zip(&state.icons)
-            .map(|(text, glyph)| {
+            .map(|([_, text], glyph)| {
                 let mut width = text.width + padding * 2.0;
                 if glyph.is_some() {
                     width += icon;
@@ -148,25 +171,42 @@ impl Look for SegmentLook {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: &ChoiceState, flags: NodeFlags) {
         let theme = *cx.theme();
         let c = theme.colors;
+        let look = palette(&theme);
         let radius = theme.button.radius;
-        let font = f64::from(theme.typography.body.size);
+        let size = f64::from(theme.typography.body.size);
         let icon = f64::from(theme.metrics.icon_size);
         let disabled = flags.contains(NodeFlags::DISABLED);
         let frame = crate::chrome::rounded(bounds, radius);
-        cx.fill_rounded_rect(frame, c.surface);
-        cx.stroke_rounded_rect(frame, if disabled { c.hairline } else { c.field }, 1.0);
+        cx.fill_rounded_rect(frame, look.track);
+        cx.stroke_rounded_rect(frame, c.hairline, 1.0);
         let inner = (radius - self.inset as f32).max(0.0);
-        for (i, text) in self.text_sizes.iter().enumerate().take(state.len()) {
+        for (i, sizes) in self.text_sizes.iter().enumerate().take(state.len()) {
             let area = self.item_rect(bounds, i);
-            let (fill, ink) = colors(
-                &theme,
-                state.selected == Some(i),
-                state.hovered == Some(i),
-                disabled || state.disabled[i],
-            );
-            if let Some(fill) = fill {
-                cx.fill_rounded_rect(crate::chrome::rounded(area, inner), fill);
+            let selected = state.selected == Some(i);
+            let off = disabled || state.disabled[i];
+            if selected {
+                let piece = crate::chrome::rounded(area, inner);
+                cx.fill_rounded_rect(piece, look.piece);
+                cx.stroke_rounded_rect(piece, look.piece_edge, 1.0);
+                // The Windows look marks a choice with a short accent line.
+                if theme.row.accent_bar > 0.0 && !off {
+                    let height = f64::from(theme.button.focus_width);
+                    let x = area.center().x - icon * 0.5;
+                    let line = Rect::new(x, area.y1 - height, x + icon, area.y1);
+                    cx.fill_rounded_rect(
+                        crate::chrome::rounded(line, (height * 0.5) as f32),
+                        c.accent,
+                    );
+                }
+            } else if state.hovered == Some(i) && !off {
+                cx.fill_rounded_rect(crate::chrome::rounded(area, inner), look.hover);
             }
+            let ink = if off { c.disabled_text } else { c.text };
+            let (weight, text) = if selected {
+                (FontWeight::Semibold, sizes[1])
+            } else {
+                (FontWeight::Normal, sizes[0])
+            };
             let glyph = state.icons[i];
             let lead = match glyph {
                 Some(_) if text.width > 0.0 => icon + crate::button::gap(&theme),
@@ -179,8 +219,8 @@ impl Look for SegmentLook {
                     let y = area.center().y - icon * 0.5;
                     cx.draw_icon(glyph, Rect::new(x, y, x + icon, y + icon), ink);
                 }
-                let y = area.center().y - text.height * 0.5;
-                cx.draw_text(state.labels[i].clone(), Point::new(x + lead, y), font, ink);
+                let origin = Point::new(x + lead, area.center().y - text.height * 0.5);
+                cx.draw_text_styled(state.labels[i].clone(), origin, size, font(weight), ink);
             };
             if lead + text.width > area.width() + 0.5 {
                 cx.with_clip(area, paint);

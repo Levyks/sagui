@@ -8,6 +8,8 @@ use sagui_core::render::PaintCx;
 use sagui_core::tree::{
     CursorType, Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget,
 };
+use std::cell::Cell;
+use std::rc::Rc;
 
 pub struct CheckBox {
     modifiers: sagui_core::tree::Modifiers,
@@ -58,6 +60,8 @@ struct CheckBoxWidget {
     layout_changed: bool,
     text_size: Size,
     scale: f64,
+    /// Set while there is an error to show.
+    invalid: Rc<Cell<bool>>,
 }
 
 impl CheckBox {
@@ -83,6 +87,7 @@ impl View for CheckBox {
                 layout_changed: false,
                 text_size: Size::ZERO,
                 scale: 1.0,
+                invalid: Default::default(),
             };
             options.insert(tree, view.checked.clone(), view)
         };
@@ -184,8 +189,12 @@ impl Widget for CheckBoxWidget {
             disabled,
             state.contains(NodeFlags::HOVERED),
         );
+        let square = Rect::from_center_size(center, Size::new(box_size, box_size));
+        if self.invalid.get() && !disabled {
+            let outline = crate::chrome::rounded(square, theme.check.radius);
+            cx.stroke_rounded_rect(outline, theme.colors.danger, 1.0);
+        }
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
-            let square = Rect::from_center_size(center, Size::new(box_size, box_size));
             crate::chrome::focus_ring(cx, square, theme.check.radius);
         }
         let color = if disabled {
