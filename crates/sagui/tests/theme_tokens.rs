@@ -197,7 +197,7 @@ fn look(ui: &mut TestApp) -> BTreeSet<String> {
 type Case = (&'static str, Box<dyn Fn() -> BTreeSet<String>>);
 
 fn plain<V: View + 'static>(name: &'static str, view: impl Fn() -> V + 'static) -> Case {
-    (name, Box::new(move || look(&mut mount(|| view()))))
+    (name, Box::new(move || look(&mut mount(&view))))
 }
 
 /// A widget that shows more once it is used: a popup, a tooltip.
@@ -209,7 +209,7 @@ fn used<V: View + 'static>(
     (
         name,
         Box::new(move || {
-            let mut ui = mount(|| view());
+            let mut ui = mount(&view);
             let mut found = leaks(&ui);
             let closed = ui.commands().len();
             action(&mut ui);
