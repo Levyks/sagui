@@ -300,6 +300,7 @@ pub mod button;
 pub mod calendar;
 pub mod canvas;
 pub mod checkbox;
+mod clicks;
 mod collapse;
 pub mod colorpicker;
 pub mod custom_paint;

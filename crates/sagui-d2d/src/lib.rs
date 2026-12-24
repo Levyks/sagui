@@ -46,8 +46,6 @@ mod win32 {
     use windows::Win32::Graphics::Dxgi::Common::{
         DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
     };
-    #[cfg(all(test, feature = "conformance"))]
-    use windows::Win32::Graphics::Imaging::IWICBitmap;
     use windows::core::{HSTRING, Interface};
 
     #[inline]
@@ -263,8 +261,9 @@ mod win32 {
         dwrite: IDWriteFactory,
         hwnd: HWND,
         rt: Option<windows::Win32::Graphics::Direct2D::ID2D1RenderTarget>,
-        #[cfg(all(test, feature = "conformance"))]
-        capture: Option<IWICBitmap>,
+        /// The target of a renderer without a window.
+        #[cfg(feature = "offscreen")]
+        capture: Option<windows::Win32::Graphics::Imaging::IWICBitmap>,
         brush: Option<ID2D1SolidColorBrush>,
         default_family: String,
         language_tag: String,
@@ -307,7 +306,7 @@ mod win32 {
                 dwrite,
                 hwnd: HWND(hwnd as *mut _),
                 rt: None,
-                #[cfg(all(test, feature = "conformance"))]
+                #[cfg(feature = "offscreen")]
                 capture: None,
                 brush: None,
                 default_family: family.unwrap_or_else(|| "Segoe UI".to_owned()),
@@ -322,6 +321,32 @@ mod win32 {
             Ok(renderer)
         }
 
+        /// A renderer without a window, whose frames [`pixels_bgra`](Self::pixels_bgra)
+        /// reads back. Initializes COM on the calling thread if nothing has yet.
+        #[cfg(feature = "offscreen")]
+        pub fn offscreen(width: u32, height: u32, family: Option<String>) -> Result<Self, String> {
+            use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+            // Fails when the thread already has COM in the other mode, which works too.
+            let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            Self::with_default_family(0, width, height, family)
+        }
+
+        /// The last frame of an [`offscreen`](Self::offscreen) renderer, 4 bytes
+        /// a pixel with premultiplied alpha, rows from the top. Empty for a
+        /// renderer which has a window.
+        #[cfg(feature = "offscreen")]
+        pub fn pixels_bgra(&self) -> Vec<u8> {
+            let Some(bitmap) = &self.capture else {
+                return Vec::new();
+            };
+            let mut out = vec![0; self.width as usize * self.height as usize * 4];
+            let copied = unsafe { bitmap.CopyPixels(std::ptr::null(), self.width * 4, &mut out) };
+            if copied.is_err() {
+                out.clear();
+            }
+            out
+        }
+
         pub fn set_language_tag(&mut self, language_tag: &str) {
             if language_tag != self.language_tag {
                 self.language_tag = language_tag.to_owned();
@@ -333,19 +358,6 @@ mod win32 {
         pub(super) fn release_for_test(&mut self) {
             self.brush = None;
             self.rt = None;
-        }
-
-        #[cfg(all(test, feature = "conformance"))]
-        pub(super) fn capture_bgra(&self) -> Vec<u8> {
-            let mut out = vec![0; self.width as usize * self.height as usize * 4];
-            unsafe {
-                self.capture
-                    .as_ref()
-                    .unwrap()
-                    .CopyPixels(std::ptr::null(), self.width * 4, &mut out)
-                    .unwrap();
-            }
-            out
         }
 
         fn ensure_target(&mut self) -> Result<(), String> {
@@ -376,10 +388,10 @@ mod win32 {
                         .map_err(|e| format!("CreateHwndRenderTarget failed: {e}"))?;
                     Ok(rt.into())
                 };
-            #[cfg(all(test, feature = "conformance"))]
+            #[cfg(feature = "offscreen")]
             let rt = if self.hwnd.0.is_null() {
                 use windows::Win32::{Graphics::Imaging::*, System::Com::*};
-                // Test target: same draw code, deterministic, no window capture.
+                // The same draw code, into a bitmap which can be read back.
                 let imaging: IWICImagingFactory = unsafe {
                     CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
                 }
@@ -402,7 +414,7 @@ mod win32 {
             } else {
                 window_target()?
             };
-            #[cfg(not(all(test, feature = "conformance")))]
+            #[cfg(not(feature = "offscreen"))]
             let rt = window_target()?;
             unsafe {
                 rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -1155,3 +1167,34 @@ fn hidden_target_resizes_and_recovers_after_release() {
 mod conformance;
 #[cfg(all(windows, test, feature = "conformance"))]
 mod vectors;
+
+#[cfg(all(windows, test, feature = "offscreen"))]
+#[test]
+fn offscreen_frames_can_be_read_back_at_any_size() {
+    use sagui_core::{
+        color::Color,
+        geometry::Rect,
+        render::{Frame, FrameRenderer, RenderCommand, RenderList},
+    };
+    let mut scene = RenderList::new();
+    scene.push(RenderCommand::FillRect {
+        rect: Rect::new(0., 0., 4., 4.),
+        brush: Color::from_hex(0xff0000).into(),
+    });
+    let mut renderer = D2dRenderer::offscreen(16, 8, None).unwrap();
+    for (width, height) in [(16, 8), (32, 16)] {
+        let frame = Frame {
+            width,
+            height,
+            scale: 1.,
+            damage: None,
+            clear: Color::WHITE,
+            list: &scene,
+        };
+        renderer.render(frame).unwrap();
+        let pixels = renderer.pixels_bgra();
+        assert_eq!(pixels.len(), (width * height * 4) as usize);
+        assert_eq!(pixels[..4], [0, 0, 255, 255]);
+        assert_eq!(pixels[pixels.len() - 4..], [255, 255, 255, 255]);
+    }
+}

@@ -248,11 +248,10 @@ impl<'a> Cx<'a> {
         self.clipboard.set_text(text);
     }
 
-    /// Puts files on the clipboard, to be pasted in a file manager, a mail or a
-    /// chat. `false` if that could not be done, as in a browser, and for an empty
-    /// list.
-    pub fn clipboard_set_files(&mut self, paths: &[std::path::PathBuf]) -> bool {
-        !paths.is_empty() && self.clipboard.set_files(paths)
+    /// See [`Clipboard::as_any`].
+    #[doc(hidden)]
+    pub fn clipboard_any(&mut self) -> Option<&mut dyn std::any::Any> {
+        self.clipboard.as_any()
     }
 
     pub fn measure_text(&self, text: &str, font_size: f64) -> Size {
@@ -674,6 +673,13 @@ pub trait Widget: 'static {
     /// without moving it for input or accessibility. Only asked for when
     /// [`Widget::paint`] last called [`PaintCx::move_children`], and applied
     /// inside [`Widget::child_clip`].
+    /// How opaque the child at `index` is drawn, from 0 to 1, for a widget that
+    /// asked for [`PaintCx::move_and_fade_children`].
+    #[doc(hidden)]
+    fn child_paint_alpha(&self, _index: usize) -> f64 {
+        1.0
+    }
+
     fn child_paint_offset(&self, _index: usize) -> f64 {
         0.0
     }
@@ -997,6 +1003,8 @@ pub struct UiTree {
     pressed: Option<NodeId>,
     /// The last button pressed, until it is released.
     press: Option<press::Press>,
+    /// The press before, and the click it counted as.
+    last_click: Option<(press::Press, u8)>,
     /// Where the pointer was last seen.
     pointer: Point,
     /// The last [`Event::PointerMove`] was where the pointer already was.
@@ -1203,6 +1211,7 @@ impl UiTree {
             tab_back: false,
             pressed: None,
             press: None,
+            last_click: None,
             pointer: Point::ORIGIN,
             pointer_rested: false,
             drag: None,

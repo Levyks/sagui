@@ -142,6 +142,9 @@ impl RenderBackend {
 }
 
 pub(crate) enum WindowRenderer {
+    /// No renderer could be made. Every frame fails, which makes the host try
+    /// again.
+    Lost,
     #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
     Canvas {
         renderer: sagui_canvas::CanvasRenderer,
@@ -224,6 +227,10 @@ impl WindowRenderer {
             &font_bytes,
             language_tag,
         );
+        #[cfg(all(test, windows, feature = "sw", feature = "gdi"))]
+        if fault::creation_fails(backend) {
+            return None;
+        }
         match backend {
             #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
             RenderBackend::Canvas => {
@@ -352,6 +359,10 @@ impl WindowRenderer {
             list,
         };
         let _ = &timings;
+        #[cfg(all(test, windows, feature = "sw", feature = "gdi"))]
+        if fault::frame_fails(self) {
+            return Err(FrameError::Retry("injected"));
+        }
         match self {
             #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
             Self::Canvas { renderer } => renderer.render(frame)?,
@@ -474,10 +485,60 @@ impl WindowRenderer {
                 }
                 result?;
             }
-            // Without a variant there is nothing to draw, and no value to draw it on.
-            #[allow(unreachable_patterns)]
-            _ => {}
+            Self::Lost => return Err(FrameError::Failed("no renderer")),
         }
         Ok(())
+    }
+}
+
+/// Makes a backend fail on purpose, so that tests can lose a device. Not part
+/// of any build but the tests'.
+#[cfg(all(test, windows, feature = "sw", feature = "gdi"))]
+pub(crate) mod fault {
+    use super::{RenderBackend, WindowRenderer};
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    struct Faults {
+        creation: Vec<RenderBackend>,
+        /// How many more frames of a backend fail.
+        frames: Vec<(RenderBackend, u32)>,
+    }
+
+    thread_local!(static FAULTS: RefCell<Faults> = RefCell::default());
+
+    pub(crate) fn fail_creation(backend: RenderBackend) {
+        FAULTS.with_borrow_mut(|f| f.creation.push(backend));
+    }
+
+    /// `u32::MAX` frames is for good.
+    pub(crate) fn fail_frames(backend: RenderBackend, frames: u32) {
+        FAULTS.with_borrow_mut(|f| f.frames.push((backend, frames)));
+    }
+
+    pub(crate) fn clear() {
+        FAULTS.take();
+    }
+
+    pub(super) fn creation_fails(backend: RenderBackend) -> bool {
+        FAULTS.with_borrow(|f| f.creation.contains(&backend))
+    }
+
+    pub(super) fn frame_fails(renderer: &WindowRenderer) -> bool {
+        let backend = match renderer {
+            WindowRenderer::Software { .. } => RenderBackend::Software,
+            #[cfg(feature = "gdi")]
+            WindowRenderer::Gdi { .. } => RenderBackend::Gdi,
+            #[cfg(feature = "d2d")]
+            WindowRenderer::Direct2D { .. } => RenderBackend::Direct2D,
+            #[allow(unreachable_patterns)]
+            _ => return false,
+        };
+        FAULTS.with_borrow_mut(|f| {
+            let fault = f.frames.iter_mut().find(|(b, n)| *b == backend && *n > 0);
+            fault
+                .map(|(_, n)| *n -= u32::from(*n != u32::MAX))
+                .is_some()
+        })
     }
 }
