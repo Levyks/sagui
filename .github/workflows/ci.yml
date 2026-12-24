@@ -146,6 +146,9 @@ jobs:
       - run: cargo test -p sagui-winit --lib --features tray,dialogs,a11y,locale-pt-br
       - run: cargo test --features conformance -p sagui-d2d --lib
       - run: cargo test -p sagui-wgpu --lib
+      - name: Release size limits
+        shell: pwsh
+        run: ./scripts/check-size.ps1
 
   vulkan:
     name: wgpu / Linux software Vulkan
