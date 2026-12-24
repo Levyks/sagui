@@ -9,7 +9,8 @@ pub mod dialogs;
     feature = "sw",
     all(feature = "gdi", windows),
     all(feature = "d2d", windows),
-    feature = "wgpu"
+    feature = "wgpu",
+    all(feature = "canvas", target_arch = "wasm32"),
 ))]
 mod files;
 #[cfg(all(test, windows, feature = "sw"))]
@@ -18,28 +19,32 @@ mod hidden_windows;
     feature = "sw",
     all(feature = "gdi", windows),
     all(feature = "d2d", windows),
-    feature = "wgpu"
+    feature = "wgpu",
+    all(feature = "canvas", target_arch = "wasm32"),
 ))]
 mod input;
 #[cfg(any(
     feature = "sw",
     all(feature = "gdi", windows),
     all(feature = "d2d", windows),
-    feature = "wgpu"
+    feature = "wgpu",
+    all(feature = "canvas", target_arch = "wasm32"),
 ))]
 mod motion;
 #[cfg(any(
     feature = "sw",
     all(feature = "gdi", windows),
     all(feature = "d2d", windows),
-    feature = "wgpu"
+    feature = "wgpu",
+    all(feature = "canvas", target_arch = "wasm32"),
 ))]
 mod secondary;
 #[cfg(any(
     feature = "sw",
     all(feature = "gdi", windows),
     all(feature = "d2d", windows),
-    feature = "wgpu"
+    feature = "wgpu",
+    all(feature = "canvas", target_arch = "wasm32"),
 ))]
 mod today;
 #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
@@ -49,7 +54,8 @@ pub mod tray;
         feature = "sw",
         all(feature = "gdi", windows),
         all(feature = "d2d", windows),
-        feature = "wgpu"
+        feature = "wgpu",
+        all(feature = "canvas", target_arch = "wasm32"),
     ),
     windows
 ))]
@@ -63,7 +69,8 @@ use backend::{RenderFrameTimings, WindowRenderer};
         feature = "sw",
         all(feature = "gdi", windows),
         all(feature = "d2d", windows),
-        feature = "wgpu"
+        feature = "wgpu",
+        all(feature = "canvas", target_arch = "wasm32"),
     ),
     not(target_arch = "wasm32")
 ))]
@@ -72,7 +79,8 @@ use input::OsClipboard;
     feature = "sw",
     all(feature = "gdi", windows),
     all(feature = "d2d", windows),
-    feature = "wgpu"
+    feature = "wgpu",
+    all(feature = "canvas", target_arch = "wasm32"),
 ))]
 use input::{
     logical_point, map_ime, map_key, map_modifiers, map_mouse_button, map_touch_phase,
@@ -83,7 +91,8 @@ use input::{
         feature = "sw",
         all(feature = "gdi", windows),
         all(feature = "d2d", windows),
-        feature = "wgpu"
+        feature = "wgpu",
+        all(feature = "canvas", target_arch = "wasm32"),
     ),
     windows
 ))]
@@ -105,7 +114,8 @@ use sagui_core::tree::{ExternalPopupRequest, UiTree, WindowCommand};
     feature = "sw",
     all(feature = "gdi", windows),
     all(feature = "d2d", windows),
-    feature = "wgpu"
+    feature = "wgpu",
+    all(feature = "canvas", target_arch = "wasm32"),
 ))]
 use secondary::SecondaryWindow;
 use std::cell::Cell;
@@ -182,7 +192,8 @@ impl WinitPlatformHost {
     feature = "sw",
     all(feature = "gdi", windows),
     all(feature = "d2d", windows),
-    feature = "wgpu"
+    feature = "wgpu",
+    all(feature = "canvas", target_arch = "wasm32"),
 ))]
 impl PlatformHost for WinitPlatformHost {
     fn run(self, config: AppConfig, build_root: Option<RootBuilder>) {
@@ -229,7 +240,8 @@ impl PlatformHost for WinitPlatformHost {
     feature = "sw",
     all(feature = "gdi", windows),
     all(feature = "d2d", windows),
-    feature = "wgpu"
+    feature = "wgpu",
+    all(feature = "canvas", target_arch = "wasm32"),
 ))]
 struct TrayPopupWindow {
     schedule: FrameSchedule,
@@ -248,7 +260,8 @@ struct TrayPopupWindow {
     feature = "sw",
     all(feature = "gdi", windows),
     all(feature = "d2d", windows),
-    feature = "wgpu"
+    feature = "wgpu",
+    all(feature = "canvas", target_arch = "wasm32"),
 ))]
 pub(crate) struct WinitAppHandler {
     /// The app's choice, over the system setting.
@@ -263,6 +276,8 @@ pub(crate) struct WinitAppHandler {
     pub(crate) resolved_backend: Option<RenderBackend>,
     pub(crate) font_family: Option<String>,
     pub(crate) font_bytes: Option<Arc<[u8]>>,
+    #[cfg(target_arch = "wasm32")]
+    mount_id: Option<String>,
     title: String,
     title_signal: Option<ReadSignal<String>>,
     initial_size: Size,
@@ -324,7 +339,8 @@ pub(crate) struct WinitAppHandler {
         feature = "sw",
         all(feature = "gdi", windows),
         all(feature = "d2d", windows),
-        feature = "wgpu"
+        feature = "wgpu",
+        all(feature = "canvas", target_arch = "wasm32"),
     )
 ))]
 fn handle_auxiliary_a11y_event(
@@ -351,7 +367,8 @@ fn handle_auxiliary_a11y_event(
     feature = "sw",
     all(feature = "gdi", windows),
     all(feature = "d2d", windows),
-    feature = "wgpu"
+    feature = "wgpu",
+    all(feature = "canvas", target_arch = "wasm32"),
 ))]
 #[derive(Default)]
 struct FrameSchedule {
@@ -364,7 +381,8 @@ struct FrameSchedule {
     feature = "sw",
     all(feature = "gdi", windows),
     all(feature = "d2d", windows),
-    feature = "wgpu"
+    feature = "wgpu",
+    all(feature = "canvas", target_arch = "wasm32"),
 ))]
 impl FrameSchedule {
     fn reset(&mut self, tree: &mut UiTree, window: &Window, occluded: bool) {
@@ -423,7 +441,8 @@ impl FrameSchedule {
     feature = "sw",
     all(feature = "gdi", windows),
     all(feature = "d2d", windows),
-    feature = "wgpu"
+    feature = "wgpu",
+    all(feature = "canvas", target_arch = "wasm32"),
 ))]
 impl WinitAppHandler {
     fn new(
@@ -491,6 +510,8 @@ impl WinitAppHandler {
             resolved_backend: None,
             font_family: config.font_family,
             font_bytes: config.font_bytes,
+            #[cfg(target_arch = "wasm32")]
+            mount_id: config.mount_id,
             title: config.title,
             title_signal: config.title_signal,
             initial_size: config.size,
@@ -680,6 +701,11 @@ impl WinitAppHandler {
         self.touch.tick(&mut self.tree, elapsed);
         let animating = self.tree.tick_animations(elapsed) || self.touch.is_flinging();
         let tick_us = phase_start.elapsed().as_secs_f64() * 1e6;
+
+        if renderer.take_stale() {
+            self.tree.invalidate_all_layout();
+            self.tree.invalidate_all_paint();
+        }
 
         let phase_start = Instant::now();
         self.tree.set_dpi_scale(scale);
@@ -1146,7 +1172,8 @@ impl WinitAppHandler {
     feature = "sw",
     all(feature = "gdi", windows),
     all(feature = "d2d", windows),
-    feature = "wgpu"
+    feature = "wgpu",
+    all(feature = "canvas", target_arch = "wasm32"),
 ))]
 impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -1230,6 +1257,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         {
             use winit::platform::web::WindowExtWebSys;
             if let Some(canvas) = window.canvas() {
+                keep_page_still(&canvas);
                 let style = canvas.style();
                 // Otherwise the browser pans the page instead and cancels our touches.
                 let _ = style.set_property("touch-action", "none");
@@ -1237,7 +1265,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 let _ = style.set_property("height", &format!("{}px", self.initial_size.height));
                 if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
                     let host = doc
-                        .get_element_by_id("sagui-root")
+                        .get_element_by_id(self.mount_id.as_deref().unwrap_or("sagui-root"))
                         .or_else(|| doc.body().map(|b| b.into()));
                     if let Some(parent) = host {
                         let _ = parent.append_child(&canvas);
@@ -1890,7 +1918,8 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
     feature = "sw",
     all(feature = "gdi", windows),
     all(feature = "d2d", windows),
-    feature = "wgpu"
+    feature = "wgpu",
+    all(feature = "canvas", target_arch = "wasm32"),
 ))]
 impl WinitAppHandler {
     fn process_window_commands(&mut self, event_loop: &ActiveEventLoop) -> bool {
@@ -1915,7 +1944,8 @@ impl WinitAppHandler {
     feature = "sw",
     all(feature = "gdi", windows),
     all(feature = "d2d", windows),
-    feature = "wgpu"
+    feature = "wgpu",
+    all(feature = "canvas", target_arch = "wasm32"),
 ))]
 fn drain_window_commands(
     tree: &mut UiTree,
@@ -1968,6 +1998,22 @@ fn map_cursor_type(c: sagui_core::tree::CursorType) -> CursorIcon {
         CursorType::ResizeNWSE => CursorIcon::NwseResize,
         CursorType::Grab => CursorIcon::Grab,
         CursorType::Grabbing => CursorIcon::Grabbing,
+    }
+}
+
+/// winit focuses the canvas when it is pressed, and `focus()` scrolls the page
+/// to what it focuses. This canvas's own `focus` is told not to.
+#[cfg(target_arch = "wasm32")]
+fn keep_page_still(canvas: &web_sys::HtmlCanvasElement) {
+    use wasm_bindgen::JsCast;
+    let name = "focus".into();
+    let options = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&options, &"preventScroll".into(), &true.into());
+    if let Ok(focus) = js_sys::Reflect::get(canvas, &name) {
+        let still = focus
+            .unchecked_into::<js_sys::Function>()
+            .bind1(canvas, &options);
+        let _ = js_sys::Reflect::set(canvas, &name, &still);
     }
 }
 

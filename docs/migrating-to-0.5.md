@@ -39,8 +39,13 @@ For an application on 0.4.1. Read the checklist, then search [the table](#compil
 | `MenuItem::Action { … }` pattern | add `..`; new `danger`, and `icon` is an `ItemIcon` |
 | `number_input(…).on_change` | the closure takes the value's own type |
 | `PaneDisplayMode::Top` | removed, it did nothing; use `Auto` or `Left` |
+| `multi_line_text_box(…).language(…)`, `.line_numbers(…)` | [`code_box`](#code) |
 | `sagui_widgets::metrics` | `theme.metrics`, `theme.typography` |
 | `segmented_control`, `SegmentedControl` | [`segmented`](#segmented) |
+| `syntax_viewer`, `SyntaxViewer` | [`code_box`](#code) |
+| `SyntaxLanguage` | the constants of [`syntax`](#code), such as `syntax::JSON` |
+| `Token::len`, `Token::end()`, char positions | `Token` has `start` and `end`, in bytes within the line |
+| `tokenize(language, text)` | `Language::highlight(line, state, &mut tokens)`, one line at a time |
 | `Select::selection` | `.selected` |
 | `Table::column(title, f)` | `.columns([Column::computed(title, f)])` |
 | `Table::column_text(title, f)` | `.columns([Column::text(title, f)])` |
@@ -210,6 +215,8 @@ Create the queue once with `toasts()` and keep it in your application state: `To
 
 Toasts queue up, three at a time, and leave after 5 seconds, or `.duration(…)`. `.persistent()` keeps one until closed. A test that needs one gone advances the clock past that, as in `ui.advance_time(Duration::from_secs(6))`, or calls `Toasts::clear()`.
 
+`message.set(None)` becomes `messages.clear()`, or `messages.dismiss(toast)` for the one `show` or `success` returned.
+
 ## Segmented
 
 ```text
@@ -224,6 +231,58 @@ fn view_switch(period: Signal<usize>) -> impl View {
 ```
 
 The value is any `Clone + PartialEq + Default` type, not only a position. Without `.label(…)` the segments show no text.
+
+## Code
+
+`multi_line_text_box` is now a plain text field. Code, edited or only shown, is a `code_box`.
+
+```text
+syntax_viewer(source)
+```
+
+```rust
+fn viewer(source: Signal<String>) -> impl View {
+    // Read-only, because what a closure returns cannot be written back. The default
+    // language is now none, so name Rust.
+    code_box(move || source.get()).language(syntax::RUST)
+}
+```
+
+```text
+multi_line_text_box(source)
+    .language(SyntaxLanguage::Json)
+    .line_numbers(true)
+```
+
+```rust
+fn editor(source: Signal<String>) -> impl View {
+    // Line numbers are on unless you turn them off.
+    code_box(source).language(syntax::JSON)
+}
+```
+
+```text
+multi_line_text_box(source)
+    .language(SyntaxLanguage::Xml)
+    .read_only(true)
+```
+
+```rust
+fn read_only(source: Signal<String>) -> impl View {
+    code_box(source)
+        .language(syntax::XML)
+        .line_numbers(false)
+        .highlight_placeholders(true)
+        .read_only(true)
+}
+```
+
+What differs:
+
+- The default language is `syntax::PLAIN`. `syntax_viewer` defaulted to Rust.
+- `{{name}}` is coloured only with `.highlight_placeholders(true)`.
+- `.size(…)` and `.font_size(…)` take numbers. For a size that changes, use `.frame_width(…)` and `.frame_height(…)`.
+- A language is a value, and an application can write [its own](forms.md#your-own-language).
 
 ## Number input and validation
 
@@ -264,7 +323,8 @@ A rule may return any error that converts into `ValidationError`: a `&str`, a `S
 | Theme mode | | `.dark()` or `.light()` keeps that mode on any system; see [theming](theming.md#applying-it). Colour edits made with `configure` are lost when the mode changes. |
 | Number input | range 0 to 100; a value outside was shown clamped | no range; a value outside a range you set is shown as it is, with an error. `.clamp(true)` clamps. Thousands are grouped. |
 | Table cells | 8 DIP of padding on the left only | 8 on each side, so a column with a fixed width holds less text and may end in "…". Use `.auto_width()` or a wider `.width(…)`. |
-| Required fields | `Name *` | `Name (required)`, in the app's language |
+| Required fields | `Name *` | `Name (required)`, in the app's language. If you replace a validator of your own with `.required()`, the label gains the marker too (remove a ` *` you typed yourself) and the message becomes the locale's, so tests that expect your wording change. |
+| Empty `table` and `list` | nothing was drawn | "No items", in the app's language. Remove an overlay of your own, or pass it to `.empty(..)`. Tests that look for your sentence need `.empty(..)`. |
 | Tooltips | `.tooltip()` appeared at once as an inverted box | a card after 500 ms, at once on a neighbour; also the node's description |
 | Field buttons, colour field, calendar days | acted on press | act on release, like other buttons |
 | `select` | removing the chosen item cleared the selection | the key stays; check it still exists before using it. `list` and `table` still clear it. |
@@ -275,6 +335,7 @@ A rule may return any error that converts into `ValidationError`: a `&str`, a `S
 | Removed focus | Tab started again from the top | nothing is focused, and Tab goes on from where the control was |
 | Scrolling | | a `scroll_viewer` with nothing focusable inside is a Tab stop; arrows, Page keys, Home and End scroll it |
 | Closable tabs | | Delete closes the selected one |
+| Removing the selected tab | the first tab was selected | the tab that took its place is selected, or the last if it was at the end; a selection you set in the same update wins |
 | Popups | | Tab goes from the anchor into a popup that has something to focus; past its end the popup closes |
 | Tooltips on focus | pointer only | also shown when the control gets focus from the keyboard; Escape hides it |
 | Animation | | hover, switches, expanders and tree branches move. `App::reduced_motion(true)` stops it; Windows, macOS and the web follow the system. |
@@ -286,7 +347,7 @@ In tests:
 - A tooltip needs `advance_time(Duration::from_millis(500))` before it is visible.
 - Headless tests run with reduced motion; `TestApp::builder().reduced_motion(false)` to step through a transition.
 
-A custom `Locale` should translate the new messages too, among them the name of a splitter and the actions that move and resize (`SplitterName`, `MoveUp`, `MoveDown`, `MoveIntoAbove`, `MoveOut`, `MoveLeft`, `MoveRight`, `WidenColumn`, `NarrowColumn`).
+A custom `Locale` should translate the new messages too, among them the name of a splitter and the actions that move and resize (`SplitterName`, `MoveUp`, `MoveDown`, `MoveIntoAbove`, `MoveOut`, `MoveLeft`, `MoveRight`, `MoveToNextTabs`, `MoveToPreviousTabs`, `WidenColumn`, `NarrowColumn`).
 
 ## Worth adopting
 
@@ -296,6 +357,7 @@ A custom `Locale` should translate the new messages too, among them the name of 
 - `App::theme((light, dark))`, `Accent` and `.density(…)`: [theming](theming.md).
 - `select` with `.search()`, chips and groups; `table` with footers, editors, grouping and copy; `list` sections; `tree` checkboxes and filter: [data controls](data-controls.md), [tree](tree.md).
 - `remote(…)` sources with loading, empty and failed states.
+- `table(…).filter_text(query)` for a search box over a table, and `sagui::search::matches_words` for a filter of your own that matches the way the built-in searches do.
 - `dialog`, `toasts` with actions, `command_palette`: [popups](popups.md).
 - Drag and drop between views and from the file manager: [drag and drop](drag-and-drop.md).
 - `time_input`, `date_range_picker`, typed `date_picker` (optional `chrono` feature): [forms](forms.md).
@@ -496,6 +558,8 @@ fn changing_columns(
 ## `tree_view` to `tree`
 
 See [tree.md](tree.md) for checkboxes, filtering and icons.
+
+While `.filter(..)` or `.filter_text(..)` hides something, every branch above a match is open, however many matches there are. An app that opened branches itself only when the results were few has no equivalent. Replace your own empty text with `.empty(..)`. To open branches from their names use `.expand_on_click()`: writing `.expanded` from `.on_activate` does nothing while a filter is on.
 
 | Old | New |
 | --- | --- |

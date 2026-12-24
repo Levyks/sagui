@@ -1,5 +1,36 @@
 # Release notes
 
+## 0.5.0
+
+A new look and new data controls, with breaking changes. Read [Migrating from 0.4](docs/migrating-to-0.5.md) before upgrading.
+
+**New controls**
+
+- `select`: search that ignores case and accents, several choices as chips, groups, disabled items, items made from typed text, your own rows, and remote sources with paging, loading, errors and retry. `select_of` takes any type that implements `Choice`.
+- `table`: typed `Column` values, horizontal scrolling, pinned columns, editing in cells, check boxes, sorting by several columns, resizing, reordering, hiding, groups, totals, expandable rows, search, copying to a spreadsheet, and rows that load from a server.
+- `list` and `tree`: groups that close, check boxes, search, several selected rows, rows of different heights, connector lines, and drag to reorder with a keyboard equivalent.
+- `text_input(..).suggestions(..)`, `date_range_picker`, `time_input`, `range_slider`, `segmented`, `radio_group`, `badge`, `breadcrumbs`, `empty_state`, `skeleton`, `virtual_list`, `virtual_grid`, `form_field` and `command_palette`.
+- Drag and drop between views, and files dropped on a view with `drop_zone`.
+- `sagui-icons` (feature `icons`), an optional `chrono` conversion, and `sagui-webview`, which shows a web page inside a layout with the system's own engine on Windows, and in an `iframe` in the browser build. macOS is only compiled, never run. On Linux it offers to open the address in the system's browser.
+- The browser build can draw with the browser itself: feature `canvas`.
+
+**Look and behaviour**
+
+- `Theme::indigo()` is the default and `Theme::windows()` the Windows look, each in light and dark, with accent, corner and density options. Every control reads its colours, corners, sizes and text from the theme. `App::theme_mode` switches between system, light and dark while the app runs.
+- Hover, press, switches, tabs, expanders and tree branches move briefly. An idle window still does no work, and the reduced-motion setting is respected.
+- Every control works from the keyboard and through accessibility actions, and a test keeps it that way. Focus scrolls into view, and stays in place when the focused control goes away.
+- Dates, times and numbers follow the app's locale.
+
+**Breaking**
+
+- `combo_box`, `list_box`, `grid_view` and `tree_view` are gone: use `select`, `list`, `table` and `tree`. `segmented_control` is `segmented`.
+- The theme, table column, popup, toast and drag APIs changed. `number_input` takes any number type and has no default range. Validators return any error that converts, so `Err("..".into())` becomes `Err("..")`.
+- Tooltips wait 500 ms, required fields say so in words, and buttons inside fields act on release.
+
+**Tests**
+
+- `ui.select(..)` drives a select by name. `expect_text` fails when text is only painted and no semantic node carries it. Reduced motion is on by default.
+
 ## 0.4.1
 
 Fixes only. No public item was removed or renamed.

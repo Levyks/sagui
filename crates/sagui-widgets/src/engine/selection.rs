@@ -3,8 +3,8 @@ use super::{RowKeys, Rows};
 use sagui_core::reactive::Binding;
 use std::{collections::HashSet, hash::Hash};
 
-/// What `selected_many` of [`list`](crate::list), [`table`](crate::table) and
-/// [`tree`](crate::tree) can be bound to: a `Vec`, which keeps the keys in the
+/// What `selected_many` of [`list`](crate::list()), [`table`](crate::table()) and
+/// [`tree`](crate::tree()) can be bound to: a `Vec`, which keeps the keys in the
 /// order they were chosen, or a `HashSet`.
 pub trait SelectedKeys<K: 'static>: sealed::Keys<K> {}
 impl<K: 'static> SelectedKeys<K> for Vec<K> {}

@@ -1,6 +1,6 @@
 //! `select`: a field that opens a list of items, over the shared data engine.
 //!
-//! The items live in [`Shared`]; the field and the dropdown pane are not generic
+//! The items live in `Shared`; the field and the dropdown pane are not generic
 //! over them. Search, chips, "Select all" and custom items are reached through
 //! function pointers set by their builder methods, so a plain select does not
 //! link them.
@@ -489,7 +489,7 @@ struct Search<T> {
 }
 
 fn matcher<T: 'static>(label: Label<T>) -> Matcher<T> {
-    Rc::new(move |item, text| crate::fold::fold(&label(item)).contains(&crate::fold::fold(text)))
+    Rc::new(move |item, text| crate::fold::matches_words(&label(item), text))
 }
 
 /// The state of a [`Select`] that has no rules yet, so
@@ -867,7 +867,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     }
 
     /// A check that takes time, such as asking a server. See
-    /// [`TextInput::validate_async`](crate::TextInput::validate_async).
+    /// [`TextBox::validate_async`](crate::TextBox::validate_async).
     pub fn validate_async(
         mut self,
         check: impl Fn(&V, ValidationReply) + 'static,

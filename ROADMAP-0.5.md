@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 118/129 tasks. 0.4.1: 16/16, 0.5.0: 102/113 |
-| Next action | Curve regression in GDI and Direct2D, plain list size, web view, license generator; then B02 and the final checks. |
-| Last verified task | V13 |
+| Progress | 123/135 tasks. 0.4.1: 16/16, 0.5.0: 107/119 |
+| Next action | merge tabs, looks and the code box split together |
+| Last verified task | M12 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -60,6 +60,10 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24 / 0.5.0 | M02 M05 I09 N05 | tests/reorder_table.rs, reorder_list.rs, reorder_tree.rs, reorder_tabs.rs; tests/command_palette.rs; chrono feature tests; tests/theme_tokens.rs and theme_literals.rs. passed: 893 on 62fd8d5. | Reordering: grouped, remote and sliding cases are being tested. N05: exceptions listed in the test, plus the four old controls until M08. A resting pointer could make Enter run another command; fixed with tests. |
 | 2026-12-24 / 0.5.0 | M07 M08 M09 O14 | docs/migrating-to-0.5.md with tests/migration_05.rs; examples/orders (10 tests); guides use select. test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s on 31ec827. | Q02 answered by the default: the old controls are removed. The orders example found bugs and API gaps that are being fixed. M10 and M11 (native view slot, web view) added at the author's request; the proof is running. V13 waits for list groups. |
 | 2026-12-24 / 0.5.0 | V13 | tests/motion.rs, checkable_tree.rs, list.rs (sliding, folding, searching). passed: 1048 on 52e95c1. | List groups close only with .collapsible_groups(). A list without groups still pays about 7.5 KB for it: with the size work. |
+| 2026-12-24 / 0.5.0 | E03 | tests/access.rs (every exported control has a row or a stated reason), tests/focus_rules.rs. 1000 tests pass on 9464035. | Headless only: no real screen reader was tried. The tab overflow menu does not say which tab is current. |
+| 2026-12-24 / 0.5.0 | E06 | A copy of the license generator runs on 0.5: 12 files, +225 -304. Its tests pass except one that needs the real development key. | Its search matcher, registry theme, required validators and tree rebuilds are gone; one setting on search fields stays by design. Not tried by hand in a real window. |
+| 2026-12-24, be663aa | M10 M11 | native view slot and sagui-webview: 18 crate tests, 33 browser checks in Chrome and Firefox by the agent, real window on Direct2D and GDI after the merge | macOS compiled only, never run; Linux shows no pages |
+| 2026-12-24, ed19f96 | M12 | full check green with 1,706 tests; catalog checks pass in Chrome and Firefox with canvas and software after the merge | Safari not tried |
 
 ## Decisions already made
 
@@ -361,17 +365,23 @@ table(orders, |o| o.id)
 - [x] **M07** Prove that the new controls cover everything the old ones did, including column reordering, painters and row heights, with a table of old to new.
 - [x] **M08** Remove `combo_box`, `list_box`, `grid_view` and `tree_view`, subject to Q02. Two sets of data controls cost size, documentation and maintenance.
 - [x] **M09** Add an example that looks like a real product: remote table, filters, details, dialogs, saved layout. Test it without a window.
-- [ ] **M10** Add a general native view slot to the core: a widget that reserves a rectangle and reports its position, visible area, visibility and focus to the platform host, following layout, scrolling, DPI, hidden tabs, closed sections, resize and removal. Apps without one pay next to nothing. Asked for by the author on 2026-12-24.
-- [ ] **M11** Add an optional `sagui-webview` crate with `web_view(url)`, `.on_navigate` and `.on_message`, on the system engine and never a shipped one: Windows, macOS, the web build and Linux X11; on Wayland it opens the page in the browser. Overlapping popups stay usable, Tab goes in and out, and tests run without an engine. Start with a proof in a real Windows window on GDI and Direct2D and stop if it does not feel right. Say what was only compiled.
+- [x] **M10** Add a general native view slot to the core: a widget that reserves a rectangle and reports its position, visible area, visibility and focus to the platform host, following layout, scrolling, DPI, hidden tabs, closed sections, resize and removal. Apps without one pay next to nothing. Asked for by the author on 2026-12-24.
+- [x] **M11** Add an optional `sagui-webview` crate with `web_view(url)`, `.on_navigate` and `.on_message`, on the system engine and never a shipped one: Windows, macOS and the web build; on Linux it offers to open the page in the system's browser. (Changed on 2026-12-24: showing pages on Linux X11 needs GTK running inside the window's event loop and cannot be tried on the author's machine, so it is left for after 0.5.0.) Overlapping popups stay usable, Tab goes in and out, and tests run without an engine. Start with a proof in a real Windows window on GDI and Direct2D and stop if it does not feel right. Say what was only compiled.
+- [x] **M12** Add a Canvas 2D renderer for the browser build behind its own feature: the browser draws shapes, curves, gradients and text, with text measured in the same font. The software renderer stays as fallback and for pixel tests. Report download size and frame times against it, and which browsers were not tried. Asked for by the author on 2026-12-24.
+- [ ] **M13** Bring ordinary pages in GDI and Direct2D back to the drawing cost of 0.4.1. Icons, arrows and tree lines became paths in 0.5 and are rasterized on the CPU every frame: up to 17 ms more per frame for a tree with lines at 4K. Found by measurement on 2026-12-24.
+- [ ] **M14** Improve `MultiLineTextBox` (added by the author): right columns for tabs, CJK and emoji in code mode; undo that stores changes instead of copies of the text; work per edit in proportion to the edit; a handle to read and set the selection, insert, scroll to a line and make undoable changes; Redo in the menu. It stays a form field on a plain `String`.
+- [ ] **M15** Italic text (added by the author), in every renderer and text measurer, the browser included.
+- [ ] **M16** Move a tab from one tab strip to another (added by the author), for split groups, by dragging and with a keyboard equivalent.
+- [ ] **M17** Split a `code_box` out of `MultiLineTextBox` (hard requirement of the author, 2026-12-24). The text box becomes a plain field without languages or line numbers; `code_box` has highlighting, line numbers and `.read_only(true)`, and replaces `SyntaxViewer`. Both share one engine, and a plain text box does not link the highlighter. Languages are values (`.language(syntax::JSON)`), can change at runtime and can be defined by the app; `SyntaxLanguage` goes away and a language nobody names is not in the binary. `{{placeholder}}` colouring is opt-in. A full code editor stays out of 0.5.0.
 
 ### Verification and release
 
 - [ ] **E01** Rebuild the permissions, form and gallery examples to match the mockups. Compare against B01 at 100% and 125%, in light and dark, and have the author approve the pictures.
 - [x] **E02** Add a `select` example with local, multiple, grouped and slow remote sources, including failures. Test it without a window or a network.
-- [ ] **E03** Run every control by keyboard only and by accessibility actions only.
+- [x] **E03** Run every control by keyboard only and by accessibility actions only.
 - [ ] **E04** Run the full matrix: four backends, WASM in a browser, minimum Rust version, Linux and macOS builds, minimal and headless-only consumers.
 - [ ] **E05** Compare size, build time, idle work, memory (also after long scrolling) and input delay with 0.4.0. Explain any growth and meet the B03 limits.
-- [ ] **E06** Migrate the license generator, or a copy, to 0.5.0. Record every workaround still needed and fix or schedule each one.
+- [x] **E06** Migrate the license generator, or a copy, to 0.5.0. Record every workaround still needed and fix or schedule each one.
 - [ ] **E07** Write the 0.4 → 0.5 migration guide with compiled before and after examples, including every removed control. Update all guides and the web catalog.
 - [ ] **E08** Review open boxes and exceptions, check the packages in dependency order, set versions and tag locally. Pushing and publishing need the author's yes.
 

@@ -1860,8 +1860,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
         self
     }
 
-    /// Shows the items whose [`label`](Self::label) contains `text`, ignoring
-    /// case and accents, and marks what matched. A new text scrolls to the top,
+    /// Shows the items whose [`label`](Self::label) has every word of `text`,
+    /// in any order, ignoring case and accents, and marks a match. A new text scrolls to the top,
     /// empty text shows everything, and [`filter`](Self::filter) still applies.
     /// While there is text, closed groups show their matches, and they close
     /// again after. With a remote source the text is sent to the loader as
@@ -1941,7 +1941,7 @@ fn list_search<T: 'static, K: Clone + Eq + Hash + 'static>(
     let label = data.label.clone();
     engine.set_matcher(Some(Rc::new(move |item: &T, text: &str| {
         let label = label.as_ref().map_or_else(String::new, |label| label(item));
-        crate::fold::fold(&label).contains(&crate::fold::fold(text))
+        crate::fold::matches_words(&label, text)
     })));
     engine.set_narrowing();
     let query = signal(String::new());

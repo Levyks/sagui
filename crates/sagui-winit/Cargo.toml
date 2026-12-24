@@ -23,6 +23,7 @@ locale-fr-fr = ["sagui-core/locale-fr-fr"]
 locale-ja-jp = ["sagui-core/locale-ja-jp"]
 locale-zh-cn = ["sagui-core/locale-zh-cn"]
 sw = ["dep:sagui-sw"]
+canvas = ["dep:sagui-canvas"]
 gdi = ["dep:sagui-gdi"]
 d2d = ["dep:sagui-d2d"]
 wgpu = ["dep:sagui-wgpu"]
@@ -56,5 +57,7 @@ objc2-app-kit = { version = "0.2.2", default-features = false, features = ["NSAc
 windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+sagui-canvas = { workspace = true, optional = true }
+js-sys = "0.3"
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = ["CanvasRenderingContext2d", "ContextAttributes2d", "CssStyleDeclaration", "Document", "Element", "HtmlCanvasElement", "HtmlElement", "ImageData", "MediaQueryList", "Window"] }

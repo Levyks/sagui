@@ -143,6 +143,11 @@ impl NativeEvents {
         self.send(NativeEvent::Changed);
     }
 
+    /// Drops the view and attaches the content again, as the cover's retry does.
+    pub fn retry(&self) {
+        self.send(NativeEvent::Retry);
+    }
+
     /// The view took the keyboard by itself, such as by a click in it.
     pub fn focused(&self) {
         self.send(NativeEvent::Focused);

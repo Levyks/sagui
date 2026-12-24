@@ -386,6 +386,8 @@ pub(crate) mod actions {
     pub(crate) const WIDEN: i32 = 7;
     pub(crate) const NARROW: i32 = 8;
     pub(crate) const CLOSE: i32 = 9;
+    pub(crate) const NEXT_STRIP: i32 = 10;
+    pub(crate) const PREVIOUS_STRIP: i32 = 11;
 
     pub(crate) fn offer(node: &mut Node, id: i32, name: &str) {
         let mut all = node.custom_actions().to_vec();

@@ -13,6 +13,9 @@ use sagui_core::render::{Frame, FrameError, FrameRenderer};
 /// Selects which rendering backend `WinitPlatformHost` uses for windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RenderBackend {
+    /// The browser's Canvas 2D context (`sagui-canvas`), with its fonts and text shaping.
+    #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
+    Canvas,
     /// CPU software renderer (`tiny-skia` + `swash` + `softbuffer`).
     #[cfg(feature = "sw")]
     Software,
@@ -36,6 +39,10 @@ impl RenderBackend {
     /// render when the OS offers something hardware-accelerated.
     #[allow(unreachable_code)]
     pub fn default_backend() -> Option<Self> {
+        #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
+        {
+            return Some(Self::Canvas);
+        }
         #[cfg(all(feature = "d2d", windows))]
         {
             return Some(Self::Direct2D);
@@ -62,6 +69,8 @@ impl RenderBackend {
     /// tries each in turn and sticks with the first that initializes.
     pub fn fallback_chain() -> Vec<Self> {
         [
+            #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
+            Self::Canvas,
             #[cfg(all(feature = "d2d", windows))]
             Self::Direct2D,
             #[cfg(all(feature = "gdi", windows))]
@@ -76,6 +85,8 @@ impl RenderBackend {
 
     pub fn name(self) -> &'static str {
         match self {
+            #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
+            Self::Canvas => "canvas",
             #[cfg(feature = "sw")]
             Self::Software => "sw",
             #[cfg(all(feature = "gdi", windows))]
@@ -95,6 +106,11 @@ impl RenderBackend {
     ) -> Box<dyn TextMeasurer> {
         let _ = (font_family, &font_bytes);
         match self {
+            #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
+            Self::Canvas => Box::new(sagui_canvas::CanvasTextMeasurer::new(
+                font_family,
+                font_bytes.as_deref(),
+            )),
             #[cfg(feature = "sw")]
             Self::Software => {
                 let font = font_bytes
@@ -118,6 +134,10 @@ impl RenderBackend {
 }
 
 pub(crate) enum WindowRenderer {
+    #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
+    Canvas {
+        renderer: sagui_canvas::CanvasRenderer,
+    },
     #[cfg(feature = "sw")]
     Software {
         renderer: Box<sagui_sw::SoftwareRenderer>,
@@ -197,6 +217,14 @@ impl WindowRenderer {
             language_tag,
         );
         match backend {
+            #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
+            RenderBackend::Canvas => {
+                use winit::platform::web::WindowExtWebSys;
+                let canvas = window.canvas()?;
+                let renderer =
+                    sagui_canvas::CanvasRenderer::new(canvas, move || window.request_redraw())?;
+                Some(Self::Canvas { renderer })
+            }
             #[cfg(feature = "sw")]
             RenderBackend::Software => {
                 #[cfg(not(target_arch = "wasm32"))]
@@ -266,6 +294,17 @@ impl WindowRenderer {
         }
     }
 
+    /// Whether fonts or the target changed by themselves, so that the next frame
+    /// must be laid out and painted from scratch.
+    pub(crate) fn take_stale(&mut self) -> bool {
+        match self {
+            #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
+            Self::Canvas { renderer } => renderer.take_stale(),
+            #[allow(unreachable_patterns)]
+            _ => false,
+        }
+    }
+
     pub(crate) fn set_language_tag(&mut self, language_tag: Option<&str>) {
         #[cfg(all(feature = "d2d", windows))]
         match self {
@@ -299,6 +338,8 @@ impl WindowRenderer {
         };
         let _ = &timings;
         match self {
+            #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
+            Self::Canvas { renderer } => renderer.render(frame)?,
             #[cfg(feature = "sw")]
             Self::Software {
                 renderer,

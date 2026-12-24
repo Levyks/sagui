@@ -169,14 +169,13 @@ Annotated, runnable references — `cargo run --example <name>`:
 | `localization` | live language switching (needs `--features locale-pt-br`) |
 | `reactivity` | memos, validated signals, keyed collections |
 | `xml_editor` | `MultiLineTextBox` with XML + `{{placeholder}}` highlighting, word wrap, horizontal scrolling, and a read-only selectable view |
-| `gallery` | the full widget catalog, backend switching, snapshot mode |
-| `parity_showcase` | gradients, adorners, busy indicators, DevTools overlay |
+| `gallery` | every control on a few pages (needs `--features icons`) |
 | `custom_chrome` | borderless windows, drag areas, window commands |
 | `tray` | system tray menus (needs `--features tray`) |
 | `bench` / `bench_app` | frame-time benchmark / the comparison application |
 | `snapshot` | offscreen deterministic rendering |
 
-Backend selection, e.g. the gallery: `cargo run --release -p sagui --features gdi,wgpu --example gallery -- --backend wgpu`
+Backend selection, e.g. the gallery: `cargo run --release -p sagui --features icons,gdi,wgpu --example gallery -- --backend wgpu`
 
 ## Inspiration
 

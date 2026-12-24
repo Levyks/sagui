@@ -350,6 +350,8 @@ struct TextBlockWidget {
     muted: bool,
     padding: Insets,
     line_height: f64,
+    /// The height the text engine gives one line of glyphs.
+    glyph_height: f64,
     source: TextBlock,
     raw_text: String,
     display_text: String,
@@ -386,6 +388,7 @@ impl View for TextBlock {
                     muted: false,
                     padding: Insets::ZERO,
                     line_height: 0.0,
+                    glyph_height: 0.0,
                     source: self,
                     raw_text: String::new(),
                     display_text: String::new(),
@@ -484,6 +487,9 @@ impl Widget for TextBlockWidget {
         } else {
             self.font_size * 1.38
         };
+        self.glyph_height = cx
+            .measure_text_styled("Ag", self.font_size, &self.font)
+            .height;
         let max_width = (constraints.max.width - self.padding.x_value()).max(0.0);
         let measure = |s: &str| cx.measure_text_styled(s, self.font_size, &self.font).width;
         self.cached_lines = wrap_lines(&self.display_text, max_width, self.wrapping, &measure)
@@ -516,8 +522,8 @@ impl Widget for TextBlockWidget {
         let theme = cx.theme();
         let col = text_color(theme, self.color, self.source.tone, self.muted);
         let line_h = self.line_height;
-        // Centre the glyphs in a line box taller than the font needs.
-        let leading = ((line_h - self.font_size * 1.38) * 0.5).max(0.0);
+        // Centred as `label` and the table centre theirs, so that they line up.
+        let leading = (line_h - self.glyph_height) * 0.5;
 
         if self.selected_all {
             let sel_bg = theme.colors.accent.with_alpha(60);
@@ -728,6 +734,8 @@ struct MarkupTextBlockWidget {
     font_size: f64,
     layout_changed: bool,
     run_rects: Vec<(usize, Rect)>,
+    /// How far down each run is drawn to reach the shared baseline.
+    drops: Vec<f64>,
 }
 
 impl MarkupTextBlock {
@@ -754,6 +762,7 @@ impl View for MarkupTextBlock {
                     font_size: 0.0,
                     layout_changed: false,
                     run_rects: Vec::new(),
+                    drops: Vec::new(),
                 },
                 SmallVec::new(),
             )
@@ -797,6 +806,18 @@ impl Widget for MarkupTextBlockWidget {
         let mut used_w = 0.0_f64;
         self.run_rects.clear();
 
+        // Runs share the lowest baseline among their fonts.
+        let baselines: Vec<Option<f64>> = self
+            .runs
+            .iter()
+            .map(|run| cx.text_baseline(self.font_size, &run.font))
+            .collect();
+        let shared = baselines.iter().flatten().copied().fold(0.0, f64::max);
+        self.drops = baselines
+            .iter()
+            .map(|own| own.map_or(0.0, |own| shared - own))
+            .collect();
+
         for (idx, run) in self.runs.iter().enumerate() {
             let sz = cx.measure_text_styled(&run.text, self.font_size, &run.font);
             if x > 0.0 && x + sz.width > max_w {
@@ -829,7 +850,14 @@ impl Widget for MarkupTextBlockWidget {
                     theme.colors.text
                 }
             });
-            cx.draw_text_styled(run.text.clone(), pos, self.font_size, run.font.clone(), col);
+            let drop = self.drops.get(idx).copied().unwrap_or(0.0);
+            cx.draw_text_styled(
+                run.text.clone(),
+                Point::new(pos.x, pos.y + drop),
+                self.font_size,
+                run.font.clone(),
+                col,
+            );
             if run.underline {
                 let uy = pos.y + self.font_size + 1.5;
                 cx.draw_line(

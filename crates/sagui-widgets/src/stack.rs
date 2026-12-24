@@ -5,7 +5,9 @@ use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
 use sagui_core::style::Alignment;
-use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, ViewTuple, Widget};
+use sagui_core::tree::{
+    NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, ViewTuple, Widget,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Orientation {
@@ -326,11 +328,14 @@ impl<C: ViewTuple> Layers<C> {
 impl<C: ViewTuple> View for Layers<C> {
     fn build(self, tree: &mut UiTree) -> NodeId {
         let ids = self.children.build_all(tree);
-        let id = tree.insert_widget(LayerPanel, ids);
+        let id = tree.insert_widget(LayerPanel::default(), ids);
         self.modifiers.apply(tree, id)
     }
 }
-struct LayerPanel;
+#[derive(Default)]
+struct LayerPanel {
+    sizes: Vec<Size>,
+}
 impl Widget for LayerPanel {
     fn measure(
         &mut self,
@@ -339,12 +344,105 @@ impl Widget for LayerPanel {
         c: BoxConstraints,
     ) -> Size {
         let mut size = Size::ZERO;
+        self.sizes.clear();
         for &child in children {
             let child = cx.measure_child(child, BoxConstraints::loose(c.max));
+            self.sizes.push(child);
             size.width = size.width.max(child.width);
             size.height = size.height.max(child.height);
         }
         c.constrain(size)
+    }
+    /// Every child gets the whole area, except along an axis it is aligned on,
+    /// where it keeps its own size and takes that side.
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        let place = |align, start: f64, end: f64, own: f64| {
+            let own = own.min(end - start);
+            match align {
+                Alignment::Stretch => (start, end),
+                Alignment::Start => (start, start + own),
+                Alignment::Center => {
+                    let from = start + (end - start - own) * 0.5;
+                    (from, from + own)
+                }
+                Alignment::End => (end - own, end),
+            }
+        };
+        for (index, &child) in children.iter().enumerate() {
+            let own = self.sizes.get(index).copied().unwrap_or(Size::ZERO);
+            let (h, v) = cx.alignment(child);
+            let (x0, x1) = place(h, bounds.x0, bounds.x1, own.width);
+            let (y0, y1) = place(v, bounds.y0, bounds.y1, own.height);
+            cx.arrange_child(child, Rect::new(x0, y0, x1, y1));
+        }
+    }
+    fn paint(&self, _: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {}
+    fn hit_test_visible(&self) -> bool {
+        false
+    }
+}
+
+/// Puts `padding` around `child`, for a container that has no insets of its own.
+pub(crate) fn padded(
+    tree: &mut UiTree,
+    child: NodeId,
+    padding: Option<ReactiveProp<Insets>>,
+    fill: bool,
+) -> NodeId {
+    let Some(source) = padding else {
+        return child;
+    };
+    let inset = Inset {
+        source,
+        padding: Insets::ZERO,
+        fill,
+    };
+    tree.insert_widget(inset, smallvec::smallvec![child])
+}
+
+struct Inset {
+    source: ReactiveProp<Insets>,
+    padding: Insets,
+    fill: bool,
+}
+impl Widget for Inset {
+    fn prefers_fill_width(&self) -> bool {
+        self.fill
+    }
+    fn reactive_invalidation(&self) -> ReactiveInvalidation {
+        ReactiveInvalidation::Layout
+    }
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        reactive::track_reads(|| self.source.update(&mut self.padding))
+    }
+    fn measure(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        children: &[NodeId],
+        c: BoxConstraints,
+    ) -> Size {
+        let (w, h) = (self.padding.x_value(), self.padding.y_value());
+        let less = |size: Size| Size::new((size.width - w).max(0.0), (size.height - h).max(0.0));
+        let inner = BoxConstraints {
+            min: less(c.min),
+            max: less(c.max),
+        };
+        let size = cx.measure_child(children[0], inner);
+        c.constrain(Size::new(size.width + w, size.height + h))
+    }
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        let p = self.padding;
+        let x0 = bounds.x0 + p.x0;
+        let y0 = bounds.y0 + p.y0;
+        cx.arrange_child(
+            children[0],
+            Rect::new(
+                x0,
+                y0,
+                (bounds.x1 - p.x1).max(x0),
+                (bounds.y1 - p.y1).max(y0),
+            ),
+        );
     }
     fn paint(&self, _: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {}
     fn hit_test_visible(&self) -> bool {

@@ -10,6 +10,7 @@ use crate::engine::Status;
 use crate::scroll::{Reveal, ScrollLink, Scrollbar, ScrollbarOutcome, reveal_offset};
 use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::{
+    color::Color,
     event::{Event, Propagation},
     geometry::{BoxConstraints, Point, Rect, Size},
     id::{NodeId, SignalId},
@@ -164,6 +165,9 @@ pub(crate) struct Shown {
 }
 
 pub(crate) const DETAIL: usize = usize::MAX;
+
+/// Draws a line of a cell in its own way. `false` to draw it as usual.
+pub(crate) type Highlight = Rc<dyn Fn(&mut PaintCx<'_>, &str, Point, f64, Color) -> bool>;
 
 /// Everything but the model, the plugins and the realized cells.
 pub(crate) struct Core {
@@ -573,6 +577,8 @@ pub(crate) struct Inner {
     anchor: Option<(u64, f64)>,
     reanchor: bool,
     pub slots: Slots,
+    /// Set by a search, to mark what it found.
+    pub highlight: Option<Highlight>,
     slot_view: Option<(SlotState, NodeId)>,
     pub vbar: Scrollbar,
     pub hbar: Scrollbar,
@@ -599,6 +605,7 @@ impl Inner {
             anchor: None,
             reanchor: false,
             slots,
+            highlight: None,
             slot_view: None,
             vbar: Scrollbar::default(),
             hbar: Scrollbar::horizontal(),

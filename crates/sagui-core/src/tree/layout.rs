@@ -5,6 +5,35 @@ use crate::geometry::{BoxConstraints, Point, Rect, Size};
 use crate::id::NodeId;
 use crate::reactive;
 
+/// The range of sizes a node's content may take along one axis: measure lays it out
+/// within it and arrange gives it the upper end, so the two cannot disagree.
+///
+/// `floor` and `room` are the least and the most the parent allows, margins taken off.
+/// A fixed or maximum size wins over `floor`, a minimum wins over both, and nothing is
+/// larger than `room`: content that does not fit then shows up as overflow.
+#[inline]
+pub(super) fn resolve_axis(
+    floor: f64,
+    room: f64,
+    fixed: Option<f64>,
+    min: Option<f64>,
+    max: Option<f64>,
+) -> (f64, f64) {
+    let mut most = fixed.unwrap_or(room);
+    if let Some(max) = max {
+        most = most.min(max);
+    }
+    if let Some(min) = min {
+        most = most.max(min);
+    }
+    most = most.min(room);
+    let least = match fixed {
+        Some(_) => most,
+        None => floor.max(min.unwrap_or(0.0)).min(most),
+    };
+    (least, most)
+}
+
 impl UiTree {
     /// Measures the root node's natural desired size under loose `max` constraints.
     pub fn measure_desired(&mut self, max: Size) -> Size {
@@ -27,7 +56,7 @@ impl UiTree {
         // Writes after this point belong to the next frame so measure, arrange,
         // paint, hit testing, and accessibility all use one coherent snapshot.
         self.frozen_reactive_epoch = Some(reactive::current_epoch());
-        if !self.needs_layout {
+        if !self.needs_layout && self.reveal_focus.is_none() {
             self.diagnostics
                 .record_layout(layout_start.elapsed().as_secs_f64() * 1000.0, false);
             return;
@@ -44,6 +73,9 @@ impl UiTree {
                 layout_start = web_time::Instant::now();
                 self.layout_pass(viewport);
             }
+        }
+        if let Some(id) = self.reveal_focus.take() {
+            self.reveal_focused(viewport, id);
         }
         if let Some(root) = self.root {
             // Overflow diagnostics (sagui addition — MewUI has no equivalent): count
@@ -119,6 +151,56 @@ impl UiTree {
             .record_layout(layout_start.elapsed().as_secs_f64() * 1000.0, true);
     }
 
+    /// Scrolls every area around the focused `id` to show it, innermost first,
+    /// laying out between them so that each sees where the last one left it.
+    fn reveal_focused(&mut self, viewport: Size, id: NodeId) {
+        /// Room kept around the control, if the area has it to spare.
+        const MARGIN: f64 = 8.0;
+        fn inside(view: (f64, f64), span: (f64, f64)) -> bool {
+            span.0 >= view.0 - 0.5 && span.1 <= view.1 + 0.5
+        }
+        /// What to ask for along one axis: a span already inside stays put.
+        fn wanted(view: (f64, f64), span: (f64, f64)) -> (f64, f64) {
+            if inside(view, span) {
+                return span;
+            }
+            let room = (view.1 - view.0) - (span.1 - span.0);
+            // Too big to fit: its start is what shows.
+            let margin = if room < 0.0 {
+                0.0
+            } else {
+                MARGIN.min(room / 2.0)
+            };
+            (span.0 - margin, span.1 + margin)
+        }
+        if self.focused != Some(id) {
+            return;
+        }
+        let mut child = id;
+        while let Some(parent) = self.nodes.get(child).and_then(|n| n.parent) {
+            child = parent;
+            let at = self.nodes[id].bounds;
+            let node = &mut self.nodes[parent];
+            let view = node.bounds;
+            let (across, down) = ((view.x0, view.x1), (view.y0, view.y1));
+            if inside(across, (at.x0, at.x1)) && inside(down, (at.y0, at.y1)) {
+                continue;
+            }
+            let x = wanted(across, (at.x0, at.x1));
+            let y = wanted(down, (at.y0, at.y1));
+            let target = Rect::new(x.0, y.0, x.1, y.1);
+            if node
+                .widget
+                .as_mut()
+                .is_some_and(|w| w.scroll_to_rect(view, target))
+            {
+                self.mark_layout_dirty(parent);
+                self.mark_node_paint_dirty(parent);
+                self.layout_pass(viewport);
+            }
+        }
+    }
+
     /// Measures and arranges the root and the popup overlays once.
     fn layout_pass(&mut self, viewport: Size) {
         if let Some(root) = self.root {
@@ -181,43 +263,23 @@ impl UiTree {
 
         let mh = margin.x_value();
         let mv = margin.y_value();
-        let mut inner_min_w = (constraints.min.width - mh).max(0.0);
-        let mut inner_min_h = (constraints.min.height - mv).max(0.0);
-        let mut inner_max_w = (constraints.max.width - mh).max(0.0);
-        let mut inner_max_h = (constraints.max.height - mv).max(0.0);
-
-        if let Some(mw) = min_w {
-            inner_min_w = inner_min_w.max(mw);
-        }
-        if let Some(mh_v) = min_h {
-            inner_min_h = inner_min_h.max(mh_v);
-        }
-        if let Some(xw) = max_w {
-            inner_max_w = inner_max_w.min(xw);
-        }
-        if let Some(xh) = max_h {
-            inner_max_h = inner_max_h.min(xh);
-        }
-        if let Some(fw) = width {
-            let clamped = fw.clamp(inner_min_w.min(inner_max_w), inner_max_w.max(fw));
-            inner_min_w = clamped;
-            inner_max_w = clamped;
-        }
-        if let Some(fh) = height {
-            let clamped = fh.clamp(inner_min_h.min(inner_max_h), inner_max_h.max(fh));
-            inner_min_h = clamped;
-            inner_max_h = clamped;
-        }
-        if inner_min_w > inner_max_w {
-            inner_max_w = inner_min_w;
-        }
-        if inner_min_h > inner_max_h {
-            inner_max_h = inner_min_h;
-        }
-
+        let (min_width, max_width) = resolve_axis(
+            (constraints.min.width - mh).max(0.0),
+            (constraints.max.width - mh).max(0.0),
+            width,
+            min_w,
+            max_w,
+        );
+        let (min_height, max_height) = resolve_axis(
+            (constraints.min.height - mv).max(0.0),
+            (constraints.max.height - mv).max(0.0),
+            height,
+            min_h,
+            max_h,
+        );
         let inner_constraints = BoxConstraints::new(
-            Size::new(inner_min_w, inner_min_h),
-            Size::new(inner_max_w, inner_max_h),
+            Size::new(min_width, min_height),
+            Size::new(max_width, max_height),
         );
 
         let size = {
@@ -265,24 +327,22 @@ impl UiTree {
                 (bounds.x1 - m.x1).max(bounds.x0 + m.x0),
                 (bounds.y1 - m.y1).max(bounds.y0 + m.y0),
             );
-            let mut target_w = node.props.width.unwrap_or(avail.width()).min(avail.width());
-            let mut target_h = node
-                .props
-                .height
-                .unwrap_or(avail.height())
-                .min(avail.height());
-            if let Some(xw) = node.props.max_width {
-                target_w = target_w.min(xw);
-            }
-            if let Some(xh) = node.props.max_height {
-                target_h = target_h.min(xh);
-            }
-            if let Some(mw) = node.props.min_width {
-                target_w = target_w.max(mw).min(avail.width());
-            }
-            if let Some(mh_v) = node.props.min_height {
-                target_h = target_h.max(mh_v).min(avail.height());
-            }
+            // The slot is both what the parent wants filled and all the room there is.
+            let p = &node.props;
+            let (_, target_w) = resolve_axis(
+                avail.width(),
+                avail.width(),
+                p.width,
+                p.min_width,
+                p.max_width,
+            );
+            let (_, target_h) = resolve_axis(
+                avail.height(),
+                avail.height(),
+                p.height,
+                p.min_height,
+                p.max_height,
+            );
 
             let x0 = match node.props.h_align {
                 crate::style::Alignment::Start | crate::style::Alignment::Stretch => avail.x0,

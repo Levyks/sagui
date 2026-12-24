@@ -80,6 +80,8 @@ pub struct NewWindowRequest {
 /// Deferred structural actions queued through `Cx` during event dispatch.
 pub enum PendingAction {
     Focus(Option<NodeId>),
+    /// Scroll the focused node into view, however it got the focus.
+    Reveal(NodeId),
     OpenPopup(Box<PopupRequest>),
     ClosePopup {
         target: Option<PopupHandle>,
@@ -199,6 +201,14 @@ impl<'a> Cx<'a> {
 
     pub fn focus(&mut self, id: NodeId) {
         self.pending_actions.push(PendingAction::Focus(Some(id)));
+    }
+
+    /// [`focus`](Self::focus), and every scroll area around `id` scrolls to show it
+    /// even if the focus did not move by keyboard. For a jump the user did not aim,
+    /// such as to the first field a form refuses.
+    pub fn focus_and_reveal(&mut self, id: NodeId) {
+        self.focus(id);
+        self.pending_actions.push(PendingAction::Reveal(id));
     }
 
     pub fn clear_focus(&mut self) {
@@ -332,6 +342,12 @@ impl<'a> TreeLayoutCx<'a> {
                 .fill_width
                 .unwrap_or_else(|| node.widget.as_ref().is_some_and(|w| w.prefers_fill_width()))
     }
+    /// The child's `h_align` and `v_align`, for a panel that places children by
+    /// their own alignment.
+    pub fn alignment(&self, child: NodeId) -> (crate::style::Alignment, crate::style::Alignment) {
+        let props = &self.tree.nodes[child].props;
+        (props.h_align, props.v_align)
+    }
     pub fn flex_limits(&self, child: NodeId, vertical: bool) -> (f64, f64) {
         let p = &self.tree.nodes[child].props;
         let (min, max, fixed, margin) = if vertical {
@@ -339,11 +355,8 @@ impl<'a> TreeLayoutCx<'a> {
         } else {
             (p.min_width, p.max_width, p.width, p.margin.x_value())
         };
-        let lower = fixed.or(min).unwrap_or(0.) + margin;
-        (
-            lower,
-            (fixed.or(max).unwrap_or(f64::INFINITY) + margin).max(lower),
-        )
+        let (lower, upper) = layout::resolve_axis(0., f64::INFINITY, fixed, min, max);
+        (lower + margin, upper + margin)
     }
 
     /// Whether the child contributes to layout, including gaps between siblings.
@@ -413,6 +426,11 @@ impl<'a> TreeLayoutCx<'a> {
         self.tree
             .text_measurer
             .measure_text_styled(text, font_size, font)
+    }
+
+    /// Where text of this font has its baseline, see [`TextMeasurer::baseline`].
+    pub fn text_baseline(&self, font_size: f64, font: &crate::style::FontSpec) -> Option<f64> {
+        self.tree.text_measurer.baseline(font_size, font)
     }
 
     pub fn dpi_scale(&self) -> f64 {
@@ -867,6 +885,8 @@ pub struct UiTree {
     #[cfg(feature = "a11y")]
     announcement: Option<(u32, String)>,
     focused: Option<NodeId>,
+    /// Focused, and to be scrolled into view by the next layout.
+    reveal_focus: Option<NodeId>,
     /// The focused node and everything that owns it, as of the last focus move.
     focus_chain: SmallVec<[NodeId; 16]>,
     /// Stack of `(scope_root, previous_focus)` for modal/toolbar focus scopes.
@@ -1059,6 +1079,7 @@ impl UiTree {
             #[cfg(feature = "a11y")]
             announcement: None,
             focused: None,
+            reveal_focus: None,
             focus_chain: SmallVec::new(),
             focus_scopes: Vec::new(),
             focus_place: None,
@@ -1758,6 +1779,8 @@ impl UiTree {
         }
 
         self.focused = target;
+        // A control reached without the pointer may be scrolled out of sight.
+        self.reveal_focus = target.filter(|_| keyboard_visible);
         if let Some(new) = target {
             if let Some(node) = self.nodes.get_mut(new) {
                 node.flags.insert(NodeFlags::FOCUSED);
@@ -1886,6 +1909,8 @@ impl UiTree {
             self.covered_focus = None;
             if self.focused.is_none() && self.can_interact(id) {
                 self.set_focus_inner(Some(id), visible);
+                // Given back, not moved: the view stays where the user left it.
+                self.reveal_focus = None;
             }
         }
         if let Some(layer) = self.popups {

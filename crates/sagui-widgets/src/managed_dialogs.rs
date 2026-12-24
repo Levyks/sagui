@@ -173,32 +173,36 @@ where
             .label(|name| name)
             .selected(by_name(entries, selected));
 
-        card(
-            vstack((
-                label(title).heading(),
-                text_box(current_path)
-                    .width(places_width + gap + list_width)
-                    .localized_placeholder(Message::FilePath),
-                hstack((
-                    places.size(places_width, rows),
-                    files.size(list_width, rows),
-                ))
-                .spacing(gap),
-                dialog_buttons((
-                    localized_button(Message::FileCancel).on_click_with(move |cx| on_cancel(cx)),
-                    localized_button(Message::FileOpen)
-                        .primary()
-                        .on_click_with(move |cx| {
-                            let chosen = selected
-                                .get()
-                                .and_then(|idx| entries.with(|v| v.get(idx).cloned()));
-                            on_confirm(cx, chosen);
-                        }),
-                )),
+        // Inside a dialog the dialog is the surface and takes the title's name.
+        let in_dialog = crate::dialog::name_dialog(&title);
+        let body = vstack((
+            label(title).heading(),
+            text_box(current_path).localized_placeholder(Message::FilePath),
+            hstack((
+                places.size(places_width, rows),
+                // The file list gives way first in a narrow window.
+                files.height(rows).flex(1).max_size(list_width, rows),
             ))
             .spacing(gap),
-        )
-        .build(tree)
+            dialog_buttons((
+                localized_button(Message::FileCancel).on_click_with(move |cx| on_cancel(cx)),
+                localized_button(Message::FileOpen)
+                    .primary()
+                    .on_click_with(move |cx| {
+                        let chosen = selected
+                            .get()
+                            .and_then(|idx| entries.with(|v| v.get(idx).cloned()));
+                        on_confirm(cx, chosen);
+                    }),
+            )),
+        ))
+        .spacing(gap)
+        .align(sagui_core::style::Alignment::Stretch);
+        if in_dialog {
+            body.build(tree)
+        } else {
+            card(body).build(tree)
+        }
     }
 }
 
