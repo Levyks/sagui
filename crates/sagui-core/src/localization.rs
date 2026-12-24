@@ -21,10 +21,12 @@ pub enum Message {
     Undo,
     Delete,
     SelectAll,
+    /// Shown by an input's `required()` rule.
+    Required,
 }
 
 impl Message {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -40,6 +42,7 @@ impl Message {
         Self::Undo,
         Self::Delete,
         Self::SelectAll,
+        Self::Required,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -49,6 +52,7 @@ impl Message {
             Self::Undo => Some("Undo"),
             Self::Delete => Some("Delete"),
             Self::SelectAll => Some("Select all"),
+            Self::Required => Some("This field is required"),
             _ => None,
         }
     }
@@ -291,6 +295,7 @@ pub mod packs {
                 (Undo, "Undo"),
                 (Delete, "Delete"),
                 (SelectAll, "Select all"),
+                (Required, "This field is required"),
                 (PasswordShow, "Show"),
                 (PasswordHide, "Hide"),
                 (FileHome, "Home"),
@@ -348,6 +353,7 @@ pub mod packs {
                 (Undo, "Desfazer"),
                 (Delete, "Excluir"),
                 (SelectAll, "Selecionar tudo"),
+                (Required, "Este campo é obrigatório"),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Início"),
@@ -405,6 +411,7 @@ pub mod packs {
                 (Undo, "Deshacer"),
                 (Delete, "Eliminar"),
                 (SelectAll, "Seleccionar todo"),
+                (Required, "Este campo es obligatorio"),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Inicio"),
@@ -451,6 +458,7 @@ pub mod packs {
                 (Undo, "撤销"),
                 (Delete, "删除"),
                 (SelectAll, "全选"),
+                (Required, "此字段为必填项"),
                 (PasswordShow, "显示"),
                 (PasswordHide, "隐藏"),
                 (FileHome, "主目录"),
@@ -507,6 +515,7 @@ pub mod packs {
                 (Undo, "Rückgängig"),
                 (Delete, "Löschen"),
                 (SelectAll, "Alles auswählen"),
+                (Required, "Dieses Feld ist erforderlich"),
                 (PasswordShow, "Anzeigen"),
                 (PasswordHide, "Ausblenden"),
                 (FileHome, "Persönlicher Ordner"),
@@ -563,6 +572,7 @@ pub mod packs {
                 (Undo, "Annuler"),
                 (Delete, "Supprimer"),
                 (SelectAll, "Tout sélectionner"),
+                (Required, "Ce champ est obligatoire"),
                 (PasswordShow, "Afficher"),
                 (PasswordHide, "Masquer"),
                 (FileHome, "Dossier personnel"),
@@ -609,6 +619,7 @@ pub mod packs {
                 (Undo, "元に戻す"),
                 (Delete, "削除"),
                 (SelectAll, "すべて選択"),
+                (Required, "この項目は必須です"),
                 (PasswordShow, "表示"),
                 (PasswordHide, "非表示"),
                 (FileHome, "ホーム"),

@@ -37,6 +37,11 @@ pub struct NumericUpDown {
 
 /// Numeric input with plus/minus buttons, typing, Up/Down/PageUp/PageDown and mouse wheel.
 ///
+/// **The range is 0 to 100 unless [`range`](NumericUpDown::range) says otherwise.** A bound
+/// value outside it, such as a year or a port number, is shown clamped, while the binding
+/// keeps the original value until the user steps or types. Set a range for any number that
+/// is not a percentage.
+///
 /// A typed number is applied while typing if it is within the range. Enter or leaving the
 /// field clamps it to the range and formats it; text that is not a number is discarded.
 pub fn numeric_up_down(value: impl Bind<f64>) -> NumericUpDown {
@@ -54,6 +59,8 @@ pub fn numeric_up_down(value: impl Bind<f64>) -> NumericUpDown {
 
 impl NumericUpDown {
     crate::form::input_methods!(f64);
+    /// Smallest and largest value the field accepts. The default is 0 to 100. A maximum
+    /// below the minimum counts as the minimum.
     pub fn range(mut self, min: impl IntoReactive<f64>, max: impl IntoReactive<f64>) -> Self {
         self.min = min.into_reactive();
         self.max = max.into_reactive();
