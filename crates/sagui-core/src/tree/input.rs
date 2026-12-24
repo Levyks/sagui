@@ -145,7 +145,10 @@ impl UiTree {
                 self.hide_tooltip();
                 // Clicking outside open popups dismisses them first, from the top
                 // down to the one under the pointer.
-                if self.dismiss_popups_outside(pos) {
+                if self
+                    .popups
+                    .is_some_and(|layer| (layer.dismiss_outside)(self, pos))
+                {
                     self.cancel_pointer_capture();
                     return;
                 }
@@ -268,7 +271,7 @@ impl UiTree {
     }
 
     fn route_key(&mut self, event: &Event, key: Key, modifiers: Modifiers) {
-        if key == Key::Escape && self.escape_popup() {
+        if key == Key::Escape && self.popups.is_some_and(|layer| (layer.escape)(self)) {
             return;
         }
         let chord = crate::command::KeyChord::new(key, modifiers);
@@ -277,7 +280,9 @@ impl UiTree {
         {
             return;
         }
-        let (mut handled, inside_popup) = self.popup_key(key, modifiers);
+        let (mut handled, inside_popup) = self
+            .popups
+            .map_or((false, false), |layer| (layer.key)(self, key, modifiers));
         if !handled {
             // Explicit command bindings win. Otherwise choose the first
             // eligible owner in this focus scope, preferring the focused one.

@@ -14,7 +14,7 @@ pub use overlay::{
     Align, Anchor, CloseReason, Dismiss, ExternalPopupRequest, PopupBuilder, PopupFocus,
     PopupHandle, PopupOptions, PopupRequest, Side,
 };
-use overlay::{Interaction, Overlay};
+use overlay::{Interaction, Overlay, PopupLayer};
 pub use paint::TextRun;
 pub use tooltip::{Tooltip, TooltipPlacement};
 pub mod props;
@@ -694,6 +694,8 @@ pub struct UiTree {
     root: Option<NodeId>,
     overlays: Vec<Overlay>,
     external_popups: bool,
+    /// Set by the first popup asked for.
+    popups: Option<&'static PopupLayer>,
     external_popup_requests: Vec<ExternalPopupRequest>,
     /// Popups waiting for their owner to join the tree.
     queued_popups: Vec<PopupRequest>,
@@ -851,6 +853,7 @@ impl UiTree {
             root: None,
             overlays: Vec::new(),
             external_popups: false,
+            popups: None,
             external_popup_requests: Vec::new(),
             queued_popups: Vec::new(),
             in_key_event: false,
@@ -1516,7 +1519,9 @@ impl UiTree {
         if self.focused.is_some_and(|id| !self.can_interact(id)) {
             self.set_focus(None);
         }
-        self.close_orphaned_popups();
+        if let Some(layer) = self.popups {
+            (layer.close_orphaned)(self);
+        }
         self.check_tooltip();
     }
 
@@ -1524,7 +1529,10 @@ impl UiTree {
     pub fn process_reactive_updates(&mut self) {
         for _ in 0..100 {
             self.process_reactive_pass();
-            if self.last_reactive_epoch == reactive::current_epoch() && !self.flush_popups() {
+            // Popups are only mounted once the signals have settled.
+            if self.last_reactive_epoch == reactive::current_epoch()
+                && !self.popups.is_some_and(|layer| (layer.flush)(self))
+            {
                 return;
             }
         }

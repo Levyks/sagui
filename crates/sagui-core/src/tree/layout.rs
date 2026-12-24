@@ -110,7 +110,9 @@ impl UiTree {
         }
 
         // Only the painted pass decides that an anchor is scrolled out of sight.
-        self.close_clipped_popups();
+        if let Some(layer) = self.popups {
+            (layer.close_clipped)(self);
+        }
         // A request from the second pass is served by the next frame.
         self.needs_layout = std::mem::take(&mut self.second_pass);
         self.diagnostics
@@ -125,7 +127,9 @@ impl UiTree {
             self.arrange_node(root, Rect::from_origin_size(Point::ORIGIN, viewport));
         }
 
-        self.layout_popups(viewport);
+        if let Some(layer) = self.popups {
+            (layer.layout)(self, viewport);
+        }
     }
 
     /// Whether a change since the last arrange reached the root of the tree or a popup.
