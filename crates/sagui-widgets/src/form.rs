@@ -14,8 +14,8 @@ use sagui_core::{
     localization::{Localization, Message},
     platform::UiDispatcher,
     reactive::{
-        self, Bind, Binding, Effect, IntoReactive, ReactiveProp, RwSignal, ValidationError,
-        on_cleanup, signal,
+        self, Bind, Binding, Effect, IntoReactive, ReactiveProp, ReadSignal, RwSignal,
+        ValidationError, on_cleanup, signal,
     },
     render::PaintCx,
     style::{FontFamily, FontSpec},
@@ -480,6 +480,7 @@ pub fn form_field<T: Clone + PartialEq + 'static, V: View>(
         modifiers: Default::default(),
         options: InputOptions {
             custom: true,
+            report: Some(signal(false)),
             // What a custom control looks like is unknown, so it gets the message
             // only and no outline.
             invalid: Some(Rc::default()),
@@ -496,6 +497,14 @@ impl<T: Clone + PartialEq + 'static, V: View> FormControl<T, V> {
     common_height!();
     common_size!();
     field_methods!(T);
+    /// Whether an error is on show under the control, to style it with. A rule
+    /// that fails before the user has touched the field does not count yet.
+    pub fn invalid(&self) -> ReadSignal<bool> {
+        self.options
+            .report
+            .expect("form_field makes it")
+            .read_only()
+    }
     /// Marks the field as required and shows the localized message while
     /// `missing` returns true.
     pub fn required_when(mut self, missing: impl Fn(&T) -> bool + 'static) -> Self {
@@ -561,6 +570,8 @@ pub(crate) struct InputOptions<T> {
     pub error: Option<ReactiveProp<Option<ValidationError>>>,
     /// Text under the editor, at the end of the line: a character count.
     pub counter: Option<TextSource>,
+    /// Follows whether an error is on show, for whoever styles a control.
+    pub report: Option<RwSignal<bool>>,
     /// Set by widgets that show the error themselves: editors in their frame,
     /// choice controls in their box. The flag says whether an error is on show,
     /// and without it an outline is painted around the whole control.
@@ -584,6 +595,7 @@ impl<T> Default for InputOptions<T> {
             required: false,
             error: None,
             counter: None,
+            report: None,
             invalid: None,
             custom: false,
             focus: None,
@@ -1013,6 +1025,12 @@ impl<T: Clone + PartialEq, W: Widget> InputControl<T, W> {
         self.pending = pending;
         self.failure = failure;
         self.message = message;
+        if let Some(report) = self.options.report {
+            let invalid = self.message.is_some();
+            if reactive::untracked(|| report.get()) != invalid {
+                report.set(invalid);
+            }
+        }
         if let Some(flag) = &self.options.invalid {
             flag.set(self.message.is_some());
         }

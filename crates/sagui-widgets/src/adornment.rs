@@ -4,8 +4,9 @@
 //! decorative one bubbles to the editor.
 
 use crate::label::{IntoTextSource, TextSource};
+use crate::text_edit::Refocus;
 use rustc_hash::FxHashSet;
-use sagui_core::event::{Event, MouseButton, Propagation};
+use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
@@ -15,6 +16,7 @@ use sagui_core::tree::{
     AnyView, CursorType, Cx, NodeFlags, TreeLayoutCx, UiTree, View, ViewExt, Widget,
 };
 use smallvec::SmallVec;
+use std::rc::Rc;
 
 enum Item {
     View(AnyView),
@@ -302,12 +304,14 @@ pub(crate) enum ButtonFace {
     Reveal(RwSignal<bool>),
 }
 
-/// The built-in button inside a field. It is not a tab stop and leaves the focus
-/// on the editor.
+/// The built-in button inside a field. A press leaves the focus on the editor.
+/// Show/Hide is also a tab stop; Clear is not.
 pub(crate) struct FieldButton {
     face: ButtonFace,
     visible: ReactiveProp<bool>,
     press: Box<dyn Fn()>,
+    /// Makes the button a tab stop.
+    pub refocus: Option<Rc<Refocus>>,
 }
 
 impl FieldButton {
@@ -316,6 +320,7 @@ impl FieldButton {
             face,
             visible: ReactiveProp::Static(true),
             press: Box::new(press),
+            refocus: None,
         }
     }
     pub fn shown_when(mut self, visible: impl IntoReactive<bool>) -> Self {
@@ -366,6 +371,13 @@ impl Widget for FieldButtonWidget {
     fn cursor(&self) -> Option<CursorType> {
         Some(CursorType::Pointer)
     }
+    fn initial_flags(&self) -> NodeFlags {
+        if self.button.refocus.is_some() {
+            NodeFlags::FOCUSABLE
+        } else {
+            NodeFlags::empty()
+        }
+    }
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         reactive::track_reads(|| match self.button.face {
             ButtonFace::Clear => false,
@@ -403,6 +415,13 @@ impl Widget for FieldButtonWidget {
         let text = theme.typography.caption;
         let icon = f64::from(theme.metrics.icon_size);
         let disabled = state.contains(NodeFlags::DISABLED);
+        if state.contains(NodeFlags::FOCUS_VISIBLE) {
+            cx.stroke_rounded_rect(
+                crate::chrome::rounded(bounds, radius),
+                c.focus_ring,
+                f64::from(theme.button.focus_width),
+            );
+        }
         if state.contains(NodeFlags::PRESSED) {
             cx.fill_rounded_rect(crate::chrome::rounded(bounds, radius), c.pressed);
         } else if state.contains(NodeFlags::HOVERED) {
@@ -433,13 +452,25 @@ impl Widget for FieldButtonWidget {
         cx: &mut Cx<'_>,
         event: &Event,
         bounds: Rect,
-        _state: NodeFlags,
+        state: NodeFlags,
     ) -> Propagation {
         match *event {
+            Event::KeyDown {
+                key: Key::Enter | Key::Space,
+                modifiers,
+            } if modifiers.is_empty() && state.contains(NodeFlags::FOCUSED) => {
+                (self.button.press)();
+                cx.request_paint();
+                Propagation::Stop
+            }
             Event::PointerDown {
                 button: MouseButton::Left,
                 ..
             } => {
+                if let Some(refocus) = &self.button.refocus {
+                    refocus.back.set(Some(!refocus.just_left.get()));
+                    cx.focus(refocus.editor.get());
+                }
                 cx.request_paint();
                 Propagation::Stop
             }

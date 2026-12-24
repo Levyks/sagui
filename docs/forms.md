@@ -78,7 +78,9 @@ Text, password and number fields take views at both ends: `.start(view)`, `.end(
 - `.accept(|c| c.is_ascii_digit())` drops other characters, typed or pasted.
 - `.mask("000.000.000-00")` on a text input shows the literals and binds only what was typed. `0` is a digit, `A` a letter and `*` either. Validate the raw value to reject incomplete input.
 
-A multiline editor takes `.max_length(n)`, `.show_count()` and `.rows(min, max)`, which makes it grow with its text and scroll beyond `max` rows.
+A multiline editor takes `.max_length(n)`, `.show_count()` and `.rows(min, max)`, which makes it grow with its text and scroll beyond `max` rows. It wraps long lines, unless it has a `.language(..)` or line numbers; `.word_wrap(..)` decides either way.
+
+The Show button of a password input is a tab stop; the clear button is not. A read-only field has a quieter outline and no clear or step buttons.
 
 ```rust
 let cpf = signal(String::new());
@@ -129,14 +131,24 @@ text_input(name)
 
 `form_field(value, view)` gives any control a label, hint, rules and a place in the form. `value` is what the control edits: the form validates it, tracks `dirty()` and restores it on `reset()`. A failed rule shows its message under the control; no outline is drawn around it. On a failed submission the focus goes to the control's root, or to the node given with `.focus_target(..)`.
 
+`.invalid()` is a signal that says whether an error is on show, to style the control with. The control is built before the field, so give it a signal of its own and fill that one from the field:
+
 ```rust
 use sagui::prelude::*;
 
 fn rating(stars: Signal<u8>) -> impl View {
+    let wrong = signal(false);
+    let count = text(move || format!("{} stars", stars.get())).color(move || {
+        let colors = Theme::default().colors;
+        if wrong.get() { colors.danger } else { colors.text }
+    });
     let add = button("Add a star").on_click(move || stars.update(|n| *n += 1));
-    form_field(stars, add)
+    let field = form_field(stars, row![count, add].gap(8))
         .label("Rating")
-        .required_when(|n| *n == 0)
+        .required_when(|n| *n == 0);
+    let invalid = field.invalid();
+    Effect::new(move || wrong.set(invalid.get()));
+    field
 }
 ```
 
