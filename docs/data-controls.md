@@ -103,7 +103,7 @@ fn orders(rows: Signal<Vec<Order>>, open: Signal<Option<u64>>) -> impl View {
 }
 ```
 
-**Columns.** `text` borrows from the item, `computed` takes a `String`, `number` aligns to the end and sorts by value, `view` builds any view and `check` is the selection box. A view cell has nothing to sort, copy or find by text until you give it `.sort_key`, `.sort_by` or `.as_text`. Titles can be signals. Give a column an `.id` when its title can change, because saved widths, order and sort use it.
+**Columns.** `text` borrows from the item, `computed` takes a `String`, `number` aligns to the end, sorts by value and groups thousands the way the language does (use `.format` for years and ids), `view` builds any view and `check` is the selection box. A view cell has nothing to sort, copy or find by text until you give it `.sort_key`, `.sort_by` or `.as_text`. Titles can be signals. Give a column an `.id` when its title can change, because saved widths, order and sort use it.
 
 **Sizes.** Columns share the width (`.flex`), or take `.width`, or `.auto_width()` from the header and the rows on screen, within `.min_width` and `.max_width`. When they do not fit, the table scrolls sideways; `.pin(Side::Left)` and `.pin(Side::Right)` keep a column in place. Drag a divider to resize and double click it to fit the content.
 
@@ -115,7 +115,7 @@ fn orders(rows: Signal<Vec<Order>>, open: Signal<Option<u64>>) -> impl View {
 
 **Selection.** `.selected` for one key, `.selected_many` for a set, or `.selection` for a `TableSelection` that can say "everything that matches, except these", which is what Ctrl+A means on a remote source.
 
-**Remote data.** Give `remote(..)` instead of a signal. The table asks for the rows on screen, shows placeholders and passes the sort in the query. `.sortable(true)` turns sorting on for a column the server sorts. `.loading`, `.empty` and `.error` replace the built-in states. Column footers add up only the rows that are loaded.
+**Remote data.** Give `remote(..)` instead of a signal. The table asks for the rows on screen, shows placeholders and passes the sort in the query. `.sortable(true)` turns sorting on for a column the server sorts. `.loading`, `.empty` and `.failed` replace the built-in states. Column footers add up only the rows that are loaded.
 
 **More.** `.row_heights` for rows of different heights, `.wrap()` for wrapped text, `.detail(..)` for a view that opens under a row, `.group_by(..)` for folding groups with totals, `.disabled_if`, `.row_lines()`, `.cell_navigation()` for a cell cursor, and `.scroll_handle(..)` to read or move the position and to reach a key.
 

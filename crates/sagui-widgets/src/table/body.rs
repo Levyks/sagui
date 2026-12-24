@@ -126,8 +126,10 @@ fn row_line(table: &Inner, cx: &mut PaintCx<'_>, shown: &Shown, row: usize, stat
             },
         );
     }
-    if core.cursor_is(shown.token) && state.contains(NodeFlags::FOCUS_VISIBLE)
-        || core.cell_navigation && focused && core.cursor_is(shown.token)
+    // One cursor at a time: not while it is up in the header.
+    if core.header_cursor.is_none()
+        && core.cursor_is(shown.token)
+        && (state.contains(NodeFlags::FOCUS_VISIBLE) || core.cell_navigation && focused)
     {
         let width = f64::from(theme.button.focus_width);
         let ring = if core.cell_navigation {
