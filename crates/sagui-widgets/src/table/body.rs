@@ -101,7 +101,8 @@ fn row_line(table: &Inner, cx: &mut PaintCx<'_>, shown: &Shown, row: usize, stat
                 } else {
                     CheckState::Unchecked
                 };
-                crate::chrome::check_box(cx, center, check, !enabled, hovered);
+                let disabled = !enabled || state.contains(NodeFlags::DISABLED);
+                crate::chrome::check_box(cx, center, check, disabled, hovered);
             }),
             Kind::Expander => cx.with_clip(clip, |cx| {
                 let open = shown.token.is_some_and(|t| core.expanded.contains(&t));
@@ -291,6 +292,10 @@ fn footer(table: &Inner, cx: &mut PaintCx<'_>) {
         ),
         hairline,
     );
+    // There is nothing to add up yet.
+    if core.rows == 0 {
+        return;
+    }
     cx.with_clip(core.footer, |cx| {
         aggregates(table, cx, &core.footers, core.footer.y0, core.footer.y1);
     });

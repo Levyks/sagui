@@ -290,6 +290,8 @@ fn a_check_column_selects_ranges_and_everything() {
     let at = check(&mut ui, "Dee");
     ui.click_at_with_modifiers(at, Modifiers::SHIFT);
     assert_eq!(chosen.get(), HashSet::from([1, 2, 3]));
+    // The check column takes the room of a box, not a share of the table.
+    assert!(header(&mut ui, "Select all").width() < 50.);
     ui.by_role(Role::ColumnHeader)
         .name("Select all")
         .expect_mixed();

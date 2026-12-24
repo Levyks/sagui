@@ -407,6 +407,10 @@ impl Core {
     /// The limits of a column's width.
     pub fn limits(&self, column: usize) -> (f64, f64) {
         let spec = &self.specs[column];
+        if spec.kind != Kind::Data {
+            let own = self.look.check + 2. * self.look.pad;
+            return (own, own);
+        }
         let min = spec.min.unwrap_or(match spec.width {
             Width::Flex(_) => self.look.row * 2.5,
             _ => self.look.row.min(self.look.check + 2. * self.look.pad),
@@ -454,7 +458,14 @@ impl Core {
     }
 
     pub fn solve_columns(&mut self) {
-        self.columns = Columns::solve(&self.wishes(), self.body.width(), self.look.row * 3.);
+        // Keeps the text of the last column clear of the scrollbar.
+        let bar = if self.height_of_content() > self.body.height() {
+            self.look.pad
+        } else {
+            0.
+        };
+        let width = (self.body.width() - bar).max(0.);
+        self.columns = Columns::solve(&self.wishes(), width, self.look.row * 3.);
     }
 
     /// What is shown instead of rows.
@@ -1163,6 +1174,12 @@ impl Inner {
         for round in 0..3 {
             self.core.solve_columns();
             self.rebuild_lines();
+            // The lines may have brought or removed the scrollbar.
+            let width = self.core.columns.viewport;
+            self.core.solve_columns();
+            if width != self.core.columns.viewport {
+                self.rebuild_lines();
+            }
             if round == 0 {
                 self.keep_position();
             }
