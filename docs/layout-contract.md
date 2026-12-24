@@ -65,6 +65,7 @@ layer of a `stack!`, or the parent.
 |---|---|
 | `show`, `either`, `when`, `switch`, `dyn_view`, `transition_content`, `for_each` | never |
 | `stack!` (layers), `uniform_grid` | never |
+| `responsive`, `breakpoints` | never |
 | `col!`, `row!`, `grid!`, `dock!`, `wrap_panel` | only with a `.background(..)` that is not fully transparent |
 | `border` | only when its fill or outline is visible. `card` always is |
 | `busy_indicator` | only while busy |
@@ -165,3 +166,82 @@ col![
 ```
 
 Scrolling is vertical by default. Use `.horizontal()` for a single horizontal axis or `.both_axes()` for a canvas. Each enabled scroll axis offers unlimited space to its child.
+
+## Reading and moving a scroll position
+
+`scroll_handle()` returns a `Copy` handle. Give it to a view with
+`.scroll_handle(handle)`, before or after you start using it.
+
+```rust
+let log = scroll_handle();
+col![
+    text(move || format!("{} of {}", log.offset().y, log.max_offset().y)),
+    button("Latest").on_click(move || log.scroll_to_bottom()),
+    scroll(entries).scroll_handle(log).flex(1),
+]
+```
+
+- `offset()` and `max_offset()` are tracked. `offset().y == max_offset().y` means the
+  view is at the end.
+- `set(point)`, `scroll_to_top()`, `scroll_to_bottom()` and `scroll_to(&node_ref)` take
+  effect at the next layout, or at the first one if the view is not mounted yet. The
+  latest request wins, each one is carried out once, and scrolling by hand cancels one
+  that is still waiting.
+- `scroll_to` moves as little as needed to show the view, and waits if it does not exist
+  yet. It moves only the view that holds the handle, not the scroll views around it.
+- Positions are clamped to the content and rounded to whole device pixels. When content
+  shrinks the position is clamped, and it does not jump back when the content grows.
+- The handle remembers the position. Create it outside a part of the UI that gets
+  removed (`when`, `switch`, a page) and the rebuilt view opens where it was.
+- Use one handle per view. Two views with one handle both follow requests, but not each
+  other; `offset()` reports whichever moved last.
+
+`scroll_to_key(key)` is for data widgets with keyed rows; a plain scroll view ignores it.
+
+## Layout by available width
+
+A view picks its layout from the size its parent **offers**, never from the size its
+content ends up with, so content cannot drive the choice in a loop.
+
+`breakpoints` switches between whole views:
+
+```rust
+breakpoints(|| col![list(), detail()])
+    .at(700., || row![list().flex(1), detail().flex(2)])
+```
+
+`responsive` hands the content a `Memo<Size>`. Its builder runs once, so read the size
+inside closures:
+
+```rust
+responsive(move |size| {
+    text(move || format!("{:.0} DIP", size.get().width))
+})
+```
+
+What happens to state when the layout changes:
+
+| tool | on a change | state inside the views |
+|---|---|---|
+| `breakpoints` | old view removed, new one built | **lost** |
+| `responsive` + `switch` or `when` | rebuilt | **lost** |
+| `responsive` + `show` or `either` | both stay mounted | kept |
+
+Signals and scroll handles created outside survive in every case.
+
+An axis with no limit is `f64::INFINITY`, so check `is_finite()` before doing arithmetic.
+`breakpoints` then shows its widest view.
+
+| where the view is | offered width | offered height |
+|---|---|---|
+| column | the column's width | unlimited, unless the view has `.flex(..)` |
+| row | unlimited, unless the view has `.flex(..)` | the row's height |
+| vertical scroll view | the viewport's width | unlimited |
+| horizontal scroll view | unlimited | the viewport's height |
+| `Auto` grid track or splitter pane | unlimited on that axis | |
+
+In a row, give the view `.flex(1)` to make it follow the remaining width.
+
+A new size reaches the content on the next frame, and nothing is redrawn after that. In a
+splitter pane or a grid track the first frame can be laid out for an unlimited size.
+
