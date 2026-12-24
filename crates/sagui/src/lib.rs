@@ -49,7 +49,8 @@ pub use sagui_core::localization;
         feature = "sw",
         all(feature = "gdi", windows),
         all(feature = "d2d", windows),
-        feature = "wgpu"
+        feature = "wgpu",
+        all(feature = "canvas", target_arch = "wasm32"),
     )
 ))]
 pub trait AppRunExt {
@@ -68,7 +69,8 @@ pub trait AppRunExt {
         feature = "sw",
         all(feature = "gdi", windows),
         all(feature = "d2d", windows),
-        feature = "wgpu"
+        feature = "wgpu",
+        all(feature = "canvas", target_arch = "wasm32"),
     )
 ))]
 impl AppRunExt for App {
@@ -232,7 +234,8 @@ pub mod prelude {
             feature = "sw",
             all(feature = "gdi", windows),
             all(feature = "d2d", windows),
-            feature = "wgpu"
+            feature = "wgpu",
+            all(feature = "canvas", target_arch = "wasm32"),
         )
     ))]
     pub use crate::AppRunExt as _;
