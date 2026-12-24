@@ -1,285 +1,195 @@
-//! Horizontal multi-option pill selector (`SegmentedControl`).
+//! [`Segmented`]: one typed value chosen from a strip of segments.
 
-use crate::label::{IntoTextSource, TextSource};
-use rustc_hash::FxHashSet;
-use sagui_core::event::{Event, Key, MouseButton, Propagation};
-use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
-use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
-use sagui_core::render::PaintCx;
-use sagui_core::tree::{Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
-use smallvec::SmallVec;
+use crate::radio::{ChoiceState, Choices, IntoOptions, Look, choice_methods, insert_choices};
+use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::id::NodeId;
+use sagui_core::reactive::Bind;
+use sagui_core::render::{Icon, PaintCx};
+use sagui_core::style::Theme;
+use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View};
 
-pub struct SegmentedControl {
+/// A strip of segments for one typed value, made by [`segmented`].
+pub struct Segmented<T: 'static> {
     modifiers: sagui_core::tree::Modifiers,
-    selected: RwSignal<usize>,
-    option_sources: Vec<TextSource>,
-    options_list: Option<ReactiveProp<Vec<String>>>,
+    choices: Choices<T>,
 }
 
-/// Horizontal multi-option pill selector (e.g. `["Day", "Week", "Month"]`).
-/// Accepts static strings, signals, or closures for each option label.
+/// Segments side by side, choosing the value of `selected`.
 ///
-/// The control measures to its content (each segment = label + padding). When the
-/// parent arranges it wider (stretching slot: dock fill, grid star cell, stretch
-/// alignment), the extra width is split evenly between the segments and labels are
-/// centered, so the pill background always ends at the last segment. Constrain it with
-/// `.width(..)` / a non-stretch alignment to keep the natural size.
-pub fn segmented_control(
-    selected: RwSignal<usize>,
-    options: impl IntoIterator<Item = impl IntoTextSource>,
-) -> SegmentedControl {
-    SegmentedControl {
+/// It is a radio group to the keyboard and to assistive technology: one Tab
+/// stop, Left and Right move the choice, Home and End jump. Segments show no text
+/// until [`label`](Segmented::label) says what to show.
+///
+/// The control is as wide as its content. When the parent makes it wider, the
+/// extra width is split evenly between the segments.
+///
+/// ```ignore
+/// segmented(["Day", "Week", "Month"], period).label(|p| p)
+/// ```
+pub fn segmented<T: Clone + PartialEq + Default + 'static, M>(
+    options: impl IntoOptions<T, M>,
+    selected: impl Bind<T>,
+) -> Segmented<T> {
+    Segmented {
         modifiers: Default::default(),
-        selected,
-        option_sources: options
-            .into_iter()
-            .map(IntoTextSource::into_text_source)
-            .collect(),
-        options_list: None,
+        choices: Choices::new(options.into_options(), selected.bind()),
     }
 }
 
-impl SegmentedControl {
-    /// Replaces the segment list with a reactive `Vec<String>` source (e.g. `RwSignal<Vec<String>>`).
-    pub fn options_source(mut self, options: impl IntoReactive<Vec<String>>) -> Self {
-        self.options_list = Some(options.into_reactive());
-        self
-    }
-}
-
-struct SegmentedControlWidget {
-    selected: RwSignal<usize>,
-    cached_selected: usize,
-    cached_selected_key: Option<String>,
-    options_initialized: bool,
-    option_sources: Vec<TextSource>,
-    options_list: Option<ReactiveProp<Vec<String>>>,
-    options: Vec<String>,
-    layout_changed: bool,
-    seg_widths: Vec<f64>,
-    line_height: f64,
-    hovered_idx: Option<usize>,
-}
-
-impl SegmentedControl {
+impl<T: Clone + PartialEq + Default + 'static> Segmented<T> {
     common_modifiers!();
     common_height!();
     common_width!();
     common_size!();
+    choice_methods!();
+
+    /// An icon before the text of each segment.
+    pub fn icon(mut self, f: impl Fn(&T) -> Option<Icon> + 'static) -> Self {
+        self.choices.icon = Some(Box::new(f));
+        self
+    }
 }
-impl View for SegmentedControl {
+
+impl<T: Clone + PartialEq + Default + 'static> View for Segmented<T> {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
-        let id = {
-            tree.insert_widget(
-                SegmentedControlWidget {
-                    selected: self.selected,
-                    cached_selected: self.selected.get_untracked(),
-                    cached_selected_key: None,
-                    options_initialized: false,
-                    option_sources: self.option_sources,
-                    options_list: self.options_list,
-                    options: Vec::new(),
-                    layout_changed: false,
-                    seg_widths: Vec::new(),
-                    line_height: 18.0,
-                    hovered_idx: None,
-                },
-                SmallVec::new(),
-            )
-        };
+        let id = insert_choices(tree, self.choices, SegmentLook::default());
         modifiers.apply(tree, id)
     }
 }
 
-impl SegmentedControlWidget {
-    fn hit_segment(&self, bounds: Rect, x: f64) -> Option<usize> {
-        self.segment_rects(bounds)
-            .iter()
-            .position(|seg| x >= seg.x0 && x < seg.x1)
-    }
+#[derive(Default)]
+struct SegmentLook {
+    /// Natural width of each segment.
+    widths: Vec<f64>,
+    text_sizes: Vec<Size>,
+    /// Space between the outline and the segments.
+    inset: f64,
+}
 
-    /// Segment rects, stretched evenly to fill `bounds` when it is wider than the content.
-    fn segment_rects(&self, bounds: Rect) -> Vec<Rect> {
-        let natural: f64 = self.seg_widths.iter().sum::<f64>() + 6.0;
-        let n = self.seg_widths.len().max(1) as f64;
-        let extra = ((bounds.width() - natural) / n).max(0.0);
-        let mut x = bounds.x0 + 3.0;
-        self.seg_widths
-            .iter()
-            .map(|&w| {
-                let seg = Rect::new(x, bounds.y0 + 3.0, x + w + extra, bounds.y1 - 3.0);
-                x = seg.x1;
-                seg
-            })
-            .collect()
+/// Fill and ink of one segment.
+fn colors(
+    theme: &Theme,
+    selected: bool,
+    hovered: bool,
+    disabled: bool,
+) -> (Option<sagui_core::color::Color>, sagui_core::color::Color) {
+    let c = theme.colors;
+    match () {
+        () if selected && disabled => (Some(c.disabled_fill), c.disabled_text),
+        () if selected => (Some(c.accent), c.on_accent),
+        () if disabled => (None, c.disabled_text),
+        () if hovered => (Some(c.hover), c.text),
+        () => (None, c.text),
     }
 }
 
-impl Widget for SegmentedControlWidget {
-    fn initial_flags(&self) -> NodeFlags {
-        NodeFlags::FOCUSABLE
-    }
-
-    fn reactive_invalidation(&self) -> ReactiveInvalidation {
-        if self.layout_changed {
-            ReactiveInvalidation::Layout
-        } else {
-            ReactiveInvalidation::PaintOnly
-        }
-    }
-
+impl Look for SegmentLook {
     #[cfg(feature = "a11y")]
-    fn accessibility(
-        &self,
-        _bounds: Rect,
-        _state: NodeFlags,
-    ) -> Option<sagui_core::accesskit::Node> {
-        let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::RadioGroup);
-        if let Some(opt) = self.options.get(self.cached_selected) {
-            node.set_value(opt.clone());
-        }
-        Some(node)
-    }
-
-    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        reactive::track_reads(|| {
-            let old_selected_key = self.cached_selected_key.clone();
-            let next_options: Vec<String> = if let Some(ref list) = self.options_list {
-                list.eval()
-            } else {
-                self.option_sources.iter().map(TextSource::eval).collect()
-            };
-            let opts_changed = next_options != self.options;
-            self.options = next_options;
-            self.layout_changed = opts_changed;
-            let max_idx = self.options.len().saturating_sub(1);
-            let mut next = self.selected.get().min(max_idx);
-            if opts_changed
-                && self.options_initialized
-                && let Some(key) = old_selected_key
-            {
-                let mut matches = self
-                    .options
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, item)| item.as_str() == key);
-                if let Some((first, _)) = matches.next()
-                    && matches.next().is_none()
-                {
-                    next = first;
-                }
-            }
-            if next != self.selected.get() {
-                self.selected.set(next);
-            }
-            let sel_changed = next != self.cached_selected;
-            self.cached_selected = next;
-            self.cached_selected_key = self.options.get(next).cloned();
-            self.options_initialized = true;
-            opts_changed || sel_changed
-        })
+    fn horizontal(&self) -> bool {
+        true
     }
 
     fn measure(
         &mut self,
         cx: &mut TreeLayoutCx<'_>,
-        _children: &[NodeId],
-        constraints: BoxConstraints,
+        state: &ChoiceState,
+        _constraints: BoxConstraints,
     ) -> Size {
-        self.seg_widths.clear();
-        self.line_height = cx.measure_text("Ag", 13.5).height;
-        let mut total_w = 6.0;
-        for opt in &self.options {
-            let w = cx.measure_text(opt, 13.5).width + 22.0;
-            self.seg_widths.push(w);
-            total_w += w;
-        }
-        constraints.constrain(Size::new(total_w, self.line_height + 16.0))
-    }
-
-    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = *cx.theme();
-        cx.fill_rounded_rect(RoundedRect::from_rect(bounds, 7.0), theme.colors.surface);
-        cx.stroke_rounded_rect(RoundedRect::from_rect(bounds, 7.0), theme.colors.field, 1.0);
-
-        let segs = self.segment_rects(bounds);
-        for (i, ((opt, &w), seg)) in self
-            .options
+        let font = f64::from(theme.typography.body.size);
+        let icon = f64::from(theme.metrics.icon_size);
+        let padding = f64::from(theme.button.padding_x);
+        self.inset = f64::from(theme.metrics.gap_label) * 0.5;
+        self.text_sizes = state
+            .labels
             .iter()
-            .zip(self.seg_widths.iter())
-            .zip(segs)
-            .enumerate()
-        {
-            let is_sel = i == self.cached_selected;
-            if is_sel {
-                cx.fill_rounded_rect(RoundedRect::from_rect(seg, 5.0), theme.colors.accent);
-            } else if self.hovered_idx == Some(i) {
-                cx.fill_rounded_rect(RoundedRect::from_rect(seg, 5.0), theme.colors.hover);
-            }
-            let fg = if is_sel {
-                theme.colors.on_accent
-            } else {
-                theme.colors.text
-            };
-            let ty = seg.y0 + (seg.height() - self.line_height) * 0.5;
-            // `w` is the label width + 22px padding; center it in the (stretched) segment.
-            let tx = seg.x0 + (seg.width() - (w - 22.0)) * 0.5;
-            cx.draw_text(opt.clone(), Point::new(tx, ty), 13.5, fg);
-        }
+            .map(|label| cx.measure_text(label, font))
+            .collect();
+        self.widths = self
+            .text_sizes
+            .iter()
+            .zip(&state.icons)
+            .map(|(text, glyph)| {
+                let mut width = text.width + padding * 2.0;
+                if glyph.is_some() {
+                    width += icon;
+                    if text.width > 0.0 {
+                        width += crate::button::gap(&theme);
+                    }
+                }
+                width
+            })
+            .collect();
+        Size::new(
+            self.widths.iter().sum::<f64>() + self.inset * 2.0,
+            theme.button.height.into(),
+        )
     }
 
-    fn event(
-        &mut self,
-        cx: &mut Cx<'_>,
-        event: &Event,
-        bounds: Rect,
-        state: NodeFlags,
-    ) -> Propagation {
-        match event {
-            Event::PointerMove { pos, .. } => {
-                let next = self.hit_segment(bounds, pos.x);
-                if next != self.hovered_idx {
-                    self.hovered_idx = next;
-                    cx.request_paint();
-                }
-                Propagation::Continue
+    fn item_rect(&self, bounds: Rect, index: usize) -> Rect {
+        let Some(&width) = self.widths.get(index) else {
+            return Rect::ZERO;
+        };
+        let natural = self.widths.iter().sum::<f64>() + self.inset * 2.0;
+        let extra = ((bounds.width() - natural) / self.widths.len() as f64).max(0.0);
+        let x = bounds.x0
+            + self.inset
+            + self.widths[..index].iter().sum::<f64>()
+            + extra * index as f64;
+        Rect::new(
+            x,
+            bounds.y0 + self.inset,
+            x + width + extra,
+            bounds.y1 - self.inset,
+        )
+    }
+
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: &ChoiceState, flags: NodeFlags) {
+        let theme = *cx.theme();
+        let c = theme.colors;
+        let radius = theme.button.radius;
+        let font = f64::from(theme.typography.body.size);
+        let icon = f64::from(theme.metrics.icon_size);
+        let disabled = flags.contains(NodeFlags::DISABLED);
+        let frame = crate::chrome::rounded(bounds, radius);
+        cx.fill_rounded_rect(frame, c.surface);
+        cx.stroke_rounded_rect(frame, if disabled { c.hairline } else { c.field }, 1.0);
+        let inner = (radius - self.inset as f32).max(0.0);
+        for (i, text) in self.text_sizes.iter().enumerate().take(state.len()) {
+            let area = self.item_rect(bounds, i);
+            let (fill, ink) = colors(
+                &theme,
+                state.selected == Some(i),
+                state.hovered == Some(i),
+                disabled || state.disabled[i],
+            );
+            if let Some(fill) = fill {
+                cx.fill_rounded_rect(crate::chrome::rounded(area, inner), fill);
             }
-            Event::PointerLeave => {
-                if self.hovered_idx.is_some() {
-                    self.hovered_idx = None;
-                    cx.request_paint();
+            let glyph = state.icons[i];
+            let lead = match glyph {
+                Some(_) if text.width > 0.0 => icon + crate::button::gap(&theme),
+                Some(_) => icon,
+                None => 0.0,
+            };
+            let x = area.x0 + (area.width() - lead - text.width) * 0.5;
+            let paint = |cx: &mut PaintCx<'_>| {
+                if let Some(glyph) = glyph {
+                    let y = area.center().y - icon * 0.5;
+                    cx.draw_icon(glyph, Rect::new(x, y, x + icon, y + icon), ink);
                 }
-                Propagation::Continue
+                let y = area.center().y - text.height * 0.5;
+                cx.draw_text(state.labels[i].clone(), Point::new(x + lead, y), font, ink);
+            };
+            if lead + text.width > area.width() + 0.5 {
+                cx.with_clip(area, paint);
+            } else {
+                paint(cx);
             }
-            Event::PointerDown {
-                pos,
-                button: MouseButton::Left,
-                ..
-            } => {
-                if let Some(i) = self.hit_segment(bounds, pos.x)
-                    && i != self.cached_selected
-                {
-                    self.selected.set(i);
-                    cx.request_paint();
-                }
-                Propagation::Stop
-            }
-            Event::KeyDown { key, .. } if state.contains(NodeFlags::FOCUSED) => match key {
-                Key::Left if self.cached_selected > 0 => {
-                    self.selected.set(self.cached_selected - 1);
-                    cx.request_paint();
-                    Propagation::Stop
-                }
-                Key::Right if self.cached_selected + 1 < self.options.len() => {
-                    self.selected.set(self.cached_selected + 1);
-                    cx.request_paint();
-                    Propagation::Stop
-                }
-                _ => Propagation::Continue,
-            },
-            _ => Propagation::Continue,
+        }
+        if flags.contains(NodeFlags::FOCUS_VISIBLE) {
+            crate::chrome::focus_ring(cx, bounds, radius);
         }
     }
 }

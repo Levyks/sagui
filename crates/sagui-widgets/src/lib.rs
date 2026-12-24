@@ -198,6 +198,7 @@ macro_rules! common_modifiers {
         }
     };
 }
+pub mod badge;
 pub mod border;
 pub mod button;
 pub mod calendar;
@@ -278,7 +279,9 @@ pub mod viewbox;
 pub mod window_drag;
 pub mod wrap;
 
+pub use badge::{Badge, badge, count_pill};
 pub use border::{Border, border, card};
+pub use button::icon_button;
 pub use button::{Button, button, localized_button};
 pub use calendar::{Calendar, CalendarMode, calendar};
 pub use canvas::{Canvas, CanvasExt, CanvasItem, CanvasSlot, canvas};
@@ -312,8 +315,8 @@ pub use listbox::{ListBox, list_box};
 pub use managed_dialogs::{MessageButton, MessageButtonRole, file_dialog_view, message_box_view};
 pub use menu::{ContextMenu, MenuBar, MenuItem, PopupMenu, context_menu, menu_bar, popup_menu};
 pub use misc::{
-    GroupBox, ProgressRing, SegmentedControl, Separator, ToastHost, ToggleButton, group_box,
-    hseparator, progress_ring, segmented_control, toast_host, toggle_button, vseparator,
+    GroupBox, ProgressRing, Segmented, Separator, ToastHost, ToggleButton, group_box, hseparator,
+    progress_ring, segmented, toast_host, toggle_button, vseparator,
 };
 pub use multiline_textbox::{MultiLineTextBox, multi_line_text_box};
 pub use nav_view::{
@@ -323,6 +326,7 @@ pub use numeric::{NumericUpDown, numeric_up_down};
 pub use password::{PasswordBox, password_box};
 pub use popup::{Popup, PopupPlacement, popup};
 pub use progress::{ProgressBar, progress_bar};
+pub use radio::{IntoOptions, RadioGroup, radio_group};
 pub use radio::{RadioButton, radio_button};
 pub use responsive::{Breakpoints, Responsive, breakpoints, responsive};
 pub use rich_text::{
@@ -331,6 +335,7 @@ pub use rich_text::{
 };
 pub use scroll::{ScrollBarVisibility, ScrollHandle, ScrollViewer, scroll_handle, scroll_viewer};
 pub use shapes::{Shape, path_shape, shape_ellipse, shape_line, shape_rect};
+pub use slider::{RangeSlider, range_slider};
 pub use slider::{Slider, slider};
 pub use split_button::{DropDownButton, SplitButton, drop_down_button, split_button};
 pub use splitter::{Splitter, hsplitter, hsplitter_lengths, vsplitter, vsplitter_lengths};

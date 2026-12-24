@@ -1,36 +1,38 @@
-//! Latched `ToggleButton` control bound to an `RwSignal<bool>`.
+//! Latched [`ToggleButton`] control.
 
+use crate::button::{ButtonStyle, ButtonVariant, RING_ROOM};
+use crate::form::InputOptions;
 use crate::label::{IntoTextSource, TextSource};
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
-use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
+use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, RwSignal};
+use sagui_core::reactive::{self, Bind, Binding};
 use sagui_core::render::PaintCx;
+use sagui_core::style::Theme;
 use sagui_core::tree::{Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
-use smallvec::SmallVec;
 
 pub struct ToggleButton {
     modifiers: sagui_core::tree::Modifiers,
-    label: TextSource,
-    checked: RwSignal<bool>,
+    text: TextSource,
+    checked: Binding<bool>,
+    options: InputOptions<bool>,
 }
 
 /// Push button that latches between pressed (checked) and unpressed states.
-pub fn toggle_button(label: impl IntoTextSource, checked: RwSignal<bool>) -> ToggleButton {
+pub fn toggle_button(text: impl IntoTextSource, checked: impl Bind<bool>) -> ToggleButton {
     ToggleButton {
         modifiers: Default::default(),
-        label: label.into_text_source(),
-        checked,
+        text: text.into_text_source(),
+        checked: checked.bind(),
+        options: Default::default(),
     }
 }
 
-impl ToggleButton {}
-
 struct ToggleButtonWidget {
-    label_source: TextSource,
-    label: String,
-    checked: RwSignal<bool>,
+    text_source: TextSource,
+    text: String,
+    checked: Binding<bool>,
     cached_checked: bool,
     layout_changed: bool,
     text_size: Size,
@@ -41,28 +43,46 @@ impl ToggleButton {
     common_height!();
     common_width!();
     common_size!();
+    crate::form::input_methods!(bool);
 }
 impl View for ToggleButton {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
-        let id = {
-            let view = ToggleButtonWidget {
-                label_source: self.label,
-                label: String::new(),
-                checked: self.checked,
-                cached_checked: self.checked.get_untracked(),
-                layout_changed: false,
-                text_size: Size::ZERO,
-            };
-            view.build(tree)
+        let checked = self.checked.clone();
+        let view = ToggleButtonWidget {
+            text_source: self.text,
+            text: String::new(),
+            checked: self.checked,
+            cached_checked: false,
+            layout_changed: false,
+            text_size: Size::ZERO,
         };
+        let id = self.options.insert(tree, checked, view);
         modifiers.apply(tree, id)
     }
 }
 
-impl View for ToggleButtonWidget {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(self, SmallVec::new())
+/// A neutral button that fills with the accent while checked.
+fn colors(theme: &Theme, checked: bool, state: NodeFlags) -> ButtonStyle {
+    let mut style = crate::button::colors(theme, ButtonVariant::Secondary, false, state);
+    if state.contains(NodeFlags::DISABLED) {
+        crate::button::disable(theme, &mut style);
+        if checked {
+            style.background = theme.colors.disabled_fill;
+            style.border = Some(theme.colors.field);
+        }
+    } else if checked {
+        style.background = theme.colors.accent;
+        style.foreground = theme.colors.on_accent;
+        style.border = Some(theme.colors.accent);
+    }
+    style
+}
+
+impl ToggleButtonWidget {
+    fn flip(&mut self, cx: &mut Cx<'_>) {
+        self.checked.update(|v| *v = !*v);
+        cx.request_paint();
     }
 }
 
@@ -81,10 +101,9 @@ impl Widget for ToggleButtonWidget {
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         reactive::track_reads(|| {
-            let next_label = self.label_source.eval();
-            let text_changed = next_label != self.label;
-            self.label = next_label;
-            self.layout_changed = text_changed;
+            let next_text = self.text_source.eval();
+            self.layout_changed = next_text != self.text;
+            self.text = next_text;
             let next = self.checked.get();
             let state_changed = next != self.cached_checked;
             self.cached_checked = next;
@@ -96,55 +115,67 @@ impl Widget for ToggleButtonWidget {
         &mut self,
         cx: &mut TreeLayoutCx<'_>,
         _children: &[NodeId],
-        _constraints: BoxConstraints,
+        constraints: BoxConstraints,
     ) -> Size {
-        self.text_size = cx.measure_text(&self.label, 14.0);
-        Size::new(self.text_size.width + 24.0, self.text_size.height + 14.0)
+        let theme = *cx.theme();
+        self.text_size = cx.measure_text(&self.text, f64::from(theme.typography.body.size));
+        constraints.constrain(Size::new(
+            self.text_size.width + f64::from(theme.button.padding_x) * 2.0,
+            (self.text_size.height + f64::from(theme.button.padding_y) * 2.0)
+                .max(theme.button.height.into()),
+        ))
+    }
+
+    fn paint_bounds(&self, bounds: Rect) -> Rect {
+        bounds.inflate(RING_ROOM, RING_ROOM)
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
-        let rr = RoundedRect::from_rect(bounds, 6.0);
-        let (bg, fg, border) = if self.cached_checked {
-            (
-                theme.colors.accent,
-                theme.colors.on_accent,
-                theme.colors.accent,
-            )
-        } else if state.contains(NodeFlags::HOVERED) {
-            (theme.colors.hover, theme.colors.text, theme.colors.field)
-        } else {
-            (theme.colors.surface, theme.colors.text, theme.colors.field)
-        };
-        cx.fill_rounded_rect(rr, bg);
-        cx.stroke_rounded_rect(rr, border, 1.0);
-        let tx = bounds.x0 + (bounds.width() - self.text_size.width) * 0.5;
-        let ty = bounds.y0 + (bounds.height() - self.text_size.height) * 0.5;
-        cx.draw_text(self.label.clone(), Point::new(tx, ty), 14.0, fg);
+        let style = colors(&theme, self.cached_checked, state);
+        crate::button::paint_surface(cx, bounds, &style);
+        if state.contains(NodeFlags::FOCUS_VISIBLE) {
+            crate::chrome::focus_ring(cx, bounds, theme.button.radius);
+        }
+        cx.draw_text(
+            self.text.clone(),
+            Point::new(
+                bounds.x0 + (bounds.width() - self.text_size.width) * 0.5,
+                bounds.y0 + (bounds.height() - self.text_size.height) * 0.5,
+            ),
+            f64::from(theme.typography.body.size),
+            style.foreground,
+        );
     }
 
     fn event(
         &mut self,
         cx: &mut Cx<'_>,
         event: &Event,
-        _bounds: Rect,
+        bounds: Rect,
         state: NodeFlags,
     ) -> Propagation {
-        match event {
-            Event::PointerUp {
+        if state.contains(NodeFlags::DISABLED) {
+            return Propagation::Continue;
+        }
+        match *event {
+            Event::PointerDown {
                 button: MouseButton::Left,
                 ..
-            } if state.contains(NodeFlags::HOVERED) => {
-                self.checked.update(|v| *v = !*v);
-                cx.request_paint();
+            } => Propagation::Stop,
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } if bounds.contains(pos) => {
+                self.flip(cx);
                 Propagation::Stop
             }
             Event::KeyDown {
                 key: Key::Space | Key::Enter,
                 ..
             } if state.contains(NodeFlags::FOCUSED) => {
-                self.checked.update(|v| *v = !*v);
-                cx.request_paint();
+                self.flip(cx);
                 Propagation::Stop
             }
             _ => Propagation::Continue,
@@ -158,13 +189,24 @@ impl Widget for ToggleButtonWidget {
         _state: NodeFlags,
     ) -> Option<sagui_core::accesskit::Node> {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Button);
-        node.set_label(self.label.clone());
-        node.set_toggled(if self.cached_checked {
-            sagui_core::accesskit::Toggled::True
-        } else {
-            sagui_core::accesskit::Toggled::False
-        });
+        node.set_label(self.text.clone());
+        node.set_toggled(self.cached_checked.into());
         node.add_action(sagui_core::accesskit::Action::Click);
         Some(node)
+    }
+
+    #[cfg(feature = "a11y")]
+    fn on_accessibility_action(
+        &mut self,
+        cx: &mut Cx<'_>,
+        req: &sagui_core::accesskit::ActionRequest,
+        _bounds: Rect,
+        state: NodeFlags,
+    ) {
+        if !state.contains(NodeFlags::DISABLED)
+            && req.action == sagui_core::accesskit::Action::Click
+        {
+            self.flip(cx);
+        }
     }
 }

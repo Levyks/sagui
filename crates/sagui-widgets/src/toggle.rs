@@ -5,31 +5,36 @@ use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
+use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
+use sagui_core::style::Theme;
 use sagui_core::tree::{Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
-use smallvec::SmallVec;
 
 pub struct ToggleSwitch {
     modifiers: sagui_core::tree::Modifiers,
     text: TextSource,
-    on: RwSignal<bool>,
-    font_size: ReactiveProp<f64>,
+    on: Binding<bool>,
+    /// `None` follows the theme.
+    font_size: Option<ReactiveProp<f64>>,
+    options: crate::form::InputOptions<bool>,
 }
 
 /// Creates a two-way reactive `ToggleSwitch` bound to `on`.
-pub fn toggle_switch(text: impl IntoTextSource, on: RwSignal<bool>) -> ToggleSwitch {
+pub fn toggle_switch(text: impl IntoTextSource, on: impl Bind<bool>) -> ToggleSwitch {
     ToggleSwitch {
         modifiers: Default::default(),
         text: text.into_text_source(),
-        on,
-        font_size: 14.0.into_reactive(),
+        on: on.bind(),
+        font_size: None,
+        options: Default::default(),
     }
 }
 
 impl ToggleSwitch {
+    crate::form::input_methods!(bool);
+
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
-        self.font_size = size.into_reactive();
+        self.font_size = Some(size.into_reactive());
         self
     }
 }
@@ -37,10 +42,11 @@ impl ToggleSwitch {
 struct ToggleSwitchWidget {
     text_source: TextSource,
     text: String,
-    on: RwSignal<bool>,
+    on: Binding<bool>,
     cached_on: bool,
-    font_size_prop: ReactiveProp<f64>,
-    font_size: f64,
+    font_size_prop: Option<ReactiveProp<f64>>,
+    font_size: Option<f64>,
+    scale: f64,
     layout_changed: bool,
     text_size: Size,
     knob_anim: AnimatedValue,
@@ -57,14 +63,16 @@ impl View for ToggleSwitch {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
         let id = {
-            let initial = self.on.get_untracked();
+            let initial = reactive::untracked(|| self.on.get());
+            let options = self.options;
             let view = ToggleSwitchWidget {
                 text_source: self.text,
                 text: String::new(),
                 on: self.on,
                 cached_on: initial,
                 font_size_prop: self.font_size,
-                font_size: 14.0,
+                font_size: None,
+                scale: 1.0,
                 layout_changed: false,
                 text_size: Size::ZERO,
                 knob_anim: AnimatedValue::new(
@@ -74,21 +82,51 @@ impl View for ToggleSwitch {
                 ),
                 initialized: false,
             };
-            view.build(tree)
+            options.insert(tree, view.on.clone(), view)
         };
         modifiers.apply(tree, id)
     }
 }
 
-impl View for ToggleSwitchWidget {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(self, SmallVec::new())
+impl ToggleSwitchWidget {
+    fn text_font(&self, theme: &Theme) -> f64 {
+        self.font_size
+            .unwrap_or_else(|| f64::from(theme.typography.body.size))
+    }
+    fn flip(&mut self, cx: &mut Cx<'_>) {
+        self.on.update(|v| *v = !*v);
+        cx.request_paint();
+    }
+}
+
+/// The switch is two checkboxes long and a little taller than one.
+fn track_size(theme: &Theme) -> Size {
+    let side = f64::from(theme.check.size);
+    Size::new(side * 2.0, side + 2.0)
+}
+
+/// Track and knob.
+fn colors(theme: &Theme, on: bool, state: NodeFlags) -> (Color, Color) {
+    let c = theme.colors;
+    let disabled = state.contains(NodeFlags::DISABLED);
+    // A light knob on the grey track, in both modes.
+    let light = if theme.dark { c.text } else { c.surface };
+    match () {
+        () if disabled && on => (c.field, c.surface),
+        () if disabled => (c.disabled_fill, c.field),
+        () if on => (c.accent, c.on_accent),
+        () if state.contains(NodeFlags::HOVERED) => (c.muted, light),
+        () => (c.control, light),
     }
 }
 
 impl Widget for ToggleSwitchWidget {
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
+    }
+
+    fn cursor(&self) -> Option<sagui_core::tree::CursorType> {
+        Some(sagui_core::tree::CursorType::Pointer)
     }
 
     fn reactive_invalidation(&self) -> ReactiveInvalidation {
@@ -104,7 +142,9 @@ impl Widget for ToggleSwitchWidget {
             let next_text = self.text_source.eval();
             let text_changed = next_text != self.text;
             self.text = next_text;
-            let font_changed = self.font_size_prop.update(&mut self.font_size);
+            let font = self.font_size_prop.as_ref().map(ReactiveProp::eval);
+            let font_changed = font != self.font_size;
+            self.font_size = font;
             self.layout_changed = text_changed || font_changed;
             let next = self.on.get();
             let state_changed = next != self.cached_on;
@@ -126,63 +166,53 @@ impl Widget for ToggleSwitchWidget {
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        let track_w = 38.0;
-        let track_h = 20.0;
-        self.text_size = cx.measure_text(&self.text, self.font_size);
+        let theme = *cx.theme();
+        let track = track_size(&theme);
+        self.scale = cx.dpi_scale();
+        self.text_size = cx.measure_text(&self.text, self.text_font(&theme));
         constraints.constrain(Size::new(
-            track_w + 8.0 + self.text_size.width,
-            self.text_size.height.max(track_h),
+            track.width + f64::from(theme.check.gap) + self.text_size.width,
+            crate::chrome::choice_height(&theme, self.text_size.height.max(track.height)),
         ))
+    }
+
+    fn paint_bounds(&self, bounds: Rect) -> Rect {
+        bounds.inflate(crate::button::RING_ROOM, crate::button::RING_ROOM)
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
-        let track_w = 38.0;
-        let track_h = 20.0;
-        let ty = bounds.y0 + (bounds.height() - track_h) * 0.5;
-        let track = Rect::from_origin_size(Point::new(bounds.x0, ty), Size::new(track_w, track_h));
-        let track_rr = RoundedRect::from_rect(track, track_h * 0.5);
+        let size = track_size(&theme);
+        let center = crate::chrome::mark_center(bounds, size.width, size.height, self.scale);
+        let track = Rect::from_center_size(center, size);
+        let radius = size.height * 0.5;
+        let (fill, knob) = colors(&theme, self.cached_on, state);
+        cx.fill_rounded_rect(RoundedRect::from_rect(track, radius), fill);
 
-        let track_bg = if self.cached_on {
-            theme.colors.accent
-        } else {
-            theme.colors.control
-        };
-        cx.fill_rounded_rect(track_rr, track_bg);
-
-        let knob_d = track_h - 4.0;
+        let inset = size.height / 6.0;
+        let knob_d = size.height - inset * 2.0;
         let t = self.knob_anim.value().clamp(0.0, 1.0);
-        let knob_x = (track.x0 + 2.0) + (track_w - knob_d - 4.0) * t;
-        let knob = Rect::from_origin_size(
-            Point::new(knob_x, track.y0 + 2.0),
-            Size::new(knob_d, knob_d),
-        );
-        cx.fill_rounded_rect(RoundedRect::from_rect(knob, knob_d * 0.5), Color::WHITE);
+        let knob_x = track.x0 + radius + (size.width - size.height) * t;
+        cx.fill_circle(Point::new(knob_x, center.y), knob_d * 0.5, knob);
 
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
-            cx.stroke_rounded_rect(
-                RoundedRect::from_rect(track.inflate(2.0, 2.0), (track_h + 4.0) * 0.5),
-                theme.colors.focus_ring,
-                1.75,
-            );
+            crate::chrome::focus_ring(cx, track, radius as f32);
         }
 
-        let text_y = bounds.y0 + (bounds.height() - self.text_size.height) * 0.5;
-        let text_x = bounds.x0 + track_w + 8.0;
-        let paint_text = |cx: &mut PaintCx<'_>| {
-            cx.draw_text(
-                self.text.clone(),
-                Point::new(text_x, text_y),
-                self.font_size,
-                theme.colors.text,
-            );
-        };
-        let avail_text_w = (bounds.x1 - text_x).max(0.0);
-        if self.text_size.width > avail_text_w + 0.5 {
-            cx.with_clip(bounds, paint_text);
+        let color = if state.contains(NodeFlags::DISABLED) {
+            theme.colors.disabled_text
         } else {
-            paint_text(cx);
-        }
+            theme.colors.text
+        };
+        crate::chrome::choice_text(
+            cx,
+            bounds,
+            size.width + f64::from(theme.check.gap),
+            &self.text,
+            self.text_size,
+            self.text_font(&theme),
+            color,
+        );
     }
 
     fn event(
@@ -201,16 +231,14 @@ impl Widget for ToggleSwitchWidget {
                 button: MouseButton::Left,
                 ..
             } if bounds.contains(pos) => {
-                self.on.update(|v| *v = !*v);
-                cx.request_paint();
+                self.flip(cx);
                 Propagation::Stop
             }
             Event::KeyDown {
                 key: Key::Space | Key::Enter,
                 ..
             } if state.contains(NodeFlags::FOCUSED) => {
-                self.on.update(|v| *v = !*v);
-                cx.request_paint();
+                self.flip(cx);
                 Propagation::Stop
             }
             _ => Propagation::Continue,
@@ -250,8 +278,7 @@ impl Widget for ToggleSwitchWidget {
         if !state.contains(NodeFlags::DISABLED)
             && req.action == sagui_core::accesskit::Action::Click
         {
-            self.on.update(|v| *v = !*v);
-            cx.request_paint();
+            self.flip(cx);
         }
     }
 }

@@ -599,11 +599,12 @@ fn scrolled_text_is_clipped_to_the_content_rect() {
 
 #[test]
 fn segmented_control_stretches_segments_across_its_bounds() {
-    use sagui_widgets::segmented_control;
-    let sel = RwSignal::new(0usize);
+    use sagui_widgets::segmented;
+    let sel = RwSignal::new("A");
     let mut id = NodeId::default();
     let mut app = TestHarness::new(
-        vstack((segmented_control(sel, ["A", "B", "C"])
+        vstack((segmented(["A", "B", "C"], sel)
+            .label(|s| s)
             .frame_width(360.0)
             .capture_id(&mut id),))
         .padding(10.0),
@@ -613,7 +614,7 @@ fn segmented_control_stretches_segments_across_its_bounds() {
     assert!((b.width() - 360.0).abs() < 1e-6);
     // Far right of the pill is the last segment (not dead background).
     app.click_at(Point::new(b.x1 - 6.0, b.center().y));
-    assert_eq!(sel.get(), 2);
+    assert_eq!(sel.get(), "C");
     let sel_rect = app
         .commands()
         .iter()
@@ -627,9 +628,9 @@ fn segmented_control_stretches_segments_across_its_bounds() {
             _ => None,
         })
         .unwrap();
-    assert!((sel_rect.x1 - (b.x1 - 3.0)).abs() < 1e-6, "{sel_rect:?}");
+    assert!((sel_rect.x1 - (b.x1 - 2.0)).abs() < 1e-6, "{sel_rect:?}");
     assert!(
-        (sel_rect.width() - 118.0).abs() < 1e-6,
+        (sel_rect.width() - 356.0 / 3.0).abs() < 1e-6,
         "even thirds: {sel_rect:?}"
     );
     // Labels are centered in their segment.

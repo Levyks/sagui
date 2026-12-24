@@ -1,18 +1,239 @@
+//! [`Slider`] and the two-handled [`RangeSlider`].
+
+use crate::form::InputOptions;
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
-use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
+use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
+use sagui_core::localization::{Localization, Message};
+use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal, signal};
 use sagui_core::render::PaintCx;
+use sagui_core::style::Theme;
 use sagui_core::tree::{
     CursorType, Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget,
 };
-use smallvec::SmallVec;
+use smallvec::{SmallVec, smallvec};
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// Length of a slider that was given no width.
+const DEFAULT_LENGTH: f64 = 200.0;
+
+type ValueText = Rc<dyn Fn(f64) -> String>;
+
+// ---------------------------------------------------------------------------
+// Geometry and colours both sliders share
+// ---------------------------------------------------------------------------
+
+/// Where the track of a slider is inside its bounds.
+#[derive(Clone, Copy, Default)]
+struct Track {
+    vertical: bool,
+    /// Left end, or the bottom end of a vertical track.
+    start: f64,
+    length: f64,
+    /// Coordinate across the track.
+    cross: f64,
+    thumb: f64,
+}
+
+impl Track {
+    fn point(self, t: f64) -> Point {
+        if self.vertical {
+            Point::new(self.cross, self.start - self.length * t)
+        } else {
+            Point::new(self.start + self.length * t, self.cross)
+        }
+    }
+    fn fraction_at(self, pos: Point) -> f64 {
+        let along = if self.vertical {
+            self.start - pos.y
+        } else {
+            pos.x - self.start
+        };
+        (along / self.length).clamp(0.0, 1.0)
+    }
+    fn thumb_rect(self, t: f64) -> Rect {
+        let side = self.thumb;
+        Rect::from_center_size(self.point(t), Size::new(side, side))
+    }
+
+    /// The bar with the part from `from` to `to` filled.
+    fn paint(self, cx: &mut PaintCx<'_>, from: f64, to: f64, disabled: bool) {
+        let colors = cx.theme().colors;
+        let width = self.thumb * 0.25;
+        let bar = |a: Point, b: Point| {
+            if self.vertical {
+                Rect::new(a.x - width * 0.5, b.y, a.x + width * 0.5, a.y)
+            } else {
+                Rect::new(a.x, a.y - width * 0.5, b.x, a.y + width * 0.5)
+            }
+        };
+        let radius = width as f32 * 0.5;
+        let track = bar(self.point(0.0), self.point(1.0));
+        cx.fill_rounded_rect(crate::chrome::rounded(track, radius), colors.track);
+        if (to - from) * self.length > 0.5 {
+            let fill = bar(self.point(from), self.point(to));
+            let color = if disabled {
+                colors.field
+            } else {
+                colors.accent
+            };
+            cx.fill_rounded_rect(crate::chrome::rounded(fill, radius), color);
+        }
+    }
+}
+
+/// Fill and outline of a thumb.
+fn thumb_colors(theme: &Theme, state: NodeFlags) -> (Color, Color) {
+    let c = theme.colors;
+    match () {
+        () if state.contains(NodeFlags::DISABLED) => (c.surface, c.field),
+        () if state.intersects(NodeFlags::HOVERED | NodeFlags::PRESSED) => (c.hover, c.accent),
+        () => (c.surface, c.accent),
+    }
+}
+
+fn paint_thumb(cx: &mut PaintCx<'_>, rect: Rect, state: NodeFlags) {
+    let theme = *cx.theme();
+    let (fill, edge) = thumb_colors(&theme, state);
+    let radius = rect.width() * 0.5;
+    cx.fill_circle(rect.center(), radius, fill);
+    cx.stroke_circle(rect.center(), radius - 1.0, edge, 2.0);
+    if state.contains(NodeFlags::FOCUS_VISIBLE) {
+        crate::chrome::focus_ring(cx, rect, radius as f32);
+    }
+}
+
+/// Room the value text takes and how the control is sized.
+struct Layout {
+    track: Track,
+    /// Where the value text goes.
+    text: Point,
+}
+
+/// Lays out a track with `text_size` room for the value: at the end of a
+/// horizontal slider, under a vertical one. Coordinates start at the origin.
+fn measure_track(
+    theme: &Theme,
+    vertical: bool,
+    length: f64,
+    ticks: bool,
+    text_size: Size,
+    constraints: BoxConstraints,
+) -> (Size, Layout) {
+    let thumb = f64::from(theme.check.size);
+    let gap = f64::from(theme.metrics.gap_label);
+    let across = crate::chrome::choice_height(theme, thumb + gap * 2.0);
+    let mut track = Track {
+        vertical,
+        thumb,
+        ..Track::default()
+    };
+    if vertical {
+        let below = if text_size.height > 0.0 {
+            text_size.height + gap
+        } else {
+            0.0
+        };
+        let size = constraints.constrain(Size::new(
+            across.max(text_size.width),
+            length.min(constraints.max.height) + below,
+        ));
+        track.length = (size.height - below - thumb).max(1.0);
+        track.start = thumb * 0.5 + track.length;
+        track.cross = size.width * 0.5;
+        let text = Point::new(
+            (size.width - text_size.width) * 0.5,
+            size.height - text_size.height,
+        );
+        (size, Layout { track, text })
+    } else {
+        let beside = if text_size.width > 0.0 {
+            text_size.width + gap * 3.0
+        } else {
+            0.0
+        };
+        let below = if ticks { gap * 1.5 } else { 0.0 };
+        let size = constraints.constrain(Size::new(
+            length.min(constraints.max.width) + beside,
+            across + below,
+        ));
+        track.length = (size.width - beside - thumb).max(1.0);
+        track.start = thumb * 0.5;
+        track.cross = across * 0.5;
+        let text = Point::new(
+            size.width - text_size.width,
+            track.cross - text_size.height * 0.5,
+        );
+        (size, Layout { track, text })
+    }
+}
+
+impl Layout {
+    fn track_in(&self, bounds: Rect) -> Track {
+        let mut track = self.track;
+        if track.vertical {
+            track.start += bounds.y0;
+            track.cross += bounds.x0;
+        } else {
+            track.start += bounds.x0;
+            track.cross += bounds.y0;
+        }
+        track
+    }
+
+    fn paint_text(&self, cx: &mut PaintCx<'_>, bounds: Rect, text: &str, disabled: bool) {
+        if text.is_empty() {
+            return;
+        }
+        let theme = *cx.theme();
+        let color = if disabled {
+            theme.colors.disabled_text
+        } else {
+            theme.colors.muted
+        };
+        cx.draw_text(
+            text.to_owned(),
+            bounds.origin() + self.text.to_vec2(),
+            theme.typography.caption.size.into(),
+            color,
+        );
+    }
+}
+
+/// Snaps `raw` to the grid of `unit` steps from `min`, inside `min..=max`.
+fn snap(raw: f64, min: f64, max: f64, unit: f64) -> f64 {
+    let snapped = if unit > 0.0 {
+        min + ((raw - min) / unit).round() * unit
+    } else {
+        raw
+    };
+    snapped.clamp(min, max)
+}
+
+fn fraction(value: f64, min: f64, max: f64) -> f64 {
+    let span = max - min;
+    if span <= 0.0 {
+        0.0
+    } else {
+        ((value - min) / span).clamp(0.0, 1.0)
+    }
+}
+
+/// How far one arrow key press moves.
+fn key_step(step: f64, min: f64, max: f64) -> f64 {
+    if step > 0.0 { step } else { (max - min) * 0.05 }
+}
+
+// ---------------------------------------------------------------------------
+// Slider
+// ---------------------------------------------------------------------------
 
 pub struct Slider {
     modifiers: sagui_core::tree::Modifiers,
-    value: RwSignal<f64>,
+    value: Binding<f64>,
     min: ReactiveProp<f64>,
     max: ReactiveProp<f64>,
     step: ReactiveProp<f64>,
@@ -20,33 +241,40 @@ pub struct Slider {
     vertical: ReactiveProp<bool>,
     tick_frequency: ReactiveProp<Option<f64>>,
     snap_to_ticks: ReactiveProp<bool>,
+    value_text: Option<ValueText>,
+    options: InputOptions<f64>,
 }
 
 /// Creates a Slider bound to value with live minimum and maximum bounds.
 pub fn slider(
-    value: RwSignal<f64>,
+    value: impl Bind<f64>,
     min: impl IntoReactive<f64>,
     max: impl IntoReactive<f64>,
 ) -> Slider {
     Slider {
         modifiers: Default::default(),
-        value,
+        value: value.bind(),
         min: min.into_reactive(),
         max: max.into_reactive(),
         step: ReactiveProp::Static(1.0),
-        width: ReactiveProp::Static(200.0),
+        width: ReactiveProp::Static(DEFAULT_LENGTH),
         vertical: ReactiveProp::Static(false),
         tick_frequency: ReactiveProp::Static(None),
         snap_to_ticks: ReactiveProp::Static(false),
+        value_text: None,
+        options: Default::default(),
     }
 }
 
 impl Slider {
+    crate::form::input_methods!(f64);
+
     pub fn step(mut self, step: impl IntoReactive<f64>) -> Self {
         self.step = step.into_reactive().map(|step| step.max(0.0));
         self
     }
 
+    /// Length of the track, not counting the value text.
     pub fn width(mut self, width: impl IntoReactive<f64>) -> Self {
         self.width = width.into_reactive().map(|width| width.max(0.0));
         self.hug_width()
@@ -70,6 +298,14 @@ impl Slider {
         self.snap_to_ticks = snap.into_reactive();
         self
     }
+
+    /// Shows the value as text, at the end of a horizontal slider and under a
+    /// vertical one, where it neither covers the track nor moves with the
+    /// pointer. Assistive technology reads the same text.
+    pub fn show_value(mut self, text: impl Fn(f64) -> String + 'static) -> Self {
+        self.value_text = Some(Rc::new(text));
+        self
+    }
 }
 
 struct SliderWidget {
@@ -82,6 +318,8 @@ struct SliderWidget {
     vertical: bool,
     tick_frequency: Option<f64>,
     snap_to_ticks: bool,
+    text: String,
+    layout: Layout,
     layout_changed: bool,
 }
 
@@ -93,61 +331,45 @@ impl Slider {
 impl View for Slider {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
-        let id = {
-            tree.insert_widget(
-                SliderWidget {
-                    source: self,
-                    cached_value: 0.0,
-                    min: 0.0,
-                    max: 1.0,
-                    step: 1.0,
-                    width: 200.0,
-                    vertical: false,
-                    tick_frequency: None,
-                    snap_to_ticks: false,
-                    layout_changed: false,
-                },
-                SmallVec::new(),
-            )
+        let options = std::mem::take(&mut self.options);
+        let value = self.value.clone();
+        let widget = SliderWidget {
+            source: self,
+            cached_value: 0.0,
+            min: 0.0,
+            max: 1.0,
+            step: 1.0,
+            width: DEFAULT_LENGTH,
+            vertical: false,
+            tick_frequency: None,
+            snap_to_ticks: false,
+            text: String::new(),
+            layout: Layout {
+                track: Track::default(),
+                text: Point::ZERO,
+            },
+            layout_changed: false,
         };
+        let id = options.insert(tree, value, widget);
         modifiers.apply(tree, id)
     }
 }
 
 impl SliderWidget {
-    fn normalized(&self) -> f64 {
-        let span = self.max - self.min;
-        if span <= 0.0 {
-            0.0
-        } else {
-            ((self.cached_value - self.min) / span).clamp(0.0, 1.0)
-        }
+    fn set(&mut self, cx: &mut Cx<'_>, value: f64) {
+        self.source.value.set(value.clamp(self.min, self.max));
+        cx.request_paint();
     }
 
-    fn set_from_pos(&mut self, pos: Point, bounds: Rect) {
-        let thumb_r = 8.0;
-        let t = if self.vertical {
-            let track_y0 = bounds.y0 + thumb_r;
-            let track_h = (bounds.height() - thumb_r * 2.0).max(1.0);
-            1.0 - ((pos.y - track_y0) / track_h).clamp(0.0, 1.0)
-        } else {
-            let track_x0 = bounds.x0 + thumb_r;
-            let track_w = (bounds.width() - thumb_r * 2.0).max(1.0);
-            ((pos.x - track_x0) / track_w).clamp(0.0, 1.0)
-        };
+    fn set_from_pos(&mut self, cx: &mut Cx<'_>, pos: Point, bounds: Rect) {
+        let t = self.layout.track_in(bounds).fraction_at(pos);
         let raw = self.min + t * (self.max - self.min);
-        let snap_unit = if self.snap_to_ticks {
+        let unit = if self.snap_to_ticks {
             self.tick_frequency.unwrap_or(self.step)
         } else {
             self.step
         };
-        let snapped = if snap_unit > 0.0 {
-            self.min + ((raw - self.min) / snap_unit).round() * snap_unit
-        } else {
-            raw
-        };
-        let clamped = snapped.clamp(self.min, self.max);
-        self.source.value.set(clamped);
+        self.set(cx, snap(raw, self.min, self.max, unit));
     }
 }
 
@@ -182,14 +404,24 @@ impl Widget for SliderWidget {
             self.cached_value = value;
             let had_ticks = self.tick_frequency.is_some();
             let ticks_changed = source.tick_frequency.update(&mut self.tick_frequency);
+            let text = source
+                .value_text
+                .as_ref()
+                .map(|f| f(value))
+                .unwrap_or_default();
+            let text_changed = text != self.text;
+            self.text = text;
+            // The room for the text depends on the range, not on the value.
             self.layout_changed = source.width.update(&mut self.width)
                 | source.vertical.update(&mut self.vertical)
-                | (had_ticks != self.tick_frequency.is_some());
+                | (had_ticks != self.tick_frequency.is_some())
+                | (range_changed && source.value_text.is_some());
             let behavior_changed = source.step.update(&mut self.step)
                 | source.snap_to_ticks.update(&mut self.snap_to_ticks);
             self.layout_changed
                 || range_changed
                 || value_changed
+                || text_changed
                 || ticks_changed
                 || behavior_changed
         })
@@ -197,102 +429,57 @@ impl Widget for SliderWidget {
 
     fn measure(
         &mut self,
-        _cx: &mut TreeLayoutCx<'_>,
+        cx: &mut TreeLayoutCx<'_>,
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        if self.vertical {
-            Size::new(28.0, self.width.min(constraints.max.height))
-        } else {
-            let h = if self.tick_frequency.is_some() {
-                30.0
-            } else {
-                24.0
-            };
-            Size::new(self.width.min(constraints.max.width), h)
-        }
+        let theme = *cx.theme();
+        let text_size = match &self.source.value_text {
+            // The widest of the two ends, so the track does not move while dragging.
+            Some(f) => {
+                let font = f64::from(theme.typography.caption.size);
+                let a = cx.measure_text(&f(self.min), font);
+                let b = cx.measure_text(&f(self.max), font);
+                Size::new(a.width.max(b.width), a.height.max(b.height))
+            }
+            None => Size::ZERO,
+        };
+        let (size, layout) = measure_track(
+            &theme,
+            self.vertical,
+            self.width,
+            self.tick_frequency.is_some(),
+            text_size,
+            constraints,
+        );
+        self.layout = layout;
+        size
+    }
+
+    fn paint_bounds(&self, bounds: Rect) -> Rect {
+        bounds.inflate(crate::button::RING_ROOM, crate::button::RING_ROOM)
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
-        let thumb_r = 8.0;
-        let track_t = 4.0;
-        let t = self.normalized();
-        let ring = if state.contains(NodeFlags::FOCUS_VISIBLE) {
-            theme.colors.focus_ring
-        } else {
-            theme.colors.accent
-        };
+        let track = self.layout.track_in(bounds);
+        let t = fraction(self.cached_value, self.min, self.max);
+        let disabled = state.contains(NodeFlags::DISABLED);
+        track.paint(cx, 0.0, t, disabled);
 
-        if self.vertical {
-            let track_y0 = bounds.y0 + thumb_r;
-            let track_h = (bounds.height() - thumb_r * 2.0).max(1.0);
-            let cx_mid = bounds.x0 + bounds.width() * 0.5;
-            let track = Rect::from_origin_size(
-                Point::new(cx_mid - track_t * 0.5, track_y0),
-                Size::new(track_t, track_h),
-            );
-            cx.fill_rounded_rect(
-                RoundedRect::from_rect(track, track_t * 0.5),
-                theme.colors.track,
-            );
-
-            let fill_h = track_h * t;
-            let thumb_cy = track_y0 + track_h - fill_h;
-            if fill_h > 0.5 {
-                let fill = Rect::from_origin_size(
-                    Point::new(cx_mid - track_t * 0.5, thumb_cy),
-                    Size::new(track_t, fill_h),
-                );
-                cx.fill_rounded_rect(
-                    RoundedRect::from_rect(fill, track_t * 0.5),
-                    theme.colors.accent,
-                );
-            }
-            let thumb = Rect::from_center_size(
-                Point::new(cx_mid, thumb_cy),
-                Size::new(thumb_r * 2.0, thumb_r * 2.0),
-            );
-            let thumb_rr = RoundedRect::from_rect(thumb, thumb_r);
-            cx.fill_rounded_rect(thumb_rr, Color::WHITE);
-            cx.stroke_rounded_rect(thumb_rr, ring, 2.0);
-            return;
-        }
-
-        let track_x0 = bounds.x0 + thumb_r;
-        let track_w = (bounds.width() - thumb_r * 2.0).max(1.0);
-        let cy = bounds.y0 + 12.0;
-
-        let track = Rect::from_origin_size(
-            Point::new(track_x0, cy - track_t * 0.5),
-            Size::new(track_w, track_t),
-        );
-        cx.fill_rounded_rect(
-            RoundedRect::from_rect(track, track_t * 0.5),
-            theme.colors.track,
-        );
-
-        let fill_w = track_w * t;
-        if fill_w > 0.5 {
-            let fill = Rect::from_origin_size(
-                Point::new(track_x0, cy - track_t * 0.5),
-                Size::new(fill_w, track_t),
-            );
-            cx.fill_rounded_rect(
-                RoundedRect::from_rect(fill, track_t * 0.5),
-                theme.colors.accent,
-            );
-        }
-
-        if let Some(freq) = self.tick_frequency {
+        if let Some(freq) = self.tick_frequency
+            && !track.vertical
+        {
+            let gap = f64::from(theme.metrics.gap_label);
+            let top = track.cross + track.thumb * 0.5 + 1.0;
             let span = (self.max - self.min).max(1e-6);
             let mut v = self.min;
             let mut guard = 0;
             while v <= self.max + 1e-6 && guard < 200 {
-                let tx = track_x0 + ((v - self.min) / span).clamp(0.0, 1.0) * track_w;
+                let x = track.point(((v - self.min) / span).clamp(0.0, 1.0)).x;
                 cx.draw_line(
-                    Point::new(tx, cy + 9.0),
-                    Point::new(tx, cy + 14.0),
+                    Point::new(x, top),
+                    Point::new(x, top + gap),
                     theme.colors.muted,
                     1.0,
                 );
@@ -301,19 +488,17 @@ impl Widget for SliderWidget {
             }
         }
 
-        let thumb_cx = track_x0 + fill_w;
-        let thumb = Rect::from_origin_size(
-            Point::new(thumb_cx - thumb_r, cy - thumb_r),
-            Size::new(thumb_r * 2.0, thumb_r * 2.0),
-        );
-        let thumb_rr = RoundedRect::from_rect(thumb, thumb_r);
-        cx.fill_rounded_rect(thumb_rr, Color::WHITE);
-        cx.stroke_rounded_rect(thumb_rr, ring, 2.0);
+        paint_thumb(cx, track.thumb_rect(t), state);
+        self.layout.paint_text(cx, bounds, &self.text, disabled);
     }
 
     /// Sideways drags move the thumb; vertical ones still scroll the page.
     fn claims_touch_drag(&self, _pos: Point, dx: f64, dy: f64, _bounds: Rect) -> bool {
-        dx.abs() >= dy.abs()
+        if self.vertical {
+            dy.abs() >= dx.abs()
+        } else {
+            dx.abs() >= dy.abs()
+        }
     }
 
     fn event(
@@ -323,54 +508,33 @@ impl Widget for SliderWidget {
         bounds: Rect,
         state: NodeFlags,
     ) -> Propagation {
+        if state.contains(NodeFlags::DISABLED) {
+            return Propagation::Continue;
+        }
         match *event {
             Event::PointerDown {
                 pos,
                 button: MouseButton::Left,
                 ..
             } => {
-                self.set_from_pos(pos, bounds);
-                cx.request_paint();
+                self.set_from_pos(cx, pos, bounds);
                 Propagation::Stop
             }
             Event::PointerMove { pos, .. } if state.contains(NodeFlags::PRESSED) => {
-                self.set_from_pos(pos, bounds);
-                cx.request_paint();
+                self.set_from_pos(cx, pos, bounds);
                 Propagation::Stop
             }
             Event::KeyDown { key, .. } if state.contains(NodeFlags::FOCUSED) => {
-                let delta = if self.step > 0.0 {
-                    self.step
-                } else {
-                    (self.max - self.min) * 0.05
+                let delta = key_step(self.step, self.min, self.max);
+                let next = match key {
+                    Key::Left | Key::Down => self.cached_value - delta,
+                    Key::Right | Key::Up => self.cached_value + delta,
+                    Key::Home => self.min,
+                    Key::End => self.max,
+                    _ => return Propagation::Continue,
                 };
-                match key {
-                    Key::Left | Key::Down => {
-                        self.source
-                            .value
-                            .set((self.cached_value - delta).clamp(self.min, self.max));
-                        cx.request_paint();
-                        Propagation::Stop
-                    }
-                    Key::Right | Key::Up => {
-                        self.source
-                            .value
-                            .set((self.cached_value + delta).clamp(self.min, self.max));
-                        cx.request_paint();
-                        Propagation::Stop
-                    }
-                    Key::Home => {
-                        self.source.value.set(self.min);
-                        cx.request_paint();
-                        Propagation::Stop
-                    }
-                    Key::End => {
-                        self.source.value.set(self.max);
-                        cx.request_paint();
-                        Propagation::Stop
-                    }
-                    _ => Propagation::Continue,
-                }
+                self.set(cx, next);
+                Propagation::Stop
             }
             _ => Propagation::Continue,
         }
@@ -386,6 +550,9 @@ impl Widget for SliderWidget {
         node.set_numeric_value(self.cached_value);
         node.set_min_numeric_value(self.min);
         node.set_max_numeric_value(self.max);
+        if !self.text.is_empty() {
+            node.set_value(self.text.clone());
+        }
         node.add_action(sagui_core::accesskit::Action::SetValue);
         node.add_action(sagui_core::accesskit::Action::Increment);
         node.add_action(sagui_core::accesskit::Action::Decrement);
@@ -403,31 +570,463 @@ impl Widget for SliderWidget {
         if state.contains(NodeFlags::DISABLED) {
             return;
         }
-        let delta = if self.step > 0.0 {
-            self.step
+        if let Some(next) = requested(
+            req,
+            self.cached_value,
+            key_step(self.step, self.min, self.max),
+        ) {
+            self.set(cx, next);
+        }
+    }
+}
+
+/// The value an accessibility action asks for.
+#[cfg(feature = "a11y")]
+fn requested(req: &sagui_core::accesskit::ActionRequest, value: f64, step: f64) -> Option<f64> {
+    use sagui_core::accesskit::{Action, ActionData};
+    match req.action {
+        Action::Increment => Some(value + step),
+        Action::Decrement => Some(value - step),
+        Action::SetValue => match req.data {
+            Some(ActionData::NumericValue(v)) => Some(v),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// RangeSlider
+// ---------------------------------------------------------------------------
+
+/// Two handles choosing a span, made by [`range_slider`].
+pub struct RangeSlider {
+    modifiers: sagui_core::tree::Modifiers,
+    value: Binding<(f64, f64)>,
+    min: ReactiveProp<f64>,
+    max: ReactiveProp<f64>,
+    step: ReactiveProp<f64>,
+    width: ReactiveProp<f64>,
+    value_text: Option<ValueText>,
+    options: InputOptions<(f64, f64)>,
+}
+
+/// A slider with a lower and an upper handle, bound to `(low, high)`.
+///
+/// The handles cannot cross. Each one is a Tab stop of its own: arrows move it
+/// by [`step`](RangeSlider::step), Home and End take it as far as it can go. A
+/// press on the track moves the nearer handle.
+///
+/// ```ignore
+/// range_slider(price, 0.0, 500.0).show_value(|v| format!("${v:.0}"))
+/// ```
+pub fn range_slider(
+    value: impl Bind<(f64, f64)>,
+    min: impl IntoReactive<f64>,
+    max: impl IntoReactive<f64>,
+) -> RangeSlider {
+    RangeSlider {
+        modifiers: Default::default(),
+        value: value.bind(),
+        min: min.into_reactive(),
+        max: max.into_reactive(),
+        step: ReactiveProp::Static(1.0),
+        width: ReactiveProp::Static(DEFAULT_LENGTH),
+        value_text: None,
+        options: Default::default(),
+    }
+}
+
+impl RangeSlider {
+    common_modifiers!();
+    common_height!();
+    common_size!();
+    crate::form::input_methods!((f64, f64));
+
+    pub fn step(mut self, step: impl IntoReactive<f64>) -> Self {
+        self.step = step.into_reactive().map(|step| step.max(0.0));
+        self
+    }
+
+    /// Length of the track, not counting the value text.
+    pub fn width(mut self, width: impl IntoReactive<f64>) -> Self {
+        self.width = width.into_reactive().map(|width| width.max(0.0));
+        self.hug_width()
+    }
+
+    /// Shows both values as text at the end of the slider, and gives each handle
+    /// that text to assistive technology.
+    pub fn show_value(mut self, text: impl Fn(f64) -> String + 'static) -> Self {
+        self.value_text = Some(Rc::new(text));
+        self
+    }
+}
+
+/// What the slider and its two handles know about each other.
+struct Handles {
+    values: Cell<[f64; 2]>,
+    range: Cell<(f64, f64)>,
+    step: Cell<f64>,
+    /// The handle that keys and drags move.
+    active: Cell<usize>,
+    ids: Cell<[NodeId; 2]>,
+    /// A value asked of a handle by assistive technology. The slider applies it,
+    /// so that `on_change` and the form hear of it.
+    request: Cell<Option<(usize, f64)>>,
+    requested: RwSignal<u32>,
+    #[cfg(feature = "a11y")]
+    value_text: Option<ValueText>,
+}
+
+impl Handles {
+    /// How low and how high a handle can go: it stops at the other one.
+    fn limits(&self, index: usize) -> (f64, f64) {
+        let (min, max) = self.range.get();
+        let values = self.values.get();
+        if index == 0 {
+            (min, values[1])
         } else {
-            (self.max - self.min) * 0.05
+            (values[0], max)
+        }
+    }
+}
+
+struct RangeWidget {
+    source: RangeSlider,
+    handles: Rc<Handles>,
+    width: f64,
+    text: String,
+    layout: Layout,
+    dragging: bool,
+    layout_changed: bool,
+}
+
+struct ThumbWidget {
+    index: usize,
+    handles: Rc<Handles>,
+    name: String,
+}
+
+impl View for RangeSlider {
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let options = std::mem::take(&mut self.options);
+        let value = self.value.clone();
+        let handles = Rc::new(Handles {
+            values: Cell::new([0.0; 2]),
+            range: Cell::new((0.0, 1.0)),
+            step: Cell::new(1.0),
+            active: Cell::new(0),
+            ids: Cell::new([NodeId::default(); 2]),
+            request: Cell::new(None),
+            requested: signal(0),
+            #[cfg(feature = "a11y")]
+            value_text: self.value_text.clone(),
+        });
+        let thumbs: [NodeId; 2] = std::array::from_fn(|index| {
+            let message = [Message::RangeMinimum, Message::RangeMaximum][index];
+            let name = tree.localization().message(message).to_owned();
+            tree.insert_widget(
+                ThumbWidget {
+                    index,
+                    handles: handles.clone(),
+                    name,
+                },
+                SmallVec::new(),
+            )
+        });
+        handles.ids.set(thumbs);
+        let widget = RangeWidget {
+            source: self,
+            handles,
+            width: DEFAULT_LENGTH,
+            text: String::new(),
+            layout: Layout {
+                track: Track::default(),
+                text: Point::ZERO,
+            },
+            dragging: false,
+            layout_changed: false,
         };
-        match req.action {
-            sagui_core::accesskit::Action::Increment => {
-                self.source
-                    .value
-                    .set((self.cached_value + delta).clamp(self.min, self.max));
+        let id = options.insert(tree, value, widget);
+        tree.replace_children(id, smallvec![thumbs[0], thumbs[1]]);
+        modifiers.apply(tree, id)
+    }
+}
+
+impl RangeWidget {
+    fn set(&mut self, index: usize, value: f64) {
+        let (low, high) = self.handles.limits(index);
+        let mut values = self.handles.values.get();
+        values[index] = value.clamp(low, high);
+        if values != self.handles.values.get() {
+            self.handles.values.set(values);
+            self.source.value.set((values[0], values[1]));
+        }
+    }
+
+    fn drag_to(&mut self, cx: &mut Cx<'_>, pos: Point, bounds: Rect) {
+        let (min, max) = self.handles.range.get();
+        let t = self.layout.track_in(bounds).fraction_at(pos);
+        let value = snap(min + t * (max - min), min, max, self.handles.step.get());
+        self.set(self.handles.active.get(), value);
+        cx.request_paint();
+    }
+
+    /// The handle nearer to `pos`. Where both are together, the one that can go
+    /// toward it.
+    fn nearest(&self, pos: Point, bounds: Rect) -> usize {
+        let track = self.layout.track_in(bounds);
+        let (min, max) = self.handles.range.get();
+        let [low, high] = self.handles.values.get().map(|v| fraction(v, min, max));
+        let t = track.fraction_at(pos);
+        match (t - low).abs().total_cmp(&(t - high).abs()) {
+            std::cmp::Ordering::Less => 0,
+            std::cmp::Ordering::Greater => 1,
+            std::cmp::Ordering::Equal => usize::from(t > high || (t == high && high < 1.0)),
+        }
+    }
+}
+
+impl Widget for RangeWidget {
+    fn prefers_fill_width(&self) -> bool {
+        true
+    }
+    fn cursor(&self) -> Option<CursorType> {
+        Some(CursorType::Pointer)
+    }
+    fn reactive_invalidation(&self) -> ReactiveInvalidation {
+        if self.layout_changed {
+            ReactiveInvalidation::Layout
+        } else {
+            ReactiveInvalidation::PaintOnly
+        }
+    }
+
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        reactive::track_reads(|| {
+            let _ = self.handles.requested.get();
+            let source = &self.source;
+            let range = super::numeric::finite_range(source.min.eval(), source.max.eval());
+            let range_changed = range != self.handles.range.get();
+            self.handles.range.set(range);
+            self.handles.step.set(source.step.eval());
+            let width_changed = source.width.update(&mut self.width);
+            let (low, high) = source.value.get();
+            let low = super::numeric::effective_value(low, range);
+            let high = super::numeric::effective_value(high, range).max(low);
+            let mut values_changed = [low, high] != self.handles.values.get();
+            self.handles.values.set([low, high]);
+            if let Some((index, value)) = self.handles.request.take() {
+                let before = self.handles.values.get();
+                self.set(index, value);
+                values_changed |= before != self.handles.values.get();
+            }
+            let [low, high] = self.handles.values.get();
+            self.text = self
+                .source
+                .value_text
+                .as_ref()
+                .map(|f| format!("{} – {}", f(low), f(high)))
+                .unwrap_or_default();
+            // The handles are children, so moving them takes a layout.
+            self.layout_changed = range_changed || width_changed || values_changed;
+            self.layout_changed
+        })
+    }
+
+    fn measure(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        children: &[NodeId],
+        constraints: BoxConstraints,
+    ) -> Size {
+        let theme = *cx.theme();
+        let text_size = match &self.source.value_text {
+            Some(f) => {
+                let (min, max) = self.handles.range.get();
+                let font = f64::from(theme.typography.caption.size);
+                let a = cx.measure_text(&format!("{} – {}", f(min), f(max)), font);
+                let b = cx.measure_text(&format!("{} – {}", f(max), f(max)), font);
+                Size::new(a.width.max(b.width), a.height.max(b.height))
+            }
+            None => Size::ZERO,
+        };
+        let (size, layout) =
+            measure_track(&theme, false, self.width, false, text_size, constraints);
+        let side = Size::new(layout.track.thumb, layout.track.thumb);
+        for &child in children {
+            cx.measure_child(child, BoxConstraints::tight(side));
+        }
+        self.layout = layout;
+        size
+    }
+
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        let track = self.layout.track_in(bounds);
+        let (min, max) = self.handles.range.get();
+        for (&child, value) in children.iter().zip(self.handles.values.get()) {
+            cx.arrange_child(child, track.thumb_rect(fraction(value, min, max)));
+        }
+    }
+
+    fn paint_bounds(&self, bounds: Rect) -> Rect {
+        bounds.inflate(crate::button::RING_ROOM, crate::button::RING_ROOM)
+    }
+
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
+        let (min, max) = self.handles.range.get();
+        let [low, high] = self.handles.values.get().map(|v| fraction(v, min, max));
+        let disabled = state.contains(NodeFlags::DISABLED);
+        self.layout.track_in(bounds).paint(cx, low, high, disabled);
+        self.layout.paint_text(cx, bounds, &self.text, disabled);
+    }
+
+    fn claims_touch_drag(&self, _pos: Point, dx: f64, dy: f64, _bounds: Rect) -> bool {
+        dx.abs() >= dy.abs()
+    }
+
+    fn event(
+        &mut self,
+        cx: &mut Cx<'_>,
+        event: &Event,
+        bounds: Rect,
+        state: NodeFlags,
+    ) -> Propagation {
+        if state.contains(NodeFlags::DISABLED) {
+            return Propagation::Continue;
+        }
+        match *event {
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                let index = self.nearest(pos, bounds);
+                self.handles.active.set(index);
+                self.dragging = true;
+                cx.focus(self.handles.ids.get()[index]);
+                self.drag_to(cx, pos, bounds);
+                Propagation::Stop
+            }
+            Event::PointerMove { pos, .. } if self.dragging => {
+                self.drag_to(cx, pos, bounds);
+                Propagation::Stop
+            }
+            Event::PointerUp {
+                button: MouseButton::Left,
+                ..
+            }
+            | Event::PointerCancel => {
+                self.dragging = false;
+                Propagation::Continue
+            }
+            // Only the handles take focus, and they set `active`.
+            Event::KeyDown { key, modifiers } if modifiers.is_empty() => {
+                let index = self.handles.active.get();
+                let value = self.handles.values.get()[index];
+                let (min, max) = self.handles.range.get();
+                let delta = key_step(self.handles.step.get(), min, max);
+                let next = match key {
+                    Key::Left | Key::Down => value - delta,
+                    Key::Right | Key::Up => value + delta,
+                    Key::Home => min,
+                    Key::End => max,
+                    _ => return Propagation::Continue,
+                };
+                self.set(index, next);
                 cx.request_paint();
+                Propagation::Stop
             }
-            sagui_core::accesskit::Action::Decrement => {
-                self.source
-                    .value
-                    .set((self.cached_value - delta).clamp(self.min, self.max));
-                cx.request_paint();
-            }
-            sagui_core::accesskit::Action::SetValue => {
-                if let Some(sagui_core::accesskit::ActionData::NumericValue(v)) = &req.data {
-                    self.source.value.set(v.clamp(self.min, self.max));
-                    cx.request_paint();
-                }
-            }
-            _ => {}
+            _ => Propagation::Continue,
+        }
+    }
+
+    #[cfg(feature = "a11y")]
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
+        Some(sagui_core::accesskit::Node::new(
+            sagui_core::accesskit::Role::Group,
+        ))
+    }
+}
+
+impl Widget for ThumbWidget {
+    fn initial_flags(&self) -> NodeFlags {
+        NodeFlags::FOCUSABLE
+    }
+    fn cursor(&self) -> Option<CursorType> {
+        Some(CursorType::Pointer)
+    }
+    fn localization_changed(&mut self, localization: &Localization) {
+        let message = [Message::RangeMinimum, Message::RangeMaximum][self.index];
+        localization.message(message).clone_into(&mut self.name);
+    }
+    fn measure(
+        &mut self,
+        _cx: &mut TreeLayoutCx<'_>,
+        _children: &[NodeId],
+        constraints: BoxConstraints,
+    ) -> Size {
+        constraints.max
+    }
+    fn paint_bounds(&self, bounds: Rect) -> Rect {
+        bounds.inflate(crate::button::RING_ROOM, crate::button::RING_ROOM)
+    }
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
+        paint_thumb(cx, bounds, state);
+    }
+    fn event(&mut self, _: &mut Cx<'_>, event: &Event, _: Rect, _: NodeFlags) -> Propagation {
+        if matches!(event, Event::FocusGained | Event::KeyDown { .. }) {
+            self.handles.active.set(self.index);
+        }
+        Propagation::Continue
+    }
+
+    #[cfg(feature = "a11y")]
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
+        use sagui_core::accesskit::{Action, Node, Role};
+        let mut node = Node::new(Role::Slider);
+        let value = self.handles.values.get()[self.index];
+        let (low, high) = self.handles.limits(self.index);
+        node.set_label(self.name.clone());
+        node.set_numeric_value(value);
+        node.set_min_numeric_value(low);
+        node.set_max_numeric_value(high);
+        if let Some(f) = &self.handles.value_text {
+            node.set_value(f(value));
+        }
+        node.add_action(Action::SetValue);
+        node.add_action(Action::Increment);
+        node.add_action(Action::Decrement);
+        Some(node)
+    }
+
+    #[cfg(feature = "a11y")]
+    fn on_accessibility_action(
+        &mut self,
+        cx: &mut Cx<'_>,
+        req: &sagui_core::accesskit::ActionRequest,
+        _bounds: Rect,
+        state: NodeFlags,
+    ) {
+        if state.contains(NodeFlags::DISABLED) {
+            return;
+        }
+        let value = self.handles.values.get()[self.index];
+        let (min, max) = self.handles.range.get();
+        let step = key_step(self.handles.step.get(), min, max);
+        if let Some(next) = requested(req, value, step) {
+            self.handles.request.set(Some((self.index, next)));
+            self.handles.requested.update(|n| *n = n.wrapping_add(1));
+            cx.request_layout();
         }
     }
 }

@@ -4,8 +4,9 @@
 
 use crate::CheckState;
 use sagui_core::color::Color;
-use sagui_core::geometry::{Point, Rect, RoundedRect};
+use sagui_core::geometry::{Point, Rect, RoundedRect, Size};
 use sagui_core::render::PaintCx;
+use sagui_core::style::Theme;
 use sagui_core::tree::NodeFlags;
 
 pub(crate) fn rounded(rect: Rect, radius: f32) -> RoundedRect {
@@ -165,4 +166,51 @@ pub(crate) fn floating(cx: &mut PaintCx<'_>, bounds: Rect) {
     let shape = rounded(bounds, radius);
     cx.fill_rounded_rect(shape, c.surface_raised);
     cx.stroke_rounded_rect(shape, c.hairline, 1.0);
+}
+
+/// Controls this tall or taller are being used by touch.
+const TOUCH_HEIGHT: f32 = 40.0;
+
+/// Height of a checkbox, radio, switch or slider whose content is `content`
+/// tall. Only the touch density grows them, to a finger-sized target.
+pub(crate) fn choice_height(theme: &Theme, content: f64) -> f64 {
+    let control = theme.metrics.control_height;
+    if control >= TOUCH_HEIGHT {
+        content.max(control.into())
+    } else {
+        content
+    }
+}
+
+/// Centre of a `width` by `height` mark at the left of `bounds`, vertically
+/// centred, with its top edge on a whole physical pixel so that it stays crisp.
+pub(crate) fn mark_center(bounds: Rect, width: f64, height: f64, scale: f64) -> Point {
+    let snap = |v: f64| (v * scale).round() / scale;
+    Point::new(
+        snap(bounds.x0) + width * 0.5,
+        snap(bounds.y0 + (bounds.height() - height) * 0.5) + height * 0.5,
+    )
+}
+
+/// The text beside a check mark, starting `inset` from the left of `bounds` and
+/// clipped to them when it does not fit.
+pub(crate) fn choice_text(
+    cx: &mut PaintCx<'_>,
+    bounds: Rect,
+    inset: f64,
+    text: &str,
+    text_size: Size,
+    font_size: f64,
+    color: Color,
+) {
+    let origin = Point::new(
+        bounds.x0 + inset,
+        bounds.y0 + (bounds.height() - text_size.height) * 0.5,
+    );
+    let paint = |cx: &mut PaintCx<'_>| cx.draw_text(text.to_owned(), origin, font_size, color);
+    if text_size.width > (bounds.x1 - origin.x).max(0.0) + 0.5 {
+        cx.with_clip(bounds, paint);
+    } else {
+        paint(cx);
+    }
 }
