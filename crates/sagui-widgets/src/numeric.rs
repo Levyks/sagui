@@ -605,12 +605,7 @@ impl NumericWidget {
     fn stepper_rect(&self, bounds: Rect, plus: bool) -> Rect {
         let right = bounds.x1 - self.inset - if plus { 0.0 } else { self.stepper };
         let y = (bounds.height() - self.stepper).max(0.0) * 0.5;
-        Rect::new(
-            right - self.stepper,
-            bounds.y0 + y,
-            right,
-            bounds.y1 - y,
-        )
+        Rect::new(right - self.stepper, bounds.y0 + y, right, bounds.y1 - y)
     }
 
     fn hit_stepper(&self, bounds: Rect, pos: Point) -> Option<bool> {
@@ -724,8 +719,7 @@ impl Widget for NumericWidget {
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
-        self.slots
-            .arrange(cx, children, bounds, self.stepper * 2.0);
+        self.slots.arrange(cx, children, bounds, self.stepper * 2.0);
         self.editor.arrange(bounds);
     }
 
@@ -749,9 +743,8 @@ impl Widget for NumericWidget {
         let radius = theme.input.radius;
         for plus in [false, true] {
             let rect = self.stepper_rect(bounds, plus);
-            let off = state.contains(NodeFlags::DISABLED)
-                || self.editor.read_only
-                || self.at_limit(plus);
+            let off =
+                state.contains(NodeFlags::DISABLED) || self.editor.read_only || self.at_limit(plus);
             if self.hover == Some(plus) && !off {
                 cx.fill_rounded_rect(crate::chrome::rounded(rect, radius), c.hover);
             }

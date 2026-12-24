@@ -155,6 +155,7 @@ pub mod prelude {
     };
     #[cfg(feature = "derive")]
     pub use sagui_derive::{Form, Store};
+    pub use sagui_widgets::NumberValue;
     pub use sagui_widgets::tabs::{TabStyle, keyed_tabs};
     pub use sagui_widgets::{
         CalendarMode, CanvasExt, CanvasItem, ContentTransitionKind, ControlTemplate, DockExt,
@@ -183,6 +184,7 @@ pub mod prelude {
     pub use sagui_widgets::{
         Form, FormButton, FormField, FormState, field, reset_button, submit_button,
     };
+    pub use sagui_widgets::{FormControl, ValidationReply, form_field};
     pub use sagui_widgets::{IconView, icon};
     pub use sagui_widgets::{IntoSource, Query, Remote, Reply, Sort, remote};
     pub use sagui_widgets::{List, Select, Table, list, select, table};
@@ -199,8 +201,6 @@ pub mod prelude {
         tab_item as tab, text_block as text, text_box as text_input, vstack as column,
     };
     pub use sagui_widgets::{layers as stack, spacer};
-    pub use sagui_widgets::{FormControl, ValidationReply, form_field};
-    pub use sagui_widgets::NumberValue;
 
     #[cfg(feature = "devtools")]
     pub use sagui_widgets::{DevToolsOverlay, dev_tools_overlay};

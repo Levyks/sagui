@@ -153,16 +153,18 @@ impl Slots {
                 *side += size.width + gap;
             }
         }
-        let end_padding = if self.tight_end
-            && self.sizes.last().is_some_and(|s| s.width > 0.0)
-        {
+        let end_padding = if self.tight_end && self.sizes.last().is_some_and(|s| s.width > 0.0) {
             tight
         } else {
             padding
         };
         (
             if left > 0.0 { left + padding } else { 0.0 },
-            if right > 0.0 { right + end_padding } else { 0.0 },
+            if right > 0.0 {
+                right + end_padding
+            } else {
+                0.0
+            },
         )
     }
 
@@ -283,8 +285,7 @@ impl Widget for Decoration {
         match self {
             Self::Icon(..) => None,
             Self::Text(_, text) => {
-                let mut node =
-                    sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Label);
+                let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Label);
                 node.set_value(text.clone());
                 Some(node)
             }

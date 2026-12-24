@@ -31,8 +31,6 @@ pub enum Message {
     Checking,
     /// Shown when an asynchronous validator gave no answer.
     CheckFailed,
-    /// Shown by a number input whose text is not a number.
-    InvalidNumber,
     /// Number below the minimum; `{value}` is the minimum.
     NumberTooSmall,
     /// Number above the maximum; `{value}` is the maximum.
@@ -42,7 +40,7 @@ pub enum Message {
 }
 
 impl Message {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 23] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -63,7 +61,6 @@ impl Message {
         Self::RequiredMarker,
         Self::Checking,
         Self::CheckFailed,
-        Self::InvalidNumber,
         Self::NumberTooSmall,
         Self::NumberTooLarge,
         Self::ClearText,
@@ -81,7 +78,6 @@ impl Message {
             Self::RequiredMarker => Some("(required)"),
             Self::Checking => Some("Checking…"),
             Self::CheckFailed => Some("Could not check this value"),
-            Self::InvalidNumber => Some("Enter a number"),
             Self::NumberTooSmall => Some("Must be at least {value}"),
             Self::NumberTooLarge => Some("Must be at most {value}"),
             Self::ClearText => Some("Clear"),
@@ -353,7 +349,6 @@ pub mod packs {
                 (RequiredMarker, "(required)"),
                 (Checking, "Checking…"),
                 (CheckFailed, "Could not check this value"),
-                (InvalidNumber, "Enter a number"),
                 (NumberTooSmall, "Must be at least {value}"),
                 (NumberTooLarge, "Must be at most {value}"),
                 (ClearText, "Clear"),
@@ -419,7 +414,6 @@ pub mod packs {
                 (RequiredMarker, "(obrigatório)"),
                 (Checking, "Verificando…"),
                 (CheckFailed, "Não foi possível verificar este valor"),
-                (InvalidNumber, "Digite um número"),
                 (NumberTooSmall, "Deve ser no mínimo {value}"),
                 (NumberTooLarge, "Deve ser no máximo {value}"),
                 (ClearText, "Limpar"),
@@ -485,7 +479,6 @@ pub mod packs {
                 (RequiredMarker, "(obligatorio)"),
                 (Checking, "Comprobando…"),
                 (CheckFailed, "No se pudo comprobar este valor"),
-                (InvalidNumber, "Introduce un número"),
                 (NumberTooSmall, "Debe ser como mínimo {value}"),
                 (NumberTooLarge, "Debe ser como máximo {value}"),
                 (ClearText, "Borrar"),
@@ -540,7 +533,6 @@ pub mod packs {
                 (RequiredMarker, "（必填）"),
                 (Checking, "正在检查…"),
                 (CheckFailed, "无法检查此值"),
-                (InvalidNumber, "请输入数字"),
                 (NumberTooSmall, "不能小于 {value}"),
                 (NumberTooLarge, "不能大于 {value}"),
                 (ClearText, "清除"),
@@ -605,7 +597,6 @@ pub mod packs {
                 (RequiredMarker, "(erforderlich)"),
                 (Checking, "Wird geprüft…"),
                 (CheckFailed, "Der Wert konnte nicht geprüft werden"),
-                (InvalidNumber, "Geben Sie eine Zahl ein"),
                 (NumberTooSmall, "Muss mindestens {value} sein"),
                 (NumberTooLarge, "Darf höchstens {value} sein"),
                 (ClearText, "Löschen"),
@@ -670,7 +661,6 @@ pub mod packs {
                 (RequiredMarker, "(obligatoire)"),
                 (Checking, "Vérification…"),
                 (CheckFailed, "Impossible de vérifier cette valeur"),
-                (InvalidNumber, "Saisissez un nombre"),
                 (NumberTooSmall, "Doit être au moins {value}"),
                 (NumberTooLarge, "Doit être au plus {value}"),
                 (ClearText, "Effacer"),
@@ -725,7 +715,6 @@ pub mod packs {
                 (RequiredMarker, "（必須）"),
                 (Checking, "確認中…"),
                 (CheckFailed, "この値を確認できませんでした"),
-                (InvalidNumber, "数値を入力してください"),
                 (NumberTooSmall, "{value} 以上にしてください"),
                 (NumberTooLarge, "{value} 以下にしてください"),
                 (ClearText, "クリア"),

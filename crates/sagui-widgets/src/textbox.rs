@@ -281,6 +281,7 @@ impl TextBoxWidget {
         }
     }
 
+    #[cfg(feature = "a11y")]
     fn replace_all(&mut self, cx: &mut Cx<'_>, bounds: Rect, text: &str) {
         if !self.editor.read_only {
             let outcome = self.editor.buf.replace_all(text);
@@ -373,8 +374,8 @@ impl Widget for TextBoxWidget {
         self.editor.font_size = font_size;
         self.editor.measure(|s| cx.measure_text(s, font_size));
         let w = self.width.min(constraints.max.width);
-        let h = (self.editor.line_height + self.editor.padding.y_value())
-            .max(f64::from(input.height));
+        let h =
+            (self.editor.line_height + self.editor.padding.y_value()).max(f64::from(input.height));
         (self.editor.left_reserve, self.editor.right_reserve) =
             self.slots.measure(cx, children, Size::new(w, h));
         Size::new(w, h)

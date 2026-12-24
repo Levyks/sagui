@@ -199,7 +199,6 @@ macro_rules! common_modifiers {
     };
 }
 mod adornment;
-mod mask;
 pub mod border;
 pub mod button;
 pub mod calendar;
@@ -209,6 +208,7 @@ pub mod colorpicker;
 pub mod combobox;
 pub mod custom_paint;
 pub mod data;
+mod mask;
 pub use data::{List, Select, Table, list, select, table};
 pub use engine::{IntoSource, Query, Remote, Reply, Sort, remote};
 pub mod datepicker;
@@ -301,6 +301,7 @@ pub use dynamic::{
 };
 pub use expander::{Expander, expander};
 pub use extra_buttons::{ButtonGroup, RepeatButton, button_group, repeat_button};
+pub use form::{FormControl, ValidationReply, form_field};
 pub use glyph::{Glyph, GlyphKind, PromptIcon, PromptIconKind, glyph, prompt_icon};
 pub use grid::{Grid, GridCellExt, GridItem, GridLength, grid};
 pub use gridview::{GridColumn, GridView, SortDirection, grid_view};
@@ -349,4 +350,3 @@ pub use uniform_grid::{UniformGrid, uniform_grid};
 pub use viewbox::{Stretch, StretchDirection, Viewbox, viewbox};
 pub use window_drag::{WindowDragArea, window_drag_area};
 pub use wrap::{WrapPanel, wrap_panel};
-pub use form::{FormControl, ValidationReply, form_field};
