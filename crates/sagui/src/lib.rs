@@ -139,6 +139,9 @@ pub mod prelude {
         Alignment, BuiltInAccent, Density, Dock, FontFamily, FontSpec, FontWeight, Theme,
         ThemeSeed, ThemeVariant, WindowBackdrop,
     };
+    pub use sagui_core::tree::{
+        Align, Anchor, CloseReason, Dismiss, PopupFocus, PopupHandle, PopupOptions, Side,
+    };
     pub use sagui_core::tree::{AnyView, props::theme_scope};
     pub use sagui_core::tree::{
         CursorType, Cx, NodeRef, ReactiveInvalidation, View, ViewExt, WindowCommand, scoped_view,
@@ -169,6 +172,7 @@ pub mod prelude {
         window_drag_area, wrap_panel,
     };
     pub use sagui_widgets::{CheckBehavior, CheckSet, CheckState, Tree, TreeLoad, TreeRow, tree};
+    pub use sagui_widgets::{Dialog, dialog};
     pub use sagui_widgets::{
         Form, FormButton, FormField, FormState, field, reset_button, submit_button,
     };

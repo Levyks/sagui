@@ -4,7 +4,13 @@
 mod a11y;
 mod input;
 mod layout;
+mod overlay;
 mod paint;
+pub use overlay::{
+    Align, Anchor, CloseReason, Dismiss, ExternalPopupRequest, PopupBuilder, PopupFocus,
+    PopupHandle, PopupOptions, PopupRequest, Side,
+};
+use overlay::{Interaction, Overlay};
 pub use paint::TextRun;
 pub mod props;
 
@@ -63,13 +69,11 @@ pub struct NewWindowRequest {
 /// Deferred structural actions queued through `Cx` during event dispatch.
 pub enum PendingAction {
     Focus(Option<NodeId>),
-    OpenPopup {
-        origin: Point,
-        builder: Box<dyn FnOnce(&mut UiTree) -> NodeId>,
-        /// Keeps overlays at indices `0..keep_depth` open (0 replaces all popups).
-        keep_depth: usize,
+    OpenPopup(Box<PopupRequest>),
+    ClosePopup {
+        target: Option<PopupHandle>,
+        reason: CloseReason,
     },
-    TrimPopups(usize),
     ClosePopups,
     Window(WindowCommand),
     OpenWindow(NewWindowRequest),
@@ -84,7 +88,9 @@ pub struct Cx<'a> {
     pending_actions: &'a mut Vec<PendingAction>,
     clipboard: &'a mut dyn Clipboard,
     text_measurer: &'a dyn TextMeasurer,
-    popup_depth: usize,
+    /// The widget handling the event, and the popup it is in.
+    node: Option<NodeId>,
+    popup: Option<PopupHandle>,
 }
 
 impl<'a> Cx<'a> {
@@ -105,7 +111,8 @@ impl<'a> Cx<'a> {
             pending_actions,
             clipboard,
             text_measurer,
-            popup_depth: 0,
+            node: None,
+            popup: None,
         }
     }
 
@@ -168,59 +175,6 @@ impl<'a> Cx<'a> {
 
     pub fn clear_focus(&mut self) {
         self.pending_actions.push(PendingAction::Focus(None));
-    }
-
-    /// Opens a floating popup overlay at `origin`.
-    ///
-    /// It replaces the open popups, except the one the calling widget lives in and those
-    /// below it, which stay open. A popup that opens near the bottom of the window is
-    /// placed above the calling widget, or above `origin` when `origin` is inside it.
-    pub fn open_popup<V: View + 'static>(&mut self, origin: Point, view: V) {
-        self.pending_actions.push(PendingAction::OpenPopup {
-            origin,
-            builder: Box::new(move |tree| view.build(tree)),
-            keep_depth: 0,
-        });
-    }
-
-    /// Opens a nested child popup overlay at `origin`, keeping parent overlays `0..keep_depth` open.
-    /// The popup the calling widget lives in also stays open, whatever `keep_depth` says.
-    pub fn open_child_popup<V: View + 'static>(
-        &mut self,
-        keep_depth: usize,
-        origin: Point,
-        view: V,
-    ) {
-        self.pending_actions.push(PendingAction::OpenPopup {
-            origin,
-            builder: Box::new(move |tree| view.build(tree)),
-            keep_depth,
-        });
-    }
-
-    /// Closes any child popups deeper than `keep_depth`.
-    pub fn trim_popups(&mut self, keep_depth: usize) {
-        self.pending_actions
-            .push(PendingAction::TrimPopups(keep_depth));
-    }
-
-    /// Closes all currently open popup overlays, including any that contain this widget.
-    pub fn close_popups(&mut self) {
-        self.pending_actions.push(PendingAction::ClosePopups);
-    }
-
-    /// Closes the popup this widget lives in, along with popups opened from it. Popups
-    /// below it stay open. Does nothing for a widget that is not in a popup.
-    pub fn close_popup(&mut self) {
-        if let Some(below) = self.popup_depth.checked_sub(1) {
-            self.trim_popups(below);
-        }
-    }
-
-    /// How many popups are open up to and including the one this widget lives in, which
-    /// is the `keep_depth` that keeps it open. `0` for a widget in the window itself.
-    pub fn popup_depth(&self) -> usize {
-        self.popup_depth
     }
 
     pub fn clipboard_get(&mut self) -> Option<String> {
@@ -441,6 +395,13 @@ pub trait Widget: 'static {
     /// Whether an outside pointer press is consumed while dismissing this popup.
     fn blocks_outside_press(&self) -> bool {
         true
+    }
+
+    /// Whether this widget scrolls its content when given less height than it wants.
+    /// A popup rooted at such a widget shrinks when neither side of its anchor has
+    /// room; other popups slide over the anchor instead of being cut off.
+    fn scrolls_when_short(&self) -> bool {
+        false
     }
 
     /// Test foreground chrome painted over children before descending into them.
@@ -693,25 +654,6 @@ struct Node {
     scopes: Vec<ReactiveScope>,
 }
 
-/// External OS-level popup request emitted when `UiTree::set_external_popups(true)` is enabled.
-pub enum ExternalPopupRequest {
-    Open {
-        keep_depth: usize,
-        origin: Point,
-        builder: Box<dyn FnOnce(&mut UiTree) -> NodeId>,
-    },
-    Trim(usize),
-    CloseAll,
-}
-
-struct Overlay {
-    node: NodeId,
-    origin: Point,
-    owner: Option<NodeId>,
-    /// Takes no input, focus or keys (a tooltip).
-    passive: bool,
-}
-
 /// Arena-backed widget tree that owns all nodes, bounds, focus, overlays, signal subscriptions, and input state.
 pub struct UiTree {
     backend_name: Option<&'static str>,
@@ -723,6 +665,10 @@ pub struct UiTree {
     overlays: Vec<Overlay>,
     external_popups: bool,
     external_popup_requests: Vec<ExternalPopupRequest>,
+    /// Popups waiting for their owner to join the tree.
+    queued_popups: Vec<PopupRequest>,
+    /// A key press is being routed, so focus moved now is keyboard focus.
+    in_key_event: bool,
     viewport: Size,
     signal_subs: FxHashMap<SignalId, SmallVec<[SignalSubscriber; 4]>>,
     hovered: Option<NodeId>,
@@ -850,6 +796,8 @@ impl UiTree {
             overlays: Vec::new(),
             external_popups: false,
             external_popup_requests: Vec::new(),
+            queued_popups: Vec::new(),
+            in_key_event: false,
             viewport: Size::ZERO,
             signal_subs: FxHashMap::default(),
             hovered: None,
@@ -953,92 +901,6 @@ impl UiTree {
         if full { None } else { rect }
     }
 
-    pub fn has_open_popups(&self) -> bool {
-        !self.overlays.is_empty()
-    }
-
-    /// When enabled, `Cx::open_child_popup` / `trim_popups` / `close_popups` are queued as
-    /// `ExternalPopupRequest`s so the host can spawn sibling OS popup windows (e.g. tray submenus).
-    pub fn set_external_popups(&mut self, enabled: bool) {
-        self.external_popups = enabled;
-    }
-
-    pub fn take_external_popup_requests(&mut self) -> Vec<ExternalPopupRequest> {
-        std::mem::take(&mut self.external_popup_requests)
-    }
-
-    pub fn close_popups(&mut self) {
-        self.trim_popups(0);
-    }
-
-    /// Opens a popup overlay directly at `origin` (used by declarative `Popup` widgets).
-    pub fn open_popup_at<V: View>(&mut self, origin: Point, view: V) {
-        self.open_popup_for(None, origin, view);
-    }
-
-    /// Opens a popup overlay owned by `owner` (auto-dismissed if `owner` hides, disables, or detaches).
-    /// The popup `owner` lives in and those below it stay open; the others are replaced.
-    pub fn open_popup_for<V: View>(&mut self, owner: Option<NodeId>, origin: Point, view: V) {
-        let node = view.build(self);
-        self.push_overlay(node, origin, owner, 0);
-    }
-
-    /// Closes the popup opened for `owner`, and those opened after it. Other popups stay.
-    pub fn close_popup_for(&mut self, owner: NodeId) {
-        if let Some(index) = self.overlays.iter().position(|o| o.owner == Some(owner)) {
-            self.trim_popups(index);
-        }
-    }
-
-    fn push_overlay(
-        &mut self,
-        node: NodeId,
-        origin: Point,
-        owner: Option<NodeId>,
-        keep_depth: usize,
-    ) {
-        // A surface that takes no input, such as a tooltip, sits on top without
-        // closing anything. Opening anything else dismisses it.
-        let passive = self.nodes[node]
-            .widget
-            .as_ref()
-            .is_some_and(|w| !w.blocks_outside_press() && !w.hit_test_visible());
-        self.trim_popups(self.popup_count());
-        if !passive {
-            let opener = owner.map_or(0, |id| self.popup_depth_of(id));
-            self.trim_popups(keep_depth.max(opener));
-        }
-        self.overlays.push(Overlay {
-            node,
-            origin,
-            owner,
-            passive,
-        });
-        self.needs_layout = true;
-        self.needs_paint = true;
-        self.needs_a11y = true;
-    }
-
-    /// Open popups, not counting a tooltip. A tooltip is always the last overlay.
-    fn popup_count(&self) -> usize {
-        self.overlays
-            .iter()
-            .position(|o| o.passive)
-            .unwrap_or(self.overlays.len())
-    }
-
-    /// Depth of the popup holding `id`: its index plus one, or 0 outside popups.
-    fn popup_depth_of(&self, id: NodeId) -> usize {
-        let mut root = id;
-        while let Some(parent) = self.nodes.get(root).and_then(|n| n.parent) {
-            root = parent;
-        }
-        self.overlays
-            .iter()
-            .position(|o| o.node == root)
-            .map_or(0, |index| index + 1)
-    }
-
     /// Marks `id` and all of its ancestors layout-dirty so incremental layout re-measures the dirty path
     /// while clean sibling subtrees reuse their cached measurement.
     pub fn mark_layout_dirty(&mut self, id: NodeId) {
@@ -1062,17 +924,6 @@ impl UiTree {
 
     pub fn clear_a11y_dirty(&mut self) {
         self.needs_a11y = false;
-    }
-
-    pub fn trim_popups(&mut self, keep_depth: usize) {
-        if self.overlays.len() <= keep_depth {
-            return;
-        }
-        let removed: Vec<Overlay> = self.overlays.drain(keep_depth..).collect();
-        for overlay in removed {
-            self.remove_subtree(overlay.node);
-        }
-        self.needs_paint = true;
     }
 
     fn remove_subtree(&mut self, id: NodeId) {
@@ -1504,52 +1355,6 @@ impl UiTree {
         self.needs_paint = true;
     }
 
-    /// Moves focus to the next focusable widget in tree order (wrapping around).
-    pub fn focus_next(&mut self) {
-        let order = self.focusable_nodes();
-        if order.is_empty() {
-            return;
-        }
-        let next = match self
-            .focused
-            .and_then(|f| order.iter().position(|&id| id == f))
-        {
-            Some(idx) => order[(idx + 1) % order.len()],
-            None => order[0],
-        };
-        self.set_focus_inner(Some(next), true);
-    }
-
-    /// Moves focus to the previous focusable widget in tree order (wrapping around).
-    pub fn focus_prev(&mut self) {
-        let order = self.focusable_nodes();
-        if order.is_empty() {
-            return;
-        }
-        let prev = match self
-            .focused
-            .and_then(|f| order.iter().position(|&id| id == f))
-        {
-            Some(idx) => order[(idx + order.len() - 1) % order.len()],
-            None => *order.last().unwrap(),
-        };
-        self.set_focus_inner(Some(prev), true);
-    }
-
-    /// Pushes a focus scope rooted at `scope_root` (traps Tab/Shift+Tab inside `scope_root`
-    /// and remembers the previous focus target for restoration on `pop_focus_scope`).
-    pub fn push_focus_scope(&mut self, scope_root: NodeId) {
-        let prev = self.focused;
-        self.focus_scopes.push((scope_root, prev));
-    }
-
-    /// Pops the current focus scope and restores the previously focused node if still alive.
-    pub fn pop_focus_scope(&mut self) {
-        if let Some((_, prev)) = self.focus_scopes.pop() {
-            self.set_focus(prev);
-        }
-    }
-
     /// Shortcuts remain registered only as long as the owner is mounted.
     pub fn bind_action(&mut self, owner: NodeId, action: crate::command::UiAction) {
         self.action_bindings.push((owner, action));
@@ -1560,15 +1365,6 @@ impl UiTree {
 
     pub fn command_router_mut(&mut self) -> &mut crate::command::CommandRouter {
         &mut self.command_router
-    }
-
-    pub fn can_interact(&self, id: NodeId) -> bool {
-        Interaction {
-            nodes: &self.nodes,
-            root: self.root,
-            overlays: &self.overlays,
-        }
-        .can_interact(id)
     }
 
     fn refresh_enabled_subtree(&mut self, id: NodeId) {
@@ -1628,51 +1424,14 @@ impl UiTree {
         if self.focused.is_some_and(|id| !self.can_interact(id)) {
             self.set_focus(None);
         }
-        // Dismiss any overlay whose owner became detached, hidden, or disabled.
-        if let Some(first_invalid) = self
-            .overlays
-            .iter()
-            .position(|ov| ov.owner.is_some_and(|owner| !self.can_interact(owner)))
-        {
-            self.trim_popups(first_invalid);
-        }
-    }
-
-    fn focusable_nodes(&self) -> Vec<NodeId> {
-        let mut out = Vec::new();
-        let start = self
-            .focus_scopes
-            .last()
-            .map(|(root, _)| *root)
-            .or(self.root);
-        if let Some(root) = start {
-            self.collect_focusable(root, &mut out);
-        }
-        out
-    }
-
-    fn collect_focusable(&self, id: NodeId, out: &mut Vec<NodeId>) {
-        let Some(node) = self.nodes.get(id) else {
-            return;
-        };
-        if !self.can_interact(id) {
-            return;
-        }
-        if node.flags.contains(NodeFlags::FOCUSABLE) {
-            out.push(id);
-        }
-        for (idx, &child) in node.children.iter().enumerate() {
-            if node.widget.as_ref().is_none_or(|w| w.is_child_visible(idx)) {
-                self.collect_focusable(child, out);
-            }
-        }
+        self.close_orphaned_popups();
     }
 
     /// Re-evaluates any widget whose subscribed signals changed since this tree's last seen epoch.
     pub fn process_reactive_updates(&mut self) {
         for _ in 0..100 {
             self.process_reactive_pass();
-            if self.last_reactive_epoch == reactive::current_epoch() {
+            if self.last_reactive_epoch == reactive::current_epoch() && !self.flush_popups() {
                 return;
             }
         }
@@ -1964,47 +1723,5 @@ impl<C: ViewTuple, V: View> ViewTuple for Append<C, V> {
         let mut ids = self.0.build_all(tree);
         ids.push(self.1.build(tree));
         ids
-    }
-}
-
-struct Interaction<'a> {
-    nodes: &'a SlotMap<NodeId, Node>,
-    root: Option<NodeId>,
-    overlays: &'a [Overlay],
-}
-impl Interaction<'_> {
-    fn can_interact(&self, id: NodeId) -> bool {
-        let Some(target) = self.nodes.get(id) else {
-            return false;
-        };
-        if target.flags.contains(NodeFlags::DISABLED) {
-            return false;
-        }
-
-        let mut id = id;
-        while let Some(node) = self.nodes.get(id) {
-            if !node.props.cached_visible {
-                return false;
-            }
-            let Some(parent_id) = node.parent else {
-                return self.root == Some(id)
-                    || self.overlays.iter().any(|overlay| overlay.node == id);
-            };
-            let Some(parent) = self.nodes.get(parent_id) else {
-                return false;
-            };
-            let Some(index) = parent.children.iter().position(|&child| child == id) else {
-                return false;
-            };
-            if parent
-                .widget
-                .as_ref()
-                .is_some_and(|widget| !widget.is_child_visible(index))
-            {
-                return false;
-            }
-            id = parent_id;
-        }
-        false
     }
 }

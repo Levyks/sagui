@@ -936,16 +936,15 @@ impl WinitAppHandler {
                     self.tray_popups.clear();
                     return;
                 }
-                ExternalPopupRequest::Trim(depth) => {
-                    // `depth` is the popup's own overlay_depth (0 for root popup -> keep 1 window).
-                    self.tray_popups.truncate(depth + 1);
+                ExternalPopupRequest::CloseSelf => {
+                    self.tray_popups.truncate(source_idx);
+                    return;
                 }
-                ExternalPopupRequest::Open {
-                    keep_depth,
-                    origin,
-                    builder,
-                } => {
-                    self.tray_popups.truncate(keep_depth + 1);
+                ExternalPopupRequest::CloseChildren => {
+                    self.tray_popups.truncate(source_idx + 1);
+                }
+                ExternalPopupRequest::Open { origin, builder } => {
+                    self.tray_popups.truncate(source_idx + 1);
                     let Some(parent) = self.tray_popups.get(source_idx) else {
                         continue;
                     };
@@ -1521,7 +1520,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             }
             WindowEvent::Focused(false) => {
                 if self.tree.has_open_popups() {
-                    self.tree.close_popups();
+                    self.tree.dismiss_popups();
                     if let Some(w) = &self.window {
                         w.request_redraw();
                     }

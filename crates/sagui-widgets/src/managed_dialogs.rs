@@ -8,13 +8,14 @@ use crate::dynamic::show;
 use crate::glyph::{PromptIconKind, prompt_icon};
 use crate::label::{IntoTextSource, label};
 use crate::listbox::{list_box, localized_list_box};
-use crate::stack::{hstack, vstack};
+use crate::stack::{StackPanel, hstack, vstack};
 use crate::textbox::text_box;
 use sagui_core::geometry::Insets;
 use sagui_core::id::NodeId;
 use sagui_core::localization::Message;
 use sagui_core::reactive::RwSignal;
-use sagui_core::tree::{Cx, UiTree, View};
+use sagui_core::style::FontWeight;
+use sagui_core::tree::{Cx, UiTree, View, ViewTuple};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageButtonRole {
@@ -46,6 +47,9 @@ impl MessageButton {
 
 /// Builds a themed in-app / secondary-window `MessageBox` view with icon, message, optional
 /// "Don't ask again" checkbox, and custom buttons.
+///
+/// On its own it draws a card. Inside [`dialog`](crate::dialog::dialog) the dialog is
+/// the surface, and the message box title names the dialog unless `.title()` does.
 pub fn message_box_view(
     title: impl IntoTextSource,
     message: impl IntoTextSource,
@@ -68,19 +72,42 @@ pub fn message_box_view(
         .map(|mut b| button(b.label).on_click_with(move |cx| (b.on_click)(cx)))
         .collect();
 
-    card(
-        vstack((
-            hstack((
-                prompt_icon(icon).size(32.0),
-                vstack((label(title).bold().font_size(15.0), label(message))).spacing(4.0),
+    let title = title.into_text_source();
+    let body = vstack((
+        hstack((
+            prompt_icon(icon).size(32.0),
+            vstack((
+                label(title.clone())
+                    .font_weight(FontWeight::Semibold)
+                    .font_size(15.0),
+                label(message),
             ))
-            .spacing(12.0),
-            show(has_cb, checkbox(cb_label, cb_sig)),
-            hstack(btn_views).spacing(8.0),
+            .spacing(4.0),
         ))
-        .spacing(14.0)
-        .padding(Insets::uniform(18.0)),
-    )
+        .spacing(12.0),
+        show(has_cb, checkbox(cb_label, cb_sig)),
+        hstack(btn_views).spacing(8.0),
+    ))
+    .spacing(14.0);
+    MessageBoxView { title, body }
+}
+
+struct MessageBoxView<B> {
+    title: crate::label::TextSource,
+    body: B,
+}
+
+impl<B: ViewTuple + 'static> View for MessageBoxView<StackPanel<B>>
+where
+    StackPanel<B>: View,
+{
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        if crate::dialog::name_dialog(&self.title) {
+            self.body.build(tree)
+        } else {
+            card(self.body.padding(Insets::uniform(18.0))).build(tree)
+        }
+    }
 }
 
 /// Builds a themed managed `FileDialog` view (places sidebar, path bar, file list, and
@@ -138,7 +165,9 @@ where
 
         card(
             vstack((
-                label(title).bold().font_size(15.0),
+                label(title)
+                    .font_weight(FontWeight::Semibold)
+                    .font_size(15.0),
                 text_box(current_path)
                     .width(440.0)
                     .localized_placeholder(Message::FilePath),

@@ -751,6 +751,9 @@ impl ScrollViewerWidget {
 }
 
 impl Widget for ScrollViewerWidget {
+    fn scrolls_when_short(&self) -> bool {
+        true
+    }
     fn scroll_to_rect(&mut self, viewport: Rect, target: Rect) -> bool {
         let old = self.offset;
         self.offset = self.clamped(reveal_offset(old, viewport, target));

@@ -1,3 +1,4 @@
+use crate::scroll::scroll_viewer;
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
@@ -113,18 +114,18 @@ impl View for ColorPicker {
 }
 
 impl ColorPickerWidget {
-    fn open_picker(&self, cx: &mut Cx<'_>, bounds: Rect) {
+    fn open_picker(&self, cx: &mut Cx<'_>) {
         let (h, s, v) = rgb_to_hsv(self.cached);
-        cx.open_popup(
-            Point::new(bounds.x0, bounds.y1 + 4.0),
-            ColorPopupWidget {
-                color: self.color,
-                hue: h,
-                sat: s,
-                val: v,
-                drag_mode: DragMode::None,
-            },
-        );
+        // It scrolls in a window too short for it.
+        let panel = ColorPopupWidget {
+            color: self.color,
+            hue: h,
+            sat: s,
+            val: v,
+            drag_mode: DragMode::None,
+        };
+        let width = ColorPopupWidget::WIDTH;
+        cx.popup(scroll_viewer(panel).frame_width(width)).open();
     }
 }
 
@@ -193,14 +194,14 @@ impl Widget for ColorPickerWidget {
                 button: MouseButton::Left,
                 ..
             } if bounds.contains(pos) => {
-                self.open_picker(cx, bounds);
+                self.open_picker(cx);
                 Propagation::Stop
             }
             Event::KeyDown {
                 key: Key::Space | Key::Enter | Key::Down,
                 ..
             } if state.contains(NodeFlags::FOCUSED) => {
-                self.open_picker(cx, bounds);
+                self.open_picker(cx);
                 Propagation::Stop
             }
             _ => Propagation::Continue,
@@ -214,6 +215,7 @@ impl Widget for ColorPickerWidget {
         _state: NodeFlags,
     ) -> Option<sagui_core::accesskit::Node> {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::ColorWell);
+        node.set_has_popup(sagui_core::accesskit::HasPopup::Dialog);
         node.set_value(format_hex(self.cached));
         node.add_action(sagui_core::accesskit::Action::Click);
         Some(node)
@@ -224,11 +226,11 @@ impl Widget for ColorPickerWidget {
         &mut self,
         cx: &mut Cx<'_>,
         req: &sagui_core::accesskit::ActionRequest,
-        bounds: Rect,
+        _: Rect,
         _state: NodeFlags,
     ) {
         if req.action == sagui_core::accesskit::Action::Click {
-            self.open_picker(cx, bounds);
+            self.open_picker(cx);
         }
     }
 }
@@ -270,6 +272,7 @@ impl ColorPopupWidget {
     const SV_SIZE: f64 = 160.0;
     const HUE_H: f64 = 16.0;
     const SWATCH_H: f64 = 20.0;
+    const WIDTH: f64 = Self::PAD * 2.0 + Self::SV_SIZE;
 
     fn sv_rect(bounds: Rect) -> Rect {
         Rect::from_origin_size(
@@ -314,7 +317,7 @@ impl Widget for ColorPopupWidget {
         _constraints: BoxConstraints,
     ) -> Size {
         Size::new(
-            Self::PAD * 2.0 + Self::SV_SIZE,
+            Self::WIDTH,
             Self::PAD * 2.0 + Self::SV_SIZE + 8.0 + Self::HUE_H + 8.0 + Self::SWATCH_H,
         )
     }

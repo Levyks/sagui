@@ -267,10 +267,9 @@ impl ComboBoxWidget {
                 })
                 .collect::<Vec<MenuItem>>()
         };
-        cx.open_popup(
-            Point::new(bounds.x0, bounds.y1 + 2.0),
-            popup_menu(menu_items).min_width(bounds.width()),
-        );
+        cx.popup(popup_menu(menu_items).min_width(bounds.width()))
+            .gap(2.0)
+            .open();
     }
 }
 
@@ -454,6 +453,7 @@ impl Widget for ComboBoxWidget {
         _state: NodeFlags,
     ) -> Option<sagui_core::accesskit::Node> {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::ComboBox);
+        node.set_has_popup(sagui_core::accesskit::HasPopup::Menu);
         if let Some(current) = self.items.get(self.cached_selected) {
             node.set_value(self.format_item(self.cached_selected, current));
         }

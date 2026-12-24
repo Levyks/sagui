@@ -183,7 +183,7 @@ impl WinitAppHandler {
                 if let Some(sec) = self.secondary_windows.get_mut(idx)
                     && sec.tree.has_open_popups()
                 {
-                    sec.tree.close_popups();
+                    sec.tree.dismiss_popups();
                     sec.window.request_redraw();
                 }
             }

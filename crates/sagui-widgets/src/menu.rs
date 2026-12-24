@@ -8,7 +8,7 @@ use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, IntoReactive, Memo, ReactiveProp, ReadSignal, RwSignal};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{Cx, NodeFlags, PopupHandle, Side, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::{SmallVec, smallvec};
 use std::rc::{Rc, Weak};
 
@@ -211,6 +211,8 @@ pub struct PopupMenu {
     localized_labels: Vec<Option<Message>>,
     min_width: f64,
     depth: usize,
+    /// The popup holding the first menu of the chain, for a submenu.
+    chain: Option<PopupHandle>,
     /// Lets the parent menu see that this submenu is gone.
     alive: Rc<()>,
 }
@@ -222,6 +224,7 @@ pub fn popup_menu(items: impl IntoReactive<Vec<MenuItem>>) -> PopupMenu {
         localized_labels: Vec::new(),
         min_width: 150.0,
         depth: 1,
+        chain: None,
         alive: Rc::default(),
     }
 }
@@ -257,7 +260,9 @@ struct PopupMenuWidget {
     signature: Vec<String>,
     hovered: Option<usize>,
     keyboard_highlight: Option<usize>,
+    chain: Option<PopupHandle>,
     open_submenu: Option<usize>,
+    submenu_popup: Option<PopupHandle>,
     submenu_alive: Weak<()>,
     _alive: Rc<()>,
     bounds: Rect,
@@ -295,7 +300,9 @@ impl View for PopupMenu {
                     signature: Vec::new(),
                     hovered: None,
                     keyboard_highlight: None,
+                    chain: self.chain,
                     open_submenu: None,
+                    submenu_popup: None,
                     submenu_alive: Weak::new(),
                     _alive: self.alive,
                     bounds: Rect::ZERO,
@@ -385,10 +392,11 @@ impl PopupMenuWidget {
         }
     }
 
-    /// The depth that keeps this menu open. A menu hosted as the root of its own
-    /// window is in no overlay and uses the depth it was given.
-    fn keep_depth(&self, cx: &Cx<'_>) -> usize {
-        cx.popup_depth().max(self.depth)
+    fn close_submenu(&mut self, cx: &mut Cx<'_>) {
+        self.open_submenu = None;
+        if let Some(popup) = self.submenu_popup.take() {
+            cx.close_popup_of(popup);
+        }
     }
 
     /// Returns whether the menu moved.
@@ -400,8 +408,8 @@ impl PopupMenuWidget {
             return false;
         }
         // An open submenu would be left beside the wrong row.
-        if self.open_submenu.take().is_some() {
-            cx.trim_popups(self.keep_depth(cx));
+        if self.open_submenu.is_some() {
+            self.close_submenu(cx);
         }
         cx.request_layout();
         true
@@ -424,11 +432,20 @@ impl PopupMenuWidget {
         cx.request_paint();
     }
 
-    fn open_child(&mut self, cx: &mut Cx<'_>, idx: usize, items: Vec<MenuItem>, origin: Point) {
-        let menu = popup_menu(items).overlay_depth(self.depth + 1);
+    /// Opens the submenu beside `row`, its first item level with it.
+    fn open_child(&mut self, cx: &mut Cx<'_>, idx: usize, items: Vec<MenuItem>, row: Rect) {
+        let mut menu = popup_menu(items).overlay_depth(self.depth + 1);
+        menu.chain = self.chain.or(cx.current_popup());
         self.open_submenu = Some(idx);
         self.submenu_alive = Rc::downgrade(&menu.alive);
-        cx.open_child_popup(self.keep_depth(cx), origin, menu);
+        self.submenu_popup = Some(
+            cx.popup(menu)
+                .anchor(row)
+                .side(Side::Right)
+                .gap(2.0)
+                .shift(-4.0)
+                .open(),
+        );
     }
 
     fn activate_item(&mut self, cx: &mut Cx<'_>, idx: usize, bounds: Rect) -> bool {
@@ -438,17 +455,17 @@ impl PopupMenuWidget {
             }) if enabled.eval() => {
                 on_click.clone()(cx);
                 // Close the whole menu chain, but not a popup it was opened from.
-                match cx.popup_depth() {
-                    0 => cx.close_popups(),
-                    depth => cx.trim_popups(depth.saturating_sub(self.depth.max(1))),
+                match self.chain {
+                    Some(chain) => cx.choose_popup_of(chain),
+                    None if cx.current_popup().is_some() => cx.choose_popup(),
+                    None => cx.close_popups(),
                 }
                 true
             }
             Some(MenuItem::Submenu { enabled, items, .. }) if enabled.eval() => {
                 let items = items.clone();
                 let rect = self.item_rects.get(idx).copied().unwrap_or(bounds);
-                let origin = Point::new(bounds.x1 - 2.0, rect.y0 - 4.0);
-                self.open_child(cx, idx, items, origin);
+                self.open_child(cx, idx, items, rect);
                 true
             }
             _ => false,
@@ -457,6 +474,9 @@ impl PopupMenuWidget {
 }
 
 impl Widget for PopupMenuWidget {
+    fn scrolls_when_short(&self) -> bool {
+        true
+    }
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         if !self.source_items.is_dynamic() {
             return (false, FxHashSet::default());
@@ -738,7 +758,7 @@ impl Widget for PopupMenuWidget {
                         }
                     }
                     Key::Left if self.depth > 0 => {
-                        cx.trim_popups(self.keep_depth(cx) - 1);
+                        cx.close_popup();
                         return Propagation::Stop;
                     }
                     _ => {}
@@ -797,14 +817,12 @@ impl Widget for PopupMenuWidget {
                                     Point::new(bounds.x1, top_y - 6.0),
                                     Point::new(bounds.x1, top_y + sub_h + 6.0),
                                 ));
-                                let origin = Point::new(bounds.x1 - 2.0, top_y);
-                                self.open_child(cx, idx, items, origin);
+                                self.open_child(cx, idx, items, rect);
                             }
                         } else if self.open_submenu.is_some() {
-                            self.open_submenu = None;
                             self.aim_origin = None;
                             self.aim_edge = None;
-                            cx.trim_popups(self.keep_depth(cx));
+                            self.close_submenu(cx);
                         }
                     }
                     // Note: when `next == None` (the 4px border padding between parent and submenu),
@@ -920,10 +938,10 @@ impl Widget for MenuBarWidget {
             && let Ok(index) = key.parse::<usize>()
             && let Some(&rect) = self.item_rects.get(index)
         {
-            cx.open_popup(
-                Point::new(rect.x0, rect.y1 + 2.),
-                popup_menu(self.menus[index].1.clone()),
-            );
+            cx.popup(popup_menu(self.menus[index].1.clone()))
+                .anchor(rect)
+                .gap(2.0)
+                .open();
         }
     }
 
@@ -1014,7 +1032,7 @@ impl Widget for MenuBarWidget {
                 if let Some(idx) = self.item_rects.iter().position(|r| r.contains(pos)) {
                     let rect = self.item_rects[idx];
                     let items = self.menus[idx].1.clone();
-                    cx.open_popup(Point::new(rect.x0, rect.y1 + 2.0), popup_menu(items));
+                    cx.popup(popup_menu(items)).anchor(rect).gap(2.0).open();
                     return Propagation::Stop;
                 }
                 Propagation::Continue
