@@ -56,6 +56,7 @@ final class Sagui {
 
     static void attach(SaguiView shown, boolean dark, boolean reducedMotion, float textScale) {
         view = new WeakReference<>(shown);
+        Services.attach(shown.getContext());
         int format = start(shown, dark, reducedMotion, textScale);
         if (format != FORMAT) {
             throw new IllegalStateException("The Rust and Java halves of sagui-android are of "

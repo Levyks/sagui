@@ -2,6 +2,7 @@ package dev.sagui.android;
 
 import android.app.Activity;
 import android.content.ComponentName;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Insets;
@@ -57,6 +58,26 @@ public class SaguiActivity extends Activity implements SaguiView.Listener {
         setContentView(frame);
         view.setListener(this);
         view.requestFocus();
+        // After the view, which starts the application that is to hear of the tap.
+        if (saved == null) Services.onIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        Services.onIntent(intent);
+    }
+
+    @Override
+    protected void onActivityResult(int code, int result, Intent data) {
+        if (!Services.onActivityResult(code, result, data)) super.onActivityResult(code, result, data);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        if (!Services.onRequestPermissionsResult(code, permissions, results)) {
+            super.onRequestPermissionsResult(code, permissions, results);
+        }
     }
 
     private String library() {

@@ -596,9 +596,7 @@ pub fn save_file(
     done: impl FnOnce(Result<(), SystemError>) + 'static,
 ) -> Result<(), SystemError> {
     let (name, mime, bytes) = (file_name(name), mime.to_owned(), bytes.into());
-    request(done, |host, reply| {
-        host.save_file(name, mime, bytes, reply)
-    })
+    request(done, |host, reply| host.save_file(name, mime, bytes, reply))
 }
 
 /// How things stand now, without asking the user.
@@ -779,10 +777,7 @@ mod tests {
         let asked = save_file("a.txt", "text/plain", *b"a", move |_| drop(kept));
         assert_eq!(asked, Err(SystemError::Unsupported));
         assert_eq!(Rc::strong_count(&held), 1);
-        assert_eq!(
-            permission(Permission::Camera),
-            PermissionState::Unsupported
-        );
+        assert_eq!(permission(Permission::Camera), PermissionState::Unsupported);
     }
 
     #[test]
