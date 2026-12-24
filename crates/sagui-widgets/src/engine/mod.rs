@@ -21,7 +21,7 @@ mod tests;
 
 pub(crate) use diff::Changed;
 pub(crate) use navigation::{Move, TypeAhead, step};
-pub(crate) use order::{SortBy, SortValue, Sorter};
+pub(crate) use order::{Headings, SortBy, SortValue, Sorter, hide};
 pub use remote::{Query, Remote, Reply, Sort, remote};
 pub(crate) use remote::{Status, request};
 pub use row::Row;
@@ -46,6 +46,20 @@ type Predicate<T> = Rc<dyn Fn(&T) -> bool>;
 /// Gets the item and the search text in lower case.
 type Matcher<T> = Rc<dyn Fn(&T, &str) -> bool>;
 type GroupOf<T> = Rc<dyn Fn(&T) -> String>;
+type SortItems<T> = fn(&mut Sorted, &[T], &[Sorter<T>], bool) -> bool;
+/// [`order::headings`], for rows that keep their order.
+type HeadingsOf = fn(usize, &dyn Fn(usize) -> Option<String>) -> Headings;
+/// Leaves rows of the sorted ones out, given the groups. The last argument says
+/// which rows are not loaded yet.
+type Fold = Rc<dyn Fn(Vec<u32>, Headings, &dyn Fn(u32) -> bool) -> (Vec<u32>, Headings)>;
+
+/// Grouping, and the functions that do it. They come from `set_group`, so that
+/// an application without groups links neither.
+struct Grouping<T> {
+    label: GroupOf<T>,
+    local: fn(Vec<u32>, &dyn Fn(usize) -> String) -> order::Grouped,
+    remote: HeadingsOf,
+}
 
 enum Backend<T: 'static> {
     Local(Local<T>),
@@ -103,8 +117,13 @@ struct Core<T: 'static, K> {
     /// decides the matches has changed.
     matched: Option<(String, Vec<u32>)>,
     disabled: Option<Predicate<T>>,
-    group: Option<GroupOf<T>>,
+    group: Option<Grouping<T>>,
+    /// Closed groups, see [`Engine::set_fold`].
+    fold: Option<Fold>,
     sorters: Rc<Vec<Sorter<T>>>,
+    /// The sort, installed by the first `set_sort` with a column in it: an
+    /// application that sorts nothing links none of it.
+    sort_items: Option<SortItems<T>>,
     /// A remote source with a known total, where pages land at their offset.
     sparse: bool,
 }
@@ -226,7 +245,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
             matched: None,
             disabled: None,
             group: None,
+            fold: None,
             sorters: Rc::default(),
+            sort_items: None,
             sparse: false,
         }));
         let signals = connect(core.clone());
@@ -386,7 +407,18 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
     /// Puts rows with the same label together. Remote rows keep their order and
     /// get a heading wherever the label changes.
     pub fn set_group(&self, group: Option<GroupOf<T>>) {
+        let group = group.map(|label| Grouping {
+            label,
+            local: order::group,
+            remote: order::headings,
+        });
         self.refilter(|core| core.group = group);
+    }
+
+    /// Leaves rows of closed groups out, keeping their headings. Call again
+    /// when what is closed changes.
+    pub fn set_fold(&self, fold: Option<Fold>) {
+        self.refilter(|core| core.fold = fold);
     }
 
     /// The search text: filters local items, or asks a remote source again.
@@ -408,6 +440,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
         let query = sorters.iter().map(|s| s.sort.clone()).collect();
         {
             let mut core = self.core.borrow_mut();
+            if !sorters.is_empty() {
+                core.sort_items = Some(order::sort_items);
+            }
             core.sorters = Rc::new(sorters);
             core.view.sorters_revision += 1;
         }
@@ -458,9 +493,23 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
 
     /// Asks for whatever is missing to show these rows.
     pub fn ensure_range(&self, range: std::ops::Range<usize>) {
-        if let Backend::Remote(driver) = &*self.backend {
-            driver.control().ensure_range(range);
-        }
+        let Backend::Remote(driver) = &*self.backend else {
+            return;
+        };
+        let core = self.core.borrow();
+        let range = if core.fold.is_some() {
+            // The source counts the rows that are left out too.
+            let slot = |row: usize| core.view.visible.rows.get(row).map(|&slot| slot as usize);
+            let (Some(start), Some(end)) = (slot(range.start), slot(range.end.wrapping_sub(1)))
+            else {
+                return;
+            };
+            start..end + 1
+        } else {
+            range
+        };
+        drop(core);
+        driver.control().ensure_range(range);
     }
 
     pub fn retry(&self) {
@@ -570,12 +619,13 @@ impl<T: 'static, K: Clone + Eq + Hash> Model for Core<T, K> {
         let view = &mut self.view;
         match &*self.backend {
             Backend::Local(local) if !self.sorters.is_empty() => {
+                let sort_items = self.sort_items.expect("set with the sorters");
                 let sorters = self.sorters.clone();
                 // New keys alone do not force a sort: the values decide.
                 let force = view.sorted_revision != view.sorters_revision;
                 view.sorted_revision = view.sorters_revision;
                 let moved =
-                    local.with(|items| view.sorted.sort(&(items, sorters.as_slice()), force));
+                    local.with(|items| sort_items(&mut view.sorted, items, &sorters, force));
                 if moved {
                     self.matched = None;
                 }
@@ -612,17 +662,30 @@ impl<T: 'static, K: Clone + Eq + Hash> Model for Core<T, K> {
                 };
                 self.matched = narrows.then(|| (view.text.clone(), rows.clone()));
                 match &self.group {
-                    Some(label) => order::group(rows, &|slot| label(&items[slot])),
+                    Some(group) => (group.local)(rows, &|slot| (group.label)(&items[slot])),
                     None => (rows, Vec::new()),
                 }
             }),
             Backend::Remote(_) => {
-                let groups = self.group.as_ref().map_or_else(Vec::new, |label| {
+                let groups = self.group.as_ref().map_or_else(Vec::new, |group| {
                     let items = &self.rows;
-                    order::headings(items.len(), &|row| items[row].as_ref().map(|i| label(i)))
+                    (group.remote)(items.len(), &|row| {
+                        items[row].as_ref().map(|i| (group.label)(i))
+                    })
                 });
                 (view.sorted.rows.clone(), groups)
             }
+        };
+        let (rows, groups) = match &self.fold {
+            Some(fold) if !groups.is_empty() => {
+                // A remote row still to come is in no group yet.
+                let unloaded = |slot: u32| {
+                    matches!(&*self.backend, Backend::Remote(_))
+                        && self.rows.get(slot as usize).is_none_or(Option::is_none)
+                };
+                fold(rows, groups, &unloaded)
+            }
+            _ => (rows, groups),
         };
         self.changed.moved |= view.show(rows, groups, len);
     }

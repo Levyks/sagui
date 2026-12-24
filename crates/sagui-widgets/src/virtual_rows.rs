@@ -300,13 +300,18 @@ impl VirtualRows {
     /// one pushes it out.
     pub fn headers(&self) -> Vec<(usize, Rect)> {
         let mut shown = Vec::new();
-        if self.groups.is_empty() || self.count == 0 {
+        if self.groups.is_empty() {
             return shown;
         }
-        let mut current = self.headers_through(self.line_at(self.scroll)).max(1) - 1;
-        // The line under the top edge may belong to the group before this header.
-        if current > 0 && self.header_start(current) > self.scroll {
-            current -= 1;
+        // The last group that starts above the top edge. Groups may be empty.
+        let (mut current, mut above) = (0, self.groups.len());
+        while current + 1 < above {
+            let mid = current + (above - current) / 2;
+            if self.header_start(mid) <= self.scroll {
+                current = mid;
+            } else {
+                above = mid;
+            }
         }
         let end = self.scroll + self.view_length();
         for group in current..self.groups.len() {
@@ -326,6 +331,14 @@ impl VirtualRows {
             ));
         }
         shown
+    }
+
+    /// Scrolls so that the header of a group is in sight. One stuck over its
+    /// rows stays where it is on screen.
+    pub fn bring_group(&mut self, group: usize) {
+        let start = self.header_start(group);
+        let lowest = start + self.header - self.view_length();
+        self.scroll = self.snapped(self.scroll.max(lowest).min(start));
     }
 
     /// The part of the viewport items are seen through: below a header that is
@@ -537,6 +550,11 @@ impl VirtualRows {
             }
         }
         ids
+    }
+
+    /// The view of a mounted item.
+    pub fn node_of(&self, id: u64) -> Option<NodeId> {
+        self.mounted.get(&id).map(|slot| slot.node)
     }
 
     /// The item whose view `node` is.
