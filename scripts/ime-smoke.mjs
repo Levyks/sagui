@@ -10,7 +10,7 @@ const browser = process.argv.find(a => a.startsWith('--browser='))?.split('=')[1
 const chrome = browser === 'chrome';
 
 // Canvas coordinates of the fields.
-const NAME = [150, 32], OTHER = [150, 76], PASSWORD = [100, 120], SHOW = [301, 121],
+const NAME = [150, 32], OTHER = [150, 76], PASSWORD = [100, 120], SHOW = [461, 121],
     AMOUNT = [80, 164], NOTES = [150, 240], BUTTON = [59, 330], BLANK = [170, 390],
     CODE = [150, 468], TIME = [60, 606], READ_ONLY = [150, 738];
 
@@ -78,22 +78,49 @@ async function run(page, phone) {
     // Text from an on-screen keyboard or an input method, without any key.
     const commit = async text => {
         if (chrome) await page.cdp('Input.insertText', {text});
-        else await beforeinput('insertText', text);
+        else await android('insertText', text);
         await wait(80);
     };
+    // Without Chrome's input method, the composition is acted out: the events, and
+    // the composed text in the field.
+    const acted = (text, end) => dispatch(`if (!window.composing) {
+                window.composing = [t.selectionStart, t.selectionEnd];
+                t.dispatchEvent(new CompositionEvent('compositionstart'));
+            }
+            const text = ${JSON.stringify(text)}, [from, to] = window.composing;
+            t.dispatchEvent(new CompositionEvent('compositionupdate', {data: text}));
+            t.setRangeText(text, from, to, 'end');
+            window.composing = [from, from + text.length];
+            t.dispatchEvent(new InputEvent('input', {inputType: 'insertCompositionText', data: text, isComposing: true}));
+            if (${end}) {
+                window.composing = null;
+                t.dispatchEvent(new CompositionEvent('compositionend', {data: text}));
+            }`);
     const compose = async text => {
         if (chrome) await page.cdp('Input.imeSetComposition', {text, selectionStart: text.length, selectionEnd: text.length});
-        else await dispatch(`if (!window.composing) { window.composing = true; t.dispatchEvent(new CompositionEvent('compositionstart')); }
-            t.dispatchEvent(new CompositionEvent('compositionupdate', {data: ${JSON.stringify(text)}}))`);
+        else await acted(text, false);
         await wait(80);
     };
     const endComposition = async text => {
         if (chrome) {
             if (text) await page.cdp('Input.insertText', {text});
             else await page.cdp('Input.imeSetComposition', {text: '', selectionStart: 0, selectionEnd: 0});
-        } else await dispatch(`window.composing = false; t.dispatchEvent(new CompositionEvent('compositionend', {data: ${JSON.stringify(text)}}))`);
+        } else await acted(text, true);
         await wait(80);
     };
+    // An on-screen keyboard's edit of the field it was given, as Gboard and Chrome
+    // on Android send it (recorded on an Android 17 emulator): a key that says
+    // nothing, `beforeinput`, the change, `input`.
+    const android = async (inputType, data, range) => {
+        await dispatch(`const [from, to] = ${JSON.stringify(range ?? null)} ?? [t.selectionStart, t.selectionEnd];
+            t.dispatchEvent(new KeyboardEvent('keydown', {key: 'Unidentified', keyCode: 229, bubbles: true}));
+            t.setSelectionRange(from, to);
+            if (!t.dispatchEvent(new InputEvent('beforeinput', {inputType: '${inputType}', data: ${JSON.stringify(data)}, bubbles: true, cancelable: true}))) return;
+            t.setRangeText(${JSON.stringify(data ?? '')}, from, to, 'end');
+            t.dispatchEvent(new InputEvent('input', {inputType: '${inputType}', data: ${JSON.stringify(data)}, bubbles: true}))`);
+        await wait(80);
+    };
+    const held = () => page.eval('(t => [t.value, t.selectionStart, t.selectionEnd])(document.activeElement)');
     const clear = async () => { await page.key('Control+a'); await page.key('Backspace'); };
 
     await page.goto(server.url + '/index.html');
@@ -122,8 +149,30 @@ async function run(page, phone) {
 
     await commit('maré 🎉');
     await check('text without a key arrives once', 'maré 🎉', () => value('name'));
-    await beforeinput('insertReplacementText', '!');
-    await check('a suggestion is inserted', 'maré 🎉!', () => value('name'));
+    await check('the keyboard is given the text', ['maré 🎉', 7, 7], held);
+    await clear();
+
+    // A suggestion takes the word's place: delete it, then insert.
+    await page.type('tan');
+    await android('deleteContentBackward', null, [0, 3]);
+    await android('insertText', 'Tanya ');
+    await check('a suggestion replaces the word', 'Tanya ', () => value('name'));
+    await clear();
+    // And for a word the caret was tapped into.
+    await page.type('Teh end');
+    await android('deleteContentBackward', null, [1, 3]);
+    await android('insertText', 'he');
+    await check('a correction in the middle', 'The end', () => value('name'));
+    await check('with the caret where the keyboard left it', ['The end', 3, 3], held);
+    // The space bar swiped: the caret moves without an edit.
+    await dispatch('t.setSelectionRange(0, 0)');
+    await wait(100);
+    await page.type('>');
+    await check('a caret the keyboard moved', '>The end', () => value('name'));
+    await android('insertReplacementText', 'So', [1, 4]);
+    await check('a replacement', '>So end', () => value('name'));
+    await page.key('End');
+    await check('the field follows the application', ['>So end', 7, 7], held);
     await clear();
 
     await compose('n');
@@ -143,10 +192,10 @@ async function run(page, phone) {
     await page.key('Control+Backspace');
     await check('word delete by key', 'one ', () => value('name'));
     await page.type('two');
-    await beforeinput('deleteContentBackward');
-    await check('Backspace by beforeinput alone', 'one tw', () => value('name'));
-    await beforeinput('deleteWordBackward');
-    await check('word delete by beforeinput alone', 'one ', () => value('name'));
+    await android('deleteContentBackward', null, [6, 7]);
+    await check('Backspace as an edit', 'one tw', () => value('name'));
+    await android('deleteWordBackward', null, [4, 6]);
+    await check('word delete as an edit', 'one ', () => value('name'));
     if (chrome) {
         // As Android does it: a key that says nothing, then the edit.
         await page.cdp('Input.dispatchKeyEvent', {type: 'rawKeyDown', key: 'Unidentified',
@@ -171,7 +220,7 @@ async function run(page, phone) {
     await page.key('Control+a');
     await page.key('Control+x');
     await check('cut', '', () => value('other'));
-    await beforeinput('insertFromPaste', 'pasted');
+    await android('insertFromPaste', 'pasted');
     await check('a paste without a key', 'pasted', () => value('other'));
     await page.key('Enter');
     await beforeinput('insertLineBreak');
@@ -196,7 +245,7 @@ async function run(page, phone) {
     await beforeinput('deleteContentBackward');
     await check('password Backspace', 's3cre', () => value('password'));
     await check('nothing of it stays in the page', true,
-        () => page.eval('[...document.querySelectorAll("input, textarea")].every(e => !e.value.trim())'));
+        () => page.eval('[...document.querySelectorAll("input, textarea")].every(e => !e.value.includes("s3c"))'));
     await press(SHOW);
     await press(PASSWORD);
     await check('a shown password stays a password', 'INPUT:password', active);
@@ -258,10 +307,10 @@ async function run(page, phone) {
     await press(NAME);
     await compose('か');
     await press(OTHER);
-    await check('a composition does not follow the focus', ['', ''],
+    await check('a composition stays in the field it was typed in', ['か', ''],
         async () => [await value('name'), await value('other')]);
     await commit('next');
-    await check('and typing goes on in the new field', ['', 'next'],
+    await check('and typing goes on in the new field', ['か', 'next'],
         async () => [await value('name'), await value('other')]);
 
     if (phone) {
@@ -302,6 +351,8 @@ async function run(page, phone) {
         await check('and leaves it where it is', 'TEXTAREA', active);
     }
 
+    await share(page, phone, {press, check, wait, origin, active, value});
+
     // A second application on the page has its own fields.
     await page.eval(`(async () => {
         const second = document.createElement('div');
@@ -324,5 +375,88 @@ async function run(page, phone) {
         () => page.eval('["sagui-root", "second"].map(id => document.getElementById(id).contains(document.activeElement))'));
     await check('and takes the text', true,
         () => page.eval('document.getElementById("second").dataset.values.startsWith(\'name="two"\')'));
-    await check('which the first does not', '', () => value('name'));
+    await check('which the first does not', 'か', () => value('name'));
+}
+
+// The page around the application keeps its wheel, its finger and its shortcuts.
+async function share(page, phone, {press, check, wait, origin, active, value}) {
+    const scrolled = () => page.eval('Math.round(scrollY)');
+    const top = () => page.eval('(scrollTo(0, 0), 0)');
+    // Notes with more lines than fit.
+    await top();
+    await press(NOTES);
+    await page.key('Control+a');
+    await page.key('Backspace');
+    for (let i = 0; i < 12; i++) await page.key('Enter');
+    await page.key('Control+Home');
+    await wait(200);
+    await top();
+    const [left, above] = await origin();
+    const gesture = async ([x, y], dy) => {
+        if (phone) {
+            // A finger moving up by dy.
+            const at = d => [{x: left + x, y: above + y - d}];
+            await page.cdp('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: at(0)});
+            for (let i = 1; i <= 12; i++) {
+                await page.cdp('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: at(dy * i / 12)});
+                await wait(30);
+            }
+            await page.cdp('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+        }
+        else await page.wheel(left + x, above + y, dy);
+    };
+    if (phone && !chrome) return;
+    await gesture(NOTES, 60);
+    await wait(700);
+    await check('the application scrolls what it can', 0, scrolled);
+    // To the end of the notes, and on, without a pause.
+    if (!phone) {
+        for (let i = 0; i < 8; i++) {
+            await gesture(NOTES, 120);
+            await wait(30);
+        }
+        await wait(500);
+        await check('a gesture that began in the application stays there', 0, scrolled);
+    } else {
+        await gesture(NOTES, 600);
+        await wait(700);
+        await top();
+    }
+    await gesture(NOTES, 120);
+    await wait(900);
+    await check('at its end the page goes on', true, async () => await scrolled() > 0);
+    await top();
+    await wait(500);
+    await gesture(BLANK, 200);
+    await wait(900);
+    await check('where the application has nothing to scroll, the page does', true,
+        async () => await scrolled() > 0);
+    await top();
+    await wait(500);
+
+    if (!phone) {
+        await press(BUTTON);
+        await page.eval(`(() => { window.keys = [];
+            addEventListener('keydown', e => window.keys.push(e), true); })()`);
+        await page.key('Control+l');
+        await page.key('Control+a');
+        await check('an unused shortcut is left to the browser', [false, true],
+            () => page.eval('window.keys.filter(e => e.isTrusted && e.key !== "Control").map(e => e.defaultPrevented)'));
+    }
+
+    // A field below what shows of the page is brought up as it takes the keyboard,
+    // and again as its caret leaves.
+    await top();
+    await press(CODE);
+    for (let i = 0; i < 8; i++) await page.key('Enter');
+    await page.eval('scrollTo(0, 0)');
+    await page.resize(500, 420);
+    await wait(300);
+    await page.type('x');
+    await wait(300);
+    await check('the caret is kept in view', true, () => page.eval(
+        `(r => r.top >= -1 && r.bottom <= innerHeight + 1)(document.activeElement.getBoundingClientRect())`));
+    await page.resize(500, 900);
+    await top();
+    await wait(300);
 }

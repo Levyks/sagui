@@ -30,7 +30,7 @@ struct Shared {
     focused: Cell<bool>,
 }
 
-type Listener = (EventTarget, &'static str, Closure<dyn FnMut(Event)>);
+type Listener = (EventTarget, &'static str, Closure<dyn Fn(Event)>);
 
 pub(crate) struct PageShare {
     shared: Rc<Shared>,
@@ -218,9 +218,9 @@ impl PageShare {
         &mut self,
         target: &EventTarget,
         kind: &'static str,
-        handler: impl FnMut(Event) + 'static,
+        handler: impl Fn(Event) + 'static,
     ) {
-        let closure = Closure::<dyn FnMut(Event)>::new(handler);
+        let closure = Closure::<dyn Fn(Event)>::new(handler);
         let options = AddEventListenerOptions::new();
         options.set_capture(true);
         options.set_passive(false);
