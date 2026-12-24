@@ -1,9 +1,11 @@
 use crate::color::{Brush, Color, StrokeStyle};
+mod icon;
 #[cfg(feature = "swash-text")]
 pub mod text_service;
 mod vector;
 use crate::geometry::{Point, Rect, RoundedRect, Size};
 use crate::style::{FontFamily, FontSpec, FontWeight, Theme};
+pub use icon::Icon;
 use std::sync::Arc;
 
 /// Winding rule used when filling vector paths.
