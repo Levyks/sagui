@@ -17,7 +17,7 @@ pub const PAGES: [&str; 9] = [
 ];
 const SIZE: (f64, f64) = (1080., 800.);
 const ACCENTS: [(&str, Option<Accent>); 4] = [
-    ("Own accent", None),
+    ("Default accent", None),
     ("Blue", Some(Accent::Blue)),
     ("Green", Some(Accent::Green)),
     ("Orange", Some(Accent::Orange)),
