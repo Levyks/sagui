@@ -277,6 +277,9 @@ impl<K: 'static> TabControl<K> {
         self
     }
 
+    /// Shows a cross on each tab. The cross, Delete on the selected tab and a click
+    /// with the middle button anywhere on a header ask [`on_close`](Self::on_close)
+    /// to close it.
     pub fn closable(mut self, closable: bool) -> Self {
         self.closable = closable;
         self
@@ -332,6 +335,8 @@ struct TabControlWidget {
     /// Both ends of the underline, along the strip.
     marker: [sagui_core::animation::Transition; 2],
     hovered_close: bool,
+    /// The key of the tab the middle button went down on.
+    middle_pressed: Option<String>,
     /// Sizes taken from the theme at the last measure.
     look: TabLook,
     strip: Rect,
@@ -388,6 +393,7 @@ impl<K: 'static> View for TabControl<K> {
                     hovered_more: false,
                     marker: Default::default(),
                     hovered_close: false,
+                    middle_pressed: None,
                     look: TabLook::default(),
                     strip: Rect::ZERO,
                     hovered_tab: None,
@@ -1066,7 +1072,40 @@ impl Widget for TabControlWidget {
                 }
                 Propagation::Continue
             }
+            // A middle click closes. The press does nothing else: it does not select,
+            // and the tree gives no focus and starts no drag for this button.
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Middle,
+                ..
+            } => {
+                self.middle_pressed = self
+                    .header_at(pos)
+                    .filter(|&i| self.closable && self.on_close.is_some() && self.enabled[i])
+                    .map(|i| self.items[i].key.clone());
+                if self.middle_pressed.is_some() {
+                    Propagation::Stop
+                } else {
+                    Propagation::Continue
+                }
+            }
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Middle,
+                ..
+            } => {
+                let Some(key) = self.middle_pressed.take() else {
+                    return Propagation::Continue;
+                };
+                // Only where it went down, if that is still the same tab.
+                if let Some(i) = self.header_at(pos).filter(|&i| self.items[i].key == key) {
+                    self.close(cx, i);
+                }
+                Propagation::Stop
+            }
             Event::PointerLeave => {
+                // The release may never come here.
+                self.middle_pressed = None;
                 self.hovered_tab = None;
                 self.hovered_more = false;
                 self.hovered_close = false;

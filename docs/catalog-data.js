@@ -736,7 +736,7 @@ table(rows, |row| row[0].clone())
     id: "tab-control",
     name: "TabControl",
     category: "Data & Navigation",
-    description: "Tabbed page container that only lays out and paints the currently selected tab.",
+    description: "Tabbed page container that only lays out and paints the currently selected tab. Closable tabs close with their cross, Delete or a middle click.",
     variants: [
       {
         label: "Default",

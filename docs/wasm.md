@@ -56,7 +56,7 @@ The canvas is appended to the element with id `sagui-root`, or to the element na
 
 A WebAssembly instance runs one application. A second `App::run` panics. To show two applications on one page, load two instances, each with its own `mount_id`: two bundles, or one bundle imported twice under different URLs (`./pkg/app.js?first` and `./pkg/app.js?second`), each initialized with `init()`.
 
-While the pointer is over the canvas, the wheel goes to the application and does not scroll the page, even when the application has nothing to scroll. Browser shortcuts pressed while the canvas has focus go to the application too.
+While the pointer is over the canvas, the wheel goes to the application and does not scroll the page, even when the application has nothing to scroll. Browser shortcuts pressed while the canvas has focus go to the application too. A middle press on the canvas does not start the page's autoscroll.
 
 ## Fonts
 

@@ -4,6 +4,7 @@ use sagui_core::{
     color::{Brush, Color, GradientStop, StrokeStyle},
     geometry::{Point, Rect, RoundedRect},
     render::{ImageData, PathGeometry, RenderCommand as Cmd, RenderList, Renderer},
+    style::FontSpec,
 };
 use sagui_sw::SoftwareRenderer;
 
@@ -132,10 +133,13 @@ impl Random {
                 }
             }
             _ => Cmd::DrawText {
-                text: "Sagui 123 gy".into(),
+                text: "Sagui ff 123 gy 日本".into(),
                 origin: self.point(),
                 font_size: 6. + self.below(30) as f64,
-                font: Default::default(),
+                font: FontSpec {
+                    italic: self.below(2) == 0,
+                    ..Default::default()
+                },
                 color: self.color(),
             },
         }
