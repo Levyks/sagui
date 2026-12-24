@@ -503,7 +503,7 @@ impl Live {
 }
 
 /// Off the engine's callback, where the shell must not run a message loop.
-fn open_in_system(url: String) {
+pub(crate) fn open_in_system(url: String) {
     std::thread::spawn(move || {
         let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
         let (verb, url) = (wide("open"), wide(&url));
