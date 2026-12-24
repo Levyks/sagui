@@ -527,3 +527,25 @@ fn navigation_badges_are_drawn_and_read_out() {
         .unwrap();
     assert_eq!(node.description(), Some("7"));
 }
+
+#[cfg(feature = "locale-pt-br")]
+mod shortcut_names {
+    use super::*;
+    use sagui::localization::{Message, packs};
+
+    #[test]
+    fn a_locale_names_the_keys_of_a_shortcut() {
+        let german = packs::brazilian_portuguese()
+            .with_override(Message::KeyCtrl, "Strg")
+            .with_override(Message::KeyShift, "Umschalt");
+        let mut ui = TestApp::builder().size(400, 300).locale(german).mount(|| {
+            context_menu(
+                button("Area"),
+                vec![MenuItem::action("Save", |_| {}).shortcut("Ctrl+Shift+S")],
+            )
+        });
+        let area = ui.button("Area").bounds().center();
+        ui.right_click_at(area);
+        assert!(ui.drawn_texts().contains(&"Strg+Umschalt+S"));
+    }
+}

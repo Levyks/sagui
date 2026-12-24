@@ -129,6 +129,18 @@ impl ItemIcon {
     }
 }
 
+/// `shortcut` with the key names of the locale, such as `Strg+Umschalt+S`.
+fn localized_keys(shortcut: &str, names: &[(&'static str, String)]) -> String {
+    shortcut
+        .split('+')
+        .map(|key| {
+            let local = names.iter().find(|(name, _)| *name == key);
+            local.map_or(key, |(_, local)| local.as_str())
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
 /// A key chord as it is written beside a menu item, for example `Ctrl+Shift+S`.
 fn chord_text(chord: sagui_core::command::KeyChord) -> String {
     let mut out = String::new();
@@ -378,6 +390,8 @@ struct PopupMenuWidget {
     look: MenuLook,
     /// Measured so that shortcuts can be drawn against the right edge.
     shortcut_widths: rustc_hash::FxHashMap<String, f64>,
+    /// The locale's names of the keys that shortcuts write in English.
+    key_names: Vec<(&'static str, String)>,
     /// Letters typed for type-ahead, forgotten after a pause.
     typed: Rc<RefCell<String>>,
     forget: Debounced,
@@ -429,6 +443,7 @@ impl View for PopupMenu {
                         item_rects: Vec::new(),
                         look: MenuLook::default(),
                         shortcut_widths: Default::default(),
+                        key_names: Vec::new(),
                         typed,
                         forget,
                         signature: Vec::new(),
@@ -553,6 +568,10 @@ fn step_menu_highlight(items: &[MenuItem], current: Option<usize>, forward: bool
 }
 
 impl PopupMenuWidget {
+    fn shortcut_text(&self, shortcut: &TextSource) -> String {
+        localized_keys(&shortcut.eval(), &self.key_names)
+    }
+
     fn item_at(&self, pos: Point, bounds: Rect) -> Option<usize> {
         if !bounds.contains(pos) {
             return None;
@@ -742,7 +761,7 @@ impl PopupMenuWidget {
             crate::icons::disclosure(cx, center, false, quiet);
         } else if let Some(shortcut) = row.shortcut {
             let style = theme.typography.caption;
-            let text = shortcut.eval();
+            let text = self.shortcut_text(shortcut);
             let width = self.shortcut_widths.get(&text).copied().unwrap_or(0.0);
             chrome::text(cx, text, end - width, mid, style, quiet);
         }
@@ -780,6 +799,17 @@ impl Widget for PopupMenuWidget {
     }
 
     fn localization_changed(&mut self, localization: &Localization) {
+        self.key_names = [
+            ("Ctrl", Message::KeyCtrl),
+            ("Shift", Message::KeyShift),
+            ("Del", Message::KeyDelete),
+            ("Ins", Message::KeyInsert),
+            ("Esc", Message::KeyEscape),
+            ("PgUp", Message::KeyPageUp),
+            ("PgDn", Message::KeyPageDown),
+        ]
+        .map(|(name, key)| (name, localization.message(key).to_string()))
+        .into();
         for (item, &key) in self.items.iter_mut().zip(&self.localized_labels) {
             if let (Some(key), MenuItem::Action { label, .. } | MenuItem::Submenu { label, .. }) =
                 (key, item)
@@ -807,7 +837,7 @@ impl Widget for PopupMenuWidget {
                         ..
                     } => {
                         if let Some(shortcut) = shortcut {
-                            node.set_keyboard_shortcut(shortcut.eval());
+                            node.set_keyboard_shortcut(self.shortcut_text(shortcut));
                         }
                         if let Some(value) = checked {
                             node.set_toggled(if value.get() {
@@ -885,7 +915,7 @@ impl Widget for PopupMenuWidget {
                     shortcut: Some(shortcut),
                     ..
                 } => {
-                    let text = shortcut.eval();
+                    let text = self.shortcut_text(shortcut);
                     let width = chrome::measure(cx, &text, caption).width;
                     self.shortcut_widths.insert(text, width);
                     shortcut_gap + width

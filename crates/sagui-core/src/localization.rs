@@ -47,10 +47,24 @@ pub enum Message {
     NumberTooLarge,
     /// Accessible name of the clear button.
     ClearText,
+    /// The Control key as written in a shortcut.
+    KeyCtrl,
+    /// The Shift key as written in a shortcut.
+    KeyShift,
+    /// The Delete key as written in a shortcut.
+    KeyDelete,
+    /// The Insert key as written in a shortcut.
+    KeyInsert,
+    /// The Escape key as written in a shortcut.
+    KeyEscape,
+    /// The Page Up key as written in a shortcut.
+    KeyPageUp,
+    /// The Page Down key as written in a shortcut.
+    KeyPageDown,
 }
 
 impl Message {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 35] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -79,6 +93,13 @@ impl Message {
         Self::NumberTooSmall,
         Self::NumberTooLarge,
         Self::ClearText,
+        Self::KeyCtrl,
+        Self::KeyShift,
+        Self::KeyDelete,
+        Self::KeyInsert,
+        Self::KeyEscape,
+        Self::KeyPageUp,
+        Self::KeyPageDown,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -101,6 +122,13 @@ impl Message {
             Self::NumberTooSmall => Some("Must be at least {value}"),
             Self::NumberTooLarge => Some("Must be at most {value}"),
             Self::ClearText => Some("Clear"),
+            Self::KeyCtrl => Some("Ctrl"),
+            Self::KeyShift => Some("Shift"),
+            Self::KeyDelete => Some("Del"),
+            Self::KeyInsert => Some("Ins"),
+            Self::KeyEscape => Some("Esc"),
+            Self::KeyPageUp => Some("PgUp"),
+            Self::KeyPageDown => Some("PgDn"),
             _ => None,
         }
     }
@@ -497,6 +525,10 @@ pub mod packs {
                 (SelectAll, "Seleccionar todo"),
                 (Required, "Este campo es obligatorio"),
                 (Close, "Cerrar"),
+                (KeyShift, "Mayús"),
+                (KeyDelete, "Supr"),
+                (KeyPageUp, "RePág"),
+                (KeyPageDown, "AvPág"),
                 (MoreItems, "Más"),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
@@ -625,6 +657,12 @@ pub mod packs {
                 (SelectAll, "Alles auswählen"),
                 (Required, "Dieses Feld ist erforderlich"),
                 (Close, "Schließen"),
+                (KeyCtrl, "Strg"),
+                (KeyShift, "Umschalt"),
+                (KeyDelete, "Entf"),
+                (KeyInsert, "Einfg"),
+                (KeyPageUp, "Bild auf"),
+                (KeyPageDown, "Bild ab"),
                 (MoreItems, "Mehr"),
                 (PasswordShow, "Anzeigen"),
                 (PasswordHide, "Ausblenden"),
@@ -694,6 +732,12 @@ pub mod packs {
                 (SelectAll, "Tout sélectionner"),
                 (Required, "Ce champ est obligatoire"),
                 (Close, "Fermer"),
+                (KeyShift, "Maj"),
+                (KeyDelete, "Suppr"),
+                (KeyInsert, "Inser"),
+                (KeyEscape, "Échap"),
+                (KeyPageUp, "Pg préc"),
+                (KeyPageDown, "Pg suiv"),
                 (MoreItems, "Plus"),
                 (PasswordShow, "Afficher"),
                 (PasswordHide, "Masquer"),
