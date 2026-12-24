@@ -508,6 +508,10 @@ impl UiTree {
                     let keyboard = self.in_key_event;
                     self.set_focus_inner(target, keyboard);
                 }
+                PendingAction::Reveal(id) => {
+                    self.reveal_focus = Some(id);
+                    self.needs_paint = true;
+                }
                 PendingAction::Window(cmd) => {
                     if cmd == WindowCommand::Close {
                         self.close_requested = true;

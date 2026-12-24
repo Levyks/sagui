@@ -27,7 +27,7 @@ impl UiTree {
         // Writes after this point belong to the next frame so measure, arrange,
         // paint, hit testing, and accessibility all use one coherent snapshot.
         self.frozen_reactive_epoch = Some(reactive::current_epoch());
-        if !self.needs_layout {
+        if !self.needs_layout && self.reveal_focus.is_none() {
             self.diagnostics
                 .record_layout(layout_start.elapsed().as_secs_f64() * 1000.0, false);
             return;
@@ -44,6 +44,9 @@ impl UiTree {
                 layout_start = web_time::Instant::now();
                 self.layout_pass(viewport);
             }
+        }
+        if let Some(id) = self.reveal_focus.take() {
+            self.reveal_focused(viewport, id);
         }
         if let Some(root) = self.root {
             // Overflow diagnostics (sagui addition — MewUI has no equivalent): count
@@ -117,6 +120,56 @@ impl UiTree {
         self.needs_layout = std::mem::take(&mut self.second_pass);
         self.diagnostics
             .record_layout(layout_start.elapsed().as_secs_f64() * 1000.0, true);
+    }
+
+    /// Scrolls every area around the focused `id` to show it, innermost first,
+    /// laying out between them so that each sees where the last one left it.
+    fn reveal_focused(&mut self, viewport: Size, id: NodeId) {
+        /// Room kept around the control, if the area has it to spare.
+        const MARGIN: f64 = 8.0;
+        fn inside(view: (f64, f64), span: (f64, f64)) -> bool {
+            span.0 >= view.0 - 0.5 && span.1 <= view.1 + 0.5
+        }
+        /// What to ask for along one axis: a span already inside stays put.
+        fn wanted(view: (f64, f64), span: (f64, f64)) -> (f64, f64) {
+            if inside(view, span) {
+                return span;
+            }
+            let room = (view.1 - view.0) - (span.1 - span.0);
+            // Too big to fit: its start is what shows.
+            let margin = if room < 0.0 {
+                0.0
+            } else {
+                MARGIN.min(room / 2.0)
+            };
+            (span.0 - margin, span.1 + margin)
+        }
+        if self.focused != Some(id) {
+            return;
+        }
+        let mut child = id;
+        while let Some(parent) = self.nodes.get(child).and_then(|n| n.parent) {
+            child = parent;
+            let at = self.nodes[id].bounds;
+            let node = &mut self.nodes[parent];
+            let view = node.bounds;
+            let (across, down) = ((view.x0, view.x1), (view.y0, view.y1));
+            if inside(across, (at.x0, at.x1)) && inside(down, (at.y0, at.y1)) {
+                continue;
+            }
+            let x = wanted(across, (at.x0, at.x1));
+            let y = wanted(down, (at.y0, at.y1));
+            let target = Rect::new(x.0, y.0, x.1, y.1);
+            if node
+                .widget
+                .as_mut()
+                .is_some_and(|w| w.scroll_to_rect(view, target))
+            {
+                self.mark_layout_dirty(parent);
+                self.mark_node_paint_dirty(parent);
+                self.layout_pass(viewport);
+            }
+        }
     }
 
     /// Measures and arranges the root and the popup overlays once.

@@ -22,7 +22,6 @@
 //! - The mouse wheel over the page scrolls the page only; at the page's end it
 //!   does not go on to scroll what is around it.
 //! - Transforms, opacity and animations do not apply to the page.
-//! - A scroll viewer does not scroll a focused page into view (nor any control).
 //! - The engine's processes take memory of their own, about 300 MB of working
 //!   set for one page.
 //!
