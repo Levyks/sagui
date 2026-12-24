@@ -1,4 +1,5 @@
 use crate::label::{IntoTextSource, TextSource};
+use crate::scroll::{ScrollbarOutcome, VScrollbar};
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
@@ -9,7 +10,7 @@ use sagui_core::reactive::{self, IntoReactive, Memo, ReactiveProp, ReadSignal, R
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::{SmallVec, smallvec};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 /// Cloneable boolean input used by menu entries. Dynamic closures are shared with cloned
 /// submenu popups, so an already-open menu continues observing the original source.
@@ -202,12 +203,16 @@ fn menu_signature(items: &[MenuItem], out: &mut Vec<String>) {
 }
 
 /// Floating popup menu view rendered in `UiTree`'s overlay layer (supports nested submenus).
+///
+/// A menu taller than the window scrolls by wheel, touch, scrollbar and keyboard.
 pub struct PopupMenu {
     modifiers: sagui_core::tree::Modifiers,
     items: ReactiveProp<Vec<MenuItem>>,
     localized_labels: Vec<Option<Message>>,
     min_width: f64,
     depth: usize,
+    /// Lets the parent menu see that this submenu is gone.
+    alive: Rc<()>,
 }
 
 pub fn popup_menu(items: impl IntoReactive<Vec<MenuItem>>) -> PopupMenu {
@@ -217,6 +222,7 @@ pub fn popup_menu(items: impl IntoReactive<Vec<MenuItem>>) -> PopupMenu {
         localized_labels: Vec::new(),
         min_width: 150.0,
         depth: 1,
+        alive: Rc::default(),
     }
 }
 
@@ -252,6 +258,12 @@ struct PopupMenuWidget {
     hovered: Option<usize>,
     keyboard_highlight: Option<usize>,
     open_submenu: Option<usize>,
+    submenu_alive: Weak<()>,
+    _alive: Rc<()>,
+    bounds: Rect,
+    content_height: f64,
+    scroll: f64,
+    scrollbar: VScrollbar,
     /// Safe-triangle ("menu aim") state: last cursor position on the active submenu row
     /// and the estimated near-edge `(top, bottom)` of the open child submenu.
     aim_origin: Option<Point>,
@@ -284,6 +296,12 @@ impl View for PopupMenu {
                     hovered: None,
                     keyboard_highlight: None,
                     open_submenu: None,
+                    submenu_alive: Weak::new(),
+                    _alive: self.alive,
+                    bounds: Rect::ZERO,
+                    content_height: 0.0,
+                    scroll: 0.0,
+                    scrollbar: VScrollbar::default(),
                     aim_origin: None,
                     aim_edge: None,
                 },
@@ -341,38 +359,99 @@ fn step_menu_highlight(items: &[MenuItem], current: Option<usize>, forward: bool
 }
 
 impl PopupMenuWidget {
-    fn activate_item(&mut self, cx: &mut Cx<'_>, idx: usize, bounds: Rect) -> bool {
-        enum HitAction {
-            Action(Rc<dyn Fn(&mut Cx<'_>)>),
-            Submenu(Vec<MenuItem>),
-            None,
+    fn item_at(&self, pos: Point, bounds: Rect) -> Option<usize> {
+        if !bounds.contains(pos) {
+            return None;
         }
-        let hit = match self.items.get(idx) {
+        self.item_rects.iter().position(|r| r.contains(pos))
+    }
+
+    fn place_items(&mut self, bounds: Rect) {
+        self.scroll = self
+            .scroll
+            .clamp(0.0, (self.content_height - bounds.height()).max(0.0));
+        self.item_rects.clear();
+        let mut y = bounds.y0 + 4.0 - self.scroll;
+        for item in &self.items {
+            let h = match item {
+                MenuItem::Action { .. } | MenuItem::Submenu { .. } => 28.0,
+                MenuItem::Separator => 9.0,
+            };
+            self.item_rects.push(Rect::from_origin_size(
+                Point::new(bounds.x0 + 4.0, y),
+                Size::new((bounds.width() - 8.0).max(0.0), h),
+            ));
+            y += h;
+        }
+    }
+
+    /// The depth that keeps this menu open. A menu hosted as the root of its own
+    /// window is in no overlay and uses the depth it was given.
+    fn keep_depth(&self, cx: &Cx<'_>) -> usize {
+        cx.popup_depth().max(self.depth)
+    }
+
+    /// Returns whether the menu moved.
+    fn scroll_to(&mut self, cx: &mut Cx<'_>, scroll: f64, bounds: Rect) -> bool {
+        let old = self.scroll;
+        self.scroll = scroll;
+        self.place_items(bounds);
+        if self.scroll == old {
+            return false;
+        }
+        // An open submenu would be left beside the wrong row.
+        if self.open_submenu.take().is_some() {
+            cx.trim_popups(self.keep_depth(cx));
+        }
+        cx.request_layout();
+        true
+    }
+
+    fn reveal(&mut self, cx: &mut Cx<'_>, idx: usize, bounds: Rect) {
+        if let Some(&r) = self.item_rects.get(idx) {
+            let above = (bounds.y0 + 4.0 - r.y0).max(0.0);
+            let below = (r.y1 - bounds.y1 + 4.0).max(0.0);
+            self.scroll_to(cx, self.scroll - above + below, bounds);
+        }
+    }
+
+    fn highlight(&mut self, cx: &mut Cx<'_>, idx: Option<usize>, bounds: Rect) {
+        self.keyboard_highlight = idx;
+        self.hovered = idx;
+        if let Some(idx) = idx {
+            self.reveal(cx, idx, bounds);
+        }
+        cx.request_paint();
+    }
+
+    fn open_child(&mut self, cx: &mut Cx<'_>, idx: usize, items: Vec<MenuItem>, origin: Point) {
+        let menu = popup_menu(items).overlay_depth(self.depth + 1);
+        self.open_submenu = Some(idx);
+        self.submenu_alive = Rc::downgrade(&menu.alive);
+        cx.open_child_popup(self.keep_depth(cx), origin, menu);
+    }
+
+    fn activate_item(&mut self, cx: &mut Cx<'_>, idx: usize, bounds: Rect) -> bool {
+        match self.items.get(idx) {
             Some(MenuItem::Action {
                 enabled, on_click, ..
-            }) if enabled.eval() => HitAction::Action(on_click.clone()),
+            }) if enabled.eval() => {
+                on_click.clone()(cx);
+                // Close the whole menu chain, but not a popup it was opened from.
+                match cx.popup_depth() {
+                    0 => cx.close_popups(),
+                    depth => cx.trim_popups(depth.saturating_sub(self.depth.max(1))),
+                }
+                true
+            }
             Some(MenuItem::Submenu { enabled, items, .. }) if enabled.eval() => {
-                HitAction::Submenu(items.clone())
-            }
-            _ => HitAction::None,
-        };
-        match hit {
-            HitAction::Action(cb) => {
-                cb(cx);
-                cx.close_popups();
-                true
-            }
-            HitAction::Submenu(items) => {
-                self.open_submenu = Some(idx);
+                let items = items.clone();
                 let rect = self.item_rects.get(idx).copied().unwrap_or(bounds);
-                cx.open_child_popup(
-                    self.depth,
-                    Point::new(bounds.x1 - 2.0, rect.y0 - 4.0),
-                    popup_menu(items).overlay_depth(self.depth + 1),
-                );
+                let origin = Point::new(bounds.x1 - 2.0, rect.y0 - 4.0);
+                self.open_child(cx, idx, items, origin);
                 true
             }
-            HitAction::None => false,
+            _ => false,
         }
     }
 }
@@ -457,9 +536,11 @@ impl Widget for PopupMenuWidget {
     ) {
         if action == sagui_core::accesskit::Action::Click
             && let Ok(index) = key.parse::<usize>()
-            && let Some(&rect) = self.item_rects.get(index)
+            && index < self.items.len()
         {
-            self.activate_item(cx, index, rect);
+            // A submenu opens beside its row, so bring the row into view first.
+            self.reveal(cx, index, self.bounds);
+            self.activate_item(cx, index, self.bounds);
         }
     }
 
@@ -499,23 +580,23 @@ impl Widget for PopupMenuWidget {
                 MenuItem::Separator => h += 9.0,
             }
         }
+        self.content_height = h;
         constraints.constrain(Size::new(w, h))
     }
 
     fn arrange(&mut self, _cx: &mut TreeLayoutCx<'_>, _children: &[NodeId], bounds: Rect) {
-        self.item_rects.clear();
-        let mut y = bounds.y0 + 4.0;
-        for item in &self.items {
-            let h = match item {
-                MenuItem::Action { .. } | MenuItem::Submenu { .. } => 28.0,
-                MenuItem::Separator => 9.0,
-            };
-            self.item_rects.push(Rect::from_origin_size(
-                Point::new(bounds.x0 + 4.0, y),
-                Size::new((bounds.width() - 8.0).max(0.0), h),
-            ));
-            y += h;
-        }
+        self.bounds = bounds;
+        self.place_items(bounds);
+    }
+
+    fn paint_overlay(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
+        self.scrollbar
+            .paint(cx, bounds, self.scroll, self.content_height);
+    }
+
+    fn claims_touch_drag(&self, pos: Point, _dx: f64, _dy: f64, bounds: Rect) -> bool {
+        self.scrollbar
+            .hit_thumb(bounds, pos, self.scroll, self.content_height)
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
@@ -530,67 +611,70 @@ impl Widget for PopupMenuWidget {
         cx.fill_rounded_rect(rr, theme.surface_bg);
         cx.stroke_rounded_rect(rr, theme.border, 1.0);
 
-        for (i, (item, &rect)) in self.items.iter().zip(&self.item_rects).enumerate() {
-            match item {
-                MenuItem::Separator => {
-                    let mid_y = rect.y0 + rect.height() * 0.5;
-                    cx.fill_rect(
-                        Rect::new(rect.x0 + 6.0, mid_y, rect.x1 - 6.0, mid_y + 1.0),
-                        theme.border,
-                    );
-                }
-                MenuItem::Action { label, enabled, .. } => {
-                    let is_enabled = enabled.eval();
-                    let hovered = is_enabled
-                        && (self.hovered == Some(i) || self.keyboard_highlight == Some(i));
-                    if hovered {
-                        cx.fill_rounded_rect(RoundedRect::from_rect(rect, 4.0), theme.accent);
+        // Rows scrolled out of view must not draw past the menu.
+        cx.with_clip(bounds.inflate(-1.0, -1.0), |cx| {
+            for (i, (item, &rect)) in self.items.iter().zip(&self.item_rects).enumerate() {
+                match item {
+                    MenuItem::Separator => {
+                        let mid_y = rect.y0 + rect.height() * 0.5;
+                        cx.fill_rect(
+                            Rect::new(rect.x0 + 6.0, mid_y, rect.x1 - 6.0, mid_y + 1.0),
+                            theme.border,
+                        );
                     }
-                    let color = if !is_enabled {
-                        theme.muted_text
-                    } else if hovered {
-                        theme.accent_text
-                    } else {
-                        theme.text
-                    };
-                    cx.draw_text(
-                        label.eval(),
-                        Point::new(rect.x0 + 10.0, rect.y0 + 5.0),
-                        13.5,
-                        color,
-                    );
-                }
-                MenuItem::Submenu { label, enabled, .. } => {
-                    let is_enabled = enabled.eval();
-                    let highlighted = is_enabled
-                        && (self.hovered == Some(i)
-                            || self.keyboard_highlight == Some(i)
-                            || self.open_submenu == Some(i));
-                    if highlighted {
-                        cx.fill_rounded_rect(RoundedRect::from_rect(rect, 4.0), theme.accent);
+                    MenuItem::Action { label, enabled, .. } => {
+                        let is_enabled = enabled.eval();
+                        let hovered = is_enabled
+                            && (self.hovered == Some(i) || self.keyboard_highlight == Some(i));
+                        if hovered {
+                            cx.fill_rounded_rect(RoundedRect::from_rect(rect, 4.0), theme.accent);
+                        }
+                        let color = if !is_enabled {
+                            theme.muted_text
+                        } else if hovered {
+                            theme.accent_text
+                        } else {
+                            theme.text
+                        };
+                        cx.draw_text(
+                            label.eval(),
+                            Point::new(rect.x0 + 10.0, rect.y0 + 5.0),
+                            13.5,
+                            color,
+                        );
                     }
-                    let color = if !is_enabled {
-                        theme.muted_text
-                    } else if highlighted {
-                        theme.accent_text
-                    } else {
-                        theme.text
-                    };
-                    cx.draw_text(
-                        label.eval(),
-                        Point::new(rect.x0 + 10.0, rect.y0 + 5.0),
-                        13.5,
-                        color,
-                    );
-                    cx.draw_text(
-                        ">".to_owned(),
-                        Point::new(rect.x1 - 16.0, rect.y0 + 5.0),
-                        13.0,
-                        color,
-                    );
+                    MenuItem::Submenu { label, enabled, .. } => {
+                        let is_enabled = enabled.eval();
+                        let highlighted = is_enabled
+                            && (self.hovered == Some(i)
+                                || self.keyboard_highlight == Some(i)
+                                || self.open_submenu == Some(i));
+                        if highlighted {
+                            cx.fill_rounded_rect(RoundedRect::from_rect(rect, 4.0), theme.accent);
+                        }
+                        let color = if !is_enabled {
+                            theme.muted_text
+                        } else if highlighted {
+                            theme.accent_text
+                        } else {
+                            theme.text
+                        };
+                        cx.draw_text(
+                            label.eval(),
+                            Point::new(rect.x0 + 10.0, rect.y0 + 5.0),
+                            13.5,
+                            color,
+                        );
+                        cx.draw_text(
+                            ">".to_owned(),
+                            Point::new(rect.x1 - 16.0, rect.y0 + 5.0),
+                            13.0,
+                            color,
+                        );
+                    }
                 }
             }
-        }
+        });
     }
 
     fn event(
@@ -600,29 +684,49 @@ impl Widget for PopupMenuWidget {
         bounds: Rect,
         _state: NodeFlags,
     ) -> Propagation {
+        if self.open_submenu.is_some() && self.submenu_alive.strong_count() == 0 {
+            self.open_submenu = None;
+            self.aim_origin = None;
+            self.aim_edge = None;
+            cx.request_paint();
+        }
+        match self
+            .scrollbar
+            .handle_event(event, bounds, self.scroll, self.content_height)
+        {
+            ScrollbarOutcome::Consumed(next) => {
+                if let Some(next) = next {
+                    self.scroll_to(cx, next, bounds);
+                }
+                cx.request_paint();
+                return Propagation::Stop;
+            }
+            ScrollbarOutcome::VisualChanged => cx.request_paint(),
+            ScrollbarOutcome::Ignored => {}
+        }
+        if let Some((_, dy)) = event.scroll_delta(36.0) {
+            if !self.scroll_to(cx, self.scroll - dy, bounds) {
+                return Propagation::Continue;
+            }
+            // The row under the pointer changed.
+            self.hovered = None;
+            return Propagation::Stop;
+        }
         match *event {
             Event::KeyDown { key, .. } => {
                 match key {
                     Key::Down | Key::Up => {
-                        self.keyboard_highlight = step_menu_highlight(
+                        let next = step_menu_highlight(
                             &self.items,
                             self.keyboard_highlight,
                             key == Key::Down,
                         );
-                        self.hovered = self.keyboard_highlight;
-                        cx.request_paint();
+                        self.highlight(cx, next, bounds);
                         return Propagation::Stop;
                     }
-                    Key::Home => {
-                        self.keyboard_highlight = step_menu_highlight(&self.items, None, true);
-                        self.hovered = self.keyboard_highlight;
-                        cx.request_paint();
-                        return Propagation::Stop;
-                    }
-                    Key::End => {
-                        self.keyboard_highlight = step_menu_highlight(&self.items, None, false);
-                        self.hovered = self.keyboard_highlight;
-                        cx.request_paint();
+                    Key::Home | Key::End => {
+                        let next = step_menu_highlight(&self.items, None, key == Key::Home);
+                        self.highlight(cx, next, bounds);
                         return Propagation::Stop;
                     }
                     Key::Enter | Key::Space | Key::Right => {
@@ -634,7 +738,7 @@ impl Widget for PopupMenuWidget {
                         }
                     }
                     Key::Left if self.depth > 0 => {
-                        cx.trim_popups(self.depth.saturating_sub(1));
+                        cx.trim_popups(self.keep_depth(cx) - 1);
                         return Propagation::Stop;
                     }
                     _ => {}
@@ -649,7 +753,7 @@ impl Widget for PopupMenuWidget {
                 Propagation::Continue
             }
             Event::PointerMove { pos, .. } => {
-                let next = self.item_rects.iter().position(|r| r.contains(pos));
+                let next = self.item_at(pos, bounds);
 
                 // While hovering the currently open submenu row, keep updating the aim cone apex.
                 if next.is_some() && next == self.open_submenu {
@@ -685,7 +789,6 @@ impl Widget for PopupMenuWidget {
                         };
                         if let Some(items) = enabled_submenu {
                             if self.open_submenu != Some(idx) {
-                                self.open_submenu = Some(idx);
                                 let rect = self.item_rects[idx];
                                 let sub_h = estimated_submenu_height(&items);
                                 let top_y = rect.y0 - 4.0;
@@ -694,17 +797,14 @@ impl Widget for PopupMenuWidget {
                                     Point::new(bounds.x1, top_y - 6.0),
                                     Point::new(bounds.x1, top_y + sub_h + 6.0),
                                 ));
-                                cx.open_child_popup(
-                                    self.depth,
-                                    Point::new(bounds.x1 - 2.0, top_y),
-                                    popup_menu(items.clone()).overlay_depth(self.depth + 1),
-                                );
+                                let origin = Point::new(bounds.x1 - 2.0, top_y);
+                                self.open_child(cx, idx, items, origin);
                             }
                         } else if self.open_submenu.is_some() {
                             self.open_submenu = None;
                             self.aim_origin = None;
                             self.aim_edge = None;
-                            cx.trim_popups(self.depth);
+                            cx.trim_popups(self.keep_depth(cx));
                         }
                     }
                     // Note: when `next == None` (the 4px border padding between parent and submenu),
@@ -718,39 +818,8 @@ impl Widget for PopupMenuWidget {
                 button: MouseButton::Left,
                 ..
             } => {
-                if let Some(idx) = self.item_rects.iter().position(|r| r.contains(pos)) {
-                    enum HitAction {
-                        Action(Rc<dyn Fn(&mut Cx<'_>)>),
-                        Submenu(Vec<MenuItem>),
-                        None,
-                    }
-                    let hit = match self.items.get(idx) {
-                        Some(MenuItem::Action {
-                            enabled, on_click, ..
-                        }) if enabled.eval() => HitAction::Action(on_click.clone()),
-                        Some(MenuItem::Submenu { enabled, items, .. }) if enabled.eval() => {
-                            HitAction::Submenu(items.clone())
-                        }
-                        _ => HitAction::None,
-                    };
-                    match hit {
-                        HitAction::Action(cb) => {
-                            cb(cx);
-                            cx.close_popups();
-                            return Propagation::Stop;
-                        }
-                        HitAction::Submenu(items) => {
-                            self.open_submenu = Some(idx);
-                            let rect = self.item_rects[idx];
-                            cx.open_child_popup(
-                                self.depth,
-                                Point::new(bounds.x1 - 2.0, rect.y0 - 4.0),
-                                popup_menu(items).overlay_depth(self.depth + 1),
-                            );
-                            return Propagation::Stop;
-                        }
-                        HitAction::None => {}
-                    }
+                if let Some(idx) = self.item_at(pos, bounds) {
+                    self.activate_item(cx, idx, bounds);
                 }
                 Propagation::Stop
             }

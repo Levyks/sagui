@@ -490,3 +490,6 @@ mod control_regressions;
 
 #[cfg(all(test, feature = "a11y"))]
 mod driver_tests;
+
+#[cfg(all(test, feature = "a11y"))]
+mod popup_tests;
