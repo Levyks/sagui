@@ -64,7 +64,10 @@ impl Keys {
         style: Style,
     ) -> Option<Outcome> {
         match event {
-            Event::FocusLost | Event::PointerDown { .. } | Event::TextInput(_) => self.touched(),
+            Event::FocusLost
+            | Event::PointerDown { .. }
+            | Event::TextInput(_)
+            | Event::ReplaceText { .. } => self.touched(),
             Event::Ime(ImeEvent::Preedit { text, .. } | ImeEvent::Commit(text))
                 if !text.is_empty() =>
             {

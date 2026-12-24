@@ -84,7 +84,7 @@ pub mod widget_prelude {
         event::{Event, Propagation},
         geometry::{BoxConstraints, RoundedRect},
         render::{PaintCx, RenderCommand, RenderList, Renderer, TextMeasurer},
-        tree::{NodeFlags, TreeLayoutCx, UiTree, ViewTuple, Widget},
+        tree::{NodeFlags, TextInputKind, TextInputState, TreeLayoutCx, UiTree, ViewTuple, Widget},
     };
 }
 
@@ -121,7 +121,8 @@ pub mod prelude {
     pub use sagui_core::reactive::{Bind, Binding, FormModel, Store, store};
     pub use sagui_core::reactive::{
         Effect, IntoReactive, Memo, ReactiveProp, ReactiveScope, ReadSignal, RwSignal, Signal,
-        SignalSlice, ValidatedSignal, ValidationError, WriteSignal, batch, on_cleanup, signal,
+        SignalSlice, ValidatedSignal, ValidationError, WriteSignal, batch, memo, on_cleanup,
+        signal,
     };
     pub use sagui_core::render::{
         BitmapCache, FillRule, Icon, ImageData, ImageFilter, PathGeometry, PathOp,
@@ -194,7 +195,7 @@ pub mod prelude {
     pub use sagui_widgets::{Skeleton, skeleton, skeleton_text};
     pub use sagui_widgets::{TabDrag, TabLink, TabMove, tab_link};
     pub use sagui_widgets::{TextHandle, text_handle};
-    pub use sagui_widgets::{ToastId, ToastRef, Toasts, toasts};
+    pub use sagui_widgets::{ToastId, ToastPlacement, ToastRef, Toasts, toasts};
     pub use sagui_widgets::{VirtualGrid, VirtualList, virtual_grid, virtual_list};
     pub use sagui_widgets::{badge, count_pill, icon_button, radio_group, range_slider};
     pub use sagui_widgets::{breakpoints, responsive};

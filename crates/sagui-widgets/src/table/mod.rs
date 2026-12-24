@@ -22,7 +22,7 @@ mod search;
 #[cfg(feature = "a11y")]
 mod semantics;
 mod state;
-mod tip;
+pub(crate) mod tip;
 
 pub use column::Column;
 pub use edit::CellEditor;

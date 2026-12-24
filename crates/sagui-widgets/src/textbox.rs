@@ -11,8 +11,10 @@ use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal, signal};
 use sagui_core::render::PaintCx;
+use sagui_core::tree::TextInputState;
 use sagui_core::tree::{
-    CursorType, Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget,
+    CursorType, Cx, NodeFlags, ReactiveInvalidation, TextInputKind, TreeLayoutCx, UiTree, View,
+    Widget,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -28,6 +30,9 @@ pub(crate) trait Suggest {
     fn close(&mut self, cx: &mut Cx<'_>);
     /// The suggestion the user took since the last call. Tracked.
     fn take(&mut self) -> Option<String>;
+    /// Whether the open list has turned out to have nothing to offer. Signals
+    /// read here are followed.
+    fn outlived(&self) -> bool;
 }
 
 pub(crate) type SuggestFactory = Box<dyn FnOnce() -> Box<dyn Suggest>>;
@@ -126,6 +131,7 @@ impl FieldSetup {
         let widget = TextBoxWidget {
             editor,
             suggest: self.suggestions.take().map(|make| make()),
+            close_list: false,
             placeholder_source: self.placeholder,
             placeholder,
             placeholder_key: self.placeholder_key,
@@ -338,6 +344,8 @@ struct Secret {
 struct TextBoxWidget {
     editor: SingleLineEditor,
     suggest: Option<Box<dyn Suggest>>,
+    /// The open list is to close, which takes an event to do.
+    close_list: bool,
     placeholder_source: TextSource,
     placeholder: String,
     placeholder_key: Option<Message>,
@@ -416,11 +424,17 @@ impl Widget for TextBoxWidget {
         })
     }
 
+    fn has_pending_change(&self) -> bool {
+        self.close_list
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         let mut picked = FxHashSet::default();
         if let Some(suggest) = &mut self.suggest {
-            let (text, read) = reactive::track_reads(|| suggest.take());
+            let ((text, outlived), read) =
+                reactive::track_reads(|| (suggest.take(), suggest.outlived()));
             picked = read;
+            self.close_list = outlived;
             // As if typed: it can be undone and counts as the user's change.
             if let Some(text) = text.filter(|_| !self.editor.read_only) {
                 (self.editor.buf.replacer())(&text);
@@ -511,7 +525,20 @@ impl Widget for TextBoxWidget {
     }
 
     fn ime_cursor_area(&self, bounds: Rect) -> Option<Rect> {
-        Some(self.editor.caret_rect(bounds))
+        (!self.editor.read_only).then(|| self.editor.caret_rect(bounds))
+    }
+
+    fn text_input_state(&self) -> Option<TextInputState<'_>> {
+        // A password is not handed to the keyboard.
+        self.editor.input_state().filter(|_| self.secret.is_none())
+    }
+
+    fn text_input_kind(&self) -> TextInputKind {
+        if self.secret.is_some() {
+            TextInputKind::Password
+        } else {
+            TextInputKind::Text
+        }
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
@@ -525,6 +552,14 @@ impl Widget for TextBoxWidget {
         bounds: Rect,
         state: NodeFlags,
     ) -> Propagation {
+        if matches!(event, Event::PendingChange) {
+            if std::mem::take(&mut self.close_list)
+                && let Some(suggest) = &mut self.suggest
+            {
+                suggest.close(cx);
+            }
+            return Propagation::Stop;
+        }
         match *event {
             Event::FocusGained => {
                 self.focused.set_if_changed(true);

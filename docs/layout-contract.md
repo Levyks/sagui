@@ -60,6 +60,12 @@ own additions where MewUI is silent (notably overflow diagnostics).
    overflow (scroll viewers, splitter panes) is containerized by contract and never
    counts. Popups/overlays are excluded. Use it as a lint: nonzero means either a
    missing `scroll_viewer`/`wrap_panel`, or a missing min-size constraint.
+   A control that draws its own parts counts the same way when they do not fit in
+   it: `segmented`, `radio_group` and `breadcrumbs` first give up space around
+   their texts, then end the texts in an ellipsis, and are reported (and draw
+   nothing outside themselves) only when not even the ellipses fit. A cut option
+   of a `segmented` or `radio_group` shows its whole text when the pointer rests
+   on it, and its accessible name is always the whole text.
 
 ## What can be hit
 
@@ -116,6 +122,9 @@ first pane and converts an `Auto` second pane to `Star(1)` — configured star/p
 second panes are *preserved*, a deliberate deviation from MewUI (which rewrites
 both). Capture loss (`PointerCancel`) ends drags. Each pane is clip-painted to its
 own rect, so content never bleeds across the divider.
+
+`wrap_panel` puts the items of each line at its top; `.align(..)` places them
+across the line as it does in a stack.
 
 ## The diagnostics contract (DevTools)
 

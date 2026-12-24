@@ -46,13 +46,15 @@ Calendars and date fields mark today, which by default is the system date in UTC
 
 ## Find the control a user sees
 
-Use `button`, `input`, `checkbox`, `tab`, `tree_item`, `row`, `cell`, `option`, `dialog` or `menu_item` with an exact accessible name. Use `by_role(role).name("…")` for other roles. A locator resolves the current tree at each operation. A single-target operation fails on zero or multiple matches and includes a tree dump.
+Use `button`, `input`, `checkbox`, `radio` (also a segment of `segmented`), `tab`, `tree_item`, `row`, `cell`, `option`, `dialog` or `menu_item` with an exact accessible name. Use `by_role(role).name("…")` for other roles. A locator resolves the current tree at each operation. A single-target operation fails on zero or multiple matches and includes a tree dump.
 
 - Use `ui.tree_item("Odin F40").tree_item("Read").check()` for repeating names.
 - Use `ui.by_test_id("account").button("Save").click()` with a matching `.test_id("account")` on a container. Keep the ID independent of translations.
 - Use `ui.expect_text("Saved")` for content. The accessible label can contain multiple wrapped lines. It fails for text that is painted but carried by no node of the semantic tree, since assistive technology does not get it.
 - `ui.by_text("Saved")` also finds such painted text, command by command, to look at it or click it.
 - Use `ui.text_runs()` for command-level text, owner node, measured line box and effective clip. `drawn_texts()` includes clipped commands. Neither a command nor an accessible name by itself proves that a pixel was visible.
+
+`ui.clipboard_text()` reads the clipboard, and `ui.clipboard_files()` what `Cx::clipboard_set_files` last put there.
 
 A click targets a point inside the visible bounds and checks hit testing. A covered, disabled or offscreen target fails. Call `scroll_into_view()` explicitly to reveal a descendant or a uniquely named item in an expanded virtual tree, typed table or list. Expand collapsed ancestors first. For accessibility-specific tests, `perform(action)` routes an AccessKit request directly.
 

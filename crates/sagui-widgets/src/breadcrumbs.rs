@@ -104,6 +104,8 @@ impl View for Breadcrumbs {
                 enabled: Vec::new(),
                 shown: Vec::new(),
                 hidden: 0..0,
+                cut: Vec::new(),
+                unfit: 0.0,
                 look: Look::default(),
                 active: usize::MAX,
                 hovered: None,
@@ -153,6 +155,10 @@ struct Trail {
     shown: Vec<(Part, Rect)>,
     /// The steps standing behind the "…".
     hidden: std::ops::Range<usize>,
+    /// The names cut short, as drawn.
+    cut: Vec<(usize, String)>,
+    /// How much narrower the trail is than it can be.
+    unfit: f64,
     look: Look,
     /// Which pressable piece the arrow keys are on.
     active: usize,
@@ -224,6 +230,63 @@ impl Trail {
     }
 }
 
+impl Trail {
+    /// The name of step `i` as drawn.
+    fn name(&self, i: usize) -> String {
+        let cut = self.cut.iter().find(|(at, _)| *at == i);
+        cut.map_or_else(|| self.labels[i].clone(), |(_, name)| name.clone())
+    }
+
+    fn draw(&self, cx: &mut PaintCx<'_>, state: NodeFlags) {
+        let theme = *cx.theme();
+        let c = theme.colors;
+        let look = self.look;
+        for (position, &(part, rect)) in self.shown.iter().enumerate() {
+            let pressable = self.pressable(part);
+            let hovered = self.hovered == Some(position);
+            if hovered {
+                cx.fill_rounded_rect(chrome::rounded(rect, theme.button.radius), c.hover);
+            }
+            if pressable && position == self.active && state.contains(NodeFlags::FOCUS_VISIBLE) {
+                chrome::focus_ring(cx, rect, theme.button.radius);
+            }
+            if position > 0 {
+                let center = Point::new(rect.x0 - look.between * 0.5, rect.center().y);
+                crate::icons::disclosure(cx, center, false, c.muted);
+            }
+            let last = part == Part::Step(self.crumbs.len().saturating_sub(1));
+            let off = matches!(part, Part::Step(i) if !self.enabled[i]);
+            let color = match () {
+                () if off => c.disabled_text,
+                () if last || hovered => c.text,
+                () => c.muted,
+            };
+            let mid = rect.center().y;
+            cx.with_clip(rect, |cx| {
+                let mut x = rect.x0 + look.pad;
+                let Part::Step(i) = part else {
+                    let step = look.icon * 0.3;
+                    for dot in -1..=1 {
+                        let at = Point::new(rect.center().x + f64::from(dot) * step, mid);
+                        cx.fill_circle(at, look.icon * 0.08, color);
+                    }
+                    return;
+                };
+                if let Some(icon) = &self.crumbs[i].icon {
+                    let half = look.icon * 0.5;
+                    icon.paint(
+                        cx,
+                        Rect::new(x, mid - half, x + look.icon, mid + half),
+                        color,
+                    );
+                    x += look.icon + look.gap;
+                }
+                chrome::text(cx, self.name(i), x, mid, theme.typography.body, color);
+            });
+        }
+    }
+}
+
 impl Widget for Trail {
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
@@ -278,17 +341,48 @@ impl Widget for Trail {
             end += 1;
         }
         self.hidden = 1..end;
-        let parts = (0..count.min(1))
+        let parts: Vec<Part> = (0..count.min(1))
             .map(Part::Step)
             .chain((end > 1).then_some(Part::More))
-            .chain((end.max(1)..count).map(Part::Step));
+            .chain((end.max(1)..count).map(Part::Step))
+            .collect();
+        // What still does not fit is cut, the longest names first.
+        let font = cx.theme().typography.body;
+        let dots = chrome::measure(cx, "...", font).width;
+        let pad = self.look.pad * 2.0;
+        let icon = |i: usize| match self.crumbs[i].icon {
+            Some(_) => self.look.icon + self.look.gap,
+            None => 0.0,
+        };
+        let (natural, floor): (Vec<f64>, Vec<f64>) = parts
+            .iter()
+            .map(|part| match *part {
+                Part::Step(i) => (widths[i], (pad + icon(i) + dots).ceil()),
+                Part::More => (self.more_width(), self.more_width()),
+            })
+            .unzip();
+        let room = bounds.width() - between * parts.len().saturating_sub(1) as f64;
+        let (shared, unfit) = if natural.iter().sum::<f64>() > room + 0.5 {
+            crate::fit::share(&natural, &floor, room)
+        } else {
+            (natural.clone(), 0.0)
+        };
+        self.unfit = unfit;
+        self.cut.clear();
         self.shown.clear();
         let mut x = bounds.x0;
-        for part in parts {
-            let width = match part {
-                Part::Step(i) => widths[i],
-                Part::More => self.more_width(),
-            };
+        for ((part, width), natural) in parts.into_iter().zip(shared).zip(natural) {
+            if let Part::Step(i) = part
+                && width + 0.5 < natural
+            {
+                let name = crate::rich_text::trim_line(
+                    &self.labels[i],
+                    width - pad - icon(i),
+                    crate::rich_text::TextTrimming::CharacterEllipsis,
+                    &|s| chrome::measure(cx, s, font).width,
+                );
+                self.cut.push((i, name));
+            }
             let right = (x + width).min(bounds.x1).max(x);
             self.shown
                 .push((part, Rect::new(x, bounds.y0, right, bounds.y1)));
@@ -300,62 +394,17 @@ impl Widget for Trail {
         }
     }
 
-    fn paint(&self, cx: &mut PaintCx<'_>, _: Rect, state: NodeFlags) {
-        let theme = *cx.theme();
-        let c = theme.colors;
-        let look = self.look;
-        for (position, &(part, rect)) in self.shown.iter().enumerate() {
-            let pressable = self.pressable(part);
-            let hovered = self.hovered == Some(position);
-            if hovered {
-                cx.fill_rounded_rect(chrome::rounded(rect, theme.button.radius), c.hover);
-            }
-            if pressable && position == self.active && state.contains(NodeFlags::FOCUS_VISIBLE) {
-                chrome::focus_ring(cx, rect, theme.button.radius);
-            }
-            if position > 0 {
-                let center = Point::new(rect.x0 - look.between * 0.5, rect.center().y);
-                crate::icons::disclosure(cx, center, false, c.muted);
-            }
-            let last = part == Part::Step(self.crumbs.len().saturating_sub(1));
-            let off = matches!(part, Part::Step(i) if !self.enabled[i]);
-            let color = match () {
-                () if off => c.disabled_text,
-                () if last || hovered => c.text,
-                () => c.muted,
-            };
-            let mid = rect.center().y;
-            cx.with_clip(rect, |cx| {
-                let mut x = rect.x0 + look.pad;
-                let Part::Step(i) = part else {
-                    let step = look.icon * 0.3;
-                    for dot in -1..=1 {
-                        let at = Point::new(rect.center().x + f64::from(dot) * step, mid);
-                        cx.fill_circle(at, look.icon * 0.08, color);
-                    }
-                    return;
-                };
-                if let Some(icon) = &self.crumbs[i].icon {
-                    let half = look.icon * 0.5;
-                    icon.paint(
-                        cx,
-                        Rect::new(x, mid - half, x + look.icon, mid + half),
-                        color,
-                    );
-                    x += look.icon + look.gap;
-                }
-                chrome::text(
-                    cx,
-                    self.labels[i].clone(),
-                    x,
-                    mid,
-                    theme.typography.body,
-                    color,
-                );
-            });
-        }
+    fn unfit_width(&self) -> f64 {
+        self.unfit
     }
 
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
+        if self.unfit > 0.5 {
+            cx.with_clip(bounds, |cx| self.draw(cx, state));
+        } else {
+            self.draw(cx, state);
+        }
+    }
     fn event(&mut self, cx: &mut Cx<'_>, event: &Event, _: Rect, state: NodeFlags) -> Propagation {
         match *event {
             Event::PointerMove { pos, .. } => {

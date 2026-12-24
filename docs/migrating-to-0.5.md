@@ -63,8 +63,9 @@ For an application on 0.4.1. Read the checklist, then search [the table](#compil
 | `TreeRow { … }` literal | new `checked_count`, `leaf_count` |
 | `ValidationError` pattern or literal | `#[non_exhaustive]`, no constant patterns |
 | `tiny_gdi` `draw_text_styled`, `measure_text_styled` | the weight is a `u16` (400, 700), not a `bool` |
+| exhaustive `match` on `Event` | new `Event::ReplaceText`, an on-screen keyboard's edit |
 
-A widget of your own needs no new methods: every hook added to `Widget` has a default. For keyboard and assistive technology it can now use `blocks_children` (cover its children), `focus_to_scroll`, `decorates_content` with `decorate_content`, and `on_child_custom_action`. Drag events, `Event::LongPress` and file events reach it only after `tree.use_drag_and_drop()`, or once any view in the app uses drag and drop. A form field wrapper should forward the new hooks, such as `focus_left` and `child_paint_offset`, to the widget it wraps.
+A widget of your own needs no new methods: every hook added to `Widget` has a default. For keyboard and assistive technology it can now use `blocks_children` (cover its children), `focus_to_scroll`, `decorates_content` with `decorate_content`, and `on_child_custom_action`. A text field of your own can say what it takes with `text_input_kind`, which the browser build uses to choose the on-screen keyboard. With `text_input_state` and `Event::ReplaceText` that keyboard can also suggest and correct in it. Drag events, `Event::LongPress` and file events reach it only after `tree.use_drag_and_drop()`, or once any view in the app uses drag and drop. A form field wrapper should forward the new hooks, such as `focus_left` and `child_paint_offset`, to the widget it wraps.
 
 ## Theme
 
@@ -385,7 +386,7 @@ A custom `Locale` should translate the new messages too, among them the name of 
 | --- | --- |
 | `combo_box(index, labels)` | `select(source, key).label(…).selected(key)`, or `select_of(strings).selected(value)` |
 | `index: usize`, always chosen | `Option<K>`; start with `Some(key)` for the same look, or set `.placeholder(…)` |
-| labels as `IntoReactive<Vec<String>>` | a signal or memo; a closure becomes `Memo::new(…)` |
+| labels as `IntoReactive<Vec<String>>` | a signal or memo; a closure becomes `memo(…)` |
 | `.width(w)` | `.width(w)` |
 | `.editable(true)` | `.search()`: typing filters, Enter chooses the highlighted match. Leaving the field does not choose a fully typed name. |
 | `.item_formatter(\|index, label\| …)` | `.format_label(\|item\| …)`; put a position in the item if the text needs it |
@@ -644,3 +645,7 @@ fn lazy() -> impl View {
 - **Editable combo box.** `.editable(true)` chose an item whose name was typed in full when the field lost focus. `select(…).search()` chooses only on Enter or a click.
 - **`sagui_widgets::metrics`.** Its `CONTROL_FONT_SIZE` and `CONTROL_PADDING_Y` served the old controls. Take sizes from the theme: `theme.metrics.control_height` and `theme.typography`.
 - **Tabs.** `tab_control` is not a data control and stays.
+- **Toasts over dialogs.** While a modal popup is open, toasts that would lie over it now wait until there is room.
+- **Suggestions.** `.suggestions(..)` no longer opens when the only suggestion is exactly the text.
+- **Growing boxes.** A `.rows(..)` box has less room above and below its text; one row is as high as an input.
+- **Too narrow.** `segmented`, a horizontal `radio_group` and `breadcrumbs` given less width than their texts cut them with an ellipsis; 0.4 drew past their edge. `expect_no_overflow()` now fails for one too narrow even for that.

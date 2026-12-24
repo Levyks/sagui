@@ -535,6 +535,20 @@ pub fn signal<T: 'static>(value: T) -> RwSignal<T> {
 }
 pub type Signal<T> = RwSignal<T>;
 
+/// A value computed from signals, computed again only when one of them changes. The
+/// short form of [`Memo::new`].
+///
+/// ```
+/// use sagui_core::reactive::{memo, signal};
+/// let price = signal(3);
+/// let doubled = memo(move || price.get() * 2);
+/// price.set(5);
+/// assert_eq!(doubled.get(), 10);
+/// ```
+pub fn memo<T: PartialEq + 'static>(compute: impl FnMut() -> T + 'static) -> Memo<T> {
+    Memo::new(compute)
+}
+
 /// Coalesce effects through the outermost batch, even for nested batches.
 pub fn batch<R>(f: impl FnOnce() -> R) -> R {
     BATCH.set(BATCH.get() + 1);
@@ -698,6 +712,15 @@ pub fn observe_writes(callback: impl Fn() + 'static) -> SignalObserver {
 }
 
 impl<T: 'static> ReadSignal<T> {
+    /// Tracked revision for detecting changes without cloning the value.
+    pub fn revision(self) -> u64 {
+        self.with(|_| RUNTIME.with(|rt| rt.borrow().signals[self.id].version))
+    }
+
+    pub fn is_alive(self) -> bool {
+        RUNTIME.with(|rt| rt.borrow().signals.contains_key(self.id))
+    }
+
     /// Registers a callback for writes to this state signal. The callback runs synchronously
     /// after releasing the runtime borrow, so it can wake a waiting event loop. The returned
     /// guard must be retained to keep observing the signal.
@@ -805,6 +828,23 @@ impl<T: 'static> Memo<T> {
         T: Clone,
     {
         self.with(Clone::clone)
+    }
+
+    /// Reads the value without registering a reactive dependency.
+    pub fn get_untracked(self) -> T
+    where
+        T: Clone,
+    {
+        untracked(|| self.get())
+    }
+
+    /// Tracked revision for detecting changes without cloning the value.
+    pub fn revision(self) -> u64 {
+        self.with(|_| RUNTIME.with(|rt| rt.borrow().signals[self.id].version))
+    }
+
+    pub fn is_alive(self) -> bool {
+        RUNTIME.with(|rt| rt.borrow().signals.contains_key(self.id))
     }
 }
 

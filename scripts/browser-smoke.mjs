@@ -130,7 +130,7 @@ async function run(page, deviceScaleFactor) {
     await page.eval(`(() => { document.activeElement.blur(); ${canvas}.scrollIntoView({block: 'center', behavior: 'instant'}); })()`);
     await wait(300);
     await page.click(...await at(75, 85));
-    await until(`${canvas} === document.activeElement`, 'focus');
+    await until(`document.getElementById("sagui-root").contains(document.activeElement)`, 'focus');
     const before = await pixels();
     await page.key('Control+a');
     await page.type('Ada');

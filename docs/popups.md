@@ -174,4 +174,6 @@ The dialog takes no space where it is declared, and closes if that place is hidd
 removed. `message_box_view` inside a dialog draws no card of its own, and its title
 names the dialog when `title` is not set.
 
+[Toasts](navigation-and-feedback.md) stay above a dialog and make room for it.
+
 `App` hosts keep dialogs open when the window loses focus; other popups close.
