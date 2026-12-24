@@ -449,7 +449,8 @@ fn find_in(tree: &UiTree, target: &str, within: Option<&Spot>) -> Result<Spot, S
     };
     let lower = wanted.to_lowercase();
     let of_kind = |n: &SemanticNode| kind == Some(kind_of(n.node.role()));
-    let tries: [Box<dyn Fn(&SemanticNode) -> bool>; 6] = [
+    type Try<'a> = Box<dyn Fn(&SemanticNode) -> bool + 'a>;
+    let tries: [Try<'_>; 6] = [
         Box::new(|n| n.name() == wanted),
         Box::new(|n| of_kind(n) && n.name() == rest),
         Box::new(|n| kind.is_none() && kind_of(n.node.role()) == wanted),
@@ -1126,8 +1127,8 @@ pub fn performance(tree: &UiTree) -> Performance {
         render_ms: s.last_render_ms,
         present_ms: s.last_present_ms,
         widgets: s.node_count,
-        commands: s.primitives.total_commands as usize,
-        texts: s.primitives.texts as usize,
+        commands: s.primitives.total_commands,
+        texts: s.primitives.texts,
         overflowing: s.overflow_count,
     }
 }

@@ -91,12 +91,7 @@ fn image(png: &[u8]) -> Value {
 fn tools() -> Vec<Value> {
     let widget = "Name (Save), kind and name (button Save), id (#12), or one inside another (dialog Delete > button Delete)";
     let tool = |name: &str, about: &str, mut properties: Value, required: &[&str]| {
-        for (key, about) in [(
-            "app",
-            "Name or pid of the application, if several are running",
-        )] {
-            properties[key] = json!({"type": "string", "description": about});
-        }
+        properties["app"] = json!({"type": "string", "description": "Name or pid of the application, if several are running"});
         properties["window"] =
             json!({"type": "integer", "description": "Index of the window, from `window`"});
         json!({

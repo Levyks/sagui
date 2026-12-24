@@ -25,14 +25,18 @@ pub struct Job {
     answer: SyncSender<Reply>,
 }
 
+/// Draws a window, with what should be drawn on top. The text says if that is not how
+/// the window itself draws.
+pub type Picturing<'a> =
+    dyn FnMut(&mut UiTree, &[RenderCommand]) -> Option<(Pixels, Option<String>)> + 'a;
+
 /// One window, as the host lends it for an answer.
 pub struct Window<'a> {
     pub info: WindowInfo,
     pub tree: &'a mut UiTree,
     /// Draws the window as it is now, with what should be drawn on top. The text says
     /// if that is not how the window itself draws.
-    pub picture:
-        Box<dyn FnMut(&mut UiTree, &[RenderCommand]) -> Option<(Pixels, Option<String>)> + 'a>,
+    pub picture: Box<Picturing<'a>>,
 }
 
 /// What the host has to do after an answer.

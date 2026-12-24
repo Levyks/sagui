@@ -54,16 +54,14 @@ impl Look<'_> {
         &self,
         kind: &str,
         id: NodeId,
-        key: Option<&str>,
         widget: String,
         bounds: Rect,
         what: String,
         fix: &str,
     ) -> Problem {
-        let id_of = id_text(id);
         Problem {
             kind: kind.into(),
-            target: key.map_or(id_of.clone(), |key| format!("{id_of}/{key}")),
+            target: id_text(id),
             widget,
             what,
             fix: fix.into(),
@@ -151,7 +149,6 @@ impl Look<'_> {
             return Some(self.problem(
                 "cut_off",
                 run.owner,
-                None,
                 says,
                 run.bounds,
                 what,
@@ -164,7 +161,6 @@ impl Look<'_> {
             return Some(self.problem(
                 "outside",
                 run.owner,
-                None,
                 says,
                 run.bounds,
                 format!("sticks out of its widget by {out:.0} px"),
@@ -206,7 +202,6 @@ impl Look<'_> {
         Some(self.problem(
             "contrast",
             run.owner,
-            None,
             format!(
                 "text {:?}",
                 run.text.trim().chars().take(80).collect::<String>()
@@ -234,7 +229,11 @@ impl Look<'_> {
         };
         let key = n.key.as_deref();
         let new = |kind: &str, what: String, fix: &str| {
-            Some(self.problem(kind, n.owner, key, widget.clone(), n.bounds, what, fix))
+            let mut problem = self.problem(kind, n.owner, widget.clone(), n.bounds, what, fix);
+            if let Some(key) = key {
+                problem.target += &format!("/{key}");
+            }
+            Some(problem)
         };
         if n.name().trim().is_empty() {
             return new(
@@ -321,7 +320,6 @@ pub fn all(tree: &UiTree, pixels: Option<&Pixels>) -> Vec<Problem> {
             look.problem(
                 "overflow",
                 child,
-                None,
                 crate::engine::outline(tree, Some(child), true)
                     .first()
                     .map_or(String::new(), |i| i.line()),
