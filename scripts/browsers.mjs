@@ -40,6 +40,7 @@ async function chrome({deviceScaleFactor, width, height, preload, touch}) {
         goto: url => page.goto(url),
         eval: expression => page.evaluate(expression),
         click: (x, y) => page.mouse.click(x, y),
+        middleClick: (x, y) => page.mouse.click(x, y, {button: 'middle'}),
         move: (x, y) => page.mouse.move(x, y),
         wheel: async (x, y, dy) => { await page.mouse.move(x, y); await page.mouse.wheel(0, dy); },
         type: text => page.keyboard.type(text),
@@ -124,6 +125,7 @@ async function firefox({deviceScaleFactor, width, height, preload}) {
         goto: url => send('browsingContext.navigate', {context, url, wait: 'complete'}),
         eval: evaluate,
         click: (x, y) => pointer([move(x, y), {type: 'pointerDown', button: 0}, {type: 'pointerUp', button: 0}]),
+        middleClick: (x, y) => pointer([move(x, y), {type: 'pointerDown', button: 1}, {type: 'pointerUp', button: 1}]),
         move: (x, y) => pointer([move(x, y)]),
         wheel: (x, y, dy) => act({type: 'wheel', id: 'wheel', actions: [
             {type: 'scroll', x: Math.round(x), y: Math.round(y), deltaX: 0, deltaY: dy}]}),

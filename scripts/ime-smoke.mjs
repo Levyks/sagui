@@ -258,10 +258,39 @@ async function run(page, phone) {
     if (phone) {
         // Android leaves the field focused when its keyboard is put away, and
         // opens it again only for a new focus.
-        await page.eval('window.focusLog = []; window.blurs = 0');
+        await page.eval('(window.focusLog = [], window.blurs = 0)');
         await press(OTHER);
         await check('a tap on the focused field focuses it anew', ['TEXTAREA pointerup'], () => page.eval('window.focusLog'));
         await check('without the application noticing', 0, () => page.eval('window.blurs'));
+    }
+
+    // A middle click closes tabs and the like. On Linux it also pastes the primary
+    // selection, which must not end up in the hidden field.
+    if (!phone) {
+        const middle = async ([x, y]) => {
+            const [left, top] = await origin();
+            await page.middleClick(left + x, top + y);
+            await wait(150);
+        };
+        await page.eval(`(() => {
+            window.pasting = [];
+            for (const type of ['mousedown', 'mouseup', 'auxclick']) {
+                addEventListener(type, e => { if (e.button === 1) window.pasting.push(type + ' ' + e.defaultPrevented); });
+            }
+        })()`);
+        await press(BUTTON);
+        await middle(BLANK);
+        await check('a middle click leaves the keyboard where it was', 'CANVAS', active);
+        await check('and pastes nothing', true, () => page.eval('window.pasting.every(p => p.endsWith("true"))'));
+        await press(NAME);
+        await page.eval('document.querySelector("a").focus()');
+        await middle(NAME);
+        await page.move(1, 1);
+        await wait(150);
+        await check('a middle click does not bring the hidden field', 'CANVAS', active);
+        await press(NAME);
+        await middle(OTHER);
+        await check('and leaves it where it is', 'TEXTAREA', active);
     }
 
     // A second application on the page has its own fields.

@@ -16,7 +16,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{
     CompositionEvent, Element, FocusEvent, HtmlCanvasElement, HtmlElement, InputEvent,
-    KeyboardEvent, KeyboardEventInit,
+    KeyboardEvent, KeyboardEventInit, MouseEvent,
 };
 
 /// What a hidden field always holds, so that a keyboard has something to delete and
@@ -42,6 +42,8 @@ struct Shared {
     taken: Cell<bool>,
     /// The focus is moving between our own elements.
     quiet: Cell<bool>,
+    /// The last press was the middle button's, which is not for typing.
+    middle: Cell<bool>,
 }
 
 /// A listener to take off again: where it is, on what event, and its closure.
@@ -309,6 +311,7 @@ impl TextAgent {
             dropped: Cell::new(false),
             taken: Cell::new(false),
             quiet: Cell::new(false),
+            middle: Cell::new(false),
         });
         let mut agent = Self {
             shared: shared.clone(),
@@ -341,6 +344,21 @@ impl TextAgent {
                 event.stop_immediate_propagation();
             }
         });
+
+        // A middle click closes tabs. On Linux it also pastes the primary selection,
+        // and no click may leave that in a hidden field or bring one forward.
+        for kind in ["pointerdown", "keydown", "mousedown", "mouseup", "auxclick"] {
+            let holder = shared.clone();
+            agent.listen(&canvas, kind, true, move |event| {
+                let button = event.dyn_ref::<MouseEvent>().map(MouseEvent::button);
+                match event.type_().as_str() {
+                    "pointerdown" => holder.middle.set(button == Some(1)),
+                    "keydown" => holder.middle.set(false),
+                    _ if button == Some(1) => event.prevent_default(),
+                    _ => {}
+                }
+            });
+        }
 
         for field in &shared.fields {
             for kind in ["keydown", "keyup"] {
@@ -436,7 +454,7 @@ impl TextAgent {
             return;
         };
         // The application takes the keyboard only if the page gave it to us.
-        if held.is_none() && !focused(&self.shared.canvas) {
+        if held.is_none() && (self.shared.middle.get() || !focused(&self.shared.canvas)) {
             return;
         }
         let kind = tree.text_input_kind();
