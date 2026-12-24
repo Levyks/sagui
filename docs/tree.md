@@ -42,12 +42,17 @@ Items of a lazy branch that is not loaded are not searched. Opening a matching l
 
 - A click on the chevron opens or closes, a click on the box checks, a click on the label selects. `.toggle_on_label_click()` also checks from the label.
 - `.on_activate(|key| ..)` runs for Enter and a double click on the label. `.activate_on_click()` makes it a single click.
+- `.expand_on_click()` makes a click on a branch's name, or Enter on it, open or close the branch, with or without a filter. Do not open branches by writing `expanded` from `on_activate`: it has no effect while a filter is on.
 - `.selected_many(set)` allows several rows. Ctrl adds or removes, Shift takes a range, by pointer or arrow keys.
 - `.icon(..)` adds an icon. `.trailing(|row| ..)` adds a view at the end of a row, such as a count: `row.checked_count` and `row.leaf_count` are the checked and all checkable leaves below.
 - `.group_roots()` sets top rows in semibold with a line between groups. `.lines(false)` hides the tree lines.
 - `.row(|row| ..)` replaces the label. Controls inside a row consume their own gestures.
 
 Keyboard: arrows, Page Up and Down, Home and End move. Left and Right close and open, or go to the parent and first child. Space checks. Enter selects and activates.
+
+## Without rows
+
+A tree with no rows says "No items", or shows loading or the failure with Retry. `.empty(|| view)`, `.loading(|| view)` and `.failed(|message, retry| view)` replace these, as on `table` and `list`. A branch that loads, fails or is empty keeps its own row.
 
 ## Motion
 
@@ -89,6 +94,19 @@ The top rows can come from `remote(..)`: `tree(remote(load).page_size(100), |fol
 ## Scrolling
 
 `.scroll_handle(handle)` reads and moves the position, and `handle.scroll_to_key(id)` goes to a row once it is shown. A new filter text goes to the top. When the source changes the position is kept. Use `.on_source_change(ScrollBehavior::Top)` for results that replace each other.
+
+A change of what your own `.filter(..)` accepts keeps the position, since the tree cannot tell a new search from any other signal the rule reads. To start a new search at the top, ask for it:
+
+```rust,ignore
+let scroll = scroll_handle();
+Effect::new(move || {
+    query.with(|_| ());
+    scroll.scroll_to_top();
+});
+tree(items, |item| item.id)
+    .filter(move |item| matches_words(&item.name, &query.get()))
+    .scroll_handle(scroll)
+```
 
 ## Tests and cost
 

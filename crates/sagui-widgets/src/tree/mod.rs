@@ -15,6 +15,7 @@ mod widget;
 use crate::{
     IntoSource, Reply, ScrollHandle,
     engine::{Engine, Many, SelectedKeys, Source},
+    status::StatusViews,
 };
 use sagui_core::{
     id::{NodeId, SignalId},
@@ -204,6 +205,8 @@ struct Options {
     check_visible_only: bool,
     activate_on_click: bool,
     toggle_on_label_click: bool,
+    expand_on_click: bool,
+    status: StatusViews,
     on_source_change: ScrollBehavior,
     scroll_handle: Option<ScrollHandle>,
     filter_text: Option<ReactiveProp<String>>,
@@ -247,6 +250,8 @@ pub struct Tree<T: 'static, K: 'static> {
     on_activate: Option<KeyHandler<K>>,
     activate_on_click: bool,
     toggle_on_label_click: bool,
+    expand_on_click: bool,
+    status: StatusViews,
     on_source_change: ScrollBehavior,
     scroll_handle: Option<ScrollHandle>,
     row_height: Option<f64>,
@@ -295,6 +300,8 @@ pub fn tree<T: 'static, K: Clone + Eq + Hash + 'static>(
         on_activate: None,
         activate_on_click: false,
         toggle_on_label_click: false,
+        expand_on_click: false,
+        status: StatusViews::default(),
         on_source_change: ScrollBehavior::Keep,
         scroll_handle: None,
         row_height: None,
@@ -489,6 +496,32 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
         self.toggle_on_label_click = true;
         self
     }
+    /// A click on a branch's name, or Enter on it, opens or closes it. With or
+    /// without a filter. A double click does it once.
+    pub fn expand_on_click(mut self) -> Self {
+        self.expand_on_click = true;
+        self
+    }
+    /// Shown when there are no rows. Default: a row saying "No items".
+    pub fn empty<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
+        self.status.empty = Some(Rc::new(move || f().boxed()));
+        self
+    }
+    /// Shown while a [`remote`](crate::remote) source loads its first rows.
+    /// Branches that load keep their own row.
+    pub fn loading<V: View + 'static>(mut self, f: impl Fn() -> V + 'static) -> Self {
+        self.status.loading = Some(Rc::new(move || f().boxed()));
+        self
+    }
+    /// Shown when a remote source failed before giving rows. Gets the message
+    /// (localized when the loader gave none) and a function that asks again.
+    pub fn failed<V: View + 'static>(
+        mut self,
+        f: impl Fn(String, Rc<dyn Fn()>) -> V + 'static,
+    ) -> Self {
+        self.status.failed = Some(Rc::new(move |message, retry| f(message, retry).boxed()));
+        self
+    }
     /// What the scroll position does when the source's items change (default
     /// [`ScrollBehavior::Keep`]).
     pub fn on_source_change(mut self, behavior: ScrollBehavior) -> Self {
@@ -556,6 +589,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Tree<T, K> {
                 check_visible_only: self.check_visible_only,
                 activate_on_click: self.activate_on_click,
                 toggle_on_label_click: self.toggle_on_label_click,
+                expand_on_click: self.expand_on_click,
+                status: std::mem::take(&mut self.status),
                 on_source_change: self.on_source_change,
                 scroll_handle: self.scroll_handle,
                 filter_text: self.filter_text.take(),
