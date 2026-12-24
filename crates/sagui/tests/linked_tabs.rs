@@ -101,7 +101,7 @@ fn two(left: &[&str], right: &[&str], setup: Setup) -> App {
     ];
     let ui = TestHarness::new(view)
         .with_size(600.0, 300.0)
-        .bind_theme(Theme::indigo().configure(|t| t.colors.accent = ACCENT));
+        .bind_theme(Theme::sagui().configure(|t| t.colors.accent = ACCENT));
     App {
         ui,
         groups,

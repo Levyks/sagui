@@ -338,7 +338,7 @@ mod other_changes {
     use super::*;
 
     fn theming() {
-        let theme = signal(Theme::indigo().dark().accent(Accent::Teal));
+        let theme = signal(Theme::sagui().dark().accent(Accent::Teal));
         let _ = App::new().theme(theme);
         theme.update(|t| {
             t.colors.window = t.colors.hover;
@@ -347,8 +347,8 @@ mod other_changes {
             t.typography.body.size = 16.0;
             t.metrics.control_height = 28.0;
         });
-        let _ = Theme::indigo().dark();
-        let _ = Theme::indigo().light();
+        let _ = Theme::sagui().dark();
+        let _ = Theme::sagui().light();
     }
 
     fn styled() -> impl View {

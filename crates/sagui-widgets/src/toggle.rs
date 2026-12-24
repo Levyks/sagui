@@ -167,7 +167,11 @@ impl Widget for ToggleSwitchWidget {
         self.text_size = cx.measure_text(&self.text, self.text_font(&theme));
         constraints.constrain(Size::new(
             track.width + f64::from(theme.check.gap) + self.text_size.width,
-            crate::chrome::choice_height(&theme, self.text_size.height.max(track.height)),
+            crate::chrome::labelled_height(
+                &theme,
+                self.text_size.height.max(track.height),
+                &self.text,
+            ),
         ))
     }
 

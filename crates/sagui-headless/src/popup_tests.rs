@@ -370,7 +370,7 @@ fn popup_nested_in_a_popup_keeps_its_container() {
 fn bottom_select(density: Density, height: Option<f64>) -> (Rect, Rect) {
     let mut ui = TestHarness::builder()
         .size(300., 300.)
-        .theme(Theme::indigo().density(density))
+        .theme(Theme::sagui().density(density))
         .mount(|| {
             let field = select(signal(vec!["Red", "Green"]), |c| *c)
                 .label(|c| *c)

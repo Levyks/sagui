@@ -512,7 +512,7 @@ mod reveal_tests {
     use crate::style::Theme;
 
     fn frame(reveal: &RowReveal, ms: u64) -> Option<RevealFrame> {
-        let (mut list, theme) = (RenderList::new(), Theme::indigo());
+        let (mut list, theme) = (RenderList::new(), Theme::sagui());
         let mut cx =
             PaintCx::with_theme(&mut list, 1.0, &theme).with_clock(Duration::from_millis(ms), true);
         reveal.frame(&mut cx)

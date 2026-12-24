@@ -268,13 +268,10 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
             assert_eq!(app.tree.language_tag(), Some("pt-BR"));
             assert_eq!(app.secondary_windows[0].tree.language_tag(), Some("pt-BR"));
         }
-        app.tree.set_theme(Theme::indigo().dark());
+        app.tree.set_theme(Theme::sagui().dark());
         app.request_reactive_redraws();
         app.window_event(el, child, WindowEvent::RedrawRequested);
-        assert_eq!(
-            app.secondary_windows[0].tree.theme(),
-            Theme::indigo().dark()
-        );
+        assert_eq!(app.secondary_windows[0].tree.theme(), Theme::sagui().dark());
         // An OS change reaches every window, whichever one reports it.
         for os in [winit::window::Theme::Light, winit::window::Theme::Dark] {
             app.window_event(el, child, WindowEvent::ThemeChanged(os));
@@ -417,7 +414,7 @@ fn hidden_native_window_lifecycle() {
             ..AppConfig::default()
         },
         AppConfig {
-            theme: Theme::indigo().dark().into_theme_source(),
+            theme: Theme::sagui().dark().into_theme_source(),
             ..AppConfig::default()
         },
     ] {
@@ -538,14 +535,14 @@ impl ApplicationHandler<TrayUserEvent> for ServicesCase {
 
 fn builtin(os: winit::window::Theme) -> Theme {
     match os {
-        winit::window::Theme::Dark => Theme::indigo().dark(),
-        winit::window::Theme::Light => Theme::indigo(),
+        winit::window::Theme::Dark => Theme::sagui().dark(),
+        winit::window::Theme::Light => Theme::sagui(),
     }
 }
 
 /// A theme no built-in preset produces.
 fn marked() -> Theme {
-    Theme::indigo().configure(|t| t.colors.window = sagui_core::color::Color::from_hex(0x123456))
+    Theme::sagui().configure(|t| t.colors.window = sagui_core::color::Color::from_hex(0x123456))
 }
 
 /// An app that supplied `App::theme(signal)`.
@@ -627,7 +624,7 @@ impl ApplicationHandler<TrayUserEvent> for ForcedModeCase {
         let id = window.id();
         for os in [winit::window::Theme::Light, winit::window::Theme::Dark] {
             app.window_event(el, id, WindowEvent::ThemeChanged(os));
-            assert_eq!(app.tree.theme(), Theme::indigo().dark());
+            assert_eq!(app.tree.theme(), Theme::sagui().dark());
         }
         self.completed = true;
         el.exit();

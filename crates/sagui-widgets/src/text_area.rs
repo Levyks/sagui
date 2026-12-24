@@ -949,6 +949,17 @@ impl Widget for TextAreaWidget {
         Some(CursorType::Text)
     }
 
+    /// A press on a scroll bar or on the line numbers is not one on the text.
+    fn keeps_focus_on_press(&self, pos: Point, bounds: Rect) -> bool {
+        let (vt, ht) = (self.vbar_track(bounds), self.hbar_track(bounds));
+        self.vbar
+            .hit_track(vt, pos, self.scroll_y, self.vbar_content(bounds))
+            || self
+                .hbar
+                .hit_track(ht, pos, self.scroll_x, self.hbar_content(bounds))
+            || pos.x < bounds.x0 + self.gutter_w()
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         let caret = self.buf.caret;
         let (mut changed, mut deps) = self.buf.update_reactive();

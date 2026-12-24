@@ -19,7 +19,7 @@ fn main() {
             let mut theme = if windows.get() {
                 Theme::windows()
             } else {
-                Theme::indigo()
+                Theme::sagui()
             };
             if blue.get() {
                 theme = theme.accent(Accent::Blue);

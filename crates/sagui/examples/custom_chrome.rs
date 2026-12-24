@@ -3,7 +3,7 @@
 use sagui::prelude::*;
 
 fn main() {
-    let theme = RwSignal::new(Theme::indigo().dark());
+    let theme = RwSignal::new(Theme::sagui().dark());
     let is_maximized = RwSignal::new(false);
     let search = RwSignal::new(String::new());
 

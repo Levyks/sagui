@@ -502,7 +502,7 @@ impl Default for AppConfig {
             decorations: true,
             resizable: true,
             background: None,
-            theme: ThemeSource::Fixed(Theme::indigo()),
+            theme: ThemeSource::Fixed(Theme::sagui()),
             theme_mode: None,
             reduced_motion: None,
             localization: None,

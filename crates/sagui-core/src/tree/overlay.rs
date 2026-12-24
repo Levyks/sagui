@@ -1128,6 +1128,14 @@ impl UiTree {
             .filter(|_| popup.options.focus == PopupFocus::KeepOwner && !inside)
     }
 
+    /// The opener of the popup that `target` is in.
+    pub(super) fn opener_of_popup_around(&self, target: NodeId) -> Option<NodeId> {
+        self.overlays
+            .iter()
+            .find(|o| self.is_descendant_of(target, o.node))?
+            .owner
+    }
+
     fn top_popup(&self) -> Option<usize> {
         self.overlays.iter().rposition(|o| !o.is_passive())
     }

@@ -23,7 +23,7 @@ const GREEN: u8 = 7;
 const ICON: f64 = 40.0;
 
 fn theme() -> Theme {
-    Theme::indigo().configure(|t| {
+    Theme::sagui().configure(|t| {
         let mut n = 0u8;
         let mut next = || {
             n += 1;

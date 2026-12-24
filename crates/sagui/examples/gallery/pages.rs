@@ -320,7 +320,8 @@ fn choices() -> impl View {
                     .accessible_label("Report"),
                 radio_button("Never", 4, pick),
             ]
-            .gap(4)
+            // Its row is already a little taller than the group's.
+            .gap(0)
         ),
         section(
             "Switches",
@@ -574,7 +575,8 @@ fn data() -> impl View {
                 text(format!("{i}")).caption()
             )
             .padding(Insets::uniform(8.0))
-            .margin(Insets::uniform(2.0)))
+            // More room on the right: the scrollbar lies over the last column.
+            .margin(Insets::new(2.0, 2.0, 8.0, 2.0)))
             .height(112.0)
             .accessible_label("Virtual grid")
         )
