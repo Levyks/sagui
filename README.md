@@ -91,6 +91,8 @@ fn increments() {
 | [Layout & overflow contract](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/layout-contract.md) | the five rules that prevent clipping/overflow surprises — read this once |
 | [Reactivity matrix](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/reactivity.md) | binding API reference and invalidation contracts |
 | [Headless testing](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/headless-testing.md) | deterministic windowless UI tests with `TestHarness` + `VirtualClock` |
+| [Inspector](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/inspector.md) | look into a running application and use it: on the desktop, in a browser and on Android |
+| [AI agents](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/ai-agents.md) | what to tell a coding agent that builds with sagui |
 | [WebAssembly](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/wasm.md) | build and run sagui in the browser |
 | [Accessibility](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/accessibility.md) | UIA/screen-reader integration — what works, what doesn't yet |
 | [Localization](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/localization.md) | live locale switching, custom catalogs, formatting rules |
@@ -108,7 +110,7 @@ fn increments() {
 | `a11y` | `accesskit` accessibility trees + UIA (in default) |
 | `dialogs` | native file/message dialogs (in default) |
 | `devtools` | live diagnostics overlay (in default; compiles away entirely when off) |
-| `inspect` | lets [`sagui-inspect`](crates/sagui/docs/inspector.md), a browser-style inspector for people and AI agents, connect to debug builds |
+| `inspect` | lets [`sagui-inspect`](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/inspector.md), a browser-style inspector for people and AI agents, connect to debug builds |
 | `tray` | system tray with native + rendered cascading menus |
 | `headless` | command recorder, virtual clock and semantic test driver |
 | `pixels` | headless testing with software pixels and PNG comparisons |

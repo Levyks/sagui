@@ -140,6 +140,11 @@ final class Painter {
                 case 13:
                     images.remove(in.getInt());
                     break;
+                case 14: {
+                    float sx = in.getFloat(), sy = in.getFloat();
+                    canvas.scale(sx, sy, in.getFloat(), in.getFloat());
+                    break;
+                }
                 default:
                     throw new IllegalStateException("Unknown drawing command " + op);
             }

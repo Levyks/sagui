@@ -1039,6 +1039,68 @@ impl TextBuffer {
         self.drag.is_some()
     }
 
+    /// A finger moved the handle at the start or `end` of the selection to `idx`. The
+    /// ends do not cross. With nothing selected the caret goes there.
+    pub fn move_end(&mut self, end: bool, idx: usize) {
+        if self.preedit.is_some() {
+            return;
+        }
+        let idx = boundary::snap_to_grapheme(&self.cached_text, idx);
+        match (self.selection_chars(), end) {
+            (None, _) => self.select(idx, idx),
+            (Some((start, _)), true) => {
+                let least = boundary::next_grapheme(&self.cached_text, start);
+                self.select(start, idx.max(least));
+            }
+            (Some((_, last)), false) => {
+                let most = boundary::prev_grapheme(&self.cached_text, last);
+                self.select(last, idx.min(most));
+            }
+        }
+    }
+
+    /// The bar over text selected with a finger.
+    pub fn open_tools(&self, cx: &mut Cx<'_>, area: Rect, policy: EditPolicy) {
+        let mut tools: Vec<crate::text_tools::Tool> = Vec::new();
+        if let Some(selected) = self.selected_text().filter(|_| !policy.concealed) {
+            if policy.editable {
+                let (text, menu) = (selected.clone(), self.menu.clone());
+                tools.push((
+                    Message::Cut,
+                    Box::new(move |cx| {
+                        cx.clipboard_set(&text);
+                        menu.push(MenuEdit::DeleteSelection);
+                    }),
+                ));
+            }
+            tools.push((
+                Message::Copy,
+                Box::new(move |cx| cx.clipboard_set(&selected)),
+            ));
+        }
+        if policy.editable {
+            let menu = self.menu.clone();
+            tools.push((
+                Message::Paste,
+                Box::new(move |cx| {
+                    let text = policy.filter(&cx.clipboard_get().unwrap_or_default());
+                    if !text.is_empty() {
+                        menu.push(MenuEdit::Paste(text));
+                    }
+                }),
+            ));
+        }
+        let all = (0, self.char_len());
+        if all.1 > 0 && self.selection_or_caret() != all {
+            let menu = self.menu.clone();
+            tools.push((
+                Message::SelectAll,
+                Box::new(move |_| menu.push(MenuEdit::SelectAll)),
+            ));
+        }
+        crate::text_tools::open(cx, area, tools);
+    }
+
     pub fn end_drag(&mut self) {
         self.drag = None;
     }
@@ -1325,8 +1387,22 @@ impl SingleLineEditor {
         (nearest, over)
     }
 
+    /// For `Widget::selection_ends`.
+    pub fn selection_ends(&self, bounds: Rect) -> Option<[Option<Rect>; 2]> {
+        let (x0, x1) = self.view(bounds);
+        let (start, end) = self.buf.selection_or_caret();
+        Some([start, end].map(|idx| {
+            let caret = self.caret_at(idx, bounds);
+            (caret.x0 >= x0 - 2.0 && caret.x0 <= x1 + 2.0).then_some(caret)
+        }))
+    }
+
     pub fn caret_rect(&self, bounds: Rect) -> Rect {
-        let x = self.view(bounds).0 - self.scroll_x + self.x_of(self.buf.caret);
+        self.caret_at(self.buf.caret, bounds)
+    }
+
+    fn caret_at(&self, idx: usize, bounds: Rect) -> Rect {
+        let x = self.view(bounds).0 - self.scroll_x + self.x_of(idx);
         let y = bounds.y0 + (bounds.height() - self.line_height) * 0.5;
         Rect::new(x, y + 1.0, x + 1.5, y + self.line_height - 1.0)
     }
@@ -1521,6 +1597,22 @@ impl SingleLineEditor {
                 self.buf
                     .pointer_down(idx, over, *click_count, shift, policy.concealed);
                 cx.request_paint();
+                Propagation::Stop
+            }
+            Event::LongPress { pos } => {
+                let (idx, over) = self.hit(pos.x, bounds);
+                self.buf.pointer_down(idx, over, 2, false, policy.concealed);
+                cx.request_paint();
+                Propagation::Stop
+            }
+            Event::MoveSelection { end, pos } => {
+                self.buf.move_end(*end, self.hit(pos.x, bounds).0);
+                self.reveal_caret(bounds);
+                cx.request_paint();
+                Propagation::Stop
+            }
+            Event::TextTools { area } => {
+                self.buf.open_tools(cx, *area, policy);
                 Propagation::Stop
             }
             Event::PointerMove { pos, .. } if self.buf.is_dragging() => {

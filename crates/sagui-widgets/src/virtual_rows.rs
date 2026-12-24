@@ -738,6 +738,16 @@ impl VirtualRows {
         self.scroll_to(next)
     }
 
+    /// For `Widget::scroll_viewport`.
+    pub fn scroll_viewport(&self) -> (Rect, bool, bool) {
+        let more = self.content() > self.main(self.viewport.size().to_vec2().to_point()) + 0.5;
+        (
+            self.viewport,
+            self.horizontal && more,
+            !self.horizontal && more,
+        )
+    }
+
     pub fn on_scrollbar(&self, pos: Point) -> bool {
         self.bar
             .hit_track(self.viewport, pos, self.scroll, self.content())

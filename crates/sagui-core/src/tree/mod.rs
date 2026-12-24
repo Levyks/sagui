@@ -3,6 +3,7 @@
 #[cfg(feature = "a11y")]
 mod a11y;
 mod drag;
+mod finger;
 mod input;
 #[cfg(feature = "inspect")]
 pub mod inspect;
@@ -15,6 +16,7 @@ mod paint;
 mod tooltip;
 pub(crate) use drag::DragProps;
 pub use drag::DragSource;
+pub use finger::{Haptic, Overscroll};
 pub use native::{
     NativeContent, NativeCover, NativeEvents, NativeFocus, NativeHole, NativePlacement, NativeSlot,
     NativeStatus, NativeView, native_view,
@@ -112,6 +114,10 @@ pub enum PendingAction {
     KeepPointer,
     /// [`Cx::announce`].
     Announce(String),
+    /// [`Cx::haptic`].
+    Haptic(Haptic),
+    /// [`Cx::capture_pan`].
+    CapturePan,
 }
 
 /// Context passed into widget `event` and user event callbacks.
@@ -901,6 +907,20 @@ pub trait Widget: 'static {
         None
     }
 
+    /// The caret at the start and at the end of the selection, in window coordinates,
+    /// both the same when nothing is selected, and `None` for one scrolled out of view.
+    /// Answering it means handling [`Event::MoveSelection`] and [`Event::TextTools`]:
+    /// a finger gets handles to change the selection with.
+    fn selection_ends(&self, _bounds: Rect) -> Option<[Option<Rect>; 2]> {
+        None
+    }
+
+    /// The part of the window whose content this widget scrolls, and whether there is
+    /// more than fits, sideways and downwards.
+    fn scroll_viewport(&self, _bounds: Rect) -> Option<(Rect, bool, bool)> {
+        None
+    }
+
     /// Advances any widget-local animations to `now`.
     /// Returns `(visual_changed, still_active)`.
     fn tick(&mut self, _now: web_time::Duration) -> (bool, bool) {
@@ -1077,6 +1097,7 @@ pub struct UiTree {
     dnd: Option<&'static drag::Driver>,
     files: Option<Box<drag::Files>>,
     drop_ink: Option<Rect>,
+    finger: finger::Finger,
     /// What screen readers were last told to say, and how many times they were told.
     #[cfg(feature = "a11y")]
     announcement: Option<(u32, String)>,
@@ -1106,6 +1127,8 @@ pub struct UiTree {
     /// What `theme_source` is made from: see `compose_theme`.
     theme_base: ThemeSource,
     theme_mode: Option<ReactiveProp<ThemeMode>>,
+    /// How large the user wants text, see `set_text_scale`.
+    text_scale: f32,
     /// What `theme_source` last gave.
     source_theme: Theme,
     /// The system's appearance, `None` where the host was not told, and the
@@ -1280,6 +1303,7 @@ impl UiTree {
             dnd: None,
             files: None,
             drop_ink: None,
+            finger: Default::default(),
             #[cfg(feature = "a11y")]
             announcement: None,
             focused: None,
@@ -1298,6 +1322,7 @@ impl UiTree {
             theme_source: None,
             theme_base: ThemeSource::Fixed(Theme::sagui()),
             theme_mode: None,
+            text_scale: 1.0,
             source_theme: Theme::sagui(),
             system_dark,
             system_scope: Some(std::rc::Rc::new(system_scope)),
@@ -1400,22 +1425,33 @@ impl UiTree {
         }
     }
 
+    /// The size of text the user chose in the system, 1 being the usual one. The theme
+    /// follows it; a size given to a single view does not.
+    pub fn set_text_scale(&mut self, scale: f32) {
+        if self.text_scale != scale {
+            self.text_scale = scale;
+            self.compose_theme();
+        }
+    }
+
     fn compose_theme(&mut self) {
         let (base, mode, system) = (
             self.theme_base.clone(),
             self.theme_mode.clone(),
             self.system_dark,
         );
+        let scale = self.text_scale;
         let compose = move || {
             let chosen = mode.as_ref().map(ReactiveProp::eval);
-            match &base {
+            let theme = match &base {
                 // A live theme owns itself unless a mode was given as well.
                 ThemeSource::Live(source) => match chosen {
                     None => source.eval(),
                     Some(chosen) => ThemeSource::Fixed(source.eval()).resolve(chosen, system.get()),
                 },
                 other => other.resolve(chosen.unwrap_or_default(), system.get()),
-            }
+            };
+            theme.scale_text(scale)
         };
         self.apply_theme_source(ReactiveProp::Dynamic(std::rc::Rc::new(compose)));
     }
@@ -2443,6 +2479,7 @@ impl UiTree {
             relayout(self, id);
         }
         let mut any_active = self.gesture_tick(now);
+        any_active |= self.tick_overscroll(now);
         while let Some(id) = ids.pop() {
             let (changed, active) = {
                 let Some(node) = self.nodes.get_mut(id) else {

@@ -1534,6 +1534,11 @@ impl Widget for TableWidget {
             )
     }
 
+    fn scroll_viewport(&self, _: Rect) -> Option<(Rect, bool, bool)> {
+        let max = self.inner.core.max_offset();
+        Some((self.inner.core.body, max.x > 0.5, max.y > 0.5))
+    }
+
     fn claims_touch_drag(&self, p: Point, _: f64, _: f64, _: Rect) -> bool {
         let inner = &self.inner;
         let body = inner.core.body;

@@ -1593,6 +1593,12 @@ impl<I: Widget + ?Sized> Widget for InputControl<I> {
     fn text_input_kind(&self) -> TextInputKind {
         self.inner.text_input_kind()
     }
+    fn selection_ends(&self, b: Rect) -> Option<[Option<Rect>; 2]> {
+        self.inner.selection_ends(self.editor_rect(b))
+    }
+    fn scroll_viewport(&self, b: Rect) -> Option<(Rect, bool, bool)> {
+        self.inner.scroll_viewport(self.editor_rect(b))
+    }
     fn text_input_state(&self) -> Option<TextInputState<'_>> {
         self.inner.text_input_state()
     }

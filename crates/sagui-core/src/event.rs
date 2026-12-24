@@ -230,9 +230,37 @@ pub enum Event {
         pos: Point,
         seconds: f64,
     },
-    /// A finger has rested in one place. A widget may start a drag from it.
+    /// A finger has rested in one place. A widget may start a drag from it. One that
+    /// takes it otherwise gets the finger's movement and release as those of a pointer.
     LongPress {
         pos: Point,
+    },
+    /// The finger of a pan that this widget captured
+    /// ([`Cx::capture_pan`](crate::tree::Cx::capture_pan)) lifted, moving at this many
+    /// DIPs per second.
+    PanEnd {
+        velocity_x: f64,
+        velocity_y: f64,
+    },
+    /// Two fingers around `pos` moved apart by the factor `scale` since the last such
+    /// event, and together by the deltas. The first one of a gesture changes nothing:
+    /// return [`Propagation::Stop`] to get the others.
+    Pinch {
+        pos: Point,
+        scale: f64,
+        delta_x: f64,
+        delta_y: f64,
+    },
+    /// A finger moves the handle at the start or the `end` of the selection to `pos`.
+    /// Sent to a widget that answers
+    /// [`Widget::selection_ends`](crate::tree::Widget::selection_ends).
+    MoveSelection {
+        end: bool,
+        pos: Point,
+    },
+    /// Show the bar with Cut, Copy and Paste next to `area`, the selected text.
+    TextTools {
+        area: Rect,
     },
 }
 

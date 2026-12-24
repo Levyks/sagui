@@ -529,6 +529,10 @@ impl Widget for TextBoxWidget {
         (!self.editor.read_only).then(|| self.editor.caret_rect(bounds))
     }
 
+    fn selection_ends(&self, bounds: Rect) -> Option<[Option<Rect>; 2]> {
+        self.editor.selection_ends(bounds)
+    }
+
     fn text_input_state(&self) -> Option<TextInputState<'_>> {
         // A password is not handed to the keyboard.
         self.editor.input_state().filter(|_| self.secret.is_none())

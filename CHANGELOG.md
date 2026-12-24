@@ -1,9 +1,5 @@
 # Release notes
 
-## After 0.5.0
-
-- `sagui-inspect`, an inspector like the developer tools of a browser: pick a widget in the running application, see the line of code that made it and why it has its size, and find text that is cut off, controls that are covered and other problems. It has a window (Ctrl+Shift+I), commands, and an MCP server for AI agents. It also looks into pages in a browser, with `sagui-inspect web`, and applications on Android, with `sagui-inspect android`. Turn it on with the feature `inspect`; release builds contain none of it. See [Inspector](crates/sagui/docs/inspector.md).
-
 ## 0.5.0
 
 A new look and new data controls, with breaking changes. Read [Migrating from 0.4](crates/sagui/docs/migrating-to-0.5.md) before upgrading.
@@ -18,6 +14,10 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - `cargo add sagui` gives the best setup of each platform, through the new default feature `native`: Direct2D with GDI behind it on Windows, Canvas 2D in the browser, software on Linux and macOS. A default Windows or browser build no longer compiles the software renderer.
 - **Breaking:** a default Windows application moves from software drawing to Direct2D, so text looks different and it uses more memory. See [default renderers](crates/sagui/docs/migrating-to-0.5.md#default-renderers).
 - **Breaking:** `winit` without any renderer feature is now a compile error which names them.
+
+**Inspector**
+
+- `sagui-inspect`, an inspector like the developer tools of a browser: pick a widget in the running application, see the line of code that made it and why it has its size, and find text that is cut off, controls that are covered and other problems. It has a window (Ctrl+Shift+I), commands, and an MCP server for AI agents. It also looks into pages in a browser, with `sagui-inspect web`, and applications on Android, with `sagui-inspect android`. Turn it on with the feature `inspect`; release builds contain none of it. See [Inspector](crates/sagui/docs/inspector.md).
 
 **New controls**
 

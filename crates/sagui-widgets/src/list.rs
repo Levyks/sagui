@@ -1061,6 +1061,10 @@ impl Widget for ListPane {
             || (self.rows.viewport.contains(position) && !self.rows.clip().contains(position))
     }
 
+    fn scroll_viewport(&self, _: Rect) -> Option<(Rect, bool, bool)> {
+        Some(self.rows.scroll_viewport())
+    }
+
     fn claims_touch_drag(&self, position: Point, _: f64, _: f64, _: Rect) -> bool {
         self.rows.on_thumb(position)
     }

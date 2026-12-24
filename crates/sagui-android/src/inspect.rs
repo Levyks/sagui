@@ -61,7 +61,7 @@ impl Host {
             }
             // One of its own, since the view's painter is told of each image once.
             let mut encoder = Encoder::new(text.clone());
-            let rgba = draw(encoder.encode(&frame, scale), width, height)?;
+            let rgba = draw(encoder.encode(&frame, scale, None), width, height)?;
             Some((
                 Pixels {
                     width,

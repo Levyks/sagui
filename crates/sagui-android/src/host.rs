@@ -11,7 +11,7 @@ use sagui_core::platform::{AppConfig, Clipboard, RootBuilder, UiDispatcher};
 use sagui_core::reactive::{SignalObserver, observe_writes};
 use sagui_core::render::{RenderCommand, RenderList};
 use sagui_core::touch::{TouchGesture, TouchPhase};
-use sagui_core::tree::{TextInputKind, UiTree, WindowCommand};
+use sagui_core::tree::{Haptic, TextInputKind, UiTree, WindowCommand};
 use std::ops::Range;
 use std::time::Duration;
 
@@ -24,6 +24,8 @@ pub struct System {
     pub wake: Box<dyn Fn()>,
     pub dark: bool,
     pub reduced_motion: bool,
+    /// The size of text chosen in the system's settings.
+    pub text_scale: f32,
 }
 
 /// What the view should do now. The bits are read in `SaguiView.java`.
@@ -43,9 +45,13 @@ impl State {
     /// The user tapped the focused field.
     pub const SHOW_KEYBOARD: u64 = 1 << 5;
     pub const CLOSE: u64 = 1 << 6;
+    /// A finger moves an end of selected text, at `Host::magnified`.
+    pub const MAGNIFY: u64 = 1 << 7;
     const KIND_AT: u32 = 8;
     /// Counts changes of the focused field.
     const FIELD_AT: u32 = 16;
+    /// Which vibration to play, 0 for none.
+    const HAPTIC_AT: u32 = 24;
     /// Milliseconds to the next timer, plus one.
     const TIMER_AT: u32 = 32;
 }
@@ -102,6 +108,8 @@ pub struct Host {
     tap: Option<Point>,
     show_keyboard: bool,
     reveal: bool,
+    /// A widget moves by itself, such as a spinner.
+    ticking: bool,
     closing: bool,
     field: Option<(NodeId, TextInputKind)>,
     field_changes: u8,
@@ -141,6 +149,9 @@ impl Host {
         tree.set_dispatcher(system.dispatcher.clone());
         tree.set_reduced_motion(config.reduced_motion.unwrap_or(system.reduced_motion));
         tree.set_backend_name("android");
+        tree.set_text_scale(system.text_scale);
+        tree.use_text_handles();
+        tree.use_overscroll();
         let text = SharedText::new(Boxed(system.fonts));
         tree.set_text_measurer(text.clone());
         tree.set_clipboard(SharedClipboard(system.clipboard));
@@ -178,6 +189,7 @@ impl Host {
             tap: None,
             show_keyboard: false,
             reveal: false,
+            ticking: false,
             closing: false,
             field: None,
             field_changes: 0,
@@ -196,8 +208,14 @@ impl Host {
         self.tree.invalidate_all_paint();
     }
 
-    pub fn set_dark(&mut self, dark: bool) {
+    pub fn set_look(&mut self, dark: bool, text_scale: f32) {
         self.tree.set_system_dark(Some(dark));
+        self.tree.set_text_scale(text_scale);
+    }
+
+    /// Where the text is that a finger hides while it moves an end of the selection.
+    pub fn magnified(&self) -> Point {
+        self.tree.magnified().unwrap_or(Point::ORIGIN)
     }
 
     /// The colour to continue behind the bars: the window's own, under whatever
@@ -249,7 +267,7 @@ impl Host {
     pub fn frame(&mut self, now: Duration, width: f64, height: f64, scale: f64) -> &[u32] {
         self.now = now;
         self.touch.tick(&mut self.tree, now);
-        self.tree.tick_animations(now);
+        self.ticking = self.tree.tick_animations(now);
         self.tree.set_dpi_scale(scale);
         let size = Size::new(width / scale, height / scale);
         // The keyboard opened over the field, or a tap opened it.
@@ -267,12 +285,13 @@ impl Host {
         self.edge = self.find_edge();
         self.tree.take_dirty_region();
         self.tree.finish_frame(Default::default());
-        self.encoder.encode(&self.list, scale)
+        self.encoder
+            .encode(&self.list, scale, self.tree.overscroll())
     }
 
     /// Whether the last frame must be followed by another.
     fn moving(&self) -> bool {
-        self.touch.is_flinging() || self.tree.is_animating()
+        self.ticking || self.touch.is_flinging() || self.tree.is_animating()
     }
 
     pub(crate) fn typing(&self) -> Option<(NodeId, TextInputKind)> {
@@ -318,6 +337,17 @@ impl Host {
             };
             bits |= kind << State::KIND_AT;
         }
+        if self.tree.magnified().is_some() {
+            bits |= State::MAGNIFY;
+        }
+        let haptic: u64 = match self.tree.take_haptic() {
+            None => 0,
+            Some(Haptic::LongPress) => 1,
+            Some(Haptic::Tick) => 2,
+            Some(Haptic::Confirm) => 3,
+            Some(_) => 4,
+        };
+        bits |= haptic << State::HAPTIC_AT;
         bits |= u64::from(self.field_changes) << State::FIELD_AT;
         if let Some(at) = self.deadline {
             let wait = at.saturating_sub(now).as_millis().min(0x7fff_fffe) as u64;
@@ -331,7 +361,7 @@ impl Host {
         if self.picking() {
             return true;
         }
-        self.tree.has_open_popups() || self.on_closing.is_some()
+        self.tree.can_go_back() || self.on_closing.is_some()
     }
 
     /// The Back gesture. Returns whether the application may be left.
@@ -340,8 +370,7 @@ impl Host {
         if self.stop_picking() {
             return false;
         }
-        if self.tree.has_open_popups() {
-            self.key(Key::Escape, Modifiers::empty(), true);
+        if self.tree.go_back() {
             return false;
         }
         self.on_closing.as_mut().is_none_or(|ask| ask())
@@ -483,7 +512,7 @@ pub(crate) mod tests {
     use sagui_core::platform::MemoryClipboard;
     use sagui_core::reactive::{RwSignal, signal};
     use sagui_core::tree::View;
-    use sagui_widgets::{button, text_box, vstack};
+    use sagui_widgets::{button, label, progress_ring, scroll_viewer, text_box, vstack};
     use std::cell::Cell;
     use std::rc::Rc;
 
@@ -499,6 +528,7 @@ pub(crate) mod tests {
             wake: Box::new(|| {}),
             dark: false,
             reduced_motion: true,
+            text_scale: 1.0,
         };
         let root: RootBuilder = Box::new(move |tree| tree.mount(|tree| build().build(tree)));
         let mut host = Host::new(AppConfig::default(), Some(root), system);
@@ -521,6 +551,106 @@ pub(crate) mod tests {
         let at = host.tree.center_of(host.tree.focused().unwrap()).unwrap();
         host.tree.set_focus(None);
         (host, text, at)
+    }
+
+    fn vibrates(state: State) -> u64 {
+        state.0 >> State::HAPTIC_AT & 7
+    }
+
+    #[test]
+    fn holding_a_word_selects_it_and_the_handles_change_the_selection() {
+        let text = signal(String::from("one two three"));
+        let mut host = host(move || vstack((text_box(text).width(300.0),)));
+        let at = Point::new(12.0 + 5.0 * 7.0, 16.0);
+        host.touch(TouchPhase::Started, 0, at, ms(0));
+        host.state(ms(10));
+        let held = host.state(ms(700));
+        assert_eq!(vibrates(held), 1);
+        host.touch(TouchPhase::Ended, 0, at, ms(800));
+        let selected = |host: &Host| {
+            let (a, b) = host.selection();
+            text.get()[a.min(b)..a.max(b)].to_owned()
+        };
+        let word = selected(&host);
+        assert!(["one", "two", "three"].contains(&word.as_str()), "{word}");
+        assert!(host.tree.has_open_popups(), "the bar with Copy is open");
+
+        // The later handle, below and right of its caret, goes to the end.
+        host.frame(ms(810), 800.0, 1600.0, 2.0);
+        let id = host.tree.focused().unwrap();
+        let ends = host.tree.selection_ends(id).unwrap();
+        let caret = ends[1].unwrap();
+        let grip = Point::new(caret.x1 + 8.0, caret.y1 + 8.0);
+        host.touch(TouchPhase::Started, 0, grip, ms(900));
+        assert!(!host.tree.has_open_popups(), "the bar is away meanwhile");
+        host.touch(
+            TouchPhase::Moved,
+            0,
+            Point::new(grip.x + 250.0, grip.y),
+            ms(950),
+        );
+        let moving = host.state(ms(951));
+        assert_ne!(moving.0 & State::MAGNIFY, 0);
+        assert_eq!(vibrates(moving), 2);
+        host.touch(
+            TouchPhase::Ended,
+            0,
+            Point::new(grip.x + 250.0, grip.y),
+            ms(1000),
+        );
+        assert!(selected(&host).ends_with("three"));
+        assert!(host.tree.has_open_popups());
+
+        // Typing over it takes everything away.
+        host.type_text("x".into());
+        assert!(!host.tree.has_open_popups());
+        assert!(host.tree.magnified().is_none());
+    }
+
+    #[test]
+    fn content_pulled_past_its_start_stretches_and_springs_back() {
+        let list = || scroll_viewer(vstack((label("tall").height(3000.0),)));
+        let mut host = host(list);
+        host.tree.set_reduced_motion(false);
+        host.frame(ms(10), 800.0, 1600.0, 2.0);
+        let at = Point::new(100.0, 100.0);
+        host.touch(TouchPhase::Started, 0, at, ms(20));
+        for step in 1..10 {
+            let to = Point::new(100.0, 100.0 + f64::from(step) * 10.0);
+            host.touch(TouchPhase::Moved, 0, to, ms(20 + step as u64 * 10));
+        }
+        assert!(host.tree.overscroll().is_some_and(|o| o.y > 50.0));
+        let words = host.frame(ms(130), 800.0, 1600.0, 2.0).to_vec();
+        assert!(words.contains(&14), "the scale is in the frame");
+        host.touch(TouchPhase::Ended, 0, Point::new(100.0, 190.0), ms(140));
+        for frame in 0..80 {
+            host.frame(ms(150 + frame * 16), 800.0, 1600.0, 2.0);
+        }
+        assert!(host.tree.overscroll().is_none());
+    }
+
+    #[test]
+    fn larger_text_in_the_system_enlarges_text_and_controls() {
+        let mut host = host(|| vstack((button("Save"),)));
+        let height = |host: &Host| host.tree.theme().button.height;
+        let before = height(&host);
+        host.set_look(false, 1.5);
+        assert!(height(&host) > before + 5.0);
+        host.set_look(false, 1.0);
+        assert_eq!(height(&host), before);
+    }
+
+    #[test]
+    fn a_spinner_keeps_asking_for_frames() {
+        let mut host = host(|| progress_ring().size(24.0));
+        for frame in 1..6 {
+            host.frame(ms(frame * 16), 400.0, 800.0, 1.0);
+            assert_ne!(
+                host.state(ms(frame * 16)).0 & State::REDRAW,
+                0,
+                "frame {frame}"
+            );
+        }
     }
 
     #[test]

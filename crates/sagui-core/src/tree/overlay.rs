@@ -527,6 +527,8 @@ impl UiTree {
 
 pub(super) struct Interaction<'a> {
     pub(super) pointer_rested: bool,
+    pub(super) finger: bool,
+    pub(super) fling: bool,
     pub(super) nodes: &'a SlotMap<NodeId, super::Node>,
     pub(super) root: Option<NodeId>,
     pub(super) overlays: &'a [Overlay],
@@ -603,6 +605,8 @@ impl UiTree {
             overlays: &self.overlays,
             raised: &self.raised,
             pointer_rested: self.pointer_rested,
+            finger: self.finger.touching,
+            fling: self.finger.fling,
             backend_name: self.backend_name,
         }
     }
@@ -1510,6 +1514,8 @@ impl UiTree {
                 overlays: &self.overlays,
                 raised: &self.raised,
                 pointer_rested: self.pointer_rested,
+                finger: self.finger.touching,
+                fling: self.finger.fling,
                 backend_name: self.backend_name,
             }),
             needs_layout: &mut requested_layout,
