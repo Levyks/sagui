@@ -472,6 +472,46 @@ pub trait ViewExt: View + Sized {
         }
     }
 
+    /// Sets the minimum outer width.
+    fn min_width(self, value: impl IntoReactive<f64>) -> StyledView<Self> {
+        let source = dimension(value);
+        StyledView {
+            inner: self,
+            apply: Box::new(move |props| props.bindings.min_width = Some(source)),
+            node_ref: None,
+        }
+    }
+
+    /// Sets the maximum outer width.
+    fn max_width(self, value: impl IntoReactive<f64>) -> StyledView<Self> {
+        let source = dimension(value);
+        StyledView {
+            inner: self,
+            apply: Box::new(move |props| props.bindings.max_width = Some(source)),
+            node_ref: None,
+        }
+    }
+
+    /// Sets the minimum outer height.
+    fn min_height(self, value: impl IntoReactive<f64>) -> StyledView<Self> {
+        let source = dimension(value);
+        StyledView {
+            inner: self,
+            apply: Box::new(move |props| props.bindings.min_height = Some(source)),
+            node_ref: None,
+        }
+    }
+
+    /// Sets the maximum outer height.
+    fn max_height(self, value: impl IntoReactive<f64>) -> StyledView<Self> {
+        let source = dimension(value);
+        StyledView {
+            inner: self,
+            apply: Box::new(move |props| props.bindings.max_height = Some(source)),
+            node_ref: None,
+        }
+    }
+
     /// Requests a specific OS mouse cursor when hovered.
     fn cursor(self, value: impl IntoReactive<CursorType>) -> StyledView<Self> {
         let source = value.into_reactive().map(Some);

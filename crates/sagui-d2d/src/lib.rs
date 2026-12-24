@@ -160,6 +160,33 @@ mod win32 {
             };
             self.measure_with(text, font_size, family, font.weight)
         }
+
+        fn baseline(&self, font_size: f64, font: &FontSpec) -> Option<f64> {
+            let family = match &font.family {
+                FontFamily::System => self.default_family.as_str(),
+                FontFamily::Monospace => "Consolas",
+                FontFamily::Named(n) => n.as_ref(),
+            };
+            let dwrite = self.dwrite.as_ref()?;
+            let format = create_text_format(
+                dwrite,
+                family,
+                font_size as f32,
+                font.weight,
+                &self.language_tag,
+            )?;
+            let wide: Vec<u16> = "Ag".encode_utf16().collect();
+            let mut lines = [Default::default()];
+            let mut count = 0;
+            unsafe {
+                let layout = dwrite
+                    .CreateTextLayout(&wide, &format, 100_000.0, 100_000.0)
+                    .ok()?;
+                layout.GetLineMetrics(Some(&mut lines), &mut count).ok()?;
+            }
+            let line: windows::Win32::Graphics::DirectWrite::DWRITE_LINE_METRICS = lines[0];
+            Some(f64::from(line.baseline))
+        }
     }
 
     impl D2dTextMeasurer {

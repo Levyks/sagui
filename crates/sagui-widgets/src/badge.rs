@@ -41,6 +41,9 @@ enum Tone {
     Empty,
 }
 
+/// How much of its ink tints the neutral pill.
+const NEUTRAL_ALPHA: u8 = 36;
+
 /// Fill and ink.
 fn colors(theme: &Theme, tone: Tone, disabled: bool) -> (Option<Color>, Color) {
     let c = theme.colors;
@@ -49,7 +52,9 @@ fn colors(theme: &Theme, tone: Tone, disabled: bool) -> (Option<Color>, Color) {
         return (fill, c.disabled_text);
     }
     match tone {
-        Tone::Neutral => (Some(c.pressed), c.muted),
+        // A tint of its own ink, not a grey of its own: it stays a pill on a
+        // selected or hovered row, which is filled with those greys.
+        Tone::Neutral => (Some(c.muted.with_alpha(NEUTRAL_ALPHA)), c.muted),
         Tone::Accent => (Some(c.pill), c.on_pill),
         Tone::Success => (Some(c.success_soft), c.success),
         Tone::Warning => (Some(c.warning_soft), c.warning),

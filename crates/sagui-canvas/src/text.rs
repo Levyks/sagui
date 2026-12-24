@@ -163,4 +163,8 @@ impl TextMeasurer for CanvasTextMeasurer {
     fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
         measure(text, font_size, font)
     }
+
+    fn baseline(&self, font_size: f64, font: &FontSpec) -> Option<f64> {
+        with_face(&font.family, font.weight, font_size, |_, face| face.ascent)
+    }
 }

@@ -88,7 +88,7 @@ required-features = ["winit"]
 
 [[example]]
 name = "gallery"
-required-features = ["winit", "icons"]
+required-features = ["winit", "icons", "devtools"]
 test = true
 
 [[example]]
@@ -107,10 +107,6 @@ required-features = ["winit", "locale-en", "locale-pt-br"]
 name = "orders"
 test = true
 required-features = ["winit", "icons"]
-
-[[example]]
-name = "parity_showcase"
-required-features = ["winit", "devtools"]
 
 [[example]]
 name = "permissions"

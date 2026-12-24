@@ -30,8 +30,33 @@ macro_rules! common_height {
         }
     };
 }
+/// A limit on one side of a view, as a method of its builder.
+macro_rules! common_limit {
+    ($($name:ident)*) => {$(
+        #[doc = concat!("Sets `", stringify!($name), "`, in DIPs, of the view's outer size.")]
+        pub fn $name(mut self, value: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::$name((), value));
+            self
+        }
+    )*};
+}
 macro_rules! common_modifiers {
     () => {
+        common_limit!(min_width max_height);
+        common_modifiers!(without min_width max_height);
+    };
+    // For a builder whose own `min_width` or `max_height` means something else.
+    (without min_width) => {
+        common_limit!(max_height);
+        common_modifiers!(without min_width max_height);
+    };
+    (without max_height) => {
+        common_limit!(min_width);
+        common_modifiers!(without min_width max_height);
+    };
+    (without min_width max_height) => {
+        common_limit!(max_width min_height);
         pub fn visible(mut self, value: impl sagui_core::reactive::IntoReactive<bool>) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::visible((), value));
