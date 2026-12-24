@@ -1474,7 +1474,24 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
                     self.value_before()
                 }
             }
-            Event::PointerMove { .. } | Event::PointerLeave => None,
+            // A move changes a value only by dragging it, which a slider claims and a
+            // text does not.
+            Event::PointerMove { pos, .. }
+                if self
+                    .inner
+                    .claims_touch_drag(*pos, 1.0, 1.0, self.editor_rect(b)) =>
+            {
+                self.value_before()
+            }
+            // Nothing to compare after these, so the value is not copied.
+            Event::PointerMove { .. }
+            | Event::PointerLeave
+            | Event::FocusGained
+            | Event::DragStart
+            | Event::DragOver(_)
+            | Event::DragLeave
+            | Event::DragScroll { .. }
+            | Event::FilesHovered { .. } => None,
             _ => self.value_before(),
         };
         let result = self.inner.event(cx, event, self.editor_rect(b), state);
