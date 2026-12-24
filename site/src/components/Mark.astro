@@ -1,9 +1,7 @@
 ---
-// A sagui's ringed tail, curled into an s.
-const { size = 26 } = Astro.props;
-const tail = 'M18.6 7.2C18.6 4.3 15.6 3 12.2 3 8.3 3 5.6 4.9 5.6 7.7c0 5.7 13 3 13 8.9 0 2.900-2.800 4.700-6.500 4.700-3.500 0-6.300-1.400-6.700-3.900';
+// The sagui itself. public/mark.svg is a simpler face for browser tabs.
+import { url } from '../lib/demos';
+const { height = 30 } = Astro.props;
 ---
-<svg class="mark" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-  <path d={tail} stroke="currentColor" stroke-width="4.6" stroke-linecap="round" />
-  <path d={tail} stroke="var(--ochre)" stroke-width="4.6" stroke-dasharray="1.9 3.1" stroke-dashoffset="-1.600" />
-</svg>
+<img src={url('sagui.svg')} alt="" height={height} width={Math.round((height * 66) / 51)} />
+<style>img { display: block; flex: none; }</style>
