@@ -70,8 +70,8 @@ fn a_primary_action_button_draws_its_text_icon_in_the_button_ink() {
             _ => None,
         })
     };
-    assert_eq!(ink("*"), Some(Theme::indigo().colors.on_primary));
-    assert_eq!(ink("Save"), Some(Theme::indigo().colors.on_primary));
+    assert_eq!(ink("*"), Some(Theme::sagui().colors.on_primary));
+    assert_eq!(ink("Save"), Some(Theme::sagui().colors.on_primary));
 }
 
 #[test]
@@ -400,7 +400,7 @@ fn range_handles_take_their_own_focus_and_cannot_cross() {
 fn a_range_slider_drags_the_nearer_handle_with_mouse_and_touch() {
     let price = signal((20.0, 80.0));
     let mut ui = TestApp::builder()
-        .theme(Theme::indigo().density(Density::Touch))
+        .theme(Theme::sagui().density(Density::Touch))
         .mount(|| col![range_slider(price, 0.0, 100.0).width(200.0)]);
     let low = ui.by_role(Role::Slider).name("Minimum").bounds().center();
     let high = ui.by_role(Role::Slider).name("Maximum").bounds().center();
@@ -478,7 +478,7 @@ fn badges_and_count_pills_read_their_text_and_zero_has_no_pill() {
     let mut ui = TestApp::builder().mount(|| col![badge("Active").success(), count_pill(count)]);
     ui.expect_text("Active");
     ui.expect_text("3");
-    let colors = Theme::indigo().colors;
+    let colors = Theme::sagui().colors;
     assert_eq!(fills(&ui), [colors.success_soft, colors.pill]);
     count.set(0);
     ui.pump_frame();
@@ -492,7 +492,7 @@ fn sizes_come_from_the_theme() {
     let flag = signal(false);
     let plan = signal(Plan::Free);
     let volume = signal(0.0);
-    let theme = Theme::indigo().configure(|t| {
+    let theme = Theme::sagui().configure(|t| {
         t.button.height = 70.0;
         t.check.size = 40.0;
         t.metrics.icon_size = 50.0;
@@ -548,7 +548,7 @@ fn stacked_radios_have_a_row_of_pitch_at_each_density() {
     ] {
         let choice = signal("a");
         let mut ui = TestApp::builder()
-            .theme(Theme::indigo().density(density))
+            .theme(Theme::sagui().density(density))
             .mount(move || radio_group(["a", "b"], choice).label(|item| item));
         let mut top = |name| ui.by_role(Role::RadioButton).name(name).bounds().y0;
         assert_eq!(top("b") - top("a"), pitch, "{density:?}");

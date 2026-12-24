@@ -11,19 +11,31 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - `list` and `tree`: groups that close, check boxes, search, several selected rows, rows of different heights, connector lines, and drag to reorder with a keyboard equivalent.
 - `text_input(..).suggestions(..)`, `date_range_picker`, `time_input`, `range_slider`, `segmented`, `radio_group`, `badge`, `breadcrumbs`, `empty_state`, `skeleton`, `virtual_list`, `virtual_grid`, `form_field` and `command_palette`.
 - Drag and drop between views, and files dropped on a view with `drop_zone`.
+- `code_box` for code, JSON and XML, with highlighting, line numbers and a read-only form. Languages are values such as `syntax::JSON`, and you can define your own.
+- `text_handle` reads and sets the selection of a text box, inserts, replaces, scrolls and undoes. Undo stores changes instead of copies, and typing in long texts is many times faster.
+- Tabs move between strips connected with `tab_link` and `.linked`, by dragging or with Ctrl+Alt+PageUp and PageDown.
+- Italic text: `.italic()` on labels, text blocks and markup runs, in every renderer.
+- `min_width`, `max_width`, `min_height` and `max_height` on every view, and `.padding` on forms and tab controls.
 - `sagui-icons` (feature `icons`), an optional `chrono` conversion, and `sagui-webview`, which shows a web page inside a layout with the system's own engine on Windows, and in an `iframe` in the browser build. macOS is only compiled, never run. On Linux it offers to open the address in the system's browser.
 - The browser build can draw with the browser itself: feature `canvas`.
 
 **Look and behaviour**
 
-- `Theme::indigo()` is the default and `Theme::windows()` the Windows look, each in light and dark, with accent, corner and density options. Every control reads its colours, corners, sizes and text from the theme. `App::theme_mode` switches between system, light and dark while the app runs.
+- `Theme::sagui()` is the default and `Theme::windows()` the Windows look, each in light and dark, with accent, corner and density options. Every control reads its colours, corners, sizes and text from the theme. `App::theme_mode` switches between system, light and dark while the app runs.
 - Hover, press, switches, tabs, expanders and tree branches move briefly. An idle window still does no work, and the reduced-motion setting is respected.
 - Every control works from the keyboard and through accessibility actions, and a test keeps it that way. Focus scrolls into view, and stays in place when the focused control goes away.
 - Dates, times and numbers follow the app's locale.
+- Pressing empty space or plain text takes the focus from a field, as in a browser. Tab goes on from there.
+- Outside a form, "required" shows only after the field was visited or changed.
+- Left and Right move between the open menus of a menu bar.
+- Closing the selected tab selects the one that took its place, not the first.
+- Fixed and maximum sizes win over the minimum of a parent, and text is measured at the width it gets, so it no longer loses its last line.
 
 **Breaking**
 
 - `combo_box`, `list_box`, `grid_view` and `tree_view` are gone: use `select`, `list`, `table` and `tree`. `segmented_control` is `segmented`.
+- `multi_line_text_box` is a plain field: `.language` and `.line_numbers` moved to `code_box`, which also replaces `syntax_viewer`. `SyntaxLanguage` and `tokenize` are gone, and `{{name}}` is coloured only with `.highlight_placeholders(true)`.
+- `FontSpec` has a new field: build it with `FontSpec::new`.
 - The theme, table column, popup, toast and drag APIs changed. `number_input` takes any number type and has no default range. Validators return any error that converts, so `Err("..".into())` becomes `Err("..")`.
 - Tooltips wait 500 ms, required fields say so in words, and buttons inside fields act on release.
 

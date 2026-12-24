@@ -245,6 +245,40 @@ pub fn load_monospace_system_font() -> Option<FontData> {
     None
 }
 
+/// The bold face of the monospace family that [`load_monospace_system_font`]
+/// loads. `None` where it has no bold file of its own.
+fn load_monospace_bold_system_font() -> Option<FontData> {
+    #[cfg(target_os = "windows")]
+    let candidates = [
+        (
+            r"C:\Windows\Fonts\consolab.ttf",
+            r"C:\Windows\Fonts\consolaz.ttf",
+        ),
+        (
+            r"C:\Windows\Fonts\courbd.ttf",
+            r"C:\Windows\Fonts\courbi.ttf",
+        ),
+    ];
+    // Menlo keeps its bold inside the collection, which is not read yet.
+    #[cfg(target_os = "macos")]
+    let candidates = [];
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_arch = "wasm32")))]
+    let candidates = [
+        (
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-BoldOblique.ttf",
+        ),
+        (
+            "/usr/share/fonts/TTF/DejaVuSansMono-Bold.ttf",
+            "/usr/share/fonts/TTF/DejaVuSansMono-BoldOblique.ttf",
+        ),
+    ];
+    #[cfg(not(target_arch = "wasm32"))]
+    return FontData::load(&candidates);
+    #[cfg(target_arch = "wasm32")]
+    None
+}
+
 /// `TextMeasurer` backed by `swash` (lazy per-glyph metrics, no eager whole-font expansion).
 #[derive(Clone)]
 pub struct SwashTextMeasurer {
@@ -252,6 +286,8 @@ pub struct SwashTextMeasurer {
     /// Lazily loaded system monospace font (same one `SoftwareRenderer` draws
     /// `FontFamily::Monospace` with); `Some(None)` = not available.
     mono: std::sync::Arc<std::sync::OnceLock<Option<FontData>>>,
+    /// Lazily loaded bold of that family; `Some(None)` = draw the regular one.
+    mono_bold: std::sync::Arc<std::sync::OnceLock<Option<FontData>>>,
     /// Lazily loaded system bold font (same as `SoftwareRenderer` uses for bold).
     bold: std::sync::Arc<std::sync::OnceLock<Option<FontData>>>,
     /// Lazily loaded system semibold font; `Some(None)` = draw bold instead.
@@ -263,6 +299,7 @@ impl SwashTextMeasurer {
         Self {
             font,
             mono: Default::default(),
+            mono_bold: Default::default(),
             bold: Default::default(),
             semibold: Default::default(),
         }
@@ -273,7 +310,8 @@ impl SwashTextMeasurer {
         let service = Self::new(Some(font.clone()));
         let _ = service.bold.set(Some(font.clone()));
         let _ = service.semibold.set(Some(font.clone()));
-        let _ = service.mono.set(Some(font));
+        let _ = service.mono.set(Some(font.clone()));
+        let _ = service.mono_bold.set(Some(font));
         service
     }
 
@@ -282,9 +320,15 @@ impl SwashTextMeasurer {
     /// itself, which the caller then slants (see [`FontData::is_italic`]).
     pub fn resolve(&self, spec: &FontSpec) -> Option<&FontData> {
         let upright = match (&spec.family, spec.weight) {
-            (FontFamily::Monospace, _) => {
+            (FontFamily::Monospace, FontWeight::Normal) => {
                 self.mono.get_or_init(load_monospace_system_font).as_ref()
             }
+            // Consolas and the others have no Semibold.
+            (FontFamily::Monospace, _) => self
+                .mono_bold
+                .get_or_init(load_monospace_bold_system_font)
+                .as_ref()
+                .or_else(|| self.mono.get_or_init(load_monospace_system_font).as_ref()),
             (_, FontWeight::Bold) => self.bold.get_or_init(load_bold_system_font).as_ref(),
             (_, FontWeight::Semibold) => self
                 .semibold

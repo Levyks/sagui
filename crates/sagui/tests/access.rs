@@ -20,7 +20,7 @@ const RING: Color = Color::rgb(1, 250, 3);
 const ACCENT: Color = Color::rgb(2, 3, 251);
 
 fn theme() -> Theme {
-    Theme::indigo().configure(|t| {
+    Theme::sagui().configure(|t| {
         t.colors.focus_ring = RING;
         t.colors.accent = ACCENT;
     })

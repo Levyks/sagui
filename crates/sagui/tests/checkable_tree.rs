@@ -951,7 +951,7 @@ type Marks = Vec<(f64, f64)>;
 /// each check box.
 fn connectors(ui: &sagui::headless::TestHarness) -> (Marks, Marks) {
     use sagui_core::render::RenderCommand;
-    let theme = Theme::indigo();
+    let theme = Theme::sagui();
     let (mut ends, mut boxes) = (Vec::new(), Vec::new());
     for command in ui.commands() {
         match command {
@@ -1002,7 +1002,7 @@ fn connectors_reach_the_check_box_of_a_leaf_and_stop_before_a_chevron() {
 #[test]
 fn connectors_are_crisp_rectangles_with_small_corners() {
     use sagui_core::render::{PathOp, RenderCommand};
-    let tree_line = Theme::indigo().colors.tree_line.into();
+    let tree_line = Theme::sagui().colors.tree_line.into();
     for scale in [1.0, 1.25, 1.5, 2.0] {
         let ui = TestApp::builder()
             .size(400, 300)

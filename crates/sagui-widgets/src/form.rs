@@ -41,6 +41,7 @@ use std::{
 type Submit = Box<dyn FnMut(&mut Cx<'_>)>;
 type Change<T> = Box<dyn FnMut(T, &mut Cx<'_>)>;
 /// `Err(None)` is the built-in required rule, worded by the tree's locale.
+type Missing<T> = Rc<dyn Fn(&T) -> bool>;
 type Validator<T> = Box<dyn Fn(&T) -> Result<(), ValidationError>>;
 type Check<T> = Box<dyn Fn(&T, ValidationReply)>;
 
@@ -602,6 +603,8 @@ pub(crate) struct InputOptions<T> {
     pub validator: Vec<Validator<T>>,
     pub check: Option<Check<T>>,
     pub required: bool,
+    /// What the required rule asks, to know before the field was touched.
+    missing: Option<Missing<T>>,
     pub error: Option<ReactiveProp<Option<ValidationError>>>,
     /// Text under the editor, at the end of the line: a character count.
     pub counter: Option<TextSource>,
@@ -631,6 +634,7 @@ impl<T> Default for InputOptions<T> {
             validator: Vec::new(),
             check: None,
             required: false,
+            missing: None,
             error: None,
             counter: None,
             report: None,
@@ -653,8 +657,13 @@ impl<T> InputOptions<T> {
 }
 
 impl<T> InputOptions<T> {
-    pub(crate) fn require(&mut self, missing: impl Fn(&T) -> bool + 'static) {
+    pub(crate) fn require(&mut self, missing: impl Fn(&T) -> bool + 'static)
+    where
+        T: 'static,
+    {
         self.required = true;
+        let missing: Missing<T> = Rc::new(missing);
+        self.missing = Some(missing.clone());
         self.validator.push(Box::new(move |value| {
             if missing(value) {
                 Err(ValidationError::keyed(Message::Required))
@@ -874,11 +883,13 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
     ) -> InputControl<T, W> {
         let bound_error = binding.error_signal();
         let validators = std::mem::take(&mut self.validator);
-        let explicit = self.error.take();
+        let explicit = Rc::new(self.error.take());
+        let app_error = explicit.clone();
         let model = binding.clone();
         // Errors known at once: given by the app or found by a rule.
         let sync_error: ErrorReader = Rc::new(move || {
             explicit
+                .as_ref()
                 .as_ref()
                 .and_then(|e| e.eval())
                 .or_else(|| bound_error.and_then(|m| m.get()))
@@ -914,6 +925,7 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
             binding,
             options: self,
             touched,
+            app_error,
             registration: None,
             check,
             error,
@@ -948,6 +960,8 @@ struct InputControl<T: 'static, W> {
     binding: Binding<T>,
     options: InputOptions<T>,
     touched: RwSignal<bool>,
+    /// The error the application sets, apart from what the rules find.
+    app_error: Rc<Option<ReactiveProp<Option<ValidationError>>>>,
     registration: Option<Rc<Registration>>,
     check: Option<(RwSignal<CheckState>, Debounced)>,
     error: ErrorReader,
@@ -1050,6 +1064,7 @@ impl<T: Clone + PartialEq, W: Widget> InputControl<T, W> {
         // Read even outside a form, so that joining one later needs no new subscription.
         let touched = self.touched.get();
         let show = match &self.registration {
+            // Outside a form only "required" waits, see `unvisited`.
             None => true,
             Some(field) => touched || self.options.custom && (field.dirty)(),
         };
@@ -1057,8 +1072,9 @@ impl<T: Clone + PartialEq, W: Widget> InputControl<T, W> {
             .check
             .as_ref()
             .is_some_and(|(state, _)| state.with(|s| *s == CheckState::Pending));
+        let unvisited = self.registration.is_none() && !touched;
         let failure = if show && !pending {
-            (self.error)()
+            (self.error)().filter(|error| !(unvisited && self.waits(error)))
         } else {
             None
         };
@@ -1087,6 +1103,23 @@ impl<T: Clone + PartialEq, W: Widget> InputControl<T, W> {
         }
         changed
     }
+    /// Whether `error` is not to show on a standalone field nobody has touched: the
+    /// required rule, and what other rules say about the value that is missing.
+    fn waits(&self, error: &ValidationError) -> bool {
+        // By its key, which is how the error of `#[form(required)]` arrives too.
+        error.key == Some(Message::Required)
+            || self
+                .options
+                .missing
+                .as_ref()
+                .is_some_and(|missing| self.binding.with(|value| missing(value)))
+                && self
+                    .app_error
+                    .as_ref()
+                    .as_ref()
+                    .and_then(|e| e.eval())
+                    .is_none()
+    }
     fn text(&self, key: Message, fallback: &'static str) -> String {
         self.locale
             .as_ref()
@@ -1110,13 +1143,16 @@ impl<T: Clone + PartialEq, W: Widget> InputControl<T, W> {
         }
         Rect::new(bounds.x0, y0, bounds.x1, y1.max(y0))
     }
+    /// Left once, changed by the user, or asked to submit. A form's registration
+    /// shares the flag.
     fn touch(&self) {
-        if let Some(reg) = &self.registration {
-            reg.touched.set_if_changed(true);
-        }
+        self.touched.set_if_changed(true);
     }
     fn value_before(&self) -> Option<T> {
-        (self.registration.is_some() || self.options.change.is_some()).then(|| self.binding.get())
+        let wanted = self.registration.is_some()
+            || self.options.change.is_some()
+            || !reactive::untracked(|| self.touched.get());
+        wanted.then(|| self.binding.get())
     }
     fn notify(&mut self, cx: &mut Cx<'_>, before: Option<T>) {
         if let Some(old) = before {
@@ -1157,6 +1193,9 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
     }
     fn wants_focus_on_press(&self) -> bool {
         self.inner.wants_focus_on_press()
+    }
+    fn keeps_focus_on_press(&self, pos: Point, b: Rect) -> bool {
+        self.inner.keeps_focus_on_press(pos, self.editor_rect(b))
     }
 
     fn debug_name(&self) -> &'static str {

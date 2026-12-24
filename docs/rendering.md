@@ -24,7 +24,7 @@ fn draw(renderer: &mut impl FrameRenderer, list: &RenderList) -> Result<(), Fram
         width: 400,
         height: 200,
         scale: 1.25,
-        clear: Theme::indigo().colors.window,
+        clear: Theme::sagui().colors.window,
         damage: None,
         list,
     })
@@ -58,6 +58,8 @@ Install the chosen renderer’s text measurer before the first layout. Software 
 Portable rendering maps Unicode scalars to glyphs and accumulates advances. Full script shaping, bidirectional layout and per-character font fallback remain unsupported. Combining marks and emoji sequences can therefore render differently from native text even when editing respects a grapheme boundary. Native text hinting may also change line breaks at fractional scales.
 
 Italic (`FontSpec::italic`) uses the family's italic face. GDI, Direct2D and the browser slant the upright face themselves when a family has none. Software and wgpu read the italic file that lies beside each system face they load, the first time italic text is drawn or measured. With no such file, which includes `App::font_bytes`, they slant the glyph outlines by 12 degrees and keep the upright advances. A supplied face that is itself italic is not slanted again.
+
+On these two backends monospace Semibold and Bold use the bold file of the monospace family, read the first time it is asked for. On macOS they still draw regular, because Menlo keeps its bold inside a font collection.
 
 For reproducible visual assertions, use a fixed font with `SoftwareRenderer::pinned`. It forces every style to that face and does not probe OS font files. The [tree fixtures](tree.md) use a test-only font. Command snapshots alone cannot validate clipping, blending or glyph coverage. See [headless testing](headless-testing.md) and the [browser guide](wasm.md).
 

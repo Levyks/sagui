@@ -8,14 +8,14 @@ fn first_frame_uses_configuration_and_semantics_are_logical() {
     let mut ui = TestApp::builder()
         .size(320, 160)
         .scale(1.25)
-        .theme(Theme::indigo().dark())
+        .theme(Theme::sagui().dark())
         .clipboard("initial")
         .mount(|| button("Start"));
     assert_eq!(ui.frames_rendered(), 1);
     assert_eq!(ui.renderer.last_size, (400, 200));
     assert_eq!(
         ui.renderer.last_clear,
-        Some(Theme::indigo().dark().colors.window)
+        Some(Theme::sagui().dark().colors.window)
     );
     assert_eq!(ui.clipboard_text().as_deref(), Some("initial"));
     assert_eq!(ui.button("Start").bounds().width(), 320.);
@@ -120,7 +120,7 @@ fn software_baselines_and_diff_artifacts() {
     ui.save_png(&path).unwrap();
     ui.assert_snapshot(&path);
     if std::env::var("SAGUI_UPDATE_SNAPSHOTS").as_deref() != Ok("1") {
-        ui.set_theme(Theme::indigo().dark());
+        ui.set_theme(Theme::sagui().dark());
         assert!(catch_unwind(AssertUnwindSafe(|| ui.assert_snapshot(&path))).is_err());
         for suffix in ["actual.png", "diff.png"] {
             std::fs::remove_file(path.with_extension(suffix)).unwrap();

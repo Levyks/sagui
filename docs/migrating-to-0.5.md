@@ -53,7 +53,7 @@ For an application on 0.4.1. Read the checklist, then search [the table](#compil
 | `Table::column_width`, `sort_by`, `row` | `.width`, `.sort_by` and `Column::view` on a [`Column`](#table-list-and-select) |
 | `Table::multi_selection` | `.selected_many` |
 | `Table::selection(signal(Option<K>))` | `.selected`; `.selection` now takes a `TableSelection<K>` |
-| `Theme::dark()`, `Theme::light()` | `Theme::indigo().dark()`, `.light()` |
+| `Theme::dark()`, `Theme::light()` | `Theme::sagui().dark()`, `.light()` |
 | `Theme { … }` literal, `Theme: Eq` | a preset with `.configure(…)`; `Theme` is only `PartialEq` |
 | `Theme::from_seed`, `ThemeSeed`, `ThemeVariant` | [presets and modifiers](#theme) |
 | `toast_host(signal(None::<String>), …)` | [`toast_host(toasts(), …)`](#toasts) |
@@ -90,7 +90,7 @@ button("Flat").style(|theme, _flags| ButtonStyle {
 
 ```rust
 fn theming() {
-    let theme = signal(Theme::indigo().dark().accent(Accent::Teal));
+    let theme = signal(Theme::sagui().dark().accent(Accent::Teal));
     let _ = App::new().theme(theme);
     theme.update(|t| {
         t.colors.window = t.colors.hover;
@@ -99,8 +99,8 @@ fn theming() {
         t.typography.body.size = 16.0;
         t.metrics.control_height = 28.0;
     });
-    let _ = Theme::indigo().dark();
-    let _ = Theme::indigo().light();
+    let _ = Theme::sagui().dark();
+    let _ = Theme::sagui().light();
 }
 
 fn styled() -> impl View {
@@ -319,11 +319,12 @@ A rule may return any error that converts into `ValidationError`: a `&str`, a `S
 
 | Area | 0.4.1 | 0.5 |
 | --- | --- | --- |
-| Look | blue accent | the indigo theme; `Theme::windows()` is the blue one. Sizes and fonts differ, so pixel snapshots fail. |
+| Look | blue accent | `Theme::sagui()`, with the indigo accent; `Theme::windows()` is the blue one. Sizes and fonts differ, so pixel snapshots fail. |
 | Theme mode | | `.dark()` or `.light()` keeps that mode on any system; see [theming](theming.md#applying-it). Colour edits made with `configure` are lost when the mode changes. |
 | Number input | range 0 to 100; a value outside was shown clamped | no range; a value outside a range you set is shown as it is, with an error. `.clamp(true)` clamps. Thousands are grouped. |
 | Checkbox, radio, switch | as tall as the mark or its text | with a label, as tall as the other controls of the density (26, 32 or 44 DIPs), the text centred and the whole row clickable, so a column or form of them is taller. A box without a label is unchanged. |
 | Table cells | 8 DIP of padding on the left only | 8 on each side, so a column with a fixed width holds less text and may end in "…". Use `.auto_width()` or a wider `.width(…)`. |
+| `.required()` outside a form | error from the first frame | waits until the field was touched: focus left it, the user changed it, or Enter on one with `.on_submit(..)`. Other errors still show at once. Tests that read the message right after mounting must leave the field first. |
 | Required fields | `Name *` | `Name (required)`, in the app's language. If you replace a validator of your own with `.required()`, the label gains the marker too (remove a ` *` you typed yourself) and the message becomes the locale's, so tests that expect your wording change. |
 | Empty `table` and `list` | nothing was drawn | "No items", in the app's language. Remove an overlay of your own, or pass it to `.empty(..)`. Tests that look for your sentence need `.empty(..)`. |
 | Tooltips | `.tooltip()` appeared at once as an inverted box | a card after 500 ms, at once on a neighbour; also the node's description |

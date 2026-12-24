@@ -1498,6 +1498,20 @@ impl Widget for TableWidget {
             )
     }
 
+    fn keeps_focus_on_press(&self, p: Point, _: Rect) -> bool {
+        let inner = &self.inner;
+        let body = inner.core.body;
+        inner
+            .vbar
+            .hit_track(body, p, inner.core.scroll.y, inner.core.height_of_content())
+            || inner.hbar.hit_track(
+                inner.core.with_bar(),
+                p,
+                inner.core.scroll.x,
+                body.width() + inner.core.columns.max_scroll(),
+            )
+    }
+
     fn claims_touch_drag(&self, p: Point, _: f64, _: f64, _: Rect) -> bool {
         let inner = &self.inner;
         let body = inner.core.body;
