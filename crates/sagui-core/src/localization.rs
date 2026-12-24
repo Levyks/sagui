@@ -25,10 +25,14 @@ pub enum Message {
     NoItems,
     /// Shown by an input's `required()` rule.
     Required,
+    /// Names the button that closes a toast.
+    Close,
+    /// Names the button that lists the tabs or breadcrumbs that do not fit.
+    MoreItems,
 }
 
 impl Message {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 19] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -46,6 +50,8 @@ impl Message {
         Self::SelectAll,
         Self::NoItems,
         Self::Required,
+        Self::Close,
+        Self::MoreItems,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -57,6 +63,8 @@ impl Message {
             Self::SelectAll => Some("Select all"),
             Self::NoItems => Some("No items"),
             Self::Required => Some("This field is required"),
+            Self::Close => Some("Close"),
+            Self::MoreItems => Some("More"),
             _ => None,
         }
     }
@@ -300,6 +308,8 @@ pub mod packs {
                 (Delete, "Delete"),
                 (SelectAll, "Select all"),
                 (Required, "This field is required"),
+                (Close, "Close"),
+                (MoreItems, "More"),
                 (PasswordShow, "Show"),
                 (PasswordHide, "Hide"),
                 (FileHome, "Home"),
@@ -359,6 +369,8 @@ pub mod packs {
                 (Delete, "Excluir"),
                 (SelectAll, "Selecionar tudo"),
                 (Required, "Este campo é obrigatório"),
+                (Close, "Fechar"),
+                (MoreItems, "Mais"),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Início"),
@@ -418,6 +430,8 @@ pub mod packs {
                 (Delete, "Eliminar"),
                 (SelectAll, "Seleccionar todo"),
                 (Required, "Este campo es obligatorio"),
+                (Close, "Cerrar"),
+                (MoreItems, "Más"),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Inicio"),
@@ -466,6 +480,8 @@ pub mod packs {
                 (Delete, "删除"),
                 (SelectAll, "全选"),
                 (Required, "此字段为必填项"),
+                (Close, "关闭"),
+                (MoreItems, "更多"),
                 (PasswordShow, "显示"),
                 (PasswordHide, "隐藏"),
                 (FileHome, "主目录"),
@@ -524,6 +540,8 @@ pub mod packs {
                 (Delete, "Löschen"),
                 (SelectAll, "Alles auswählen"),
                 (Required, "Dieses Feld ist erforderlich"),
+                (Close, "Schließen"),
+                (MoreItems, "Mehr"),
                 (PasswordShow, "Anzeigen"),
                 (PasswordHide, "Ausblenden"),
                 (FileHome, "Persönlicher Ordner"),
@@ -582,6 +600,8 @@ pub mod packs {
                 (Delete, "Supprimer"),
                 (SelectAll, "Tout sélectionner"),
                 (Required, "Ce champ est obligatoire"),
+                (Close, "Fermer"),
+                (MoreItems, "Plus"),
                 (PasswordShow, "Afficher"),
                 (PasswordHide, "Masquer"),
                 (FileHome, "Dossier personnel"),
@@ -630,6 +650,8 @@ pub mod packs {
                 (Delete, "削除"),
                 (SelectAll, "すべて選択"),
                 (Required, "この項目は必須です"),
+                (Close, "閉じる"),
+                (MoreItems, "その他"),
                 (PasswordShow, "表示"),
                 (PasswordHide, "非表示"),
                 (FileHome, "ホーム"),

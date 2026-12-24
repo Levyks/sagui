@@ -103,7 +103,14 @@ impl ItemIcon {
                 let text = text.eval();
                 // No measurer while painting: a letter is about half a size wide.
                 let half = f64::from(style.size) * 0.3 * text.chars().count() as f64;
-                chrome::text(cx, text, rect.center().x - half, rect.center().y, style, color);
+                chrome::text(
+                    cx,
+                    text,
+                    rect.center().x - half,
+                    rect.center().y,
+                    style,
+                    color,
+                );
             }
         }
     }
@@ -406,34 +413,34 @@ impl View for PopupMenu {
                     move || typed.borrow_mut().clear()
                 });
                 tree.insert_widget(
-                PopupMenuWidget {
-                    source_items: self.items,
-                    items: initial_items,
-                    localized_labels: self.localized_labels,
-                    min_width: self.min_width,
-                    depth: self.depth,
-                    item_rects: Vec::new(),
-                    look: MenuLook::default(),
-                    shortcut_widths: Default::default(),
-                    typed,
-                    forget,
-                    signature: Vec::new(),
-                    hovered: None,
-                    keyboard_highlight: None,
-                    chain: self.chain,
-                    open_submenu: None,
-                    submenu_popup: None,
-                    submenu_alive: Weak::new(),
-                    _alive: self.alive,
-                    bounds: Rect::ZERO,
-                    content_height: 0.0,
-                    scroll: 0.0,
-                    scrollbar: VScrollbar::default(),
-                    aim_origin: None,
-                    aim_edge: None,
-                },
-                SmallVec::new(),
-            )
+                    PopupMenuWidget {
+                        source_items: self.items,
+                        items: initial_items,
+                        localized_labels: self.localized_labels,
+                        min_width: self.min_width,
+                        depth: self.depth,
+                        item_rects: Vec::new(),
+                        look: MenuLook::default(),
+                        shortcut_widths: Default::default(),
+                        typed,
+                        forget,
+                        signature: Vec::new(),
+                        hovered: None,
+                        keyboard_highlight: None,
+                        chain: self.chain,
+                        open_submenu: None,
+                        submenu_popup: None,
+                        submenu_alive: Weak::new(),
+                        _alive: self.alive,
+                        bounds: Rect::ZERO,
+                        content_height: 0.0,
+                        scroll: 0.0,
+                        scrollbar: VScrollbar::default(),
+                        aim_origin: None,
+                        aim_edge: None,
+                    },
+                    SmallVec::new(),
+                )
             })
         };
         modifiers.apply(tree, id)
@@ -691,10 +698,7 @@ impl PopupMenuWidget {
         let theme = cx.theme();
         let (c, look) = (theme.colors, self.look);
         if row.active && row.enabled {
-            cx.fill_rounded_rect(
-                chrome::rounded(rect, theme.floating.row_radius),
-                c.hover,
-            );
+            cx.fill_rounded_rect(chrome::rounded(rect, theme.floating.row_radius), c.hover);
         }
         let (ink, quiet) = match () {
             () if !row.enabled => (c.disabled_text, c.disabled_text),
@@ -703,7 +707,12 @@ impl PopupMenuWidget {
         };
         let mid = rect.center().y;
         let square = |x: f64| {
-            Rect::new(x, mid - look.mark * 0.5, x + look.mark, mid + look.mark * 0.5)
+            Rect::new(
+                x,
+                mid - look.mark * 0.5,
+                x + look.mark,
+                mid + look.mark * 0.5,
+            )
         };
         let mut x = rect.x0 + look.pad_x;
         if look.checks {

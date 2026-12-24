@@ -60,13 +60,20 @@ fn a_hovered_menu_row_keeps_its_text_colour_on_the_hover_fill() {
 fn a_menu_item_made_from_an_action_names_its_keys_plainly() {
     let mut ui = TestApp::builder().size(400, 300).mount(|| {
         let save = action("Save")
-            .shortcut(KeyChord::new(Key::Char('s'), Modifiers::CTRL | Modifiers::SHIFT))
+            .shortcut(KeyChord::new(
+                Key::Char('s'),
+                Modifiers::CTRL | Modifiers::SHIFT,
+            ))
             .run(|| {});
         menu_bar(vec![("File", vec![sagui::widgets::menu::menu_item(save)])])
     });
     let (file, _) = text_origin(&ui, "File").unwrap();
     ui.click_at(file + NUDGE);
-    assert!(text_origin(&ui, "Ctrl+Shift+S").is_some(), "{:?}", ui.drawn_texts());
+    assert!(
+        text_origin(&ui, "Ctrl+Shift+S").is_some(),
+        "{:?}",
+        ui.drawn_texts()
+    );
 }
 
 #[test]
@@ -104,7 +111,9 @@ fn a_resting_scrollbar_thumb_is_thin_and_thickens_under_the_pointer() {
     let theme = Theme::indigo();
     let mut ui = TestApp::builder().size(200, 100).theme(theme).mount(|| {
         scroll_viewer(vstack(
-            (0..40).map(|i| label(format!("row {i}"))).collect::<Vec<_>>(),
+            (0..40)
+                .map(|i| label(format!("row {i}")))
+                .collect::<Vec<_>>(),
         ))
     });
     let thumb = |ui: &TestApp| {
@@ -143,4 +152,90 @@ fn square_corners_reach_cards_menus_expanders_and_tabs() {
         .filter(|f| f.1 > 0.0 && f.2.is_some_and(|c| c.a == 255))
         .collect();
     assert!(round.is_empty(), "{round:?}");
+}
+
+fn page(notes: Toasts) -> impl View {
+    toast_host(notes, label("page"))
+}
+
+#[test]
+fn toasts_queue_beyond_the_visible_limit_and_leave_after_their_time() {
+    let notes = std::rc::Rc::new(std::cell::Cell::new(None));
+    let out = notes.clone();
+    let mut ui = TestApp::builder().size(500, 400).mount(move || {
+        let handle = toasts();
+        out.set(Some(handle));
+        page(handle)
+    });
+    let notes: Toasts = notes.get().unwrap();
+    notes.show("one");
+    notes.show("two").duration(Duration::from_secs(20));
+    notes.show("three").persistent();
+    notes.show("four");
+    ui.pump_frame();
+    assert!(ui.drawn_texts().contains(&"three"));
+    assert!(!ui.drawn_texts().contains(&"four"), "over the limit");
+    ui.advance_time(Duration::from_secs(1));
+    ui.advance_time(Duration::from_secs(5));
+    assert!(!ui.drawn_texts().contains(&"one"));
+    assert!(ui.drawn_texts().contains(&"two"));
+    assert!(
+        ui.drawn_texts().contains(&"four"),
+        "queued one takes its place"
+    );
+}
+
+#[test]
+fn a_toast_waits_while_the_pointer_or_focus_is_on_it() {
+    let notes = std::rc::Rc::new(std::cell::Cell::new(None));
+    let out = notes.clone();
+    let undone = signal(false);
+    let mut ui = TestApp::builder().size(500, 400).mount(move || {
+        let handle = toasts();
+        out.set(Some(handle));
+        page(handle)
+    });
+    let notes: Toasts = notes.get().unwrap();
+    notes
+        .success("Deleted")
+        .action("Undo", move || undone.set(true));
+    ui.pump_frame();
+    let (at, _) = text_origin(&ui, "Deleted").unwrap();
+    ui.move_to(at + NUDGE);
+    ui.advance_time(Duration::from_secs(30));
+    assert!(ui.drawn_texts().contains(&"Deleted"), "left while hovered");
+    ui.move_to(Point::new(1.0, 1.0));
+    ui.press_key(Key::Tab, Modifiers::empty());
+    ui.advance_time(Duration::from_secs(30));
+    assert!(ui.drawn_texts().contains(&"Deleted"), "left while focused");
+    ui.press_key(Key::Enter, Modifiers::empty());
+    assert!(undone.get());
+    assert!(!ui.drawn_texts().contains(&"Deleted"));
+}
+
+#[test]
+fn toasts_are_announced_by_level_and_their_buttons_are_named() {
+    let notes = std::rc::Rc::new(std::cell::Cell::new(None));
+    let out = notes.clone();
+    let mut ui = TestApp::builder().size(500, 400).mount(move || {
+        let handle = toasts();
+        out.set(Some(handle));
+        page(handle)
+    });
+    let notes: Toasts = notes.get().unwrap();
+    notes.success("Saved");
+    notes.danger("Failed");
+    ui.pump_frame();
+    let tree = ui.accessibility_tree();
+    let live = |label: &str| {
+        tree.nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(label))
+            .map(|(_, n)| (n.role(), n.live()))
+    };
+    use sagui::core::accesskit::{Live, Role};
+    assert_eq!(live("Saved"), Some((Role::Status, Some(Live::Polite))));
+    assert_eq!(live("Failed"), Some((Role::Alert, Some(Live::Assertive))));
+    assert!(live("Close").is_some());
+    ui.assert_accessible();
 }

@@ -523,16 +523,19 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
     ));
 
     // 35: ToastHost
-    let toast_sig: RwSignal<Option<String>> =
-        RwSignal::new(Some("File saved successfully!".into()));
+    let toast_sig = toasts();
+    toast_sig.success("File saved successfully!").persistent();
     sw.push(toast_host(
         toast_sig,
         stage(
-            "ToastHost (click toast to dismiss, or click button to show)",
+            "ToastHost (close a toast, or press the button to add one)",
             hstack((
-                button("Show Toast")
-                    .on_click(move || toast_sig.set(Some("New notification from sagui!".into()))),
-                button("Clear").on_click(move || toast_sig.set(None)),
+                button("Show Toast").on_click(move || {
+                    toast_sig.show("New notification from sagui!");
+                }),
+                button("With undo").on_click(move || {
+                    toast_sig.show("Deleted").action("Undo", || {});
+                }),
             ))
             .spacing(10.0),
         ),

@@ -115,8 +115,7 @@ impl Widget for ExpanderWidget {
         if self.padding_prop.is_none() {
             self.padding = Insets::uniform(theme.container.padding.into());
         }
-        self.header_height =
-            f64::from(theme.metrics.control_height + theme.metrics.gap_label);
+        self.header_height = f64::from(theme.metrics.control_height + theme.metrics.gap_label);
         let chrome_width = f64::from(theme.row.padding_x) * 2.0
             + f64::from(theme.metrics.icon_size + theme.check.gap);
         let style = theme.typography.body;

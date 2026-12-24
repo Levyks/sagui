@@ -306,7 +306,11 @@ impl Widget for BubbleWidget {
     }
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         reactive::track_reads(|| {
-            let next = self.source.as_ref().map(TextSource::eval).unwrap_or_default();
+            let next = self
+                .source
+                .as_ref()
+                .map(TextSource::eval)
+                .unwrap_or_default();
             let changed = next != self.text;
             self.text = next;
             changed

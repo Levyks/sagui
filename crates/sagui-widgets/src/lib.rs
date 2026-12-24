@@ -311,6 +311,7 @@ pub use label::{IntoTextSource, Label, label};
 pub use listbox::{ListBox, list_box};
 pub use managed_dialogs::{MessageButton, MessageButtonRole, file_dialog_view, message_box_view};
 pub use menu::{ContextMenu, MenuBar, MenuItem, PopupMenu, context_menu, menu_bar, popup_menu};
+pub use menu::{IntoItemIcon, ItemIcon};
 pub use misc::{
     GroupBox, ProgressRing, SegmentedControl, Separator, ToastHost, ToggleButton, group_box,
     hseparator, progress_ring, segmented_control, toast_host, toggle_button, vseparator,
@@ -339,13 +340,13 @@ pub use syntax::{SyntaxLanguage, Token, TokenKind, token_color, tokenize};
 pub use syntax_viewer::{SyntaxViewer, syntax_viewer};
 pub use tabs::{TabControl, TabItem, TabPlacement, tab_control, tab_factory_item, tab_item};
 pub use textbox::{TextBox, text_box};
+pub use toast::{ToastId, ToastRef, Toasts, toasts};
 pub use toggle::{ToggleSwitch, toggle_switch};
 pub use toolbar::{ToolBar, tool_bar, tool_bar_host};
+pub use tooltip::tooltip_view;
 pub use tooltip::{ToolTip, ToolTipPlacement, tooltip};
 pub use treeview::{TreeLoadCompletion, TreeNode, TreeView, tree_view};
 pub use uniform_grid::{UniformGrid, uniform_grid};
 pub use viewbox::{Stretch, StretchDirection, Viewbox, viewbox};
 pub use window_drag::{WindowDragArea, window_drag_area};
 pub use wrap::{WrapPanel, wrap_panel};
-pub use menu::{IntoItemIcon, ItemIcon};
-pub use tooltip::tooltip_view;

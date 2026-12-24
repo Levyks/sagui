@@ -12,8 +12,8 @@ use sagui_widgets::{
     image_view, label, list_box, menu_bar, multi_line_text_box, nav_factory_item, nav_item,
     navigation_view, numeric_up_down, password_box, progress_bar, progress_ring, radio_button,
     scroll_viewer, segmented_control, slider, split_button, tab_control, tab_factory_item,
-    tab_item, text_box, toast_host, toggle_button, toggle_switch, tool_bar, tooltip, tree_view,
-    uniform_grid, vseparator, vstack, window_drag_area, wrap_panel,
+    tab_item, text_box, toast_host, toasts, toggle_button, toggle_switch, tool_bar, tooltip,
+    tree_view, uniform_grid, vseparator, vstack, window_drag_area, wrap_panel,
 };
 
 #[test]
@@ -2160,13 +2160,14 @@ fn progress_ring_animates_with_virtual_clock() {
 
 #[test]
 fn toast_host_displays_and_dismisses_on_click() {
-    let msg: RwSignal<Option<String>> = RwSignal::new(Some("Saved!".into()));
-    let mut app = TestHarness::new(toast_host(msg, label("Main Body"))).with_size(360.0, 200.0);
+    let notes = toasts();
+    let mut app = TestHarness::new(toast_host(notes, label("Main Body"))).with_size(360.0, 200.0);
+    notes.show("Saved!");
+    app.pump_frame();
 
     assert!(app.drawn_texts().contains(&"Saved!"));
-    // Toast is anchored bottom-right (margin 16px). Click near (300, 165).
-    app.click_at(Point::new(300.0, 165.0));
-    assert_eq!(msg.get(), None);
+    // The card sits 16 DIP from the bottom right; its close button is at its end.
+    app.click_at(Point::new(320.0, 160.0));
     assert!(!app.drawn_texts().contains(&"Saved!"));
 }
 
