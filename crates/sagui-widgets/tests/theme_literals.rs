@@ -32,15 +32,7 @@ const ALLOWED: &[(&str, &str, &str)] = &[
 
 /// Files that belong to work under way, with what they still have to fix.
 /// Take a file out once it is clean; the test says when.
-const PENDING: &[(&str, &str)] = &[
-    ("combobox.rs", "radius and text size; to be removed"),
-    (
-        "gridview.rs",
-        "radius, text size, stripe colour; to be removed",
-    ),
-    ("listbox.rs", "radius and text size; to be removed"),
-    ("treeview.rs", "radii and text size; to be removed"),
-];
+const PENDING: &[(&str, &str)] = &[];
 
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {

@@ -1671,6 +1671,39 @@ fn file_accessibility() {
     assert_eq!(log.take(), ["b.txt", "cancel"]);
 }
 
+#[test]
+fn list_check_boxes_are_ticked_by_space_and_accessibility() {
+    let chosen = signal(std::collections::HashSet::<String>::new());
+    let view = move || {
+        mount(move || {
+            list(signal(rows()), |s| s.clone())
+                .format_label(String::clone)
+                .selected_many(chosen)
+                .checkboxes()
+                .frame_height(120.0)
+                .accessible_label("Rows")
+        })
+    };
+    let mut ui = view();
+    tab_to(&mut ui, Role::ListBox, "Rows");
+    keys(&mut ui, &[Key::Home, Key::Space, Key::Down, Key::Space]);
+    assert_eq!(chosen.get().len(), 2);
+    keys(&mut ui, &[Key::Down]);
+    assert_eq!(chosen.get().len(), 2, "moving alone ticks nothing");
+    keys(&mut ui, &[Key::Up, Key::Space]);
+    assert_eq!(chosen.get().len(), 1);
+
+    chosen.set(Default::default());
+    let mut ui = view();
+    act(&mut ui, Role::ListBoxOption, "One", Action::Click);
+    act(&mut ui, Role::ListBoxOption, "Three", Action::Click);
+    assert_eq!(chosen.get().len(), 2);
+    let ticked = get(&ui, Role::ListBoxOption, "One");
+    assert_eq!(ticked.is_selected(), Some(true));
+    act(&mut ui, Role::ListBoxOption, "One", Action::Click);
+    assert_eq!(chosen.get().len(), 1);
+}
+
 // ----- what is left of each control -------------------------------------------
 
 #[test]
@@ -1995,6 +2028,33 @@ fn disabled_controls() -> Vec<(&'static str, TestApp)> {
             .format_label(String::clone)
             .frame_height(90.0)
             .enabled(false),
+        "list with check boxes": list(signal(texts()), |s| s.clone())
+            .format_label(String::clone)
+            .selected_many(signal(std::collections::HashSet::<String>::new()))
+            .checkboxes()
+            .frame_height(90.0)
+            .enabled(false),
+        "virtual_grid": virtual_grid(100usize, 200.0, 40.0, |i| label(format!("Cell {i}")))
+            .frame_height(90.0)
+            .enabled(false),
+        "drop_zone": drop_zone(button("Drop")).enabled(false),
+        "vsplitter": vsplitter(signal(0.5), label("a"), label("b"))
+            .frame_height(60.0)
+            .enabled(false),
+        "popup": popup(signal(false), button("Anchor"), || button("First")).enabled(false),
+        "tooltip": tooltip(button("Hint"), "What it does").enabled(false),
+        "keyed_tabs": keyed_tabs(
+            signal(texts()),
+            signal(None),
+            |s| s.clone(),
+            |s| s.clone(),
+            |s| label(s.clone()),
+        )
+        .on_close(|_| {})
+        .frame_height(90.0)
+        .enabled(false),
+        "localized_button": localized_button(sagui::core::localization::Message::Close)
+            .enabled(false),
         "virtual_list": virtual_list(100usize, |i| label(format!("Line {i}")))
             .frame_height(90.0)
             .enabled(false),
@@ -2116,10 +2176,6 @@ table_of_controls! {
 
 /// Exported functions that have no row, and why.
 const NOT_DRIVEN: &[(&str, &str)] = &[
-    ("combo_box", "being removed"),
-    ("list_box", "being removed"),
-    ("grid_view", "being removed"),
-    ("tree_view", "being removed"),
     ("select_of", "select with its parts filled in"),
     ("table_state", "state, not a view"),
     ("scroll_handle", "state, not a view"),

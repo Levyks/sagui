@@ -2,15 +2,7 @@
 
 Use one model for a list, table and dropdown. The source is a writable signal containing a `Vec<T>`. Items can be non-cloneable. The selection is a signal containing `Option<K>`, where `K` is the value returned by your key function. Keys implement `Clone + Eq + Hash + 'static`.
 
-| 0.3 API | 0.4 keyed alternative |
-| --- | --- |
-| `grid_view(columns, rows, selected_index)` | `table(rows, key).columns([…]).selected(selected_key)` |
-| `list_box(selected_index, labels)` | `list(rows, key).label(…).selected(selected_key)` |
-| `combo_box(selected_index, labels)` | `select(rows, key).label(…).selected(selected_key)` |
-| `SelectionSet` of indices | `signal(Vec::<K>::new())` or `signal(HashSet::<K>::new())` with `.selected_many(…)` on `list`, `table` and `tree`; `select` takes the `Vec` |
-| `tree_view(selected_id, roots)` | [Typed trees and checkboxes](tree.md) |
-
-Use `select` instead of `combo_box` in new code: it searches, shows several choices and can create items. The legacy constructors remain for applications with index-based selection.  See [moving from the index controls](migrating-to-0.5.md) for every method of the old controls.
+The controls of 0.4 that selected by position are gone; see [moving from the index controls](migrating-to-0.5.md). For trees, see [typed trees and checkboxes](tree.md).
 
 ## One source, three presentations
 
