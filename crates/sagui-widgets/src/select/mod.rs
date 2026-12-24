@@ -1,7 +1,7 @@
 //! `select`: a field that opens a list of items, over the shared data engine.
 //!
-//! The items live in `Shared`; the field and the dropdown pane are not generic
-//! over them. Search, chips, "Select all" and custom items are reached through
+//! What reads an item is in `Typed`, behind `Items`; the rest is compiled once
+//! for each key type, and the field and the dropdown pane once. Search, chips, "Select all" and custom items are reached through
 //! function pointers set by their builder methods, so a plain select does not
 //! link them.
 
@@ -14,7 +14,7 @@ pub(crate) mod suggest;
 
 pub use choice::Choice;
 
-use crate::engine::Grouping;
+use crate::engine::{Grouping, Keyed};
 use crate::{
     CheckState,
     engine::{Engine, IntoSource, Row, Selection, Status},
@@ -52,7 +52,7 @@ type Missing<K> = Rc<dyn Fn(&K) -> String>;
 type Custom<K> = Rc<dyn Fn(&str) -> Option<K>>;
 type Matcher<T> = Rc<dyn Fn(&T, &str) -> bool>;
 type MakeMatcher<T> = Box<dyn FnOnce(Label<T>) -> Matcher<T>>;
-type MakeCommand<T, K> = fn(&Rc<Shared<T, K>>, &UiTree) -> Action;
+type MakeCommand<K> = fn(&Rc<Shared<K>>, &UiTree) -> Action;
 type Wrap = fn(Box<dyn ListModel>, Option<Action>, Option<Action>) -> Box<dyn ListModel>;
 
 /// The value a select writes: `Option<K>` for one item, `Vec<K>` for several.
@@ -123,71 +123,166 @@ struct Config<T: 'static, K: 'static> {
     missing: Option<Missing<K>>,
     custom: Option<Custom<K>>,
     max: usize,
-    select_all: Option<MakeCommand<T, K>>,
-    create: Option<MakeCommand<T, K>>,
+    select_all: Option<MakeCommand<K>>,
+    create: Option<MakeCommand<K>>,
     wrap: Option<Wrap>,
     mark: Option<Mark>,
 }
 
+/// What [`Config`] says that reads no item.
+struct Rules<K: 'static> {
+    missing: Option<Missing<K>>,
+    custom: Option<Custom<K>>,
+    max: usize,
+    select_all: Option<MakeCommand<K>>,
+    create: Option<MakeCommand<K>>,
+    wrap: Option<Wrap>,
+    mark: Option<Mark>,
+    empty: Option<Slot>,
+    loading: Option<Slot>,
+    failed: Option<FailedSlot>,
+}
+
 /// What the field, the pane and the command rows share.
-struct Shared<T: 'static, K: 'static> {
-    engine: Engine<T, K>,
+struct Shared<K: 'static> {
+    items: Box<dyn Items<K>>,
+    engine: Keyed<K>,
     /// The chosen keys as the widget sees them, ahead of the application's
     /// value until the field applies them.
     mirror: RwSignal<Vec<K>>,
     query: RwSignal<String>,
     many: bool,
-    config: Config<T, K>,
+    rules: Rules<K>,
     /// Labels of keys that were chosen, for when their item is gone.
     known: RefCell<FxHashMap<K, String>>,
 }
 
+/// What reads the items: the little that is compiled for each item type.
+trait Items<K> {
+    /// The text of the item with this key, shown or not.
+    fn label_of(&self, key: &K) -> Option<String>;
+    /// Whether a row on screen has this text, folded.
+    fn labelled(&self, wanted: &str) -> bool;
+    /// Mounts the value view, with a way to refresh it.
+    fn value_view(&self, cx: &mut TreeLayoutCx<'_>, key: &K) -> Option<Mounted>;
+    /// The model of a dropdown pane, with what reads items set.
+    fn list(
+        &self,
+        selection: Selection<K>,
+        mirror: RwSignal<Vec<K>>,
+        query: RwSignal<String>,
+    ) -> ListData<K>;
+}
+
+/// A mounted value view and how to tell it that its item changed.
+type Mounted = (NodeId, Box<dyn Fn()>);
+
+struct Typed<T: 'static, K: 'static> {
+    engine: Engine<T, K>,
+    label: Label<T>,
+    disabled: Option<Predicate<T>>,
+    option: Option<OptionView<T>>,
+    description: Option<Description<T>>,
+    value_view: Option<ValueView<T>>,
+}
+
+impl<T: 'static, K: Clone + Eq + Hash + 'static> Items<K> for Typed<T, K> {
+    fn label_of(&self, key: &K) -> Option<String> {
+        self.engine
+            .with(|rows| rows.item_of(key).map(|item| (self.label)(item)))
+    }
+
+    fn labelled(&self, wanted: &str) -> bool {
+        self.engine.with(|rows| {
+            (0..rows.len()).any(|row| {
+                rows.item(row)
+                    .is_some_and(|item| crate::fold::fold(&(self.label)(item)) == wanted)
+            })
+        })
+    }
+
+    fn value_view(&self, cx: &mut TreeLayoutCx<'_>, key: &K) -> Option<Mounted> {
+        let make = self.value_view.clone()?;
+        let engine = &self.engine;
+        let mut handle = None;
+        let node = cx.mount_child(|| {
+            let row = engine.row(key.clone());
+            handle = Some(row);
+            make(row)
+        });
+        handle.map(|row| (node, Box::new(move || row.touch()) as Box<dyn Fn()>))
+    }
+
+    fn list(
+        &self,
+        selection: Selection<K>,
+        mirror: RwSignal<Vec<K>>,
+        query: RwSignal<String>,
+    ) -> ListData<K> {
+        let mut data = ListData::new(&self.engine, Some(selection));
+        data.set_label(&self.engine, self.label.clone());
+        if let Some(description) = self.description.clone() {
+            data.set_description(&self.engine, description);
+        }
+        if let Some(option) = self.option.clone() {
+            let make: ItemView<T, K> = Rc::new(move |row, key: &K| {
+                let key = key.clone();
+                let state = OptionState {
+                    selected: Rc::new(move || mirror.with(|keys| keys.contains(&key))),
+                    query,
+                };
+                option(row, state)
+            });
+            data.set_view(&self.engine, make, self.disabled.clone());
+        }
+        data
+    }
+}
+
 /// The values behind the field.
-struct Values<T: 'static, K: 'static> {
-    shared: Rc<Shared<T, K>>,
+struct Values<K: 'static> {
+    shared: Rc<Shared<K>>,
     read: Box<dyn Fn() -> Vec<K>>,
     write: Box<dyn Fn(Vec<K>)>,
     /// The application's keys when last seen.
     seen: Vec<K>,
     chosen: Vec<Chosen>,
     revision: u64,
-    /// The mounted value view, its key and the handle to update it.
-    view: Option<(K, NodeId, Row<T>)>,
+    /// The mounted value view, its key and how to update it.
+    view: Option<(K, Mounted)>,
 }
 
-impl<T: 'static, K: Clone + Eq + Hash + 'static> Values<T, K> {
+impl<K: Clone + Eq + Hash + 'static> Values<K> {
     fn labels(&self) -> Vec<Chosen> {
         let shared = &self.shared;
-        shared.engine.with(|rows| {
-            self.seen
-                .iter()
-                .map(|key| {
-                    let item = rows.item_of(key).map(|item| (shared.config.label)(item));
-                    let mut known = shared.known.borrow_mut();
-                    if let Some(text) = &item {
-                        known.insert(key.clone(), text.clone());
-                    }
-                    match item.or_else(|| known.get(key).cloned()) {
-                        Some(text) => Chosen { text, known: true },
-                        None => match &shared.config.missing {
-                            // What the app says to show is as good as a label.
-                            Some(missing) => Chosen {
-                                text: missing(key),
-                                known: true,
-                            },
-                            None => Chosen {
-                                text: "…".to_owned(),
-                                known: false,
-                            },
+        self.seen
+            .iter()
+            .map(|key| {
+                let item = shared.items.label_of(key);
+                let mut known = shared.known.borrow_mut();
+                if let Some(text) = &item {
+                    known.insert(key.clone(), text.clone());
+                }
+                match item.or_else(|| known.get(key).cloned()) {
+                    Some(text) => Chosen { text, known: true },
+                    None => match &shared.rules.missing {
+                        // What the app says to show is as good as a label.
+                        Some(missing) => Chosen {
+                            text: missing(key),
+                            known: true,
                         },
-                    }
-                })
-                .collect()
-        })
+                        None => Chosen {
+                            text: "…".to_owned(),
+                            known: false,
+                        },
+                    },
+                }
+            })
+            .collect()
     }
 }
 
-impl<T: 'static, K: Clone + Eq + Hash + 'static> Model for Values<T, K> {
+impl<K: Clone + Eq + Hash + 'static> Model for Values<K> {
     fn sync(&mut self, closed: bool) -> bool {
         let shared = self.shared.clone();
         let app = (self.read)();
@@ -212,8 +307,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Model for Values<T, K> {
             if closed {
                 shared.engine.take_changes();
             }
-            if let Some((_, _, row)) = &self.view {
-                row.touch();
+            if let Some((_, (_, touch))) = &self.view {
+                touch();
             }
         }
         let chosen = self.labels();
@@ -267,52 +362,41 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Model for Values<T, K> {
     }
 
     fn view(&mut self, cx: &mut TreeLayoutCx<'_>) -> Option<NodeId> {
-        let make = self.shared.config.value_view.clone()?;
         let key = reactive::untracked(|| self.shared.mirror.with(|m| m.first().cloned()));
-        let key = key.filter(|key| self.shared.engine.with(|rows| rows.contains(key)));
+        let key = key.filter(|key| self.shared.engine.contains(key));
         let Some(key) = key else {
             self.view = None;
             return None;
         };
-        if let Some((shown, node, _)) = &self.view
+        if let Some((shown, (node, _))) = &self.view
             && *shown == key
         {
             return Some(*node);
         }
-        let engine = self.shared.engine.clone();
-        let mut handle = None;
-        let node = cx.mount_child(|| {
-            let row = engine.row(key.clone());
-            handle = Some(row);
-            make(row)
-        });
-        self.view = handle.map(|row| (key, node, row));
-        Some(node)
+        let mounted = self.shared.items.value_view(cx, &key);
+        let node = mounted.as_ref().map(|(node, _)| *node);
+        self.view = mounted.map(|mounted| (key, mounted));
+        node
     }
 }
 
-fn build_pane<T: 'static, K: Clone + Eq + Hash + 'static>(
+fn build_pane<K: Clone + Eq + Hash + 'static>(
     tree: &mut UiTree,
-    shared: Rc<Shared<T, K>>,
+    shared: Rc<Shared<K>>,
     link: Link,
     searching: bool,
 ) -> NodeId {
-    let config = &shared.config;
-    let mut data = ListData::new(
-        shared.engine.clone(),
-        Some(Selection::Several(Box::new(shared.mirror.bind()))),
-    );
+    let rules = &shared.rules;
+    let selection = Selection::Several(Box::new(shared.mirror.bind()));
+    let mut data = shared.items.list(selection, shared.mirror, link.query);
     data.single = !shared.many;
     data.keep_missing = true;
     data.checks = shared.many;
     if shared.many {
-        data.selector.max = config.max;
+        data.selector.max = rules.max;
     }
-    data.label = Some(config.label.clone());
-    data.disabled = config.disabled.clone();
-    data.description = config.description.clone();
     data.query = Some(link.query);
-    data.mark = config.mark;
+    data.mark = rules.mark;
     // It opens at what is chosen, unless opened by typing a search.
     let (first, search) = reactive::untracked(|| {
         (
@@ -326,21 +410,10 @@ fn build_pane<T: 'static, K: Clone + Eq + Hash + 'static>(
     } else {
         data.cursor = first;
     }
-    data.view = config.option.clone().map(|option| {
-        let (mirror, query) = (shared.mirror, link.query);
-        Rc::new(move |row, key: &K| {
-            let key = key.clone();
-            let state = OptionState {
-                selected: Rc::new(move || mirror.with(|keys| keys.contains(&key))),
-                query,
-            };
-            option(row, state)
-        }) as ItemView<T, K>
-    });
     let mut model: Box<dyn ListModel> = Box::new(data);
-    if let Some(wrap) = config.wrap {
-        let lead = config.select_all.map(|make| make(&shared, tree));
-        let trail = config.create.map(|make| make(&shared, tree));
+    if let Some(wrap) = rules.wrap {
+        let lead = rules.select_all.map(|make| make(&shared, tree));
+        let trail = rules.create.map(|make| make(&shared, tree));
         model = wrap(model, lead, trail);
     }
     let mut picker = Picker::new(MAX_ROWS);
@@ -353,9 +426,9 @@ fn build_pane<T: 'static, K: Clone + Eq + Hash + 'static>(
         bare: false,
     };
     let views = StatusViews {
-        empty: config.empty.clone(),
-        loading: config.loading.clone(),
-        failed: config.failed.clone(),
+        empty: rules.empty.clone(),
+        loading: rules.loading.clone(),
+        failed: rules.failed.clone(),
     };
     ListPane::insert(tree, model, style, views, None)
 }
@@ -376,19 +449,18 @@ fn localized(tree: &UiTree, message: Message) -> String {
 }
 
 /// The keys of the enabled rows the search shows.
-fn offered<T: 'static, K: Clone + Eq + Hash + 'static>(shared: &Shared<T, K>) -> Vec<K> {
-    shared.engine.with(|rows| {
-        (0..rows.len())
+fn offered<K: Clone + Eq + Hash + 'static>(shared: &Shared<K>) -> Vec<K> {
+    let mut keys = Vec::new();
+    shared.engine.with_keys(&mut |rows| {
+        keys = (0..rows.len())
             .filter(|&row| rows.is_enabled(row))
             .filter_map(|row| rows.key(row).cloned())
-            .collect()
-    })
+            .collect();
+    });
+    keys
 }
 
-fn all_of<T: 'static, K: Clone + Eq + Hash + 'static>(
-    shared: &Shared<T, K>,
-    keys: &[K],
-) -> CheckState {
+fn all_of<K: Clone + Eq + Hash + 'static>(shared: &Shared<K>, keys: &[K]) -> CheckState {
     let chosen: FxHashSet<K> = shared.mirror.with(|m| m.iter().cloned().collect());
     match keys.iter().filter(|key| chosen.contains(key)).count() {
         0 => CheckState::Unchecked,
@@ -397,8 +469,8 @@ fn all_of<T: 'static, K: Clone + Eq + Hash + 'static>(
     }
 }
 
-fn select_all_command<T: 'static, K: Clone + Eq + Hash + 'static>(
-    shared: &Rc<Shared<T, K>>,
+fn select_all_command<K: Clone + Eq + Hash + 'static>(
+    shared: &Rc<Shared<K>>,
     tree: &UiTree,
 ) -> Action {
     let text = localized(tree, Message::SelectAll);
@@ -409,7 +481,7 @@ fn select_all_command<T: 'static, K: Clone + Eq + Hash + 'static>(
         run: Box::new(move || {
             let keys = offered(&run);
             let clear = reactive::untracked(|| all_of(&run, &keys)) == CheckState::Checked;
-            let max = run.config.max;
+            let max = run.rules.max;
             run.mirror.update(|chosen| {
                 if clear {
                     let gone: FxHashSet<&K> = keys.iter().collect();
@@ -428,29 +500,17 @@ fn select_all_command<T: 'static, K: Clone + Eq + Hash + 'static>(
 }
 
 /// The key "Create" would add, when the text names nothing that exists.
-fn creatable<T: 'static, K: Clone + Eq + Hash + 'static>(
-    shared: &Shared<T, K>,
-    text: &str,
-) -> Option<K> {
+fn creatable<K: Clone + Eq + Hash + 'static>(shared: &Shared<K>, text: &str) -> Option<K> {
     if text.is_empty() {
         return None;
     }
-    let key = (shared.config.custom.as_ref()?)(text)?;
+    let key = (shared.rules.custom.as_ref()?)(text)?;
     let wanted = crate::fold::fold(text);
-    let exists = shared.engine.with(|rows| {
-        rows.contains(&key)
-            || (0..rows.len()).any(|row| {
-                rows.item(row)
-                    .is_some_and(|item| crate::fold::fold(&(shared.config.label)(item)) == wanted)
-            })
-    });
+    let exists = shared.engine.contains(&key) || shared.items.labelled(&wanted);
     (!exists && !shared.mirror.with(|m| m.contains(&key))).then_some(key)
 }
 
-fn create_command<T: 'static, K: Clone + Eq + Hash + 'static>(
-    shared: &Rc<Shared<T, K>>,
-    tree: &UiTree,
-) -> Action {
+fn create_command<K: Clone + Eq + Hash + 'static>(shared: &Rc<Shared<K>>, tree: &UiTree) -> Action {
     let template = localized(tree, Message::Create);
     let (shown, run) = (shared.clone(), shared.clone());
     Action {
@@ -469,7 +529,7 @@ fn create_command<T: 'static, K: Clone + Eq + Hash + 'static>(
             run.known.borrow_mut().insert(key.clone(), text.to_owned());
             if run.many {
                 run.mirror.update(|keys| {
-                    if keys.len() < run.config.max {
+                    if keys.len() < run.rules.max {
                         keys.push(key);
                     }
                 });
@@ -913,7 +973,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R: 'static> 
     for Select<T, K, V, R>
 {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.mount(move |tree| {
+        let make = move |tree: &mut UiTree| {
             let engine = (self.engine)();
             engine.set_filter(self.filter);
             engine.set_disabled(self.config.disabled.clone());
@@ -931,12 +991,32 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R: 'static> 
             let binding = self.value.unwrap_or_else(|| signal(V::default()).bind());
             let keys = reactive::untracked(|| binding.get().keys().to_vec());
             let many = self.chips.is_some();
+            let config = self.config;
             let shared = Rc::new(Shared {
-                engine,
+                engine: Keyed::clone(&engine),
+                items: Box::new(Typed {
+                    engine,
+                    label: config.label,
+                    disabled: config.disabled,
+                    option: config.option,
+                    description: config.description,
+                    value_view: config.value_view,
+                }),
                 mirror: signal(keys.clone()),
                 query,
                 many,
-                config: self.config,
+                rules: Rules {
+                    missing: config.missing,
+                    custom: config.custom,
+                    max: config.max,
+                    select_all: config.select_all,
+                    create: config.create,
+                    wrap: config.wrap,
+                    mark: config.mark,
+                    empty: config.empty,
+                    loading: config.loading,
+                    failed: config.failed,
+                },
                 known: Default::default(),
             });
             let (read, write) = (binding.clone(), binding.clone());
@@ -984,6 +1064,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R: 'static> 
             options.invalid = Some(invalid);
             let id = options.insert(tree, binding, field);
             self.modifiers.apply(tree, id)
-        })
+        };
+        crate::mount_out_of_line(tree, Box::new(make))
     }
 }
