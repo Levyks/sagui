@@ -80,6 +80,12 @@ pub(crate) trait ListModel: RowViews {
     /// The row the keyboard is on.
     fn cursor(&self) -> Option<usize>;
     fn set_cursor(&mut self, row: usize);
+    /// Remembers the item at the top of the view, to find it after a change.
+    fn hold(&mut self, _row: usize) {}
+    /// Where that item is now.
+    fn held(&self) -> Option<usize> {
+        None
+    }
     /// A click or key on a row, with Ctrl (`toggle`) and Shift (`range`).
     fn choose(&mut self, row: usize, toggle: bool, range: bool);
     fn select_all(&mut self) {}
@@ -198,9 +204,37 @@ pub(crate) struct ListPane {
     /// Sequence number of the last typed character handled.
     typed_seen: u32,
     opened: bool,
+    /// Where the held item starts, from the top of the view.
+    held_at: f64,
+    /// The items changed: put the held item back where it was.
+    reanchor: bool,
 }
 
 impl ListPane {
+    /// Items added or removed above the view do not move what is being read.
+    /// Returns whether it scrolled.
+    fn hold_position(&mut self, viewport: Rect) -> bool {
+        let top = |rows: &VirtualRows, row| rows.item_rect(row).y0 - viewport.y0;
+        let moved = std::mem::take(&mut self.reanchor)
+            && self.rows.offset() > 0.
+            && self.model.held().is_some_and(|row| {
+                let shift = top(&self.rows, row) - self.held_at;
+                self.rows.scroll_to(self.rows.offset() + shift)
+            });
+        if !moved {
+            let first = self
+                .rows
+                .realized
+                .clone()
+                .find(|&row| self.rows.item_rect(row).y1 > viewport.y0);
+            if let Some(row) = first {
+                self.model.hold(row);
+                self.held_at = top(&self.rows, row);
+            }
+        }
+        moved
+    }
+
     /// Inserts the pane. Call inside a mounted view, which owns the type-ahead.
     pub fn insert(
         tree: &mut UiTree,
@@ -218,6 +252,8 @@ impl ListPane {
             sized: None,
             version: 1,
             hover: None,
+            held_at: 0.,
+            reanchor: false,
             keyboard: false,
             type_ahead: TypeAhead::new(),
             fitted: FxHashMap::default(),
@@ -504,6 +540,8 @@ impl Widget for ListPane {
                 self.groups = self.model.groups();
                 self.rows.groups = self.groups.iter().map(|(row, _)| *row).collect();
                 self.hover = self.hover.filter(|&row| row < self.model.len());
+                // A new search starts where the list was, not at an item.
+                self.reanchor = !synced.requery;
             }
             // A dropdown highlights a row for Enter to take, and opens at it.
             // Rows arriving later do not move the view.
@@ -582,6 +620,9 @@ impl Widget for ListPane {
         );
         let model: &mut dyn ListModel = &mut *self.model;
         let mut ids = self.rows.layout(cx, viewport, model);
+        if self.style.picker.is_none() && self.hold_position(viewport) {
+            ids = self.rows.layout(cx, viewport, &mut *self.model);
+        }
         self.status.place(cx, &self.rows, &mut ids);
         cx.realize(ids);
         if let Some(picker) = &self.style.picker {
@@ -1027,6 +1068,8 @@ pub(crate) struct ListData<T: 'static, K: 'static> {
     pub(crate) query: Option<RwSignal<String>>,
     pub(crate) asked: String,
     pub(crate) mark: Option<Mark>,
+    /// The item at the top of the view.
+    top: Option<K>,
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> ListData<T, K> {
@@ -1052,6 +1095,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> ListData<T, K> {
             query: None,
             asked: String::new(),
             mark: None,
+            top: None,
         }
     }
 
@@ -1103,6 +1147,15 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> RowViews for ListData<T, K> {
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> ListModel for ListData<T, K> {
+    fn hold(&mut self, row: usize) {
+        self.top = self.key(row);
+    }
+
+    fn held(&self) -> Option<usize> {
+        let top = self.top.as_ref()?;
+        self.engine.with(|rows| rows.position(top))
+    }
+
     fn sync(&mut self) -> Synced {
         let mut synced = Synced::default();
         let revision = self.engine.revision();

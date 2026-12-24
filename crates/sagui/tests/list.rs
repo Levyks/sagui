@@ -755,3 +755,26 @@ fn check_boxes_need_several_to_choose() {
     let option = ui.by_role(Role::ListBoxOption).name("Person 1").resolve();
     assert_eq!(option.node.toggled(), None);
 }
+
+#[test]
+fn rows_added_or_removed_above_do_not_move_what_is_read() {
+    let items = signal((100..200).collect::<Vec<u32>>());
+    let handle = scroll_handle();
+    let mut ui = TestApp::builder().size(300, 200).mount(|| {
+        list(items, |n| *n)
+            .format_label(|n| format!("item {n}"))
+            .row_height(|_| 20.)
+            .scroll_handle(handle)
+    });
+    handle.set(Point::new(0., 405.));
+    ui.pump_frame();
+    let at = |ui: &mut TestApp| ui.by_role(Role::ListBoxOption).name("item 120").bounds().y0;
+    let before = at(&mut ui);
+    items.update(|items| items.splice(0..0, 0..3).for_each(drop));
+    ui.pump_frame();
+    assert_eq!(at(&mut ui), before);
+    assert_eq!(handle.offset().y, 465.);
+    items.update(|items| items.retain(|&n| !(100..110).contains(&n)));
+    ui.pump_frame();
+    assert_eq!(at(&mut ui), before);
+}
