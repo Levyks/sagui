@@ -134,6 +134,20 @@ impl UiTree {
                 &mut nodes,
             );
         }
+        if floor.is_some() {
+            for &id in &self.raised {
+                if self.is_shown(id) {
+                    self.collect_semantics(
+                        id,
+                        WINDOW_ROOT_ID,
+                        viewport,
+                        false,
+                        &mut Outer::default(),
+                        &mut nodes,
+                    );
+                }
+            }
+        }
         // A live region is said when it appears, so each message gets the other id.
         if let Some((count, text)) = &self.announcement
             && let Some(root) = self.root

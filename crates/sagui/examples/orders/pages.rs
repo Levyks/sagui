@@ -1,7 +1,7 @@
 //! Customers and Settings.
 
 use crate::data::Customer;
-use crate::layout::{Appearance, Spacing};
+use crate::layout::{APPEARANCES, Spacing};
 use crate::state::State;
 use sagui::icons;
 use sagui::prelude::*;
@@ -53,16 +53,9 @@ pub fn settings(state: State) -> impl View {
         col![
             text("Settings").title(),
             text("Appearance").field_label(),
-            segmented(Appearance::ALL.map(|a| a.0), state.prefs.appearance)
-                .label(|a| Appearance::ALL
-                    .iter()
-                    .find(|x| x.0 == *a)
-                    .map_or("", |x| x.1))
+            segmented(APPEARANCES.map(|a| a.0), state.prefs.appearance)
+                .label(|a| APPEARANCES.iter().find(|x| x.0 == *a).map_or("", |x| x.1))
                 .accessible_label("Appearance"),
-            text("System shows the light theme: the system setting cannot be read yet.")
-                .caption()
-                .muted()
-                .wrap(),
             text("Density").field_label(),
             segmented(Spacing::ALL.map(|s| s.0), state.prefs.spacing)
                 .label(|s| Spacing::ALL.iter().find(|x| x.0 == *s).map_or("", |x| x.1))

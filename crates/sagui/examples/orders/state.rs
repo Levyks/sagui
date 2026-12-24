@@ -50,8 +50,8 @@ pub struct State {
     /// The order in the form, with id 0 for a new one.
     pub editing: RwSignal<Option<Order>>,
     pub saving: RwSignal<bool>,
-    /// Why the last save failed. Shown in the form, which stays open: a toast
-    /// would be out of reach of a screen reader behind a dialog.
+    /// Why the last save failed. Shown in the form, which stays open, so that it
+    /// is still there when the user gets to it.
     pub save_error: RwSignal<Option<String>>,
     /// What the confirm dialog is about to delete.
     pub deleting: RwSignal<Option<TableSelection<u32>>>,

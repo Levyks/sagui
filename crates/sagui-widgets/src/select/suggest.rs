@@ -92,6 +92,7 @@ impl<T: Choice> Suggestions<T> {
         self.handle = Some(
             cx.popup(pane)
                 .match_width()
+                .press_through()
                 .on_close(move |_: CloseReason| {
                     open.set(false);
                     unsent.cancel_text();

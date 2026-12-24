@@ -454,8 +454,9 @@ pub struct AppConfig {
     pub background: Option<Color>,
     /// The theme of every window.
     pub theme: ThemeSource,
-    /// Forces light or dark on a `theme` that is not live.
-    pub theme_mode: ThemeMode,
+    /// Light, dark or the system's, `None` if the app did not say. See
+    /// [`App::theme_mode`](crate::app::App::theme_mode).
+    pub theme_mode: Option<crate::reactive::ReactiveProp<ThemeMode>>,
     /// `None` follows the system's reduced-motion setting.
     pub reduced_motion: Option<bool>,
     pub localization: Option<crate::localization::Localization>,
@@ -500,7 +501,7 @@ impl Default for AppConfig {
             resizable: true,
             background: None,
             theme: ThemeSource::Fixed(Theme::indigo()),
-            theme_mode: ThemeMode::System,
+            theme_mode: None,
             reduced_motion: None,
             localization: None,
             localization_signal: None,

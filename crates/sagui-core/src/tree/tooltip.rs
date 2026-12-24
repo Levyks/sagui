@@ -304,7 +304,7 @@ impl UiTree {
 
     /// Whether the node and everything holding it is visible, so not on a hidden tab
     /// or in a closed expander.
-    fn is_shown(&self, mut id: NodeId) -> bool {
+    pub(super) fn is_shown(&self, mut id: NodeId) -> bool {
         loop {
             let Some(node) = self.nodes.get(id) else {
                 return false;

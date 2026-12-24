@@ -1,5 +1,6 @@
 //! Services a tree lends to the views it mounts: the UI dispatcher set by the
 //! host and the tree's timers.
+use crate::reactive::{Memo, RwSignal};
 use crate::{platform::UiDispatcher, timer::Timers};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -13,6 +14,7 @@ pub(crate) struct Host {
     pub dispatcher: Option<UiDispatcher>,
     pub timers: Timers,
     pub today: Option<TodaySource>,
+    pub system_dark: Option<RwSignal<Option<bool>>>,
 }
 
 thread_local! {
@@ -71,6 +73,17 @@ fn utc_today() -> (i32, u8, u8) {
     let month = (month_from_march + 2) % 12 + 1;
     let year = year_of_era + era * 400 + i64::from(month <= 2);
     (year as i32, month as u8, day as u8)
+}
+
+/// Whether the system is set to dark, live. `false` where the system does not
+/// say, such as on most Linux desktops, and outside a mount.
+///
+/// Call it while a view is built. An app that only wants to follow the system
+/// needs no code: see [`App::theme_mode`](crate::app::App::theme_mode).
+pub fn system_dark() -> Memo<bool> {
+    let signal =
+        CURRENT.with(|current| current.borrow().as_ref().and_then(|host| host.system_dark));
+    Memo::new(move || signal.and_then(|signal| signal.get()) == Some(true))
 }
 
 /// The dispatcher of the tree that is mounting the current view.

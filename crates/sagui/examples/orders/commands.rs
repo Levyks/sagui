@@ -1,6 +1,5 @@
 //! The command palette, Ctrl+K: every command of the window in one search box.
 
-use crate::layout::Appearance;
 use crate::state::State;
 use sagui::icons;
 use sagui::prelude::*;
@@ -36,8 +35,9 @@ pub fn palette(state: State) -> impl View {
         .group(
             "Appearance",
             [
-                appearance("Light theme", Appearance::Light).icon(icons::SUN),
-                appearance("Dark theme", Appearance::Dark).icon(icons::MOON),
+                appearance("System theme", ThemeMode::System).icon(icons::MONITOR),
+                appearance("Light theme", ThemeMode::Light).icon(icons::SUN),
+                appearance("Dark theme", ThemeMode::Dark).icon(icons::MOON),
             ],
         )
         .shortcut(KeyChord::ctrl(Key::Char('k')))
