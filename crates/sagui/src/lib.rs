@@ -42,6 +42,8 @@ pub use sagui_headless as headless;
 
 pub use sagui_core::app::App;
 pub use sagui_core::localization;
+/// Links, sharing, files, permissions and notifications. See `docs/system.md`.
+pub use sagui_core::system;
 pub use sagui_widgets::search;
 
 /// Convenience extension on `App` to run with the default enabled `PlatformHost`.
@@ -298,6 +300,7 @@ pub mod prelude {
     #[cfg(feature = "chrono")]
     pub use sagui_widgets::InvalidDateTime;
     pub use sagui_widgets::ScrollBehavior;
+    pub use sagui_core::system;
     pub use sagui_widgets::search;
     pub use sagui_widgets::{CommandPalette, command_palette};
     pub use sagui_widgets::{DateRangePicker, date_range_picker};
