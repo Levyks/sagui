@@ -2,12 +2,12 @@
 
 ## 0.5.0
 
-A new look and new data controls, with breaking changes. Read [Migrating from 0.4](docs/migrating-to-0.5.md) before upgrading.
+A new look and new data controls, with breaking changes. Read [Migrating from 0.4](crates/sagui/docs/migrating-to-0.5.md) before upgrading.
 
 **Default renderers**
 
 - `cargo add sagui` gives the best setup of each platform, through the new default feature `native`: Direct2D with GDI behind it on Windows, Canvas 2D in the browser, software on Linux and macOS. A default Windows or browser build no longer compiles the software renderer.
-- **Breaking:** a default Windows application moves from software drawing to Direct2D, so text looks different and it uses more memory. See [default renderers](docs/migrating-to-0.5.md#default-renderers).
+- **Breaking:** a default Windows application moves from software drawing to Direct2D, so text looks different and it uses more memory. See [default renderers](crates/sagui/docs/migrating-to-0.5.md#default-renderers).
 - **Breaking:** `winit` without any renderer feature is now a compile error which names them.
 
 **New controls**
@@ -102,4 +102,4 @@ Read [Migrating from 0.3.4](docs/migration-0.4.md) before upgrading.
 - Dismissing a blocking popup consumes the press. Disabled controls block click-through. Orphan pointer releases cannot activate a new target.
 - Headless double clicks deliver both presses and releases. Use `dispatch` for individual raw events. Mixed checkboxes report mixed state and headless-only facade builds include widget semantics.
 - RGBA comparisons reject mismatched lengths and incomplete pixels. Native surfaces validate extents, synchronize before readback and survive failed resize.
-- See the [headless guide](docs/headless-testing.md) and [0.3.4 documentation](https://github.com/Levyks/sagui/tree/v0.3.4).
+- See the [headless guide](crates/sagui/docs/headless-testing.md) and [0.3.4 documentation](https://github.com/Levyks/sagui/tree/v0.3.4).

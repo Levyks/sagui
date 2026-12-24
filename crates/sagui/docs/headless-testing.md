@@ -40,7 +40,7 @@ fn save_a_contact() {
 }
 ```
 
-The [isolated consumer](../tests/consumer/tests/guide.rs) runs this example. The builder establishes the size, scale, locale, theme, clipboard, virtual clock and text service before the first mount. Set any subset. The default viewport is 400 × 300 logical units at scale 1. Recording uses approximate text metrics by default. For raster comparisons use the same renderer for measurement and drawing.
+The [isolated consumer](../../../tests/consumer/tests/guide.rs) runs this example. The builder establishes the size, scale, locale, theme, clipboard, virtual clock and text service before the first mount. Set any subset. The default viewport is 400 × 300 logical units at scale 1. Recording uses approximate text metrics by default. For raster comparisons use the same renderer for measurement and drawing.
 
 Calendars and date fields mark today, which by default is the system date in UTC. Fix it with `.today(2026, 12, 24)` on the builder so that a test reads the same on any day.
 
@@ -93,7 +93,7 @@ Input helpers pump updates. Call `pump_frame()` for direct model writes. `run_un
 
 ## Pixel snapshots
 
-Enable `pixels` on the facade. Use `TestApp::builder().pixels().mount(my_view)` for a local software capture, then `ui.save_png("screen.png").unwrap()`. For CI, provide a fixed face to `SoftwareRenderer::pinned` through `.software(renderer)`. See the [runnable tree fixtures](../tests/consumer/tests/tree_pixels.rs) and [font license](../tests/consumer/fonts/Inter-LICENSE).
+Enable `pixels` on the facade. Use `TestApp::builder().pixels().mount(my_view)` for a local software capture, then `ui.save_png("screen.png").unwrap()`. For CI, provide a fixed face to `SoftwareRenderer::pinned` through `.software(renderer)`. See the [runnable tree fixtures](../../../tests/consumer/tests/tree_pixels.rs) and [font license](../../../tests/consumer/fonts/Inter-LICENSE).
 
 ```powershell
 cargo test --manifest-path tests/consumer/Cargo.toml --no-default-features --features pixels

@@ -95,4 +95,4 @@ A signal sender and `dispatcher.latest_channel(handler)` coalesce outstanding up
 - Typed `table`, `list`, `select` and `tree` use application keys. Keep those keys independent of translated labels and row positions. Virtualized controls realize a visible range. Keep long-lived editor state in a keyed application model. [Checkable trees](tree.md) keep expansion, selection and check state independent.
 - An OS-owned tray menu or native dialog has its own lifetime. Rebuild snapshots when reopening. Rendered menus can reevaluate reactive sources while mounted.
 
-Use the [headless driver](headless-testing.md) to verify rerenders, focus, conditional disposal and layout. Use the [benchmark fixtures](benchmarks.md) to measure changes with identical features and a known backend.
+Use the [headless driver](headless-testing.md) to verify rerenders, focus, conditional disposal and layout. Use the [benchmark fixtures](../../../docs/benchmarks.md) to measure changes with identical features and a known backend.

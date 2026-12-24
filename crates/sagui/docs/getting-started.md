@@ -32,7 +32,7 @@ A plain dependency takes the best renderers of the platform it is built for:
 - Without a GPU: the feature `gdi` on Windows, `sw` anywhere, chosen with `default-features = false` or `run_with_backend`.
 - Browser: the same dependency, built for `wasm32-unknown-unknown`.
 
-[Rendering](rendering.md) says what each renderer does, and the [feature table](../README.md#feature-flags) lists the rest.
+[Rendering](rendering.md) says what each renderer does, and the [feature table](../../../README.md#feature-flags) lists the rest.
 
 ## Build the view
 
