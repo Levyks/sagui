@@ -1,4 +1,4 @@
-// The guides live in ../docs, where they are read on GitHub too. This is their
+// The guides are files of the repository, read on GitHub too. This is their
 // order and what each is for.
 export const guides = [
   { title: 'Start', items: [
@@ -22,6 +22,7 @@ export const guides = [
     ['accessibility', 'Accessibility', 'Roles, names and what each platform gets.'],
     ['rendering', 'Rendering', 'Backends and what they promise.'],
     ['wasm', 'In the browser', 'The same application as WebAssembly.'],
+    ['binary-size', 'Program size', 'What each part costs, and how to ship less.'],
     ['migrating-to-0.5', 'From 0.4 to 0.5', 'What changed and how to move.'],
   ] },
 ].map((g) => ({ title: g.title, items: g.items.map(([file, title, note]) => ({ file, slug: file.replaceAll('.', '-'), title, note })) }));
