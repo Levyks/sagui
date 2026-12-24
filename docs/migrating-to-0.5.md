@@ -64,7 +64,7 @@ For an application on 0.4.1. Read the checklist, then search [the table](#compil
 | `ValidationError` pattern or literal | `#[non_exhaustive]`, no constant patterns |
 | `tiny_gdi` `draw_text_styled`, `measure_text_styled` | the weight is a `u16` (400, 700), not a `bool` |
 
-A widget of your own needs no new methods: every hook added to `Widget` has a default. For keyboard and assistive technology it can now use `blocks_children` (cover its children), `focus_to_scroll`, `decorates_content` with `decorate_content`, and `on_child_custom_action`. Drag events, `Event::LongPress` and file events reach it only after `tree.use_drag_and_drop()`, or once any view in the app uses drag and drop. A form field wrapper should forward the new hooks, such as `focus_left` and `child_paint_offset`, to the widget it wraps.
+A widget of your own needs no new methods: every hook added to `Widget` has a default. For keyboard and assistive technology it can now use `blocks_children` (cover its children), `focus_to_scroll`, `decorates_content` with `decorate_content`, and `on_child_custom_action`. A text field of your own can say what it takes with `text_input_kind`, which the browser build uses to choose the on-screen keyboard. Drag events, `Event::LongPress` and file events reach it only after `tree.use_drag_and_drop()`, or once any view in the app uses drag and drop. A form field wrapper should forward the new hooks, such as `focus_left` and `child_paint_offset`, to the widget it wraps.
 
 ## Theme
 

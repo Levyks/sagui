@@ -102,7 +102,7 @@ pub mod widget_prelude {
         event::{Event, Propagation},
         geometry::{BoxConstraints, RoundedRect},
         render::{PaintCx, RenderCommand, RenderList, Renderer, TextMeasurer},
-        tree::{NodeFlags, TreeLayoutCx, UiTree, ViewTuple, Widget},
+        tree::{NodeFlags, TextInputKind, TreeLayoutCx, UiTree, ViewTuple, Widget},
     };
 }
 

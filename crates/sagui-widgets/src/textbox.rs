@@ -12,7 +12,8 @@ use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal, signal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{
-    CursorType, Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget,
+    CursorType, Cx, NodeFlags, ReactiveInvalidation, TextInputKind, TreeLayoutCx, UiTree, View,
+    Widget,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -511,7 +512,15 @@ impl Widget for TextBoxWidget {
     }
 
     fn ime_cursor_area(&self, bounds: Rect) -> Option<Rect> {
-        Some(self.editor.caret_rect(bounds))
+        (!self.editor.read_only).then(|| self.editor.caret_rect(bounds))
+    }
+
+    fn text_input_kind(&self) -> TextInputKind {
+        if self.secret.is_some() {
+            TextInputKind::Password
+        } else {
+            TextInputKind::Text
+        }
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {

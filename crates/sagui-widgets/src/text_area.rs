@@ -19,7 +19,7 @@ use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, Binding, ReactiveProp};
 use sagui_core::render::PaintCx;
 use sagui_core::style::{FontFamily, FontSpec, FontWeight, Theme};
-use sagui_core::tree::{CursorType, Cx, NodeFlags, TreeLayoutCx, UiTree, Widget};
+use sagui_core::tree::{CursorType, Cx, NodeFlags, TextInputKind, TreeLayoutCx, UiTree, Widget};
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -1187,6 +1187,14 @@ impl Widget for TextAreaWidget {
 
     fn ime_cursor_area(&self, bounds: Rect) -> Option<Rect> {
         (!self.read_only).then(|| self.caret_rect(bounds))
+    }
+
+    fn text_input_kind(&self) -> TextInputKind {
+        if self.code.is_some() {
+            TextInputKind::Code
+        } else {
+            TextInputKind::Multiline
+        }
     }
 
     fn claims_touch_drag(&self, pos: Point, _dx: f64, _dy: f64, bounds: Rect) -> bool {

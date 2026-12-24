@@ -479,6 +479,24 @@ struct FocusPlace {
     path: Vec<usize>,
 }
 
+/// The kind of text a field takes. See [`Widget::text_input_kind`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TextInputKind {
+    /// Anything, on one line.
+    #[default]
+    Text,
+    /// Not to be shown, suggested or remembered by the keyboard, also while the
+    /// field itself shows it.
+    Password,
+    /// A number that can have a decimal separator and never a minus sign.
+    Decimal,
+    /// Several lines.
+    Multiline,
+    /// Several lines of code: no autocorrection and no capital at the start.
+    Code,
+}
+
 /// Core retained widget trait implemented by panels and controls.
 pub trait Widget: 'static {
     /// Refreshes widget-owned text and locale-sensitive state. Called on insertion and on
@@ -743,6 +761,12 @@ pub trait Widget: 'static {
     /// Where the caret of a focused text widget is, so an IME can place its candidate window.
     fn ime_cursor_area(&self, _bounds: Rect) -> Option<Rect> {
         None
+    }
+
+    /// What the focused field takes, so that an on-screen keyboard can suit it. Only
+    /// asked while [`ime_cursor_area`](Self::ime_cursor_area) answers.
+    fn text_input_kind(&self) -> TextInputKind {
+        TextInputKind::Text
     }
 
     /// Advances any widget-local animations to `now`.
@@ -1440,6 +1464,14 @@ impl UiTree {
     pub fn ime_cursor_area(&self) -> Option<Rect> {
         let node = self.nodes.get(self.focused?)?;
         node.widget.as_ref()?.ime_cursor_area(node.bounds)
+    }
+
+    /// What the focused text widget takes (see [`Widget::text_input_kind`]),
+    /// [`TextInputKind::Text`] when there is none.
+    pub fn text_input_kind(&self) -> TextInputKind {
+        self.focused
+            .and_then(|id| self.nodes.get(id)?.widget.as_ref())
+            .map_or(TextInputKind::Text, |widget| widget.text_input_kind())
     }
 
     pub fn set_redact_secrets(&mut self, enabled: bool) {

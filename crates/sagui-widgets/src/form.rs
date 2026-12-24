@@ -6,6 +6,7 @@ use crate::{
     stack::{hstack, vstack},
 };
 use rustc_hash::FxHashSet;
+use sagui_core::tree::TextInputKind;
 use sagui_core::{
     event::{Event, ImeEvent, Key, Propagation},
     geometry::Insets,
@@ -1401,6 +1402,9 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
     fn ime_cursor_area(&self, b: Rect) -> Option<Rect> {
         self.inner.ime_cursor_area(self.editor_rect(b))
     }
+    fn text_input_kind(&self) -> TextInputKind {
+        self.inner.text_input_kind()
+    }
     fn paint_bounds(&self, bounds: Rect) -> Rect {
         let own = self.inner.paint_bounds(self.editor_rect(bounds));
         bounds.inflate(4., 4.).union(own)
@@ -1587,7 +1591,7 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
 mod forwarding {
     use super::*;
     use sagui_core::accesskit::{Node, Role};
-    use sagui_core::tree::{ChildClip, SemanticChild};
+    use sagui_core::tree::{ChildClip, SemanticChild, TextInputKind};
 
     /// Answers every query of the trait with something other than the default.
     #[derive(Default)]
@@ -1670,6 +1674,9 @@ mod forwarding {
         fn ime_cursor_area(&self, bounds: Rect) -> Option<Rect> {
             Some(bounds)
         }
+        fn text_input_kind(&self) -> TextInputKind {
+            TextInputKind::Code
+        }
         fn tick(&mut self, _: Duration) -> (bool, bool) {
             (true, true)
         }
@@ -1709,8 +1716,59 @@ mod forwarding {
         assert!(control.semantic_leaf());
         assert_eq!(control.semantic_children(area).len(), 1);
         assert_eq!(control.ime_cursor_area(area), Some(area));
+        assert_eq!(control.text_input_kind(), TextInputKind::Code);
         assert_eq!(control.tick(Duration::ZERO), (true, true));
         control.set_sensitive_redaction(true);
         assert!(control.inner.redacted);
+    }
+}
+
+#[cfg(test)]
+mod keyboard_kind {
+    use crate::{code_box, multi_line_text_box, numeric_up_down, password_box, text_box};
+    use sagui_core::reactive::signal;
+    use sagui_core::tree::{TextInputKind, UiTree, View};
+
+    fn focused(view: impl View) -> (Option<TextInputKind>, UiTree) {
+        let mut tree = UiTree::new();
+        let root = view.build(&mut tree);
+        tree.set_root(root);
+        tree.layout(sagui_core::geometry::Size::new(400.0, 300.0));
+        tree.focus_next();
+        let kind = tree.ime_cursor_area().map(|_| tree.text_input_kind());
+        (kind, tree)
+    }
+
+    #[test]
+    fn a_field_says_what_it_takes_and_a_read_only_one_nothing() {
+        let text = signal(String::new());
+        assert_eq!(focused(text_box(text)).0, Some(TextInputKind::Text));
+        assert_eq!(focused(password_box(text)).0, Some(TextInputKind::Password));
+        assert_eq!(
+            focused(multi_line_text_box(text)).0,
+            Some(TextInputKind::Multiline)
+        );
+        assert_eq!(focused(code_box(text)).0, Some(TextInputKind::Code));
+        let number = signal(1.0);
+        assert_eq!(
+            focused(numeric_up_down(number)).0,
+            Some(TextInputKind::Text)
+        );
+        assert_eq!(
+            focused(numeric_up_down(number).range(0.0, 9.0)).0,
+            Some(TextInputKind::Decimal)
+        );
+        let unsigned = signal(1u32);
+        assert_eq!(
+            focused(numeric_up_down(unsigned)).0,
+            Some(TextInputKind::Decimal)
+        );
+        assert_eq!(
+            focused(numeric_up_down(number).range(-1.0, 9.0)).0,
+            Some(TextInputKind::Text)
+        );
+        assert_eq!(focused(text_box(text).read_only(true)).0, None);
+        assert_eq!(focused(numeric_up_down(number).read_only(true)).0, None);
+        assert_eq!(focused(text_box(text).enabled(false)).0, None);
     }
 }
