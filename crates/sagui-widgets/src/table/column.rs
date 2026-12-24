@@ -1,0 +1,350 @@
+//! The [`Column`] value: what one column shows, how wide it is and what can be
+//! done with it.
+use super::edit::{CellEditor, Editing, EditorFactory};
+use crate::engine::{Row, SortValue};
+use crate::label::{IntoTextSource, TextSource};
+use sagui_core::{
+    style::Alignment,
+    tree::{AnyView, Side, View, ViewExt},
+};
+use std::{cmp::Ordering, rc::Rc};
+
+pub(crate) type Text<T> = Rc<dyn Fn(&T) -> String>;
+pub(crate) type SortKey<T> = Rc<dyn Fn(&T) -> SortValue>;
+pub(crate) type Compare<T> = Rc<dyn Fn(&T, &T) -> Ordering>;
+pub(crate) type CellView<T> = Rc<dyn Fn(Row<T>) -> AnyView>;
+pub(crate) type Footer<T> = Rc<dyn Fn(&mut dyn Iterator<Item = &T>) -> String>;
+pub(crate) type Format = Rc<dyn Fn(f64) -> String>;
+pub(crate) type Number<T> = Rc<dyn Fn(&T) -> f64>;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Width {
+    Flex(f64),
+    Fixed(f64),
+    /// Measured from the header and the first rows shown.
+    Auto,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Data,
+    /// The selection check boxes.
+    Check,
+    /// The chevrons that open detail rows.
+    Expander,
+}
+
+/// Everything about a column that does not depend on the item type.
+pub(crate) struct Spec {
+    pub id: Option<String>,
+    pub title: TextSource,
+    pub kind: Kind,
+    pub width: Width,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub align: Alignment,
+    pub pin: Option<Side>,
+    pub hidden: bool,
+    /// `None`: sortable if there is something to sort by.
+    pub sortable: Option<bool>,
+    pub wrap: bool,
+}
+
+pub(crate) enum Value<T: 'static> {
+    Text(Text<T>),
+    Number(Number<T>, Option<Format>),
+    View(CellView<T>, Option<Text<T>>),
+    None,
+}
+
+/// The parts of a column that read items.
+pub(crate) struct Data<T: 'static> {
+    pub value: Value<T>,
+    pub compare: Option<Compare<T>>,
+    pub footer: Option<Footer<T>>,
+    pub editor: Option<EditorFactory<T>>,
+}
+
+impl<T> Data<T> {
+    /// The cell as text: what is drawn, read out, searched for and copied.
+    pub fn text(&self, item: &T, decimal: char) -> String {
+        match &self.value {
+            Value::Text(text) => text(item),
+            Value::Number(value, Some(format)) => format(value(item)),
+            Value::Number(value, None) => plain_number(value(item), decimal),
+            Value::View(_, Some(text)) => text(item),
+            Value::View(_, None) | Value::None => String::new(),
+        }
+    }
+
+    /// What sorting without a comparator uses.
+    pub fn sort_value(&self) -> Option<SortKey<T>> {
+        match &self.value {
+            Value::Text(text) => {
+                let text = text.clone();
+                Some(Rc::new(move |item| SortValue::from_cell(&text(item))))
+            }
+            Value::Number(value, _) => {
+                let value = value.clone();
+                Some(Rc::new(move |item| SortValue::Number(value(item))))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Whole numbers as they are, others with up to two decimals.
+pub(crate) fn plain_number(value: f64, decimal: char) -> String {
+    if value.fract() == 0.0 || !value.is_finite() {
+        return format!("{value}");
+    }
+    let mut text = format!("{value:.2}");
+    while text.ends_with('0') {
+        text.pop();
+    }
+    if text.ends_with('.') {
+        text.pop();
+    }
+    text.replace('.', &decimal.to_string())
+}
+
+/// One column of a [`table`](crate::table).
+///
+/// Make one with [`text`](Self::text), [`number`](Self::number),
+/// [`computed`](Self::computed), [`view`](Self::view) or
+/// [`check`](Self::check), change it with the methods, and pass the list to
+/// `.columns([..])`.
+///
+/// A column is identified by its [`id`](Self::id), which defaults to the title
+/// it has when the table is built. Saved widths, order and sort refer to that
+/// id, so set one when titles are translated.
+///
+/// Width: by default a column takes an equal share of the free space, at least
+/// two and a half rows wide. When the columns do not fit, the table scrolls
+/// horizontally.
+pub struct Column<T: 'static> {
+    pub(crate) spec: Spec,
+    pub(crate) data: Data<T>,
+    /// Set with the editor, so that tables without one do not link editing.
+    pub(crate) editing: Option<fn() -> Box<dyn super::Plugin>>,
+}
+
+impl<T: 'static> Column<T> {
+    fn new(title: impl IntoTextSource, value: Value<T>, align: Alignment) -> Self {
+        Self {
+            spec: Spec {
+                id: None,
+                title: title.into_text_source(),
+                kind: Kind::Data,
+                width: Width::Flex(1.),
+                min: None,
+                max: None,
+                align,
+                pin: None,
+                hidden: false,
+                sortable: None,
+                wrap: false,
+            },
+            data: Data {
+                value,
+                compare: None,
+                footer: None,
+                editor: None,
+            },
+            editing: None,
+        }
+    }
+
+    /// Text borrowed from the item. Sorts numbers by value and other text
+    /// ignoring case.
+    pub fn text(title: impl IntoTextSource, value: impl Fn(&T) -> &str + 'static) -> Self {
+        Self::computed(title, move |item| value(item).to_owned())
+    }
+
+    /// Text made from the item, for example with `format!`. Otherwise like
+    /// [`text`](Self::text).
+    pub fn computed(title: impl IntoTextSource, value: impl Fn(&T) -> String + 'static) -> Self {
+        Self::new(title, Value::Text(Rc::new(value)), Alignment::Start)
+    }
+
+    /// A number: aligned to the end and sorted by value. Without
+    /// [`format`](Self::format), whole numbers are shown as they are and others
+    /// with up to two decimals and the decimal separator of the language.
+    pub fn number<N: Into<f64>>(
+        title: impl IntoTextSource,
+        value: impl Fn(&T) -> N + 'static,
+    ) -> Self {
+        Self::new(
+            title,
+            Value::Number(Rc::new(move |item| value(item).into()), None),
+            Alignment::End,
+        )
+    }
+
+    /// A view in each cell. The builder runs once when the cell comes into view
+    /// and gets a [`Row`] handle: read the item inside reactive closures, and a
+    /// change to it updates the view in place, so an input keeps its focus and
+    /// caret. Items are not compared, so there is no form that rebuilds only
+    /// changed rows.
+    ///
+    /// The column cannot be sorted or copied until it is given
+    /// [`as_text`](Self::as_text), [`sort_by`](Self::sort_by) or
+    /// [`sort_key`](Self::sort_key).
+    pub fn view<V: View + 'static>(
+        title: impl IntoTextSource,
+        build: impl Fn(Row<T>) -> V + 'static,
+    ) -> Self {
+        Self::new(
+            title,
+            Value::View(Rc::new(move |row| build(row).boxed()), None),
+            Alignment::Start,
+        )
+    }
+
+    /// Check boxes that select rows, with a header box for all of them. Pinned
+    /// to the left. Bind `.multi_selection` or `.selection` to read the choice.
+    pub fn check() -> Self {
+        let mut column = Self::new("", Value::None, Alignment::Center);
+        column.spec.kind = Kind::Check;
+        column.spec.id = Some("check".into());
+        column.spec.pin = Some(Side::Left);
+        column.spec.sortable = Some(false);
+        column
+    }
+
+    pub(crate) fn expander() -> Self {
+        let mut column = Self::check();
+        column.spec.kind = Kind::Expander;
+        column.spec.id = Some("expander".into());
+        column
+    }
+
+    /// Names the column in saved state and in remote sort requests. Defaults to
+    /// the title.
+    pub fn id(mut self, id: impl Into<String>) -> Self {
+        self.spec.id = Some(id.into());
+        self
+    }
+
+    /// A fixed width. The user can still resize the column.
+    pub fn width(mut self, width: impl Into<f64>) -> Self {
+        self.spec.width = Width::Fixed(width.into().max(0.));
+        self
+    }
+
+    /// The share of the free space this column takes, relative to the other
+    /// flexible columns. Default 1.
+    pub fn flex(mut self, weight: impl Into<f64>) -> Self {
+        self.spec.width = Width::Flex(weight.into().max(0.));
+        self
+    }
+
+    /// As wide as its header and the rows shown first need. A double click on
+    /// the divider measures again, for any column.
+    pub fn auto_width(mut self) -> Self {
+        self.spec.width = Width::Auto;
+        self
+    }
+
+    /// The narrowest the column gets, also while resizing.
+    pub fn min_width(mut self, width: impl Into<f64>) -> Self {
+        self.spec.min = Some(width.into().max(0.));
+        self
+    }
+
+    /// The widest the column gets, also while resizing.
+    pub fn max_width(mut self, width: impl Into<f64>) -> Self {
+        self.spec.max = Some(width.into().max(0.));
+        self
+    }
+
+    /// Where the header and the cells sit. Numbers default to `End`, check
+    /// boxes to `Center`, the rest to `Start`.
+    pub fn align(mut self, align: Alignment) -> Self {
+        self.spec.align = align;
+        self
+    }
+
+    /// Keeps the column at the left or right edge while the others scroll.
+    /// `Side::Top` and `Side::Bottom` do nothing. Pins are ignored while the
+    /// pinned columns would leave no room for the others.
+    pub fn pin(mut self, side: Side) -> Self {
+        self.spec.pin = matches!(side, Side::Left | Side::Right).then_some(side);
+        self
+    }
+
+    /// Hidden until shown from the column menu or through
+    /// [`TableState`](crate::TableState).
+    pub fn hidden(mut self) -> Self {
+        self.spec.hidden = true;
+        self
+    }
+
+    /// Text that does not fit goes to more lines, and the row grows with it.
+    pub fn wrap(mut self) -> Self {
+        self.spec.wrap = true;
+        self
+    }
+
+    /// How a [`number`](Self::number) column writes its values, footer not
+    /// included. Other columns ignore it.
+    pub fn format(mut self, format: impl Fn(f64) -> String + 'static) -> Self {
+        if let Value::Number(_, slot) = &mut self.data.value {
+            *slot = Some(Rc::new(format));
+        }
+        self
+    }
+
+    /// The text of a [`view`](Self::view) cell, used for sorting, copying, the
+    /// row name and accessibility. Other columns ignore it.
+    pub fn as_text(mut self, text: impl Fn(&T) -> String + 'static) -> Self {
+        if let Value::View(_, slot) = &mut self.data.value {
+            let text: Text<T> = Rc::new(text);
+            *slot = Some(text.clone());
+            if self.data.compare.is_none() {
+                self.data.compare = Some(Rc::new(move |a, b| {
+                    SortValue::from_cell(&text(a)).compare(&SortValue::from_cell(&text(b)))
+                }));
+            }
+        }
+        self
+    }
+
+    /// Sorts by comparing items.
+    pub fn sort_by(mut self, compare: impl Fn(&T, &T) -> Ordering + 'static) -> Self {
+        self.data.compare = Some(Rc::new(compare));
+        self
+    }
+
+    /// Sorts by a value taken from each item.
+    pub fn sort_key<S: Ord>(self, key: impl Fn(&T) -> S + 'static) -> Self {
+        self.sort_by(move |a, b| key(a).cmp(&key(b)))
+    }
+
+    /// Whether a click on the header sorts. On by default for columns that have
+    /// something to sort by. A remote source only needs the id, so a view
+    /// column may turn it on there.
+    pub fn sortable(mut self, sortable: bool) -> Self {
+        self.spec.sortable = Some(sortable);
+        self
+    }
+
+    /// A text under the column, computed from the rows that pass the filter. In
+    /// a grouped table, also shown in each group header for that group. A
+    /// remote source only has the rows it loaded.
+    pub fn footer(
+        mut self,
+        footer: impl Fn(&mut dyn Iterator<Item = &T>) -> String + 'static,
+    ) -> Self {
+        self.data.footer = Some(Rc::new(footer));
+        self
+    }
+
+    /// Makes the cells editable: Enter, F2 or a double click builds an editor
+    /// for the item. See [`CellEditor`].
+    pub fn editor(mut self, editor: impl Fn(&T) -> CellEditor + 'static) -> Self {
+        self.data.editor = Some(Rc::new(editor));
+        self.editing = Some(Editing::plugin);
+        self
+    }
+}

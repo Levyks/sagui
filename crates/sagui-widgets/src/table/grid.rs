@@ -1,0 +1,1561 @@
+//! The table widget: state shared by its parts, and how the pieces react to
+//! the source, the layout and input. Not generic.
+use super::column::{Kind, Spec, Width};
+use super::layout::{Columns, Lines, Wish, Zone};
+use super::model::{Model, Mounted};
+use super::state::{Saved, TableState};
+use crate::CheckState;
+use crate::engine::Status;
+use crate::scroll::{Reveal, ScrollLink, Scrollbar, ScrollbarOutcome, reveal_offset};
+use rustc_hash::{FxHashMap, FxHashSet};
+use sagui_core::{
+    event::{Event, Propagation},
+    geometry::{BoxConstraints, Point, Rect, Size},
+    id::{NodeId, SignalId},
+    localization::{Localization, Message},
+    reactive::{self, RwSignal},
+    render::PaintCx,
+    style::Theme,
+    tree::{AnyView, ChildClip, Cx, NodeFlags, Side, TreeLayoutCx, Widget},
+};
+use std::rc::Rc;
+
+/// One line of the body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Line {
+    Row(usize),
+    /// The header of a group.
+    Group(usize),
+    /// Room for the page on its way.
+    More,
+}
+
+/// Where the keyboard is.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum At {
+    Row { row: usize, token: Option<u64> },
+    Group(Rc<str>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) enum Hover {
+    #[default]
+    None,
+    Line(usize),
+    Header(usize),
+    Divider(usize),
+}
+
+/// Sizes taken from the theme at the last layout.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Look {
+    pub row: f64,
+    pub header: f64,
+    /// Inside a cell, left and right.
+    pub pad: f64,
+    /// The measured height of one line of cell text.
+    pub text: f64,
+    /// Between the frame and the rows.
+    pub inset: f64,
+    pub check: f64,
+    pub icon: f64,
+    pub font: f64,
+    pub line: f64,
+    pub heading: f64,
+}
+
+impl Look {
+    fn of(theme: &Theme) -> Self {
+        Self {
+            row: f64::from(theme.row.height),
+            header: f64::from(theme.row.height),
+            pad: f64::from(theme.row.padding_x),
+            text: f64::from(theme.typography.body.line_height),
+            inset: f64::from(theme.floating.padding),
+            check: f64::from(theme.check.size),
+            icon: f64::from(theme.metrics.icon_size),
+            font: f64::from(theme.typography.body.size),
+            line: f64::from(theme.typography.body.line_height),
+            heading: f64::from(theme.typography.label.size),
+        }
+    }
+
+    /// Half the width of the area that grabs a column divider.
+    pub fn grip(&self) -> f64 {
+        self.row / 8.
+    }
+}
+
+/// Built-in strings. A tree without a locale shows none.
+#[derive(Default)]
+pub(crate) struct Words {
+    pub empty: String,
+    pub loading: String,
+    pub failed: String,
+    pub retry: String,
+    #[cfg_attr(not(feature = "a11y"), allow(dead_code))]
+    pub select_all: String,
+}
+
+impl Words {
+    pub fn read(localization: &Localization) -> Self {
+        let text = |message| localization.message(message).to_owned();
+        Self {
+            empty: text(Message::NoItems),
+            loading: text(Message::Loading),
+            failed: text(Message::LoadFailed),
+            retry: text(Message::Retry),
+            select_all: text(Message::SelectAll),
+        }
+    }
+}
+
+/// What to show instead of rows.
+#[derive(Default)]
+pub(crate) struct Slots {
+    pub empty: Option<Rc<dyn Fn() -> AnyView>>,
+    pub loading: Option<Rc<dyn Fn() -> AnyView>>,
+    #[allow(clippy::type_complexity)]
+    pub error: Option<Rc<dyn Fn(String, Rc<dyn Fn()>) -> AnyView>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SlotState {
+    Empty,
+    Loading,
+    Failed(String),
+}
+
+/// A string shortened or wrapped for a width.
+pub(crate) struct Fitted {
+    pub full: String,
+    pub avail: f64,
+    /// One entry unless the column wraps.
+    pub lines: Vec<(String, f64)>,
+    pub cut: bool,
+}
+
+/// One realized line, ready to paint.
+pub(crate) struct Shown {
+    pub line: usize,
+    pub row: Option<usize>,
+    pub token: Option<u64>,
+    /// Top and bottom in window coordinates, without the detail.
+    pub y0: f64,
+    pub y1: f64,
+    pub bottom: f64,
+    pub cells: Vec<(usize, Rc<Fitted>)>,
+}
+
+pub(crate) const DETAIL: usize = usize::MAX;
+
+/// Everything but the model, the plugins and the realized cells.
+pub(crate) struct Core {
+    /// The table's node, known once it is inserted.
+    pub id: std::rc::Rc<std::cell::Cell<NodeId>>,
+    pub specs: Vec<Spec>,
+    /// Fixed when the table is built.
+    pub ids: Vec<String>,
+    pub titles: Vec<String>,
+    pub state: TableState,
+    pub saved: Saved,
+    /// Visible columns in screen order.
+    pub shown: Vec<usize>,
+    pub columns: Columns,
+    /// Measured widths of auto columns.
+    pub auto: Vec<Option<f64>>,
+    /// A column to size to its content at the next layout.
+    pub fit: Option<usize>,
+    pub look: Look,
+    pub words: Words,
+
+    pub scroll: Point,
+    pub link: ScrollLink,
+    pub lines: Lines,
+    /// Lines of a grouped table. Without groups, line = row.
+    pub display: Option<Vec<Line>>,
+    pub groups: Vec<(usize, Rc<str>)>,
+    pub collapsed: FxHashSet<Rc<str>>,
+    pub expanded: FxHashSet<u64>,
+    pub detail_heights: FxHashMap<u64, f64>,
+    pub wrapped: FxHashMap<u64, f64>,
+    pub rows: usize,
+    pub total: Option<usize>,
+    pub status: Status,
+    pub has_more: bool,
+    pub revision: u64,
+    pub header_check: CheckState,
+    pub has_footer: bool,
+    pub footers: Vec<Total>,
+    pub group_footers: Vec<Vec<Total>>,
+    /// Widths of the built-in texts over an empty body: message and retry.
+    pub slot_widths: (f64, f64),
+
+    pub cursor: Option<At>,
+    /// The declared column of the cell cursor.
+    pub column: usize,
+    pub header_cursor: Option<usize>,
+    pub cell_navigation: bool,
+    pub row_lines: bool,
+    /// `.row_height()`, over the theme's.
+    pub row_height: Option<f64>,
+    pub hover: Hover,
+    /// A divider being dragged: column, pointer start, width then, and which
+    /// way widens it.
+    pub resizing: Option<(usize, f64, f64, f64)>,
+    pub pressed_header: Option<usize>,
+
+    pub bounds: Rect,
+    pub header: Rect,
+    pub body: Rect,
+    pub footer: Rect,
+}
+
+/// A footer text and its measured width.
+pub(crate) type Total = Option<(String, f64)>;
+
+impl Core {
+    pub fn cursor_is(&self, token: Option<u64>) -> bool {
+        matches!(&self.cursor, Some(At::Row { token: at, .. }) if at.is_some() && *at == token)
+    }
+
+    pub fn line_count(&self) -> usize {
+        match &self.display {
+            Some(lines) => lines.len(),
+            None => self.rows + usize::from(self.more_line()),
+        }
+    }
+
+    /// Whether a line stands for rows still to come.
+    fn more_line(&self) -> bool {
+        self.has_more && self.total.is_none() && self.rows > 0
+    }
+
+    pub fn line(&self, index: usize) -> Line {
+        match &self.display {
+            Some(lines) => lines[index],
+            None if index < self.rows => Line::Row(index),
+            None => Line::More,
+        }
+    }
+
+    pub fn line_of_row(&self, row: usize) -> Option<usize> {
+        let Some(display) = &self.display else {
+            return (row < self.rows).then_some(row);
+        };
+        // A group header sorts just before the first row of its group.
+        let order = |line: &Line| match *line {
+            Line::Row(row) => (row, 1),
+            Line::Group(group) => (self.groups[group].0, 0),
+            Line::More => (usize::MAX, 0),
+        };
+        display.binary_search_by_key(&(row, 1), order).ok()
+    }
+
+    /// The rows of one group.
+    pub fn group_rows(&self, group: usize) -> std::ops::Range<usize> {
+        let end = self.groups.get(group + 1).map_or(self.rows, |g| g.0);
+        self.groups[group].0..end
+    }
+
+    pub fn rebuild_display(&mut self) {
+        if self.groups.is_empty() {
+            self.display = None;
+            return;
+        }
+        let mut display = Vec::new();
+        for group in 0..self.groups.len() {
+            display.push(Line::Group(group));
+            if !self.collapsed.contains(&self.groups[group].1) {
+                display.extend(self.group_rows(group).map(Line::Row));
+            }
+        }
+        self.display = Some(display);
+    }
+
+    pub fn toggle_group(&mut self, group: usize) {
+        let name = self.groups[group].1.clone();
+        if !self.collapsed.remove(&name) {
+            self.collapsed.insert(name);
+        }
+        self.rebuild_display();
+    }
+
+    pub fn height_of_content(&self) -> f64 {
+        let bar = if self.columns.max_scroll() > 0.5 {
+            Scrollbar::HIT_WIDTH
+        } else {
+            0.
+        };
+        self.lines.total() + bar
+    }
+
+    pub fn max_offset(&self) -> Point {
+        Point::new(
+            self.columns.max_scroll(),
+            (self.height_of_content() - self.body.height()).max(0.),
+        )
+    }
+
+    pub fn clamp(&self, offset: Point) -> Point {
+        let max = self.max_offset();
+        Point::new(offset.x.clamp(0., max.x), offset.y.clamp(0., max.y))
+    }
+
+    /// Rows that fit the body, for page keys.
+    pub fn page(&self) -> usize {
+        (self.body.height() / self.look.row).floor().max(1.) as usize
+    }
+
+    pub fn ensure_line(&mut self, line: usize) {
+        let (top, height) = (self.lines.top(line), self.lines.height(line));
+        let bar = self.height_of_content() - self.lines.total();
+        let visible = self.body.height() - bar;
+        self.scroll.y = self
+            .scroll
+            .y
+            .min(top)
+            .max(top + height.min(visible) - visible);
+        self.scroll = self.clamp(self.scroll);
+    }
+
+    pub fn ensure_column(&mut self, column: usize) {
+        self.scroll.x = self.columns.reveal(column, self.scroll.x);
+    }
+
+    /// The left and right edge of a placed column, in window coordinates.
+    pub fn span(&self, column: usize) -> Option<(f64, f64)> {
+        let placed = self.columns.find(column)?;
+        let (x0, x1) = self.columns.span(placed, self.scroll.x);
+        Some((self.body.x0 + x0, self.body.x0 + x1))
+    }
+
+    /// What a column shows through, in window coordinates.
+    pub fn zone(&self, column: usize) -> (f64, f64) {
+        let zone = self
+            .columns
+            .find(column)
+            .map_or(Zone::Center, |placed| placed.zone);
+        let (x0, x1) = self.columns.zone_span(zone);
+        (self.body.x0 + x0, self.body.x0 + x1)
+    }
+
+    pub fn line_top(&self, line: usize) -> f64 {
+        self.body.y0 + self.lines.top(line) - self.scroll.y
+    }
+
+    pub fn line_at(&self, position: Point) -> Option<usize> {
+        if !self.body.contains(position) {
+            return None;
+        }
+        let y = position.y - self.body.y0 + self.scroll.y;
+        (y < self.lines.total() && self.line_count() > 0).then(|| self.lines.at(y))
+    }
+
+    pub fn column_at(&self, position: Point) -> Option<usize> {
+        self.columns
+            .at(position.x - self.body.x0, self.scroll.x)
+            .map(|placed| placed.column)
+    }
+
+    /// The first column that shows data, for the name of a row and the start of
+    /// the cell cursor.
+    pub fn first_data_column(&self) -> Option<usize> {
+        self.shown
+            .iter()
+            .copied()
+            .find(|&c| self.specs[c].kind == Kind::Data)
+    }
+
+    pub fn sorted(&self, column: usize) -> Option<(usize, bool)> {
+        self.saved
+            .sort
+            .iter()
+            .position(|sort| sort.column == self.ids[column])
+            .map(|at| (at, self.saved.sort[at].descending))
+    }
+
+    /// Orders and filters the declared columns as saved.
+    pub fn arrange_order(&mut self) {
+        let mut order: Vec<usize> = self
+            .saved
+            .order
+            .iter()
+            .filter_map(|id| self.ids.iter().position(|i| i == id))
+            .collect();
+        for column in 0..self.specs.len() {
+            if !order.contains(&column) {
+                // After the column declared before it.
+                let at = (0..column)
+                    .rev()
+                    .find_map(|before| order.iter().position(|&c| c == before))
+                    .map_or(0, |at| at + 1);
+                order.insert(at, column);
+            }
+        }
+        let hidden = self.saved.hidden.as_deref().unwrap_or_default();
+        order.retain(|&c| !hidden.contains(&self.ids[c]));
+        let zone = |c: &usize| match self.specs[*c].pin {
+            Some(Side::Left) => 0,
+            Some(Side::Right) => 2,
+            _ => 1,
+        };
+        order.sort_by_key(zone);
+        self.shown = order;
+    }
+
+    /// The limits of a column's width.
+    pub fn limits(&self, column: usize) -> (f64, f64) {
+        let spec = &self.specs[column];
+        if spec.kind != Kind::Data {
+            let own = self.look.check + 2. * self.look.pad;
+            return (own, own);
+        }
+        let min = spec.min.unwrap_or(match spec.width {
+            Width::Flex(_) => self.look.row * 2.5,
+            _ => self.look.row.min(self.look.check + 2. * self.look.pad),
+        });
+        (min, spec.max.unwrap_or(f64::INFINITY).max(min))
+    }
+
+    fn wishes(&self) -> Vec<Wish> {
+        self.shown
+            .iter()
+            .map(|&column| {
+                let spec = &self.specs[column];
+                let (min, max) = self.limits(column);
+                let saved = self
+                    .saved
+                    .widths
+                    .iter()
+                    .find(|(id, _)| *id == self.ids[column])
+                    .map(|(_, width)| *width);
+                let (flex, width) = match (spec.kind, saved, spec.width) {
+                    (Kind::Check | Kind::Expander, ..) => {
+                        (None, self.look.check + 2. * self.look.pad)
+                    }
+                    (_, Some(width), _) => (None, width),
+                    (_, None, Width::Fixed(width)) => (None, width),
+                    (_, None, Width::Auto) => {
+                        (None, self.auto[column].unwrap_or(self.look.row * 3.))
+                    }
+                    (_, None, Width::Flex(weight)) => (Some(weight), 0.),
+                };
+                Wish {
+                    column,
+                    zone: match spec.pin {
+                        Some(Side::Left) => Zone::Left,
+                        Some(Side::Right) => Zone::Right,
+                        _ => Zone::Center,
+                    },
+                    flex,
+                    width,
+                    min,
+                    max,
+                }
+            })
+            .collect()
+    }
+
+    pub fn solve_columns(&mut self) {
+        // Keeps the text of the last column clear of the scrollbar.
+        let bar = if self.height_of_content() > self.body.height() {
+            self.look.pad
+        } else {
+            0.
+        };
+        let width = (self.body.width() - bar).max(0.);
+        self.columns = Columns::solve(&self.wishes(), width, self.look.row * 3.);
+    }
+
+    /// What is shown instead of rows.
+    pub fn slot(&self) -> Option<SlotState> {
+        if self.rows > 0 {
+            return None;
+        }
+        Some(match &self.status {
+            Status::Loading | Status::LoadingMore => SlotState::Loading,
+            Status::Failed(message) => SlotState::Failed(message.clone()),
+            Status::Idle | Status::Ready => SlotState::Empty,
+        })
+    }
+
+    pub fn failure(&self) -> Option<String> {
+        match &self.status {
+            Status::Failed(message) if message.is_empty() => Some(self.words.failed.clone()),
+            Status::Failed(message) => Some(message.clone()),
+            _ => None,
+        }
+    }
+
+    /// The strip over the last rows that reports a failed page.
+    pub fn failure_strip(&self) -> Option<Rect> {
+        (self.rows > 0 && self.failure().is_some()).then(|| {
+            Rect::new(
+                self.body.x0,
+                (self.body.y1 - self.look.row).max(self.body.y0),
+                self.body.x1,
+                self.body.y1,
+            )
+        })
+    }
+}
+
+/// Behaviour that a table only has when asked for, so that applications that do
+/// not ask for it do not link it.
+pub(crate) trait Plugin {
+    /// Runs before the table reads the source, tracked.
+    fn sync(&mut self, _table: &mut Inner) {}
+    /// `Some` ends the handling of the event.
+    fn event(
+        &mut self,
+        _table: &mut Inner,
+        _cx: &mut Cx<'_>,
+        _event: &Event,
+        _state: NodeFlags,
+    ) -> Option<Propagation> {
+        None
+    }
+    /// Starts editing a cell. `false` if this plugin does not edit it.
+    fn begin(&mut self, _table: &mut Inner, _cx: &mut Cx<'_>, _row: usize, _column: usize) -> bool {
+        false
+    }
+    fn arrange(&mut self, _table: &mut Inner, _cx: &mut TreeLayoutCx<'_>) {}
+    fn paint(&self, _table: &Inner, _cx: &mut PaintCx<'_>) {}
+    #[cfg(feature = "a11y")]
+    fn semantics(&self, _table: &Inner, _nodes: &mut Vec<sagui_core::tree::SemanticChild>) {}
+    fn has_pending(&self) -> bool {
+        false
+    }
+    fn pending(&mut self, _table: &mut Inner, _cx: &mut Cx<'_>) {}
+}
+
+pub(crate) struct Inner {
+    pub core: Core,
+    /// Written to wake `update_reactive` from a layout or a timer.
+    pub waker: RwSignal<u64>,
+    pub model: Box<dyn Model>,
+    pub mounted: FxHashMap<(u64, usize), Mounted>,
+    /// Cells kept mounted off screen after the data moved their rows.
+    retained: FxHashSet<(u64, usize)>,
+    /// Children and their clips, in the order given to the tree.
+    pub children: Vec<(NodeId, Rect)>,
+    fitted: FxHashMap<(u64, usize), Rc<Fitted>>,
+    pub headings: Vec<Fitted>,
+    pub frame: Vec<Shown>,
+    text_probe: Size,
+    /// The first line on screen and how far into it the view starts.
+    anchor: Option<(u64, f64)>,
+    reanchor: bool,
+    pub slots: Slots,
+    slot_view: Option<(SlotState, NodeId)>,
+    pub vbar: Scrollbar,
+    pub hbar: Scrollbar,
+}
+
+pub(crate) struct TableWidget {
+    pub inner: Inner,
+    pub plugins: Vec<Box<dyn Plugin>>,
+}
+
+impl Inner {
+    pub fn new(core: Core, model: Box<dyn Model>, slots: Slots, waker: RwSignal<u64>) -> Self {
+        Self {
+            core,
+            waker,
+            model,
+            mounted: FxHashMap::default(),
+            retained: FxHashSet::default(),
+            children: Vec::new(),
+            fitted: FxHashMap::default(),
+            headings: Vec::new(),
+            frame: Vec::new(),
+            text_probe: Size::ZERO,
+            anchor: None,
+            reanchor: false,
+            slots,
+            slot_view: None,
+            vbar: Scrollbar::default(),
+            hbar: Scrollbar::horizontal(),
+        }
+    }
+
+    /// Reads the source and the saved layout, tracked.
+    pub fn sync(&mut self) {
+        let core = &mut self.core;
+        let saved = core.state.saved.with(|saved| saved.0.clone());
+        if saved.retries != core.saved.retries {
+            self.model.retry();
+        }
+        let resorted = saved.sort != core.saved.sort;
+        core.saved = saved;
+        if resorted {
+            apply_sort(core, &mut *self.model);
+            core.scroll.y = 0.;
+            core.hover = Hover::None;
+            self.anchor = None;
+            self.retained.clear();
+        }
+        core.arrange_order();
+        let synced = self.model.sync();
+        let changed = synced.revision != core.revision;
+        core.revision = synced.revision;
+        core.rows = synced.rows;
+        core.total = synced.total;
+        core.status = synced.status;
+        core.has_more = synced.has_more;
+        for token in synced.removed {
+            core.expanded.remove(&token);
+            core.detail_heights.remove(&token);
+            core.wrapped.remove(&token);
+        }
+        if changed {
+            self.reanchor = !resorted;
+            if synced.updated {
+                for cell in self.mounted.values() {
+                    (cell.touch)();
+                }
+            }
+        }
+        core.groups = self.model.groups();
+        core.rebuild_display();
+        core.header_check = if core.specs.iter().any(|s| s.kind == Kind::Check) {
+            self.model.header_check()
+        } else {
+            CheckState::Unchecked
+        };
+        for (title, spec) in core.titles.iter_mut().zip(&core.specs) {
+            *title = spec.title.eval();
+        }
+        // A formatter may read signals. Reading one row subscribes to them.
+        if core.rows > 0 {
+            for &column in &core.shown {
+                let _ = self.model.cell(0, column);
+            }
+        }
+        core.footers.clear();
+        core.group_footers.clear();
+        if core.has_footer {
+            for column in 0..core.specs.len() {
+                let text = self.model.footer(column, None);
+                core.footers.push(text.map(|t| (t, 0.)));
+            }
+            for group in 0..core.groups.len() {
+                let rows = core.group_rows(group);
+                let texts = (0..core.specs.len())
+                    .map(|column| {
+                        let text = self.model.footer(column, Some(rows.clone()));
+                        text.map(|t| (t, 0.))
+                    })
+                    .collect();
+                core.group_footers.push(texts);
+            }
+        }
+    }
+
+    /// Makes the table read everything again.
+    pub fn wake(&self) {
+        self.waker.update(|n| *n += 1);
+    }
+
+    pub fn row_token_line(&self, token: u64) -> Option<usize> {
+        self.core.line_of_row(self.model.row_of(token)?)
+    }
+
+    /// The row of the keyboard cursor, followed by token when the rows moved.
+    pub fn cursor_row(&self) -> Option<usize> {
+        match self.core.cursor.as_ref()? {
+            At::Row { row, token } => match token {
+                Some(token) => self.model.row_of(*token),
+                None => (*row < self.core.rows).then_some(*row),
+            },
+            At::Group(_) => None,
+        }
+    }
+
+    pub fn cursor_line(&self) -> Option<usize> {
+        match self.core.cursor.as_ref()? {
+            At::Row { .. } => self.core.line_of_row(self.cursor_row()?),
+            At::Group(name) => (0..self.core.line_count()).find(|&line| {
+                matches!(self.core.line(line), Line::Group(g) if self.core.groups[g].1 == *name)
+            }),
+        }
+    }
+
+    pub fn set_cursor_row(&mut self, row: usize) {
+        self.core.cursor = Some(At::Row {
+            row,
+            token: self.model.token(row),
+        });
+        self.core.header_cursor = None;
+    }
+
+    pub fn scroll_by_user(&mut self, next: Point) -> bool {
+        let next = self.core.clamp(next);
+        if next == self.core.scroll {
+            return false;
+        }
+        self.core.scroll = next;
+        self.core.hover = Hover::None;
+        self.anchor = None;
+        self.reanchor = false;
+        self.retained.clear();
+        let max = self.core.max_offset();
+        self.core.link.user_scrolled(next, max);
+        true
+    }
+
+    fn rebuild_lines(&mut self) {
+        let core = &mut self.core;
+        let count = core.line_count();
+        let base = core.look.row;
+        core.lines = if self.model.has_row_heights() {
+            Lines::each((0..count).map(|line| match core.line(line) {
+                Line::Row(row) => self.model.row_height(row).unwrap_or(base).max(1.),
+                _ => base,
+            }))
+        } else {
+            Lines::uniform(count, base)
+        };
+        let mut extra: FxHashMap<usize, f64> = FxHashMap::default();
+        for (&token, &height) in &core.wrapped {
+            if let Some(row) = self.model.row_of(token)
+                && let Some(line) = core.line_of_row(row)
+            {
+                *extra.entry(line).or_default() += (height - core.lines.height(line)).max(0.);
+            }
+        }
+        for &token in &core.expanded {
+            if let Some(&height) = core.detail_heights.get(&token)
+                && let Some(row) = self.model.row_of(token)
+                && let Some(line) = core.line_of_row(row)
+            {
+                *extra.entry(line).or_default() += height;
+            }
+        }
+        core.lines.grow(extra.into_iter().collect());
+    }
+
+    /// Keeps the first row on screen where it is when rows above it changed.
+    fn keep_position(&mut self) {
+        if !std::mem::take(&mut self.reanchor) || self.core.scroll.y <= 0. {
+            return;
+        }
+        let Some((token, offset)) = self.anchor else {
+            return;
+        };
+        if let Some(line) = self.row_token_line(token) {
+            self.core.scroll.y = self.core.lines.top(line) + offset;
+        }
+    }
+
+    fn save_position(&mut self) {
+        self.anchor = self.frame.iter().find_map(|shown| {
+            Some((
+                shown.token?,
+                self.core.scroll.y - self.core.lines.top(shown.line),
+            ))
+        });
+    }
+
+    fn areas(&mut self, bounds: Rect) {
+        let core = &mut self.core;
+        let inner = bounds.inset(-1.);
+        let inset = core.look.inset.min(inner.width() / 2.);
+        let top = (inner.y0 + core.look.header).min(inner.y1);
+        let footer = if core.has_footer {
+            (inner.y1 - core.look.row).max(top)
+        } else {
+            inner.y1
+        };
+        core.bounds = bounds;
+        core.header = Rect::new(inner.x0 + inset, inner.y0, inner.x1 - inset, top);
+        core.body = Rect::new(inner.x0 + inset, top, inner.x1 - inset, footer);
+        core.footer = Rect::new(inner.x0 + inset, footer, inner.x1 - inset, inner.y1);
+    }
+
+    /// Shortens or wraps `text` for a column, reusing the last result.
+    fn fit(
+        cx: &TreeLayoutCx<'_>,
+        previous: Option<Rc<Fitted>>,
+        full: String,
+        avail: f64,
+        size: f64,
+        wrap: bool,
+    ) -> Rc<Fitted> {
+        if let Some(fitted) = previous
+            && fitted.avail == avail
+            && fitted.full == full
+        {
+            return fitted;
+        }
+        let measure = |s: &str| cx.measure_text(s, size).width;
+        let mut lines = Vec::new();
+        let mut cut = false;
+        if wrap {
+            for part in full.split('\n') {
+                let mut line = String::new();
+                for word in part.split_whitespace() {
+                    let longer = if line.is_empty() {
+                        word.to_owned()
+                    } else {
+                        format!("{line} {word}")
+                    };
+                    if line.is_empty() || measure(&longer) <= avail {
+                        line = longer;
+                    } else {
+                        lines.push(std::mem::replace(&mut line, word.to_owned()));
+                    }
+                }
+                lines.push(line);
+            }
+        } else {
+            lines.push(full.replace('\n', " "));
+        }
+        let lines = lines
+            .into_iter()
+            .map(|line| {
+                let shown = crate::rich_text::trim_line(
+                    &line,
+                    avail,
+                    crate::rich_text::TextTrimming::CharacterEllipsis,
+                    &measure,
+                );
+                cut |= shown != line;
+                let width = measure(&shown);
+                (shown, width)
+            })
+            .collect();
+        Rc::new(Fitted {
+            full,
+            avail,
+            lines,
+            cut,
+        })
+    }
+
+    /// The width a column's header and first rows need.
+    fn content_width(&self, cx: &mut TreeLayoutCx<'_>, column: usize) -> f64 {
+        let look = self.core.look;
+        let title = cx.measure_text(&self.core.titles[column], look.heading);
+        // Room for the sort chevron.
+        let mut width = title.width + look.icon;
+        let first = self.frame.first().map_or(0, |s| s.row.unwrap_or(0));
+        for row in first..self.core.rows.min(first + self.core.page() + 1) {
+            if let Some(cell) = self
+                .model
+                .token(row)
+                .and_then(|token| self.mounted.get(&(token, column)))
+            {
+                let loose = BoxConstraints::loose(Size::new(f64::INFINITY, look.row));
+                width = width.max(cx.measure_child(cell.node, loose).width);
+            } else if let Some(text) = self.model.cell(row, column) {
+                width = width.max(cx.measure_text(&text, look.font).width);
+            }
+        }
+        (width + 2. * look.pad).ceil()
+    }
+
+    fn measure_columns(&mut self, cx: &mut TreeLayoutCx<'_>) -> bool {
+        let mut changed = false;
+        for i in 0..self.core.shown.len() {
+            let column = self.core.shown[i];
+            if self.core.specs[column].width == Width::Auto
+                && self.core.auto[column].is_none()
+                && self.core.rows > 0
+            {
+                self.core.auto[column] = Some(self.content_width(cx, column));
+                changed = true;
+            }
+        }
+        if let Some(column) = self.core.fit.take() {
+            let (min, max) = self.core.limits(column);
+            let width = self.content_width(cx, column).min(max).max(min);
+            self.core.state.set_width(&self.core.ids[column], width);
+            cx.request_second_pass();
+        }
+        changed
+    }
+
+    /// Builds what is on screen. Returns whether a measured height or width
+    /// changed, which needs another round.
+    fn realize(&mut self, cx: &mut TreeLayoutCx<'_>) -> bool {
+        let look = self.core.look;
+        let body = self.core.body;
+        let mut previous = std::mem::take(&mut self.mounted);
+        let mut old_text = std::mem::take(&mut self.fitted);
+        self.frame.clear();
+        self.children.clear();
+        let mut changed = false;
+        let count = self.core.line_count();
+        let first = if count == 0 {
+            0
+        } else {
+            self.core.lines.at(self.core.scroll.y)
+        };
+        // Columns on screen. The rest are neither built nor read.
+        let visible: Vec<usize> = self
+            .core
+            .shown
+            .iter()
+            .copied()
+            .filter(|&column| {
+                let (Some((x0, x1)), (z0, z1)) = (self.core.span(column), self.core.zone(column))
+                else {
+                    return false;
+                };
+                x1 > z0 && x0 < z1
+            })
+            .collect();
+        for line in first..count {
+            let y0 = self.core.line_top(line);
+            if y0 >= body.y1 {
+                break;
+            }
+            let bottom = y0 + self.core.lines.height(line);
+            let row = match self.core.line(line) {
+                Line::Row(row) => Some(row),
+                _ => None,
+            };
+            let token = row.and_then(|row| self.model.token(row));
+            let detail = token
+                .filter(|t| self.core.expanded.contains(t))
+                .and_then(|t| self.core.detail_heights.get(&t))
+                .copied()
+                .unwrap_or(0.);
+            let mut shown = Shown {
+                line,
+                row,
+                token,
+                y0,
+                y1: bottom - detail,
+                bottom,
+                cells: Vec::new(),
+            };
+            if let (Some(row), Some(token)) = (row, token) {
+                let mut wrapped = 0f64;
+                for &column in &visible {
+                    let spec = &self.core.specs[column];
+                    if spec.kind != Kind::Data {
+                        continue;
+                    }
+                    let (x0, x1) = self.core.span(column).unwrap_or_default();
+                    let avail = (x1 - x0 - 2. * look.pad).max(0.);
+                    let cell = match previous.remove(&(token, column)) {
+                        Some(cell) => Some(cell),
+                        None => self.model.mount_cell(cx, row, column),
+                    };
+                    if let Some(cell) = cell {
+                        let zone = self.core.zone(column);
+                        let clip =
+                            Rect::new(x0.max(zone.0), y0, x1.min(zone.1), shown.y1).intersect(body);
+                        place(cx, cell.node, spec, &look, x0, x1, y0, shown.y1);
+                        self.children.push((cell.node, positive(clip)));
+                        self.mounted.insert((token, column), cell);
+                    } else if let Some(text) = self.model.cell(row, column) {
+                        let fitted = Self::fit(
+                            cx,
+                            old_text.remove(&(token, column)),
+                            text,
+                            avail,
+                            look.font,
+                            spec.wrap,
+                        );
+                        if spec.wrap {
+                            let extra = (look.row - look.line).max(0.);
+                            wrapped = wrapped.max(fitted.lines.len() as f64 * look.line + extra);
+                        }
+                        self.fitted.insert((token, column), fitted.clone());
+                        shown.cells.push((column, fitted));
+                    }
+                }
+                let taller = wrapped > look.row;
+                if taller && self.core.wrapped.get(&token) != Some(&wrapped) {
+                    self.core.wrapped.insert(token, wrapped);
+                    changed = true;
+                } else if !taller && self.core.wrapped.remove(&token).is_some() {
+                    changed = true;
+                }
+                if self.core.expanded.contains(&token) {
+                    let cell = match previous.remove(&(token, DETAIL)) {
+                        Some(cell) => Some(cell),
+                        None => self.model.mount_detail(cx, row),
+                    };
+                    if let Some(cell) = cell {
+                        let width = (body.width() - 2. * look.pad).max(0.);
+                        let loose = BoxConstraints::loose(Size::new(width, f64::INFINITY));
+                        let height = cx.measure_child(cell.node, loose).height + 2. * look.pad;
+                        if self.core.detail_heights.get(&token) != Some(&height) {
+                            self.core.detail_heights.insert(token, height);
+                            changed = true;
+                        }
+                        let top = shown.y1 + look.pad;
+                        cx.arrange_child(
+                            cell.node,
+                            Rect::new(
+                                body.x0 + look.pad,
+                                top,
+                                body.x1 - look.pad,
+                                top + height - 2. * look.pad,
+                            ),
+                        );
+                        self.children.push((
+                            cell.node,
+                            positive(body.intersect(cx_rect(body, shown.y1, bottom))),
+                        ));
+                        self.mounted.insert((token, DETAIL), cell);
+                    }
+                }
+            }
+            self.frame.push(shown);
+        }
+        self.keep_offscreen(cx, previous);
+        changed
+    }
+
+    /// Cells whose rows the data moved out of view stay, so an input being
+    /// typed in does not vanish when its value changes the order. Scrolling
+    /// drops them.
+    fn keep_offscreen(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        previous: FxHashMap<(u64, usize), Mounted>,
+    ) {
+        let limit = 2 * (self.frame.len() + 1) * self.core.shown.len().max(1);
+        let mut kept = FxHashSet::default();
+        for (key, cell) in previous {
+            let (token, column) = key;
+            let stays = (self.reanchor || self.retained.contains(&key))
+                && column != DETAIL
+                && kept.len() < limit
+                && self.core.shown.contains(&column);
+            let Some(line) = stays.then(|| self.row_token_line(token)).flatten() else {
+                continue;
+            };
+            let y0 = self.core.line_top(line);
+            let (x0, x1) = self.core.span(column).unwrap_or_default();
+            let y1 = y0 + self.core.look.row;
+            place(
+                cx,
+                cell.node,
+                &self.core.specs[column],
+                &self.core.look,
+                x0,
+                x1,
+                y0,
+                y1,
+            );
+            let clip = Rect::new(x0, y0, x1, y1).intersect(self.core.body);
+            self.children.push((cell.node, positive(clip)));
+            kept.insert(key);
+            self.mounted.insert(key, cell);
+        }
+        self.retained = kept;
+    }
+
+    fn arrange_slot(&mut self, cx: &mut TreeLayoutCx<'_>) {
+        let state = self.core.slot();
+        let body = self.core.body;
+        let previous = self.slot_view.take();
+        let Some(state) = state else {
+            return;
+        };
+        let node = match previous {
+            Some((old, node)) if old == state => Some(node),
+            _ => match &state {
+                SlotState::Empty => self.slots.empty.as_ref().map(|view| {
+                    let view = view.clone();
+                    cx.mount_child(|| view())
+                }),
+                SlotState::Loading => self.slots.loading.as_ref().map(|view| {
+                    let view = view.clone();
+                    cx.mount_child(|| view())
+                }),
+                SlotState::Failed(_) => self.slots.error.as_ref().map(|view| {
+                    let view = view.clone();
+                    let message = self.core.failure().unwrap_or_default();
+                    let retry = self.core.state;
+                    cx.mount_child(|| view(message, Rc::new(move || retry.retry())))
+                }),
+            },
+        };
+        if let Some(node) = node {
+            let size = cx.measure_child(node, BoxConstraints::loose(body.size()));
+            let origin = Point::new(
+                body.center().x - size.width / 2.,
+                body.center().y - size.height / 2.,
+            );
+            cx.arrange_child(node, Rect::from_origin_size(origin, size));
+            self.children.push((node, body));
+            self.slot_view = Some((state, node));
+        }
+    }
+
+    /// Whether the built-in text for an empty body is drawn.
+    pub fn slot_text(&self) -> Option<(SlotState, String)> {
+        if self.slot_view.is_some() {
+            return None;
+        }
+        let state = self.core.slot()?;
+        let text = match &state {
+            SlotState::Empty => self.core.words.empty.clone(),
+            SlotState::Loading => self.core.words.loading.clone(),
+            SlotState::Failed(_) => self.core.failure().unwrap_or_default(),
+        };
+        Some((state, text))
+    }
+
+    fn headings(&mut self, cx: &mut TreeLayoutCx<'_>) {
+        let look = self.core.look;
+        self.headings = (0..self.core.specs.len())
+            .map(|column| {
+                let width = self.core.columns.find(column).map_or(0., |p| p.width);
+                let icon = if self.core.sorted(column).is_some() {
+                    look.icon
+                } else {
+                    0.
+                };
+                let avail = (width - 2. * look.pad - icon).max(0.);
+                let fitted = Self::fit(
+                    cx,
+                    None,
+                    self.core.titles[column].clone(),
+                    avail,
+                    look.heading,
+                    false,
+                );
+                Rc::into_inner(fitted).expect("not shared yet")
+            })
+            .collect();
+    }
+
+    /// Measures the texts painted outside the cells.
+    fn measure_extras(&mut self, cx: &mut TreeLayoutCx<'_>) {
+        let core = &mut self.core;
+        let font = sagui_core::style::FontSpec {
+            weight: sagui_core::style::FontWeight::Semibold,
+            ..Default::default()
+        };
+        let totals = core.footers.iter_mut();
+        for (text, width) in totals
+            .chain(core.group_footers.iter_mut().flatten())
+            .flatten()
+        {
+            *width = cx.measure_text_styled(text, core.look.font, &font).width;
+        }
+        let message = self
+            .slot_text()
+            .map(|(_, text)| text)
+            .or_else(|| self.core.failure());
+        self.core.slot_widths = (
+            message.map_or(0., |t| cx.measure_text(&t, self.core.look.font).width),
+            cx.measure_text(&self.core.words.retry, self.core.look.font)
+                .width,
+        );
+    }
+
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, bounds: Rect) {
+        self.core.look = Look::of(cx.theme());
+        if let Some(row) = self.core.row_height {
+            self.core.look.row = row;
+        }
+        let probe = cx.measure_text("Ag...", self.core.look.font);
+        if probe != self.text_probe {
+            self.text_probe = probe;
+            self.fitted.clear();
+            self.core.auto.iter_mut().for_each(|w| *w = None);
+        }
+        self.core.look.text = probe.height;
+        self.areas(bounds);
+        let before = self.core.scroll;
+        let restored = self.core.link.restore(&mut self.core.scroll);
+        let reanchor = self.reanchor;
+        // A second round places what the first one measured.
+        for round in 0..3 {
+            self.core.solve_columns();
+            self.rebuild_lines();
+            // The lines may have brought or removed the scrollbar.
+            let width = self.core.columns.viewport;
+            self.core.solve_columns();
+            if width != self.core.columns.viewport {
+                self.rebuild_lines();
+            }
+            if round == 0 {
+                self.keep_position();
+            }
+            self.core.scroll = self.core.clamp(self.core.scroll);
+            if round == 0 && !restored {
+                self.scroll_to_request(cx);
+            }
+            self.reanchor = reanchor;
+            let mut changed = self.realize(cx);
+            self.reanchor = false;
+            changed |= self.measure_columns(cx);
+            if !changed {
+                break;
+            }
+            self.reanchor = reanchor;
+            self.keep_position();
+        }
+        if restored && self.core.rows == 0 && self.core.status == Status::Loading {
+            // Nothing to restore against yet.
+            self.core.link.restore_again();
+        } else if restored {
+            self.scroll_to_request(cx);
+        }
+        self.save_position();
+        self.headings(cx);
+        self.arrange_slot(cx);
+        self.measure_extras(cx);
+        self.want_rows();
+        let max = self.core.max_offset();
+        if !restored || self.core.rows > 0 {
+            self.core.link.publish(self.core.scroll, max);
+        }
+        if before != self.core.scroll {
+            cx.request_paint();
+        }
+    }
+
+    /// Carries out a waiting request of the scroll handle.
+    fn scroll_to_request(&mut self, cx: &mut TreeLayoutCx<'_>) {
+        let (offset, max) = (self.core.scroll, self.core.max_offset());
+        let mut link = std::mem::take(&mut self.core.link);
+        let next = link.requested(offset, max, |reveal| match reveal {
+            Reveal::View(node) => cx
+                .descendant_bounds(node)
+                .map(|target| reveal_offset(offset, self.core.body, target)),
+            Reveal::Key(key) => {
+                let line = self.core.line_of_row(self.model.find_key(key)?)?;
+                Some(Point::new(offset.x, self.core.lines.top(line)))
+            }
+        });
+        self.core.link = link;
+        if let Some(next) = next {
+            self.core.scroll = self.core.clamp(next);
+            self.anchor = None;
+            self.retained.clear();
+        }
+    }
+
+    /// Asks a remote source for the rows on screen.
+    fn want_rows(&mut self) {
+        let mut rows = self.frame.iter().filter_map(|s| s.row);
+        if self.core.total.is_some() {
+            if let (Some(first), Some(last)) = (rows.clone().next(), rows.next_back()) {
+                self.model.ensure_range(first..last + 1);
+            }
+        } else if self.core.has_more
+            && self
+                .frame
+                .last()
+                .is_some_and(|s| s.line + 1 + self.core.page() / 2 >= self.core.line_count())
+        {
+            self.model.load_more();
+        }
+    }
+}
+
+pub(crate) fn apply_sort(core: &mut Core, model: &mut dyn Model) {
+    let mut columns = Vec::new();
+    let mut ids = Vec::new();
+    for sort in &core.saved.sort {
+        if let Some(column) = core.ids.iter().position(|id| *id == sort.column) {
+            columns.push((column, sort.descending));
+            ids.push(sort.column.clone());
+        }
+    }
+    model.set_sort(&columns, &ids);
+}
+
+fn cx_rect(body: Rect, y0: f64, y1: f64) -> Rect {
+    Rect::new(body.x0, y0, body.x1, y1)
+}
+
+/// A clip that hides everything instead of an inside out rectangle.
+fn positive(rect: Rect) -> Rect {
+    if rect.width() > 0. && rect.height() > 0. {
+        rect
+    } else {
+        Rect::new(rect.x0, rect.y0, rect.x0, rect.y0)
+    }
+}
+
+/// Puts a cell view where plain text would start, centred in its row.
+#[allow(clippy::too_many_arguments)]
+fn place(
+    cx: &mut TreeLayoutCx<'_>,
+    node: NodeId,
+    spec: &Spec,
+    look: &Look,
+    x0: f64,
+    x1: f64,
+    y0: f64,
+    y1: f64,
+) {
+    use sagui_core::style::Alignment;
+    let left = x0 + look.pad;
+    let area = Rect::new(
+        left,
+        y0 + 1.,
+        (x1 - look.pad).max(left),
+        (y1 - 1.).max(y0 + 1.),
+    );
+    let size = cx.measure_child(node, BoxConstraints::loose(area.size()));
+    let y = (y0 + y1 - size.height) * 0.5;
+    let (x, width) = match spec.align {
+        Alignment::Start => (area.x0, area.width()),
+        Alignment::Stretch => (area.x0, area.width()),
+        Alignment::Center => (area.x0 + (area.width() - size.width) * 0.5, size.width),
+        Alignment::End => (area.x1 - size.width, size.width),
+    };
+    cx.arrange_child(node, Rect::new(x, y, x + width, y + size.height));
+}
+
+impl TableWidget {
+    /// Starts editing, if some plugin edits the cell.
+    pub fn begin(
+        inner: &mut Inner,
+        plugins: &mut [Box<dyn Plugin>],
+        cx: &mut Cx<'_>,
+        row: usize,
+        column: usize,
+    ) -> bool {
+        plugins.iter_mut().any(|p| p.begin(inner, cx, row, column))
+    }
+
+    fn scrollbars(&mut self, cx: &mut Cx<'_>, event: &Event) -> bool {
+        let inner = &mut self.inner;
+        let body = inner.core.body;
+        for vertical in [true, false] {
+            let (scroll, content) = if vertical {
+                (inner.core.scroll.y, inner.core.height_of_content())
+            } else {
+                (
+                    inner.core.scroll.x,
+                    body.width() + inner.core.columns.max_scroll(),
+                )
+            };
+            let bar = if vertical {
+                &mut inner.vbar
+            } else {
+                &mut inner.hbar
+            };
+            match bar.handle_event(event, body, scroll, content) {
+                ScrollbarOutcome::Consumed(next) => {
+                    if let Some(next) = next {
+                        let mut to = inner.core.scroll;
+                        if vertical {
+                            to.y = next;
+                        } else {
+                            to.x = next;
+                        }
+                        if inner.scroll_by_user(to) {
+                            cx.request_layout();
+                        }
+                    }
+                    cx.request_paint();
+                    return true;
+                }
+                ScrollbarOutcome::VisualChanged => cx.request_paint(),
+                ScrollbarOutcome::Ignored => {}
+            }
+        }
+        false
+    }
+
+    fn wheel(&mut self, cx: &mut Cx<'_>, event: &Event) -> Option<Propagation> {
+        let (mut dx, mut dy) = event.scroll_delta(self.inner.core.look.row * 2.)?;
+        if let Event::PointerWheel { modifiers, .. } = event
+            && modifiers.contains(sagui_core::event::Modifiers::SHIFT)
+            && dx == 0.
+        {
+            (dx, dy) = (dy, 0.);
+        }
+        let from = self.inner.core.scroll;
+        Some(
+            if self
+                .inner
+                .scroll_by_user(Point::new(from.x - dx, from.y - dy))
+            {
+                cx.request_layout();
+                Propagation::Stop
+            } else {
+                Propagation::Continue
+            },
+        )
+    }
+}
+
+impl Widget for TableWidget {
+    fn scrolls_when_short(&self) -> bool {
+        true
+    }
+
+    fn initial_flags(&self) -> NodeFlags {
+        NodeFlags::FOCUSABLE
+    }
+
+    fn prefers_fill_width(&self) -> bool {
+        true
+    }
+
+    fn debug_name(&self) -> &'static str {
+        "Table"
+    }
+
+    fn localization_changed(&mut self, localization: &Localization) {
+        self.inner.core.words = Words::read(localization);
+    }
+
+    fn child_clip(&self, _: Rect, index: usize) -> Option<ChildClip> {
+        self.inner
+            .children
+            .get(index)
+            .map(|&(_, clip)| ChildClip::rect(clip))
+    }
+
+    fn hit_test_overlay(&self, _: Rect, p: Point) -> bool {
+        let inner = &self.inner;
+        let body = inner.core.body;
+        inner.core.failure_strip().is_some_and(|r| r.contains(p))
+            || inner
+                .vbar
+                .hit_track(body, p, inner.core.scroll.y, inner.core.height_of_content())
+            || inner.hbar.hit_track(
+                body,
+                p,
+                inner.core.scroll.x,
+                body.width() + inner.core.columns.max_scroll(),
+            )
+    }
+
+    fn claims_touch_drag(&self, p: Point, _: f64, _: f64, _: Rect) -> bool {
+        let inner = &self.inner;
+        let body = inner.core.body;
+        super::header::divider_at(&inner.core, p).is_some()
+            || inner
+                .vbar
+                .hit_thumb(body, p, inner.core.scroll.y, inner.core.height_of_content())
+            || inner.hbar.hit_thumb(
+                body,
+                p,
+                inner.core.scroll.x,
+                body.width() + inner.core.columns.max_scroll(),
+            )
+            || super::header::divider_at(&inner.core, p).is_some()
+    }
+
+    fn scroll_to_rect(&mut self, _: Rect, target: Rect) -> bool {
+        let core = &self.inner.core;
+        let next = reveal_offset(core.scroll, core.body, target);
+        self.inner.scroll_by_user(next)
+    }
+
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        let (_, mut deps) = reactive::track_reads(|| {
+            let _ = self.inner.waker.get();
+            for plugin in &mut self.plugins {
+                plugin.sync(&mut self.inner);
+            }
+            self.inner.sync();
+        });
+        let (_, more) = self.inner.core.link.poll();
+        deps.extend(more);
+        (true, deps)
+    }
+
+    fn has_pending_change(&self) -> bool {
+        self.plugins.iter().any(|p| p.has_pending())
+    }
+
+    fn measure(&mut self, cx: &mut TreeLayoutCx<'_>, _: &[NodeId], c: BoxConstraints) -> Size {
+        let row = f64::from(cx.theme().row.height);
+        c.constrain(Size::new(row * 15., row * 6.25))
+    }
+
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, _: &[NodeId], bounds: Rect) {
+        self.inner.arrange(cx, bounds);
+        for plugin in &mut self.plugins {
+            plugin.arrange(&mut self.inner, cx);
+        }
+        cx.realize(self.inner.children.iter().map(|&(node, _)| node));
+    }
+
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
+        super::body::paint(&self.inner, cx, bounds, state);
+        super::header::paint(&self.inner, cx, state);
+    }
+
+    fn paint_overlay(&self, cx: &mut PaintCx<'_>, _: Rect, state: NodeFlags) {
+        super::body::paint_overlay(&self.inner, cx, state);
+        for plugin in &self.plugins {
+            plugin.paint(&self.inner, cx);
+        }
+    }
+
+    fn event(&mut self, cx: &mut Cx<'_>, event: &Event, _: Rect, state: NodeFlags) -> Propagation {
+        if matches!(event, Event::PendingChange) {
+            for plugin in &mut self.plugins {
+                if plugin.has_pending() {
+                    plugin.pending(&mut self.inner, cx);
+                }
+            }
+            return Propagation::Stop;
+        }
+        for plugin in &mut self.plugins {
+            if let Some(result) = plugin.event(&mut self.inner, cx, event, state) {
+                return result;
+            }
+        }
+        if self.scrollbars(cx, event) {
+            return Propagation::Stop;
+        }
+        if let Some(result) = self.wheel(cx, event) {
+            return result;
+        }
+        if let Some(result) = super::header::event(&mut self.inner, cx, event) {
+            return result;
+        }
+        match event {
+            Event::KeyDown { key, modifiers } => {
+                super::keyboard::key(self, cx, *key, *modifiers, state)
+            }
+            _ => super::body::event(self, cx, event),
+        }
+    }
+
+    #[cfg(feature = "a11y")]
+    fn accessibility(&self, _: Rect, _: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+        Some(super::semantics::grid(&self.inner))
+    }
+
+    #[cfg(feature = "a11y")]
+    fn semantic_children(&self, _: Rect) -> Vec<sagui_core::tree::SemanticChild> {
+        let mut nodes = super::semantics::children(&self.inner);
+        for plugin in &self.plugins {
+            plugin.semantics(&self.inner, &mut nodes);
+        }
+        nodes
+    }
+
+    #[cfg(feature = "a11y")]
+    fn on_child_action(
+        &mut self,
+        cx: &mut Cx<'_>,
+        key: &str,
+        action: sagui_core::accesskit::Action,
+    ) {
+        super::semantics::action(self, cx, key, action);
+    }
+
+    #[cfg(feature = "a11y")]
+    fn find_virtual_items(&self, role: sagui_core::accesskit::Role, name: &str) -> Vec<usize> {
+        super::semantics::find(&self.inner, role, name)
+    }
+
+    #[cfg(feature = "a11y")]
+    fn reveal_virtual_item(&mut self, line: usize) {
+        self.inner.core.ensure_line(line);
+    }
+}

@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 61/126 tasks. 0.4.1: 16/16, 0.5.0: 45/110 |
+| Progress | 79/126 tasks. 0.4.1: 16/16, 0.5.0: 63/110 |
 | Next action | In parallel worktrees `.claude/worktrees/w-*`: controls (V01 V02 V08 I10-I12), inputs (V03 I01-I03 I05 I06 I13 I14), surfaces (V04 V06 V07 V09 V11 M06), table (T01-T18), tree (L01-L04), list (L05-L07). Then select (O), dates (I07-I09), drag and drop (M01-M04), V12, M05, M07-M09, E |
-| Last verified task | I12 |
+| Last verified task | T16 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -48,6 +48,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24 / 0.5.0 | L05 L07 | virtual_rows.rs, list.rs, virtual_list.rs, tests/list.rs (17 tests). 100,000 custom rows build only what is in sight and an idle list does no work. Pictures checked in both modes. | L06: tables and trees. V05: table and tree rows. C09: table and tree. |
 | 2026-12-24 / 0.5.0 | V03 V04 V07 V09 I01 I02 I03 I05 I06 I13 I14 M06 | tests/surfaces.rs (16), tests/inputs.rs, form::forwarding. Pictures checked against the mockups in Indigo light and dark and Windows. One merge (surfaces) was committed while its gate had failed; 4ad5d59 fixed it and the gate script now returns an error. | Corrections in progress: menu highlight in dark, one tooltip in core, navigation keyboard, invalid focus ring, wrapping by default. V06: calendar. |
 | 2026-12-24 / 0.5.0 | V01 V02 V08 I11 I12 | tests/controls.rs. Segments and latched buttons are neutral after review; purple marks state only. Invalid choice controls colour their own box. | I10: colour picker, with the date work. |
+| 2026-12-24 / 0.5.0 | L01 L02 L03 L04 L06 T01 T03 T04 T05 T06 T07 T08 T09 T11 T12 T14 T15 T16 | tests/checkable_tree.rs, tests/list.rs, tests/table.rs. 649 tests pass on be4f269. | Held open: T02 touch scrolling test and last row under the scrollbar, T10 auto_width test, T13 thousands separators, T17 custom failed view test, T18 timings, V05 tree line gap before the checkbox. |
 
 ## Decisions already made
 
@@ -305,33 +306,33 @@ table(orders, |o| o.id)
     .flex(1)
 ```
 
-- [ ] **T01** Replace the chain of methods that change "the previous column", and panic when there is none, with a `Column` value. Test the API on the data table example and one real screen. Column titles accept translated and changing text. Today they are fixed.
+- [x] **T01** Replace the chain of methods that change "the previous column", and panic when there is none, with a `Column` value. Test the API on the data table example and one real screen. Column titles accept translated and changing text. Today they are fixed.
 - [ ] **T02** Scroll horizontally when columns do not fit, with wheel, touch, keyboard and scrollbar. Today extra columns are cut off and unreachable. Keep header and body aligned.
-- [ ] **T03** Keep cell views alive when the data changes, using D04. Today any change to the items rebuilds every visible custom cell, so an input inside a cell loses its focus and caret. Update cells in place, by key.
-- [ ] **T04** Make editing a cell a real feature: start with Enter, F2 or a double click, commit, cancel, validate, and move with Tab. Any input widget can be the editor.
-- [ ] **T05** Expose sort, column widths, order and visibility as state the app can read, set and save. Sorting by several columns uses Shift.
-- [ ] **T06** On top of D02, support data that is sorted, filtered and paged elsewhere. The table asks for a range with the current sort and filter. Rows not loaded yet show a placeholder. The total may be unknown.
-- [ ] **T07** On top of D03, keep selection for rows that are not loaded. Today a key missing from the items is removed from the selection. Define "all matching rows" separately from "all loaded rows".
-- [ ] **T08** Add the checkbox column with a mixed state in the header, Ctrl+A, clear, and ranges.
-- [ ] **T09** Add `.on_activate` for double click and Enter, a context menu per row that knows its key, and disabled rows.
+- [x] **T03** Keep cell views alive when the data changes, using D04. Today any change to the items rebuilds every visible custom cell, so an input inside a cell loses its focus and caret. Update cells in place, by key.
+- [x] **T04** Make editing a cell a real feature: start with Enter, F2 or a double click, commit, cancel, validate, and move with Tab. Any input widget can be the editor.
+- [x] **T05** Expose sort, column widths, order and visibility as state the app can read, set and save. Sorting by several columns uses Shift.
+- [x] **T06** On top of D02, support data that is sorted, filtered and paged elsewhere. The table asks for a range with the current sort and filter. Rows not loaded yet show a placeholder. The total may be unknown.
+- [x] **T07** On top of D03, keep selection for rows that are not loaded. Today a key missing from the items is removed from the selection. Define "all matching rows" separately from "all loaded rows".
+- [x] **T08** Add the checkbox column with a mixed state in the header, Ctrl+A, clear, and ranges.
+- [x] **T09** Add `.on_activate` for double click and Enter, a context menu per row that knows its key, and disabled rows.
 - [ ] **T10** Column sizing: fixed, flexible, minimum, maximum and fit to content by double-clicking the divider.
-- [ ] **T11** Drag to reorder columns, which the old `grid_view` has and `table` lost, and hide them from a header menu. Provide keyboard equivalents.
-- [ ] **T12** Pin columns to the left or right, and keep the header visible.
+- [x] **T11** Drag to reorder columns, which the old `grid_view` has and `table` lost, and hide them from a header menu. Provide keyboard equivalents.
+- [x] **T12** Pin columns to the left or right, and keep the header visible.
 - [ ] **T13** Alignment, number and date formatting, ellipsis with the full text in a tooltip, and wrapped text.
-- [ ] **T14** Rows of different heights and expandable detail rows, still building only visible rows and keeping the scroll position steady.
-- [ ] **T15** Group rows with collapsible headers and totals, and add a footer with column totals.
-- [ ] **T16** Move by cell with the arrow keys, enter interactive cells with Enter, and copy the selection as text that spreadsheets accept.
+- [x] **T14** Rows of different heights and expandable detail rows, still building only visible rows and keeping the scroll position steady.
+- [x] **T15** Group rows with collapsible headers and totals, and add a footer with column totals.
+- [x] **T16** Move by cell with the arrow keys, enter interactive cells with Enter, and copy the selection as text that spreadsheets accept.
 - [ ] **T17** Add slots for empty, loading and error states.
 - [ ] **T18** Report sort direction, row and column positions and totals to accessibility. Test 100,000 rows and 50 columns for scrolling, sorting, selecting and changing one item. A one-item change must not rebuild the whole order without need.
 
 ### Tree and list
 
-- [ ] **L01** Add `Tree::filter(…)`. Checks outside the filter survive, parents show their true state, and matching branches open temporarily. Today checks whose keys leave the source are dropped.
-- [ ] **L02** Let the application supply check states, including mixed, when it controls the rules.
-- [ ] **L03** Add `.on_activate(key)`, and an option for a click on the label to toggle the check.
-- [ ] **L04** Choose what happens to the scroll position when the source is replaced: keep it for live updates or go to the top for a new search. Add multiple selection.
+- [x] **L01** Add `Tree::filter(…)`. Checks outside the filter survive, parents show their true state, and matching branches open temporarily. Today checks whose keys leave the source are dropped.
+- [x] **L02** Let the application supply check states, including mixed, when it controls the rules.
+- [x] **L03** Add `.on_activate(key)`, and an option for a click on the label to toggle the check.
+- [x] **L04** Choose what happens to the scroll position when the source is replaced: keep it for live updates or go to the top for a new search. Add multiple selection.
 - [x] **L05** Give `list` rows of different heights, sticky groups and separators.
-- [ ] **L06** Use the shared remote loading, empty and error states from D02 in lists and trees.
+- [x] **L06** Use the shared remote loading, empty and error states from D02 in lists and trees.
 - [x] **L07** Offer the virtual scrolling engine publicly, for vertical, horizontal and grid layouts of any view. Today `for_each` builds every item, however many there are.
 
 ### Drag, drop and commands
