@@ -1,18 +1,14 @@
 //! The rows: how they are painted and what the pointer does with them.
 use super::column::Kind;
-use super::grid::{At, DETAIL, Hover, Inner, Line, Shown, TableWidget, Total};
+use super::grid::{At, DETAIL, Hover, Inner, Line, SEMIBOLD, Shown, TableWidget, Total};
 use super::header::text_x;
 use crate::CheckState;
 use sagui_core::{
     event::{Event, Modifiers, MouseButton, Propagation},
     geometry::{Point, Rect},
     render::PaintCx,
-    style::{FontSpec, FontWeight},
     tree::{Cx, NodeFlags},
 };
-
-const SEMIBOLD: FontSpec =
-    FontSpec::new(sagui_core::style::FontFamily::System, FontWeight::Semibold);
 
 pub(crate) fn paint(table: &Inner, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
     let theme = cx.theme();
