@@ -3,8 +3,115 @@ use super::Rows;
 use sagui_core::reactive::Binding;
 use std::{collections::HashSet, hash::Hash};
 
+/// What `selected_many` of [`list`](crate::list), [`table`](crate::table) and
+/// [`tree`](crate::tree) can be bound to: a `Vec`, which keeps the keys in the
+/// order they were chosen, or a `HashSet`.
+pub trait SelectedKeys<K: 'static>: sealed::Keys<K> {}
+impl<K: 'static> SelectedKeys<K> for Vec<K> {}
+impl<K: 'static> SelectedKeys<K> for HashSet<K> {}
+
+pub(crate) mod sealed {
+    use super::{Binding, Hash, HashSet, Many, Selection};
+    pub trait Keys<K: 'static>: Sized + 'static {
+        fn selection(value: Binding<Self>) -> Selection<K>;
+        /// For the tree, which links only the kind of collection in use.
+        fn many(value: Binding<Self>) -> Box<dyn Many<K>>
+        where
+            K: Clone + Eq + Hash;
+    }
+    impl<K: 'static> Keys<K> for Vec<K> {
+        fn selection(value: Binding<Self>) -> Selection<K> {
+            Selection::Ordered(value)
+        }
+        fn many(value: Binding<Self>) -> Box<dyn Many<K>>
+        where
+            K: Clone + Eq + Hash,
+        {
+            Box::new(value)
+        }
+    }
+    impl<K: 'static> Keys<K> for HashSet<K> {
+        fn selection(value: Binding<Self>) -> Selection<K> {
+            Selection::Set(value)
+        }
+        fn many(value: Binding<Self>) -> Box<dyn Many<K>>
+        where
+            K: Clone + Eq + Hash,
+        {
+            Box::new(value)
+        }
+    }
+}
+
+/// A collection of chosen keys, whichever kind it is.
+pub trait Many<K> {
+    /// Reads it, so that a tracked caller wakes when it changes.
+    fn touch(&self);
+    fn contains(&self, key: &K) -> bool;
+    /// Drops the keys `keep` rejects, writing only when there are any.
+    fn retain(&self, keep: &dyn Fn(&K) -> bool);
+    /// A click on `key`: added or removed with `toggle`, together with `range`
+    /// when one is given.
+    fn choose(&self, key: &K, toggle: bool, range: Option<&mut dyn Iterator<Item = K>>);
+}
+
+impl<K: Clone + Eq + Hash + 'static> Many<K> for Binding<HashSet<K>> {
+    fn touch(&self) {
+        self.with(|_| {});
+    }
+    fn contains(&self, key: &K) -> bool {
+        self.with(|set| set.contains(key))
+    }
+    fn retain(&self, keep: &dyn Fn(&K) -> bool) {
+        if self.with(|set| set.iter().any(|k| !keep(k))) {
+            self.update(|set| set.retain(|k| keep(k)));
+        }
+    }
+    fn choose(&self, key: &K, toggle: bool, range: Option<&mut dyn Iterator<Item = K>>) {
+        self.update(|set| {
+            if !toggle {
+                set.clear();
+            }
+            if let Some(range) = range {
+                set.extend(range);
+            } else if !set.remove(key) {
+                set.insert(key.clone());
+            }
+        });
+    }
+}
+
+impl<K: Clone + Eq + Hash + 'static> Many<K> for Binding<Vec<K>> {
+    fn touch(&self) {
+        self.with(|_| {});
+    }
+    fn contains(&self, key: &K) -> bool {
+        self.with(|keys| keys.contains(key))
+    }
+    fn retain(&self, keep: &dyn Fn(&K) -> bool) {
+        if self.with(|keys| keys.iter().any(|k| !keep(k))) {
+            self.update(|keys| keys.retain(|k| keep(k)));
+        }
+    }
+    fn choose(&self, key: &K, toggle: bool, range: Option<&mut dyn Iterator<Item = K>>) {
+        self.update(|keys| {
+            if !toggle {
+                keys.clear();
+            }
+            if let Some(range) = range {
+                let mut have: HashSet<K> = keys.iter().cloned().collect();
+                keys.extend(range.filter(|k| have.insert(k.clone())));
+            } else if let Some(at) = keys.iter().position(|k| k == key) {
+                keys.remove(at);
+            } else {
+                keys.push(key.clone());
+            }
+        });
+    }
+}
+
 /// The model a selection writes to.
-pub(crate) enum Selection<K: 'static> {
+pub enum Selection<K: 'static> {
     Single(Binding<Option<K>>),
     /// Several, in the order they were chosen.
     Ordered(Binding<Vec<K>>),
@@ -166,20 +273,25 @@ impl<K: Clone + Eq + Hash + 'static> Selector<K> {
     /// Do not call it for a remote source, or for a widget that keeps missing
     /// keys.
     pub fn prune(&self, rows: &Rows<'_, impl Sized, K>) {
+        self.retain(|k| rows.contains(k));
+    }
+
+    /// Drops the keys `keep` rejects, writing only when there are any.
+    pub fn retain(&self, keep: impl Fn(&K) -> bool) {
         match &self.selection {
             Selection::Single(value) => {
-                if value.with(|v| v.as_ref().is_some_and(|k| !rows.contains(k))) {
+                if value.with(|v| v.as_ref().is_some_and(|k| !keep(k))) {
                     value.set(None);
                 }
             }
             Selection::Ordered(value) => {
-                if value.with(|v| v.iter().any(|k| !rows.contains(k))) {
-                    value.update(|v| v.retain(|k| rows.contains(k)));
+                if value.with(|v| v.iter().any(|k| !keep(k))) {
+                    value.update(|v| v.retain(|k| keep(k)));
                 }
             }
             Selection::Set(value) => {
-                if value.with(|v| v.iter().any(|k| !rows.contains(k))) {
-                    value.update(|v| v.retain(|k| rows.contains(k)));
+                if value.with(|v| v.iter().any(|k| !keep(k))) {
+                    value.update(|v| v.retain(|k| keep(k)));
                 }
             }
         }
