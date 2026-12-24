@@ -1010,6 +1010,10 @@ fn around_keyboard() {
 }
 
 fn around_accessibility() {
+    // Work in progress says so, with what it is doing.
+    let ui = mount(|| busy_indicator(true, label("Page")).message("Loading"));
+    let busy = get(&ui, Role::Group, "Loading");
+    assert!(busy.is_busy() && busy.live().is_some());
     let log = Log::default();
     let mut ui = around(&log);
     named("containers", &ui);
@@ -1082,6 +1086,22 @@ fn tabs_keyboard() {
     expect_focus(&ui, Role::Tab, "Two");
     key(&mut ui, Key::Left);
     walk("tabs", &mut tabbed(signal(0)));
+    let moves = Log::default();
+    let log = moves.clone();
+    let mut ui = mount(move || {
+        keyed_tabs(
+            signal(rows()),
+            signal(Some("One".to_owned())),
+            |s| s.clone(),
+            |s| s.clone(),
+            |s| label(s.clone()),
+        )
+        .on_reorder(move |m: Reorder<String>| log.say(m.target))
+        .frame_height(120.0)
+    });
+    tab_to(&mut ui, Role::Tab, "One");
+    ui.press_key(Key::PageDown, Modifiers::CTRL | Modifiers::SHIFT);
+    assert_eq!(moves.take(), ["Two"]);
 }
 
 fn tabs_accessibility() {
@@ -1404,6 +1424,20 @@ fn list_keyboard() {
     keys(&mut ui, &[Key::Down, Key::Down]);
     assert!(pick.get().is_some());
     walk("list", &mut listed(signal(None)));
+    // Reordering: Alt and the arrows.
+    let moves = Log::default();
+    let log = moves.clone();
+    let mut ui = mount(move || {
+        list(signal(rows()), |s| s.clone())
+            .format_label(String::clone)
+            .on_reorder(move |m: Reorder<String>| log.say(m.target))
+            .frame_height(120.0)
+            .accessible_label("Rows")
+    });
+    tab_to(&mut ui, Role::ListBox, "Rows");
+    key(&mut ui, Key::Home);
+    ui.press_key(Key::Down, Modifiers::ALT);
+    assert_eq!(moves.take(), ["Two"]);
 }
 
 fn list_accessibility() {
@@ -1460,6 +1494,46 @@ fn table_keyboard() {
     keys(&mut ui, &[Key::Down, Key::Down]);
     assert!(pick.get().is_some());
     walk("table", &mut tabled(signal(None)));
+    let moves = Log::default();
+    let log = moves.clone();
+    let mut ui = mount(move || {
+        table(signal(rows()), |s| s.clone())
+            .columns([
+                Column::text("Name", |s: &String| s).sortable(true),
+                Column::text("Again", |s: &String| s),
+            ])
+            .on_reorder(move |m: Reorder<String>| log.say(m.target))
+            // Moving a column is part of this.
+            .configurable_columns()
+            .frame_height(160.0)
+            .accessible_label("Table")
+    });
+    tab_to(&mut ui, Role::Grid, "Table");
+    key(&mut ui, Key::Home);
+    ui.press_key(Key::Down, Modifiers::ALT);
+    assert_eq!(moves.take(), ["Two"], "a row moves");
+    // Up from the first row is the header: sort, resize, move a column.
+    keys(&mut ui, &[Key::Home, Key::Up]);
+    key(&mut ui, Key::Enter);
+    assert!(
+        get(&ui, Role::ColumnHeader, "Name")
+            .sort_direction()
+            .is_some(),
+        "sorted"
+    );
+    let width = |ui: &TestApp| {
+        get(ui, Role::ColumnHeader, "Name")
+            .bounds()
+            .unwrap()
+            .width()
+    };
+    let before = width(&ui);
+    shift(&mut ui, Key::Right);
+    assert!(width(&ui) > before, "resized");
+    let left = |ui: &TestApp| get(ui, Role::ColumnHeader, "Name").bounds().unwrap().x0;
+    let first = left(&ui);
+    ui.press_key(Key::Right, Modifiers::CTRL);
+    assert!(left(&ui) > first, "the column did not move");
 }
 
 fn table_accessibility() {
@@ -1490,6 +1564,18 @@ fn tree_keyboard() {
     key(&mut ui, Key::Enter);
     assert_eq!(pick.get().as_deref(), Some("Two"));
     walk("tree", &mut treed(signal(None)));
+    let moves = Log::default();
+    let log = moves.clone();
+    let mut ui = mount(move || {
+        tree(signal(rows()), |s| s.clone())
+            .format_label(String::clone)
+            .on_reorder(move |m: Reorder<String>| log.say(m.target))
+            .frame_height(120.0)
+            .accessible_label("Folders")
+    });
+    tab_to(&mut ui, Role::TreeItem, "One");
+    ui.press_key(Key::Down, Modifiers::ALT);
+    assert_eq!(moves.take(), ["Two"]);
 }
 
 fn tree_accessibility() {
@@ -1537,7 +1623,7 @@ table_of_controls! {
     breadcrumbs_keyboard, breadcrumbs_accessibility: "breadcrumbs" "crumb";
     expander_keyboard, expander_accessibility: "expander";
     splitters_keyboard, splitters_accessibility: "hsplitter" "vsplitter";
-    menu_bar_keyboard, menu_bar_accessibility: "menu_bar";
+    menu_bar_keyboard, menu_bar_accessibility: "menu_bar" "menu_item";
     context_menu_keyboard, context_menu_accessibility: "context_menu";
     popup_keyboard, popup_accessibility: "popup";
     dialog_keyboard, dialog_accessibility: "dialog" "dialog_buttons";
@@ -1548,7 +1634,7 @@ table_of_controls! {
     around_keyboard, around_accessibility:
         "tool_bar" "empty_state" "busy_indicator" "drop_zone" "card" "group_box";
     navigation_keyboard, navigation_accessibility: "navigation_view" "nav_item";
-    tabs_keyboard, tabs_accessibility: "tab_control" "tab_item";
+    tabs_keyboard, tabs_accessibility: "tab_control" "tab_item" "keyed_tabs";
     fields_keyboard, fields_accessibility:
         "numeric_up_down" "text_box" "password_box" "multi_line_text_box";
     form_keyboard, form_accessibility:
@@ -1630,6 +1716,8 @@ const NOT_DRIVEN: &[(&str, &str)] = &[
     ("breakpoints", "layout"),
     ("show", "composition"),
     ("either", "composition"),
+    ("switch", "composition"),
+    ("when", "composition"),
     ("dyn_view", "composition"),
     ("for_each", "composition"),
     ("for_each_keyed", "composition"),
@@ -1643,22 +1731,35 @@ const NOT_DRIVEN: &[(&str, &str)] = &[
     ("tokenize", "a helper"),
 ];
 
-/// Every lower case name in the `pub use` lines of the widgets crate.
+/// Every lower case name that the widgets crate exports from its root, and that
+/// the facade takes from a module of it.
 fn exported() -> Vec<String> {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../sagui-widgets/src/lib.rs");
-    let source = std::fs::read_to_string(path).unwrap();
+    let read = |path: &str| {
+        let path = format!("{}/{path}", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read_to_string(path).unwrap()
+    };
+    let widgets = read("../sagui-widgets/src/lib.rs");
+    let facade = read("src/lib.rs");
+    let ours = widgets
+        .split(';')
+        .filter_map(|s| s.split_once("\npub use ").map(|(_, body)| body));
+    let theirs = facade.split(';').filter_map(|s| {
+        s.split_once("pub use sagui_widgets::")
+            .map(|(_, body)| body)
+    });
     let mut found = Vec::new();
-    for statement in source.split(';') {
-        let Some(at) = statement.find("\npub use ") else {
-            continue;
-        };
-        let body = &statement[at + 9..];
+    for body in ours.chain(theirs) {
         let inner = match (body.find('{'), body.rfind('}')) {
             (Some(a), Some(b)) => &body[a + 1..b],
             _ => body,
         };
         for name in inner.split(',') {
-            let name = name.trim().rsplit("::").next().unwrap_or("");
+            let name = name.trim();
+            // `layers as stack` is still layers.
+            let name = name.split(" as ").next().unwrap_or("");
+            // A group inside a group leaves a brace on its first and last name.
+            let name = name.rsplit("::").next().unwrap_or("");
+            let name = name.trim_matches(['{', '}']).trim();
             if name.starts_with(|c: char| c.is_ascii_lowercase()) {
                 found.push(name.to_owned());
             }
