@@ -32,5 +32,6 @@ kurbo.workspace = true
 rustc-hash.workspace = true
 slotmap.workspace = true
 smallvec.workspace = true
+unicode-segmentation.workspace = true
 web-time.workspace = true
 accesskit = { workspace = true, optional = true }

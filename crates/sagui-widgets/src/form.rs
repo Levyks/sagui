@@ -1127,28 +1127,16 @@ fn worded(locale: Option<&Localization>, error: &ValidationError) -> String {
     }
 }
 
-/// Splits `text` at spaces so every line is at most `width` wide, when its
-/// words allow that.
+/// Splits `text` so every line is at most `width` wide.
 fn wrap(text: &str, width: f64, measure: impl Fn(&str) -> f64) -> Vec<String> {
     if measure(text) <= width {
         return vec![text.to_owned()];
     }
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    for word in text.split_whitespace() {
-        let candidate = if line.is_empty() {
-            word.to_owned()
-        } else {
-            format!("{line} {word}")
-        };
-        if !line.is_empty() && measure(&candidate) > width {
-            lines.push(std::mem::replace(&mut line, word.to_owned()));
-        } else {
-            line = candidate;
-        }
-    }
-    lines.push(line);
-    lines
+    let joined = crate::rich_text::collapsed(text);
+    sagui_core::line_break::wrap(&joined, true, |s| measure(s) <= width)
+        .into_iter()
+        .map(|r| joined[r].to_string())
+        .collect()
 }
 
 impl<I: Widget + ?Sized> InputControl<I> {
@@ -1840,5 +1828,17 @@ mod forwarding {
         assert_eq!(control.tick(Duration::ZERO), (true, true));
         control.set_sensitive_redaction(true);
         assert!(control.inner.redacted);
+    }
+}
+
+#[cfg(test)]
+mod wrapping {
+    #[test]
+    fn a_hint_breaks_a_path_at_its_slashes() {
+        let by_chars = |s: &str| s.chars().count() as f64;
+        assert_eq!(
+            super::wrap("put it in C:/Users/maria", 10.0, by_chars),
+            ["put it in", "C:/Users/", "maria"]
+        );
     }
 }

@@ -380,34 +380,12 @@ struct BubbleWidget {
     lines: Vec<String>,
 }
 
-/// Breaks `text` into lines no wider than `width`, between words where it can.
+/// Breaks `text` into lines no wider than `width`, where [`crate::line_break`] allows.
 fn wrap(text: &str, width: f64, measure: impl Fn(&str) -> f64) -> Vec<String> {
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
-        let mut line = String::new();
-        for word in paragraph.split_inclusive(' ') {
-            let fits = |line: &str| measure(line.trim_end()) <= width;
-            let before = line.len();
-            line.push_str(word);
-            if fits(&line) {
-                continue;
-            }
-            line.truncate(before);
-            if !line.is_empty() {
-                lines.push(line.trim_end().to_string());
-                line.clear();
-            }
-            // A word longer than a line, or a script without spaces.
-            for c in word.chars() {
-                line.push(c);
-                if !fits(&line) && line.chars().count() > 1 {
-                    line.pop();
-                    lines.push(std::mem::take(&mut line));
-                    line.push(c);
-                }
-            }
-        }
-        lines.push(line.trim_end().to_string());
+        let ranges = crate::line_break::wrap(paragraph, true, |s| measure(s) <= width);
+        lines.extend(ranges.into_iter().map(|r| paragraph[r].to_string()));
     }
     lines
 }
@@ -512,6 +490,19 @@ impl Widget for BubbleWidget {
 #[cfg(test)]
 mod tests {
     use super::wrap;
+
+    #[test]
+    fn paths_and_chinese_break_in_a_tooltip_as_elsewhere() {
+        let by_chars = |s: &str| s.chars().count() as f64;
+        assert_eq!(
+            wrap("see C:/Users/maria", 10.0, by_chars),
+            ["see", "C:/Users/", "maria"]
+        );
+        assert_eq!(
+            wrap("Name 漢字漢字漢字", 8.0, by_chars),
+            ["Name 漢字漢", "字漢字"]
+        );
+    }
 
     #[test]
     fn text_wraps_between_words_and_inside_words_that_do_not_fit() {

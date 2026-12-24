@@ -8,6 +8,7 @@ use sagui_core::color::Color;
 use sagui_core::event::{Event, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
+use sagui_core::line_break::{self, LineBreaks, is_break_space, largest_fit};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
 use sagui_core::style::{FontFamily, FontSpec, FontWeight};
@@ -15,6 +16,8 @@ use sagui_core::tree::{
     CursorType, Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget,
 };
 use smallvec::SmallVec;
+use std::cell::RefCell;
+use std::ops::Range;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextWrapping {
@@ -226,34 +229,9 @@ fn parse_mnemonic(input: &str) -> (String, Option<usize>) {
 /// at exactly its own desired width is not wrapped or trimmed by rounding errors.
 const FIT_TOLERANCE: f64 = 0.01;
 
-/// Largest `n` in `0..=count` for which `fits(n)` holds (`fits` must be monotone).
-///
-/// Gallops outwards from `guess` instead of bisecting the whole range, so a probe is never
-/// much longer than the answer and breaking a long text stays linear overall.
-fn largest_fit(count: usize, guess: usize, fits: impl Fn(usize) -> bool) -> usize {
-    let (mut lo, mut hi) = (0, count + 1);
-    let mut probe = guess.max(1);
-    while lo + 1 < hi {
-        // Until something overflows, `hi` is only the end of the text: keep doubling.
-        let n = probe.clamp(lo + 1, hi - 1);
-        if fits(n) {
-            lo = n;
-        } else {
-            hi = n;
-        }
-        probe = if hi > count { lo * 2 } else { (lo + hi) / 2 };
-    }
-    lo
-}
-
-/// Byte offset of the end of every char of `text`.
-fn char_ends(text: &str) -> Vec<usize> {
-    text.char_indices().map(|(i, c)| i + c.len_utf8()).collect()
-}
-
 /// Splits `text` into lines no wider than `max_width` according to `measure`, which returns
 /// the width of a string in the font it is painted with.
-fn wrap_lines(
+pub(crate) fn wrap_lines(
     text: &str,
     max_width: f64,
     wrapping: TextWrapping,
@@ -263,60 +241,33 @@ fn wrap_lines(
         return text.lines().map(ToString::to_string).collect();
     }
     let fits = |s: &str| measure(s) <= max_width + FIT_TOLERANCE;
+    let split = wrapping == TextWrapping::Wrap;
     let mut lines = Vec::new();
-    // The previous line's length is a good first guess for the next one.
-    let (mut words_guess, mut chars_guess) = (8, 16);
     for para in text.split('\n') {
-        // Runs of whitespace collapse to one space; `words` are byte ranges of `joined`.
-        let mut joined = String::with_capacity(para.len());
-        let mut words = Vec::new();
-        for word in para.split_whitespace() {
+        let joined = collapsed(para);
+        let ranges = line_break::wrap(&joined, split, fits);
+        lines.extend(ranges.into_iter().map(|r| joined[r].to_string()));
+    }
+    lines
+}
+
+/// `text` with each run of the spaces that may break made one space, and none at the ends.
+pub(crate) fn collapsed(text: &str) -> String {
+    let mut joined = String::with_capacity(text.len());
+    for word in text.split(line_break::is_break_space) {
+        if !word.is_empty() {
             if !joined.is_empty() {
                 joined.push(' ');
             }
-            let start = joined.len();
             joined.push_str(word);
-            words.push(start..joined.len());
-        }
-
-        if words.is_empty() {
-            lines.push(String::new());
-        }
-        let mut next = 0;
-        while next < words.len() {
-            let start = words[next].start;
-            let count = largest_fit(words.len() - next, words_guess, |n| {
-                fits(&joined[start..words[next + n - 1].end])
-            });
-            let word = &joined[words[next].clone()];
-            if count == 0 && wrapping == TextWrapping::Wrap && word.chars().nth(1).is_some() {
-                // Too long for a line: it fills lines of its own, and what is left of it
-                // is laid out like a word that starts the next.
-                let ends = char_ends(word);
-                let (mut done, mut from) = (0, 0);
-                loop {
-                    let n = largest_fit(ends.len() - done, chars_guess, |n| {
-                        fits(&word[from..ends[done + n - 1]])
-                    })
-                    .max(1);
-                    chars_guess = n;
-                    done += n;
-                    if done == ends.len() {
-                        break;
-                    }
-                    lines.push(word[from..ends[done - 1]].to_string());
-                    from = ends[done - 1];
-                }
-                words[next].start += from;
-                continue;
-            }
-            let count = count.max(1);
-            words_guess = count;
-            lines.push(joined[start..words[next + count - 1].end].to_string());
-            next += count;
         }
     }
-    lines
+    joined
+}
+
+/// Byte offset of the end of every char of `text`.
+fn char_ends(text: &str) -> Vec<usize> {
+    text.char_indices().map(|(i, c)| i + c.len_utf8()).collect()
 }
 
 /// Ellipsizes `line` so that it is no wider than `max_width` according to `measure`.
@@ -774,7 +725,8 @@ struct MarkupTextBlockWidget {
     runs: Vec<Run>,
     font_size: f64,
     layout_changed: bool,
-    run_rects: Vec<(usize, Rect)>,
+    /// The pieces drawn: the run, the bytes of its text, and where.
+    run_rects: Vec<(usize, Range<usize>, Rect)>,
     /// How far down each run is drawn to reach the shared baseline.
     drops: Vec<f64>,
 }
@@ -842,7 +794,7 @@ impl Widget for MarkupTextBlockWidget {
         }
         let line_h = self.font_size * 1.4;
         let max_w = (constraints.max.width - self.padding.x_value()).max(0.0);
-        let mut x = 0.0_f64;
+        let mut x;
         let mut y = 0.0_f64;
         let mut used_w = 0.0_f64;
         self.run_rects.clear();
@@ -859,20 +811,68 @@ impl Widget for MarkupTextBlockWidget {
             .map(|own| own.map_or(0.0, |own| shared - own))
             .collect();
 
-        for (idx, run) in self.runs.iter().enumerate() {
-            let sz = cx.measure_text_styled(&run.text, self.font_size, &run.font);
-            let lean = overhang(&run.font, self.font_size);
-            if x > 0.0 && x + sz.width + lean > max_w {
-                x = 0.0;
+        // The runs are one text to wrap: a line may end inside a run, and not just
+        // anywhere between two.
+        let text: String = self.runs.iter().map(|run| run.text.as_str()).collect();
+        let bytes: Vec<usize> = text
+            .char_indices()
+            .map(|(i, _)| i)
+            .chain([text.len()])
+            .collect();
+        let chars = bytes.len() - 1;
+        let breaks = LineBreaks::new(&text);
+        // What each run has of the bytes `from..to` of the whole text.
+        let pieces = |from: usize, to: usize| {
+            let mut at = 0;
+            self.runs.iter().enumerate().filter_map(move |(idx, run)| {
+                let start = at;
+                at += run.text.len();
+                let (a, b) = (from.max(start), to.min(at));
+                (a < b).then(|| (idx, a - start..b - start))
+            })
+        };
+        let (mut start, mut guess) = (0, 16);
+        while start < chars {
+            let width = |end: usize| {
+                let line = text[bytes[start]..bytes[end]].trim_end_matches(is_break_space);
+                let mut width = 0.0;
+                let mut lean = 0.0;
+                for (idx, range) in pieces(bytes[start], bytes[start] + line.len()) {
+                    let run = &self.runs[idx];
+                    width += cx
+                        .measure_text_styled(&run.text[range], self.font_size, &run.font)
+                        .width;
+                    lean = overhang(&run.font, self.font_size);
+                }
+                width + lean
+            };
+            // Measuring needs `cx`, which `largest_fit` cannot borrow mutably.
+            let width = RefCell::new(width);
+            let fit = start
+                + largest_fit(chars - start, guess, |n| {
+                    (width.borrow_mut())(start + n) <= max_w
+                });
+            let end = breaks.end(start, fit, true);
+            let last = end == chars;
+            x = 0.0;
+            for (idx, range) in pieces(bytes[start], bytes[end]) {
+                let run = &self.runs[idx];
+                let sz =
+                    cx.measure_text_styled(&run.text[range.clone()], self.font_size, &run.font);
+                let origin = Point::new(self.padding.x0 + x, self.padding.y0 + y);
+                self.run_rects.push((
+                    idx,
+                    range,
+                    Rect::from_origin_size(origin, Size::new(sz.width, line_h)),
+                ));
+                x += sz.width;
+                used_w = used_w.max(x + overhang(&run.font, self.font_size));
+            }
+            if !last {
                 y += line_h;
             }
-            let origin = Point::new(self.padding.x0 + x, self.padding.y0 + y);
-            self.run_rects.push((
-                idx,
-                Rect::from_origin_size(origin, Size::new(sz.width, line_h)),
-            ));
-            x += sz.width;
-            used_w = used_w.max(x + lean);
+            guess = end - start;
+            start = end;
         }
         constraints.constrain(Size::new(
             used_w + self.padding.x_value(),
@@ -891,7 +891,7 @@ impl Widget for MarkupTextBlockWidget {
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = *cx.theme();
-        for &(idx, rel) in &self.run_rects {
+        for &(idx, ref range, rel) in &self.run_rects {
             let run = &self.runs[idx];
             let pos = Point::new(bounds.x0 + rel.x0, bounds.y0 + rel.y0);
             let col = run.color.unwrap_or_else(|| {
@@ -903,7 +903,7 @@ impl Widget for MarkupTextBlockWidget {
             });
             let drop = self.drops.get(idx).copied().unwrap_or(0.0);
             cx.draw_text_styled(
-                run.text.clone(),
+                run.text[range.clone()].to_string(),
                 Point::new(pos.x, pos.y + drop),
                 self.font_size,
                 run.font.clone(),
@@ -944,7 +944,7 @@ impl Widget for MarkupTextBlockWidget {
         } = *event
         {
             let local = Point::new(pos.x - bounds.x0, pos.y - bounds.y0);
-            for &(idx, rel) in &self.run_rects {
+            for &(idx, _, rel) in &self.run_rects {
                 if rel.contains(local)
                     && let Some(cb) = self.runs[idx].on_click.as_mut()
                 {
@@ -961,6 +961,7 @@ impl Widget for MarkupTextBlockWidget {
 #[cfg(test)]
 mod wrap_tests {
     use super::{TextWrapping, wrap_lines};
+    use unicode_segmentation::UnicodeSegmentation;
 
     /// Every char is one wide.
     fn wrap(text: &str, width: usize, how: TextWrapping) -> Vec<String> {
@@ -986,6 +987,28 @@ mod wrap_tests {
 
     #[test]
     fn random_text_keeps_every_letter_and_stays_within_the_width() {
+        const PIECES: [&str; 20] = [
+            "a",
+            "é",
+            "word",
+            " ",
+            "  ",
+            "-",
+            "/",
+            "\\",
+            ".",
+            ":",
+            "5",
+            "漢",
+            "。",
+            "「",
+            "っ",
+            "한",
+            "e\u{301}",
+            "👩\u{200d}👧",
+            "\u{a0}",
+            "\u{2011}",
+        ];
         let mut state = 7u64;
         let mut below = |n: u64| {
             state = state
@@ -993,19 +1016,114 @@ mod wrap_tests {
                 .wrapping_add(1);
             (state >> 33) % n
         };
-        for _ in 0..5_000 {
-            let text: String = (0..below(40))
-                .map(|_| ['a', 'é', '漢', 'b', ' '][below(5) as usize])
+        for round in 0..20_000 {
+            let text: String = (0..below(30))
+                .map(|_| PIECES[below(PIECES.len() as u64) as usize])
                 .collect();
             let width = 1 + below(12) as usize;
-            let lines = wrap(&text, width, TextWrapping::Wrap);
+            let how = if round % 4 == 0 {
+                TextWrapping::WrapWithOverflow
+            } else {
+                TextWrapping::Wrap
+            };
+            let lines = wrap(&text, width, how);
+            let context = format!("{text:?} {width} {how:?}: {lines:?}");
+            // Only what cannot be broken may run over.
+            let unbreakable = text.contains(['\u{a0}', '\u{2011}', '\u{200d}', '\u{301}'])
+                || how == TextWrapping::WrapWithOverflow;
             assert!(
-                lines.iter().all(|l| l.chars().count() <= width),
-                "{text:?} {width}: {lines:?}"
+                unbreakable || lines.iter().all(|l| l.chars().count() <= width),
+                "{context}"
             );
-            let bare = |s: &str| s.split_whitespace().collect::<String>();
-            assert_eq!(bare(&lines.concat()), bare(&text));
-            assert!(bare(&text).is_empty() || lines.iter().all(|l| !l.is_empty()));
+            // Every letter is kept, in order, and no line ends inside a grapheme or
+            // next to a no-break character.
+            let joined = super::collapsed(&text);
+            let starts: std::collections::HashSet<usize> =
+                joined.grapheme_indices(true).map(|(i, _)| i).collect();
+            let mut at = 0;
+            for line in lines.iter().filter(|l| !l.is_empty()) {
+                let from = at + joined[at..].find(line.as_str()).expect(&context);
+                assert!(joined[at..from].trim().is_empty(), "{context}");
+                at = from + line.len();
+                assert!(starts.contains(&from), "{context}");
+                assert!(at == joined.len() || starts.contains(&at), "{context}");
+                let glue = |c| matches!(c, '\u{a0}' | '\u{2011}');
+                if from > 0 && !joined[..from].ends_with(' ') {
+                    assert!(!line.starts_with(glue), "{context}");
+                    assert!(!joined[..from].ends_with(glue), "{context}");
+                }
+            }
+            assert!(joined[at..].trim().is_empty(), "{context}");
         }
+    }
+
+    #[test]
+    fn paths_and_addresses_break_after_their_punctuation() {
+        let wrap = |text, width| wrap(text, width, TextWrapping::Wrap);
+        assert_eq!(
+            wrap("C:/Users/maria/report.pdf", 10),
+            ["C:/Users/", "maria/", "report.pdf"]
+        );
+        assert_eq!(
+            wrap(r"C:\Users\maria\notes", 10),
+            [r"C:\Users\", r"maria\", "notes"]
+        );
+        assert_eq!(
+            wrap("https://example.com/a?page=2&sort=name", 12),
+            ["https://", "example.com/", "a?page=2&", "sort=name"]
+        );
+        assert_eq!(
+            wrap("alpha_beta_gamma,delta", 11),
+            ["alpha_beta_", "gamma,delta"]
+        );
+        // Not a piece of one or two letters on its own, and not inside a number.
+        assert_eq!(wrap("x.abcdefgh", 6), ["x.abcd", "efgh"]);
+        assert_eq!(wrap("abcdefgh.py", 9), ["abcdefgh.", "py"]);
+        assert_eq!(wrap("total:3.14159265", 8), ["total:", "3.141592", "65"]);
+    }
+
+    #[test]
+    fn a_hyphen_between_letters_ends_a_line() {
+        let wrap = |text, width| wrap(text, width, TextWrapping::Wrap);
+        assert_eq!(wrap("a well-known fact", 8), ["a well-", "known", "fact"]);
+        assert_eq!(
+            wrap("it is -5 or 2024-01-05", 7),
+            ["it is", "-5 or", "2024-01", "-05"]
+        );
+        assert_eq!(wrap("on the e-mail", 9), ["on the", "e-mail"]);
+        assert_eq!(wrap("run --verbose now", 8), ["run", "--verbos", "e now"]);
+    }
+
+    #[test]
+    fn chinese_and_japanese_break_between_characters_but_not_around_punctuation() {
+        let wrap = |text, width| wrap(text, width, TextWrapping::Wrap);
+        assert_eq!(wrap("Name 漢字漢字漢字", 8), ["Name 漢字漢", "字漢字"]);
+        assert_eq!(wrap("漢字漢字。漢字", 4), ["漢字漢", "字。漢字"]);
+        assert_eq!(wrap("漢字漢「字」漢", 4), ["漢字漢", "「字」漢"]);
+        assert_eq!(wrap("ひらがなっぽい", 4), ["ひらが", "なっぽい"]);
+        assert_eq!(wrap("コンピューター", 5), ["コンピュー", "ター"]);
+        // Korean breaks at its spaces.
+        assert_eq!(wrap("안녕 하세요", 4), ["안녕", "하세요"]);
+    }
+
+    #[test]
+    fn no_break_characters_and_graphemes_stay_whole() {
+        let wrap = |text, width| wrap(text, width, TextWrapping::Wrap);
+        assert_eq!(wrap("is 10\u{a0}km far", 6), ["is", "10\u{a0}km", "far"]);
+        assert_eq!(
+            wrap("an x\u{2011}ray scan", 6),
+            ["an", "x\u{2011}ray", "scan"]
+        );
+        assert_eq!(wrap("abce\u{301}fg", 4), ["abc", "e\u{301}fg"]);
+        assert_eq!(wrap("ab👩\u{200d}👧cd", 3), ["ab", "👩\u{200d}👧", "cd"]);
+    }
+
+    #[test]
+    fn overflow_wrapping_still_uses_the_places_inside_a_word() {
+        let wrap = |text, width| wrap(text, width, TextWrapping::WrapWithOverflow);
+        assert_eq!(
+            wrap("see docs/abcdefghij", 6),
+            ["see", "docs/", "abcdefghij"]
+        );
     }
 }

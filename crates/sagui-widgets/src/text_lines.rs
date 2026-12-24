@@ -6,6 +6,7 @@ use crate::syntax::{LineState, TokenKind};
 use crate::text_edit::Damage;
 use rustc_hash::FxHashMap;
 use sagui_core::geometry::Size;
+use sagui_core::line_break::{LineBreaks, is_break_space};
 use sagui_core::style::FontSpec;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -30,8 +31,6 @@ pub(crate) struct LineInfo {
     pub chars: Vec<char>,
     /// `xs[i]` = x offset of the caret before char `i` (`len + 1` entries).
     pub xs: Vec<f64>,
-    /// Empty for ASCII. Otherwise maps each char offset to whether a line can break here.
-    boundaries: Vec<bool>,
     pub tokens: Vec<Span>,
     state: LineState,
 }
@@ -39,10 +38,6 @@ pub(crate) struct LineInfo {
 impl LineInfo {
     pub fn len(&self) -> usize {
         self.chars.len()
-    }
-
-    fn can_break(&self, i: usize) -> bool {
-        self.boundaries.is_empty() || self.boundaries[i]
     }
 
     pub fn width(&self) -> f64 {
@@ -122,18 +117,6 @@ impl Shaper<'_> {
     fn line(&mut self, part: &str, start: usize, byte: usize, state: &mut LineState) -> LineInfo {
         let chars: Vec<char> = part.chars().collect();
         let xs = self.offsets(part, chars.len());
-        let boundaries = if part.is_ascii() {
-            Vec::new()
-        } else {
-            let mut result = vec![false; chars.len() + 1];
-            let mut end = 0;
-            result[0] = true;
-            for g in part.graphemes(true) {
-                end += g.chars().count();
-                result[end] = true;
-            }
-            result
-        };
         let entry = *state;
         let tokens = self.highlight.map_or_else(Vec::new, |f| f(part, state));
         LineInfo {
@@ -141,7 +124,6 @@ impl Shaper<'_> {
             byte,
             chars,
             xs,
-            boundaries,
             tokens,
             state: entry,
         }
@@ -291,29 +273,22 @@ fn wrap_line(rows: &mut Vec<Row>, li: usize, line: &LineInfo, wrap: Option<f64>)
         rows.push(whole);
         return;
     };
+    let text: String = line.chars.iter().collect();
+    let breaks = LineBreaks::new(&text);
     let mut s = 0;
     while s < n {
         let limit = line.xs[s] + wrap_w;
-        let fit = line.xs.partition_point(|&x| x <= limit).saturating_sub(1);
-        if fit >= n {
-            rows.push(Row { start: s, ..whole });
-            break;
+        let mut fit = line.xs.partition_point(|&x| x <= limit).saturating_sub(1);
+        // A space that does not fit hangs at the end of the row.
+        if fit < n && is_break_space(line.chars[fit]) {
+            fit += 1;
         }
-        // A cluster wider than the viewport still gets a whole line.
-        let mut e = fit;
-        while e > s && !line.can_break(e) {
-            e -= 1;
+        // A cluster wider than the viewport still gets a whole row.
+        let mut b = breaks.end(s, fit, true);
+        // What could not be broken ran over; the space after it goes with it.
+        if b < n && is_break_space(line.chars[b]) {
+            b += 1;
         }
-        let b = if e <= s {
-            (s + 1..=n).find(|&k| line.can_break(k)).unwrap_or(n)
-        } else if line.chars[e].is_whitespace() && line.can_break(e + 1) {
-            e + 1
-        } else {
-            (s + 1..=e)
-                .rev()
-                .find(|&k| line.chars[k - 1].is_whitespace() && line.can_break(k))
-                .unwrap_or(e)
-        };
         rows.push(Row {
             line: li,
             start: s,
@@ -326,6 +301,7 @@ fn wrap_line(rows: &mut Vec<Row>, li: usize, line: &LineInfo, wrap: Option<f64>)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rich_text::{TextWrapping, wrap_lines};
     use crate::text_edit::TextBuffer;
     use crate::text_edit::tests::Random;
     use sagui_core::reactive::signal;
@@ -370,6 +346,45 @@ mod tests {
             widths,
             tab_width: 4,
             highlight: lang.then_some(&highlight),
+        }
+    }
+
+    /// The rows of a text area and the lines of a text block end at the same places.
+    #[test]
+    fn both_wrappers_break_the_same_text_at_the_same_places() {
+        const PIECES: [&str; 18] = [
+            "a", "bc", "word", " ", "-", "/", ".", "?", "=", "漢", "字", "。", "「", "」", "っ",
+            "e\u{301}", "\u{a0}", "5",
+        ];
+        let block = |s: &str| measure(s, &FontSpec::default()).width;
+        for seed in 0..3_000 {
+            let mut random = Random(seed);
+            let mut text = String::new();
+            for _ in 0..random.below(30) {
+                let piece = PIECES[random.below(PIECES.len())];
+                // A text block makes one space of a run of them.
+                if !(piece == " " && (text.is_empty() || text.ends_with(' '))) {
+                    text.push_str(piece);
+                }
+            }
+            let text = text.trim_end_matches(' ');
+            let width = 14.0 + 7.0 * random.below(14) as f64;
+            let mut widths = FxHashMap::default();
+            let mut lines = Lines::default();
+            lines.rebuild(&mut shaper(&mut widths, false, false), text);
+            lines.wrap(Some(width));
+            let rows: Vec<String> = lines
+                .rows
+                .iter()
+                .map(|r| {
+                    let row: String = lines.lines[0].chars[r.start..r.end].iter().collect();
+                    row.trim_end_matches(' ').to_string()
+                })
+                .collect();
+            let shown = wrap_lines(text, width, TextWrapping::Wrap, &block);
+            assert_eq!(rows, shown, "{text:?} {width}");
+            // Nothing is added or lost.
+            assert_eq!(lines.lines[0].chars.iter().collect::<String>(), text);
         }
     }
 
