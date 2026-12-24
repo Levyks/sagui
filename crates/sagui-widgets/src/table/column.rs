@@ -183,7 +183,7 @@ pub(crate) fn plain_number(value: f64, marks: Marks) -> String {
     out
 }
 
-/// One column of a [`table`](crate::table).
+/// One column of a [`table`](crate::table()).
 ///
 /// Make one with [`text`](Self::text), [`number`](Self::number),
 /// [`computed`](Self::computed), [`view`](Self::view) or
