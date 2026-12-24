@@ -1081,7 +1081,30 @@ fn tabbed(page: RwSignal<usize>) -> TestApp {
     })
 }
 
+/// Two connected strips, with a tab in the first.
+fn connected(moves: Log) -> TestApp {
+    mount(move || {
+        let link = tab_link(move |m: TabMove<String>| moves.say(format!("{} {}", m.key, m.to)));
+        let strip = move |index: usize, name: &'static str, link: &TabLink<String>| {
+            tab_control(
+                signal(0),
+                vec![tab_factory_item(name, name, move |tree| {
+                    label(name).build(tree)
+                })],
+            )
+            .linked(link, index)
+            .frame_height(90.0)
+        };
+        col![strip(0, "Here", &link), strip(1, "There", &link)]
+    })
+}
+
 fn tabs_keyboard() {
+    let moved = Log::default();
+    let mut ui = connected(moved.clone());
+    tab_to(&mut ui, Role::Tab, "Here");
+    ui.press_key(Key::PageDown, Modifiers::CTRL | Modifiers::ALT);
+    assert_eq!(moved.take(), ["Here 1"]);
     let page = signal(0);
     let mut ui = tabbed(page);
     tab_to(&mut ui, Role::Tab, "One");
@@ -1109,6 +1132,25 @@ fn tabs_keyboard() {
 }
 
 fn tabs_accessibility() {
+    let moved = Log::default();
+    let mut ui = connected(moved.clone());
+    let previous = "Move to the previous tab group";
+    let offered = get(&ui, Role::Tab, "There");
+    let id = offered
+        .custom_actions()
+        .iter()
+        .find(|a| &*a.description == previous)
+        .expect("offered")
+        .id;
+    let data = ActionData::CustomAction(id);
+    send(
+        &mut ui,
+        Role::Tab,
+        "There",
+        Action::CustomAction,
+        Some(data),
+    );
+    assert_eq!(moved.take(), ["There 0"]);
     let page = signal(0);
     let mut ui = tabbed(page);
     act(&mut ui, Role::Tab, "Two", Action::Click);
@@ -2157,7 +2199,8 @@ table_of_controls! {
     around_keyboard, around_accessibility:
         "tool_bar" "empty_state" "busy_indicator" "drop_zone" "card" "group_box";
     navigation_keyboard, navigation_accessibility: "navigation_view" "nav_item";
-    tabs_keyboard, tabs_accessibility: "tab_control" "tab_item" "keyed_tabs";
+    tabs_keyboard, tabs_accessibility: "tab_control" "tab_item" "keyed_tabs"
+        "tab_link";
     fields_keyboard, fields_accessibility:
         "numeric_up_down" "text_box" "password_box" "multi_line_text_box";
     form_keyboard, form_accessibility:

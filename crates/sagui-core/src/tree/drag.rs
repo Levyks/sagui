@@ -100,6 +100,7 @@ pub struct DragSource {
     preview: Option<Builder>,
     label: Option<String>,
     on_end: Option<EndHandler>,
+    into_own_view: bool,
 }
 
 impl DragSource {
@@ -110,7 +111,16 @@ impl DragSource {
             preview: None,
             label: None,
             on_end: None,
+            into_own_view: false,
         }
+    }
+
+    /// Lets `on_drop` views inside the dragging widget take the payload. By default
+    /// nothing is dropped into the view being dragged. For a widget that drags one
+    /// of the items it draws, such as a tab whose page is a place to drop it.
+    pub fn into_own_view(mut self) -> Self {
+        self.into_own_view = true;
+        self
     }
 
     /// What targets may do with the payload.
@@ -219,6 +229,7 @@ struct Active {
     data: DragData,
     allowed: DragDropEffects,
     on_end: Option<EndHandler>,
+    into_own_view: bool,
     preview: Option<(PopupHandle, NodeId)>,
     target: Option<Target>,
     pos: Point,
@@ -266,6 +277,7 @@ pub(super) fn arm_draggable(tree: &mut UiTree, id: NodeId, origin: Point) {
             preview: props.preview.clone(),
             label: None,
             on_end: props.on_end.clone(),
+            into_own_view: false,
         };
         source.data = payload();
         Some(source)
@@ -367,6 +379,7 @@ impl Gesture for Session {
             data: source.data,
             allowed: source.effects,
             on_end: source.on_end,
+            into_own_view: source.into_own_view,
             preview,
             target: None,
             pos,
@@ -524,8 +537,11 @@ fn find_target(tree: &mut UiTree, source: NodeId, active: &Active) -> Option<Tar
         if propagation == Propagation::Stop {
             return None;
         }
-        // Nothing is dropped into the view being dragged.
-        if tree.nodes.contains_key(source) && tree.is_descendant_of(node, source) {
+        // Nothing is dropped into the view being dragged, unless its source says so.
+        if !active.into_own_view
+            && tree.nodes.contains_key(source)
+            && tree.is_descendant_of(node, source)
+        {
             continue;
         }
         let Some(props) = tree.nodes.get(node).and_then(|n| n.props.drag.as_deref()) else {

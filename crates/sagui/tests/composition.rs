@@ -266,9 +266,10 @@ fn dynamic_keyed_tabs_keep_visible_selection_and_live_pages() {
     assert_eq!(builds.get(), 3);
     ui.expect_text("Contents 2");
     assert_eq!(selected.get(), Some(2));
+    // The selected tab was last: the one before it takes over.
     rows.set(vec![3, 1]);
     ui.pump_frame();
-    assert_eq!(selected.get(), Some(3));
+    assert_eq!(selected.get(), Some(1));
     rows.set(Vec::new());
     ui.pump_frame();
     assert_eq!(selected.get(), None);

@@ -138,6 +138,10 @@ pub enum Message {
     MoveOut,
     MoveLeft,
     MoveRight,
+    /// Moves a tab to the next connected strip of tabs.
+    MoveToNextTabs,
+    /// Moves a tab to the previous connected strip of tabs.
+    MoveToPreviousTabs,
     WidenColumn,
     NarrowColumn,
     /// Shown where an embedded page, or another system view, failed to load.
@@ -147,7 +151,7 @@ pub enum Message {
 }
 
 impl Message {
-    pub const ALL: [Self; 81] = [
+    pub const ALL: [Self; 83] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -225,6 +229,8 @@ impl Message {
         Self::MoveOut,
         Self::MoveLeft,
         Self::MoveRight,
+        Self::MoveToNextTabs,
+        Self::MoveToPreviousTabs,
         Self::WidenColumn,
         Self::NarrowColumn,
         Self::PageFailed,
@@ -302,6 +308,8 @@ impl Message {
             Self::MoveOut => Some("Move out a level"),
             Self::MoveLeft => Some("Move left"),
             Self::MoveRight => Some("Move right"),
+            Self::MoveToNextTabs => Some("Move to the next tab group"),
+            Self::MoveToPreviousTabs => Some("Move to the previous tab group"),
             Self::WidenColumn => Some("Wider"),
             Self::NarrowColumn => Some("Narrower"),
             _ => None,
@@ -620,6 +628,8 @@ pub mod packs {
                 (MoveOut, "Move out a level"),
                 (MoveLeft, "Move left"),
                 (MoveRight, "Move right"),
+                (MoveToNextTabs, "Move to the next tab group"),
+                (MoveToPreviousTabs, "Move to the previous tab group"),
                 (WidenColumn, "Wider"),
                 (NarrowColumn, "Narrower"),
                 (CommandPalette, "Command palette"),
@@ -758,6 +768,8 @@ pub mod packs {
                 (MoveOut, "Mover um nível para fora"),
                 (MoveLeft, "Mover para a esquerda"),
                 (MoveRight, "Mover para a direita"),
+                (MoveToNextTabs, "Mover para o próximo grupo de guias"),
+                (MoveToPreviousTabs, "Mover para o grupo de guias anterior"),
                 (WidenColumn, "Alargar"),
                 (NarrowColumn, "Estreitar"),
                 (CommandPalette, "Paleta de comandos"),
@@ -903,6 +915,8 @@ pub mod packs {
                 (MoveOut, "Sacar un nivel"),
                 (MoveLeft, "Mover a la izquierda"),
                 (MoveRight, "Mover a la derecha"),
+                (MoveToNextTabs, "Mover al siguiente grupo de pestañas"),
+                (MoveToPreviousTabs, "Mover al grupo de pestañas anterior"),
                 (WidenColumn, "Ensanchar"),
                 (NarrowColumn, "Estrechar"),
                 (CommandPalette, "Paleta de comandos"),
@@ -1033,6 +1047,8 @@ pub mod packs {
                 (MoveOut, "移出一级"),
                 (MoveLeft, "左移"),
                 (MoveRight, "右移"),
+                (MoveToNextTabs, "移到下一个标签组"),
+                (MoveToPreviousTabs, "移到上一个标签组"),
                 (WidenColumn, "加宽"),
                 (NarrowColumn, "变窄"),
                 (CommandPalette, "命令面板"),
@@ -1176,6 +1192,14 @@ pub mod packs {
                 (MoveOut, "Eine Ebene nach außen"),
                 (MoveLeft, "Nach links"),
                 (MoveRight, "Nach rechts"),
+                (
+                    MoveToNextTabs,
+                    "In die nächste Registerkartengruppe verschieben",
+                ),
+                (
+                    MoveToPreviousTabs,
+                    "In die vorherige Registerkartengruppe verschieben",
+                ),
                 (WidenColumn, "Breiter"),
                 (NarrowColumn, "Schmaler"),
                 (CommandPalette, "Befehlspalette"),
@@ -1316,6 +1340,11 @@ pub mod packs {
                 (MoveOut, "Remonter d’un niveau"),
                 (MoveLeft, "Déplacer à gauche"),
                 (MoveRight, "Déplacer à droite"),
+                (MoveToNextTabs, "Déplacer vers le groupe d’onglets suivant"),
+                (
+                    MoveToPreviousTabs,
+                    "Déplacer vers le groupe d’onglets précédent",
+                ),
                 (WidenColumn, "Élargir"),
                 (NarrowColumn, "Rétrécir"),
                 (CommandPalette, "Palette de commandes"),
@@ -1446,6 +1475,8 @@ pub mod packs {
                 (MoveOut, "一階層外へ移動"),
                 (MoveLeft, "左へ移動"),
                 (MoveRight, "右へ移動"),
+                (MoveToNextTabs, "次のタブ グループへ移動"),
+                (MoveToPreviousTabs, "前のタブ グループへ移動"),
                 (WidenColumn, "幅を広げる"),
                 (NarrowColumn, "幅を狭める"),
                 (CommandPalette, "コマンドパレット"),
