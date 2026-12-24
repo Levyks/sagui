@@ -34,6 +34,7 @@ use std::{
     borrow::Cow,
     cell::{Cell, RefCell},
     hash::Hash,
+    marker::PhantomData,
     rc::Rc,
 };
 
@@ -472,11 +473,35 @@ fn matcher<T: 'static>(label: Label<T>) -> Matcher<T> {
     Rc::new(move |item, text| crate::fold::fold(&label(item)).contains(&crate::fold::fold(text)))
 }
 
+/// The state of a [`Select`] that has no rules yet, so
+/// [`selected_many`](Select::selected_many) can still be called.
+pub struct NoRules;
+
+/// The state of a [`Select`] after [`validate`](Select::validate),
+/// [`required`](Select::required) or [`on_change`](Select::on_change).
+pub struct HasRules;
+
+/// Implemented by [`NoRules`] only. Sealed.
+#[diagnostic::on_unimplemented(
+    message = "call `selected_many` before `validate`, `required` and `on_change`",
+    label = "a rule or `on_change` was already added to this select",
+    note = "those receive the value, so it has to be a `Vec` from the start"
+)]
+pub trait BeforeRules: sealed::Sealed {}
+
+impl sealed::Sealed for NoRules {}
+impl sealed::Sealed for HasRules {}
+impl BeforeRules for NoRules {}
+
 /// A field that opens a list of items. Create with [`select`] or [`select_of`].
 ///
 /// `V` is the value it writes: `Option<K>`, or `Vec<K>` after
 /// [`selected_many`](Select::selected_many).
-pub struct Select<T: 'static, K: 'static, V: 'static = Option<K>> {
+///
+/// `R` says whether rules were added, and is only ever named by code that
+/// stores a half built select.
+pub struct Select<T: 'static, K: 'static, V: 'static = Option<K>, R = NoRules> {
+    rules: PhantomData<R>,
     modifiers: sagui_core::tree::Modifiers,
     engine: Box<dyn FnOnce() -> Engine<T, K>>,
     config: Config<T, K>,
@@ -518,6 +543,7 @@ pub fn select<T: 'static, K: Clone + Eq + Hash + 'static>(
     key: impl Fn(&T) -> K + 'static,
 ) -> Select<T, K> {
     Select {
+        rules: PhantomData,
         modifiers: Default::default(),
         engine: Box::new(move || Engine::new(source, key)),
         config: Config {
@@ -567,7 +593,7 @@ pub fn select_of<T: Choice>(source: impl IntoSource<T> + 'static) -> Select<T, T
     select
 }
 
-impl<T: 'static, K: Clone + Eq + Hash + 'static> Select<T, K> {
+impl<T: 'static, K: Clone + Eq + Hash + 'static, R> Select<T, K, Option<K>, R> {
     /// The chosen key.
     pub fn selected(mut self, value: impl Bind<Option<K>>) -> Self {
         self.value = Some(value.bind());
@@ -578,22 +604,30 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Select<T, K> {
     /// the field. The dropdown stays open while choosing. Backspace highlights
     /// the last chip, then removes it.
     ///
-    /// Call it before [`validate`](Self::validate) and
-    /// [`on_change`](Self::on_change), which then get the `Vec`.
+    /// Call it before [`validate`](Self::validate),
+    /// [`required`](Self::required) and [`on_change`](Self::on_change), which
+    /// then get the `Vec`. The other order does not compile:
     ///
-    /// # Panics
-    /// If a validator, `required` or `on_change` was already set.
-    pub fn selected_many(self, value: impl Bind<Vec<K>>) -> Select<T, K, Vec<K>> {
+    /// ```compile_fail
+    /// use sagui_core::reactive::signal;
+    /// use sagui_widgets::select_of;
+    /// let chosen = signal(Vec::<u32>::new());
+    /// let view = select_of(signal(vec![1u32]))
+    ///     .required()
+    ///     .selected_many(chosen);
+    /// ```
+    pub fn selected_many(self, value: impl Bind<Vec<K>>) -> Select<T, K, Vec<K>>
+    where
+        R: BeforeRules,
+    {
+        // There are no rules or handlers to carry over.
         let old = self.options;
-        assert!(
-            old.validator.is_empty() && old.change.is_none() && old.check.is_none(),
-            "call selected_many before validate, required and on_change"
-        );
         let mut options = InputOptions::default();
         options.label = old.label;
         options.hint = old.hint;
         options.error = old.error;
         Select {
+            rules: PhantomData,
             modifiers: self.modifiers,
             engine: self.engine,
             config: self.config,
@@ -610,7 +644,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Select<T, K> {
     }
 }
 
-impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>> Select<T, K, V> {
+impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T, K, V, R> {
     common_modifiers!();
     common_size!();
     common_width!();
@@ -779,10 +813,19 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>> Select<T, K,
         self
     }
 
-    /// Rejects an empty value and marks the field as required.
-    pub fn required(mut self) -> Self {
-        self.options.require(|value| value.keys().is_empty());
+    /// An error from outside, such as from a server.
+    pub fn validation_error(mut self, error: impl IntoReactive<Option<ValidationError>>) -> Self {
+        self.options.error = Some(error.into_reactive());
         self
+    }
+}
+
+// Rules and handlers receive the value, so they close the way to changing its type.
+impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T, K, V, R> {
+    /// Rejects an empty value and marks the field as required.
+    pub fn required(mut self) -> Select<T, K, V, HasRules> {
+        self.options.require(|value| value.keys().is_empty());
+        self.ruled()
     }
 
     /// Rejects the values for which `f` returns an error: a `String`, a `&str`,
@@ -791,39 +834,59 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>> Select<T, K,
     pub fn validate<E: Into<ValidationError>>(
         mut self,
         f: impl Fn(&V) -> Result<(), E> + 'static,
-    ) -> Self {
+    ) -> Select<T, K, V, HasRules> {
         self.options
             .validator
             .push(Box::new(move |value| f(value).map_err(Into::into)));
-        self
+        self.ruled()
     }
 
     /// A check that takes time, such as asking a server. See
     /// [`TextInput::validate_async`](crate::TextInput::validate_async).
-    pub fn validate_async(mut self, check: impl Fn(&V, ValidationReply) + 'static) -> Self {
+    pub fn validate_async(
+        mut self,
+        check: impl Fn(&V, ValidationReply) + 'static,
+    ) -> Select<T, K, V, HasRules> {
         self.options.check = Some(Box::new(check));
-        self
-    }
-
-    /// An error from outside, such as from a server.
-    pub fn validation_error(mut self, error: impl IntoReactive<Option<ValidationError>>) -> Self {
-        self.options.error = Some(error.into_reactive());
-        self
+        self.ruled()
     }
 
     /// Called when the user changes the value.
-    pub fn on_change(self, mut f: impl FnMut(V) + 'static) -> Self {
+    pub fn on_change(self, mut f: impl FnMut(V) + 'static) -> Select<T, K, V, HasRules> {
         self.on_change_with(move |value, _| f(value))
     }
 
     /// [`on_change`](Self::on_change) with the event context.
-    pub fn on_change_with(mut self, f: impl FnMut(V, &mut Cx<'_>) + 'static) -> Self {
+    pub fn on_change_with(
+        mut self,
+        f: impl FnMut(V, &mut Cx<'_>) + 'static,
+    ) -> Select<T, K, V, HasRules> {
         self.options.change = Some(Box::new(f));
-        self
+        self.ruled()
+    }
+
+    fn ruled(self) -> Select<T, K, V, HasRules> {
+        Select {
+            rules: PhantomData,
+            modifiers: self.modifiers,
+            engine: self.engine,
+            config: self.config,
+            filter: self.filter,
+            group: self.group,
+            value: self.value,
+            options: self.options,
+            placeholder: self.placeholder,
+            clearable: self.clearable,
+            search: self.search,
+            chips: self.chips,
+            chip_rows: self.chip_rows,
+        }
     }
 }
 
-impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>> View for Select<T, K, V> {
+impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R: 'static> View
+    for Select<T, K, V, R>
+{
     fn build(self, tree: &mut UiTree) -> NodeId {
         tree.mount(move |tree| {
             let engine = (self.engine)();

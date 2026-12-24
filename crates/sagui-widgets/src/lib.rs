@@ -276,7 +276,9 @@ pub mod empty_state;
 mod mask;
 pub mod skeleton;
 pub use engine::{IntoSource, Query, Remote, Reply, Sort, remote};
-pub use select::{Choice, OptionState, Select, SelectValue, select, select_of};
+pub use select::{
+    BeforeRules, Choice, HasRules, NoRules, OptionState, Select, SelectValue, select, select_of,
+};
 pub mod datepicker;
 pub mod decorators;
 #[cfg(feature = "devtools")]
