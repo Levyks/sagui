@@ -1,6 +1,11 @@
 //! Reordering tabs by drag, by finger and by keyboard.
 #![cfg(feature = "headless")]
-use sagui::{core::accesskit::Role, core::touch::TouchPhase, headless::TestHarness, prelude::*};
+use sagui::{
+    core::accesskit::{Live, Role},
+    core::touch::TouchPhase,
+    headless::TestHarness,
+    prelude::*,
+};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 type Moves = Rc<RefCell<Vec<Reorder<String>>>>;
@@ -50,6 +55,13 @@ fn app(placement: TabPlacement, refuse: bool) -> App {
 impl App {
     fn center(&mut self, name: &str) -> Point {
         self.ui.by_role(Role::Tab).name(name).center()
+    }
+    /// Whether a screen reader was told something that starts like this.
+    fn said(&mut self, start: &str) -> bool {
+        let tree = self.ui.accessibility_tree();
+        tree.nodes.iter().any(|(_, node)| {
+            node.live() == Some(Live::Polite) && node.label().is_some_and(|l| l.starts_with(start))
+        })
     }
     /// A point of the header just past its middle, or just before it.
     fn side(&mut self, name: &str, after: bool) -> Point {
@@ -144,6 +156,11 @@ fn an_application_that_ignores_the_move_keeps_its_order() {
     assert_eq!(a.moves.borrow().len(), 1);
     assert_eq!(a.order.get(), ["One", "Two", "Three", "Four"]);
     assert_eq!(a.selected.get(), 0);
+    assert!(!a.said("Moved"));
+    // Nor later, when something else makes the strip look again.
+    let two = a.center("Two");
+    a.ui.click_at(two);
+    assert!(!a.said("Moved"));
 }
 
 #[test]
@@ -209,4 +226,48 @@ fn keyed_tabs_report_the_applications_keys() {
     );
     assert_eq!(selected.get(), Some(7));
     ui.expect_text("Page 7");
+}
+
+#[test]
+fn an_overflowing_strip_scrolls_while_a_tab_is_held_near_its_end() {
+    for placement in [TabPlacement::Top, TabPlacement::Left] {
+        let order = signal((0..12).map(|i| format!("Tab {i}")).collect::<Vec<_>>());
+        let selected = signal(0);
+        let tabs = tab_control(selected, move || {
+            order
+                .get()
+                .into_iter()
+                .map(|name| {
+                    let page = name.clone();
+                    tab_factory_item(name.clone(), name, move |tree| {
+                        label(page.clone()).build(tree)
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .placement(placement)
+        .on_reorder(move |m: Reorder<String>| {
+            order.update(|o| {
+                m.apply(o, |s| s.clone());
+            })
+        });
+        let mut ui = TestHarness::new(tabs).with_size(300.0, 200.0);
+        let horizontal = placement == TabPlacement::Top;
+        let from = ui.by_role(Role::Tab).name("Tab 0").center();
+        // Just before the button that lists what does not fit.
+        let end = if horizontal {
+            Point::new(255.0, from.y)
+        } else {
+            Point::new(from.x, 160.0)
+        };
+        ui.press_at(from);
+        ui.move_to(end);
+        for _ in 0..200 {
+            ui.advance_time(Duration::from_millis(16));
+        }
+        ui.release_at(end);
+        let at = order.get().iter().position(|t| t == "Tab 0").unwrap();
+        assert_eq!(at, 11, "{placement:?}: {:?}", order.get());
+        assert_eq!(selected.get(), 11);
+    }
 }

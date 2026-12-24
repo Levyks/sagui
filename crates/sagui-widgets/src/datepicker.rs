@@ -251,6 +251,8 @@ impl FieldSpec {
             inset: 0.0,
             layout_changed: false,
             hover: None,
+            armed: None,
+            fades: Default::default(),
         };
         options.insert(tree, value, widget)
     }
@@ -292,6 +294,10 @@ struct DateWidget {
     inset: f64,
     layout_changed: bool,
     hover: Option<Trailing>,
+    /// The button a press landed on, or [`Trailing::Open`] for the body of a
+    /// range field. It acts when the press is released there.
+    armed: Option<Trailing>,
+    fades: [crate::button::Fade; 2],
 }
 
 impl DateWidget {
@@ -552,9 +558,14 @@ impl Widget for DateWidget {
                 continue;
             }
             let rect = self.trailing_rect(bounds, which);
-            if self.hover == Some(which) && !disabled {
-                cx.fill_rounded_rect(crate::chrome::rounded(rect, radius), c.hover);
-            }
+            let mut flags = state & NodeFlags::DISABLED;
+            flags.set(NodeFlags::HOVERED, self.hover == Some(which));
+            flags.set(
+                NodeFlags::PRESSED,
+                self.hover == Some(which) && self.armed == Some(which),
+            );
+            let fill = self.fades[which as usize].fill(cx, flags, f64::from(radius));
+            crate::button::paint_surface(cx, rect, &fill);
             let ink = if disabled { c.disabled_text } else { c.muted };
             match which {
                 Trailing::Open => calendar_icon(cx, rect.center(), icon, ink),
@@ -590,21 +601,32 @@ impl Widget for DateWidget {
                 pos,
                 button: MouseButton::Left,
                 ..
-            } if bounds.contains(pos) => match self.hit_trailing(bounds, pos) {
-                Some(Trailing::Clear) => {
-                    self.set_value(cx, None);
+            } if bounds.contains(pos) => {
+                let hit = self.hit_trailing(bounds, pos);
+                self.hover = hit;
+                self.armed = hit.or(self.range.then_some(Trailing::Open));
+                if self.armed.is_some() {
+                    cx.request_paint();
                     return Propagation::Stop;
                 }
-                Some(Trailing::Open) => {
-                    self.open(cx);
-                    return Propagation::Stop;
+            }
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } if self.armed.is_some() => {
+                let armed = self.armed.take();
+                let hit = self.hit_trailing(bounds, pos);
+                let hit = hit.or(self.range.then_some(Trailing::Open));
+                if bounds.contains(pos) && hit == armed {
+                    match armed {
+                        Some(Trailing::Clear) => self.set_value(cx, None),
+                        _ => self.open(cx),
+                    }
                 }
-                None if self.range => {
-                    self.open(cx);
-                    return Propagation::Stop;
-                }
-                None => {}
-            },
+                cx.request_paint();
+                return Propagation::Stop;
+            }
             Event::FocusGained => {
                 if !self.typed && self.text_error.get_untracked().is_none() {
                     self.show_value();

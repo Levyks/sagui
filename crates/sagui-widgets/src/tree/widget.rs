@@ -1,6 +1,7 @@
 //! What the tree keeps between frames: following the source and the signals,
 //! placing rows and handling input.
 
+use super::reorder::TreeReorder;
 use super::{
     CheckBehavior, CheckState, Options, ScrollBehavior,
     items::TreeItems,
@@ -150,6 +151,7 @@ pub(super) struct TreeWidget {
     /// Where a Shift range starts. This and every other index is an entry of the
     /// model, translated after each walk.
     anchor: Option<usize>,
+    reorder: Option<Box<dyn TreeReorder>>,
     next_ticket: u64,
     pub(super) model: Model,
     /// Branches opened or closed by hand while a filter lasts.
@@ -196,6 +198,7 @@ pub(super) fn insert(
     items: Box<dyn TreeItems>,
     tree: &mut UiTree,
     modifiers: sagui_core::tree::Modifiers,
+    reorder: Option<Box<dyn TreeReorder>>,
 ) -> NodeId {
     let strings = tree
         .language_tag()
@@ -208,6 +211,7 @@ pub(super) fn insert(
             options,
             items,
             anchor: None,
+            reorder,
             next_ticket: 0,
             model: Model::default(),
             overrides: HashMap::new(),
@@ -707,7 +711,7 @@ impl TreeWidget {
         low
     }
 
-    fn row_at(&self, b: Rect, y: f64) -> Option<usize> {
+    pub(super) fn row_at(&self, b: Rect, y: f64) -> Option<usize> {
         let y = y - b.y0 + self.scroll;
         let pos = self.first_below(y);
         (pos < self.count() && y >= self.top(pos)).then_some(pos)
@@ -720,7 +724,39 @@ impl TreeWidget {
         }
     }
 
-    fn max_offset(&self) -> Point {
+    pub(super) fn is_filtering(&self) -> bool {
+        self.filtering.get()
+    }
+
+    pub(super) fn on_scrollbar(&self, b: Rect, p: Point) -> bool {
+        self.bar.hit_track(b, p, self.scroll, self.content_height())
+    }
+
+    pub(super) fn scroll_by_user(&mut self, y: f64) -> bool {
+        let max = self.max_offset();
+        let y = y.clamp(0., max.y);
+        if y == self.scroll {
+            return false;
+        }
+        self.scroll = y;
+        self.link.user_scrolled(Point::new(0., y), max);
+        self.hovered = None;
+        true
+    }
+
+    /// What a plain click on a selected node does, once it was not a drag.
+    pub(super) fn click(&mut self, i: usize) {
+        self.anchor = Some(i);
+        self.items.select(i, false, None);
+        if self.options.toggle_on_label_click {
+            self.toggle_check(i);
+        }
+        if self.options.activate_on_click {
+            self.activate(i);
+        }
+    }
+
+    pub(super) fn max_offset(&self) -> Point {
         Point::new(0., (self.content_height() - self.height).max(0.))
     }
 
@@ -926,7 +962,7 @@ impl TreeWidget {
         self.mounted = realized;
     }
 
-    fn scroll_to_show(&mut self, pos: usize) {
+    pub(super) fn scroll_to_show(&mut self, pos: usize) {
         let top = self.top(pos);
         self.scroll = self
             .scroll
@@ -1012,6 +1048,9 @@ impl Widget for TreeWidget {
     fn localization_changed(&mut self, localization: &Localization) {
         self.strings = Strings::new(localization);
         self.retry_size = 0.;
+        if let Some(reorder) = &mut self.reorder {
+            reorder.localize(localization);
+        }
     }
     fn child_clip(&self, b: Rect, child: usize) -> Option<ChildClip> {
         let mut clip = b.inset(-1.);
@@ -1046,7 +1085,13 @@ impl Widget for TreeWidget {
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         let (_, mut reads) = self.link.poll();
-        let ((), more) = reactive::track_reads(|| self.refresh());
+        let ((), more) = reactive::track_reads(|| {
+            self.refresh();
+            if let Some(mut reorder) = self.reorder.take() {
+                reorder.sync(self);
+                self.reorder = Some(reorder);
+            }
+        });
         reads.reserve(more.len() + self.deps.len());
         reads.extend(more);
         reads.extend(self.deps.iter().copied());
@@ -1107,10 +1152,17 @@ impl Widget for TreeWidget {
 
     fn paint(&self, cx: &mut PaintCx<'_>, b: Rect, state: NodeFlags) {
         self.paint_rows(cx, b, state);
+        if let Some(reorder) = &self.reorder {
+            reorder.paint(self, cx, b);
+        }
     }
 
     fn paint_overlay(&self, cx: &mut PaintCx<'_>, b: Rect, _: NodeFlags) {
         self.bar.paint(cx, b, self.scroll, self.content_height());
+    }
+
+    fn has_pending_change(&self) -> bool {
+        self.reorder.as_ref().is_some_and(|r| r.unsettled())
     }
 
     fn event(&mut self, cx: &mut Cx<'_>, event: &Event, b: Rect, state: NodeFlags) -> Propagation {
@@ -1120,6 +1172,9 @@ impl Widget for TreeWidget {
             .handle_event(event, b, self.scroll, self.content_height())
         {
             ScrollbarOutcome::Consumed(value) => {
+                if matches!(event, Event::PointerDown { .. }) {
+                    cx.keep_pointer();
+                }
                 if let Some(y) = value {
                     self.scroll = y;
                     self.link.user_scrolled(Point::new(0., y), max);
@@ -1140,6 +1195,18 @@ impl Widget for TreeWidget {
                 self.hovered = None;
                 cx.request_layout();
                 return Propagation::Stop;
+            }
+        }
+        if let Some(mut reorder) = self.reorder.take() {
+            let taken = if matches!(event, Event::PendingChange) {
+                reorder.settle(self, cx);
+                Some(Propagation::Stop)
+            } else {
+                reorder.event(self, cx, event, b, state)
+            };
+            self.reorder = Some(reorder);
+            if let Some(taken) = taken {
+                return taken;
             }
         }
         match *event {
