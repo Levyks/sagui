@@ -137,7 +137,9 @@ pub(crate) enum WindowRenderer {
     Direct2D { renderer: sagui_d2d::D2dRenderer },
     #[cfg(feature = "wgpu")]
     Wgpu {
-        renderer: Box<sagui_wgpu::WgpuRenderer>,
+        renderer: Option<Box<sagui_wgpu::WgpuRenderer>>,
+        window: Arc<Window>,
+        font_bytes: Option<Arc<[u8]>>,
     },
 }
 
@@ -199,8 +201,12 @@ impl WindowRenderer {
             RenderBackend::Software => {
                 #[cfg(not(target_arch = "wasm32"))]
                 let surface = {
-                    let context = sagui_sw::softbuffer::Context::new(window.clone()).ok()?;
-                    sagui_sw::softbuffer::Surface::new(&context, window).ok()?
+                    let context = sagui_sw::softbuffer::Context::new(window.clone())
+                        .inspect_err(|e| eprintln!("sagui sw context: {e}"))
+                        .ok()?;
+                    sagui_sw::softbuffer::Surface::new(&context, window)
+                        .inspect_err(|e| eprintln!("sagui sw surface: {e}"))
+                        .ok()?
                 };
                 #[cfg(target_arch = "wasm32")]
                 let surface = crate::canvas::CanvasSurface::new(&window)?;
@@ -237,20 +243,24 @@ impl WindowRenderer {
                     font_family,
                     language_tag.unwrap_or("en-US"),
                 )
+                .inspect_err(|e| eprintln!("sagui d2d: {e}"))
                 .ok()?;
                 Some(Self::Direct2D { renderer })
             }
             #[cfg(feature = "wgpu")]
             RenderBackend::Wgpu => {
                 let renderer = sagui_wgpu::WgpuRenderer::new_with_font(
-                    window,
+                    window.clone(),
                     width.max(1),
                     height.max(1),
-                    font_bytes,
+                    font_bytes.clone(),
                 )
+                .inspect_err(|e| eprintln!("sagui wgpu: {e}"))
                 .ok()?;
                 Some(Self::Wgpu {
-                    renderer: Box::new(renderer),
+                    renderer: Some(Box::new(renderer)),
+                    window,
+                    font_bytes,
                 })
             }
         }
@@ -385,8 +395,28 @@ impl WindowRenderer {
                 renderer.render(frame)?;
             }
             #[cfg(feature = "wgpu")]
-            Self::Wgpu { renderer } => {
-                renderer.render(frame)?;
+            Self::Wgpu {
+                renderer,
+                window,
+                font_bytes,
+            } => {
+                if renderer.is_none() {
+                    let fresh = sagui_wgpu::WgpuRenderer::new_with_font(
+                        window.clone(),
+                        width,
+                        height,
+                        font_bytes.clone(),
+                    )
+                    .inspect_err(|e| eprintln!("sagui wgpu recovery: {e}"))
+                    .map_err(|_| FrameError::Failed("wgpu target recreation"))?;
+                    *renderer = Some(Box::new(fresh));
+                }
+                let result = renderer.as_mut().unwrap().render(frame);
+                if matches!(result, Err(FrameError::TargetLost)) {
+                    // Release the previous swap chain before creating another for the HWND.
+                    *renderer = None;
+                }
+                result?;
             }
         }
         Ok(())

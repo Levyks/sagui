@@ -1,0 +1,67 @@
+# Rendering in sagui 0.4
+
+The default desktop build uses software rendering. Enable only the backends you intend to ship. When multiple are enabled, automatic selection tries Direct2D, GDI, wgpu, then software, skipping unavailable targets. An explicit `run_with_backend` request tries only that backend. Check the renderer actually selected with `UiTree::backend_name()` in the running host. Renderer creation and fallback failures are reported by the host.
+
+| Feature | Targets | Presentation and capture |
+| --- | --- | --- |
+| `sw` | Windows, Linux, macOS and browser canvas | Retained CPU pixmap. Copies changed pixels when the destination has the preceding frame. The portable reference for snapshots. |
+| `gdi` | Windows | Retained DIB, GDI+ shapes, native ClearType text. `pixels_bgra()` flushes pending drawing. Treat the spare byte of opaque window pixels as unspecified. |
+| `d2d` | Windows | Direct2D and DirectWrite. Replays the complete list because the window target can discard its contents. |
+| `wgpu` | Supported desktop adapters | Full-frame GPU rendering. For windowless tests, `WgpuRenderer::new_headless` and `readback()` return an offscreen target and tightly packed premultiplied RGBA8 pixels. Readback waits for GPU completion. |
+| `headless` | Windowless | Command recording and semantic queries. Enable `pixels` for software PNG output. |
+
+## Submit a frame
+
+The common interface is `sagui::core::render::FrameRenderer`. Supply the complete display list in paint order, including when the damage is small. The extent is physical pixels. Geometry, rectangular clips and damage are logical device-independent pixels. Only the renderer converts to device pixels. The clear color, brushes and source images are straight-alpha sRGBA. Raw software output is premultiplied.
+
+```rust
+use sagui::core::render::{Frame, FrameError, FrameRenderer, RenderList};
+use sagui::prelude::*;
+
+fn draw(renderer: &mut impl FrameRenderer, list: &RenderList) -> Result<(), FrameError> {
+    renderer.render(Frame {
+        width: 400,
+        height: 200,
+        scale: 1.25,
+        clear: Theme::LIGHT.window_bg,
+        damage: None,
+        list,
+    })
+}
+```
+
+A frame with these settings has a 320 × 160 logical viewport. A native presenter may perform a separate blit after rasterization. Acknowledge damage only when both succeed. A resize or DPI change requires a full redraw. Handlers can inspect `FrameError` to distinguish these cases.
+
+- `Invalid` identifies malformed input such as an unpaired clip or truncated RGBA buffer. Correct the command stream.
+- `Unsupported` identifies a capability or size limit. For instance, an individual GPU texture must fit the adapter's maximum 2D dimension.
+- `Retry` requests a full repaint after a transient failure.
+- `TargetLost` requires a new target. The window host discards the old wgpu device and surface and rebuilds them on the next submission. An outdated swap chain only needs reconfiguration.
+- `Occluded` means the host should wait for visibility before trying again.
+- `Failed` indicates a failure that retrying the same frame alone cannot resolve.
+
+Custom renderers may implement `FrameRenderer` directly. Low-level recorders and drawing contexts implementing `Renderer` receive a blanket implementation which validates a frame before `begin_frame_dirty`, `replay`, `end_frame` and `frame_status`. Calling the phases manually bypasses validation.
+
+## Drawing contracts and limits
+
+- Filled and stroked rectangles use their supplied outer bounds. A rounded rectangle has one shared corner radius. Validated frames reject asymmetric radii. Circle and line strokes are centered on the requested geometry. Antialiasing and native line ends can vary by backend.
+- Rectangular clips nest by intersection. A rounded background does not mask its children to a curved outline. A renderer may repaint extra pixels if the target cannot preserve undamaged content.
+- Software renders linear and radial gradients, curves, fill rules and dashed paths through tiny-skia. Other backends expand complex commands into cropped RGBA images with kurbo geometry and scanline coverage. Basic solid controls keep their native or GPU drawing path. Complex large decorations cost CPU work and temporary memory.
+- Images use tightly packed RGBA8. wgpu uses textured quads with premultiplied interpolation, including images larger than 32 × 32. Each submitted batch retains its own texture binding, so a later atlas page cannot overwrite earlier text.
+- The unused transform stack, `PaintCx::with_transform`, `transform_decorator` and `rotation_decorator` were removed. In 0.3 none of the four backends applied the recorded affine commands. Position controls through layout. For transformed custom vector art, transform path points before drawing and handle input in the same coordinate system. General interactive subtree transforms are unsupported.
+
+## Text and snapshots
+
+Install the chosen renderer’s text measurer before the first layout. Software and wgpu share the optional `swash-text` service for resolving regular, bold and monospace faces, measuring and positioning glyphs. If there is no usable font they use a small bitmap fallback. Named families use the portable default face on these backends. Native Windows backends use installed families. For the browser, supply TTF or OTF bytes through `App::font_bytes`.
+
+Portable rendering maps Unicode scalars to glyphs and accumulates advances. Full script shaping, bidirectional layout and per-character font fallback remain unsupported. Combining marks and emoji sequences can therefore render differently from native text even when editing respects a grapheme boundary. Native text hinting may also change line breaks at fractional scales.
+
+For reproducible visual assertions, use a fixed font with `SoftwareRenderer::pinned`. It forces every style to that face and does not probe OS font files. The [tree fixtures](tree.md) use a test-only font. Command snapshots alone cannot validate clipping, blending or glyph coverage. See [headless testing](headless-testing.md) and the [browser guide](wasm.md).
+
+## Conformance checks
+
+```powershell
+cargo test -p sagui-sw -p sagui-gdi -p tiny-gdi -p sagui-wgpu --lib
+cargo test -p sagui-d2d --features conformance --lib
+```
+
+The second command exercises all four backends on Windows with an available GPU or software adapter. It verifies logical bounds and semantic identity, then compares actual incremental and full redraw pixels for hover, movement, removal and DPI changes at 100% and 125%. Direct2D uses a WIC bitmap for readback and a separate hidden window for target recreation. Across renderers, the test compares interior samples with small per-channel tolerances. It avoids exact comparisons at antialiased edges or across different font engines. On an incremental/full mismatch the test reports a temporary directory containing the scene metadata and actual, expected and difference PNGs.

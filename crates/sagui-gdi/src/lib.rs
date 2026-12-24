@@ -478,7 +478,18 @@ fn rejected_resize_does_not_consume_the_last_frame() {
         width: 1 << 29,
         ..good
     };
-    assert!(renderer.render(invalid).unwrap_err().is_retryable());
+    assert!(matches!(
+        renderer.render(invalid),
+        Err(sagui_core::render::FrameError::Invalid(_))
+    ));
+    // The row fits, but the DIB would exceed the DWORD capacity. Tiny-gdi
+    // rejects it before any native allocation and preserves the old canvas.
+    let oversized = Frame {
+        width: 65536,
+        height: 65536,
+        ..good
+    };
+    assert!(renderer.render(oversized).is_err());
     assert_eq!(renderer.pixels_bgra(), pixels);
     renderer
         .render(Frame {

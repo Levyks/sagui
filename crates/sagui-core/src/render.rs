@@ -760,17 +760,23 @@ pub struct Frame<'a> {
 pub enum FrameError {
     Invalid(&'static str),
     Unsupported(&'static str),
+    /// The backing surface must be recreated before resubmission.
+    TargetLost,
+    /// Wait for a visibility change before requesting another redraw.
+    Occluded,
     Retry(&'static str),
     Failed(&'static str),
 }
 impl FrameError {
     pub fn is_retryable(&self) -> bool {
-        matches!(self, Self::Retry(_))
+        matches!(self, Self::Retry(_) | Self::TargetLost)
     }
 }
 impl std::fmt::Display for FrameError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let (kind, detail) = match self {
+            Self::Occluded => return f.write_str("window occluded"),
+            Self::TargetLost => return f.write_str("render target lost"),
             Self::Invalid(m) => ("invalid frame", m),
             Self::Unsupported(m) => ("unsupported operation", m),
             Self::Retry(m) => ("transient render failure", m),
@@ -785,7 +791,7 @@ impl Frame<'_> {
     pub fn validate(&self) -> Result<(), FrameError> {
         if self.width == 0
             || self.height == 0
-            || self.width > i32::MAX as u32
+            || self.width > i32::MAX as u32 / 4
             || self.height > i32::MAX as u32
             || ImageData::byte_len(self.width, self.height).is_none()
         {
@@ -793,6 +799,16 @@ impl Frame<'_> {
         }
         if !self.scale.is_finite() || self.scale <= 0. || self.scale > f32::MAX as f64 {
             return Err(FrameError::Invalid("DPI scale"));
+        }
+        if self
+            .width
+            .checked_mul(4)
+            .and_then(|stride| stride.checked_mul(self.height))
+            .is_none()
+        {
+            return Err(FrameError::Unsupported(
+                "frame exceeds 32-bit byte capacity",
+            ));
         }
         if self.damage.is_some_and(|r| !r.is_finite()) {
             return Err(FrameError::Invalid("damage"));
@@ -821,7 +837,14 @@ impl Frame<'_> {
                 {
                     return Err(FrameError::Invalid("path stroke or dash pattern"));
                 }
-                RenderCommand::DrawImage { image, .. } if image.pixels().is_none() => {
+                RenderCommand::DrawText {
+                    font_size, origin, ..
+                } if !origin.is_finite() || !font_size.is_finite() || *font_size < 0.0 => {
+                    return Err(FrameError::Invalid("text origin or size"));
+                }
+                RenderCommand::DrawImage { image, .. }
+                    if image.pixels().is_none() || image.width > i32::MAX as u32 / 4 =>
+                {
                     return Err(FrameError::Invalid("truncated RGBA image"));
                 }
                 RenderCommand::FillRoundedRect { rect, .. }

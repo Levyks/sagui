@@ -26,7 +26,7 @@ locale-zh-cn = []
 a11y = ["dep:accesskit"]
 
 [dependencies]
-swash = {workspace=true, optional=true}
+swash = { workspace = true, optional = true }
 bitflags.workspace = true
 kurbo.workspace = true
 rustc-hash.workspace = true

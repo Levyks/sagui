@@ -1116,18 +1116,26 @@ impl WgpuRenderer {
 
         let clear_color = self.clear_wgpu_color(clear);
 
+        let mut suboptimal = false;
         let frame = match &mut self.target {
             RenderTarget::Surface { surface, config } => match surface.get_current_texture() {
-                wgpu::CurrentSurfaceTexture::Success(frame)
-                | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Some(frame),
-                wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
+                wgpu::CurrentSurfaceTexture::Success(frame) => Some(frame),
+                wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                    suboptimal = true;
+                    Some(frame)
+                }
+                wgpu::CurrentSurfaceTexture::Outdated => {
                     surface.configure(&self.device, config);
                     return Err(FrameError::Retry("wgpu surface reconfigured"));
                 }
-                wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                    return Err(FrameError::Retry("wgpu surface unavailable"));
+                wgpu::CurrentSurfaceTexture::Lost => return Err(FrameError::TargetLost),
+                wgpu::CurrentSurfaceTexture::Timeout => {
+                    return Err(FrameError::Retry("wgpu texture timeout"));
                 }
-                _ => return Err(FrameError::Failed("wgpu texture acquisition")),
+                wgpu::CurrentSurfaceTexture::Occluded => return Err(FrameError::Occluded),
+                wgpu::CurrentSurfaceTexture::Validation => {
+                    return Err(FrameError::Failed("wgpu texture validation"));
+                }
             },
             RenderTarget::Offscreen { .. } => None,
         };
@@ -1168,6 +1176,9 @@ impl WgpuRenderer {
         self.queue.submit(Some(encoder.finish()));
         if let Some(frame) = frame {
             frame.present();
+            if suboptimal && let RenderTarget::Surface { surface, config } = &self.target {
+                surface.configure(&self.device, config);
+            }
         }
         Ok(())
     }
