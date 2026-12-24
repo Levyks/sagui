@@ -220,6 +220,17 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
         }
     }
 
+    /// Whether the rows on screen are the source's, all of them and in its order:
+    /// local, unsorted, ungrouped and with nothing filtered out. Tracked.
+    pub fn in_source_order(&self) -> bool {
+        let _ = self.view.get();
+        let core = self.core.borrow();
+        !self.is_remote()
+            && core.sorters.is_empty()
+            && core.group.is_none()
+            && core.visible.rows.len() == core.keys.by_key.len()
+    }
+
     pub fn is_remote(&self) -> bool {
         matches!(*self.backend, Backend::Remote(_))
     }
