@@ -580,6 +580,13 @@ pub trait Widget: 'static {
         false
     }
 
+    /// How much wider the content is than the bounds, after the widget has
+    /// shrunk and cut it as far as it can. Above zero it is reported as a layout
+    /// overflow, like a child that leaves its parent.
+    fn unfit_width(&self) -> f64 {
+        0.0
+    }
+
     /// A collapsed control takes no space, including sibling spacing.
     fn is_collapsed(&self) -> bool {
         false
@@ -2212,6 +2219,10 @@ impl UiTree {
         self.overflow.iter().filter_map(|&(parent,child)|{
             let p=self.bounds(parent)?;
             let c=self.bounds(child)?;
+            if parent == child {
+                let short = self.nodes[child].widget.as_ref().map_or(0., |w| w.unfit_width());
+                return Some(format!("{} cannot show its content: it needs {short:.2} DIP more width than {c:?}.",self.node_path(child)));
+            }
             let x=(p.x0-c.x0).max(c.x1-p.x1).max(0.);
             let y=(p.y0-c.y0).max(c.y1-p.y1).max(0.);
             Some(format!("{} escapes by {x:.2} horizontal and {y:.2} vertical DIP. Parent {p:?}, child {c:?}. Try a bounded scroll viewport or flex(1).",self.node_path(child)))

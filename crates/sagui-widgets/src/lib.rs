@@ -324,6 +324,7 @@ mod edit_command;
 mod engine;
 pub mod expander;
 pub mod extra_buttons;
+mod fit;
 pub mod form;
 mod list_reorder;
 pub mod reorder;

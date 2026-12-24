@@ -60,6 +60,12 @@ own additions where MewUI is silent (notably overflow diagnostics).
    overflow (scroll viewers, splitter panes) is containerized by contract and never
    counts. Popups/overlays are excluded. Use it as a lint: nonzero means either a
    missing `scroll_viewer`/`wrap_panel`, or a missing min-size constraint.
+   A control that draws its own parts counts the same way when they do not fit in
+   it: `segmented`, `radio_group` and `breadcrumbs` first give up space around
+   their texts, then end the texts in an ellipsis, and are reported (and draw
+   nothing outside themselves) only when not even the ellipses fit. A cut option
+   of a `segmented` or `radio_group` shows its whole text when the pointer rests
+   on it, and its accessible name is always the whole text.
 
 ## What can be hit
 
