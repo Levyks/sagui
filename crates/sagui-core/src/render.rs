@@ -586,6 +586,9 @@ static DEFAULT_THEME: Theme = Theme::indigo();
 static EMPTY_STATS: crate::diagnostics::FramePerformanceStats =
     crate::diagnostics::FramePerformanceStats::const_empty();
 
+/// How far the shadow of [`PaintCx::draw_floating`] reaches past its bounds.
+pub const FLOATING_SHADOW: f64 = 6.0;
+
 /// Context passed to widgets during `paint`; records commands into a `RenderList`.
 pub struct PaintCx<'a> {
     list: &'a mut RenderList,
@@ -659,6 +662,30 @@ impl<'a> PaintCx<'a> {
             brush: brush.into(),
             width,
         });
+    }
+
+    /// The surface of a menu, dropdown, tooltip, toast or dialog: raised fill, faint
+    /// outline and a shadow made of offset rounded rectangles, without blur. The
+    /// shadow reaches [`FLOATING_SHADOW`] past `bounds`.
+    pub fn draw_floating(&mut self, bounds: Rect) {
+        let (c, radius) = (self.theme.colors, self.theme.floating.radius);
+        // Widest and faintest first. Each layer adds to the ones under it.
+        for (spread, drop, share) in [(3.0, 3.0, 5), (1.5, 2.0, 4), (0.5, 1.0, 3)] {
+            let shape = Rect::new(
+                bounds.x0 - spread,
+                bounds.y0 - spread + drop,
+                bounds.x1 + spread,
+                bounds.y1 + spread + drop,
+            );
+            let color = c.shadow.with_alpha(c.shadow.a / share / 2);
+            self.fill_rounded_rect(
+                RoundedRect::from_rect(shape, f64::from(radius) + spread),
+                color,
+            );
+        }
+        let shape = RoundedRect::from_rect(bounds, f64::from(radius));
+        self.fill_rounded_rect(shape, c.surface_raised);
+        self.stroke_rounded_rect(shape, c.hairline, 1.0);
     }
 
     pub fn stroke_rounded_rect(&mut self, rect: RoundedRect, brush: impl Into<Brush>, width: f64) {

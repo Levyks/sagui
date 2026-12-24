@@ -1096,7 +1096,9 @@ impl Widget for BusyIndicatorWidget {
             return;
         }
         let theme = *cx.theme();
-        cx.fill_rect(bounds, theme.colors.scrim);
+        // The window's own colour, so that the content dims without turning grey.
+        let window = theme.colors.window;
+        cx.fill_rect(bounds, window.with_alpha(166));
 
         let pad = f64::from(theme.container.padding);
         let gap = f64::from(theme.metrics.gap_field);

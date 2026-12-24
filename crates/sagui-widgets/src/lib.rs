@@ -196,6 +196,66 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::hug_width(()));
             self
         }
+        pub fn draggable<Payload: 'static>(
+            mut self,
+            payload: impl Fn() -> Payload + 'static,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::draggable((), payload));
+            self
+        }
+        pub fn drag_effects(mut self, effects: sagui_core::event::DragDropEffects) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::drag_effects((), effects));
+            self
+        }
+        pub fn drag_preview<Preview: sagui_core::tree::View + 'static>(
+            mut self,
+            view: impl Fn() -> Preview + 'static,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::drag_preview((), view));
+            self
+        }
+        pub fn on_drag_end(
+            mut self,
+            f: impl FnMut(Option<sagui_core::event::DragDropEffects>) + 'static,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::on_drag_end((), f));
+            self
+        }
+        pub fn on_drop<Payload: 'static>(
+            mut self,
+            f: impl FnMut(Payload, sagui_core::event::DropInfo) + 'static,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::on_drop((), f));
+            self
+        }
+        pub fn accept_drop<Payload: 'static>(
+            mut self,
+            f: impl Fn(&Payload) -> bool + 'static,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::accept_drop((), f));
+            self
+        }
+        pub fn drop_effects(mut self, effects: sagui_core::event::DragDropEffects) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::drop_effects((), effects));
+            self
+        }
+        pub fn on_drag_over(mut self, f: impl FnMut(bool) + 'static) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::on_drag_over((), f));
+            self
+        }
+        pub fn drop_highlight(mut self, highlight: bool) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::drop_highlight((), highlight));
+            self
+        }
     };
 }
 mod adornment;
@@ -209,19 +269,22 @@ pub mod checkbox;
 pub mod colorpicker;
 pub mod combobox;
 pub mod custom_paint;
-pub mod data;
-pub use data::{Select, select};
+mod fold;
+pub mod select;
 pub use engine::Row;
 pub mod empty_state;
 mod mask;
 pub mod skeleton;
 pub use engine::{IntoSource, Query, Remote, Reply, Sort, remote};
+pub use select::{Choice, OptionState, Select, SelectValue, select, select_of};
 pub mod datepicker;
 pub mod decorators;
 #[cfg(feature = "devtools")]
 pub mod devtools;
 pub mod dialog;
 pub mod dock;
+pub mod drag;
+pub mod drop_zone;
 pub mod dynamic;
 // Not yet used by the widgets: select, table and list move onto it next.
 mod edit_command;
@@ -245,6 +308,7 @@ pub mod image;
 pub mod items;
 pub mod label;
 mod list;
+mod status;
 pub use list::{List, list};
 mod virtual_list;
 mod virtual_rows;
@@ -310,6 +374,8 @@ pub use devtools::{DevToolsOverlay, dev_tools_overlay};
 pub use dialog::{Dialog, dialog};
 pub use dialog::{DialogButtons, dialog_buttons};
 pub use dock::{DockExt, DockItem, DockPanel, dock_panel};
+pub use drag::{DropEdge, drop_edge, paint_drop_mark};
+pub use drop_zone::{DropZone, drop_zone};
 pub use dynamic::{
     AdornerLayer, BusyIndicator, ContentTransitionKind, DynView, Either, ItemsControl,
     ItemsPresenterMode, Show, TransitionContent, adorner_layer, busy_indicator, dyn_view, either,
@@ -375,3 +441,11 @@ pub use uniform_grid::{UniformGrid, uniform_grid};
 pub use viewbox::{Stretch, StretchDirection, Viewbox, viewbox};
 pub use window_drag::{WindowDragArea, window_drag_area};
 pub use wrap::{WrapPanel, wrap_panel};
+
+#[cfg(feature = "a11y")]
+pub(crate) fn semantic_key(key: &impl std::hash::Hash) -> String {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hash::hash(key, &mut h);
+    format!("row:{}", h.finish())
+}

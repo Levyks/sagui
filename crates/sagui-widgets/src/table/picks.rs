@@ -46,7 +46,7 @@ fn state_of<T, K: Eq + Hash>(rows: &Rows<'_, T, K>, chosen: impl Fn(&K) -> bool)
 /// A set or a single key, with the key last addressed reported on the side.
 pub(crate) struct Chosen<K: 'static> {
     pub selector: Selector<K>,
-    /// `.selected` next to `.multi_selection`.
+    /// `.selected` next to `.selected_many`.
     pub current: Option<Binding<Option<K>>>,
 }
 

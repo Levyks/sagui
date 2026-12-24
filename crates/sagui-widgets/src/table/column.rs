@@ -3,6 +3,7 @@
 use super::edit::{CellEditor, Editing, EditorFactory};
 use crate::engine::{Row, SortValue};
 use crate::label::{IntoTextSource, TextSource};
+use sagui_core::localization::Localization;
 use sagui_core::{
     style::Alignment,
     tree::{AnyView, Side, View, ViewExt},
@@ -67,11 +68,11 @@ pub(crate) struct Data<T: 'static> {
 
 impl<T> Data<T> {
     /// The cell as text: what is drawn, read out, searched for and copied.
-    pub fn text(&self, item: &T, decimal: char) -> String {
+    pub fn text(&self, item: &T, marks: Marks) -> String {
         match &self.value {
             Value::Text(text) => text(item),
             Value::Number(value, Some(format)) => format(value(item)),
-            Value::Number(value, None) => plain_number(value(item), decimal),
+            Value::Number(value, None) => plain_number(value(item), marks),
             Value::View(_, Some(text)) => text(item),
             Value::View(_, None) | Value::None => String::new(),
         }
@@ -93,19 +94,49 @@ impl<T> Data<T> {
     }
 }
 
-/// Whole numbers as they are, others with up to two decimals.
-pub(crate) fn plain_number(value: f64, decimal: char) -> String {
-    if value.fract() == 0.0 || !value.is_finite() {
+/// The decimal and thousands separators of the language.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Marks {
+    pub decimal: char,
+    pub group: char,
+}
+
+impl Marks {
+    pub fn of(localization: &Localization) -> Self {
+        let formats = localization.formats();
+        Self {
+            decimal: formats.decimal_separator,
+            group: formats.group_separator(),
+        }
+    }
+}
+
+/// Whole numbers without decimals and others with up to two, thousands grouped.
+pub(crate) fn plain_number(value: f64, marks: Marks) -> String {
+    if !value.is_finite() {
         return format!("{value}");
     }
-    let mut text = format!("{value:.2}");
-    while text.ends_with('0') {
-        text.pop();
+    // Adding zero turns -0 into 0.
+    let text = if value.fract() == 0.0 {
+        format!("{}", value + 0.0)
+    } else {
+        format!("{value:.2}")
+    };
+    let (sign, digits) = text.split_at(usize::from(text.starts_with('-')));
+    let (whole, part) = digits.split_once('.').unwrap_or((digits, ""));
+    let mut out = String::from(sign);
+    for (i, digit) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i) % 3 == 0 {
+            out.push(marks.group);
+        }
+        out.push(digit);
     }
-    if text.ends_with('.') {
-        text.pop();
+    let part = part.trim_end_matches('0');
+    if !part.is_empty() {
+        out.push(marks.decimal);
+        out.push_str(part);
     }
-    text.replace('.', &decimal.to_string())
+    out
 }
 
 /// One column of a [`table`](crate::table).
@@ -169,7 +200,8 @@ impl<T: 'static> Column<T> {
 
     /// A number: aligned to the end and sorted by value. Without
     /// [`format`](Self::format), whole numbers are shown as they are and others
-    /// with up to two decimals and the decimal separator of the language.
+    /// with up to two decimals, using the decimal and thousands separators of the
+    /// language.
     pub fn number<N: Into<f64>>(
         title: impl IntoTextSource,
         value: impl Fn(&T) -> N + 'static,
@@ -202,7 +234,7 @@ impl<T: 'static> Column<T> {
     }
 
     /// Check boxes that select rows, with a header box for all of them. Pinned
-    /// to the left. Bind `.multi_selection` or `.selection` to read the choice.
+    /// to the left. Bind `.selected_many` or `.selection` to read the choice.
     pub fn check() -> Self {
         let mut column = Self::new("", Value::None, Alignment::Center);
         column.spec.kind = Kind::Check;
@@ -346,5 +378,23 @@ impl<T: 'static> Column<T> {
         self.data.editor = Some(Rc::new(editor));
         self.editing = Some(Editing::plugin);
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_group_thousands_the_way_the_language_does() {
+        let marks = Marks {
+            decimal: ',',
+            group: '.',
+        };
+        assert_eq!(plain_number(1_234_567.5, marks), "1.234.567,5");
+        assert_eq!(plain_number(-1000.0, marks), "-1.000");
+        assert_eq!(plain_number(999.0, marks), "999");
+        assert_eq!(plain_number(-0.0, marks), "0");
+        assert_eq!(plain_number(f64::INFINITY, marks), "inf");
     }
 }

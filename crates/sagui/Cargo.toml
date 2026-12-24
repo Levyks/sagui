@@ -71,6 +71,11 @@ name = "data_table"
 required-features = ["winit"]
 
 [[example]]
+name = "drag_drop"
+required-features = ["winit"]
+test = true
+
+[[example]]
 name = "form"
 required-features = ["winit"]
 
@@ -102,6 +107,11 @@ required-features = ["winit"]
 [[example]]
 name = "reactivity"
 required-features = ["winit"]
+
+[[example]]
+name = "select"
+required-features = ["winit"]
+test = true
 
 [[example]]
 name = "snapshot"

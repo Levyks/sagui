@@ -1,6 +1,8 @@
-use crate::geometry::Point;
+use crate::geometry::{Point, Rect};
 use bitflags::bitflags;
 use rustc_hash::FxHashMap;
+use std::any::{Any, TypeId};
+use std::cell::{Ref, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -173,24 +175,126 @@ pub enum Event {
     Ime(ImeEvent),
     FocusGained,
     FocusLost,
+    /// One dropped file, sent to the root widget when nothing took
+    /// [`Event::FilesDropped`].
     FileDropped(std::path::PathBuf),
-    DragStart {
+    /// Files from another application are over the window. Return
+    /// [`Propagation::Stop`] to be their target. Sent again as they move.
+    FilesHovered {
         pos: Point,
-        data: Rc<DataObject>,
-        effects: DragDropEffects,
+        paths: Rc<[std::path::PathBuf]>,
     },
-    DragOver {
+    /// The files of one drop, all together. Return [`Propagation::Stop`] to take them.
+    FilesDropped {
         pos: Point,
-        data: Rc<DataObject>,
-        effects: DragDropEffects,
+        paths: Rc<[std::path::PathBuf]>,
     },
-    Drop {
-        pos: Point,
-        data: Rc<DataObject>,
-        effects: DragDropEffects,
-    },
+    /// A drag started by this widget ([`Cx::start_drag`](crate::tree::Cx::start_drag))
+    /// got under way.
+    DragStart,
+    /// Something is being dragged over this widget. It bubbles from the widget under
+    /// the pointer. Call [`Cx::allow_drop`](crate::tree::Cx::allow_drop) to be the
+    /// target, or return [`Propagation::Stop`] without it to refuse the drop here.
+    DragOver(DragEvent),
+    /// The drag was released on this widget, which allowed it.
+    Drop(DragEvent),
+    /// This widget stops being the target of a drag or of hovering files, whether
+    /// they moved on, were cancelled or were dropped.
     DragLeave,
+    /// A drag started by this widget is over: the effect of the drop, or `None` if it
+    /// was cancelled or nothing took it.
+    DragEnd {
+        effect: Option<DragDropEffects>,
+    },
+    /// A drag rests at `pos` while `seconds` pass. A scrolling widget near the pointer
+    /// scrolls with [`Event::drag_scroll`] and returns [`Propagation::Stop`].
+    DragScroll {
+        pos: Point,
+        seconds: f64,
+    },
+    /// A finger has rested in one place. A widget may start a drag from it.
+    LongPress {
+        pos: Point,
+    },
 }
+
+/// What a drag carries: one value of any type, shared by everything that sees the drag.
+#[derive(Clone)]
+pub struct DragData {
+    kind: TypeId,
+    value: Rc<RefCell<Option<Box<dyn Any>>>>,
+}
+
+impl DragData {
+    pub fn new<T: 'static>(value: T) -> Self {
+        Self {
+            kind: TypeId::of::<T>(),
+            value: Rc::new(RefCell::new(Some(Box::new(value)))),
+        }
+    }
+
+    /// The type of the value.
+    pub fn type_id(&self) -> TypeId {
+        self.kind
+    }
+
+    pub fn is<T: 'static>(&self) -> bool {
+        self.kind == TypeId::of::<T>()
+    }
+
+    /// The value, if it is a `T` that has not been taken.
+    pub fn get<T: 'static>(&self) -> Option<Ref<'_, T>> {
+        Ref::filter_map(self.value.borrow(), |v| v.as_ref()?.downcast_ref::<T>()).ok()
+    }
+
+    /// Moves the value out, for the target that is dropped on.
+    pub fn take<T: 'static>(&self) -> Option<T> {
+        if !self.is::<T>() {
+            return None;
+        }
+        let value = self.value.borrow_mut().take()?;
+        value.downcast().ok().map(|v| *v)
+    }
+}
+
+impl std::fmt::Debug for DragData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DragData")
+    }
+}
+
+impl PartialEq for DragData {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.value, &other.value)
+    }
+}
+
+/// A drag as a widget sees it in [`Event::DragOver`] and [`Event::Drop`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct DragEvent {
+    /// The pointer, in window coordinates.
+    pub pos: Point,
+    pub modifiers: Modifiers,
+    /// Everything the source allows.
+    pub allowed: DragDropEffects,
+    /// The one effect the keys held ask for. In [`Event::Drop`], the one allowed.
+    pub effect: DragDropEffects,
+    pub data: DragData,
+}
+
+/// What a drop handler is told besides the payload.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DropInfo {
+    /// The pointer, relative to the top left corner of the target.
+    pub position: Point,
+    /// What the user asked for: move, copy or link.
+    pub effect: DragDropEffects,
+}
+
+/// How deep the band along an edge is that scrolls while a drag rests in it.
+const EDGE: f64 = 40.0;
+/// DIPs per second at the inner and outer side of that band.
+const EDGE_SPEED: (f64, f64) = (80.0, 900.0);
 
 impl Event {
     /// `(x, y)` in DIPs by which a wheel or pan event moves the content of a scrollable
@@ -206,6 +310,35 @@ impl Event {
             } => Some((delta_x, delta_y)),
             _ => None,
         }
+    }
+
+    /// For [`Event::DragScroll`] near an edge of `viewport`: the offset a scrolling
+    /// widget moves to from `offset`, between zero and `max`. The closer to the edge,
+    /// the faster. `None` if the pointer is not near an edge there is room to scroll
+    /// toward, and for every other event. Scroll bars are not part of the viewport.
+    pub fn drag_scroll(&self, viewport: Rect, offset: Point, max: Point) -> Option<Point> {
+        let Event::DragScroll { pos, seconds } = *self else {
+            return None;
+        };
+        let axis = |pos: f64, lo: f64, hi: f64, offset: f64, max: f64| {
+            let edge = EDGE.min((hi - lo) / 4.0).max(1.0);
+            let (depth, sign) = if pos < lo + edge {
+                (lo + edge - pos, -1.0)
+            } else if pos > hi - edge {
+                (pos - (hi - edge), 1.0)
+            } else {
+                return (offset, false);
+            };
+            let room = if sign < 0.0 { offset } else { max - offset };
+            if room <= 0.5 {
+                return (offset, false);
+            }
+            let speed = EDGE_SPEED.0 + (EDGE_SPEED.1 - EDGE_SPEED.0) * (depth / edge).min(1.0);
+            ((offset + sign * speed * seconds).clamp(0.0, max), true)
+        };
+        let (x, sideways) = axis(pos.x, viewport.x0, viewport.x1, offset.x, max.x);
+        let (y, upright) = axis(pos.y, viewport.y0, viewport.y1, offset.y, max.y);
+        (sideways || upright).then(|| Point::new(x, y))
     }
 }
 

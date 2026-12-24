@@ -1,7 +1,9 @@
 //! Universal element properties (`NodeProps`), safe `NodeRef` handles, `CursorType`,
 //! `Alignment`, and fluent [`ViewExt`] modifiers available on every `sagui` view.
 
+use super::DragProps;
 use super::{UiTree, View};
+use crate::event::{DragData, DragDropEffects, DropInfo};
 use crate::geometry::Insets;
 use crate::id::{NodeId, SignalId};
 use crate::reactive::{self, IntoReactive, ReactiveProp};
@@ -129,7 +131,12 @@ pub struct NodeProps {
     pub max_height: Option<f64>,
     pub cursor: Option<CursorType>,
     pub tooltip_text: Option<String>,
+    /// Set by `ViewExt::with_tooltip` or `UiTree::set_tooltip`; without it nothing
+    /// is shown. Holds the placement, delay and view content.
+    pub tooltip: Option<std::rc::Rc<super::Tooltip>>,
     pub cached_clip_to_bounds: bool,
+    /// Set by the drag and drop modifiers.
+    pub(crate) drag: Option<Box<DragProps>>,
 }
 
 impl Default for NodeProps {
@@ -156,12 +163,23 @@ impl Default for NodeProps {
             max_height: None,
             cursor: None,
             tooltip_text: None,
+            tooltip: None,
             cached_clip_to_bounds: false,
+            drag: None,
         }
     }
 }
 
 impl NodeProps {
+    pub(super) fn bind_tooltip_text(&mut self, text: ReactiveProp<String>) {
+        self.bindings.tooltip_text = Some(text.map(Some));
+    }
+
+    pub(super) fn tooltip_source(&self) -> Option<ReactiveProp<String>> {
+        let source = self.bindings.tooltip_text.clone()?;
+        Some(source.map(Option::unwrap_or_default))
+    }
+
     /// Returns whether layout, paint and the scoped theme changed, along with
     /// the current read dependencies.
     pub(super) fn eval_reactive(&mut self) -> (bool, bool, bool, FxHashSet<SignalId>) {
@@ -457,7 +475,11 @@ pub trait ViewExt: View + Sized {
         let source = value.into_reactive().map(Some);
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.tooltip_text = Some(source)),
+            apply: Box::new(move |props| {
+                props.bindings.tooltip_text = Some(source);
+                let tooltip = super::Tooltip::text(String::new());
+                props.tooltip = Some(std::rc::Rc::new(tooltip));
+            }),
             node_ref: None,
         }
     }
@@ -512,6 +534,98 @@ pub trait ViewExt: View + Sized {
         }
     }
 
+    /// Lets the user drag this view. `payload` is called when a drag begins, and the
+    /// value it returns is handed to the [`on_drop`](Self::on_drop) of the same type.
+    ///
+    /// A drag begins once the pointer moves a few DIPs with the left button down, or
+    /// after a long press with a finger, so a click stays a click. Sliders, splitters,
+    /// scroll bars and text boxes inside the view keep their own presses. Escape
+    /// cancels. Only moving is allowed unless [`drag_effects`](Self::drag_effects)
+    /// says more.
+    ///
+    /// Dragging has no keyboard form of its own: give the same action a button, a menu
+    /// item or a shortcut.
+    fn draggable<T: 'static>(self, payload: impl Fn() -> T + 'static) -> StyledView<Self> {
+        drag_modifier(self, move |d| {
+            d.payload = Some(std::rc::Rc::new(move || DragData::new(payload())));
+            d.arm = Some(super::drag::arm_draggable);
+        })
+    }
+
+    /// What targets may do with what is dragged from here. Ctrl asks for a copy,
+    /// Shift for a move and both for a link; without keys the first of move, copy
+    /// and link that both sides allow is used.
+    fn drag_effects(self, effects: DragDropEffects) -> StyledView<Self> {
+        drag_modifier(self, move |d| d.effects = Some(effects))
+    }
+
+    /// Shows `view` under the pointer while this view is dragged, instead of a chip
+    /// with its accessible name or text. It is built for each drag and takes no input.
+    fn drag_preview<V: View + 'static>(self, view: impl Fn() -> V + 'static) -> StyledView<Self> {
+        drag_modifier(self, move |d| {
+            d.preview = Some(std::rc::Rc::new(move |tree| view().build(tree)));
+        })
+    }
+
+    /// Runs when a drag from this view is over, after the target's `on_drop`: with the
+    /// effect of the drop, or `None` if it was cancelled or nothing took it. A source
+    /// that moves things removes them here.
+    fn on_drag_end(self, f: impl FnMut(Option<DragDropEffects>) + 'static) -> StyledView<Self> {
+        drag_modifier(self, move |d| {
+            d.on_end = Some(std::rc::Rc::new(std::cell::RefCell::new(f)));
+        })
+    }
+
+    /// Makes this view a target for dragged values of type `T`, matched exactly.
+    /// Call it once for each type it takes. It is outlined while a drag it would take
+    /// is over it, and the innermost such view wins. A view is never dropped into
+    /// itself. Disabled views take nothing.
+    fn on_drop<T: 'static>(self, mut f: impl FnMut(T, DropInfo) + 'static) -> StyledView<Self> {
+        drag_modifier(self, move |d| {
+            let handler = move |data: &DragData, info| {
+                if let Some(value) = data.take::<T>() {
+                    f(value, info);
+                }
+            };
+            d.drops.push((
+                std::any::TypeId::of::<T>(),
+                std::rc::Rc::new(std::cell::RefCell::new(handler)),
+            ));
+        })
+    }
+
+    /// Narrows [`on_drop`](Self::on_drop) for `T`: a value `f` refuses is not taken,
+    /// and a view further out may take it instead.
+    fn accept_drop<T: 'static>(self, f: impl Fn(&T) -> bool + 'static) -> StyledView<Self> {
+        drag_modifier(self, move |d| {
+            let accepts = move |data: &DragData| data.get::<T>().is_some_and(|v| f(&v));
+            d.accepts
+                .push((std::any::TypeId::of::<T>(), std::rc::Rc::new(accepts)));
+        })
+    }
+
+    /// The effects this target does. All of them by default.
+    fn drop_effects(self, effects: DragDropEffects) -> StyledView<Self> {
+        drag_modifier(self, move |d| d.drop_effects = Some(effects))
+    }
+
+    /// Called with `true` when a drag or files this target would take come over it,
+    /// and with `false` when they leave or are dropped. For a look of your own.
+    fn on_drag_over(self, f: impl FnMut(bool) + 'static) -> StyledView<Self> {
+        drag_modifier(self, move |d| {
+            d.on_drag_over = Some(std::rc::Rc::new(std::cell::RefCell::new(f)));
+        })
+    }
+
+    /// Whether the target is outlined in the accent colour while something it would
+    /// take is over it. On by default.
+    fn drop_highlight(self, highlight: bool) -> StyledView<Self> {
+        drag_modifier(self, move |d| {
+            d.highlight = Some(highlight);
+            d.outline = highlight.then_some(super::drag::paint_outline as _);
+        })
+    }
+
     /// Captures this node's [`NodeId`] into a `'static` [`NodeRef`] without any `unsafe`.
     fn bind_ref(self, node_ref: NodeRef) -> StyledView<Self> {
         StyledView {
@@ -528,6 +642,14 @@ pub trait ViewExt: View + Sized {
 }
 
 impl<V: View + Sized> ViewExt for V {}
+
+fn drag_modifier<V: View>(inner: V, apply: impl FnOnce(&mut DragProps) + 'static) -> StyledView<V> {
+    StyledView {
+        inner,
+        apply: Box::new(move |p| apply(p.drag.get_or_insert_default())),
+        node_ref: None,
+    }
+}
 
 /// Type-erased builder. Consumed once, with no effect on subsequent layout passes.
 pub struct AnyView(Box<dyn FnOnce(&mut UiTree) -> NodeId>);
