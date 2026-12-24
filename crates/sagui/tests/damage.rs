@@ -218,3 +218,26 @@ fn italic_text_leaves_nothing_behind() {
         surface.refresh();
     }
 }
+
+#[test]
+fn text_in_borrowed_faces_leaves_nothing_behind() {
+    for scale in [1.0, 1.25, 1.5] {
+        let text = signal("设置取消确定".to_owned());
+        let mut surface = Surface::with_renderer(
+            col![
+                label(move || text.get()).bold(),
+                text_input(text).label("姓名"),
+                button(move || text.get())
+            ],
+            SoftwareRenderer::default,
+        );
+        surface.tree.set_dpi_scale(scale);
+        surface.record();
+        surface.present();
+        for next in ["ぽ鬱설뷁", "ที่ผู้ฐู 😀🚀", "a", "直角骨"] {
+            text.set(next.to_owned());
+            surface.record();
+            surface.present();
+        }
+    }
+}

@@ -93,6 +93,13 @@ impl SoftwareRenderer {
         self.text.clone()
     }
 
+    /// The language of the text, which picks the Han forms of characters the
+    /// font lacks. The measurers from [`text_measurer`](Self::text_measurer)
+    /// share it.
+    pub fn set_language_tag(&mut self, language_tag: Option<&str>) {
+        sagui_core::render::TextMeasurer::set_language_tag(&mut self.text, language_tag);
+    }
+
     pub fn pixmap(&self) -> &Pixmap {
         &self.pixmap
     }
@@ -364,7 +371,6 @@ impl SoftwareRenderer {
             return;
         };
         let font = font_data.as_ref();
-        let font_key = font.key.value();
         let scale = self.dpi_scale as f32;
         let px_size = (font_size as f32 * scale).max(1.0);
 
@@ -378,18 +384,17 @@ impl SoftwareRenderer {
         }
 
         let size_key = px_size.round().clamp(1.0, 512.0) as u16;
-        let slant = (spec.italic && !font_data.is_italic()).then(|| {
-            let angle = Angle::from_degrees(ITALIC_SKEW_DEGREES);
-            GlyphTransform::skew(angle, Angle::ZERO)
-        });
-        // Sizes stop at 512, which leaves the top bit to tell slanted glyphs apart.
-        let cache_size = size_key | (u16::from(slant.is_some()) << 15);
         let mut cursor_x = x * self.dpi_scale;
         let baseline_y = y as f32 * scale + ascent;
         let pixels = self.pixmap.pixels_mut();
 
-        for (gid, advance) in font_data.glyphs(text, font_size) {
-            let key = (font_key, gid, cache_size);
+        for drawn in self.text.glyphs(spec, &font_data, text, font_size) {
+            let (gid, advance) = (drawn.id, drawn.advance);
+            let key = (
+                drawn.face.as_ref().key.value(),
+                gid,
+                drawn.cache_size(px_size),
+            );
             if self.glyph_cache.len() >= 2048 || self.glyph_bytes >= 8 * 1024 * 1024 {
                 self.glyph_cache.clear();
                 self.glyph_bytes = 0;
@@ -397,13 +402,17 @@ impl SoftwareRenderer {
             let glyph_opt = self.glyph_cache.entry(key).or_insert_with(|| {
                 let mut scaler = self
                     .scale_cx
-                    .builder(font)
+                    .builder(drawn.face.as_ref())
                     .size(size_key as f32)
                     .hint(true)
                     .build();
                 let image = Render::new(&[Source::Outline])
                     .format(Format::Alpha)
-                    .transform(slant)
+                    .transform(drawn.slant.then(|| {
+                        let angle = Angle::from_degrees(ITALIC_SKEW_DEGREES);
+                        GlyphTransform::skew(angle, Angle::ZERO)
+                    }))
+                    .embolden(drawn.strength(f32::from(size_key)))
                     .render(&mut scaler, gid)?;
                 self.glyph_bytes += image.data.len();
                 Some(CachedGlyph {
