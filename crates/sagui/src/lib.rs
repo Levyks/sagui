@@ -186,8 +186,10 @@ pub mod prelude {
     };
     pub use sagui_widgets::{IconView, icon};
     pub use sagui_widgets::{IntoSource, Query, Remote, Reply, Sort, remote};
-    pub use sagui_widgets::{List, Select, Table, list, select, table};
+    pub use sagui_widgets::{List, list};
     pub use sagui_widgets::{ScrollHandle, scroll_handle};
+    pub use sagui_widgets::{Select, Table, select, table};
+    pub use sagui_widgets::{VirtualGrid, VirtualList, virtual_grid, virtual_list};
     pub use sagui_widgets::{breakpoints, responsive};
     pub use sagui_widgets::{
         button::{ButtonStyle, ButtonVariant},

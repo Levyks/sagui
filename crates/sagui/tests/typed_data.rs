@@ -232,12 +232,13 @@ fn custom_rows_remain_actionable_after_reorder_and_scroll() {
     let mut ui = TestApp::builder().mount(|| {
         list(rows, |r| r.id)
             .label(|r| r.name)
-            .row(move |item| {
-                let id = item.id;
+            .item(move |item| {
+                let name = move || item.with(|item| item.name.to_owned());
                 row![
-                    text(item.name),
+                    text(name()),
                     spacer(),
-                    button(format!("Choose {}", item.name)).on_click(move || clicked.set(id))
+                    button(format!("Choose {}", name()))
+                        .on_click(move || clicked.set(item.with(|item| item.id)))
                 ]
             })
             .selected(selected)

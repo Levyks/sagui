@@ -1,0 +1,628 @@
+//! `virtual_list` and `virtual_grid`: any view for thousands of items, with
+//! only the ones in sight built.
+
+use crate::{
+    engine::{Engine, IntoSource, Remote, Row},
+    list::key_id,
+    scroll::ScrollHandle,
+    virtual_rows::{Built, RowViews, VirtualRows},
+};
+use rustc_hash::FxHashSet;
+use sagui_core::{
+    event::{Event, Key, Propagation},
+    geometry::{BoxConstraints, Point, Rect, Size},
+    id::{NodeId, SignalId},
+    reactive::{self, Memo, ReadSignal, RwSignal},
+    render::PaintCx,
+    tree::{AnyView, ChildClip, Cx, NodeFlags, TreeLayoutCx, UiTree, View, ViewExt, Widget},
+};
+use std::{cell::Cell, hash::Hash, rc::Rc};
+
+type KeyHash<T> = Box<dyn Fn(&T) -> u64>;
+type ViewOf<A> = Rc<dyn Fn(A) -> AnyView>;
+
+/// What `virtual_list` and `virtual_grid` build views from.
+///
+/// - A count (`usize`, or a `usize` signal or memo): the view gets the index.
+///   It is built when the index comes into sight, so read changing data inside
+///   reactive closures.
+/// - A `Vec` signal or memo, or a [`remote`](crate::remote) loader: the view
+///   gets a [`Row`] to read its item through.
+pub trait VirtualItems: 'static {
+    /// What a key function reads.
+    type Item: 'static;
+    /// What the view function gets.
+    type Arg: 'static;
+    #[doc(hidden)]
+    fn model(self, key: Option<KeyOf<Self::Item>>, view: ViewFn<Self::Arg>) -> Model;
+}
+
+/// Not nameable outside the crate, which seals [`VirtualItems`].
+pub struct KeyOf<T>(KeyHash<T>);
+/// Not nameable outside the crate.
+pub struct ViewFn<A>(ViewOf<A>);
+/// Not nameable outside the crate.
+pub struct Model(Box<dyn VirtualModel>);
+
+pub(crate) trait VirtualModel: RowViews {
+    /// Tracked. The number of items, and the keys gone when the data changed.
+    fn sync(&mut self) -> (usize, Option<FxHashSet<u64>>);
+    /// The rows in and near sight: ask for what is missing.
+    fn near(&mut self, _rows: std::ops::Range<usize>) {}
+}
+
+struct Counted {
+    count: Rc<dyn Fn() -> usize>,
+    key: Option<KeyHash<usize>>,
+    view: ViewOf<usize>,
+    last: usize,
+}
+
+impl RowViews for Counted {
+    fn id(&self, item: usize) -> u64 {
+        self.key.as_ref().map_or(item as u64, |key| key(&item))
+    }
+
+    fn mount(&mut self, item: usize, cx: &mut TreeLayoutCx<'_>) -> Option<Built> {
+        let view = self.view.clone();
+        Some(Built {
+            node: cx.mount_child(|| view(item)),
+            touch: None,
+        })
+    }
+}
+
+impl VirtualModel for Counted {
+    fn sync(&mut self) -> (usize, Option<FxHashSet<u64>>) {
+        let count = (self.count)();
+        let changed = std::mem::replace(&mut self.last, count) != count;
+        (count, changed.then(FxHashSet::default))
+    }
+}
+
+macro_rules! counted {
+    ($($count:ty => $read:expr),+) => {$(
+        impl VirtualItems for $count {
+            type Item = usize;
+            type Arg = usize;
+            fn model(self, key: Option<KeyOf<usize>>, view: ViewFn<usize>) -> Model {
+                let read: fn($count) -> usize = $read;
+                Model(Box::new(Counted {
+                    count: Rc::new(move || read(self)),
+                    key: key.map(|key| key.0),
+                    view: view.0,
+                    last: 0,
+                }))
+            }
+        }
+    )+};
+}
+counted!(
+    usize => |n| n,
+    RwSignal<usize> => |n| n.get(),
+    ReadSignal<usize> => |n| n.get(),
+    Memo<usize> => |n| n.get()
+);
+
+fn built<T: 'static>(
+    cx: &mut TreeLayoutCx<'_>,
+    view: &ViewOf<Row<T>>,
+    row: impl FnOnce() -> Row<T>,
+) -> Built {
+    let view = view.clone();
+    let handle = Cell::new(None);
+    let node = cx.mount_child(|| {
+        let row = row();
+        handle.set(Some(row));
+        view(row)
+    });
+    let touch = handle.get().map(|row: Row<T>| {
+        let touch: Box<dyn Fn()> = Box::new(move || row.touch());
+        touch
+    });
+    Built { node, touch }
+}
+
+/// Items identified by a key, through the data engine.
+struct Keyed<T: 'static> {
+    engine: Engine<T, u64>,
+    view: ViewOf<Row<T>>,
+    revision: u64,
+}
+
+impl<T: 'static> RowViews for Keyed<T> {
+    fn id(&self, item: usize) -> u64 {
+        self.engine
+            .with(|rows| rows.key(item).copied())
+            .unwrap_or_else(|| key_id(&(item, "not loaded")))
+    }
+
+    fn mount(&mut self, item: usize, cx: &mut TreeLayoutCx<'_>) -> Option<Built> {
+        let key = self.engine.with(|rows| rows.key(item).copied())?;
+        let engine = self.engine.clone();
+        Some(built(cx, &self.view, move || engine.row(key)))
+    }
+}
+
+impl<T: 'static> VirtualModel for Keyed<T> {
+    fn sync(&mut self) -> (usize, Option<FxHashSet<u64>>) {
+        let revision = self.engine.revision();
+        let changed = (std::mem::replace(&mut self.revision, revision) != revision)
+            .then(|| self.engine.take_changes().removed.into_iter().collect());
+        (self.engine.with(|rows| rows.len()), changed)
+    }
+
+    fn near(&mut self, rows: std::ops::Range<usize>) {
+        self.engine.ensure_range(rows);
+    }
+}
+
+fn keyed<T: 'static>(
+    source: impl IntoSource<T>,
+    key: impl Fn(&T) -> u64 + 'static,
+    view: ViewOf<Row<T>>,
+) -> Model {
+    let engine = Engine::new(source, key);
+    engine.start();
+    Model(Box::new(Keyed {
+        engine,
+        view,
+        revision: 0,
+    }))
+}
+
+/// A local list without keys: items are told apart by position.
+struct Positional<T: 'static> {
+    /// Tracked: the length, and the item at a position.
+    with: Rc<dyn Fn(&mut dyn FnMut(&[T]))>,
+    revision: Box<dyn Fn() -> u64>,
+    view: ViewOf<Row<T>>,
+    seen: u64,
+    len: usize,
+}
+
+impl<T: 'static> RowViews for Positional<T> {
+    fn id(&self, item: usize) -> u64 {
+        item as u64
+    }
+
+    fn mount(&mut self, item: usize, cx: &mut TreeLayoutCx<'_>) -> Option<Built> {
+        let with = self.with.clone();
+        Some(built(cx, &self.view, move || {
+            Row::new(move |read| {
+                with(&mut |items| {
+                    if let Some(found) = items.get(item) {
+                        read(found);
+                    }
+                })
+            })
+        }))
+    }
+}
+
+impl<T: 'static> VirtualModel for Positional<T> {
+    fn sync(&mut self) -> (usize, Option<FxHashSet<u64>>) {
+        let revision = (self.revision)();
+        let mut len = 0;
+        (self.with)(&mut |items| len = items.len());
+        let changed = std::mem::replace(&mut self.seen, revision) != revision;
+        // Positions past the end are gone.
+        let removed = changed.then(|| (len..self.len).map(|i| i as u64).collect());
+        self.len = len;
+        (len, removed)
+    }
+}
+
+macro_rules! local {
+    ($($signal:ident),+) => {$(
+        impl<T: 'static> VirtualItems for $signal<Vec<T>> {
+            type Item = T;
+            type Arg = Row<T>;
+            fn model(self, key: Option<KeyOf<T>>, view: ViewFn<Row<T>>) -> Model {
+                match key {
+                    Some(key) => keyed(self, key.0, view.0),
+                    None => {
+                        // A memo has no revision of its own, so count its changes.
+                        let count = Cell::new(0u64);
+                        let changes = Memo::new(move || {
+                            self.with(|_| ());
+                            count.set(count.get() + 1);
+                            count.get()
+                        });
+                        Model(Box::new(Positional {
+                            with: Rc::new(move |f| self.with(|items| f(items))),
+                            revision: Box::new(move || changes.get()),
+                            view: view.0,
+                            seen: 0,
+                            len: 0,
+                        }))
+                    }
+                }
+            }
+        }
+    )+};
+}
+local!(RwSignal, ReadSignal, Memo);
+
+impl<T: 'static> VirtualItems for Remote<T> {
+    type Item = T;
+    type Arg = Row<T>;
+    fn model(self, key: Option<KeyOf<T>>, view: ViewFn<Row<T>>) -> Model {
+        match key {
+            Some(key) => keyed(self, key.0, view.0),
+            None => {
+                // Every delivered item is new: a reload builds the views again.
+                let next = Cell::new(0u64);
+                keyed(
+                    self,
+                    move |_| {
+                        next.set(next.get() + 1);
+                        next.get()
+                    },
+                    view.0,
+                )
+            }
+        }
+    }
+}
+
+/// The non-generic widget behind both builders.
+struct VirtualPane {
+    model: Box<dyn VirtualModel>,
+    rows: VirtualRows,
+    /// Fixed length of a line along the scroll, or measured views.
+    length: Option<f64>,
+    /// Narrowest grid column.
+    min_width: Option<f64>,
+    gap: Option<f64>,
+    version: u64,
+    sized: Option<u64>,
+    count: usize,
+    row_height: f64,
+}
+
+impl Widget for VirtualPane {
+    fn initial_flags(&self) -> NodeFlags {
+        NodeFlags::FOCUSABLE
+    }
+
+    fn scrolls_when_short(&self) -> bool {
+        true
+    }
+
+    fn prefers_fill_width(&self) -> bool {
+        true
+    }
+
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        let (_, mut dependencies) = self.rows.poll();
+        let (_, more) = reactive::track_reads(|| {
+            let (count, removed) = self.model.sync();
+            self.count = count;
+            if let Some(removed) = removed {
+                self.version += 1;
+                self.rows.touch(&removed);
+            }
+        });
+        dependencies.extend(more);
+        (true, dependencies)
+    }
+
+    fn measure(
+        &mut self,
+        _: &mut TreeLayoutCx<'_>,
+        _: &[NodeId],
+        constraints: BoxConstraints,
+    ) -> Size {
+        constraints.constrain(Size::new(300., 200.))
+    }
+
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, _: &[NodeId], bounds: Rect) {
+        let theme = *cx.theme();
+        self.row_height = f64::from(theme.row.height);
+        let count = self.count;
+        if let Some(min_width) = self.min_width {
+            let gap = self
+                .gap
+                .unwrap_or_else(|| f64::from(theme.metrics.gap_label));
+            self.rows.gap = gap;
+            self.rows.lanes = (((bounds.width() + gap) / (min_width + gap)) as usize).max(1);
+            let height = self.length.unwrap_or(self.row_height);
+            self.rows.set_uniform(count, height + gap);
+        } else {
+            self.rows.gap = self.gap.unwrap_or(0.);
+            match self.length {
+                Some(length) => self.rows.set_uniform(count, length + self.rows.gap),
+                None => {
+                    self.rows.measured = true;
+                    if self.sized != Some(self.version) {
+                        self.rows
+                            .set_sizes(count, self.row_height + self.rows.gap, |_| None);
+                        self.sized = Some(self.version);
+                    }
+                }
+            }
+        }
+        let ids = self.rows.layout(cx, bounds, &mut *self.model);
+        cx.realize(ids);
+        self.model.near(self.rows.realized.clone());
+    }
+
+    fn child_clip(&self, _: Rect, _: usize) -> Option<ChildClip> {
+        Some(ChildClip::rect(self.rows.viewport))
+    }
+
+    fn hit_test_overlay(&self, _: Rect, position: Point) -> bool {
+        self.rows.on_scrollbar(position)
+    }
+
+    fn claims_touch_drag(&self, position: Point, _: f64, _: f64, _: Rect) -> bool {
+        self.rows.on_thumb(position)
+    }
+
+    fn scroll_to_rect(&mut self, viewport: Rect, target: Rect) -> bool {
+        self.rows.scroll_to_rect(viewport, target)
+    }
+
+    fn paint(&self, _: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {}
+
+    fn paint_overlay(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
+        if state.contains(NodeFlags::FOCUS_VISIBLE) {
+            let theme = cx.theme();
+            let (color, width) = (theme.colors.focus_ring, f64::from(theme.button.focus_width));
+            cx.stroke_rounded_rect(
+                crate::chrome::rounded(bounds.inset(-width * 0.5), theme.row.radius),
+                color,
+                width,
+            );
+        }
+        self.rows.paint_scrollbar(cx);
+    }
+
+    fn event(&mut self, cx: &mut Cx<'_>, event: &Event, _: Rect, _: NodeFlags) -> Propagation {
+        if let Some(taken) = self.rows.event(cx, event) {
+            return taken;
+        }
+        // Keys a focused child did not take scroll the content.
+        let Event::KeyDown { key, .. } = *event else {
+            return Propagation::Continue;
+        };
+        let horizontal = self.rows.horizontal;
+        let view = if horizontal {
+            self.rows.viewport.width()
+        } else {
+            self.rows.viewport.height()
+        };
+        let line = self.row_height;
+        let next = match key {
+            Key::Up if !horizontal => self.rows.offset() - line,
+            Key::Down if !horizontal => self.rows.offset() + line,
+            Key::Left if horizontal => self.rows.offset() - line,
+            Key::Right if horizontal => self.rows.offset() + line,
+            Key::PageUp => self.rows.offset() - view,
+            Key::PageDown => self.rows.offset() + view,
+            Key::Home => 0.,
+            Key::End => f64::MAX,
+            _ => return Propagation::Continue,
+        };
+        if !self.rows.scroll_to(next) {
+            return Propagation::Continue;
+        }
+        cx.request_layout();
+        Propagation::Stop
+    }
+
+    #[cfg(feature = "a11y")]
+    fn accessibility(&self, _: Rect, _: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+        use sagui_core::accesskit::{Node, Role};
+        Some(Node::new(Role::List))
+    }
+}
+
+struct Options {
+    horizontal: bool,
+    length: Option<f64>,
+    min_width: Option<f64>,
+    gap: Option<f64>,
+    handle: Option<ScrollHandle>,
+}
+
+fn build_pane(tree: &mut UiTree, model: Model, options: Options) -> NodeId {
+    let mut rows = VirtualRows::new(options.horizontal, options.handle);
+    rows.lanes = 1;
+    tree.insert_widget(
+        VirtualPane {
+            model: model.0,
+            rows,
+            length: options.length,
+            min_width: options.min_width,
+            gap: options.gap,
+            version: 1,
+            sized: None,
+            count: 0,
+            row_height: 1.,
+        },
+        Default::default(),
+    )
+}
+
+/// Views for many items in one column or row. Create with [`virtual_list`].
+pub struct VirtualList<S: VirtualItems> {
+    modifiers: sagui_core::tree::Modifiers,
+    items: S,
+    view: ViewOf<S::Arg>,
+    key: Option<KeyHash<S::Item>>,
+    options: Options,
+}
+
+/// A scrolling column of views that builds only the ones in sight, for any
+/// content and any number of items. `items` is a count (the view gets the index)
+/// or a source (the view gets a [`Row`]), see [`VirtualItems`].
+///
+/// A view is dropped when it scrolls out of sight, with any state inside it
+/// (focus, a half typed draft, an open section). Keep what must last in your
+/// model. Views are told apart by position unless [`key`](VirtualList::key)
+/// is set.
+///
+/// Items take the length of their view; set [`item_size`](VirtualList::item_size)
+/// when they are all the same. Arrows, Page Up, Page Down, Home and End scroll
+/// when the list, or a child that ignores them, has the focus.
+///
+/// ```
+/// use sagui_widgets::{label, virtual_list};
+/// let view = virtual_list(100_000usize, |i| label(format!("Line {i}")));
+/// ```
+pub fn virtual_list<S: VirtualItems, V: View + 'static>(
+    items: S,
+    view: impl Fn(S::Arg) -> V + 'static,
+) -> VirtualList<S> {
+    VirtualList {
+        modifiers: Default::default(),
+        items,
+        view: Rc::new(move |arg| view(arg).boxed()),
+        key: None,
+        options: Options {
+            horizontal: false,
+            length: None,
+            min_width: None,
+            gap: None,
+            handle: None,
+        },
+    }
+}
+
+impl<S: VirtualItems> VirtualList<S> {
+    common_modifiers!();
+    common_size!();
+    common_width!();
+    common_height!();
+
+    /// Lays the items side by side and scrolls sideways. Give it a height.
+    pub fn horizontal(mut self) -> Self {
+        self.options.horizontal = true;
+        self
+    }
+
+    /// The length of every item along the scroll: its height, or its width when
+    /// horizontal. Without it each view is measured as it comes into sight.
+    pub fn item_size(mut self, length: f64) -> Self {
+        self.options.length = Some(length);
+        self
+    }
+
+    /// Space between items (default 0).
+    pub fn gap(mut self, gap: f64) -> Self {
+        self.options.gap = Some(gap);
+        self
+    }
+
+    /// Identifies items, so that a view and its state follow its item when
+    /// others are inserted or removed. Keys of a source must be unique.
+    pub fn key<K: Hash>(mut self, key: impl Fn(&S::Item) -> K + 'static) -> Self {
+        self.key = Some(Box::new(move |item| key_id(&key(item))));
+        self
+    }
+
+    /// Lets the app read and move the position. `scroll_to_key` does not work
+    /// here: use [`ScrollHandle::set`].
+    pub fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
+        self.options.handle = Some(handle);
+        self
+    }
+}
+
+impl<S: VirtualItems> View for VirtualList<S> {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        tree.mount(move |tree| {
+            let model = self.items.model(self.key.map(KeyOf), ViewFn(self.view));
+            let id = build_pane(tree, model, self.options);
+            self.modifiers.apply(tree, id)
+        })
+    }
+}
+
+/// Views in columns that fill the width. Create with [`virtual_grid`].
+pub struct VirtualGrid<S: VirtualItems> {
+    list: VirtualList<S>,
+}
+
+/// A scrolling grid that builds only the cells in sight. It has as many columns
+/// of at least `min_item_width` as fit, sharing the width, and rows of
+/// `item_height`.
+///
+/// Items, views and keys work as in [`virtual_list`], including what happens to
+/// the state of a cell that scrolls away.
+///
+/// ```
+/// use sagui_core::reactive::signal;
+/// use sagui_widgets::{label, virtual_grid};
+/// let photos = signal(vec!["a.png".to_owned()]);
+/// let view = virtual_grid(photos, 120., 80., |photo| {
+///     label(move || photo.with(String::clone))
+/// });
+/// ```
+pub fn virtual_grid<S: VirtualItems, V: View + 'static>(
+    items: S,
+    min_item_width: f64,
+    item_height: f64,
+    view: impl Fn(S::Arg) -> V + 'static,
+) -> VirtualGrid<S> {
+    let mut list = virtual_list(items, view).item_size(item_height);
+    list.options.min_width = Some(min_item_width.max(1.));
+    VirtualGrid { list }
+}
+
+impl<S: VirtualItems> VirtualGrid<S> {
+    /// Space between cells, both ways. Default: the theme's small gap.
+    pub fn gap(mut self, gap: f64) -> Self {
+        self.list = self.list.gap(gap);
+        self
+    }
+
+    /// See [`VirtualList::key`].
+    pub fn key<K: Hash>(mut self, key: impl Fn(&S::Item) -> K + 'static) -> Self {
+        self.list = self.list.key(key);
+        self
+    }
+
+    /// See [`VirtualList::scroll_handle`].
+    pub fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
+        self.list = self.list.scroll_handle(handle);
+        self
+    }
+
+    pub fn size(
+        mut self,
+        w: impl sagui_core::reactive::IntoReactive<f64>,
+        h: impl sagui_core::reactive::IntoReactive<f64>,
+    ) -> Self {
+        self.list = self.list.size(w, h);
+        self
+    }
+
+    pub fn height(mut self, h: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
+        self.list = self.list.height(h);
+        self
+    }
+
+    pub fn flex(mut self, weight: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
+        self.list = self.list.flex(weight);
+        self
+    }
+
+    pub fn accessible_label(mut self, label: impl Into<String>) -> Self {
+        self.list = self.list.accessible_label(label);
+        self
+    }
+
+    pub fn test_id(mut self, id: impl Into<String>) -> Self {
+        self.list = self.list.test_id(id);
+        self
+    }
+}
+
+impl<S: VirtualItems> View for VirtualGrid<S> {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        self.list.build(tree)
+    }
+}

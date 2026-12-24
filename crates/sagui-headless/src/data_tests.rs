@@ -198,7 +198,7 @@ fn by_text_sees_a_row_and_the_text_in_it_as_one_match() {
                 .height(120),
             list(rows, |row| row.0)
                 .label(|row| row.1)
-                .row(|row| label(row.1))
+                .item(|row| label(move || row.with(|row| row.1.to_owned())))
                 .height(80),
             table(rows, |row| row.0)
                 .column("Custom", |row| format!("cell {}", row.1))

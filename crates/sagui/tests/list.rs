@@ -1,0 +1,536 @@
+#![cfg(feature = "headless")]
+use sagui::{
+    core::{
+        accesskit::{Action, Role},
+        event::{Key, Modifiers},
+        geometry::Point,
+        touch::TouchPhase,
+    },
+    headless::TestApp,
+    prelude::*,
+    widgets::{Reply, remote},
+};
+use std::{cell::Cell, cell::RefCell, collections::VecDeque, rc::Rc};
+
+const NONE: Modifiers = Modifiers::empty();
+
+struct Person {
+    id: u32,
+    name: String,
+    team: &'static str,
+}
+
+fn people(count: u32) -> RwSignal<Vec<Person>> {
+    signal(
+        (0..count)
+            .map(|id| Person {
+                id,
+                name: format!("Person {id}"),
+                team: if id < count / 2 { "Red" } else { "Blue" },
+            })
+            .collect(),
+    )
+}
+
+fn options(ui: &mut TestApp) -> Vec<String> {
+    ui.semantics()
+        .into_iter()
+        .filter(|node| node.node.role() == Role::ListBoxOption)
+        .map(|node| node.name().to_owned())
+        .collect()
+}
+
+fn counter() -> (Rc<Cell<usize>>, Rc<Cell<usize>>) {
+    let count = Rc::new(Cell::new(0));
+    (count.clone(), count)
+}
+
+#[test]
+fn a_hundred_thousand_custom_rows_build_only_what_is_in_sight() {
+    let rows = people(100_000);
+    let selected = signal(None::<u32>);
+    let (built, builds) = counter();
+    let (read, reads) = counter();
+    let mut ui = TestApp::builder().size(300, 320).mount(|| {
+        list(rows, |p| p.id)
+            .label(|p| &p.name)
+            .item(move |person| {
+                builds.set(builds.get() + 1);
+                let reads = reads.clone();
+                label(move || {
+                    reads.set(reads.get() + 1);
+                    person.with(|p| p.name.clone())
+                })
+            })
+            .selected(selected)
+    });
+    let first = built.get();
+    assert!((9..=14).contains(&first), "{first}");
+
+    // Idle does nothing.
+    let before = read.get();
+    ui.pump_frame();
+    ui.pump_frame();
+    assert_eq!((built.get(), read.get()), (first, before));
+
+    // Editing one item updates it in place.
+    rows.update(|p| p[1].name = "Renamed".into());
+    ui.pump_frame();
+    ui.expect_text("Renamed");
+    assert_eq!(built.get(), first);
+    assert!(read.get() - before <= 2 * first);
+
+    // Selecting builds nothing.
+    selected.set(Some(3));
+    ui.pump_frame();
+    assert_eq!(built.get(), first);
+
+    ui.wheel_at(Point::new(50., 100.), 0., -20.);
+    assert!(built.get() > first && built.get() <= 3 * first);
+    ui.by_role(Role::ListBoxOption)
+        .name("Person 0")
+        .expect_hidden();
+
+    ui.press_key(Key::Tab, NONE);
+    ui.press_key(Key::End, NONE);
+    assert_eq!(selected.get(), Some(99_999));
+    ui.by_role(Role::ListBoxOption)
+        .name("Person 99999")
+        .expect_selected();
+    ui.press_key(Key::Up, NONE);
+    assert_eq!(selected.get(), Some(99_998));
+    ui.press_key(Key::Home, NONE);
+    ui.press_key(Key::PageDown, NONE);
+    let paged = selected.get().unwrap();
+    assert!((5..=12).contains(&paged), "{paged}");
+    assert!(built.get() < 100, "{}", built.get());
+    assert!(ui.smoke_capture().node_count < 30);
+}
+
+#[test]
+fn a_view_follows_its_item_and_a_removed_item_does_not_panic() {
+    let rows = people(3);
+    let picked = signal(None::<u32>);
+    let (built, builds) = counter();
+    let mut ui = TestApp::builder().mount(|| {
+        list(rows, |p| p.id)
+            .label(|p| &p.name)
+            .item(move |person| {
+                builds.set(builds.get() + 1);
+                // Reads the selection too, so it can re-run while its item goes.
+                label(move || {
+                    let mark = if picked.get().is_some() { "*" } else { "" };
+                    person.with(|p| format!("{}{mark}", p.name))
+                })
+            })
+            .selected(picked)
+    });
+    rows.update(|p| p.reverse());
+    ui.pump_frame();
+    assert_eq!(options(&mut ui), ["Person 2", "Person 1", "Person 0"]);
+    assert_eq!(built.get(), 3);
+    picked.set(Some(1));
+    ui.pump_frame();
+    rows.update(|p| p.retain(|p| p.id != 1));
+    picked.set(None);
+    ui.pump_frame();
+    assert_eq!(picked.get(), None);
+    assert_eq!(built.get(), 3);
+    ui.expect_text("Person 0");
+    ui.assert_accessible();
+}
+
+#[test]
+fn groups_have_sticky_headers_and_named_semantics() {
+    let rows = people(40);
+    let selected = signal(None::<u32>);
+    let mut ui = TestApp::builder().size(300, 200).mount(|| {
+        list(rows, |p| p.id)
+            .label(|p| &p.name)
+            .group_by(|p| p.team)
+            .separators()
+            .selected(selected)
+    });
+    let red = ui.by_role(Role::Group).name("Red").resolve().id;
+    let first = ui.by_role(Role::ListBoxOption).name("Person 0").resolve();
+    assert_eq!(first.parent, red);
+    let size = first.node.size_of_set();
+    assert_eq!((first.node.position_in_set(), size), (Some(1), Some(40)));
+
+    let top = |ui: &mut TestApp| {
+        ui.text_runs()
+            .into_iter()
+            .find(|run| run.text == "Red")
+            .map(|run| run.bounds.y0)
+    };
+    let stuck = top(&mut ui).unwrap();
+    ui.wheel_at(Point::new(50., 100.), 0., -4.);
+    assert_eq!(top(&mut ui), Some(stuck), "the header stays on top");
+    ui.by_role(Role::Group).name("Red").expect_visible();
+
+    // Keyboard crosses the group and the header never covers the row.
+    ui.press_key(Key::Tab, NONE);
+    ui.press_key(Key::Home, NONE);
+    for _ in 0..20 {
+        ui.press_key(Key::Down, NONE);
+    }
+    assert_eq!(selected.get(), Some(20));
+    ui.by_role(Role::ListBoxOption)
+        .name("Person 20")
+        .expect_selected();
+    ui.press_key(Key::Up, NONE);
+    for _ in 0..19 {
+        ui.press_key(Key::Up, NONE);
+    }
+    assert_eq!(selected.get(), Some(0));
+    let header = ui
+        .text_runs()
+        .into_iter()
+        .find(|r| r.text == "Red")
+        .unwrap();
+    let option = ui.by_role(Role::ListBoxOption).name("Person 0").bounds();
+    assert!(option.y0 >= header.bounds.y1, "{option:?} {header:?}");
+}
+
+#[test]
+fn several_can_be_chosen_in_order_and_disabled_rows_are_skipped() {
+    let rows = people(8);
+    let many = signal(Vec::<u32>::new());
+    let mut ui = TestApp::builder().size(300, 400).mount(|| {
+        list(rows, |p| p.id)
+            .label(|p| &p.name)
+            .disabled_if(|p| p.id == 2)
+            .selected_many(many)
+    });
+    ui.by_role(Role::ListBoxOption).name("Person 3").click();
+    let at = ui
+        .by_role(Role::ListBoxOption)
+        .name("Person 1")
+        .bounds()
+        .center();
+    ui.click_at_with_modifiers(at, Modifiers::CTRL);
+    assert_eq!(many.get(), [3, 1]);
+    ui.by_role(Role::ListBoxOption)
+        .name("Person 2")
+        .expect_disabled();
+    // Down from 1 skips the disabled row and replaces the selection.
+    ui.press_key(Key::Down, NONE);
+    assert_eq!(many.get(), [3]);
+    ui.press_key(Key::Down, Modifiers::SHIFT);
+    assert_eq!(many.get(), [3, 4]);
+    // Ctrl moves without choosing, Space toggles.
+    ui.press_key(Key::Down, Modifiers::CTRL);
+    assert_eq!(many.get(), [3, 4]);
+    ui.press_key(Key::Space, NONE);
+    assert_eq!(many.get(), [3, 4, 5]);
+    ui.press_key(Key::Char('a'), Modifiers::CTRL);
+    assert_eq!(many.get().len(), 7);
+    assert!(
+        ui.by_role(Role::ListBox)
+            .resolve()
+            .node
+            .is_multiselectable()
+    );
+}
+
+#[test]
+fn activate_menu_and_type_ahead() {
+    let rows = signal(vec!["Alpha", "Bravo", "Charlie", "Delta"]);
+    let selected = signal(None::<&'static str>);
+    let activated = signal(Vec::<&'static str>::new());
+    let removed = signal(None::<&'static str>);
+    let mut ui = TestApp::builder().size(400, 300).mount(|| {
+        list(rows, |name| *name)
+            .format_label(|name| (*name).to_owned())
+            .selected(selected)
+            .on_activate(move |name| activated.update(|a| a.push(name)))
+            .row_menu(move |name| {
+                let name = *name;
+                vec![MenuItem::action(format!("Remove {name}"), move |_| {
+                    removed.set(Some(name))
+                })]
+            })
+    });
+    ui.by_role(Role::ListBoxOption).name("Bravo").click();
+    assert!(activated.get().is_empty());
+    ui.press_key(Key::Enter, NONE);
+    let charlie = ui.by_role(Role::ListBoxOption).name("Charlie").bounds();
+    ui.double_click_at(charlie.center());
+    assert_eq!(activated.get(), ["Bravo", "Charlie"]);
+
+    ui.type_text("d");
+    assert_eq!(selected.get(), Some("Delta"));
+    ui.advance_time(std::time::Duration::from_secs(2));
+    ui.type_text("a");
+    assert_eq!(selected.get(), Some("Alpha"));
+
+    ui.right_click_at(charlie.center());
+    assert_eq!(selected.get(), Some("Charlie"));
+    ui.menu_item("Remove Charlie").click();
+    assert_eq!(removed.get(), Some("Charlie"));
+    ui.press_key(Key::F(10), Modifiers::SHIFT);
+    ui.menu_item("Remove Charlie").expect_visible();
+}
+
+#[test]
+fn rows_can_have_their_own_heights_and_touch_scrolls() {
+    let rows = signal((0..1000u32).collect::<Vec<_>>());
+    let scroll = scroll_handle();
+    let mut ui = TestApp::builder().size(300, 200).mount(|| {
+        list(rows, |n| *n)
+            .format_label(|n| format!("Row {n}"))
+            .row_height(|n| if n % 2 == 0 { 30. } else { 50. })
+            .scroll_handle(scroll)
+    });
+    let a = ui.by_role(Role::ListBoxOption).name("Row 0").bounds();
+    let b = ui.by_role(Role::ListBoxOption).name("Row 1").bounds();
+    assert_eq!((a.height(), b.height()), (30., 50.));
+    ui.touch(TouchPhase::Started, 1, Point::new(60., 160.));
+    ui.touch(TouchPhase::Moved, 1, Point::new(60., 100.));
+    ui.touch(TouchPhase::Moved, 1, Point::new(60., 60.));
+    ui.touch(TouchPhase::Cancelled, 1, Point::new(60., 60.));
+    ui.pump_frame();
+    assert!(scroll.offset().y > 50., "{:?}", scroll.offset());
+    assert_eq!(scroll.max_offset().y, 500. * 80. + 8. - 200.);
+}
+
+#[test]
+fn a_scroll_handle_reveals_keys_and_restores_the_position() {
+    let rows = people(10_000);
+    let scroll = scroll_handle();
+    let shown = signal(true);
+    let mut ui = TestApp::builder().size(300, 320).mount(|| {
+        col![dyn_view(
+            move || shown.get(),
+            move |&shown| if shown {
+                list(rows, |p| p.id)
+                    .label(|p| &p.name)
+                    .scroll_handle(scroll)
+                    .height(300)
+                    .boxed()
+            } else {
+                ().boxed()
+            }
+        )]
+    });
+    scroll.scroll_to_key(5000u32);
+    ui.pump_frame();
+    ui.by_role(Role::ListBoxOption)
+        .name("Person 5000")
+        .expect_visible();
+    let at = scroll.offset();
+    assert!(at.y > 0.);
+    shown.set(false);
+    ui.pump_frame();
+    shown.set(true);
+    ui.pump_frame();
+    assert_eq!(scroll.offset(), at);
+    ui.by_role(Role::ListBoxOption)
+        .name("Person 5000")
+        .expect_visible();
+}
+
+type Requests = Rc<RefCell<VecDeque<(usize, Reply<u32>)>>>;
+
+#[test]
+fn a_remote_source_loads_pages_fails_and_retries() {
+    let requests: Requests = Rc::default();
+    let log = requests.clone();
+    let source =
+        remote(move |query, reply| log.borrow_mut().push_back((query.offset, reply))).page_size(20);
+    let mut ui = TestApp::builder()
+        .size(300, 300)
+        .mount(|| list(source, |n| *n).format_label(|n| format!("Item {n}")));
+    let next = |requests: &Requests| requests.borrow_mut().pop_front().unwrap();
+    let busy = |ui: &mut TestApp| ui.by_role(Role::ListBox).resolve().node.is_busy();
+    ui.pump_frame();
+    assert!(busy(&mut ui));
+    ui.expect_text("Loading...");
+
+    next(&requests).1.fail("");
+    ui.run_tasks();
+    ui.expect_text("Could not load");
+    ui.button("Retry").click();
+    let (offset, reply) = next(&requests);
+    assert_eq!(offset, 0);
+    reply.page((0..20).collect(), true);
+    ui.run_tasks();
+    ui.expect_text("Item 0");
+    assert!(!busy(&mut ui));
+    assert!(requests.borrow().is_empty(), "no eager second page");
+
+    ui.press_key(Key::Tab, NONE);
+    ui.press_key(Key::End, NONE);
+    ui.pump_frame();
+    let (offset, reply) = next(&requests);
+    assert_eq!(offset, 20);
+    assert!(busy(&mut ui));
+    reply.fail("Server is down");
+    ui.run_tasks();
+    ui.press_key(Key::End, NONE);
+    ui.expect_text("Server is down");
+    ui.button("Retry").click();
+    let (offset, reply) = next(&requests);
+    assert_eq!(offset, 20);
+    reply.page((20..30).collect(), false);
+    ui.run_tasks();
+    // The focus was on the button, which is gone.
+    ui.press_key(Key::Tab, NONE);
+    ui.press_key(Key::End, NONE);
+    ui.by_role(Role::ListBoxOption)
+        .name("Item 29")
+        .expect_selected();
+    assert!(requests.borrow().is_empty());
+}
+
+#[test]
+fn empty_loading_and_failed_views_can_be_replaced() {
+    let rows = signal(Vec::<u32>::new());
+    let ui = TestApp::builder().mount(|| list(rows, |n| *n));
+    let mut ui = ui;
+    ui.expect_text("No items");
+    let requests: Requests = Rc::default();
+    let log = requests.clone();
+    let source = remote(move |_, reply| log.borrow_mut().push_back((0, reply)));
+    let mut ui = TestApp::builder().mount(|| {
+        list(source, |n: &u32| *n)
+            .empty(|| label("Nothing here"))
+            .loading(|| label("Fetching"))
+            .failed(|message, retry| button(message).on_click(move || retry()))
+    });
+    ui.pump_frame();
+    ui.expect_text("Fetching");
+    requests.borrow_mut().pop_front().unwrap().1.fail("Broke");
+    ui.run_tasks();
+    ui.button("Broke").click();
+    requests
+        .borrow_mut()
+        .pop_front()
+        .unwrap()
+        .1
+        .page(vec![], false);
+    ui.run_tasks();
+    ui.expect_text("Nothing here");
+}
+
+#[test]
+fn virtual_list_of_a_count_builds_few_and_scrolls_by_keyboard() {
+    let (built, builds) = counter();
+    let scroll = scroll_handle();
+    let mut ui = TestApp::builder().size(300, 200).mount(|| {
+        virtual_list(100_000usize, move |i| {
+            builds.set(builds.get() + 1);
+            label(format!("Line {i}")).height(20)
+        })
+        .scroll_handle(scroll)
+    });
+    assert!(built.get() <= 16, "{}", built.get());
+    let first = built.get();
+    ui.pump_frame();
+    assert_eq!(built.get(), first, "idle");
+    ui.press_key(Key::Tab, NONE);
+    ui.press_key(Key::Down, NONE);
+    assert!(scroll.offset().y > 0.);
+    ui.press_key(Key::End, NONE);
+    ui.expect_text("Line 99999");
+    let bottom = ui.by_text("Line 99999").bounds();
+    assert!((bottom.y1 - 200.).abs() < 1., "{bottom:?}");
+    ui.press_key(Key::Home, NONE);
+    ui.expect_text("Line 0");
+    ui.press_key(Key::PageDown, NONE);
+    assert_eq!(scroll.offset().y, 200.);
+    assert!(built.get() < 100, "{}", built.get());
+}
+
+#[test]
+fn virtual_list_keys_keep_views_and_state_with_their_item() {
+    let rows = signal(vec![1u32, 2, 3]);
+    let (built, builds) = counter();
+    let mut ui = TestApp::builder().size(300, 300).mount(|| {
+        virtual_list(rows, move |row| {
+            builds.set(builds.get() + 1);
+            let clicks = signal(0);
+            let id = row.with(|n| *n);
+            button(move || format!("{id}: {}", clicks.get()))
+                .on_click(move || clicks.update(|c| *c += 1))
+        })
+        .key(|n| *n)
+    });
+    ui.button("2: 0").click();
+    rows.update(|r| r.insert(0, 9));
+    ui.pump_frame();
+    ui.button("2: 1").expect_visible();
+    assert_eq!(built.get(), 4);
+    assert!(ui.button("9: 0").bounds().y0 < ui.button("1: 0").bounds().y0);
+    rows.update(|r| r.retain(|&n| n != 2));
+    ui.pump_frame();
+    ui.button("2: 1").expect_hidden();
+}
+
+#[test]
+fn virtual_list_without_keys_updates_in_place() {
+    let rows = signal(vec!["a".to_owned(), "b".to_owned()]);
+    let (built, builds) = counter();
+    let mut ui = TestApp::builder().mount(|| {
+        virtual_list(rows, move |row| {
+            builds.set(builds.get() + 1);
+            label(move || row.with(String::clone))
+        })
+    });
+    rows.update(|r| r[1] = "c".into());
+    ui.pump_frame();
+    ui.expect_text("c");
+    rows.update(|r| r.truncate(1));
+    ui.pump_frame();
+    ui.expect_text("a");
+    assert_eq!(built.get(), 2);
+}
+
+#[test]
+fn a_horizontal_virtual_list_scrolls_sideways() {
+    let scroll = scroll_handle();
+    let mut ui = TestApp::builder().size(300, 80).mount(|| {
+        virtual_list(10_000usize, |i| label(format!("C{i}")).width(60))
+            .horizontal()
+            .scroll_handle(scroll)
+    });
+    let a = ui.by_text("C0").bounds();
+    let b = ui.by_text("C1").bounds();
+    assert_eq!((b.x0 - a.x0, a.y0), (60., b.y0));
+    ui.wheel_at(Point::new(100., 40.), 0., -2.);
+    assert!(scroll.offset().x > 0. && scroll.offset().y == 0.);
+}
+
+#[test]
+fn a_virtual_grid_fills_the_width_and_reflows() {
+    let rows = signal((0..100_000u32).collect::<Vec<_>>());
+    let (built, builds) = counter();
+    let mut ui = TestApp::builder().size(400, 300).mount(|| {
+        virtual_grid(rows, 90., 40., move |row| {
+            builds.set(builds.get() + 1);
+            button(format!("Cell {}", row.with(|n| *n)))
+        })
+        .gap(8.)
+    });
+    let y = |ui: &mut TestApp, n: u32| ui.button(&format!("Cell {n}")).bounds().y0;
+    assert_eq!(y(&mut ui, 0), y(&mut ui, 3));
+    assert!(y(&mut ui, 4) > y(&mut ui, 0));
+    assert!(built.get() <= 40, "{}", built.get());
+    ui.resize(200, 300);
+    assert!(y(&mut ui, 2) > y(&mut ui, 0));
+    assert_eq!(y(&mut ui, 0), y(&mut ui, 1));
+    ui.assert_accessible();
+}
+
+#[test]
+fn accessibility_actions_select_a_row() {
+    let rows = people(3);
+    let selected = signal(None::<u32>);
+    let mut ui =
+        TestApp::builder().mount(|| list(rows, |p| p.id).label(|p| &p.name).selected(selected));
+    ui.by_role(Role::ListBoxOption)
+        .name("Person 2")
+        .perform(Action::Click);
+    assert_eq!(selected.get(), Some(2));
+    ui.assert_accessible();
+}

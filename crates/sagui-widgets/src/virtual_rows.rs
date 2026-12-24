@@ -1,0 +1,731 @@
+//! A viewport over many items that builds only the ones in sight, shared by
+//! `list`, `virtual_list`, `virtual_grid` and dropdowns.
+//!
+//! It knows positions and sizes, never items: the owner answers questions about
+//! them through [`RowViews`]. All lengths are along the scrolling axis ("main")
+//! or across it ("cross"), so vertical and horizontal share the arithmetic.
+
+use crate::scroll::{
+    Reveal, RowKey, ScrollHandle, ScrollLink, Scrollbar, ScrollbarOutcome, reveal_offset,
+};
+use rustc_hash::{FxHashMap, FxHashSet};
+use sagui_core::{
+    event::{Event, Propagation},
+    geometry::{BoxConstraints, Point, Rect, Size},
+    id::{NodeId, SignalId},
+    render::PaintCx,
+    tree::{Cx, TreeLayoutCx},
+};
+use std::ops::Range;
+
+/// Lines built beyond each end of the visible ones.
+const OVERSCAN: usize = 2;
+
+/// A built item view, and how to tell it that its item may have changed.
+pub(crate) struct Built {
+    pub node: NodeId,
+    pub touch: Option<Box<dyn Fn()>>,
+}
+
+/// What the viewport needs to know about the items.
+pub(crate) trait RowViews {
+    /// The identity of an item. A built view stays with it while it is in sight.
+    fn id(&self, item: usize) -> u64;
+    /// Builds the view of an item. `None` for items the owner paints itself.
+    fn mount(&mut self, item: usize, cx: &mut TreeLayoutCx<'_>) -> Option<Built>;
+    /// The item a [`ScrollHandle::scroll_to_key`] request means.
+    fn find(&self, _key: RowKey<'_>) -> Option<usize> {
+        None
+    }
+}
+
+/// The length of each line, without headers.
+enum Extents {
+    Uniform(f64),
+    /// One size per line (NaN until measured) and their running sums.
+    Sizes {
+        sizes: Vec<f64>,
+        /// `prefix[i]` is the length before line `i`; valid up to `valid`.
+        prefix: Vec<f64>,
+        valid: usize,
+        estimate: f64,
+    },
+}
+
+impl Extents {
+    fn size(&self, line: usize) -> f64 {
+        match self {
+            Self::Uniform(size) => *size,
+            Self::Sizes {
+                sizes, estimate, ..
+            } => {
+                let size = sizes.get(line).copied().unwrap_or(*estimate);
+                if size.is_nan() { *estimate } else { size }
+            }
+        }
+    }
+
+    fn before(&self, line: usize) -> f64 {
+        match self {
+            Self::Uniform(size) => line as f64 * size,
+            Self::Sizes { prefix, .. } => prefix
+                .get(line.min(prefix.len().saturating_sub(1)))
+                .copied()
+                .unwrap_or(0.),
+        }
+    }
+
+    /// Brings the running sums up to date.
+    fn settle(&mut self) {
+        let Self::Sizes {
+            sizes,
+            prefix,
+            valid,
+            estimate,
+        } = self
+        else {
+            return;
+        };
+        prefix.resize(sizes.len() + 1, 0.);
+        for line in *valid..sizes.len() {
+            let size = sizes[line];
+            prefix[line + 1] = prefix[line] + if size.is_nan() { *estimate } else { size };
+        }
+        *valid = sizes.len();
+    }
+}
+
+struct Slot {
+    node: NodeId,
+    touch: Option<Box<dyn Fn()>>,
+}
+
+pub(crate) struct VirtualRows {
+    pub horizontal: bool,
+    /// Items side by side in one line: more than one makes a grid.
+    pub lanes: usize,
+    /// Space between items, both ways.
+    pub gap: f64,
+    /// Space before and after an item view across the axis.
+    pub padding: f64,
+    /// Item views take their own length, at least `min_extent`.
+    pub measured: bool,
+    pub min_extent: f64,
+    /// First item of each group, ascending. Only with one lane.
+    pub groups: Vec<usize>,
+    /// Length of a group header.
+    pub header: f64,
+    /// Length of whatever follows the last line.
+    pub footer: f64,
+    /// The footer of the last layout.
+    footer_seen: f64,
+    count: usize,
+    extents: Extents,
+    scroll: f64,
+    pub viewport: Rect,
+    bar: Scrollbar,
+    link: ScrollLink,
+    mounted: FxHashMap<u64, Slot>,
+    /// Items with a place on screen or in the overscan.
+    pub realized: Range<usize>,
+    reveal: Option<usize>,
+    dpi: f64,
+}
+
+impl VirtualRows {
+    pub fn new(horizontal: bool, handle: Option<ScrollHandle>) -> Self {
+        Self {
+            horizontal,
+            lanes: 1,
+            gap: 0.,
+            padding: 0.,
+            measured: false,
+            min_extent: 0.,
+            groups: Vec::new(),
+            header: 0.,
+            footer: 0.,
+            footer_seen: 0.,
+            count: 0,
+            extents: Extents::Uniform(1.),
+            scroll: 0.,
+            viewport: Rect::ZERO,
+            bar: if horizontal {
+                Scrollbar::horizontal()
+            } else {
+                Scrollbar::default()
+            },
+            link: ScrollLink::new(handle),
+            mounted: FxHashMap::default(),
+            realized: 0..0,
+            reveal: None,
+            dpi: 1.,
+        }
+    }
+
+    fn lines(&self) -> usize {
+        self.count.div_ceil(self.lanes)
+    }
+
+    /// All lines are this long. Cheap for any number of items.
+    pub fn set_uniform(&mut self, count: usize, extent: f64) {
+        self.count = count;
+        self.extents = Extents::Uniform(extent.max(1.));
+    }
+
+    /// One length per item (one lane only). `None` means "measure it", starting
+    /// from `estimate`. Lengths measured before are kept by position.
+    pub fn set_sizes(&mut self, count: usize, estimate: f64, size: impl Fn(usize) -> Option<f64>) {
+        self.count = count;
+        let lines = self.lines();
+        let mut sizes = match std::mem::replace(&mut self.extents, Extents::Uniform(1.)) {
+            Extents::Sizes { sizes, .. } => sizes,
+            Extents::Uniform(_) => Vec::new(),
+        };
+        sizes.resize(lines, f64::NAN);
+        for (line, slot) in sizes.iter_mut().enumerate() {
+            if let Some(size) = size(line) {
+                *slot = size.max(1.);
+            }
+        }
+        self.extents = Extents::Sizes {
+            sizes,
+            prefix: Vec::new(),
+            valid: 0,
+            estimate: estimate.max(1.),
+        };
+        self.extents.settle();
+    }
+
+    fn headers_through(&self, line: usize) -> usize {
+        self.groups.partition_point(|&first| first <= line)
+    }
+
+    fn line_start(&self, line: usize) -> f64 {
+        self.extents.before(line) + self.headers_through(line) as f64 * self.header
+    }
+
+    /// Where a group's header starts.
+    fn header_start(&self, group: usize) -> f64 {
+        self.extents.before(self.groups[group]) + group as f64 * self.header
+    }
+
+    /// The last line that starts at or before `pos`.
+    fn line_at(&self, pos: f64) -> usize {
+        let (mut low, mut high) = (0, self.lines());
+        while low + 1 < high {
+            let mid = low + (high - low) / 2;
+            if self.line_start(mid) <= pos {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        low
+    }
+
+    pub fn content(&self) -> f64 {
+        let lines = self.extents.before(self.lines()) + self.groups.len() as f64 * self.header;
+        // The gap after the last line is not part of the content.
+        let gap = if self.lines() > 0 { self.gap } else { 0. };
+        lines - gap + self.footer
+    }
+
+    fn view_length(&self) -> f64 {
+        if self.horizontal {
+            self.viewport.width()
+        } else {
+            self.viewport.height()
+        }
+    }
+
+    fn cross_length(&self) -> f64 {
+        if self.horizontal {
+            self.viewport.height()
+        } else {
+            self.viewport.width()
+        }
+    }
+
+    fn max_scroll(&self) -> f64 {
+        (self.content() - self.view_length()).max(0.)
+    }
+
+    fn snapped(&self, scroll: f64) -> f64 {
+        // Whole device pixels keep text crisp while scrolling.
+        let max = self.max_scroll();
+        ((scroll.clamp(0., max) * self.dpi).round() / self.dpi).min(max)
+    }
+
+    /// The rect with `main..main + length` along the axis, in window space.
+    fn rect(&self, main: f64, length: f64, cross: f64, width: f64) -> Rect {
+        let v = self.viewport;
+        if self.horizontal {
+            let x = v.x0 + main - self.scroll;
+            Rect::new(x, v.y0 + cross, x + length, v.y0 + cross + width)
+        } else {
+            let y = v.y0 + main - self.scroll;
+            Rect::new(v.x0 + cross, y, v.x0 + cross + width, y + length)
+        }
+    }
+
+    /// The box of an item, in window coordinates.
+    pub fn item_rect(&self, item: usize) -> Rect {
+        let line = item / self.lanes;
+        let width = (self.cross_length() + self.gap) / self.lanes as f64;
+        self.rect(
+            self.line_start(line),
+            self.extents.size(line) - self.gap,
+            (item % self.lanes) as f64 * width,
+            width - self.gap,
+        )
+    }
+
+    /// The footer's box.
+    pub fn footer_rect(&self) -> Rect {
+        self.rect(
+            self.content() - self.footer,
+            self.footer,
+            0.,
+            self.cross_length(),
+        )
+    }
+
+    /// The group headers in sight. The first one stays at the top until the next
+    /// one pushes it out.
+    pub fn headers(&self) -> Vec<(usize, Rect)> {
+        let mut shown = Vec::new();
+        if self.groups.is_empty() || self.count == 0 {
+            return shown;
+        }
+        let mut current = self.headers_through(self.line_at(self.scroll)).max(1) - 1;
+        // The line under the top edge may belong to the group before this header.
+        if current > 0 && self.header_start(current) > self.scroll {
+            current -= 1;
+        }
+        let end = self.scroll + self.view_length();
+        for group in current..self.groups.len() {
+            let mut start = self.header_start(group);
+            if start >= end {
+                break;
+            }
+            if start < self.scroll {
+                start = self.scroll;
+                if group + 1 < self.groups.len() {
+                    start = start.min(self.header_start(group + 1) - self.header);
+                }
+            }
+            shown.push((
+                group,
+                self.rect(start, self.header, 0., self.cross_length()),
+            ));
+        }
+        shown
+    }
+
+    /// The part of the viewport items are seen through: below a header that is
+    /// stuck at the top.
+    pub fn clip(&self) -> Rect {
+        let mut clip = self.viewport;
+        // Headers that reach the top edge cover what is under them.
+        for (_, header) in self.headers() {
+            if header.y0 <= self.viewport.y0 + 0.5 {
+                clip.y0 = clip.y0.max(header.y1.min(clip.y1));
+            }
+        }
+        clip
+    }
+
+    /// The item under a point, not counting headers, gaps or the footer.
+    pub fn item_at(&self, point: Point) -> Option<usize> {
+        if !self.clip().contains(point) || self.count == 0 {
+            return None;
+        }
+        let (main, cross) = if self.horizontal {
+            (point.x - self.viewport.x0, point.y - self.viewport.y0)
+        } else {
+            (point.y - self.viewport.y0, point.x - self.viewport.x0)
+        };
+        let line = self.line_at(main + self.scroll);
+        let width = (self.cross_length() + self.gap) / self.lanes as f64;
+        let item = line * self.lanes + ((cross / width) as usize).min(self.lanes - 1);
+        (item < self.count && self.item_rect(item).contains(point)).then_some(item)
+    }
+
+    /// Scrolls as little as needed to show the item, at the next layout.
+    pub fn reveal(&mut self, item: usize) {
+        self.reveal = Some(item);
+    }
+
+    /// The offset that shows `item`.
+    fn offset_showing(&self, item: usize) -> f64 {
+        let line = item / self.lanes;
+        let start = self.line_start(line);
+        // Keep the group's header above it, not on top of it.
+        let top = if self.groups.is_empty() {
+            start
+        } else {
+            start - self.header
+        };
+        // The footer comes into sight with the last line.
+        let end = if line + 1 == self.lines() {
+            self.content()
+        } else {
+            start + self.extents.size(line) - self.gap
+        };
+        self.scroll
+            .min(top)
+            .max((end - self.view_length()).min(top))
+    }
+
+    /// Lines in one page at the current position, at least one.
+    pub fn page(&self) -> usize {
+        let size = self.extents.size(self.line_at(self.scroll));
+        ((self.view_length() / size) as usize).max(1) * self.lanes
+    }
+
+    /// Moves the content. Returns whether it moved.
+    pub fn scroll_to(&mut self, scroll: f64) -> bool {
+        let next = self.snapped(scroll);
+        let moved = next != self.scroll;
+        self.scroll = next;
+        if moved {
+            self.reveal = None;
+            self.link
+                .user_scrolled(self.point(next), self.point(self.max_scroll()));
+        }
+        moved
+    }
+
+    pub fn offset(&self) -> f64 {
+        self.scroll
+    }
+
+    fn point(&self, main: f64) -> Point {
+        if self.horizontal {
+            Point::new(main, 0.)
+        } else {
+            Point::new(0., main)
+        }
+    }
+
+    fn main(&self, point: Point) -> f64 {
+        if self.horizontal { point.x } else { point.y }
+    }
+
+    /// Call from `update_reactive`: whether a scroll handle asked for something.
+    pub fn poll(&mut self) -> (bool, FxHashSet<SignalId>) {
+        self.link.poll()
+    }
+
+    /// Tells built views whose items survive to read them again.
+    pub fn touch(&self, removed: &FxHashSet<u64>) {
+        for (id, slot) in &self.mounted {
+            if let Some(touch) = &slot.touch
+                && !removed.contains(id)
+            {
+                touch();
+            }
+        }
+    }
+
+    fn visible_lines(&self) -> Range<usize> {
+        let lines = self.lines();
+        if lines == 0 {
+            return 0..0;
+        }
+        let first = self.line_at(self.scroll);
+        let end = self.scroll + self.view_length();
+        let mut last = first;
+        while last < lines && self.line_start(last) < end {
+            last += 1;
+        }
+        first.saturating_sub(OVERSCAN)..(last + OVERSCAN).min(lines)
+    }
+
+    /// Builds what is in sight, drops the rest and places it. Returns the views,
+    /// which the caller passes to `cx.realize` along with its own children.
+    pub fn layout(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        viewport: Rect,
+        views: &mut dyn RowViews,
+    ) -> Vec<NodeId> {
+        let before = (self.scroll, self.realized.clone(), self.viewport);
+        self.viewport = viewport;
+        self.dpi = cx.dpi_scale().max(0.01);
+        let mut offset = self.point(self.scroll);
+        let first = self.link.restore(&mut offset);
+        self.scroll = self.main(offset);
+        // Nothing to place a remembered position in yet.
+        if first && self.count == 0 {
+            self.link.restore_again();
+        }
+        // Scrolled to the end, a footer that appears is brought into sight.
+        let grown = self.footer - std::mem::replace(&mut self.footer_seen, self.footer);
+        if grown > 0. && !first && self.scroll >= self.max_scroll() - grown - 0.5 {
+            self.scroll = self.max_scroll();
+        }
+        let waiting = self.scroll;
+        let max = self.point(self.max_scroll());
+        let at = self.point(self.scroll);
+        let asked = self.link.requested(at, max, |reveal| match reveal {
+            Reveal::Key(key) => views.find(key).map(|item| {
+                self.reveal = Some(item);
+                at
+            }),
+            Reveal::View(node) => cx
+                .descendant_bounds(node)
+                .map(|target| reveal_offset(at, viewport, target)),
+        });
+        if let Some(asked) = asked {
+            self.scroll = self.main(asked);
+        }
+        let reveal = self.reveal.take().filter(|&item| item < self.count);
+
+        let mut ids = Vec::new();
+        // Measuring changes sizes, which can change what is in sight.
+        for _ in 0..4 {
+            if let Some(item) = reveal {
+                self.scroll = self.offset_showing(item);
+            }
+            self.scroll = self.snapped(self.scroll);
+            ids = self.build(cx, views);
+            if !self.measure(cx, views) {
+                break;
+            }
+        }
+        if let Some(item) = reveal {
+            self.scroll = self.snapped(self.offset_showing(item));
+        }
+        if first && self.count == 0 {
+            self.scroll = waiting;
+        }
+        self.arrange(cx, views);
+        if self.count > 0 {
+            self.link
+                .publish(self.point(self.scroll), self.point(self.snapped(f64::MAX)));
+        }
+        if before != (self.scroll, self.realized.clone(), self.viewport) {
+            cx.request_paint();
+        }
+        ids
+    }
+
+    fn build(&mut self, cx: &mut TreeLayoutCx<'_>, views: &mut dyn RowViews) -> Vec<NodeId> {
+        let lines = self.visible_lines();
+        self.realized =
+            (lines.start * self.lanes).min(self.count)..(lines.end * self.lanes).min(self.count);
+        let mut previous = std::mem::take(&mut self.mounted);
+        let mut ids = Vec::new();
+        for item in self.realized.clone() {
+            let id = views.id(item);
+            let slot = previous.remove(&id).or_else(|| {
+                views.mount(item, cx).map(|built| Slot {
+                    node: built.node,
+                    touch: built.touch,
+                })
+            });
+            if let Some(slot) = slot {
+                ids.push(slot.node);
+                self.mounted.insert(id, slot);
+            }
+        }
+        ids
+    }
+
+    fn view_constraints(&self, cell: Rect) -> BoxConstraints {
+        let cross_padding = 2. * self.padding;
+        let (width, height) = (cell.width(), cell.height());
+        if self.measured {
+            if self.horizontal {
+                let h = (height - cross_padding).max(0.);
+                BoxConstraints::new(Size::new(0., h), Size::new(f64::INFINITY, h))
+            } else {
+                let w = (width - cross_padding).max(0.);
+                BoxConstraints::new(Size::new(w, 0.), Size::new(w, f64::INFINITY))
+            }
+        } else if self.horizontal {
+            let h = (height - cross_padding).max(0.);
+            BoxConstraints::new(Size::new(width, 0.), Size::new(width, h))
+        } else {
+            let w = (width - cross_padding).max(0.);
+            BoxConstraints::new(Size::new(w, 0.), Size::new(w, height))
+        }
+    }
+
+    /// Records the sizes of measured views. Returns whether any changed.
+    fn measure(&mut self, cx: &mut TreeLayoutCx<'_>, views: &dyn RowViews) -> bool {
+        if !self.measured {
+            return false;
+        }
+        // Keep the first line in sight where it is while sizes above it change.
+        let anchor = self.line_at(self.scroll);
+        let within = self.scroll - self.line_start(anchor);
+        let mut changed = None;
+        for item in self.realized.clone() {
+            let Some(slot) = self.mounted.get(&views.id(item)) else {
+                continue;
+            };
+            let size = cx.measure_child(slot.node, self.view_constraints(self.item_rect(item)));
+            let length = if self.horizontal {
+                size.width
+            } else {
+                size.height
+            };
+            let length = length.max(self.min_extent).max(1.) + self.gap;
+            if let Extents::Sizes { sizes, valid, .. } = &mut self.extents
+                && let Some(known) = sizes.get_mut(item)
+                && *known != length
+            {
+                *known = length;
+                *valid = (*valid).min(item);
+                changed = Some(item);
+            }
+        }
+        if changed.is_none() {
+            return false;
+        }
+        self.extents.settle();
+        if anchor < self.lines() {
+            self.scroll = self.line_start(anchor) + within;
+        }
+        true
+    }
+
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, views: &dyn RowViews) {
+        for item in self.realized.clone() {
+            let Some(slot) = self.mounted.get(&views.id(item)) else {
+                continue;
+            };
+            let cell = self.item_rect(item);
+            let size = cx.measure_child(slot.node, self.view_constraints(cell));
+            let rect = if self.horizontal {
+                let y = cell.center().y - size.height * 0.5;
+                Rect::new(cell.x0, y, cell.x1, y + size.height)
+            } else {
+                let y = cell.center().y - size.height.min(cell.height()) * 0.5;
+                Rect::new(
+                    cell.x0 + self.padding,
+                    y,
+                    cell.x1 - self.padding,
+                    y + size.height.min(cell.height()),
+                )
+            };
+            cx.arrange_child(slot.node, rect);
+        }
+    }
+
+    /// Scrollbar, wheel and touch. `None` when the event is not about scrolling,
+    /// or there is nothing further to scroll to.
+    pub fn event(&mut self, cx: &mut Cx<'_>, event: &Event) -> Option<Propagation> {
+        match self
+            .bar
+            .handle_event(event, self.viewport, self.scroll, self.content())
+        {
+            ScrollbarOutcome::Consumed(next) => {
+                if let Some(next) = next
+                    && self.scroll_to(next)
+                {
+                    cx.request_layout();
+                }
+                cx.request_paint();
+                return Some(Propagation::Stop);
+            }
+            ScrollbarOutcome::VisualChanged => cx.request_paint(),
+            ScrollbarOutcome::Ignored => {}
+        }
+        let step = self.extents.size(self.line_at(self.scroll)) * 2.;
+        let (dx, dy) = event.scroll_delta(step)?;
+        // A plain wheel also moves a horizontal list.
+        let delta = match (self.horizontal, event) {
+            (false, _) => dy,
+            (true, Event::PointerWheel { .. }) if dx == 0. => dy,
+            (true, _) => dx,
+        };
+        if delta != 0. && self.scroll_to(self.scroll - delta) {
+            cx.request_layout();
+            Some(Propagation::Stop)
+        } else {
+            None
+        }
+    }
+
+    /// For `Widget::scroll_to_rect`: shows a view inside the viewport.
+    pub fn scroll_to_rect(&mut self, viewport: Rect, target: Rect) -> bool {
+        let next = self.main(reveal_offset(self.point(self.scroll), viewport, target));
+        self.scroll_to(next)
+    }
+
+    pub fn on_scrollbar(&self, pos: Point) -> bool {
+        self.bar
+            .hit_track(self.viewport, pos, self.scroll, self.content())
+    }
+
+    pub fn on_thumb(&self, pos: Point) -> bool {
+        self.bar
+            .hit_thumb(self.viewport, pos, self.scroll, self.content())
+    }
+
+    pub fn paint_scrollbar(&self, cx: &mut PaintCx<'_>) {
+        self.bar
+            .paint(cx, self.viewport, self.scroll, self.content());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rows(count: usize) -> VirtualRows {
+        let mut rows = VirtualRows::new(false, None);
+        rows.viewport = Rect::new(0., 0., 100., 100.);
+        rows.set_uniform(count, 20.);
+        rows
+    }
+
+    #[test]
+    fn headers_add_length_stick_and_push_each_other() {
+        let mut rows = rows(20);
+        rows.groups = vec![0, 3];
+        rows.header = 10.;
+        assert_eq!(rows.content(), 420.);
+        assert_eq!(rows.item_rect(0).y0, 10.);
+        assert_eq!(rows.item_rect(3).y0, 80.);
+        assert_eq!(rows.item_at(Point::new(5., 75.)), None);
+        assert_eq!(rows.item_at(Point::new(5., 85.)), Some(3));
+        // Scrolled inside the first group, its header stays on top.
+        rows.scroll = 25.;
+        assert_eq!(rows.headers()[0].1.y0, 0.);
+        assert_eq!(rows.clip().y0, 10.);
+        // The next header pushes it out.
+        rows.scroll = 65.;
+        let shown = rows.headers();
+        assert_eq!((shown[0].0, shown[0].1.y0), (0, -5.));
+        assert_eq!((shown[1].0, shown[1].1.y0), (1, 5.));
+    }
+
+    #[test]
+    fn sizes_add_up_and_find_lines() {
+        let mut rows = rows(0);
+        rows.set_sizes(100_000, 20., |i| (i % 2 == 0).then_some(30.));
+        assert_eq!(rows.content(), 50_000. * 30. + 50_000. * 20.);
+        assert_eq!(rows.line_at(0.), 0);
+        assert_eq!(rows.line_at(30.), 1);
+        assert_eq!(rows.line_at(rows.content() - 1.), 99_999);
+        assert_eq!(rows.offset_showing(99_999), rows.content() - 100.);
+    }
+
+    #[test]
+    fn grid_items_share_a_line() {
+        let mut rows = VirtualRows::new(false, None);
+        rows.viewport = Rect::new(0., 0., 92., 100.);
+        rows.lanes = 3;
+        rows.gap = 4.;
+        rows.set_uniform(7, 24.);
+        assert_eq!(rows.content(), 3. * 24. - 4.);
+        assert_eq!(rows.item_rect(4), Rect::new(32., 24., 60., 44.));
+        assert_eq!(rows.item_at(Point::new(33., 25.)), Some(4));
+        assert_eq!(rows.item_at(Point::new(33., 45.)), None, "gap");
+        assert_eq!(rows.item_at(Point::new(70., 50.)), None, "past the end");
+    }
+}
