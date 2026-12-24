@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 28/126 tasks. 0.4.1: 16/16, 0.5.0: 12/110 |
+| Progress | 36/126 tasks. 0.4.1: 16/16, 0.5.0: 20/110 |
 | Next action | 0.5.0: merge foundations (N, C, D), then widgets |
-| Last verified task | C07 |
+| Last verified task | V10 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -42,6 +42,8 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24 / 0.5.0 | B01 B03 B04 N01 | 0.4.0 pictures: 32 PNGs in target/base-040/shots of the main checkout (light, dark, 100%, 125%, software, GDI). scripts/check-size.ps1 with benchmarks/size-limits.json, also in CI. The kurbo stroker (110,080 bytes) is replaced by a built-in one (about 32 KiB), checked against tiny-skia at four scales. Counter 946,688 bytes, 70,144 below 0.4.0. Semibold uses the real Segoe UI Semibold face in GDI, DirectWrite, software and wgpu, else Bold. | B02: build times are measured with E05. macOS Bold may load a variable font as Regular (read, not run): check in E04. |
 | 2026-12-24 / 0.5.0 | C10 | responsive.rs and scroll_handle.rs. breakpoints() and responsive() are right on the first painted frame through one bounded second layout pass. ScrollHandle works on scroll, and its horizontal bar can be dragged. | C09 stays open until table, list and tree accept a ScrollHandle (ScrollLink in scroll.rs). |
 | 2026-12-24 / 0.5.0 | C01 C02 C03 C04 C05 C06 C07 | tree/overlay.rs, dialog.rs. popup_tests, popup_layer_tests, popup_placement_tests, dialog_tests. examples/custom_picker.rs uses only the prelude. docs/popups.md. Popups stay inside the window (C06 decision); tray menus keep their own windows. | Dialog scrim takes its theme token with the theme merge. Not tried in a real window yet: E03. |
+| 2026-12-24 / 0.5.0 | N02 N03 N04 N06 N07 N08 N09 | style/theme.rs, style/source_tests.rs, docs/theming.md. The contrast sweep covers both presets, both modes, 10 named and 200+ custom accents, and was seen failing with a broken derivation. Full gallery repaint unchanged: 12.7/6.5/10.8 µs before, 12.5/6.7/10.5 µs after. | N05: widgets still hold literal sizes. Following the Windows accent colour (optional in N04) not done. |
+| 2026-12-24 / 0.5.0 | V10 | crates/sagui-icons, 165 Lucide icons, 10 KB of data, optional feature. All 165 byte patterns searched in release binaries: only the icons used are present. Checked by eye at 100, 125, 150 and 200% (software). | GDI, Direct2D and wgpu pictures: E01. sagui-icons joins the publish order after sagui-core. |
 
 ## Decisions already made
 
@@ -175,14 +177,14 @@ What each widget lacks, and whether an application could add it with today's pub
 ### Theme and text
 
 - [x] **N01** Add `FontWeight::Semibold` to all four backends, text measurement and the headless font. Test that it is measured with the same face it is drawn with. Fall back to Bold when a system has no Semibold face.
-- [ ] **N02** Rebuild `Theme` around the tokens in the design specification. Separate the main button colour from the accent, and split the current `border` into `hairline`, `field` and `control`.
-- [ ] **N03** Ship `Theme::indigo()` as the default and `Theme::windows()`, both in light and dark, with `.accent(…)`, `.radius(…)` and `.density(…)`. Changing the accent must recompute its text, selection and pill colours and keep them readable.
-- [ ] **N04** Follow the system light/dark setting by default, with a clear way to force one. Following the Windows accent colour is optional.
+- [x] **N02** Rebuild `Theme` around the tokens in the design specification. Separate the main button colour from the accent, and split the current `border` into `hairline`, `field` and `control`.
+- [x] **N03** Ship `Theme::indigo()` as the default and `Theme::windows()`, both in light and dark, with `.accent(…)`, `.radius(…)` and `.density(…)`. Changing the accent must recompute its text, selection and pill colours and keep them readable.
+- [x] **N04** Follow the system light/dark setting by default, with a clear way to force one. Following the Windows accent colour is optional.
 - [ ] **N05** Make every widget read corners, heights, gaps and text sizes from the theme. In 0.4.0 only the button reads `radius`, nothing reads `spacing`, and 71 corner sizes are written in the code. Finish with a test that sets extreme values and finds no widget ignoring them.
-- [ ] **N06** Give each widget its own small set of overridable tokens, for example `theme.button.radius`. A `.style(…)` closure receives the finished default style, so an app can change one value.
-- [ ] **N07** Add text presets for title, heading, label, description, caption and code, plus `.danger()`, `.warning()` and `.success()` that follow the theme. Give text blocks `.padding(…)`, which they lack.
-- [ ] **N08** Test contrast for both themes, both modes, every built-in accent and a range of custom accents: 4.5:1 for text and 3:1 for control outlines, including on selected rows.
-- [ ] **N09** Measure the cost of passing the larger theme to paint calls. Share it instead of copying it if that matters.
+- [x] **N06** Give each widget its own small set of overridable tokens, for example `theme.button.radius`. A `.style(…)` closure receives the finished default style, so an app can change one value.
+- [x] **N07** Add text presets for title, heading, label, description, caption and code, plus `.danger()`, `.warning()` and `.success()` that follow the theme. Give text blocks `.padding(…)`, which they lack.
+- [x] **N08** Test contrast for both themes, both modes, every built-in accent and a range of custom accents: 4.5:1 for text and 3:1 for control outlines, including on selected rows.
+- [x] **N09** Measure the cost of passing the larger theme to paint calls. Share it instead of copying it if that matters.
 
 ### Popup layer and core services
 
@@ -218,7 +220,7 @@ Build this once, before `select` and the table. Prove it with one small list bef
 - [ ] **V07** Tabs and navigation: underline, optional icon and badge, and the pill and card variants.
 - [ ] **V08** Add `badge` with neutral, accent, success, warning and danger. Add the count pill used in the tree mockup.
 - [ ] **V09** Rebuild toasts: a queue, levels, an action button, a timeout that pauses on hover, and announcements for screen readers.
-- [ ] **V10** Add an optional `sagui-icons` crate: constants with 16 DIP stroke paths from a permissively licensed set, no SVG parser and no lookup table by name. Prove that unused icons are not in the binary. Icons follow text colour.
+- [x] **V10** Add an optional `sagui-icons` crate: constants with 16 DIP stroke paths from a permissively licensed set, no SVG parser and no lookup table by name. Prove that unused icons are not in the binary. Icons follow text colour.
 - [ ] **V11** Accept vector icons where only text is accepted today: buttons, menu items, navigation, tabs and actions.
 - [ ] **V12** Add short transitions for hover, press, switch and tab changes through one shared helper. Respect the system's reduced-motion setting. Record that an idle window still does no work.
 
