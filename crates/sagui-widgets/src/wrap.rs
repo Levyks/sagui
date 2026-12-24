@@ -14,7 +14,7 @@ pub struct WrapPanel<C> {
     v_spacing: ReactiveProp<f64>,
     padding: ReactiveProp<Insets>,
     background: ReactiveProp<Option<Color>>,
-    align_controls: bool,
+    line_up: Option<LineUp>,
     align: ReactiveProp<Alignment>,
     children: C,
 }
@@ -27,7 +27,7 @@ pub fn wrap_panel<C: ViewTuple>(children: C) -> WrapPanel<C> {
         v_spacing: ReactiveProp::Static(0.0),
         padding: ReactiveProp::Static(Insets::ZERO),
         background: ReactiveProp::Static(None),
-        align_controls: false,
+        line_up: None,
         align: ReactiveProp::Static(Alignment::Start),
         children,
     }
@@ -58,7 +58,10 @@ impl<C> WrapPanel<C> {
     /// as [`align_controls`](crate::stack::StackPanel::align_controls) does for a
     /// row. Takes the place of [`align`](Self::align).
     pub fn align_controls(mut self) -> Self {
-        self.align_controls = true;
+        self.line_up = Some(LineUp {
+            measure: WrapPanelWidget::measure_controls,
+            arrange: WrapPanelWidget::arrange_controls,
+        });
         self
     }
 
@@ -75,6 +78,16 @@ impl<C> WrapPanel<C> {
     }
 }
 
+/// How a panel places the views of each line by their controls. Set by
+/// [`align_controls`](WrapPanel::align_controls), so that applications without it
+/// link none of it.
+#[derive(Clone, Copy)]
+struct LineUp {
+    /// Returns the height of all lines.
+    measure: fn(&mut WrapPanelWidget, &mut TreeLayoutCx<'_>, &[NodeId], f64) -> f64,
+    arrange: fn(&WrapPanelWidget, &mut TreeLayoutCx<'_>, &[NodeId], Rect),
+}
+
 struct WrapPanelWidget {
     source_h_spacing: ReactiveProp<f64>,
     source_v_spacing: ReactiveProp<f64>,
@@ -87,7 +100,7 @@ struct WrapPanelWidget {
     padding: Insets,
     background: Option<Color>,
     child_sizes: Vec<Size>,
-    align_controls: bool,
+    line_up: Option<LineUp>,
     /// Each child's control, when the lines are aligned by them.
     controls: Vec<(Alignment, (f64, f64))>,
 }
@@ -109,7 +122,7 @@ impl<C: ViewTuple> View for WrapPanel<C> {
                     source_v_spacing: self.v_spacing,
                     source_padding: self.padding,
                     source_background: self.background,
-                    align_controls: self.align_controls,
+                    line_up: self.line_up,
                     controls: Vec::new(),
                     source_align: self.align,
                     align: Alignment::Start,
@@ -185,8 +198,8 @@ impl Widget for WrapPanelWidget {
             total_h += line_h;
         }
 
-        if self.align_controls {
-            total_h = self.measure_controls(cx, children, max_w);
+        if let Some(line_up) = self.line_up {
+            total_h = (line_up.measure)(self, cx, children, max_w);
         }
 
         Size::new(
@@ -196,8 +209,8 @@ impl Widget for WrapPanelWidget {
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
-        if self.align_controls {
-            return self.arrange_controls(cx, children, bounds);
+        if let Some(line_up) = self.line_up {
+            return (line_up.arrange)(self, cx, children, bounds);
         }
         let max_w = (bounds.width() - self.padding.x_value()).max(0.0);
         let size = |i: usize| self.child_sizes.get(i).copied().unwrap_or(Size::ZERO);
