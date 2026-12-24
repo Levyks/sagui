@@ -11,7 +11,7 @@ use sagui_core::render::{Frame, FrameError, FrameRenderer, ImageData, RenderComm
 use std::sync::{Arc, Weak};
 use swash::FontRef;
 use swash::scale::{Render, ScaleContext, Source};
-use swash::zeno::Format;
+use swash::zeno::{Angle, Format, Transform as GlyphTransform};
 
 pub use wgpu;
 
@@ -21,7 +21,7 @@ const ATLAS_PADDING: u32 = 1;
 pub use sagui_core::render::text_service::{
     FontData, SwashTextMeasurer as WgpuTextMeasurer, load_default_system_font,
 };
-use sagui_core::render::text_service::{char_advance, glyph_rows};
+use sagui_core::render::text_service::{ITALIC_SKEW_DEGREES, char_advance, glyph_rows};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -149,9 +149,11 @@ impl GlyphAtlas {
         font: FontRef<'_>,
         gid: u16,
         px_size: f32,
+        slant: bool,
     ) -> Option<CachedGlyph> {
         let size_key = px_size.round().clamp(1.0, 512.0) as u16;
-        let key = (font.key.value(), gid, size_key);
+        // Sizes stop at 512, which leaves the top bit to tell slanted glyphs apart.
+        let key = (font.key.value(), gid, size_key | (u16::from(slant) << 15));
         if let Some(&cached) = self.entries.get(&key) {
             return Some(cached);
         }
@@ -164,6 +166,10 @@ impl GlyphAtlas {
             .build();
         let image = Render::new(&[Source::Outline])
             .format(Format::Alpha)
+            .transform(slant.then(|| {
+                let angle = Angle::from_degrees(ITALIC_SKEW_DEGREES);
+                GlyphTransform::skew(angle, Angle::ZERO)
+            }))
             .render(&mut scaler, gid)?;
 
         let gw = image.placement.width;
@@ -1001,12 +1007,18 @@ impl WgpuRenderer {
                                 break;
                             }
                             for (row, mask) in glyph_rows(ch).into_iter().enumerate() {
+                                // One pixel to the right for every five up.
+                                let lean = if spec.italic {
+                                    ((6 - row) as f32 * cell / 5.).floor()
+                                } else {
+                                    0.
+                                };
                                 for col in 0..5 {
                                     if mask & (1 << (4 - col)) != 0 {
                                         self.push_instance(
                                             QuadInstance {
                                                 rect: [
-                                                    x + col as f32 * cell,
+                                                    x + lean + col as f32 * cell,
                                                     y + row as f32 * cell,
                                                     cell,
                                                     cell,
@@ -1030,6 +1042,7 @@ impl WgpuRenderer {
                     let mut pen_x = origin.x * dpi_scale;
                     let sc = self.current_scissor(s, width, height);
                     let col = Self::color_f32(*color);
+                    let slant = spec.italic && !font_data.is_italic();
 
                     for (gid, advance) in font_data.glyphs(text, *font_size) {
                         if let Some(glyph) = self.atlas.get_or_rasterize(
@@ -1039,6 +1052,7 @@ impl WgpuRenderer {
                             font,
                             gid,
                             px_size,
+                            slant,
                         ) && glyph.width > 0
                             && glyph.height > 0
                         {
@@ -1368,6 +1382,41 @@ mod conformance {
                 .any(|(i, p)| i % 127 > 50 && p[1] > 100)
         );
         assert_eq!(&actual[(127 * 65 - 1) * 4..], &[230, 0, 0, 255]);
+    }
+    /// The atlas must tell a slanted glyph from an upright one of the same
+    /// face and size, whichever is drawn first.
+    #[test]
+    fn italic_and_normal_glyphs_stay_apart_in_the_atlas() {
+        let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\arial.ttf") else {
+            return;
+        };
+        let face = FontData::from_bytes(bytes).unwrap();
+        let spec = sagui_core::style::FontSpec::default();
+        let draw = |gpu: &mut WgpuRenderer, italic: bool| {
+            gpu.text = WgpuTextMeasurer::new(Some(face.clone()));
+            let mut scene = RenderList::new();
+            scene.push(RenderCommand::DrawText {
+                text: "Hill".into(),
+                origin: sagui_core::geometry::Point::new(4., 0.),
+                font_size: 32.,
+                font: if italic {
+                    spec.clone().italic()
+                } else {
+                    spec.clone()
+                },
+                color: Color::WHITE,
+            });
+            gpu.render_and_present(96, 48, 1., Color::BLACK, &scene)
+                .unwrap();
+            gpu.readback().unwrap()
+        };
+        let new = || WgpuRenderer::new_headless(96, 48).unwrap();
+        let (normal, italic) = (draw(&mut new(), false), draw(&mut new(), true));
+        assert!(normal != italic);
+        let mut gpu = new();
+        assert!(draw(&mut gpu, false) == normal && draw(&mut gpu, true) == italic);
+        let mut gpu = new();
+        assert!(draw(&mut gpu, true) == italic && draw(&mut gpu, false) == normal);
     }
     #[test]
     fn offscreen_target_follows_frame_size() {
