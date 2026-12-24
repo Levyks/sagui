@@ -208,6 +208,7 @@ pub mod combobox;
 pub mod custom_paint;
 pub mod data;
 pub use data::{List, Select, Table, list, select, table};
+pub use engine::Row;
 pub use engine::{IntoSource, Query, Remote, Reply, Sort, remote};
 pub mod datepicker;
 pub mod decorators;
