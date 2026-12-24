@@ -53,13 +53,13 @@ pub(crate) struct Chosen<K: 'static> {
 impl<K: Clone + Eq + Hash + 'static> Chosen<K> {
     pub fn new(
         single: Option<Binding<Option<K>>>,
-        multi: Option<Binding<HashSet<K>>>,
+        multi: Option<Selection<K>>,
         fallback: impl FnOnce() -> RwSignal<Option<K>>,
     ) -> Self {
         use sagui_core::reactive::Bind;
         match (multi, single) {
             (Some(multi), current) => Self {
-                selector: Selector::new(Selection::Set(multi)),
+                selector: Selector::new(multi),
                 current,
             },
             (None, single) => Self {
@@ -137,7 +137,11 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Picks<T, K> for Chosen<K> {
         match &self.selector.selection {
             // One read of the set for every row.
             Selection::Set(set) => set.with(|set| state_of(rows, |k| set.contains(k))),
-            _ => state_of(rows, |k| self.selector.contains(k)),
+            Selection::Ordered(keys) => keys.with(|keys| {
+                let set: HashSet<&K> = keys.iter().collect();
+                state_of(rows, |k| set.contains(k))
+            }),
+            Selection::Single(_) => state_of(rows, |k| self.selector.contains(k)),
         }
     }
 }

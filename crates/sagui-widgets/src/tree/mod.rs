@@ -10,12 +10,12 @@ mod widget;
 
 use crate::{
     IntoSource, Reply, ScrollHandle,
-    engine::{Engine, Source},
+    engine::{Engine, SelectedKeys, Selection, Source},
 };
 use sagui_core::{
     id::{NodeId, SignalId},
     platform::UiDispatcher,
-    reactive::{self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal},
+    reactive::{self, Bind, IntoReactive, ReactiveProp, RwSignal},
     render::Icon,
     tree::{AnyView, Modifiers, UiTree, View, ViewExt},
 };
@@ -208,7 +208,7 @@ pub struct Tree<T: 'static, K: 'static> {
     filter_text: Option<ReactiveProp<String>>,
     icon: Option<IconOf<T>>,
     selected: Option<RwSignal<Option<K>>>,
-    selected_many: Option<Binding<HashSet<K>>>,
+    selected_many: Option<Selection<K>>,
     expanded: Option<RwSignal<HashSet<K>>>,
     checked: Option<RwSignal<CheckSet<K>>>,
     check_state: Option<StateOf<K>>,
@@ -372,8 +372,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     }
     /// Several selected rows: Ctrl adds or removes one, Shift takes a range of
     /// the rows on screen, by pointer or arrow keys.
-    pub fn selected_many(mut self, s: impl Bind<HashSet<K>>) -> Self {
-        self.selected_many = Some(s.bind());
+    pub fn selected_many<C: SelectedKeys<K>>(mut self, s: impl Bind<C>) -> Self {
+        self.selected_many = Some(C::selection(s.bind()));
         self
     }
     pub fn expanded(mut self, s: RwSignal<HashSet<K>>) -> Self {

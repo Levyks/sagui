@@ -275,6 +275,7 @@ pub use engine::Row;
 pub mod empty_state;
 mod mask;
 pub mod skeleton;
+pub use engine::SelectedKeys;
 pub use engine::{IntoSource, Query, Remote, Reply, Sort, remote};
 pub use select::{Choice, OptionState, Select, SelectValue, select, select_of};
 pub mod datepicker;

@@ -6,7 +6,7 @@ use super::{
     model::{Model, Note, Walk, fold},
 };
 use crate::{
-    engine::{Engine, Move, Selection, Selector, Status, step},
+    engine::{Engine, Move, Selector, Status, step},
     rich_text::{TextTrimming, trim_line},
     scroll::{Reveal, ScrollLink, ScrollbarOutcome, VScrollbar, reveal_offset},
 };
@@ -188,10 +188,7 @@ pub(super) fn insert<T: 'static, K: Clone + Eq + Hash + 'static>(
     let id = tree.insert_widget(
         TreeWidget {
             selected: config.selected.unwrap_or_else(|| signal(None)),
-            multi: config
-                .selected_many
-                .take()
-                .map(|set| Selector::new(Selection::Set(set))),
+            multi: config.selected_many.take().map(Selector::new),
             anchor: None,
             expanded: config.expanded.unwrap_or_else(|| signal(HashSet::new())),
             loads: signal(HashMap::new()),
@@ -258,10 +255,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
         let reflow = self.reflow.revision();
         let checks = self.config.checked.map_or(0, |c| c.revision());
         let _ = self.selected.revision();
-        if let Some(multi) = &self.multi
-            && let Selection::Set(set) = &multi.selection
-        {
-            set.with(|_| {});
+        if let Some(multi) = &self.multi {
+            multi.touch();
         }
         let mut top = false;
         let typed = self
@@ -347,11 +342,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
         {
             self.selected.set(None);
         }
-        if let Some(multi) = &self.multi
-            && let Selection::Set(set) = &multi.selection
-            && set.with(|s| s.iter().any(|key| !index.contains_key(key)))
-        {
-            set.update(|s| s.retain(|key| index.contains_key(key)));
+        if let Some(multi) = &self.multi {
+            multi.retain(|key| index.contains_key(key));
         }
     }
 

@@ -159,6 +159,7 @@ pub mod prelude {
     pub use sagui_derive::{Form, Store};
     pub use sagui_widgets::NumberValue;
     pub use sagui_widgets::Row;
+    pub use sagui_widgets::SelectedKeys;
     pub use sagui_widgets::tabs::{TabStyle, keyed_tabs};
     pub use sagui_widgets::tooltip_view;
     pub use sagui_widgets::{Breadcrumbs, Crumb, breadcrumbs, crumb};

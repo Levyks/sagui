@@ -891,3 +891,18 @@ fn a_matching_lazy_branch_can_be_opened_while_filtering() {
     assert_eq!(labels(&mut ui), ["Later"]);
     assert_eq!(expanded.get(), HashSet::new());
 }
+
+#[test]
+fn selected_rows_can_be_a_vec_in_the_order_of_choice() {
+    let many = signal(Vec::new());
+    let mut ui = TestApp::builder().size(400, 400).mount(|| {
+        model(signal(items()))
+            .expanded(signal(HashSet::from([1])))
+            .selected_many(many)
+    });
+    let odin = ui.tree_item("Odin F40").bounds().center();
+    let configuration = ui.tree_item("Configuration").bounds().center();
+    ui.click_at(odin);
+    ui.click_at_with_modifiers(configuration, Modifiers::CTRL);
+    assert_eq!(many.get(), [7, 2]);
+}

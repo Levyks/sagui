@@ -940,3 +940,21 @@ fn a_view_in_a_list_row_belongs_to_its_option() {
     let option = tree.iter().find(|n| n.id == go.parent).expect("a parent");
     assert_eq!(option.node.role(), Role::ListBoxOption);
 }
+
+#[test]
+fn a_vec_of_selected_rows_keeps_the_order_of_choice() {
+    let chosen = signal(vec![3u32]);
+    let mut ui = TestApp::builder().size(400, 300).mount(|| {
+        table(orders(5), |o: &Order| o.id)
+            .columns([Column::check(), customer()])
+            .selected_many(chosen)
+    });
+    for name in ["Cyd", "Ada"] {
+        let at = ui.by_role(Role::CheckBox).name(name).bounds().center();
+        ui.click_at(at);
+    }
+    assert_eq!(chosen.get(), [3, 2, 0]);
+    ui.by_role(Role::ColumnHeader)
+        .name("Select all")
+        .expect_mixed();
+}

@@ -3,8 +3,32 @@ use super::Rows;
 use sagui_core::reactive::Binding;
 use std::{collections::HashSet, hash::Hash};
 
+/// What `selected_many` of [`list`](crate::list), [`table`](crate::table) and
+/// [`tree`](crate::tree) can be bound to: a `Vec`, which keeps the keys in the
+/// order they were chosen, or a `HashSet`.
+pub trait SelectedKeys<K: 'static>: sealed::Keys<K> {}
+impl<K: 'static> SelectedKeys<K> for Vec<K> {}
+impl<K: 'static> SelectedKeys<K> for HashSet<K> {}
+
+pub(crate) mod sealed {
+    use super::{Binding, HashSet, Selection};
+    pub trait Keys<K: 'static>: Sized + 'static {
+        fn selection(value: Binding<Self>) -> Selection<K>;
+    }
+    impl<K: 'static> Keys<K> for Vec<K> {
+        fn selection(value: Binding<Self>) -> Selection<K> {
+            Selection::Ordered(value)
+        }
+    }
+    impl<K: 'static> Keys<K> for HashSet<K> {
+        fn selection(value: Binding<Self>) -> Selection<K> {
+            Selection::Set(value)
+        }
+    }
+}
+
 /// The model a selection writes to.
-pub(crate) enum Selection<K: 'static> {
+pub enum Selection<K: 'static> {
     Single(Binding<Option<K>>),
     /// Several, in the order they were chosen.
     Ordered(Binding<Vec<K>>),
@@ -46,6 +70,15 @@ impl<K: Clone + Eq + Hash + 'static> Selector<K> {
             Selection::Single(value) => value.with(|v| usize::from(v.is_some())),
             Selection::Ordered(value) => value.with(Vec::len),
             Selection::Set(value) => value.with(HashSet::len),
+        }
+    }
+
+    /// Reads the model, so that a tracked caller wakes when it changes.
+    pub fn touch(&self) {
+        match &self.selection {
+            Selection::Single(value) => value.with(|_| {}),
+            Selection::Ordered(value) => value.with(|_| {}),
+            Selection::Set(value) => value.with(|_| {}),
         }
     }
 
@@ -166,20 +199,25 @@ impl<K: Clone + Eq + Hash + 'static> Selector<K> {
     /// Do not call it for a remote source, or for a widget that keeps missing
     /// keys.
     pub fn prune(&self, rows: &Rows<'_, impl Sized, K>) {
+        self.retain(|k| rows.contains(k));
+    }
+
+    /// Drops the keys `keep` rejects, writing only when there are any.
+    pub fn retain(&self, keep: impl Fn(&K) -> bool) {
         match &self.selection {
             Selection::Single(value) => {
-                if value.with(|v| v.as_ref().is_some_and(|k| !rows.contains(k))) {
+                if value.with(|v| v.as_ref().is_some_and(|k| !keep(k))) {
                     value.set(None);
                 }
             }
             Selection::Ordered(value) => {
-                if value.with(|v| v.iter().any(|k| !rows.contains(k))) {
-                    value.update(|v| v.retain(|k| rows.contains(k)));
+                if value.with(|v| v.iter().any(|k| !keep(k))) {
+                    value.update(|v| v.retain(|k| keep(k)));
                 }
             }
             Selection::Set(value) => {
-                if value.with(|v| v.iter().any(|k| !rows.contains(k))) {
-                    value.update(|v| v.retain(|k| rows.contains(k)));
+                if value.with(|v| v.iter().any(|k| !keep(k))) {
+                    value.update(|v| v.retain(|k| keep(k)));
                 }
             }
         }
