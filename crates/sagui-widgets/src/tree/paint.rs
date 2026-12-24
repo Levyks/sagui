@@ -173,6 +173,7 @@ impl TreeWidget {
         let (top, bottom) = (parts.row.y0, parts.row.y1);
         let middle = snap(parts.row.center().y);
         let mut path = PathGeometry::new();
+        let end = self.connector_end(parts, i);
         // From the row's own level up to the top one.
         let (mut at, mut own) = (i, true);
         while let Some(parent) = entries[at].parent {
@@ -185,7 +186,7 @@ impl TreeWidget {
                     .move_to(Point::new(x, top))
                     .line_to(Point::new(x, middle - radius))
                     .quad_to(Point::new(x, middle), Point::new(x + radius, middle));
-                path = path.line_to(Point::new(x + self.geo.slot * 0.4, middle));
+                path = path.line_to(Point::new(end, middle));
             } else if more {
                 path = path
                     .move_to(Point::new(x, top))
@@ -193,13 +194,34 @@ impl TreeWidget {
                 if own {
                     path = path
                         .move_to(Point::new(x, middle))
-                        .line_to(Point::new(x + self.geo.slot * 0.4, middle));
+                        .line_to(Point::new(end, middle));
                 }
             }
             at = parent;
             own = false;
         }
         cx.stroke_path(path, t.colors.tree_line, StrokeStyle::solid(1.));
+    }
+
+    /// Where the line into a row stops: short of its chevron, or else across
+    /// the empty column, up to whatever the row starts with.
+    fn connector_end(&self, parts: &Parts, i: usize) -> f64 {
+        let (e, g) = (&self.model.entries[i], self.geo);
+        if e.note.is_some() {
+            return parts.arrow.x1 - g.label_gap;
+        }
+        if e.branch(i) {
+            // A chevron reaches a quarter of the icon left of its centre.
+            return parts.arrow.center().x - g.icon * 0.25 - 3.;
+        }
+        let start = if self.mark(i).is_some() {
+            parts.check.center().x - g.check / 2.
+        } else if e.icon.is_some() {
+            parts.icon.center().x - g.icon / 2.
+        } else {
+            parts.label.x0
+        };
+        start - g.label_gap
     }
 
     #[cfg(feature = "a11y")]
