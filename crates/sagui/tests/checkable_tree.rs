@@ -1249,7 +1249,10 @@ fn views_of_leaving_rows_are_drawn_and_nothing_else() {
         if custom {
             assert!(drawn(&v.ui, "Write parameters").is_empty(), "plain label");
         }
-        assert!(!named(&v.ui).iter().any(|n| n == view), "custom {custom}: read");
+        assert!(
+            !named(&v.ui).iter().any(|n| n == view),
+            "custom {custom}: read"
+        );
         let moved = point + sagui_core::geometry::Vec2::new(0., mid[0] - at);
         v.ui.click_at(moved);
         for _ in 0..16 {
@@ -1263,7 +1266,10 @@ fn views_of_leaving_rows_are_drawn_and_nothing_else() {
         );
         drop(pressed);
         v.ui.advance_time(ms(300));
-        assert!(drawn(&v.ui, view).is_empty(), "custom {custom}: still there");
+        assert!(
+            drawn(&v.ui, view).is_empty(),
+            "custom {custom}: still there"
+        );
         assert!(!v.ui.is_animating());
     }
 }

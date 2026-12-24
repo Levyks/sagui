@@ -837,12 +837,7 @@ impl TreeWidget {
     }
 
     /// Arranges the views of one row. Returns the room left for its label.
-    fn arrange_views(
-        &self,
-        cx: &mut TreeLayoutCx<'_>,
-        mounted: &Mounted,
-        parts: &Parts,
-    ) -> Rect {
+    fn arrange_views(&self, cx: &mut TreeLayoutCx<'_>, mounted: &Mounted, parts: &Parts) -> Rect {
         let mut label = parts.label;
         if let Some(id) = mounted.trailing {
             let max = Size::new(label.width(), parts.row.height());
@@ -894,9 +889,7 @@ impl TreeWidget {
             .collect();
         // First, so that the rows built below show where focus went.
         for (i, mounted) in outgoing.iter().map(|(_, i, m)| (i, m)).chain(&self.mounted) {
-            if self.row_position(*i).is_none()
-                && mounted.views().any(|id| cx.take_focus_from(id))
-            {
+            if self.row_position(*i).is_none() && mounted.views().any(|id| cx.take_focus_from(id)) {
                 let entries = &self.model.entries;
                 self.current = std::iter::successors(entries[*i].parent, |&p| entries[p].parent)
                     .find(|&p| self.model.flat.binary_search(&p).is_ok());
