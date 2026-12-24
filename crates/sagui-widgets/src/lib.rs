@@ -277,7 +277,9 @@ mod mask;
 pub mod skeleton;
 pub use engine::{IntoSource, Query, Remote, Reply, Sort, remote};
 mod date;
-pub use select::{Choice, OptionState, Select, SelectValue, select, select_of};
+pub use select::{
+    BeforeRules, Choice, HasRules, NoRules, OptionState, Select, SelectValue, select, select_of,
+};
 pub mod datepicker;
 pub mod daterange;
 pub mod decorators;

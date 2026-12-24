@@ -547,6 +547,9 @@ fn a_remote_source_is_searched_paged_and_retried() {
         ui.by_role(Role::ListBoxOption).name("Item 118").bounds(),
         top
     );
+    // The second page repeats a key: it is one row, not two.
+    let row = ui.by_role(Role::ListBoxOption).name("Item 118").resolve();
+    assert_eq!(row.node.size_of_set(), Some(30));
     ui.press_key(Key::End, NONE);
     ui.press_key(Key::Escape, NONE);
 
@@ -651,4 +654,148 @@ fn the_dropdown_takes_your_loading_and_empty_views() {
         .page(vec![], false);
     ui.run_tasks();
     ui.expect_text("Nothing here");
+}
+
+#[test]
+fn a_failed_view_of_your_own_can_retry_without_closing_the_dropdown() {
+    type Replies = Rc<RefCell<Vec<Reply<u32>>>>;
+    let replies: Replies = Rc::default();
+    let log = replies.clone();
+    let mut ui = TestApp::builder().size(320, 480).mount(|| {
+        let source = remote(move |_, reply| log.borrow_mut().push(reply));
+        select_of(source)
+            .field_label("Number")
+            .failed(|message, retry| button(format!("{message}: again")).on_click(move || retry()))
+            .selected(signal(None))
+    });
+    ui.select("Number").open();
+    let next = || replies.borrow_mut().pop().expect("a request");
+    next().fail("Broke");
+    ui.run_tasks();
+    ui.button("Broke: again").click();
+    assert!(expanded(&mut ui));
+    next().page(vec![4], false);
+    ui.run_tasks();
+    assert_eq!(options(&mut ui), ["4"]);
+}
+
+/// The option Enter would take.
+fn highlighted(ui: &mut TestApp) -> String {
+    let field = ui.by_role(Role::ComboBox).resolve().id;
+    let tree = ui.accessibility_tree();
+    let active = tree
+        .nodes
+        .iter()
+        .find(|(id, _)| *id == field)
+        .and_then(|(_, node)| node.active_descendant())
+        .expect("an active descendant");
+    ui.semantics()
+        .into_iter()
+        .find(|node| node.id == active)
+        .expect("shown")
+        .name()
+        .to_owned()
+}
+
+fn numbers() -> RwSignal<Vec<String>> {
+    signal((0..200).map(|n| format!("Item {n}")).collect())
+}
+
+#[test]
+fn it_opens_at_the_chosen_item_and_a_search_at_the_first_match() {
+    let value = signal(Some("Item 150".to_owned()));
+    let mut ui = TestApp::builder().size(320, 480).mount(|| {
+        col![
+            select_of(numbers())
+                .field_label("One")
+                .search()
+                .selected(value)
+        ]
+    });
+    ui.press_key(Key::Tab, NONE);
+    ui.press_key(Key::Down, NONE);
+    assert_eq!(highlighted(&mut ui), "Item 150");
+    ui.by_role(Role::ListBoxOption)
+        .name("Item 150")
+        .expect_visible();
+    ui.press_key(Key::Escape, NONE);
+
+    // Typing on the closed field searches: the first match, not the choice.
+    ui.type_text("Item 15");
+    assert_eq!(highlighted(&mut ui), "Item 15");
+}
+
+#[test]
+fn several_open_at_the_first_chosen() {
+    let values = signal(vec!["Item 120".to_owned(), "Item 4".to_owned()]);
+    let mut ui = TestApp::builder().size(320, 480).mount(|| {
+        col![
+            select_of(numbers())
+                .field_label("Many")
+                .selected_many(values)
+                .select_all()
+        ]
+    });
+    ui.press_key(Key::Tab, NONE);
+    ui.press_key(Key::Down, NONE);
+    assert_eq!(highlighted(&mut ui), "Item 120");
+    ui.by_role(Role::ListBoxOption)
+        .name("Item 120")
+        .expect_visible();
+}
+
+#[test]
+fn pasted_text_searches() {
+    let value = signal(None);
+    let mut ui = TestApp::builder().size(320, 480).mount(|| {
+        col![
+            select_of(countries())
+                .field_label("Country")
+                .search()
+                .selected(value)
+        ]
+    });
+    ui.set_clipboard_text("BRAZ");
+    ui.press_key(Key::Tab, NONE);
+    // Into the closed field it opens the list, like typing.
+    ui.press_key(Key::Char('v'), Modifiers::CTRL);
+    assert!(expanded(&mut ui));
+    assert_eq!(options(&mut ui), ["Brazil"]);
+    ui.set_clipboard_text("tome");
+    ui.press_key(Key::Char('a'), Modifiers::CTRL);
+    ui.press_key(Key::Char('v'), Modifiers::CTRL);
+    assert_eq!(options(&mut ui), ["São Tomé"]);
+}
+
+#[test]
+fn a_longer_search_only_looks_at_what_the_shorter_one_found() {
+    let rows = signal((0..1000).map(|n| format!("Item {n}")).collect::<Vec<_>>());
+    let calls = Rc::new(Cell::new(0));
+    let count = calls.clone();
+    let mut ui = TestApp::builder().size(320, 480).mount(|| {
+        col![
+            select(rows, |name| name.clone())
+                .format_label(move |name| {
+                    count.set(count.get() + 1);
+                    name.clone()
+                })
+                .field_label("Items")
+                .search()
+                .selected(signal(None))
+        ]
+    });
+    ui.select("Items").search("9");
+    calls.set(0);
+    ui.type_text("9");
+    assert!(calls.get() < 600, "{} labels read", calls.get());
+    assert_eq!(options(&mut ui)[0], "Item 99");
+
+    // A change of the items, and a shorter text, look at everything again.
+    rows.update(|r| r.insert(0, "Item 99 new".into()));
+    ui.pump_frame();
+    assert_eq!(options(&mut ui)[0], "Item 99 new");
+    ui.press_key(Key::Backspace, NONE);
+    ui.press_key(Key::Backspace, NONE);
+    ui.type_text("5");
+    assert_eq!(options(&mut ui)[0], "Item 5");
 }
