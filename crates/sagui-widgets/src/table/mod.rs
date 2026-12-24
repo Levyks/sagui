@@ -41,6 +41,7 @@ use std::{cell::Cell, collections::HashSet, hash::Hash, rc::Rc};
 
 type Label<T> = Rc<dyn Fn(&T) -> String>;
 type RowMenuParts<T> = (model::Menu<T>, fn() -> Box<dyn Plugin>);
+type MakePicks<T, K> = Box<dyn FnOnce() -> Box<dyn picks::Picks<T, K>>>;
 type MakeEngine<T, K> = Box<dyn FnOnce() -> Engine<T, K>>;
 type Predicate<T> = Rc<dyn Fn(&T) -> bool>;
 
@@ -52,7 +53,8 @@ pub struct Table<T: 'static, K: 'static> {
     state: Option<TableState>,
     single: Option<Binding<Option<K>>>,
     multi: Option<Binding<HashSet<K>>>,
-    matching: Option<Binding<TableSelection<K>>>,
+    /// A function pointer, so that only `.selection()` links its code.
+    matching: Option<MakePicks<T, K>>,
     filter: Option<Predicate<T>>,
     disabled_rows: Option<Predicate<T>>,
     group: Option<Label<T>>,
@@ -171,7 +173,13 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// the rows that are not loaded. Replaces `.selected` and
     /// `.multi_selection`.
     pub fn selection(mut self, value: impl Bind<TableSelection<K>>) -> Self {
-        self.matching = Some(value.bind());
+        let value = value.bind();
+        self.matching = Some(Box::new(move || {
+            Box::new(picks::Matching {
+                value,
+                anchor: None,
+            })
+        }));
         self
     }
 
@@ -356,10 +364,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
 
             let engine = (self.engine)();
             let picks: Box<dyn picks::Picks<T, K>> = match self.matching {
-                Some(value) => Box::new(picks::Matching {
-                    value,
-                    anchor: None,
-                }),
+                Some(matching) => matching(),
                 None => {
                     // Check boxes need somewhere to keep several rows.
                     let multi = self.multi.or_else(|| {
