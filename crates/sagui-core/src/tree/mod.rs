@@ -441,7 +441,7 @@ pub fn scoped_view<V: View>(build: impl FnOnce(&mut ReactiveScope) -> V) -> impl
     impl<V: View, F: FnOnce(&mut ReactiveScope) -> V> View for ScopedView<F> {
         fn build(self, tree: &mut UiTree) -> NodeId {
             let mut scope = ReactiveScope::new();
-            let id = (self.0)(&mut scope).build(tree);
+            let id = tree.mount(|tree| (self.0)(&mut scope).build(tree));
             tree.attach_reactive_scope(id, scope);
             id
         }
@@ -499,6 +499,7 @@ struct SignalSubscriber {
 }
 
 struct Node {
+    identity: Option<std::rc::Rc<()>>,
     widget: Option<Box<dyn Widget>>,
     parent: Option<NodeId>,
     children: SmallVec<[NodeId; 8]>,
@@ -927,6 +928,14 @@ impl UiTree {
         self.dpi_scale
     }
 
+    /// Build a retained subtree with automatic disposal of local signals and effects.
+    pub fn mount(&mut self, build: impl FnOnce(&mut Self) -> NodeId) -> NodeId {
+        let mut scope = ReactiveScope::new();
+        let node = scope.run(|| build(self));
+        self.attach_reactive_scope(node, scope);
+        node
+    }
+
     pub fn set_root(&mut self, root: NodeId) {
         assert!(
             self.nodes
@@ -966,6 +975,7 @@ impl UiTree {
         let initial_flags = widget.initial_flags();
         let (_changed, deps) = widget.update_reactive();
         let id = self.nodes.insert(Node {
+            identity: None,
             widget: Some(Box::new(widget)),
             parent: None,
             children: children.clone(),

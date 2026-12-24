@@ -172,7 +172,9 @@ impl App {
     {
         host.run(
             self.config,
-            Some(Box::new(move |tree| build_root().build(tree))),
+            Some(Box::new(move |tree| {
+                tree.mount(|tree| build_root().build(tree))
+            })),
         );
     }
 

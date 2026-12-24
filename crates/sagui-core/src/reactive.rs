@@ -141,7 +141,7 @@ thread_local! {
 /// A lightweight `Copy` read/write handle to a reactive value stored in the thread-local runtime.
 pub struct RwSignal<T: 'static> {
     id: SignalId,
-    _marker: PhantomData<fn() -> T>,
+    _marker: PhantomData<(Rc<()>, fn() -> T)>,
 }
 
 impl<T: 'static> Clone for RwSignal<T> {
@@ -170,7 +170,7 @@ impl<T: 'static> std::fmt::Debug for RwSignal<T> {
 /// A lightweight `Copy` read-only handle to a reactive value.
 pub struct ReadSignal<T: 'static> {
     id: SignalId,
-    _marker: PhantomData<fn() -> T>,
+    _marker: PhantomData<(Rc<()>, fn() -> T)>,
 }
 
 impl<T: 'static> Clone for ReadSignal<T> {
@@ -199,7 +199,7 @@ impl<T: 'static> std::fmt::Debug for ReadSignal<T> {
 /// A lightweight `Copy` write-only handle to a reactive value.
 pub struct WriteSignal<T: 'static> {
     id: SignalId,
-    _marker: PhantomData<fn(T)>,
+    _marker: PhantomData<(Rc<()>, fn(T))>,
 }
 
 impl<T: 'static> Clone for WriteSignal<T> {
@@ -228,7 +228,7 @@ impl<T: 'static> std::fmt::Debug for WriteSignal<T> {
 /// A cached, derived reactive value that recomputes lazily only when its upstream dependencies change.
 pub struct Memo<T: 'static> {
     id: SignalId,
-    _marker: PhantomData<fn() -> T>,
+    _marker: PhantomData<(Rc<()>, fn() -> T)>,
 }
 
 impl<T: 'static> Clone for Memo<T> {
@@ -258,6 +258,7 @@ impl<T: 'static> std::fmt::Debug for Memo<T> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Effect {
     id: EffectId,
+    local: PhantomData<Rc<()>>,
 }
 
 impl Effect {
@@ -279,7 +280,12 @@ impl Effect {
             );
             id
         });
-        Self { id }
+        let effect = Self {
+            id,
+            local: PhantomData,
+        };
+        with_owner(|owner| owner.effects.push(effect));
+        effect
     }
 
     /// Disposes the effect so it will no longer run on future signal updates.
@@ -313,6 +319,9 @@ impl Drop for EffectFlush {
 /// Writes within one batch coalesce per effect. Effects that write signals can enqueue
 /// another round. A feedback loop that exceeds the round limit panics with a diagnostic.
 pub fn flush_effects() {
+    if BATCH.get() > 0 {
+        return;
+    }
     let already_flushing =
         RUNTIME.with(|rt| std::mem::replace(&mut rt.borrow_mut().flushing_effects, true));
     if already_flushing {
@@ -373,6 +382,7 @@ impl<T: 'static> RwSignal<T> {
                 version: 0,
             })
         });
+        with_owner(|owner| owner.signals.push(id));
         Self {
             id,
             _marker: PhantomData,
@@ -382,6 +392,21 @@ impl<T: 'static> RwSignal<T> {
     #[inline]
     pub fn id(self) -> SignalId {
         self.id
+    }
+
+    pub fn is_alive(self) -> bool {
+        RUNTIME.with(|rt| rt.borrow().signals.contains_key(self.id))
+    }
+    /// Writes only when equality changes. Plain set always notifies.
+    pub fn set_if_changed(self, value: T) -> bool
+    where
+        T: PartialEq,
+    {
+        if untracked(|| self.with(|v| *v == value)) {
+            return false;
+        }
+        self.set(value);
+        true
     }
 
     /// Splits this signal into `(ReadSignal<T>, WriteSignal<T>)`.
@@ -461,38 +486,105 @@ impl<T: 'static> RwSignal<T> {
 pub struct ReactiveScope {
     signals: Vec<SignalId>,
     effects: Vec<Effect>,
+    cleanup: Vec<Box<dyn FnOnce()>>,
     _thread: PhantomData<Rc<()>>,
 }
 
+thread_local! {
+    static OWNERS: RefCell<Vec<ReactiveScope>> = const { RefCell::new(Vec::new()) };
+    static BATCH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn with_owner(f: impl FnOnce(&mut ReactiveScope)) {
+    OWNERS.with(|owners| {
+        if let Some(owner) = owners.borrow_mut().last_mut() {
+            f(owner);
+        }
+    });
+}
+
+/// Create local, copyable state owned by the current mount.
+///
+/// ```compile_fail
+/// let s=sagui_core::reactive::signal(1);
+/// std::thread::spawn(move || s.get());
+/// ```
+/// ```compile_fail
+/// fn sync<T: Sync>() {}
+/// sync::<sagui_core::reactive::ReadSignal<u32>>();
+/// ```
+pub fn signal<T: 'static>(value: T) -> RwSignal<T> {
+    RwSignal::new(value)
+}
+pub type Signal<T> = RwSignal<T>;
+
+/// Coalesce effects through the outermost batch, even for nested batches.
+pub fn batch<R>(f: impl FnOnce() -> R) -> R {
+    BATCH.set(BATCH.get() + 1);
+    let result = catch_unwind(AssertUnwindSafe(f));
+    BATCH.set(BATCH.get() - 1);
+    let result = result.unwrap_or_else(|e| resume_unwind(e));
+    if BATCH.get() == 0 {
+        flush_effects();
+    }
+    result
+}
+
+/// Register a callback on the current mounted component. Returns false outside a scope.
+pub fn on_cleanup(f: impl FnOnce() + 'static) -> bool {
+    let mut registered = false;
+    with_owner(|owner| {
+        owner.cleanup.push(Box::new(f));
+        registered = true;
+    });
+    registered
+}
+
 impl ReactiveScope {
+    /// Collect all allocations in this builder. Nested mounts own their own resources.
+    pub fn run<R>(&mut self, f: impl FnOnce() -> R) -> R {
+        OWNERS.with(|owners| owners.borrow_mut().push(Self::default()));
+        let result = catch_unwind(AssertUnwindSafe(f));
+        let mut child = OWNERS.with(|owners| owners.borrow_mut().pop().unwrap());
+        match result {
+            Ok(value) => {
+                self.signals.append(&mut child.signals);
+                self.effects.append(&mut child.effects);
+                self.cleanup.append(&mut child.cleanup);
+                value
+            }
+            Err(e) => {
+                drop(child);
+                resume_unwind(e)
+            }
+        }
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
 
     pub fn signal<T: 'static>(&mut self, value: T) -> RwSignal<T> {
-        let signal = RwSignal::new(value);
-        self.signals.push(signal.id);
-        signal
+        self.run(|| RwSignal::new(value))
     }
 
     pub fn memo<T: PartialEq + 'static>(
         &mut self,
         compute: impl FnMut() -> T + 'static,
     ) -> Memo<T> {
-        let memo = Memo::new(compute);
-        self.signals.push(memo.id);
-        memo
+        self.run(|| Memo::new(compute))
     }
 
     pub fn effect(&mut self, callback: impl FnMut() + 'static) -> Effect {
-        let effect = Effect::new(callback);
-        self.effects.push(effect);
-        effect
+        self.run(|| Effect::new(callback))
     }
 }
 
 impl Drop for ReactiveScope {
     fn drop(&mut self) {
+        for f in self.cleanup.drain(..).rev() {
+            f();
+        }
         let _ = RUNTIME.try_with(|_| {
             for effect in self.effects.drain(..).rev() {
                 effect.dispose();
@@ -680,6 +772,7 @@ impl<T: PartialEq + 'static> Memo<T> {
             );
             id
         });
+        with_owner(|owner| owner.signals.push(id));
         Self {
             id,
             _marker: PhantomData,
@@ -913,6 +1006,16 @@ macro_rules! impl_static_reactive {
     };
 }
 
+impl IntoReactive<f64> for i32 {
+    fn into_reactive(self) -> ReactiveProp<f64> {
+        ReactiveProp::Static(self as f64)
+    }
+}
+impl IntoReactive<crate::geometry::Insets> for i32 {
+    fn into_reactive(self) -> ReactiveProp<crate::geometry::Insets> {
+        ReactiveProp::Static(crate::geometry::Insets::uniform(self as f64))
+    }
+}
 impl_static_reactive!(
     bool,
     char,
@@ -1004,7 +1107,9 @@ fn read_signal_with<T: 'static, R>(id: SignalId, f: impl FnOnce(&T) -> R) -> R {
             .value
             .clone()
     });
-    let value = value.borrow();
+    let value = value
+        .try_borrow()
+        .expect("Sagui: cannot read a signal inside its own update");
     f(value.downcast_ref::<T>().expect("Signal type mismatch"))
 }
 
@@ -1026,7 +1131,9 @@ fn write_signal_update<T: 'static>(id: SignalId, f: impl FnOnce(&mut T)) {
         entry.value.clone()
     });
     let result = {
-        let mut value = value.borrow_mut();
+        let mut value = value
+            .try_borrow_mut()
+            .expect("Sagui: finish reading this signal before writing to it");
         let value = value.downcast_mut::<T>().expect("RwSignal type mismatch");
         catch_unwind(AssertUnwindSafe(|| f(value)))
     };
@@ -1519,5 +1626,60 @@ mod tests {
         assert!(!email.is_valid());
         email.set("ada@example.com".into());
         assert!(email.is_valid());
+    }
+}
+
+#[cfg(test)]
+mod ownership_tests {
+    use super::*;
+    #[test]
+    fn scope_survives_repeated_mounts_and_unwind() {
+        let baseline = || {
+            RUNTIME.with(|r| {
+                let r = r.borrow();
+                (r.signals.len(), r.effects.len())
+            })
+        };
+        let before = baseline();
+        for _ in 0..100 {
+            let mut owner = ReactiveScope::new();
+            owner.run(|| {
+                let a = signal(1);
+                let b = Memo::new(move || a.get() + 1);
+                Effect::new(move || {
+                    let _ = b.get();
+                });
+            });
+        }
+        assert_eq!(before, baseline());
+        let mut owner = ReactiveScope::new();
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            owner.run(|| {
+                signal(1);
+                panic!("mount aborted")
+            })
+        }));
+        assert_eq!(before, baseline());
+    }
+    #[test]
+    fn nested_batches_notify_once_and_release_conflicting_borrows() {
+        let mut owner = ReactiveScope::new();
+        owner.run(|| {
+            let a = signal(0);
+            let runs = signal(0);
+            Effect::new(move || {
+                let _ = a.get();
+                runs.update(|n| *n += 1);
+            });
+            assert!(!a.set_if_changed(0));
+            batch(|| {
+                a.set(1);
+                batch(|| a.set(2));
+                assert_eq!(runs.get(), 1);
+            });
+            assert_eq!(runs.get(), 2);
+            assert!(catch_unwind(|| a.with(|_| a.set(4))).is_err());
+            assert_eq!(a.get(), 2);
+        });
     }
 }

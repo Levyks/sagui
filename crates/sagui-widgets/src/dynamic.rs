@@ -230,7 +230,7 @@ impl<K: PartialEq + 'static, V: View + 'static> Widget for DynViewWidget<K, V> {
         }
         self.needs_rebuild = false;
         if let Some(ref key) = self.cached_key {
-            let child_id = (self.builder)(key).build(tree);
+            let child_id = tree.mount(|tree| (self.builder)(key).build(tree));
             tree.replace_children(self_id, smallvec![child_id]);
             return true;
         }
@@ -358,7 +358,7 @@ impl<K: PartialEq + 'static, V: View + 'static> Widget for TransitionContentWidg
         }
         self.needs_rebuild = false;
         if let Some(ref key) = self.cached_key {
-            let child_id = (self.builder)(key).build(tree);
+            let child_id = tree.mount(|tree| (self.builder)(key).build(tree));
             tree.replace_children(self_id, smallvec![child_id]);
             return true;
         }
@@ -531,7 +531,8 @@ where
                     let mut scope = ReactiveScope::new();
                     let index = scope.signal(index);
                     let item = scope.signal(item);
-                    let node = template(index.read_only(), item.read_only()).build(tree);
+                    let node = tree
+                        .mount(|tree| template(index.read_only(), item.read_only()).build(tree));
                     tree.attach_reactive_scope(node, scope);
                     entry.insert(Row { node, index, item })
                 }
@@ -668,7 +669,7 @@ impl<T: Clone + 'static, V: View + 'static> Widget for ItemsControlWidget<T, V> 
                 let children = snapshot
                     .iter()
                     .enumerate()
-                    .map(|(index, item)| template(index, item).build(tree))
+                    .map(|(index, item)| tree.mount(|tree| template(index, item).build(tree)))
                     .collect();
                 tree.replace_children(self_id, children);
                 true

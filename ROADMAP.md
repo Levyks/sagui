@@ -7,9 +7,9 @@
 | Field | Current value |
 | --- | --- |
 | Baseline | `ccc0b797f49abdec7749047e07867c4cd088a1ea` on `main`, workspace 0.3.3, Rust 1.92 minimum |
-| Active release | 0.4.0 next, patch ready for local v0.3.4 tag |
-| Next action | 0.4.0 foundations. Implement ownership, composition and testable consumer examples. |
-| Last verified task | P23 P24 |
+| Active release | 0.4.0 |
+| Next action | A02–A09. Composition, modifiers and public vocabulary. |
+| Last verified task | R01 R02 R03 R06 |
 | Open blockers | None recorded. Record unavailable targets and unverified behavior here as discovered. |
 
 **After a context reset**, read this file, check `git status --short --branch` and `git log -3 --oneline`, and inspect the current diff before resuming. Preserve unrelated work. The initial checkout had untracked `design/`, `review/` and `framework-bench/`. The plan is self-contained. Older reviews describe earlier revisions. Recheck claims before acting. The optional `design/0.4/` renders and patches are experiments, never a patch queue to apply blindly.
@@ -27,6 +27,7 @@
 | 0.3.4 | P20 | Malformed-image regression failed before validation. 25 tests passed across widgets, tiny-gdi, GDI, Direct2D and software. GDI readback survived rejected resize. | P21–P24. Finish guides, package checks and release verification. |
 | 0.3.4 | P21 P22 | hello_world builds. The isolated guide counter passed under headless alone. Documented renderer selection, 0.3 limitations, wrapping and capture behavior. | P23–P24. Review final matrix, visual captures and packages. |
 | 0.3.4 | P23 P24 | 231 workspace tests incl. wgpu passed. All matrix checks passed on Windows x64 and wasm32 build. Isolated consumer and guide passed. Compared eight 125% renders and corrected multiline detail and column widths. Assembled 10 archives offline without lockfile, inspected contents and dependency order. No publication. | 0.4.0 foundations. Implement ownership, composition and testable consumer examples. |
+| 0.4.0 | R01 R02 R03 R06 | Local v0.3.4 at 4cb0c53. 17 core, 190 headless, two compile-fail doctests and examples passed. Auto ownership covers App, dynamic, keyed and page factories. Use ReactiveScope::run outside a mounted builder. Bounded and coalescing senders use an explicit UiDispatcher. | A02–A09. Composition, modifiers and public vocabulary. |
 
 ## 0.3.4 — Compatible corrections
 
@@ -111,12 +112,12 @@ On Windows, check each of `winit,sw`, `winit,gdi`, `winit,d2d` and `winit,wgpu` 
 
 ### State, ownership, scheduling and application actions
 
-- [ ] **R01** Make every local handle, including reads, writes, memos, effects and projections, non-transferable across threads. Preserve cheap `Copy` handles where applicable. Add compile-fail tests for worker capture and positive tests for typed senders. Prevent the prior case where a worker read 22 from an unrelated local signal instead of the original 11.
-- [ ] **R02** Tie component-local state to mounted owners, with explicit app/window scopes for shared state. Dispose subscriptions, tasks, callbacks, timers and values on unmount or build failure. Verify stable live counts after repeated mount/unmount and correct rejection of stale handles, including node references from another tree.
-- [ ] **R03** Implement `signal()`, read-only handles, derived values and batching. Exercise nested reads, writes to unrelated signals, same-value updates, dependency changes, memo cycles and reentrant mutations. Define a clear diagnostic for conflicting accesses and bound effect stabilization.
+- [x] **R01** Make every local handle, including reads, writes, memos, effects and projections, non-transferable across threads. Preserve cheap `Copy` handles where applicable. Add compile-fail tests for worker capture and positive tests for typed senders. Prevent the prior case where a worker read 22 from an unrelated local signal instead of the original 11.
+- [x] **R02** Tie component-local state to mounted owners, with explicit app/window scopes for shared state. Dispose subscriptions, tasks, callbacks, timers and values on unmount or build failure. Verify stable live counts after repeated mount/unmount and correct rejection of stale handles, including node references from another tree.
+- [x] **R03** Implement `signal()`, read-only handles, derived values and batching. Exercise nested reads, writes to unrelated signals, same-value updates, dependency changes, memo cycles and reentrant mutations. Define a clear diagnostic for conflicting accesses and bound effect stabilization.
 - [ ] **R04** Add a shared writable `Binding<T>` interface to editable controls. Accept signals, slices, validated values and application adapters. Keep read-only properties read-only. Preserve validation and avoid duplicating a model into a second signal.
 - [ ] **R05** Support shared and mutable field projections through explicit accessors and `field!(user.email)`. Provide optional `#[derive(Store)]` for named projections. Verify third-party models, nested fields and unrelated-field invalidation. Keep a plain Rust path.
-- [ ] **R06** Provide ordered bounded UI channels and an explicit latest-value channel for progress, with a convenient signal sender. Only sendable payloads cross threads. Test wakeup, backpressure, closure on unmount, stale messages and two windows with distinct owners.
+- [x] **R06** Provide ordered bounded UI channels and an explicit latest-value channel for progress, with a convenient signal sender. Only sendable payloads cross threads. Test wakeup, backpressure, closure on unmount, stale messages and two windows with distinct owners.
 - [ ] **R07** Share frame scheduling and pending-action ordering across desktop, secondary windows, popups, headless and browser hosts. Keep measure, layout, paint and semantics on a coherent snapshot. Verify worker-triggered animation, paint-only changes, hidden spinners, cancellable timers and return to idle without polling.
 - [ ] **R08** Introduce reusable scoped `Action` values containing label, icon, shortcut, enabled state and handler. Integrate command routing, focus scope and shortcut conflicts. Bind one action to a button, menu, toolbar, tray and keyboard shortcut. Verify one invocation and consistent disabled state across all routes.
 - [ ] **R09** Add close-request handling with cancellation, clean shutdown, windowless tray recovery and actionable startup errors. Verify no benchmark flags, console behavior or forced exits leak into consumer applications.

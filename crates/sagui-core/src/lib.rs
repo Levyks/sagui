@@ -8,6 +8,7 @@ pub use accesskit;
 
 pub mod animation;
 pub mod app;
+pub mod channel;
 pub mod color;
 pub mod command;
 pub mod diagnostics;

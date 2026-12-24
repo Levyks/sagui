@@ -3825,3 +3825,32 @@ fn narrow_width_smoke_rigid_toolbar_still_overflows_and_is_counted() {
         app.performance_stats().overflow_count
     );
 }
+
+#[test]
+fn dynamic_mount_disposes_state_and_node_refs_are_tree_local() {
+    use sagui_core::{reactive::signal, tree::NodeRef};
+    let key = signal(0);
+    let last = signal(None);
+    let reference = NodeRef::new();
+    let copy = reference.clone();
+    let mut ui = TestHarness::new(sagui_widgets::dyn_view(
+        move || key.get(),
+        move |_| {
+            let value = signal(42);
+            last.set(Some(value));
+            label("owned").bind_ref(copy.clone())
+        },
+    ));
+    let other = TestHarness::new(label("other"));
+    assert!(reference.resolve(&other.tree).is_none());
+    for i in 1..20 {
+        assert!(reference.resolve(&ui.tree).is_some());
+        let stale = last.get().unwrap();
+        key.set(i);
+        ui.pump_frame();
+        assert!(!stale.is_alive());
+    }
+    drop(ui);
+    assert!(reference.id().is_none());
+    assert!(!last.get().unwrap().is_alive());
+}

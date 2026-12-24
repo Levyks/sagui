@@ -313,7 +313,7 @@ impl Widget for NavigationViewWidget {
             let node = match self.mounted.entry(item.key.clone()) {
                 std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
                 std::collections::hash_map::Entry::Vacant(entry) => {
-                    *entry.insert((item.builder)(tree))
+                    *entry.insert(tree.mount(|tree| (item.builder)(tree)))
                 }
             };
             children.push(node);

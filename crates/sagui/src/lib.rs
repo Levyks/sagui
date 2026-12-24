@@ -79,6 +79,7 @@ pub mod prelude {
         AnimatedValue, DiscreteKeyframeTrack, Easing, Keyframe, KeyframeTrack, Lerp,
     };
     pub use sagui_core::app::App;
+    pub use sagui_core::channel::{SendError, UiSender};
     pub use sagui_core::color::{
         Brush, Color, GradientStop, LinearGradient, RadialGradient, StrokeLineCap, StrokeLineJoin,
         StrokeStyle,
@@ -97,8 +98,8 @@ pub mod prelude {
         TrayIconConfig, TrayMenuItem, TrayMenuMode, UiDispatcher, WindowStartupLocation,
     };
     pub use sagui_core::reactive::{
-        Effect, IntoReactive, Memo, ReactiveProp, ReactiveScope, ReadSignal, RwSignal, SignalSlice,
-        ValidatedSignal, ValidationError, WriteSignal,
+        Effect, IntoReactive, Memo, ReactiveProp, ReactiveScope, ReadSignal, RwSignal, Signal,
+        SignalSlice, ValidatedSignal, ValidationError, WriteSignal, batch, on_cleanup, signal,
     };
     pub use sagui_core::render::{
         BitmapCache, FillRule, ImageData, ImageFilter, PathGeometry, PathOp, RenderPrimitiveStats,

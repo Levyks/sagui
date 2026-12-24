@@ -7,7 +7,7 @@ use crate::id::{NodeId, SignalId};
 use crate::reactive::{self, IntoReactive, ReactiveProp};
 use crate::style::Alignment;
 use rustc_hash::FxHashSet;
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// OS mouse cursor shape requested by a hovered widget or node modifier.
@@ -41,7 +41,7 @@ pub enum ReactiveInvalidation {
 
 /// Safe, `'static`, zero-`unsafe` handle that captures a widget's [`NodeId`] when built.
 #[derive(Clone, Default)]
-pub struct NodeRef(Rc<Cell<Option<NodeId>>>);
+pub struct NodeRef(Rc<RefCell<Option<(NodeId, std::rc::Weak<()>)>>>);
 
 impl NodeRef {
     pub fn new() -> Self {
@@ -49,17 +49,28 @@ impl NodeRef {
     }
 
     pub fn id(&self) -> Option<NodeId> {
-        self.0.get()
+        let binding = self.0.borrow();
+        let (id, token) = binding.as_ref()?;
+        token.upgrade().map(|_| *id)
     }
 
-    pub fn set(&self, id: NodeId) {
-        self.0.set(Some(id));
+    /// Resolve a live reference only if it belongs to this tree.
+    pub fn resolve(&self, tree: &UiTree) -> Option<NodeId> {
+        let binding = self.0.borrow();
+        let (id, token) = binding.as_ref()?;
+        let current = tree.nodes.get(*id)?.identity.as_ref()?;
+        Rc::ptr_eq(current, &token.upgrade()?).then_some(*id)
+    }
+
+    fn bind(&self, tree: &mut UiTree, id: NodeId) {
+        let token = tree.nodes[id].identity.get_or_insert_with(|| Rc::new(()));
+        *self.0.borrow_mut() = Some((id, Rc::downgrade(token)));
     }
 }
 
 impl std::fmt::Debug for NodeRef {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("NodeRef").field(&self.0.get()).finish()
+        f.debug_tuple("NodeRef").field(&self.id()).finish()
     }
 }
 
@@ -189,7 +200,7 @@ impl<V: View> View for StyledView<V> {
         let id = self.inner.build(tree);
         tree.modify_node_props(id, self.apply);
         if let Some(r) = self.node_ref {
-            r.set(id);
+            r.bind(tree, id);
         }
         id
     }
