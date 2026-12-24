@@ -147,7 +147,7 @@ fn pickers_inside_a_dialog_keep_it_open() {
     ui.by_role(Role::ListBoxOption).name("Row 1").click();
     assert_eq!(chosen.get(), Some("Row 1"));
     assert!(open.get());
-    ui.by_test_id("date").click();
+    ui.by_role(Role::Button).name("Open calendar").click();
     assert!(ui.has_open_popups());
     key(&mut ui, Key::Escape);
     assert!(

@@ -1,203 +1,567 @@
-use crate::scroll::scroll_viewer;
-use rustc_hash::FxHashSet;
-use sagui_core::event::{Event, Key, MouseButton, Propagation};
-use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
-use sagui_core::id::{NodeId, SignalId};
-use sagui_core::localization::{LocaleFormats, Localization};
-use sagui_core::reactive::{self, RwSignal};
-use sagui_core::render::PaintCx;
-use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
-use smallvec::SmallVec;
+//! The date field: typing in the locale's format, a calendar popup, limits and
+//! forms. [`date_range_picker`](crate::daterange::date_range_picker) shares it.
 
-/// Lightweight Gregorian calendar date (zero external date-crate dependencies).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct SimpleDate {
-    pub year: i32,
-    pub month: u8,
-    pub day: u8,
+use crate::calendar::{Floating, Geometry, Limits, Panel, Source, Span, limit_methods};
+use crate::label::{IntoTextSource, TextSource};
+use crate::text_edit::SingleLineEditor;
+use rustc_hash::FxHashSet;
+use sagui_core::event::{Event, Key, Modifiers as Keys, MouseButton, Propagation};
+use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
+use sagui_core::id::{NodeId, SignalId};
+use sagui_core::localization::{Localization, Message};
+use sagui_core::reactive::{
+    self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal, ValidationError, signal,
+};
+use sagui_core::render::PaintCx;
+use sagui_core::tree::{
+    CursorType, Cx, NodeFlags, PopupFocus, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget,
+};
+use std::cell::Cell;
+use std::rc::Rc;
+
+pub use crate::date::{DateValue, SimpleDate};
+
+/// What an app set on either date field.
+pub(crate) struct Setup {
+    pub limits: Limits,
+    pub placeholder: TextSource,
+    pub clearable: ReactiveProp<bool>,
+    pub width: Option<ReactiveProp<f64>>,
+    pub presets: Vec<(TextSource, (SimpleDate, SimpleDate))>,
 }
 
-impl SimpleDate {
-    pub const fn new(year: i32, month: u8, day: u8) -> Self {
-        Self { year, month, day }
-    }
-
-    pub fn is_leap_year(year: i32) -> bool {
-        (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
-    }
-
-    pub fn days_in_month(year: i32, month: u8) -> u8 {
-        match month {
-            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-            4 | 6 | 9 | 11 => 30,
-            2 => {
-                if Self::is_leap_year(year) {
-                    29
-                } else {
-                    28
-                }
-            }
-            _ => 30,
+impl Default for Setup {
+    fn default() -> Self {
+        Self {
+            limits: Limits::default(),
+            placeholder: "".into_text_source(),
+            clearable: false.into_reactive(),
+            width: None,
+            presets: Vec::new(),
         }
     }
-
-    /// Day of week (`0` = Sunday .. `6` = Saturday) via Tomohiko Sakamoto's algorithm.
-    pub fn weekday(year: i32, month: u8, day: u8) -> usize {
-        const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
-        let y = i64::from(year) - i64::from(month < 3);
-        let m = (month.clamp(1, 12) - 1) as usize;
-        (y + y.div_euclid(4) - y.div_euclid(100)
-            + y.div_euclid(400)
-            + i64::from(T[m])
-            + i64::from(day))
-        .rem_euclid(7) as usize
-    }
-
-    /// Returns the English month name when the English pack is enabled.
-    #[cfg(feature = "locale-en")]
-    pub fn month_name(month: u8) -> &'static str {
-        sagui_core::localization::packs::ENGLISH_MONTHS
-            .get(month.wrapping_sub(1) as usize)
-            .copied()
-            .unwrap_or("")
-    }
-
-    pub fn format_localized(self, formats: &LocaleFormats) -> String {
-        formats.format_date(self.year, self.month, self.day)
-    }
-
-    pub(crate) fn first_day_column(year: i32, month: u8, formats: &LocaleFormats) -> usize {
-        formats.weekday_column(Self::weekday(year, month, 1))
-    }
-
-    pub fn format_iso(self) -> String {
-        format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
-    }
 }
 
-pub struct DatePicker {
+/// The builder methods both date fields have, over `self.setup`.
+macro_rules! date_methods {
+    () => {
+        limit_methods!(setup.limits);
+
+        /// Shown while the field is empty.
+        pub fn placeholder(mut self, text: impl crate::label::IntoTextSource) -> Self {
+            self.setup.placeholder = text.into_text_source();
+            self
+        }
+
+        /// Shows a button that empties the field. A value that cannot be empty
+        /// gets none.
+        pub fn clearable(mut self) -> Self {
+            self.setup.clearable = true.into_reactive();
+            self
+        }
+
+        /// The default is as wide as the field's text and buttons need.
+        pub fn width(mut self, width: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
+            self.setup.width = Some(width.into_reactive());
+            self.hug_width()
+        }
+
+        common_modifiers!();
+        common_height!();
+        common_size!();
+    };
+}
+pub(crate) use date_methods;
+
+pub struct DatePicker<T: DateValue = SimpleDate> {
     modifiers: sagui_core::tree::Modifiers,
-    date: RwSignal<SimpleDate>,
-    width: f64,
+    options: crate::form::InputOptions<T>,
+    value: Binding<T>,
+    setup: Setup,
 }
 
-/// Date selector input with a floating calendar month-grid popup.
-pub fn date_picker(date: RwSignal<SimpleDate>) -> DatePicker {
+/// A date field with a calendar popup, for a [`SimpleDate`] or, so that it can
+/// be left empty, an `Option<SimpleDate>`.
+///
+/// A date can be typed in the order of the locale (`24/12/2026`, `12/24/2026`)
+/// or as `2026-12-24`, always with a four digit year. The button, Alt+Down or
+/// F4 opens the calendar. Text that is not a date stays in the field with an
+/// error, and a date outside [`min`](DatePicker::min) and
+/// [`max`](DatePicker::max), or disabled, is kept and shown as an error.
+pub fn date_picker<T: DateValue>(value: impl Bind<T>) -> DatePicker<T> {
     DatePicker {
         modifiers: Default::default(),
-        date,
-        width: 150.0,
+        options: crate::form::InputOptions::single_line(),
+        value: value.bind(),
+        setup: Setup::default(),
     }
 }
 
-impl DatePicker {
-    pub fn width(mut self, w: impl Into<f64>) -> Self {
-        let w = w.into();
-        self.width = w.max(110.0);
+impl<T: DateValue> DatePicker<T> {
+    crate::form::input_methods!(T);
+    date_methods!();
+
+    /// Marks an optional value as required, with the localized message while it
+    /// is empty. A value that cannot be empty always passes.
+    pub fn required(mut self) -> Self {
+        self.options.require(|value| value.date().is_none());
         self
     }
 }
 
-struct DatePickerWidget {
-    locale: Localization,
-    date: RwSignal<SimpleDate>,
-    cached: SimpleDate,
-    width: f64,
-}
-
-impl DatePicker {
-    common_modifiers!();
-    common_height!();
-    common_size!();
-}
-impl View for DatePicker {
+impl<T: DateValue> View for DatePicker<T> {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
-        let id = {
-            let initial = self.date.get();
-
-            tree.insert_widget(
-                DatePickerWidget {
-                    locale: tree.localization().clone(),
-                    date: self.date,
-                    cached: initial,
-                    width: self.width,
-                },
-                SmallVec::new(),
-            )
+        let (read, write) = (self.value.clone(), self.value.clone());
+        let span = Binding::new(
+            move || read.with(|v| v.date().map(|d| (d, d))),
+            move |span: Span| {
+                if let Some(value) = T::from_date(span.map(|s| s.0)) {
+                    write.set(value);
+                }
+            },
+        );
+        if !T::OPTIONAL {
+            self.setup.clearable = false.into_reactive();
+        }
+        let field = FieldSpec {
+            value: span,
+            range: false,
+            optional: T::OPTIONAL,
+            setup: self.setup,
         };
+        let id = field.build(tree, self.options, self.value, |value| {
+            value.date().map(|d| (d, d))
+        });
         modifiers.apply(tree, id)
     }
 }
 
-impl DatePickerWidget {
-    fn open_calendar(&self, cx: &mut Cx<'_>) {
-        let current = self.cached;
-        // It scrolls in a window too short for it.
-        let calendar = CalendarPopupWidget {
-            locale: self.locale.clone(),
-            date: self.date,
-            view_year: current.year,
-            view_month: current.month,
-            hovered_day: None,
+/// Why `date` is not accepted.
+fn limit_error(date: SimpleDate, limits: &Limits) -> Option<ValidationError> {
+    if limits.allows(date) {
+        return None;
+    }
+    let (min, max) = limits.bounds();
+    let (key, limit) = if date < min {
+        (Message::DateTooEarly, min)
+    } else if date > max {
+        (Message::DateTooLate, max)
+    } else {
+        (Message::DateUnavailable, date)
+    };
+    Some(ValidationError::localized(move |locale| {
+        let value = limit.format_localized(locale.formats());
+        locale.message(key).replace("{value}", &value)
+    }))
+}
+
+/// What either date field is made of. A single date is a span of one day.
+pub(crate) struct FieldSpec {
+    pub value: Binding<Span>,
+    pub range: bool,
+    pub optional: bool,
+    pub setup: Setup,
+}
+
+impl FieldSpec {
+    /// Mounts the field under the form decoration of `options`, which works on
+    /// the app's own value.
+    pub fn build<T: Clone + PartialEq + 'static>(
+        self,
+        tree: &mut UiTree,
+        mut options: crate::form::InputOptions<T>,
+        value: Binding<T>,
+        span: impl Fn(&T) -> Span + 'static,
+    ) -> NodeId {
+        let setup = self.setup;
+        let limits = Rc::new(setup.limits);
+        if limits.min.is_some() || limits.max.is_some() || limits.disabled.is_some() {
+            let limits = limits.clone();
+            options.validator.insert(
+                0,
+                Box::new(move |value: &T| {
+                    let Some((start, end)) = span(value) else {
+                        return Ok(());
+                    };
+                    match limit_error(start, &limits).or_else(|| limit_error(end, &limits)) {
+                        Some(error) => Err(error),
+                        None => Ok(()),
+                    }
+                }),
+            );
+        }
+        // Typed text that is not a date.
+        let text_error = signal(None::<ValidationError>);
+        let given = options.error.take();
+        options.error = Some(ReactiveProp::Dynamic(Rc::new(move || {
+            given
+                .as_ref()
+                .and_then(ReactiveProp::eval)
+                .or_else(|| text_error.get())
+        })));
+        let invalid = Rc::new(Cell::new(false));
+        options.invalid = Some(invalid.clone());
+        // Writes made by a form reset drop what was typed, even if the value
+        // stays the same. A validated signal keeps its own binding.
+        let written = signal(0u32);
+        let value = if value.error_signal().is_none() {
+            let (read, write) = (value.clone(), value);
+            Binding::new(
+                move || read.get(),
+                move |next| {
+                    written.update(|n| *n = n.wrapping_add(1));
+                    write.set(next);
+                },
+            )
+        } else {
+            value
         };
-        let width = CalendarPopupWidget::WIDTH;
-        cx.popup(scroll_viewer(calendar).frame_width(width)).open();
+
+        let mut editor = SingleLineEditor::new(RwSignal::new(String::new()), 0.0, Insets::ZERO);
+        editor.invalid = Some(invalid);
+        editor.read_only = self.range;
+        let separator = tree.localization().formats().date_separator;
+        editor.buf.rules.accept = Some(Rc::new(move |c: char| {
+            c.is_ascii_digit() || matches!(c, '/' | '-' | '.' | ' ') || c == separator
+        }));
+        let widget = DateWidget {
+            locale: tree.localization().clone(),
+            editor,
+            typed: false,
+            range: self.range,
+            optional: self.optional,
+            value: self.value,
+            cached: None,
+            shown: false,
+            limits,
+            placeholder_source: setup.placeholder,
+            placeholder: String::new(),
+            clearable_prop: setup.clearable,
+            clearable: false,
+            width_prop: setup.width,
+            width: None,
+            presets: setup.presets,
+            pick: signal(None),
+            written,
+            seen_written: 0,
+            text_error,
+            button: 0.0,
+            inset: 0.0,
+            layout_changed: false,
+            hover: None,
+        };
+        options.insert(tree, value, widget)
     }
 }
 
-impl Widget for DatePickerWidget {
-    fn localization_changed(&mut self, localization: &Localization) {
-        self.locale = localization.clone();
+#[derive(Clone, Copy, PartialEq)]
+enum Trailing {
+    Open,
+    Clear,
+}
+
+struct DateWidget {
+    locale: Localization,
+    editor: SingleLineEditor,
+    /// The text was typed and may differ from the formatted value.
+    typed: bool,
+    range: bool,
+    optional: bool,
+    value: Binding<Span>,
+    cached: Span,
+    /// The text has been written from the value at least once.
+    shown: bool,
+    limits: Rc<Limits>,
+    placeholder_source: TextSource,
+    placeholder: String,
+    clearable_prop: ReactiveProp<bool>,
+    clearable: bool,
+    width_prop: Option<ReactiveProp<f64>>,
+    width: Option<f64>,
+    presets: Vec<(TextSource, (SimpleDate, SimpleDate))>,
+    /// A choice made in the popup, applied by the field itself so that it
+    /// counts as an edit.
+    pick: RwSignal<Span>,
+    written: RwSignal<u32>,
+    seen_written: u32,
+    text_error: RwSignal<Option<ValidationError>>,
+    /// Side of the trailing buttons.
+    button: f64,
+    inset: f64,
+    layout_changed: bool,
+    hover: Option<Trailing>,
+}
+
+impl DateWidget {
+    fn formatted(&self) -> String {
+        let formats = self.locale.formats();
+        match self.cached {
+            Some((start, end)) if self.range => format!(
+                "{} – {}",
+                start.format_localized(formats),
+                end.format_localized(formats)
+            ),
+            Some((start, _)) => start.format_localized(formats),
+            None => String::new(),
+        }
     }
 
+    fn show_value(&mut self) {
+        self.typed = false;
+        self.shown = true;
+        self.text_error.set_if_changed(None);
+        let text = self.formatted();
+        if text != self.editor.cached_text() {
+            self.editor.buf.load(text);
+            let end = self.editor.buf.char_len();
+            self.editor.buf.select(end, end);
+        }
+    }
+
+    fn measure_text(&mut self, cx: &Cx<'_>) {
+        let font_size = self.editor.font_size;
+        self.editor.measure(|s| cx.measure_text(s, font_size));
+    }
+
+    fn set_value(&mut self, cx: &mut Cx<'_>, value: Span) {
+        self.cached = value;
+        self.value.set(value);
+        self.show_value();
+        self.measure_text(cx);
+        cx.request_layout();
+    }
+
+    /// Applies a date while it is being typed, leaving the text alone.
+    fn apply_typed(&mut self) {
+        self.typed = true;
+        self.text_error.set_if_changed(None);
+        let text = self.editor.cached_text();
+        let next = if text.trim().is_empty() {
+            if !self.optional {
+                return;
+            }
+            None
+        } else {
+            match SimpleDate::parse(text, self.locale.formats()) {
+                Some(date) if self.limits.allows(date) => Some((date, date)),
+                _ => return,
+            }
+        };
+        self.cached = next;
+        self.value.set(next);
+    }
+
+    fn commit(&mut self, cx: &mut Cx<'_>) {
+        if !self.typed {
+            return;
+        }
+        let text = self.editor.cached_text();
+        if text.trim().is_empty() {
+            let value = if self.optional { None } else { self.cached };
+            return self.set_value(cx, value);
+        }
+        match SimpleDate::parse(text, self.locale.formats()) {
+            Some(date) => self.set_value(cx, Some((date, date))),
+            None => {
+                self.typed = false;
+                let error = ValidationError::keyed(Message::InvalidDate);
+                self.text_error.set_if_changed(Some(error));
+            }
+        }
+    }
+
+    fn open(&mut self, cx: &mut Cx<'_>) {
+        self.commit(cx);
+        let (value, pick) = (self.value.clone(), self.pick);
+        let panel = Panel {
+            source: Source {
+                value: Rc::new(move || value.get()),
+                choose: Rc::new(move |from, to| pick.set(Some((from, to)))),
+                limits: self.limits.clone(),
+            },
+            range: self.range,
+            months: if self.range { 2 } else { 1 },
+            popup: true,
+            mode: Default::default(),
+            presets: self.presets.clone(),
+        };
+        let months = panel.months;
+        let surface = Floating {
+            content: panel,
+            width: Box::new(move |theme, max| Geometry::new(theme, max, months).width()),
+        };
+        cx.popup(surface).focus(PopupFocus::MoveInside).open();
+    }
+
+    fn has_clear(&self) -> bool {
+        self.clearable && self.cached.is_some() && !(self.editor.read_only && !self.range)
+    }
+
+    fn trailing_rect(&self, bounds: Rect, which: Trailing) -> Rect {
+        let skip = match which {
+            Trailing::Open => 0.0,
+            Trailing::Clear => self.button,
+        };
+        let right = bounds.x1 - self.inset - skip;
+        let y = (bounds.height() - self.button).max(0.0) * 0.5;
+        Rect::new(right - self.button, bounds.y0 + y, right, bounds.y1 - y)
+    }
+
+    fn hit_trailing(&self, bounds: Rect, pos: Point) -> Option<Trailing> {
+        [Trailing::Open, Trailing::Clear]
+            .into_iter()
+            .filter(|&which| which == Trailing::Open || self.has_clear())
+            .find(|&which| {
+                let r = self.trailing_rect(bounds, which);
+                pos.x >= r.x0 && pos.x < r.x1 && pos.y >= bounds.y0 && pos.y <= bounds.y1
+            })
+    }
+}
+
+impl Widget for DateWidget {
+    fn debug_name(&self) -> &'static str {
+        "DatePickerWidget"
+    }
+    fn prefers_fill_width(&self) -> bool {
+        true
+    }
+    fn localization_changed(&mut self, localization: &Localization) {
+        self.locale = localization.clone();
+        self.show_value();
+    }
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
     }
-
-    fn reactive_invalidation(&self) -> sagui_core::tree::ReactiveInvalidation {
-        sagui_core::tree::ReactiveInvalidation::PaintOnly
+    fn reactive_invalidation(&self) -> ReactiveInvalidation {
+        if self.layout_changed {
+            ReactiveInvalidation::Layout
+        } else {
+            ReactiveInvalidation::PaintOnly
+        }
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let (next, deps) = reactive::track_reads(|| self.date.get());
-        let changed = next != self.cached;
-        self.cached = next;
+        let (text_changed, text_deps) = self.editor.update_reactive();
+        if text_changed && !self.range {
+            // Edited from the context menu.
+            self.apply_typed();
+        }
+        let (mut changed, mut deps) = reactive::track_reads(|| {
+            // Read so that a changed limit repaints the field and its popup.
+            self.limits.bounds();
+            let picked = self.pick.get();
+            if picked.is_some() {
+                self.pick.set(None);
+                self.value.set(picked);
+            }
+            let written = self.written.get();
+            let value = self.value.get();
+            let reload = !self.shown
+                || value != self.cached
+                || picked.is_some()
+                || std::mem::replace(&mut self.seen_written, written) != written;
+            self.cached = value;
+            if reload {
+                self.show_value();
+            }
+            let placeholder = self.placeholder_source.eval();
+            let clearable = self.clearable_prop.update(&mut self.clearable);
+            let width = self.width_prop.as_ref().map(ReactiveProp::eval);
+            let resized = width != self.width;
+            self.width = width;
+            let hinted = placeholder != self.placeholder;
+            self.placeholder = placeholder;
+            self.layout_changed = text_changed || reload || clearable || resized;
+            self.layout_changed || hinted
+        });
+        changed |= text_changed;
+        deps.extend(text_deps);
         (changed, deps)
+    }
+
+    fn cursor(&self) -> Option<CursorType> {
+        Some(if self.hover.is_some() {
+            CursorType::Default
+        } else if self.range {
+            CursorType::Pointer
+        } else {
+            CursorType::Text
+        })
     }
 
     fn measure(
         &mut self,
-        _cx: &mut TreeLayoutCx<'_>,
+        cx: &mut TreeLayoutCx<'_>,
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        Size::new(self.width.min(constraints.max.width), 32.0)
+        let theme = cx.theme();
+        let input = theme.input;
+        let body = f64::from(theme.typography.body.size);
+        let gap = f64::from(theme.metrics.gap_label);
+        let (x, y) = (f64::from(input.padding_x), f64::from(input.padding_y));
+        self.editor.padding = Insets::new(x, y, x, y);
+        self.editor.font_size = body;
+        self.editor.measure(|s| cx.measure_text(s, body));
+        self.button = (f64::from(input.height) * 0.75).round();
+        self.inset = (f64::from(input.height) - self.button) * 0.5;
+        let buttons = if self.has_clear() { 2.0 } else { 1.0 };
+        self.editor.right_reserve = self.button * buttons + gap;
+        self.editor.left_reserve = 0.0;
+        let sample = if self.range {
+            "00/00/0000 – 00/00/0000"
+        } else {
+            "00/00/0000"
+        };
+        // Room for the clear button too, so choosing a date does not move things.
+        let spare = if matches!(self.clearable_prop, ReactiveProp::Static(false)) {
+            1.0
+        } else {
+            2.0
+        };
+        let natural = x * 2.0 + cx.measure_text(sample, body).width + self.button * spare + gap;
+        Size::new(
+            self.width.unwrap_or(natural).min(constraints.max.width),
+            (self.editor.line_height + y * 2.0).max(f64::from(input.height)),
+        )
+    }
+
+    fn arrange(&mut self, _: &mut TreeLayoutCx<'_>, _: &[NodeId], bounds: Rect) {
+        self.editor.arrange(bounds);
+    }
+
+    fn tick(&mut self, now: std::time::Duration) -> (bool, bool) {
+        self.editor.tick(now)
+    }
+
+    fn ime_cursor_area(&self, bounds: Rect) -> Option<Rect> {
+        Some(self.editor.caret_rect(bounds))
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
-        let theme = *cx.theme();
-        let rr = RoundedRect::from_rect(bounds, 6.0);
-        cx.fill_rounded_rect(rr, theme.colors.surface);
-        let border =
-            if state.contains(NodeFlags::FOCUS_VISIBLE) || state.contains(NodeFlags::HOVERED) {
-                theme.colors.accent
-            } else {
-                theme.colors.field
-            };
-        cx.stroke_rounded_rect(rr, border, 1.0);
-
-        cx.draw_text(
-            self.cached.format_localized(self.locale.formats()),
-            Point::new(bounds.x0 + 10.0, bounds.y0 + (bounds.height() - 16.0) * 0.5),
-            13.5,
-            theme.colors.text,
-        );
-        crate::icons::draw_chevron_down(
-            cx,
-            Point::new(bounds.x1 - 14.0, bounds.y0 + bounds.height() * 0.5),
-            theme.colors.muted,
-        );
+        self.editor.paint(cx, bounds, state, &self.placeholder);
+        let theme = cx.theme();
+        let c = theme.colors;
+        let icon = f64::from(theme.metrics.icon_size);
+        let radius = theme.input.radius;
+        let disabled = state.contains(NodeFlags::DISABLED);
+        for which in [Trailing::Open, Trailing::Clear] {
+            if which == Trailing::Clear && !self.has_clear() {
+                continue;
+            }
+            let rect = self.trailing_rect(bounds, which);
+            if self.hover == Some(which) && !disabled {
+                cx.fill_rounded_rect(crate::chrome::rounded(rect, radius), c.hover);
+            }
+            let ink = if disabled { c.disabled_text } else { c.muted };
+            match which {
+                Trailing::Open => calendar_icon(cx, rect.center(), icon, ink),
+                Trailing::Clear => {
+                    crate::icons::draw_close_x(cx, rect.center(), icon * 0.25, ink);
+                }
+            }
+        }
     }
 
     fn event(
@@ -208,23 +572,68 @@ impl Widget for DatePickerWidget {
         state: NodeFlags,
     ) -> Propagation {
         match *event {
+            Event::PointerLeave => {
+                if self.hover.take().is_some() {
+                    cx.request_paint();
+                }
+            }
+            Event::PointerMove { pos, .. } if !self.editor.buf.is_dragging() => {
+                let next = self.hit_trailing(bounds, pos);
+                if next != self.hover {
+                    self.hover = next;
+                    cx.request_paint();
+                }
+                return Propagation::Continue;
+            }
             Event::PointerDown {
                 pos,
                 button: MouseButton::Left,
                 ..
-            } if bounds.contains(pos) => {
-                self.open_calendar(cx);
-                Propagation::Stop
+            } if bounds.contains(pos) => match self.hit_trailing(bounds, pos) {
+                Some(Trailing::Clear) => {
+                    self.set_value(cx, None);
+                    return Propagation::Stop;
+                }
+                Some(Trailing::Open) => {
+                    self.open(cx);
+                    return Propagation::Stop;
+                }
+                None if self.range => {
+                    self.open(cx);
+                    return Propagation::Stop;
+                }
+                None => {}
+            },
+            Event::FocusGained => {
+                if !self.typed && self.text_error.get_untracked().is_none() {
+                    self.show_value();
+                    self.measure_text(cx);
+                }
             }
-            Event::KeyDown {
-                key: Key::Space | Key::Enter | Key::Down,
-                ..
-            } if state.contains(NodeFlags::FOCUSED) => {
-                self.open_calendar(cx);
-                Propagation::Stop
+            Event::FocusLost => self.commit(cx),
+            Event::KeyDown { key, modifiers } if state.contains(NodeFlags::FOCUSED) => {
+                let plain = modifiers.is_empty();
+                let opens = key == Key::Down && modifiers == Keys::ALT
+                    || plain && key == Key::F(4)
+                    || plain && self.range && matches!(key, Key::Down | Key::Enter | Key::Space);
+                if opens {
+                    self.open(cx);
+                    return Propagation::Stop;
+                }
+                if plain && key == Key::Enter {
+                    // Not consumed: Enter may also trigger a default button.
+                    self.commit(cx);
+                    return Propagation::Continue;
+                }
             }
-            _ => Propagation::Continue,
+            _ => {}
         }
+        let before = self.editor.cached_text().to_owned();
+        let propagation = self.editor.handle_event(cx, event, bounds, state);
+        if before != self.editor.cached_text() {
+            self.apply_typed();
+        }
+        propagation
     }
 
     #[cfg(feature = "a11y")]
@@ -233,11 +642,57 @@ impl Widget for DatePickerWidget {
         _bounds: Rect,
         _state: NodeFlags,
     ) -> Option<sagui_core::accesskit::Node> {
-        let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::DateInput);
-        node.set_has_popup(sagui_core::accesskit::HasPopup::Dialog);
-        node.set_value(self.cached.format_localized(self.locale.formats()));
-        node.add_action(sagui_core::accesskit::Action::Click);
+        use sagui_core::accesskit::{Action, HasPopup, Node, Role};
+        let mut node = Node::new(if self.range {
+            Role::ComboBox
+        } else {
+            Role::DateInput
+        });
+        node.set_has_popup(HasPopup::Dialog);
+        node.set_value(self.editor.display_text());
+        if !self.placeholder.is_empty() {
+            node.set_placeholder(self.placeholder.clone());
+        }
+        node.add_action(Action::Click);
+        if !self.range {
+            node.add_action(Action::SetValue);
+        }
         Some(node)
+    }
+
+    #[cfg(feature = "a11y")]
+    fn semantic_children(&self, bounds: Rect) -> Vec<sagui_core::tree::SemanticChild> {
+        use sagui_core::accesskit::{Action, Node, Role};
+        [
+            (Trailing::Open, "open", Message::OpenCalendar),
+            (Trailing::Clear, "clear", Message::ClearText),
+        ]
+        .into_iter()
+        .filter(|(which, ..)| *which == Trailing::Open || self.has_clear())
+        .map(|(which, key, name)| {
+            let mut node = Node::new(Role::Button);
+            node.set_label(self.locale.message(name));
+            node.add_action(Action::Click);
+            sagui_core::tree::SemanticChild::new(key, self.trailing_rect(bounds, which), node)
+        })
+        .collect()
+    }
+
+    #[cfg(feature = "a11y")]
+    fn on_child_action(
+        &mut self,
+        cx: &mut Cx<'_>,
+        key: &str,
+        action: sagui_core::accesskit::Action,
+    ) {
+        if action != sagui_core::accesskit::Action::Click {
+            return;
+        }
+        match key {
+            "open" => self.open(cx),
+            "clear" => self.set_value(cx, None),
+            _ => {}
+        }
     }
 
     #[cfg(feature = "a11y")]
@@ -245,228 +700,39 @@ impl Widget for DatePickerWidget {
         &mut self,
         cx: &mut Cx<'_>,
         req: &sagui_core::accesskit::ActionRequest,
-        _: Rect,
-        _state: NodeFlags,
+        _bounds: Rect,
+        state: NodeFlags,
     ) {
-        if req.action == sagui_core::accesskit::Action::Click {
-            self.open_calendar(cx);
+        use sagui_core::accesskit::{Action, ActionData};
+        if state.contains(NodeFlags::DISABLED) {
+            return;
         }
-    }
-}
-
-struct CalendarPopupWidget {
-    locale: Localization,
-    date: RwSignal<SimpleDate>,
-    view_year: i32,
-    view_month: u8,
-    hovered_day: Option<u8>,
-}
-
-impl View for CalendarPopupWidget {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(self, SmallVec::new())
-    }
-}
-
-impl CalendarPopupWidget {
-    const PAD: f64 = 10.0;
-    const HEADER_H: f64 = 28.0;
-    const WEEKDAY_H: f64 = 20.0;
-    const CELL: f64 = 28.0;
-    const WIDTH: f64 = Self::PAD * 2.0 + Self::CELL * 7.0;
-
-    fn prev_month(&mut self) {
-        if self.view_month == 1 {
-            self.view_month = 12;
-            self.view_year -= 1;
-        } else {
-            self.view_month -= 1;
-        }
-    }
-
-    fn next_month(&mut self) {
-        if self.view_month == 12 {
-            self.view_month = 1;
-            self.view_year += 1;
-        } else {
-            self.view_month += 1;
-        }
-    }
-
-    fn day_at(&self, bounds: Rect, pos: Point) -> Option<u8> {
-        let grid_x0 = bounds.x0 + Self::PAD;
-        let grid_y0 = bounds.y0 + Self::PAD + Self::HEADER_H + Self::WEEKDAY_H;
-        if pos.x < grid_x0 || pos.y < grid_y0 {
-            return None;
-        }
-        let col = ((pos.x - grid_x0) / Self::CELL).floor() as usize;
-        let row = ((pos.y - grid_y0) / Self::CELL).floor() as usize;
-        if col >= 7 || row >= 6 {
-            return None;
-        }
-        let first_wd =
-            SimpleDate::first_day_column(self.view_year, self.view_month, self.locale.formats());
-        let slot = row * 7 + col;
-        if slot < first_wd {
-            return None;
-        }
-        let day = (slot - first_wd + 1) as u8;
-        if day <= SimpleDate::days_in_month(self.view_year, self.view_month) {
-            Some(day)
-        } else {
-            None
-        }
-    }
-}
-
-impl Widget for CalendarPopupWidget {
-    fn localization_changed(&mut self, localization: &Localization) {
-        if self.locale.formats().first_weekday != localization.formats().first_weekday {
-            self.hovered_day = None;
-        }
-        self.locale = localization.clone();
-    }
-
-    fn measure(
-        &mut self,
-        _cx: &mut TreeLayoutCx<'_>,
-        _children: &[NodeId],
-        _constraints: BoxConstraints,
-    ) -> Size {
-        Size::new(
-            Self::WIDTH,
-            Self::PAD * 2.0 + Self::HEADER_H + Self::WEEKDAY_H + Self::CELL * 6.0,
-        )
-    }
-
-    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
-        let theme = *cx.theme();
-        let rr = RoundedRect::from_rect(bounds, 8.0);
-        cx.fill_rounded_rect(rr, theme.colors.surface);
-        cx.stroke_rounded_rect(rr, theme.colors.hairline, 1.0);
-
-        let x0 = bounds.x0 + Self::PAD;
-        let y0 = bounds.y0 + Self::PAD;
-
-        // Month navigation header: <  Month YYYY  >
-        cx.draw_text("<", Point::new(x0 + 6.0, y0 + 5.0), 13.0, theme.colors.text);
-        let formats = self.locale.formats();
-        let title = formats.format_month_year(self.view_year, self.view_month, false);
-        cx.draw_text(
-            title,
-            Point::new(x0 + 44.0, y0 + 5.0),
-            13.5,
-            theme.colors.text,
-        );
-        cx.draw_text(
-            ">",
-            Point::new(bounds.x1 - Self::PAD - 16.0, y0 + 5.0),
-            13.0,
-            theme.colors.text,
-        );
-
-        // Weekday labels
-        let wd_y = y0 + Self::HEADER_H;
-        for i in 0..7 {
-            cx.draw_text(
-                formats.weekday_label(i),
-                Point::new(x0 + i as f64 * Self::CELL + 5.0, wd_y + 2.0),
-                11.5,
-                theme.colors.muted,
-            );
-        }
-
-        // Day grid
-        let selected = self.date.get();
-        let first_wd = SimpleDate::first_day_column(self.view_year, self.view_month, formats);
-        let days = SimpleDate::days_in_month(self.view_year, self.view_month);
-        let grid_y0 = wd_y + Self::WEEKDAY_H;
-
-        for day in 1..=days {
-            let slot = first_wd + (day as usize - 1);
-            let col = slot % 7;
-            let row = slot / 7;
-            let cell = Rect::from_origin_size(
-                Point::new(
-                    x0 + col as f64 * Self::CELL,
-                    grid_y0 + row as f64 * Self::CELL,
-                ),
-                Size::new(Self::CELL, Self::CELL),
-            );
-            let is_sel = selected.year == self.view_year
-                && selected.month == self.view_month
-                && selected.day == day;
-            let is_hov = self.hovered_day == Some(day);
-
-            if is_sel {
-                cx.fill_rounded_rect(
-                    RoundedRect::from_rect(cell.inset(-2.0), 5.0),
-                    theme.colors.accent,
-                );
-            } else if is_hov {
-                cx.fill_rounded_rect(
-                    RoundedRect::from_rect(cell.inset(-2.0), 5.0),
-                    theme.colors.hover,
-                );
+        match (req.action, &req.data) {
+            (Action::Click, _) => self.open(cx),
+            (Action::SetValue, Some(ActionData::Value(text))) if !self.range => {
+                self.editor.buf.replace_all(text);
+                self.apply_typed();
+                self.commit(cx);
+                cx.request_layout();
             }
-
-            let color = if is_sel {
-                theme.colors.on_accent
-            } else {
-                theme.colors.text
-            };
-            cx.draw_text(
-                format!("{day:2}"),
-                Point::new(cell.x0 + 6.0, cell.y0 + 6.0),
-                12.5,
-                color,
-            );
+            _ => {}
         }
     }
+}
 
-    fn event(
-        &mut self,
-        cx: &mut Cx<'_>,
-        event: &Event,
-        bounds: Rect,
-        _state: NodeFlags,
-    ) -> Propagation {
-        match *event {
-            Event::PointerMove { pos, .. } => {
-                let next = self.day_at(bounds, pos);
-                if next != self.hovered_day {
-                    self.hovered_day = next;
-                    cx.request_paint();
-                }
-                Propagation::Stop
-            }
-            Event::PointerDown {
-                pos,
-                button: MouseButton::Left,
-                ..
-            } => {
-                let y0 = bounds.y0 + Self::PAD;
-                if pos.y >= y0 && pos.y <= y0 + Self::HEADER_H {
-                    if pos.x < bounds.x0 + Self::PAD + 30.0 {
-                        self.prev_month();
-                        cx.request_paint();
-                        return Propagation::Stop;
-                    }
-                    if pos.x > bounds.x1 - Self::PAD - 30.0 {
-                        self.next_month();
-                        cx.request_paint();
-                        return Propagation::Stop;
-                    }
-                }
-                if let Some(day) = self.day_at(bounds, pos) {
-                    self.date
-                        .set(SimpleDate::new(self.view_year, self.view_month, day));
-                    cx.choose_popup();
-                    return Propagation::Stop;
-                }
-                Propagation::Stop
-            }
-            _ => Propagation::Continue,
-        }
-    }
+/// A sheet with two rings and a header line.
+fn calendar_icon(cx: &mut PaintCx<'_>, center: Point, icon: f64, color: sagui_core::color::Color) {
+    let unit = icon / 16.0;
+    let at = |x: f64, y: f64| Point::new(center.x + x * unit, center.y + y * unit);
+    let sheet = Rect::from_points(at(-6.0, -5.0), at(6.0, 6.5));
+    let radius = 2.0 * unit;
+    cx.stroke_rounded_rect(
+        sagui_core::geometry::RoundedRect::from_rect(sheet, radius),
+        color,
+        1.3 * unit,
+    );
+    let width = 1.3 * unit;
+    cx.draw_line(at(-6.0, -1.0), at(6.0, -1.0), color, width);
+    cx.draw_line(at(-3.0, -6.8), at(-3.0, -3.6), color, width);
+    cx.draw_line(at(3.0, -6.8), at(3.0, -3.6), color, width);
 }
