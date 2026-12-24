@@ -872,7 +872,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
         mut self,
         check: impl Fn(&V, ValidationReply) + 'static,
     ) -> Select<T, K, V, HasRules> {
-        self.options.check = Some(Box::new(check));
+        self.options.check_later(check);
         self.ruled()
     }
 
@@ -966,20 +966,20 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R: 'static> 
                 self.placeholder,
             );
             field.invalid = invalid.clone();
-            let old = self.options;
+            let mut old = self.options;
             // A decorated field keeps its own height under the caption.
             let mut options = if old.label.is_some() || old.hint.is_some() {
                 InputOptions::single_line()
             } else {
                 InputOptions::default()
             };
+            options.check_from(&mut old);
             options.label = old.label;
             options.hint = old.hint;
             options.change = old.change;
             options.validator = old.validator;
             options.required = old.required;
             options.error = old.error;
-            options.check = old.check;
             // The field marks itself; no outline around the whole control.
             options.invalid = Some(invalid);
             let id = options.insert(tree, binding, field);

@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 128/137 tasks. 0.4.1: 16/16, 0.5.0: 112/121 |
-| Next action | merge the last branches, then E04, E05, E07 and E08 |
-| Last verified task | E01 |
+| Progress | 132/145 tasks. 0.4.1: 16/16, 0.5.0: 116/129 |
+| Next action | typing on a phone, then E04, E05 and E08 |
+| Last verified task | M03 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -67,6 +67,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24, f8a23f2 | M16 | 26 new tests, full check green after the merge, key delivery checked in a real window | a tab drag in a real window, in the final round |
 | 2026-12-24, afc9798 | M14 M15 M17 | full check green after the merge; typing in 50,000 lines 48 ms to 1.1 ms; no highlighter symbols in a plain text box (link map) | monospace bold in software and wgpu, and glyph fallback, are being looked at |
 | 2026-12-24, b4c0abf | E01 | permissions, form and gallery against the mockups in light and dark at 100% and 125%; approved by the author on 2026-12-24, on condition that the theme is not named after a colour (now Theme::sagui) | radio groups to the same row height, highlight clear of the scroll bar in select and list popups |
+| 2026-12-24, b75c1ae | M13 M18 | 11 alternating runs: GDI full frames equal to 0.4.1 (median difference -0.74 to +0.21 ms), Direct2D at parity, row hover 4 to 7 times cheaper; Japanese and Chinese forms drawn in software beside GDI | semibold CJK text in GDI is measured too narrow, being fixed; macOS and Linux font lists never run |
+| 2026-12-24, f408f3b | M20 | 20 new tests; Tab, typing and Escape tried in a real window; full check, size limits and unused features green | indentation on Enter and the middle click not tried with a real keyboard in the browser |
+| 2026-12-24, 09a5e1c | M03 | tried by the author in a real window on Windows: outline while hovering, one file and two files at once with their names | macOS and X11 report no pointer position, never run |
 
 ## Decisions already made
 
@@ -358,7 +361,7 @@ table(orders, |o| o.id)
 
 - [x] **M01** Make drag and drop work between widgets. The core defines and routes the events, but nothing sends them. Add drag sources, drop targets, a preview, allowed effects, Escape to cancel, and scrolling near the edges.
 - [x] **M02** Use it to reorder lists, tables, trees and tabs. A tree can refuse a drop. Every reorder has a keyboard equivalent.
-- [ ] **M03** Give file drops a position and a target widget, several files at once, and a hover state. Add a `drop_zone`.
+- [x] **M03** Give file drops a position and a target widget, several files at once, and a hover state. Add a `drop_zone`.
 - [x] **M04** Investigate dragging to and from other applications. Ship it only if it works on all supported systems. Otherwise document the limit.
 - [x] **M05** Add a command palette built from existing `Action` values and the select's search.
 - [x] **M06** Add breadcrumbs, a skeleton placeholder and an empty-state view.
@@ -369,15 +372,23 @@ table(orders, |o| o.id)
 - [x] **M08** Remove `combo_box`, `list_box`, `grid_view` and `tree_view`, subject to Q02. Two sets of data controls cost size, documentation and maintenance.
 - [x] **M09** Add an example that looks like a real product: remote table, filters, details, dialogs, saved layout. Test it without a window.
 - [x] **M10** Add a general native view slot to the core: a widget that reserves a rectangle and reports its position, visible area, visibility and focus to the platform host, following layout, scrolling, DPI, hidden tabs, closed sections, resize and removal. Apps without one pay next to nothing. Asked for by the author on 2026-12-24.
-- [x] **M11** Add an optional `sagui-webview` crate with `web_view(url)`, `.on_navigate` and `.on_message`, on the system engine and never a shipped one: Windows, macOS and the web build; on Linux it offers to open the page in the system's browser. (Changed on 2026-12-24: showing pages on Linux X11 needs GTK running inside the window's event loop and cannot be tried on the author's machine, so it is left for after 0.5.0.) Overlapping popups stay usable, Tab goes in and out, and tests run without an engine. Start with a proof in a real Windows window on GDI and Direct2D and stop if it does not feel right. Say what was only compiled.
+- [x] **M11** Add an optional `sagui-webview` crate with `web_view(url)`, `.on_navigate` and `.on_message`, on the system engine and never a shipped one: Windows, macOS and the web build; on Linux it offers to open the page in the system's browser. (Changed on 2026-12-24: showing pages on Linux X11 needs GTK running inside the window's event loop and cannot be tried on the author's machine. The author wants nothing deferred, so this moved to M26.) Overlapping popups stay usable, Tab goes in and out, and tests run without an engine. Start with a proof in a real Windows window on GDI and Direct2D and stop if it does not feel right. Say what was only compiled.
 - [x] **M12** Add a Canvas 2D renderer for the browser build behind its own feature: the browser draws shapes, curves, gradients and text, with text measured in the same font. The software renderer stays as fallback and for pixel tests. Report download size and frame times against it, and which browsers were not tried. Asked for by the author on 2026-12-24.
-- [ ] **M13** Bring ordinary pages in GDI and Direct2D back to the drawing cost of 0.4.1. Icons, arrows and tree lines became paths in 0.5 and are rasterized on the CPU every frame: up to 17 ms more per frame for a tree with lines at 4K. Found by measurement on 2026-12-24.
+- [x] **M13** Bring ordinary pages in GDI and Direct2D back to the drawing cost of 0.4.1. Icons, arrows and tree lines became paths in 0.5 and are rasterized on the CPU every frame: up to 17 ms more per frame for a tree with lines at 4K. Found by measurement on 2026-12-24.
 - [x] **M14** Improve `MultiLineTextBox` (added by the author): right columns for tabs, CJK and emoji in code mode; undo that stores changes instead of copies of the text; work per edit in proportion to the edit; a handle to read and set the selection, insert, scroll to a line and make undoable changes; Redo in the menu. It stays a form field on a plain `String`.
 - [x] **M15** Italic text (added by the author), in every renderer and text measurer, the browser included.
 - [x] **M16** Move a tab from one tab strip to another (added by the author), for split groups, by dragging and with a keyboard equivalent.
 - [x] **M17** Split a `code_box` out of `MultiLineTextBox` (hard requirement of the author, 2026-12-24). The text box becomes a plain field without languages or line numbers; `code_box` has highlighting, line numbers and `.read_only(true)`, and replaces `SyntaxViewer`. Both share one engine, and a plain text box does not link the highlighter. Languages are values (`.language(syntax::JSON)`), can change at runtime and can be defined by the app; `SyntaxLanguage` goes away and a language nobody names is not in the binary. `{{placeholder}}` colouring is opt-in. A full code editor stays out of 0.5.0.
-- [ ] **M18** Draw Chinese, Japanese, Korean, Thai and emoji in the software and wgpu renderers. They show empty boxes today, also for the zh-CN and ja-JP texts sagui ships, because only one font is loaded. Load a system font for missing characters on first need, at no cost to other text. Arabic and complex shaping stay out and are documented. Found on 2026-12-24.
+- [x] **M18** Draw Chinese, Japanese, Korean, Thai and emoji in the software and wgpu renderers. They show empty boxes today, also for the zh-CN and ja-JP texts sagui ships, because only one font is loaded. Load a system font for missing characters on first need, at no cost to other text. Arabic and complex shaping stay out and are documented. Found on 2026-12-24.
 - [ ] **M19** Typing on phones and with input methods in the browser build (asked for by the author on 2026-12-24). A hidden text field opens the on-screen keyboard and takes composed text, since winit does not. Not done until the author has tried it on a real phone.
+- [x] **M20** `code_box` keeps the indentation on Enter and indents with Tab, with a keyboard way out, and a middle click closes a closable tab (reported by the author on 2026-12-24 from the documentation demo).
+- [ ] **M21** Fix what a real application found while moving to 0.5 (reported by the author on 2026-12-24): toasts that can be placed and inset, `segmented` that stays inside its bounds and reports overflow, suggestions that stay closed for a text that is already the suggestion, a one-row text area as tall as an input, files on the clipboard, `wrap_panel` alignment, `Memo::get_untracked` and `TestApp::radio`.
+- [ ] **M22** Move to the next renderer when Direct2D fails for good while the window is open, not only when it is created, with a way to test it and for the application to know which renderer is in use.
+- [ ] **M23** Fix what AI agents ran into while building with 0.5 (reported by the author on 2026-12-24): a click lost when leaving a field moves the button under the pointer, error text cut off under a checkbox, toasts over the buttons of a dialog in a small window. The empty line after a split word is fixed.
+- [ ] **M24** Scroll views leave room for their bar, a documented (or one step) way to centre a page of limited width, and names people look for: `memo(..)` is added.
+- [ ] **M25** Break long words after `/`, `-`, `.` and the like before splitting them at a letter, and Chinese, Japanese and Korean between characters.
+- [ ] **M26** Leftovers taken back in, since the author wants nothing deferred: a middle click and the selected tab in the overflow menu of tabs, less code for each new row type in the engine, table, list and select, and Linux: run sagui there, and show web pages on X11.
+- [ ] **M27** Ship the documentation with the crate (asked for by the author on 2026-12-24): today the package has no README and no guides. Plan: a `README.md` in `crates/sagui` that is also the front page of the repository; the guides move to `crates/sagui/docs` and appear on docs.rs as a `guide` module from the same files; links that work on GitHub, in the package and on docs.rs; fragments marked so that they are not doctests while the compiled examples stay tested; the web catalog, 0.4 migration and benchmark notes stay outside; a README line for every other published crate; a CI check of the package contents. Done last, since every other task edits these files.
 
 ### Verification and release
 

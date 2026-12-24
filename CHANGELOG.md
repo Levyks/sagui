@@ -11,9 +11,10 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - `list` and `tree`: groups that close, check boxes, search, several selected rows, rows of different heights, connector lines, and drag to reorder with a keyboard equivalent.
 - `text_input(..).suggestions(..)`, `date_range_picker`, `time_input`, `range_slider`, `segmented`, `radio_group`, `badge`, `breadcrumbs`, `empty_state`, `skeleton`, `virtual_list`, `virtual_grid`, `form_field` and `command_palette`.
 - Drag and drop between views, and files dropped on a view with `drop_zone`.
-- `code_box` for code, JSON and XML, with highlighting, line numbers and a read-only form. Languages are values such as `syntax::JSON`, and you can define your own.
+- `code_box` for code, JSON and XML, with highlighting, line numbers and a read-only form. Languages are values such as `syntax::JSON`, and you can define your own. Enter keeps the indentation, Tab and Shift+Tab indent, and Escape then Tab leaves the box.
 - `text_handle` reads and sets the selection of a text box, inserts, replaces, scrolls and undoes. Undo stores changes instead of copies, and typing in long texts is many times faster.
 - Tabs move between strips connected with `tab_link` and `.linked`, by dragging or with Ctrl+Alt+PageUp and PageDown.
+- `memo(..)`, short for `Memo::new(..)`.
 - Italic text: `.italic()` on labels, text blocks and markup runs, in every renderer.
 - `min_width`, `max_width`, `min_height` and `max_height` on every view, and `.padding` on forms and tab controls.
 - `sagui-icons` (feature `icons`), an optional `chrono` conversion, and `sagui-webview`, which shows a web page inside a layout with the system's own engine on Windows, and in an `iframe` in the browser build. macOS is only compiled, never run. On Linux it offers to open the address in the system's browser.
@@ -27,13 +28,17 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Dates, times and numbers follow the app's locale.
 - The software and wgpu renderers draw Chinese, Japanese, Korean, Thai, symbols and single-colour emoji with system fonts, loaded when first needed. They showed empty boxes before. Arabic and Hebrew still need GDI, Direct2D or the browser canvas.
 - Bold monospace text is bold in the software and wgpu renderers.
+- Semibold Chinese, Japanese and Korean text looks semibold in GDI. Table headings stay inside their column.
+- An application with only the `winit` and `canvas` features also compiles for desktop targets, so its tests and rust-analyzer work.
+- Moving over the rows of a table, tree or list redraws two rows instead of the window, and in the software renderer a small redraw no longer costs more than a full one. `Cx::request_paint_in` does the same for your own widgets. Full redraws can differ from 0.4 by one-pixel rows or columns at clip edges.
 - `on_change` is called while a slider is dragged. It was not before.
 - Check boxes, switches and radio buttons with a label are as tall as buttons and inputs, so they line up and are easier to hit. Row highlights stop before the scroll bar.
 - Pressing empty space or plain text takes the focus from a field, as in a browser. Tab goes on from there.
 - Outside a form, "required" shows only after the field was visited or changed.
-- Left and Right move between the open menus of a menu bar. Right no longer activates an ordinary item.
-- Closing the selected tab selects the one that took its place, not the first.
+- Left and Right move between the open menus of a menu bar. Right no longer activates an ordinary item. The bar lights the menu that is open, and pointing at another title opens that one.
+- Closing the selected tab selects the one that took its place, not the first. A middle click closes a closable tab.
 - Fixed and maximum sizes win over the minimum of a parent, and text is measured at the width it gets, so it no longer loses its last line.
+- In wrapped text, a word too long for a line is split wherever it stands, without leaving an empty line after it.
 
 **Breaking**
 

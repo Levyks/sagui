@@ -453,7 +453,7 @@ mod own_language {
         ..CLike::EMPTY
     };
 
-    const SQL: Language = Language::c_like("sql", &SQL_RULES);
+    const SQL: Language = Language::c_like("sql", &SQL_RULES).indent_after("(");
 
     fn settings(text: Signal<String>) -> impl View {
         code_box(text).language(INI)

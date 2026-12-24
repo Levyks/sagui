@@ -281,6 +281,7 @@ fn read_only(source: Signal<String>) -> impl View {
 What differs:
 
 - The default language is `syntax::PLAIN`. `syntax_viewer` defaulted to Rust.
+- In what was the highlighting mode, Tab moved the focus. In an editable `code_box` it now indents, and Escape then Tab leaves. `.tab_indents(false)` keeps the old behaviour. Enter also keeps the indentation of the line.
 - `{{name}}` is coloured only with `.highlight_placeholders(true)`.
 - `.size(…)` and `.font_size(…)` take numbers. For a size that changes, use `.frame_width(…)` and `.frame_height(…)`.
 - A language is a value, and an application can write [its own](forms.md#your-own-language).
@@ -338,7 +339,7 @@ A rule may return any error that converts into `ValidationError`: a `&str`, a `S
 | `PaneDisplayMode::Auto`, `LeftMinimal`, `LeftCompact` | | `Auto` shows the pane beside the page when wide, icons when medium and only the pane button when narrow; then the pane opens over the page, as in `LeftMinimal`. The button of `LeftCompact` unfolds the pane. |
 | Removed focus | Tab started again from the top | nothing is focused, and Tab goes on from where the control was |
 | Scrolling | | a `scroll_viewer` with nothing focusable inside is a Tab stop; arrows, Page keys, Home and End scroll it |
-| Closable tabs | | Delete closes the selected one |
+| Closable tabs | | Delete closes the selected one, and a middle click the one whose header is under the pointer |
 | Removing the selected tab | the first tab was selected | the tab that took its place is selected, or the last if it was at the end; a selection you set in the same update wins |
 | Popups | | Tab goes from the anchor into a popup that has something to focus; past its end the popup closes |
 | Tooltips on focus | pointer only | also shown when the control gets focus from the keyboard; Escape hides it |
@@ -382,7 +383,7 @@ A custom `Locale` should translate the new messages too, among them the name of 
 | --- | --- |
 | `combo_box(index, labels)` | `select(source, key).label(…).selected(key)`, or `select_of(strings).selected(value)` |
 | `index: usize`, always chosen | `Option<K>`; start with `Some(key)` for the same look, or set `.placeholder(…)` |
-| labels as `IntoReactive<Vec<String>>` | a signal or memo; a closure becomes `Memo::new(…)` |
+| labels as `IntoReactive<Vec<String>>` | a signal or memo; a closure becomes `memo(…)` |
 | `.width(w)` | `.width(w)` |
 | `.editable(true)` | `.search()`: typing filters, Enter chooses the highlighted match. Leaving the field does not choose a fully typed name. |
 | `.item_formatter(\|index, label\| …)` | `.format_label(\|item\| …)`; put a position in the item if the text needs it |

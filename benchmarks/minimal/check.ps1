@@ -41,6 +41,7 @@ $symbols = [ordered]@{
     'remote source'       = 'remote', 'RemoteSource'
     'drag and drop'       = 'drag', 'Session'
     'native views'        = 'native', 'NativeState'
+    'async validation'    = 'form', 'start_check'
 }
 
 $flags = $env:RUSTFLAGS
