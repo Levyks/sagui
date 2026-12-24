@@ -15,6 +15,15 @@ fn to_rgba(c: Color) -> Rgba {
     Rgba::new(c.r, c.g, c.b, c.a)
 }
 
+/// Win32 `lfWeight` for each sagui weight.
+fn lf_weight(weight: FontWeight) -> u16 {
+    match weight {
+        FontWeight::Normal => 400,
+        FontWeight::Semibold => 600,
+        FontWeight::Bold => 700,
+    }
+}
+
 #[inline]
 fn to_rect_f(r: Rect) -> RectF {
     RectF::new(
@@ -90,12 +99,7 @@ impl TextMeasurer for GdiTextMeasurer {
             FontFamily::Monospace => "Consolas",
             FontFamily::Named(n) => n.as_ref(),
         };
-        let sz = m.measure_text_styled(
-            text,
-            font_size as f32,
-            family,
-            font.weight == FontWeight::Bold,
-        );
+        let sz = m.measure_text_styled(text, font_size as f32, family, lf_weight(font.weight));
         Size::new(sz.width as f64, sz.height as f64)
     }
 }
@@ -314,14 +318,13 @@ impl Renderer for GdiRenderer {
                         FontFamily::Monospace => "Consolas",
                         FontFamily::Named(n) => n.as_ref(),
                     };
-                    let bold = font.weight == FontWeight::Bold;
                     canvas.draw_text_styled(
                         text,
                         origin.x as f32,
                         origin.y as f32,
                         *font_size as f32,
                         family,
-                        bold,
+                        lf_weight(font.weight),
                         to_rgba(*color),
                     );
                 }
@@ -360,10 +363,18 @@ mod tests {
 
     /// Rightmost device-pixel column with ink after painting `text` at `dpi`.
     #[cfg(windows)]
-    fn ink_right(text: &str, size: f32, family: &str, bold: bool, dpi: f32) -> f64 {
+    fn ink_right(text: &str, size: f32, family: &str, weight: u16, dpi: f32) -> f64 {
         let mut canvas = GdiCanvas::new(1600, 80, dpi).expect("canvas");
         canvas.clear(Rgba::new(255, 255, 255, 255));
-        canvas.draw_text_styled(text, 0.0, 0.0, size, family, bold, Rgba::new(0, 0, 0, 255));
+        canvas.draw_text_styled(
+            text,
+            0.0,
+            0.0,
+            size,
+            family,
+            weight,
+            Rgba::new(0, 0, 0, 255),
+        );
         canvas.flush();
         let (w, h) = (canvas.width() as usize, canvas.height() as usize);
         let px = canvas.pixels_bgra();
@@ -389,26 +400,21 @@ mod tests {
         let dpi = 1.25;
         let mut m = GdiTextMeasurer::with_family(Some("Segoe UI"));
         m.set_dpi_scale(dpi);
-        for (family, bold) in [
-            (FontFamily::System, false),
-            (FontFamily::System, true),
-            (FontFamily::Monospace, false),
+        for (family, weight) in [
+            (FontFamily::System, FontWeight::Normal),
+            (FontFamily::System, FontWeight::Semibold),
+            (FontFamily::System, FontWeight::Bold),
+            (FontFamily::Monospace, FontWeight::Normal),
+            (FontFamily::Monospace, FontWeight::Semibold),
         ] {
-            let spec = FontSpec::new(
-                family.clone(),
-                if bold {
-                    FontWeight::Bold
-                } else {
-                    FontWeight::Normal
-                },
-            );
+            let spec = FontSpec::new(family.clone(), weight);
             let measured = m.measure_text_styled(text, 13.0, &spec).width * dpi;
             let name = if family == FontFamily::Monospace {
                 "Consolas"
             } else {
                 "Segoe UI"
             };
-            let ink = ink_right(text, 13.0, name, bold, dpi as f32);
+            let ink = ink_right(text, 13.0, name, lf_weight(weight), dpi as f32);
             assert!(
                 (ink - measured).abs() <= 2.0,
                 "{spec:?}: ink right {ink}px vs measured {measured}px"
@@ -498,4 +504,36 @@ fn rejected_resize_does_not_consume_the_last_frame() {
         })
         .unwrap();
     assert_ne!(renderer.pixels_bgra(), pixels);
+}
+
+/// GDI synthesizes a weight that a family lacks, so Semibold has to ask for the
+/// real "... Semibold" face and otherwise use Bold.
+#[cfg(all(windows, test))]
+#[test]
+fn semibold_is_a_real_face_or_bold() {
+    let mut m = GdiTextMeasurer::new();
+    m.set_dpi_scale(1.);
+    let width = |family: FontFamily, weight| {
+        m.measure_text_styled(
+            "The quick brown fox jumps over 0123456789",
+            40.,
+            &FontSpec::new(family, weight),
+        )
+        .width
+    };
+    let named = |name: &'static str| FontFamily::named(name);
+    let semibold = width(FontFamily::System, FontWeight::Semibold);
+    // GDI can round the first measurement of a freshly realized font by a
+    // pixel; Bold is some 40px wider, so that does not blur the faces.
+    let face = width(named("Segoe UI Semibold"), FontWeight::Semibold);
+    assert!((semibold - face).abs() <= 1., "{semibold} vs {face}");
+    assert!(width(FontFamily::System, FontWeight::Normal) < semibold);
+    assert!(semibold < width(FontFamily::System, FontWeight::Bold));
+    for family in [FontFamily::Monospace, named("Arial")] {
+        assert_eq!(
+            width(family.clone(), FontWeight::Semibold),
+            width(family.clone(), FontWeight::Bold),
+            "{family:?}"
+        );
+    }
 }

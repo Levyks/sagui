@@ -117,6 +117,20 @@ pub fn load_bold_system_font() -> Option<FontData> {
     None
 }
 
+/// Loads the Semibold face of the default system font, if the system has one.
+/// Only Windows ships it as a separate file next to the fonts loaded above;
+/// elsewhere (and when this returns `None`) Semibold text uses Bold.
+pub fn load_semibold_system_font() -> Option<FontData> {
+    #[cfg(target_os = "windows")]
+    {
+        FontData::from_bytes(std::fs::read(r"C:\Windows\Fonts\seguisb.ttf").ok()?)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
 /// Loads a system monospace font (best effort).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load_monospace_system_font() -> Option<FontData> {
@@ -159,6 +173,8 @@ pub struct SwashTextMeasurer {
     mono: std::sync::Arc<std::sync::OnceLock<Option<FontData>>>,
     /// Lazily loaded system bold font (same as `SoftwareRenderer` uses for bold).
     bold: std::sync::Arc<std::sync::OnceLock<Option<FontData>>>,
+    /// Lazily loaded system semibold font; `Some(None)` = draw bold instead.
+    semibold: std::sync::Arc<std::sync::OnceLock<Option<FontData>>>,
 }
 
 impl SwashTextMeasurer {
@@ -167,6 +183,7 @@ impl SwashTextMeasurer {
             font,
             mono: Default::default(),
             bold: Default::default(),
+            semibold: Default::default(),
         }
     }
 
@@ -174,6 +191,7 @@ impl SwashTextMeasurer {
     pub fn pinned(font: FontData) -> Self {
         let service = Self::new(Some(font.clone()));
         let _ = service.bold.set(Some(font.clone()));
+        let _ = service.semibold.set(Some(font.clone()));
         let _ = service.mono.set(Some(font));
         service
     }
@@ -185,6 +203,11 @@ impl SwashTextMeasurer {
                 self.mono.get_or_init(load_monospace_system_font).as_ref()
             }
             (_, FontWeight::Bold) => self.bold.get_or_init(load_bold_system_font).as_ref(),
+            (_, FontWeight::Semibold) => self
+                .semibold
+                .get_or_init(load_semibold_system_font)
+                .as_ref()
+                .or_else(|| self.bold.get_or_init(load_bold_system_font).as_ref()),
             _ => None,
         }
         .or(self.font.as_ref())
@@ -355,4 +378,42 @@ fn long_and_localized_runs_match_their_logical_advances() {
             assert!(measured.height > 0.);
         }
     }
+}
+
+#[test]
+fn semibold_uses_its_own_face_and_loads_only_when_asked() {
+    let service = SwashTextMeasurer::new(load_default_system_font());
+    let spec = |weight| FontSpec::new(FontFamily::System, weight);
+    for weight in [FontWeight::Normal, FontWeight::Bold] {
+        service.measure_text_styled("Settings", 14., &spec(weight));
+    }
+    assert!(service.semibold.get().is_none(), "Semibold loaded unasked");
+    let width = |weight| {
+        service
+            .measure_text_styled("Quarterly revenue 0123456789", 40., &spec(weight))
+            .width
+    };
+    let (normal, semibold, bold) = (
+        width(FontWeight::Normal),
+        width(FontWeight::Semibold),
+        width(FontWeight::Bold),
+    );
+    if std::path::Path::new(r"C:\Windows\Fonts\seguisb.ttf").exists() {
+        assert!(
+            normal < semibold && semibold < bold,
+            "{normal} {semibold} {bold}"
+        );
+    }
+}
+
+#[test]
+fn missing_semibold_face_measures_and_draws_bold() {
+    let service = SwashTextMeasurer::new(load_default_system_font());
+    let _ = service.semibold.set(None);
+    let semibold = FontSpec::new(FontFamily::System, FontWeight::Semibold);
+    let bold = FontSpec::new(FontFamily::System, FontWeight::Bold);
+    assert_eq!(
+        service.resolve(&semibold).map(|font| font.as_ref().key),
+        service.resolve(&bold).map(|font| font.as_ref().key)
+    );
 }
