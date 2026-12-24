@@ -81,6 +81,12 @@ pub trait IntoItemIcon {
     fn into_item_icon(self) -> ItemIcon;
 }
 
+impl IntoItemIcon for ItemIcon {
+    fn into_item_icon(self) -> ItemIcon {
+        self
+    }
+}
+
 impl IntoItemIcon for Icon {
     fn into_item_icon(self) -> ItemIcon {
         ItemIcon::Vector(self)

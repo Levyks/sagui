@@ -1,12 +1,15 @@
 //! WinUI-style collapsible `NavigationView` with sidebar items and an active content pane.
 
+use crate::chrome;
 use crate::label::{IntoTextSource, TextSource};
+use crate::menu::{IntoItemIcon, ItemIcon};
 use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::event::{Event, MouseButton, Propagation};
-use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
+use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
+use sagui_core::style::Theme;
 use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
@@ -16,6 +19,7 @@ type NavBuilder = dyn Fn(&mut UiTree) -> NodeId;
 pub struct NavItem {
     key: String,
     title: TextSource,
+    icon: Option<ItemIcon>,
     badge: Option<TextSource>,
     enabled: ReactiveProp<bool>,
     builder: std::rc::Rc<NavBuilder>,
@@ -26,6 +30,7 @@ impl Clone for NavItem {
         Self {
             key: self.key.clone(),
             title: self.title.clone(),
+            icon: self.icon.clone(),
             badge: self.badge.clone(),
             enabled: self.enabled.clone(),
             builder: self.builder.clone(),
@@ -61,6 +66,7 @@ pub fn nav_factory_item(
     NavItem {
         key: key.into(),
         title: title.into_text_source(),
+        icon: None,
         badge: None,
         enabled: true.into_reactive(),
         builder: std::rc::Rc::new(builder),
@@ -68,9 +74,17 @@ pub fn nav_factory_item(
 }
 
 impl NavItem {
-    /// Sets a custom 1–2 character icon/glyph shown when the sidebar is collapsed.
-    pub fn icon(mut self, icon: impl IntoTextSource) -> Self {
-        self.badge = Some(icon.into_text_source());
+    /// A picture before the title, shown alone when the pane is collapsed: a vector
+    /// icon, or a short text. Without one a collapsed pane shows the first letter.
+    pub fn icon(mut self, icon: impl IntoItemIcon) -> Self {
+        self.icon = Some(icon.into_item_icon());
+        self
+    }
+
+    /// A short note at the end of the row, such as a count. Nothing is shown while it is
+    /// empty or the pane is collapsed.
+    pub fn badge(mut self, badge: impl IntoTextSource) -> Self {
+        self.badge = Some(badge.into_text_source());
         self
     }
 
@@ -95,7 +109,7 @@ pub struct NavigationView {
     modifiers: sagui_core::tree::Modifiers,
     selected: RwSignal<usize>,
     items: ReactiveProp<Vec<NavItem>>,
-    pane_width: f64,
+    pane_width: Option<f64>,
     collapsed: bool,
     display_mode: PaneDisplayMode,
 }
@@ -109,7 +123,7 @@ pub fn navigation_view(
         modifiers: Default::default(),
         selected,
         items: items.into_reactive(),
-        pane_width: 170.0,
+        pane_width: None,
         collapsed: false,
         display_mode: PaneDisplayMode::Left,
     }
@@ -117,7 +131,7 @@ pub fn navigation_view(
 
 impl NavigationView {
     pub fn pane_width(mut self, width: f64) -> Self {
-        self.pane_width = width.max(80.0);
+        self.pane_width = Some(width.max(80.0));
         self
     }
 
@@ -144,8 +158,11 @@ struct NavigationViewWidget {
     pending_items: Option<Vec<NavItem>>,
     titles: Vec<String>,
     badges: Vec<String>,
+    badge_widths: Vec<f64>,
     enabled: Vec<bool>,
-    pane_width: f64,
+    pane_width: Option<f64>,
+    /// Sizes taken from the theme at the last measure.
+    look: NavLook,
     collapsed: bool,
     display_mode: PaneDisplayMode,
     hovered_item: Option<usize>,
@@ -173,6 +190,8 @@ impl View for NavigationView {
                     pending_items: Some(initial_items),
                     titles: Vec::new(),
                     badges: Vec::new(),
+                    badge_widths: Vec::new(),
+                    look: NavLook::default(),
                     enabled: Vec::new(),
                     pane_width: self.pane_width,
                     collapsed: self.collapsed,
@@ -187,36 +206,69 @@ impl View for NavigationView {
     }
 }
 
-impl NavigationViewWidget {
-    const COLLAPSED_W: f64 = 46.0;
-    const ITEM_H: f64 = 34.0;
-    const TOGGLE_H: f64 = 34.0;
+/// Sizes of the pane, from the theme.
+#[derive(Clone, Copy, Default)]
+struct NavLook {
+    row: f64,
+    space: f64,
+    margin: f64,
+    pad_x: f64,
+    gap: f64,
+    icon: f64,
+    collapsed: f64,
+    pane: f64,
+    inset: f64,
+}
 
+impl NavLook {
+    fn new(theme: &Theme) -> Self {
+        let m = theme.metrics;
+        let control = f64::from(m.control_height);
+        let margin = f64::from(theme.floating.padding);
+        let pad_x = f64::from(theme.row.padding_x);
+        let icon = f64::from(m.icon_size);
+        Self {
+            row: f64::from(m.row_height),
+            space: f64::from(m.gap_label) * 0.5,
+            margin,
+            pad_x,
+            gap: f64::from(theme.check.gap),
+            icon,
+            collapsed: icon + (pad_x + margin) * 2.0,
+            pane: control * 5.5,
+            inset: f64::from(theme.container.padding),
+        }
+    }
+}
+
+impl NavigationViewWidget {
     fn current_pane_w(&self) -> f64 {
         match self.display_mode {
-            PaneDisplayMode::LeftMinimal if self.collapsed => 36.0,
-            PaneDisplayMode::LeftCompact => Self::COLLAPSED_W,
-            _ if self.collapsed => Self::COLLAPSED_W,
-            _ => self.pane_width,
+            PaneDisplayMode::LeftCompact => self.look.collapsed,
+            _ if self.collapsed => self.look.collapsed,
+            _ => self.pane_width.unwrap_or(self.look.pane),
         }
     }
 
-    fn toggle_rect(&self, bounds: Rect) -> Rect {
+    fn row_rect(&self, bounds: Rect, top: f64) -> Rect {
+        let margin = self.look.margin;
         Rect::new(
-            bounds.x0 + 6.0,
-            bounds.y0 + 6.0,
-            bounds.x0 + self.current_pane_w() - 6.0,
-            bounds.y0 + 6.0 + Self::TOGGLE_H,
+            bounds.x0 + margin,
+            top,
+            bounds.x0 + self.current_pane_w() - margin,
+            top + self.look.row,
         )
     }
 
+    fn toggle_rect(&self, bounds: Rect) -> Rect {
+        self.row_rect(bounds, bounds.y0 + self.look.margin)
+    }
+
     fn item_rect(&self, bounds: Rect, idx: usize) -> Rect {
-        let top = bounds.y0 + 12.0 + Self::TOGGLE_H + idx as f64 * (Self::ITEM_H + 4.0);
-        Rect::new(
-            bounds.x0 + 6.0,
-            top,
-            bounds.x0 + self.current_pane_w() - 6.0,
-            top + Self::ITEM_H,
+        let first = self.toggle_rect(bounds).y1 + self.look.margin;
+        self.row_rect(
+            bounds,
+            first + idx as f64 * (self.look.row + self.look.space),
         )
     }
 }
@@ -266,14 +318,11 @@ impl Widget for NavigationViewWidget {
                     self.titles[i] = next_title;
                     changed = true;
                 }
-                let next_badge = match &self.items[i].badge {
-                    Some(src) => src.eval(),
-                    None => self.titles[i]
-                        .chars()
-                        .next()
-                        .map(|c| c.to_string())
-                        .unwrap_or_default(),
-                };
+                let next_badge = self.items[i]
+                    .badge
+                    .as_ref()
+                    .map(TextSource::eval)
+                    .unwrap_or_default();
                 if self.badges[i] != next_badge {
                     self.badges[i] = next_badge;
                     changed = true;
@@ -343,36 +392,53 @@ impl Widget for NavigationViewWidget {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
+        self.look = NavLook::new(cx.theme());
+        let look = self.look;
+        let caption = cx.theme().typography.caption;
+        self.badge_widths = self
+            .badges
+            .iter()
+            .map(|badge| {
+                if badge.is_empty() {
+                    0.0
+                } else {
+                    let text = chrome::measure(cx, badge, caption).width;
+                    (text + look.space * 4.0).max(look.icon)
+                }
+            })
+            .collect();
         let pane_w = self.current_pane_w();
         let content_max = Size::new(
-            (constraints.max.width - pane_w - 16.0).max(0.0),
-            (constraints.max.height - 16.0).max(0.0),
+            (constraints.max.width - pane_w - look.inset * 2.0).max(0.0),
+            (constraints.max.height - look.inset * 2.0).max(0.0),
         );
         let mut content_sz = Size::ZERO;
         if let Some(&child) = children.get(self.cached_selected) {
             content_sz = cx.measure_child(child, BoxConstraints::loose(content_max));
         }
-        let min_h = 20.0 + Self::TOGGLE_H + self.titles.len() as f64 * (Self::ITEM_H + 4.0);
+        let rows = self.titles.len() as f64;
+        let min_h = look.margin * 3.0 + look.row + rows * (look.row + look.space);
         let w = if constraints.max.width.is_finite() {
             constraints.max.width
         } else {
-            pane_w + content_sz.width + 16.0
+            pane_w + content_sz.width + look.inset * 2.0
         };
         let h = if constraints.max.height.is_finite() {
             constraints.max.height
         } else {
-            (content_sz.height + 16.0).max(min_h)
+            (content_sz.height + look.inset * 2.0).max(min_h)
         };
         Size::new(w, h)
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
         let pane_w = self.current_pane_w();
+        let inset = self.look.inset;
         let content_rect = Rect::new(
-            (bounds.x0 + pane_w + 8.0).min(bounds.x1),
-            bounds.y0 + 8.0,
-            (bounds.x1 - 8.0).max(bounds.x0 + pane_w + 8.0),
-            (bounds.y1 - 8.0).max(bounds.y0 + 8.0),
+            (bounds.x0 + pane_w + inset).min(bounds.x1),
+            bounds.y0 + inset,
+            (bounds.x1 - inset).max(bounds.x0 + pane_w + inset),
+            (bounds.y1 - inset).max(bounds.y0 + inset),
         );
         if let Some(&child) = children.get(self.cached_selected) {
             cx.arrange_child(child, content_rect);
@@ -381,61 +447,85 @@ impl Widget for NavigationViewWidget {
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = *cx.theme();
+        let c = theme.colors;
+        let look = self.look;
         let pane_w = self.current_pane_w();
         let pane = Rect::new(bounds.x0, bounds.y0, bounds.x0 + pane_w, bounds.y1);
-        cx.fill_rect(pane, theme.colors.surface);
+        cx.fill_rect(pane, c.surface);
         cx.draw_line(
             Point::new(pane.x1, bounds.y0),
             Point::new(pane.x1, bounds.y1),
-            theme.colors.hairline,
+            c.hairline,
             1.0,
         );
 
-        // Crisp vector hamburger toggle icon (3 horizontal bars)
         let toggle = self.toggle_rect(bounds);
-        if self.hover_toggle {
-            cx.fill_rounded_rect(RoundedRect::from_rect(toggle, 5.0), theme.colors.hover);
-        }
+        chrome::row(cx, toggle, false, false, self.hover_toggle);
         crate::icons::draw_hamburger(
             cx,
-            toggle.x0 + 10.0,
-            toggle.y0 + toggle.height() * 0.5,
-            14.0,
-            theme.colors.text,
+            toggle.x0 + look.pad_x,
+            toggle.center().y,
+            look.icon,
+            c.text,
         );
 
         for (i, title) in self.titles.iter().enumerate() {
             let rect = self.item_rect(bounds, i);
-            let is_sel = i == self.cached_selected;
-            if is_sel {
-                cx.fill_rounded_rect(RoundedRect::from_rect(rect, 5.0), theme.colors.hover);
-                cx.fill_rounded_rect(
-                    RoundedRect::from_rect(
-                        Rect::new(rect.x0 + 2.0, rect.y0 + 7.0, rect.x0 + 5.0, rect.y1 - 7.0),
-                        2.0,
-                    ),
-                    theme.colors.accent,
-                );
-            } else if self.hovered_item == Some(i) {
-                cx.fill_rounded_rect(RoundedRect::from_rect(rect, 5.0), theme.colors.window);
-            }
-            let text = if self.collapsed {
-                self.badges.get(i).cloned().unwrap_or_default()
-            } else {
-                title.clone()
-            };
-            cx.draw_text(
-                text,
-                Point::new(rect.x0 + 12.0, rect.y0 + 8.0),
-                13.5,
-                if !self.enabled.get(i).copied().unwrap_or(false) {
-                    theme.colors.muted
-                } else if is_sel {
-                    theme.colors.accent
-                } else {
-                    theme.colors.text
-                },
+            let enabled = self.enabled.get(i).copied().unwrap_or(false);
+            let selected = i == self.cached_selected;
+            let hovered = enabled && self.hovered_item == Some(i);
+            chrome::row(cx, rect, true, selected, hovered);
+            let color = if !enabled { c.disabled_text } else { c.text };
+            let mid = rect.center().y;
+            let mut x = rect.x0 + look.pad_x;
+            let square = Rect::new(
+                x,
+                mid - look.icon * 0.5,
+                x + look.icon,
+                mid + look.icon * 0.5,
             );
+            let tint = if selected && enabled {
+                c.accent_ink
+            } else {
+                color
+            };
+            if let Some(icon) = &self.items[i].icon {
+                icon.paint(cx, square, tint);
+                x += look.icon + look.gap;
+            } else if self.collapsed {
+                let initial: String = title.chars().take(1).collect();
+                chrome::text(cx, initial, x, mid, theme.typography.label, tint);
+            }
+            if self.collapsed || self.display_mode == PaneDisplayMode::LeftCompact {
+                continue;
+            }
+            let badge = self.badge_widths.get(i).copied().unwrap_or(0.0);
+            let end = rect.x1 - look.pad_x;
+            let text_end = if badge > 0.0 {
+                end - badge - look.gap
+            } else {
+                end
+            };
+            cx.with_clip(Rect::new(x, rect.y0, text_end.max(x), rect.y1), |cx| {
+                chrome::text(cx, title.clone(), x, mid, theme.typography.body, color);
+            });
+            if badge > 0.0 {
+                let pill = Rect::new(
+                    end - badge,
+                    mid - look.icon * 0.5,
+                    end,
+                    mid + look.icon * 0.5,
+                );
+                cx.fill_rounded_rect(chrome::rounded(pill, theme.button.radius), c.pill);
+                chrome::text(
+                    cx,
+                    self.badges[i].clone(),
+                    pill.x0 + look.space * 2.0,
+                    mid,
+                    theme.typography.caption,
+                    c.on_pill,
+                );
+            }
         }
     }
 
@@ -495,6 +585,49 @@ impl Widget for NavigationViewWidget {
                 Propagation::Continue
             }
             _ => Propagation::Continue,
+        }
+    }
+
+    #[cfg(feature = "a11y")]
+    fn semantic_children(&self, bounds: Rect) -> Vec<sagui_core::tree::SemanticChild> {
+        use sagui_core::accesskit::{Action, Node, Role};
+        self.titles
+            .iter()
+            .enumerate()
+            .map(|(i, title)| {
+                let mut node = Node::new(Role::Button);
+                node.set_label(title.clone());
+                if !self.badges[i].is_empty() {
+                    node.set_description(self.badges[i].clone());
+                }
+                node.set_selected(i == self.cached_selected);
+                if self.enabled[i] {
+                    node.add_action(Action::Click);
+                } else {
+                    node.set_disabled();
+                }
+                let key = self.items[i].key.clone();
+                let rect = self.item_rect(bounds, i);
+                let mut item = sagui_core::tree::SemanticChild::new(key, rect, node);
+                item.current = i == self.cached_selected;
+                item
+            })
+            .collect()
+    }
+
+    #[cfg(feature = "a11y")]
+    fn on_child_action(
+        &mut self,
+        cx: &mut Cx<'_>,
+        key: &str,
+        action: sagui_core::accesskit::Action,
+    ) {
+        if action == sagui_core::accesskit::Action::Click
+            && let Some(i) = self.items.iter().position(|item| item.key == key)
+            && self.enabled[i]
+        {
+            self.selected.set(i);
+            cx.request_layout();
         }
     }
 

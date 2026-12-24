@@ -567,6 +567,7 @@ fn level_mark(cx: &mut PaintCx<'_>, c: Point, unit: f64, level: Level, color: Co
 }
 
 /// Carries the message to screen readers as one live region.
+#[cfg_attr(not(feature = "a11y"), allow(dead_code))]
 struct Announcement {
     text: String,
     level: Level,

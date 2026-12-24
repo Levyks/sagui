@@ -258,3 +258,48 @@ fn dialog_buttons_end_the_row_and_stack_when_they_do_not_fit() {
     let remove = ui.button("Remove").bounds();
     assert!(cancel.y1 <= remove.y0, "{cancel:?} {remove:?}");
 }
+
+#[test]
+fn tabs_that_do_not_fit_are_listed_by_the_overflow_button() {
+    let selected = signal(0usize);
+    let mut ui = TestApp::builder().size(260, 200).mount(move || {
+        let tabs: Vec<_> = ["General", "Network", "Security", "Advanced", "About"]
+            .into_iter()
+            .map(|name| tab_item(name, label("page")))
+            .collect();
+        tab_control(selected, tabs)
+    });
+    ui.button("More").click();
+    ui.pump_frame();
+    ui.by_role(sagui::core::accesskit::Role::MenuItem)
+        .name("About")
+        .click();
+    assert_eq!(selected.get(), 4);
+}
+
+#[test]
+fn tabs_draw_their_badge_and_close_only_on_the_close_square() {
+    let selected = signal(0usize);
+    let closed = signal(usize::MAX);
+    let ui_tabs = move || {
+        tab_control(
+            selected,
+            vec![
+                tab_item("Inbox", label("a")).badge("12"),
+                tab_item("Sent", label("b")),
+            ],
+        )
+        .on_close(move |i| closed.set(i))
+    };
+    let mut ui = TestApp::builder().size(500, 200).mount(ui_tabs);
+    assert!(ui.drawn_texts().contains(&"12"));
+    let tab = ui
+        .by_role(sagui::core::accesskit::Role::Tab)
+        .name("Sent")
+        .bounds();
+    // Just left of the close square still selects.
+    ui.click_at(Point::new(tab.x1 - 30.0, tab.center().y));
+    assert_eq!((selected.get(), closed.get()), (1, usize::MAX));
+    ui.click_at(Point::new(tab.x1 - 14.0, tab.center().y));
+    assert_eq!(closed.get(), 1);
+}
