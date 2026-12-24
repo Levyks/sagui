@@ -49,7 +49,8 @@ fn task_card(board: Board, task: u32, column: usize, action: &'static str) -> im
                     cx.announce(format!("{name} moved"));
                 }),
         ]
-        .gap(8),
+        .gap(8)
+        .align(Alignment::Center),
     )
     .padding(Insets::uniform(8.0))
     .accessible_label(name)
@@ -68,6 +69,8 @@ fn column(board: Board, index: usize, title: &'static str, action: &'static str)
         ),
     ]
     .gap(8)
+    // Room for the outline a drop draws around the column.
+    .padding(Insets::uniform(8.0))
     .test_id(title)
     // A column only takes tasks it does not have yet.
     .accept_drop(move |task: &Task| !tasks.get_untracked().contains(&task.0))

@@ -57,6 +57,11 @@ struct Core<T: 'static, K> {
     filter: Option<Predicate<T>>,
     matcher: Option<Matcher<T>>,
     text: String,
+    /// A longer text only removes matches, see [`Engine::set_narrowing`].
+    narrows: bool,
+    /// The last text searched and the slots it matched, while nothing else that
+    /// decides the matches has changed.
+    matched: Option<(String, Vec<u32>)>,
     disabled: Option<Predicate<T>>,
     group: Option<GroupOf<T>>,
     sorters: Rc<Vec<Sorter<T>>>,
@@ -118,6 +123,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
             filter: None,
             matcher: None,
             text: String::new(),
+            narrows: false,
+            matched: None,
             disabled: None,
             group: None,
             sorters: Rc::default(),
@@ -184,7 +191,30 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
     /// Begins loading a remote source. Does nothing for local items.
     pub fn start(&self) {
         if let Backend::Remote(driver) = &*self.backend {
-            driver.start();
+            driver.start(false);
+        }
+    }
+
+    /// [`start`](Self::start) for rows that are not on screen yet: a remote
+    /// source is asked at the first [`want`](Self::want), unless it preloads.
+    pub fn start_lazy(&self) {
+        if let Backend::Remote(driver) = &*self.backend {
+            driver.start(true);
+        }
+    }
+
+    /// The rows of a lazy engine are about to be shown. `now` sends text that
+    /// is still waiting for typing to pause.
+    pub fn want(&self, now: bool) {
+        if let Backend::Remote(driver) = &*self.backend {
+            driver.want(now);
+        }
+    }
+
+    /// Forgets search text a remote source was not sent yet.
+    pub fn cancel_text(&self) {
+        if let Backend::Remote(driver) = &*self.backend {
+            driver.cancel_text();
         }
     }
 
@@ -267,12 +297,26 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
     /// Hides local items the predicate rejects. Signals it reads are tracked.
     /// A remote source is never filtered.
     pub fn set_filter(&self, filter: Option<Predicate<T>>) {
-        self.refilter(|core| core.filter = filter);
+        self.refilter(|core| {
+            core.matched = None;
+            core.filter = filter;
+        });
     }
 
     /// How [`Engine::set_text`] matches local items.
     pub fn set_matcher(&self, matcher: Option<Matcher<T>>) {
-        self.refilter(|core| core.matcher = matcher);
+        self.refilter(|core| {
+            core.matched = None;
+            core.narrows = false;
+            core.matcher = matcher;
+        });
+    }
+
+    /// Says that the matcher looks for the text inside the item's, so that a
+    /// text extending the last one only has to look at what that one matched.
+    /// Not true of a rule in general. Call after [`set_matcher`](Self::set_matcher).
+    pub fn set_narrowing(&self) {
+        self.core.borrow_mut().narrows = true;
     }
 
     pub fn set_disabled(&self, disabled: Option<Predicate<T>>) {
@@ -372,6 +416,8 @@ impl<T: 'static, K: Clone + Eq + Hash> Core<T, K> {
             .source_epoch
             .is_some_and(|read| reactive::dependencies_changed_since(&source, read));
         self.source_epoch = Some(reactive::current_epoch());
+        // Any write to the items: what matched before says nothing now.
+        self.matched = None;
         local.with(|items| self.keys.assign(items, &*self.key, &mut self.changed))
     }
 
@@ -478,7 +524,11 @@ impl<T: 'static, K: Clone + Eq + Hash> Core<T, K> {
                 // New keys alone do not force a sort: the values decide.
                 let force = self.sorted_revision != self.sorters_revision;
                 self.sorted_revision = self.sorters_revision;
-                local.with(|items| self.sorted.sort(items, &sorters, force))
+                let moved = local.with(|items| self.sorted.sort(items, &sorters, force));
+                if moved {
+                    self.matched = None;
+                }
+                moved
             }
             _ => {
                 self.sorted_revision = 0;
@@ -493,6 +543,8 @@ impl<T: 'static, K: Clone + Eq + Hash> Core<T, K> {
         let (rows, groups) = match backend {
             Backend::Local(local) => local.with(|items| {
                 let search = self.matcher.as_ref().filter(|_| !self.text.is_empty());
+                // A filter reads what it likes, so it always sees every item.
+                let narrows = self.narrows && self.filter.is_none() && search.is_some();
                 let rows = if self.filter.is_none() && search.is_none() {
                     self.sorted.rows.clone()
                 } else {
@@ -501,8 +553,13 @@ impl<T: 'static, K: Clone + Eq + Hash> Core<T, K> {
                         self.filter.as_ref().is_none_or(|keep| keep(item))
                             && search.is_none_or(|matches| matches(item, &self.text))
                     };
-                    self.sorted.rows.iter().copied().filter(keep).collect()
+                    let from = match &self.matched {
+                        Some((text, rows)) if narrows && self.text.starts_with(text) => rows,
+                        _ => &self.sorted.rows,
+                    };
+                    from.iter().copied().filter(keep).collect()
                 };
+                self.matched = narrows.then(|| (self.text.clone(), rows.clone()));
                 match &self.group {
                     Some(label) => order::group(rows, &|slot| label(&items[slot])),
                     None => (rows, Vec::new()),

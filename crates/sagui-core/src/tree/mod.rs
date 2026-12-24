@@ -781,6 +781,9 @@ pub struct UiTree {
     long_press: Option<(Point, Option<web_time::Duration>)>,
     /// The node files hovering over the window would go to.
     file_target: Option<NodeId>,
+    /// Set once something asks for drag and drop.
+    dnd: Option<&'static drag::Driver>,
+    files: Option<Box<drag::Files>>,
     drop_ink: Option<Rect>,
     /// What screen readers were last told to say, and how many times they were told.
     #[cfg(feature = "a11y")]
@@ -947,6 +950,8 @@ impl UiTree {
             keep_pointer: false,
             long_press: None,
             file_target: None,
+            dnd: None,
+            files: None,
             drop_ink: None,
             #[cfg(feature = "a11y")]
             announcement: None,
@@ -1262,6 +1267,9 @@ impl UiTree {
                 return;
             };
             f(&mut node.props);
+            if let Some(driver) = node.props.drag.as_ref().and_then(|d| d.driver) {
+                self.dnd = Some(driver);
+            }
             let (_, _, _, deps) = node.props.eval_reactive();
             if node.props.enabled_prop.is_some() {
                 node.local_disabled = !node.props.cached_enabled;
@@ -1884,7 +1892,8 @@ impl UiTree {
         }
         let next = self.timers.tick(now);
         self.open_due_tooltip();
-        match self.tick_long_press(now) {
+        let held = self.dnd.filter(|_| self.long_press.is_some());
+        match held.and_then(|driver| (driver.long_press)(self, now)) {
             Some(at) => Some(next.map_or(at, |n| n.min(at))),
             None => next,
         }
