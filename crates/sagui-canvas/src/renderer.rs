@@ -20,6 +20,11 @@ use web_sys::{
 };
 
 thread_local! {
+    /// The family of the font given as bytes. Every copy of this module on a
+    /// page has its own, or two applications would take each other's.
+    static APP_FONT: String = format!("sagui-app-{}", (js_sys::Math::random() * 1e9) as u32);
+    /// Whether that family has its face.
+    static REGISTERED: Cell<bool> = const { Cell::new(false) };
     /// Fonts given as bytes that the browser has not parsed yet.
     static LOADING: Cell<usize> = const { Cell::new(0) };
     /// Asks the host for a frame.
@@ -35,8 +40,16 @@ fn stale() {
     }
 }
 
-/// Registers font bytes under [`css::APP_FONT`].
-pub(crate) fn load_font(bytes: &[u8]) {
+/// Registers the application's font bytes, once, and returns their family.
+pub(crate) fn load_font(bytes: &[u8]) -> String {
+    let family = APP_FONT.with(String::clone);
+    if !REGISTERED.replace(true) {
+        register(&family, bytes);
+    }
+    family
+}
+
+fn register(family: &str, bytes: &[u8]) {
     let Some(document) = web_sys::window().and_then(|w| w.document()) else {
         return;
     };
@@ -45,8 +58,7 @@ pub(crate) fn load_font(bytes: &[u8]) {
     let weights = FontFaceDescriptors::new();
     weights.set_weight("100 900");
     // The browser copies the bytes out of WebAssembly memory here.
-    let Ok(face) = FontFace::new_with_u8_array_and_descriptors(css::APP_FONT, bytes, &weights)
-    else {
+    let Ok(face) = FontFace::new_with_u8_array_and_descriptors(family, bytes, &weights) else {
         return;
     };
     let _ = document.fonts().add(&face);

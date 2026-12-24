@@ -64,7 +64,7 @@ fn with_text<R>(f: impl FnOnce(&mut Text) -> Option<R>) -> Option<R> {
         if text.is_none() {
             *text = Some(Text {
                 context: context_of(&new_canvas()?)?,
-                system: css::system_families(None, false),
+                system: css::system_families(None, None),
                 faces: Vec::new(),
                 generation: generation(),
             });
@@ -142,10 +142,8 @@ impl CanvasTextMeasurer {
     /// single static face is drawn as it is, so semibold and bold look like it. The bytes may load in the background: the renderer shows only
     /// the window colour until they are ready. The choice is shared by the whole page.
     pub fn new(family: Option<&str>, font_bytes: Option<&[u8]>) -> Self {
-        if let Some(bytes) = font_bytes {
-            crate::renderer::load_font(bytes);
-        }
-        let system = css::system_families(family, font_bytes.is_some());
+        let app_font = font_bytes.map(crate::renderer::load_font);
+        let system = css::system_families(family, app_font.as_deref());
         with_text(|text| {
             if text.system != system {
                 text.system = system;
