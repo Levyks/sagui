@@ -1056,6 +1056,11 @@ impl Widget for BusyIndicatorWidget {
         ReactiveInvalidation::PaintOnly
     }
 
+    // What the scrim hides from the pointer is out of reach by other ways too.
+    fn blocks_children(&self) -> bool {
+        self.cached_busy
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         let (next, deps) = reactive::track_reads(|| self.busy.eval());
         let changed = next != self.cached_busy;

@@ -629,7 +629,7 @@ fn panes(across: RwSignal<f64>, down: RwSignal<f64>) -> TestApp {
 fn splitters_keyboard() {
     let (across, down) = (signal(0.5), signal(0.5));
     let mut ui = panes(across, down);
-    tab_to(&mut ui, Role::Splitter, "");
+    tab_to(&mut ui, Role::Splitter, "Resize");
     key(&mut ui, Key::Right);
     assert!(across.get() > 0.5);
     key(&mut ui, Key::Tab);
@@ -641,11 +641,11 @@ fn splitters_keyboard() {
 fn splitters_accessibility() {
     let (across, down) = (signal(0.5), signal(0.5));
     let mut ui = panes(across, down);
-    // Splitters have no name of their own yet, so `named` is not asked.
-    act(&mut ui, Role::Splitter, "", Action::Increment);
+    named("splitters", &ui);
+    act(&mut ui, Role::Splitter, "Resize", Action::Increment);
     assert!(across.get() > 0.5);
-    act(&mut ui, Role::Splitter, "", Action::Decrement);
-    act(&mut ui, Role::Splitter, "", Action::Focus);
+    act(&mut ui, Role::Splitter, "Resize", Action::Decrement);
+    act(&mut ui, Role::Splitter, "Resize", Action::Focus);
     assert_eq!(focused(&ui).0, Role::Splitter);
 }
 
@@ -719,10 +719,12 @@ fn context_menu_keyboard() {
 }
 
 fn context_menu_accessibility() {
-    // Nothing offers `ShowContextMenu`: the menu is reached by the menu key.
-    let ui = area(&Log::default());
-    assert!(!get(&ui, Role::Button, "Area").supports_action(Action::ShowContextMenu));
+    let log = Log::default();
+    let mut ui = area(&log);
     named("context menu", &ui);
+    act(&mut ui, Role::Button, "Area", Action::ShowContextMenu);
+    act(&mut ui, Role::MenuItem, "Open", Action::Click);
+    assert_eq!(log.take(), ["open"]);
 }
 
 // popups and dialogs
@@ -873,7 +875,8 @@ fn tooltip_keyboard() {
     let mut ui = hinted();
     tab_to(&mut ui, Role::Button, "Hint");
     ui.advance_time(std::time::Duration::from_secs(2));
-    // Known gap: a tooltip waits for the pointer, not for the focus.
+    assert!(ui.drawn_texts().contains(&"What it does"));
+    key(&mut ui, Key::Escape);
     assert!(!ui.drawn_texts().contains(&"What it does"));
 }
 
@@ -915,9 +918,10 @@ fn toast_keyboard() {
     tab_to(&mut ui, Role::Button, "Close");
     key(&mut ui, Key::Enter);
     assert_eq!(announced(&ui).len(), 1, "{:?}", announced(&ui));
-    // Known gap, the same wherever the focused thing is removed: the focus goes
-    // nowhere, and the next Tab starts from the top.
+    // The focus is empty, and the next Tab goes on from where it was.
     assert_eq!(focused(&ui).0, Role::Window);
+    key(&mut ui, Key::Tab);
+    assert_ne!(focused(&ui).1, "Before", "started again from the top");
 }
 
 fn toast_accessibility() {
@@ -1587,6 +1591,525 @@ fn tree_accessibility() {
     assert_eq!(get(&ui, Role::TreeItem, "Two").is_selected(), Some(true));
 }
 
+// scrolling
+
+fn long() -> TestApp {
+    mount(|| {
+        let rows = (0..30)
+            .map(|n| label(format!("Line {n}")))
+            .collect::<Vec<_>>();
+        scroll_viewer(vstack(rows)).height(120.0)
+    })
+}
+
+fn scroll_keyboard() {
+    let mut ui = long();
+    key(&mut ui, Key::Tab);
+    key(&mut ui, Key::Tab);
+    assert_eq!(focused(&ui).0, Role::ScrollView);
+    assert!(ring_shown(&ui));
+    key(&mut ui, Key::End);
+    assert!(ui.drawn_texts().contains(&"Line 29"));
+    key(&mut ui, Key::Tab);
+    expect_focus(&ui, Role::Button, "After");
+}
+
+fn scroll_accessibility() {
+    let mut ui = long();
+    act(&mut ui, Role::ScrollView, "", Action::ScrollDown);
+    assert!(get(&ui, Role::ScrollView, "").scroll_y().unwrap() > 0.0);
+}
+
+// file dialog
+
+fn files(log: &Log) -> TestApp {
+    let log = log.clone();
+    mount(move || {
+        let (opened, cancelled) = (log.clone(), log.clone());
+        file_dialog_view(
+            "Open a file",
+            signal(String::from("C:/")),
+            signal(vec!["a.txt".to_owned(), "b.txt".to_owned()]),
+            signal(None),
+            move |_, chosen| opened.say(chosen.unwrap_or_default()),
+            move |_| cancelled.say("cancel"),
+        )
+    })
+}
+
+fn file_keyboard() {
+    let log = Log::default();
+    let mut ui = files(&log);
+    // The places come first, then the files.
+    let mut stops = Vec::new();
+    loop {
+        key(&mut ui, Key::Tab);
+        assert!(ring_shown(&ui), "no ring on {:?}", focused(&ui));
+        stops.push(focused(&ui).0);
+        if focused(&ui).1 == "Cancel" {
+            break;
+        }
+        assert!(stops.len() < 12, "{stops:?}");
+    }
+    shift(&mut ui, Key::Tab);
+    keys(&mut ui, &[Key::Down, Key::Down]);
+    tab_to(&mut ui, Role::Button, "Open");
+    key(&mut ui, Key::Enter);
+    assert_eq!(log.take(), ["b.txt"]);
+    tab_to(&mut ui, Role::Button, "Cancel");
+    key(&mut ui, Key::Enter);
+    assert_eq!(log.take(), ["cancel"]);
+    walk("file dialog", &mut files(&log));
+}
+
+fn file_accessibility() {
+    let log = Log::default();
+    let mut ui = files(&log);
+    act(&mut ui, Role::ListBoxOption, "b.txt", Action::Click);
+    act(&mut ui, Role::Button, "Open", Action::Click);
+    act(&mut ui, Role::Button, "Cancel", Action::Click);
+    assert_eq!(log.take(), ["b.txt", "cancel"]);
+}
+
+#[test]
+fn list_check_boxes_are_ticked_by_space_and_accessibility() {
+    let chosen = signal(std::collections::HashSet::<String>::new());
+    let view = move || {
+        mount(move || {
+            list(signal(rows()), |s| s.clone())
+                .format_label(String::clone)
+                .selected_many(chosen)
+                .checkboxes()
+                .frame_height(120.0)
+                .accessible_label("Rows")
+        })
+    };
+    let mut ui = view();
+    tab_to(&mut ui, Role::ListBox, "Rows");
+    keys(&mut ui, &[Key::Home, Key::Space, Key::Down, Key::Space]);
+    assert_eq!(chosen.get().len(), 2);
+    keys(&mut ui, &[Key::Down]);
+    assert_eq!(chosen.get().len(), 2, "moving alone ticks nothing");
+    keys(&mut ui, &[Key::Up, Key::Space]);
+    assert_eq!(chosen.get().len(), 1);
+
+    chosen.set(Default::default());
+    let mut ui = view();
+    act(&mut ui, Role::ListBoxOption, "One", Action::Click);
+    act(&mut ui, Role::ListBoxOption, "Three", Action::Click);
+    assert_eq!(chosen.get().len(), 2);
+    let ticked = get(&ui, Role::ListBoxOption, "One");
+    assert_eq!(ticked.is_selected(), Some(true));
+    act(&mut ui, Role::ListBoxOption, "One", Action::Click);
+    assert_eq!(chosen.get().len(), 1);
+}
+
+// ----- what is left of each control -------------------------------------------
+
+#[test]
+fn calendar_titles_lead_to_months_and_years_and_back() {
+    let date = signal(day(24));
+    let mut ui = month(date);
+    tab_to(&mut ui, Role::Button, "December 2026");
+    key(&mut ui, Key::Enter);
+    let march = get(&ui, Role::GridCell, "March");
+    assert!(march.supports_action(Action::Click));
+    tab_to(&mut ui, Role::Button, "2026");
+    key(&mut ui, Key::Enter);
+    act(&mut ui, Role::GridCell, "2027", Action::Click);
+    tab_to(&mut ui, Role::GridCell, "December");
+    keys(&mut ui, &[Key::Left, Key::Enter]);
+    find(&ui, Role::Grid, "November 2027");
+}
+
+#[derive(Clone, PartialEq)]
+struct Folder(String, Vec<Folder>);
+
+#[test]
+fn tree_branches_open_and_close_by_keys_and_accessibility() {
+    let open = signal(std::collections::HashSet::<String>::new());
+    let mut ui = mount(move || {
+        let leaf = Folder("Child".into(), vec![]);
+        tree(signal(vec![Folder("Parent".into(), vec![leaf])]), |f| {
+            f.0.clone()
+        })
+        .children(|f| &f.1)
+        .format_label(|f| f.0.clone())
+        .expanded(open)
+        .frame_height(120.0)
+    });
+    tab_to(&mut ui, Role::TreeItem, "Parent");
+    key(&mut ui, Key::Right);
+    assert!(open.get().contains("Parent"));
+    key(&mut ui, Key::Left);
+    assert!(open.get().is_empty());
+    act(&mut ui, Role::TreeItem, "Parent", Action::Expand);
+    find(&ui, Role::TreeItem, "Child");
+    act(&mut ui, Role::TreeItem, "Parent", Action::Collapse);
+    assert!(open.get().is_empty());
+}
+
+#[test]
+fn several_rows_are_chosen_by_keys_and_accessibility() {
+    let chosen = signal(std::collections::HashSet::<String>::new());
+    let mut ui = mount(move || {
+        list(signal(rows()), |s| s.clone())
+            .format_label(String::clone)
+            .selected_many(chosen)
+            .frame_height(120.0)
+            .accessible_label("Rows")
+    });
+    tab_to(&mut ui, Role::ListBox, "Rows");
+    key(&mut ui, Key::Home);
+    shift(&mut ui, Key::Down);
+    assert_eq!(chosen.get().len(), 2);
+    act(&mut ui, Role::ListBoxOption, "Three", Action::Click);
+    assert_eq!(chosen.get().len(), 3);
+
+    let chosen = signal(std::collections::HashSet::<String>::new());
+    let mut ui = mount(move || {
+        table(signal(rows()), |s| s.clone())
+            .columns([Column::text("Name", |s: &String| s)])
+            .selected_many(chosen)
+            .frame_height(160.0)
+            .accessible_label("Table")
+    });
+    tab_to(&mut ui, Role::Grid, "Table");
+    key(&mut ui, Key::Home);
+    shift(&mut ui, Key::Down);
+    assert_eq!(chosen.get().len(), 2);
+}
+
+#[test]
+fn tabs_that_do_not_fit_are_reached() {
+    let page = signal(0);
+    let many = move || {
+        TestApp::builder()
+            .size(260, 300)
+            .theme(theme())
+            .mount(move || {
+                let tabs = (0..12)
+                    .map(|n| tab_item(format!("Page {n}"), label("x")))
+                    .collect::<Vec<_>>();
+                tab_control(page, tabs).frame_height(120.0)
+            })
+    };
+    let mut ui = many();
+    key(&mut ui, Key::Tab);
+    key(&mut ui, Key::Left);
+    assert_eq!(page.get(), 11, "arrows reach every tab");
+    let mut ui = many();
+    act(&mut ui, Role::Button, "More", Action::Click);
+    act(&mut ui, Role::MenuItem, "Page 3", Action::Click);
+    assert_eq!(page.get(), 3);
+}
+
+#[test]
+fn a_time_and_a_text_box_are_cleared_without_a_pointer() {
+    let time = signal(Some(SimpleTime::new(9, 30)));
+    let text = signal(String::from("abc"));
+    let mut ui = mount(move || {
+        vstack((
+            time_input(time).accessible_label("At"),
+            text_box(text).clearable(true).accessible_label("Title"),
+        ))
+    });
+    tab_to(&mut ui, Role::SpinButton, "Hour");
+    key(&mut ui, Key::Delete);
+    assert_eq!(time.get(), None);
+    act(&mut ui, Role::Button, "Clear", Action::Click);
+    assert_eq!(text.get(), "");
+}
+
+#[test]
+fn the_navigation_pane_folds_by_keys() {
+    let mut ui = navigation(signal(0));
+    tab_to(&mut ui, Role::Link, "Home");
+    keys(&mut ui, &[Key::Home, Key::Up, Key::Enter]);
+    let node = get(&ui, Role::Button, "Toggle navigation");
+    assert_eq!(node.is_expanded(), Some(false));
+}
+
+#[test]
+fn a_colour_is_chosen_by_accessibility() {
+    let start = Color::rgb(30, 7, 30);
+    let color = signal(start);
+    let mut ui = coloured(color);
+    act(&mut ui, Role::ColorWell, "Tint", Action::Click);
+    act(&mut ui, Role::Slider, "Brightness", Action::Increment);
+    assert_ne!(color.get(), start);
+    let swatch = nodes(&ui)
+        .into_iter()
+        .find(|(_, n)| n.role() == Role::ListBoxOption)
+        .expect("no swatch");
+    let after_slider = color.get();
+    ui.perform_accessibility_action(ActionRequest {
+        action: Action::Click,
+        target_tree: TreeId::ROOT,
+        target_node: swatch.0,
+        data: None,
+    });
+    assert_ne!(color.get(), after_slider);
+}
+
+// ----- inside what floats -----------------------------------------------------
+
+/// Goes round inside an open popup or dialog: a ring at every stop, from top to
+/// bottom, and the same way back. Returns the names passed.
+#[track_caller]
+fn walk_inside(name: &str, ui: &mut TestApp) -> Vec<String> {
+    let stop = |ui: &TestApp| {
+        let id = ui.focused().expect("nothing focused");
+        (id, focused(ui), ui.bounds_of(id))
+    };
+    key(ui, Key::Tab);
+    assert!(ring_shown(ui), "{name}: no ring on {:?}", focused(ui));
+    let first = stop(ui);
+    let mut stops = vec![first.clone()];
+    loop {
+        key(ui, Key::Tab);
+        assert!(ring_shown(ui), "{name}: no ring on {:?}", focused(ui));
+        let next = stop(ui);
+        if next.0 == first.0 && next.1 == first.1 {
+            break;
+        }
+        assert!(
+            stops.len() < 60,
+            "{name}: Tab does not come round: {stops:?}"
+        );
+        stops.push(next);
+    }
+    // Once round at most one step up, from the last to the first.
+    let ups = (0..stops.len())
+        .filter(|&i| stops[(i + 1) % stops.len()].2.y0 < stops[i].2.y0 - 0.5)
+        .count();
+    assert!(ups <= 1, "{name}: Tab does not go down the page: {stops:?}");
+    for before in stops.iter().rev() {
+        shift(ui, Key::Tab);
+        assert_eq!(focused(ui), before.1, "{name}: Shift+Tab");
+    }
+    stops.into_iter().map(|s| s.1.1).collect()
+}
+
+#[test]
+fn tab_order_and_ring_inside_a_dialog() {
+    let (open, log) = (signal(false), Log::default());
+    let mut ui = asked(open, &log);
+    tab_to(&mut ui, Role::Button, "Ask");
+    key(&mut ui, Key::Enter);
+    let names = walk_inside("dialog", &mut ui);
+    assert!(names.contains(&"Yes".into()) && !names.contains(&"Before".into()));
+}
+
+#[test]
+fn tab_order_and_ring_inside_a_popup() {
+    let open = signal(false);
+    let mut ui = mount(move || {
+        popup(
+            open,
+            button("Anchor").on_click(move || open.set(true)),
+            || vstack((button("First"), button("Second"))),
+        )
+    });
+    tab_to(&mut ui, Role::Button, "Anchor");
+    key(&mut ui, Key::Enter);
+    for name in ["First", "Second"] {
+        key(&mut ui, Key::Tab);
+        assert!(ring_shown(&ui));
+        expect_focus(&ui, Role::Button, name);
+    }
+    shift(&mut ui, Key::Tab);
+    expect_focus(&ui, Role::Button, "First");
+}
+
+#[test]
+fn the_palette_keeps_one_field_and_moves_by_arrows() {
+    let (log, open) = (Log::default(), signal(false));
+    let mut ui = palette(&log, open);
+    tab_to(&mut ui, Role::Button, "Commands");
+    key(&mut ui, Key::Enter);
+    let field = ui.focused();
+    assert!(ring_shown(&ui));
+    // One field: the arrows move through the commands, Tab stays on it.
+    key(&mut ui, Key::Down);
+    key(&mut ui, Key::Tab);
+    assert_eq!(ui.focused(), field);
+    shift(&mut ui, Key::Tab);
+    assert_eq!(ui.focused(), field);
+}
+
+#[test]
+fn tab_order_and_ring_inside_the_colour_popup() {
+    let mut ui = coloured(signal(Color::rgb(30, 7, 30)));
+    tab_to(&mut ui, Role::ColorWell, "Tint");
+    key(&mut ui, Key::Enter);
+    // The square has the focus on opening, then down the popup.
+    let mut inside = vec![focused(&ui)];
+    for _ in 0..3 {
+        key(&mut ui, Key::Tab);
+        assert!(ring_shown(&ui), "no ring on {:?}", focused(&ui));
+        inside.push(focused(&ui));
+    }
+    assert_eq!(
+        inside.iter().map(|s| s.0).collect::<Vec<_>>(),
+        [
+            Role::Group,
+            Role::Slider,
+            Role::TextInput,
+            Role::ListBoxOption
+        ],
+        "{inside:?}"
+    );
+    for before in inside[..3].iter().rev() {
+        shift(&mut ui, Key::Tab);
+        assert_eq!(focused(&ui), *before);
+    }
+    key(&mut ui, Key::Escape);
+    expect_focus(&ui, Role::ColorWell, "Tint");
+    // Past the end it closes and goes on after the well.
+    key(&mut ui, Key::Enter);
+    keys(&mut ui, &[Key::Tab; 4]);
+    expect_focus(&ui, Role::Button, "After");
+    assert!(!ui.has_open_popups());
+}
+
+// ----- off --------------------------------------------------------------------
+
+/// Every control that can be turned off, off.
+fn disabled_controls() -> Vec<(&'static str, TestApp)> {
+    let text = signal(String::from("abc"));
+    let texts = || vec!["One".to_owned(), "Two".to_owned()];
+    macro_rules! off {
+        ($($name:literal: $view:expr,)+) => {
+            vec![$(($name, mount(move || $view))),+]
+        };
+    }
+    off![
+        "button": button("Go").enabled(false),
+        "icon_button": icon_button(DASH, "Dash").enabled(false),
+        "repeat_button": repeat_button("Again").enabled(false),
+        "toggle_button": toggle_button("Bold", signal(false)).enabled(false),
+        "button_group": button_group((button("Left"),)).enabled(false),
+        "split_button": split_button("Save", |_| {}, vec![]).enabled(false),
+        "drop_down_button": drop_down_button("Menu", vec![]).enabled(false),
+        "checkbox": checkbox("Check", signal(false)).enabled(false),
+        "radio_group": radio_group([1, 2], signal(1)).enabled(false),
+        "radio_button": radio_button("Alone", 7, signal(1)).enabled(false),
+        "toggle_switch": toggle_switch("Switch", signal(false)).enabled(false),
+        "slider": slider(signal(1.0), 0.0, 9.0).enabled(false),
+        "range_slider": range_slider(signal((1.0, 2.0)), 0.0, 9.0).enabled(false),
+        "segmented": segmented([1, 2], signal(1)).enabled(false),
+        "breadcrumbs": breadcrumbs(vec![crumb("Home").on_click(|| {}), crumb("Here")])
+            .enabled(false),
+        "expander": expander("Details", signal(false), button("Inside")).enabled(false),
+        "hsplitter": hsplitter(signal(0.5), label("a"), label("b"))
+            .frame_height(60.0)
+            .enabled(false),
+        "menu_bar": menu_bar(vec![("File", vec![])]).enabled(false),
+        "context_menu": context_menu(button("Area"), vec![]).enabled(false),
+        "navigation_view": navigation_view(signal(0), vec![nav_item("Home", button("Page"))])
+            .frame_height(200.0)
+            .enabled(false),
+        "tab_control": tab_control(signal(0), vec![tab_item("One", button("Page"))])
+            .frame_height(90.0)
+            .enabled(false),
+        "numeric_up_down": numeric_up_down(signal(1)).enabled(false),
+        "text_box": text_box(text).clearable(true).enabled(false),
+        "password_box": password_box(text).enabled(false),
+        "multi_line_text_box": multi_line_text_box(text).frame_height(60.0).enabled(false),
+        "form": form((text_box(text), submit_button("Send"))).enabled(false),
+        "select": select(signal(texts()), |s| s.clone()).enabled(false),
+        "color_picker": color_picker(signal(Color::rgb(1, 2, 3))).enabled(false),
+        "calendar": calendar(signal(day(24))).enabled(false),
+        "date_picker": date_picker(signal(day(24))).enabled(false),
+        "date_range_picker": date_range_picker(signal(None)).enabled(false),
+        "time_input": time_input(signal(None::<SimpleTime>)).enabled(false),
+        "list": list(signal(texts()), |s| s.clone())
+            .format_label(String::clone)
+            .frame_height(90.0)
+            .enabled(false),
+        "list with check boxes": list(signal(texts()), |s| s.clone())
+            .format_label(String::clone)
+            .selected_many(signal(std::collections::HashSet::<String>::new()))
+            .checkboxes()
+            .frame_height(90.0)
+            .enabled(false),
+        "virtual_grid": virtual_grid(100usize, 200.0, 40.0, |i| label(format!("Cell {i}")))
+            .frame_height(90.0)
+            .enabled(false),
+        "drop_zone": drop_zone(button("Drop")).enabled(false),
+        "vsplitter": vsplitter(signal(0.5), label("a"), label("b"))
+            .frame_height(60.0)
+            .enabled(false),
+        "popup": popup(signal(false), button("Anchor"), || button("First")).enabled(false),
+        "tooltip": tooltip(button("Hint"), "What it does").enabled(false),
+        "keyed_tabs": keyed_tabs(
+            signal(texts()),
+            signal(None),
+            |s| s.clone(),
+            |s| s.clone(),
+            |s| label(s.clone()),
+        )
+        .on_close(|_| {})
+        .frame_height(90.0)
+        .enabled(false),
+        "localized_button": localized_button(sagui::core::localization::Message::Close)
+            .enabled(false),
+        "virtual_list": virtual_list(100usize, |i| label(format!("Line {i}")))
+            .frame_height(90.0)
+            .enabled(false),
+        "table": table(signal(texts()), |s| s.clone())
+            .columns([Column::text("Name", |s: &String| s)])
+            .frame_height(120.0)
+            .enabled(false),
+        "tree": tree(signal(texts()), |s| s.clone())
+            .format_label(String::clone)
+            .frame_height(90.0)
+            .enabled(false),
+        "empty_state": empty_state("Nothing").action(button("Add")).enabled(false),
+        "tool_bar": tool_bar((button("Cut"),)).enabled(false),
+        "card": card(button("Card")).enabled(false),
+        "group_box": group_box("Group", button("Boxed")).enabled(false),
+        "scroll_viewer": scroll_viewer(vstack((label("a"), label("b"))))
+            .enabled(false)
+            .frame_height(20.0),
+    ]
+}
+
+#[test]
+fn a_control_that_is_off_takes_nothing_and_says_so() {
+    let mut wrong = Vec::new();
+    for (name, mut ui) in disabled_controls() {
+        key(&mut ui, Key::Tab);
+        key(&mut ui, Key::Tab);
+        if focused(&ui).1 != "After" {
+            wrong.push(format!("{name}: Tab stops at {:?}", focused(&ui)));
+        }
+        for (_, node) in nodes(&ui) {
+            let mine = !matches!(node.label(), Some("Before" | "After"));
+            let acts = [
+                Action::Click,
+                Action::Focus,
+                Action::Increment,
+                Action::Decrement,
+                Action::SetValue,
+                Action::Expand,
+                Action::CustomAction,
+            ]
+            .into_iter()
+            .any(|a| node.supports_action(a));
+            if mine && acts && !node.is_disabled() {
+                wrong.push(format!(
+                    "{name}: {:?} {:?} looks usable",
+                    node.role(),
+                    node.label()
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 macro_rules! table_of_controls {
     ($($keyboard:ident, $accessibility:ident: $($covers:literal)+;)+) => {
         fn controls() -> Vec<Control> {
@@ -1647,18 +2170,12 @@ table_of_controls! {
     virtual_keyboard, virtual_accessibility: "virtual_list" "virtual_grid";
     table_keyboard, table_accessibility: "table";
     tree_keyboard, tree_accessibility: "tree";
+    scroll_keyboard, scroll_accessibility: "scroll_viewer";
+    file_keyboard, file_accessibility: "file_dialog_view";
 }
 
 /// Exported functions that have no row, and why.
 const NOT_DRIVEN: &[(&str, &str)] = &[
-    ("combo_box", "being removed"),
-    ("list_box", "being removed"),
-    ("grid_view", "being removed"),
-    ("tree_view", "being removed"),
-    (
-        "file_dialog_view",
-        "made of list_box until that is replaced",
-    ),
     ("select_of", "select with its parts filled in"),
     ("table_state", "state, not a view"),
     ("scroll_handle", "state, not a view"),
@@ -1668,10 +2185,6 @@ const NOT_DRIVEN: &[(&str, &str)] = &[
     ("tool_bar_host", "tool_bar placed above a page"),
     ("hsplitter_lengths", "hsplitter measured in DIPs"),
     ("vsplitter_lengths", "vsplitter measured in DIPs"),
-    (
-        "scroll_viewer",
-        "gap: no key scrolls it and it offers no action",
-    ),
     ("canvas", "places views"),
     ("custom_paint", "the application's own drawing"),
     ("window_drag_area", "moving the window is the system's job"),

@@ -30,6 +30,8 @@ pub(crate) trait PaneReorder {
     fn paint(&self, rows: &VirtualRows, cx: &mut PaintCx<'_>);
     fn unsettled(&self) -> bool;
     fn settle(&mut self, model: &mut dyn ListModel, rows: &mut VirtualRows, cx: &mut Cx<'_>);
+    #[cfg(feature = "a11y")]
+    fn offer(&self, node: &mut sagui_core::accesskit::Node);
 }
 
 /// Makes it. Only `on_reorder` names it, so other lists link no drag and drop.
@@ -151,6 +153,13 @@ macro_rules! pane {
 impl<T: 'static, K: Clone + Eq + Hash + 'static> PaneReorder for ListReorder<T, K> {
     fn localize(&mut self, localization: &Localization) {
         self.drag.localize(localization);
+    }
+
+    #[cfg(feature = "a11y")]
+    fn offer(&self, node: &mut sagui_core::accesskit::Node) {
+        if self.any_view || self.engine.in_source_order() {
+            self.drag.offer(node, false);
+        }
     }
 
     fn sync(&mut self, model: &mut dyn ListModel, rows: &mut VirtualRows) {
