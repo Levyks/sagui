@@ -1193,3 +1193,15 @@ fn a_column_that_is_not_resizable_keeps_its_width() {
     assert_eq!(state.width("Customer"), None);
     assert_eq!(header(&mut ui, "Customer").width(), edge.width());
 }
+
+#[test]
+fn a_column_that_is_not_sortable_ignores_a_header_click() {
+    let state = table_state();
+    let mut ui = TestApp::builder().size(600, 300).mount(|| {
+        table(orders(3), |o: &Order| o.id)
+            .columns([customer().sortable(false), city()])
+            .state(state)
+    });
+    ui.by_role(Role::ColumnHeader).name("Customer").click();
+    assert!(state.sort().is_empty());
+}
