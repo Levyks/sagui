@@ -100,6 +100,8 @@ pub struct Host {
     tap: Option<Point>,
     show_keyboard: bool,
     reveal: bool,
+    /// A widget moves by itself, such as a spinner.
+    ticking: bool,
     closing: bool,
     field: Option<(NodeId, TextInputKind)>,
     field_changes: u8,
@@ -172,6 +174,7 @@ impl Host {
             tap: None,
             show_keyboard: false,
             reveal: false,
+            ticking: false,
             closing: false,
             field: None,
             field_changes: 0,
@@ -241,7 +244,7 @@ impl Host {
     pub fn frame(&mut self, now: Duration, width: f64, height: f64, scale: f64) -> &[u32] {
         self.now = now;
         self.touch.tick(&mut self.tree, now);
-        self.tree.tick_animations(now);
+        self.ticking = self.tree.tick_animations(now);
         self.tree.set_dpi_scale(scale);
         let size = Size::new(width / scale, height / scale);
         // The keyboard opened over the field, or a tap opened it.
@@ -262,7 +265,7 @@ impl Host {
 
     /// Whether the last frame must be followed by another.
     fn moving(&self) -> bool {
-        self.touch.is_flinging() || self.tree.is_animating()
+        self.ticking || self.touch.is_flinging() || self.tree.is_animating()
     }
 
     fn typing(&self) -> Option<(NodeId, TextInputKind)> {
@@ -457,7 +460,7 @@ mod tests {
     use sagui_core::platform::MemoryClipboard;
     use sagui_core::reactive::{RwSignal, signal};
     use sagui_core::tree::View;
-    use sagui_widgets::{button, text_box, vstack};
+    use sagui_widgets::{button, progress_ring, text_box, vstack};
     use std::cell::Cell;
     use std::rc::Rc;
 
@@ -495,6 +498,19 @@ mod tests {
         let at = host.tree.center_of(host.tree.focused().unwrap()).unwrap();
         host.tree.set_focus(None);
         (host, text, at)
+    }
+
+    #[test]
+    fn a_spinner_keeps_asking_for_frames() {
+        let mut host = host(|| progress_ring().size(24.0));
+        for frame in 1..6 {
+            host.frame(ms(frame * 16), 400.0, 800.0, 1.0);
+            assert_ne!(
+                host.state(ms(frame * 16)).0 & State::REDRAW,
+                0,
+                "frame {frame}"
+            );
+        }
     }
 
     #[test]
