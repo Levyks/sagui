@@ -1,0 +1,146 @@
+//! Behaviour of menus, tooltips, splitters, scrollbars and containers.
+#![cfg(feature = "headless")]
+
+use sagui::core::render::RenderCommand;
+use sagui::headless::TestApp;
+use sagui::prelude::*;
+use std::time::Duration;
+
+const NUDGE: sagui::core::geometry::Vec2 = sagui::core::geometry::Vec2::new(2.0, 2.0);
+
+/// The fills and their corner radius, ignoring pills and circles.
+fn rounded_fills(ui: &TestApp) -> Vec<(Rect, f64, Option<Color>)> {
+    ui.commands()
+        .iter()
+        .filter_map(|c| match c {
+            RenderCommand::FillRoundedRect { rect, brush } => Some((
+                rect.rect(),
+                rect.radii().top_left,
+                Some(brush.primary_color()),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+fn text_origin(ui: &TestApp, wanted: &str) -> Option<(Point, Color)> {
+    ui.commands().iter().find_map(|c| match c {
+        RenderCommand::DrawText {
+            text,
+            origin,
+            color,
+            ..
+        } if text == wanted => Some((*origin, *color)),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_hovered_menu_row_keeps_its_text_colour_on_the_hover_fill() {
+    let theme = Theme::indigo();
+    let mut ui = TestApp::builder()
+        .size(400, 300)
+        .theme(theme)
+        .mount(|| menu_bar(vec![("File", vec![MenuItem::action("Open", |_| {})])]));
+    let (file, _) = text_origin(&ui, "File").unwrap();
+    ui.click_at(file + NUDGE);
+    let (open, _) = text_origin(&ui, "Open").unwrap();
+    ui.move_to(open + NUDGE);
+    let (_, color) = text_origin(&ui, "Open").unwrap();
+    assert_eq!(color, theme.colors.text);
+    assert!(
+        rounded_fills(&ui)
+            .iter()
+            .any(|f| f.2 == Some(theme.colors.hover)),
+        "no hover fill"
+    );
+}
+
+#[test]
+fn a_menu_item_made_from_an_action_names_its_keys_plainly() {
+    let mut ui = TestApp::builder().size(400, 300).mount(|| {
+        let save = action("Save")
+            .shortcut(KeyChord::new(Key::Char('s'), Modifiers::CTRL | Modifiers::SHIFT))
+            .run(|| {});
+        menu_bar(vec![("File", vec![sagui::widgets::menu::menu_item(save)])])
+    });
+    let (file, _) = text_origin(&ui, "File").unwrap();
+    ui.click_at(file + NUDGE);
+    assert!(text_origin(&ui, "Ctrl+Shift+S").is_some(), "{:?}", ui.drawn_texts());
+}
+
+#[test]
+fn a_tooltip_appears_after_the_delay_without_more_pointer_movement() {
+    let mut ui = TestApp::builder()
+        .size(400, 300)
+        .mount(|| vstack((tooltip(button("Target"), "Helpful"),)).padding(Insets::uniform(20.0)));
+    let (target, _) = text_origin(&ui, "Target").unwrap();
+    ui.move_to(target + NUDGE);
+    ui.advance_time(Duration::from_millis(300));
+    assert!(!ui.has_open_popups(), "shown before the delay");
+    ui.advance_time(Duration::from_millis(300));
+    assert!(ui.has_open_popups(), "not shown after the delay");
+}
+
+#[test]
+fn a_splitter_is_one_dip_wide_but_easy_to_grab() {
+    let ratio = signal(0.5);
+    let mut ui = TestApp::builder().size(401, 200).mount(|| {
+        hsplitter(
+            ratio,
+            border(label("L")).test_id("left"),
+            border(label("R")).test_id("right"),
+        )
+    });
+    assert_eq!(ui.by_test_id("left").bounds().width(), 200.0);
+    assert_eq!(ui.by_test_id("right").bounds().x0, 201.0);
+    // Three DIPs away from the line, over a pane, still grabs it.
+    ui.drag(Point::new(203.0, 100.0), Point::new(283.0, 100.0));
+    assert!(ratio.get() > 0.65, "{}", ratio.get());
+}
+
+#[test]
+fn a_resting_scrollbar_thumb_is_thin_and_thickens_under_the_pointer() {
+    let theme = Theme::indigo();
+    let mut ui = TestApp::builder().size(200, 100).theme(theme).mount(|| {
+        scroll_viewer(vstack(
+            (0..40).map(|i| label(format!("row {i}"))).collect::<Vec<_>>(),
+        ))
+    });
+    let thumb = |ui: &TestApp| {
+        rounded_fills(ui)
+            .into_iter()
+            .find(|f| f.2 == Some(theme.colors.scrollbar))
+            .unwrap()
+            .0
+    };
+    assert_eq!(thumb(&ui).width(), 4.0);
+    ui.move_to(Point::new(196.0, 50.0));
+    assert_eq!(thumb(&ui).width(), 8.0);
+}
+
+#[test]
+fn square_corners_reach_cards_menus_expanders_and_tabs() {
+    let open = signal(true);
+    let page = signal(0);
+    let mut ui = TestApp::builder()
+        .size(400, 500)
+        .theme(Theme::indigo().radius(0.0))
+        .mount(move || {
+            vstack((
+                menu_bar(vec![("File", vec![MenuItem::action("Open", |_| {})])]),
+                card(label("card")),
+                group_box("Group", label("inside")),
+                expander("More", open, label("body")),
+                tab_control(page, vec![tab_item("One", label("page"))]).style(TabStyle::Card),
+            ))
+        });
+    let (file, _) = text_origin(&ui, "File").unwrap();
+    ui.click_at(file + NUDGE);
+    // Shadow layers are translucent and stay soft.
+    let round: Vec<_> = rounded_fills(&ui)
+        .into_iter()
+        .filter(|f| f.1 > 0.0 && f.2.is_some_and(|c| c.a == 255))
+        .collect();
+    assert!(round.is_empty(), "{round:?}");
+}
