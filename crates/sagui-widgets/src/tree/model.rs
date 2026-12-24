@@ -2,7 +2,7 @@
 //! filter and the open branches leave on screen. Nothing here knows the item or
 //! key types.
 
-use super::{CheckBehavior, CheckState};
+use super::{CheckBehavior, CheckState, items::Emit};
 use crate::text_fold::fold;
 use sagui_core::render::Icon;
 use std::collections::HashMap;
@@ -95,9 +95,8 @@ pub(super) struct Entry {
     pub lazy: bool,
     pub loading: bool,
     pub failed: bool,
-    pub note: Option<Note>,
-    /// What the load would become once the children are in: see `close`.
-    pending_note: Option<Note>,
+    /// Boxed: few entries are state rows, and every entry is walked over.
+    pub note: Option<Box<Note>>,
     /// Accepted by the filter.
     pub matched: bool,
     /// Matched, above a match, or inside a match that has none below it.
@@ -131,7 +130,6 @@ impl Entry {
             loading: false,
             failed: false,
             note: None,
-            pending_note: None,
             matched: false,
             shown: true,
             child_shown: false,
@@ -151,6 +149,8 @@ pub(super) struct Model {
     pub flat: Vec<usize>,
     /// Rows that have a line between groups above them.
     pub dividers: Vec<usize>,
+    /// The state rows of branches still open in the walk.
+    pending: Vec<(usize, Note)>,
     /// Folded search text, empty when there is none.
     pub text: String,
 }
@@ -172,12 +172,14 @@ impl Model {
         entry.loading = matches!(item.load, LoadState::Pending);
         entry.failed = matches!(item.load, LoadState::Failed(_));
         if item.lazy {
-            entry.pending_note = match item.load {
+            let note = match item.load {
                 LoadState::None => None,
                 LoadState::Pending => Some(Note::Loading),
                 LoadState::Failed(message) => Some(Note::Failed(message)),
                 LoadState::Ready => Some(Note::Empty),
             };
+            let at = self.entries.len();
+            self.pending.extend(note.map(|note| (at, note)));
         }
         #[cfg(feature = "a11y")]
         {
@@ -188,11 +190,15 @@ impl Model {
 
     /// Ends the subtree of `index`. Returns whether it added a note row.
     pub fn close(&mut self, index: usize) -> bool {
-        let note = self.entries[index].pending_note.take();
+        // Inner branches close first, so this one's note is the last, if any.
+        let note = self
+            .pending
+            .pop_if(|(at, _)| *at == index)
+            .map(|(_, note)| note);
         let added = note.is_some();
         if let Some(note) = note {
             let mut entry = Entry::new(Some(index), self.entries[index].depth + 1);
-            entry.note = Some(note);
+            entry.note = Some(Box::new(note));
             entry.end = self.entries.len() + 1;
             #[cfg(feature = "a11y")]
             {
@@ -323,6 +329,43 @@ impl Model {
                 self.entries[parent].counts.on += counts.on;
                 self.entries[parent].counts.off += counts.off;
             }
+        }
+    }
+
+    /// Checks or unchecks `i` as a click on its box does, and reports every
+    /// rule and mark that changes.
+    pub fn gesture(&mut self, i: usize, on: bool, behavior: CheckBehavior, emit: &mut Emit<'_>) {
+        let value = if on {
+            CheckState::Checked
+        } else {
+            CheckState::Unchecked
+        };
+        let (end, before) = (self.entries[i].end, self.entries[i].counts);
+        if behavior == CheckBehavior::Independent {
+            emit(i, Some(Some(on)), Some(value));
+            let e = &mut self.entries[i];
+            e.mark = value;
+            if e.leaf {
+                e.counts = before.uniform(on);
+                self.propagate(i, before, None);
+            }
+            return;
+        }
+        // A parent gesture supersedes old descendant exceptions, even under
+        // collapsed branches. Disabled branches remain untouched.
+        for j in i..end {
+            let e = &mut self.entries[j];
+            if !e.enabled {
+                continue;
+            }
+            e.counts = e.counts.uniform(on);
+            e.mark = value;
+            emit(j, Some((j == i).then_some(on)), Some(value));
+        }
+        let mut above = Vec::new();
+        self.propagate(i, before, Some(&mut above));
+        for (j, mark) in above {
+            emit(j, None, Some(mark));
         }
     }
 
