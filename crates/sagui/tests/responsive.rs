@@ -156,7 +156,8 @@ fn contrary() -> impl View {
 
 #[test]
 fn content_that_depends_on_the_band_does_not_loop() {
-    let cases: [(&str, fn() -> AnyView); 6] = [
+    type Case = (&'static str, fn() -> AnyView);
+    let cases: [Case; 6] = [
         ("root", || contrary().boxed()),
         ("column", || {
             col![contrary()].align(Alignment::Start).boxed()
@@ -301,7 +302,7 @@ fn a_splitter_pane_builds_only_the_band_it_shows() {
     let ui = &mut app(1000, move || {
         hsplitter(signal(0.5), two_bands(view), text("side"))
     });
-    assert!(painted(&ui, "narrow"));
+    assert!(painted(ui, "narrow"));
     assert_eq!((builds.0.get(), builds.1.get()), (1, 0));
 }
 
