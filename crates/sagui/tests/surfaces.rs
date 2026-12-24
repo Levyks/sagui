@@ -549,3 +549,82 @@ mod shortcut_names {
         assert!(ui.drawn_texts().contains(&"Strg+Umschalt+S"));
     }
 }
+
+#[test]
+fn the_navigation_pane_is_one_tab_stop_driven_by_arrows_and_letters() {
+    let page = signal(0usize);
+    let mut ui = TestApp::builder().size(500, 300).mount(move || {
+        vstack((
+            navigation_view(
+                page,
+                vec![
+                    nav_item("Home", button("inside")),
+                    nav_item("Alarms", label("alarms")),
+                    nav_item("Off", label("off")).enabled(false),
+                    nav_item("Settings", label("settings")),
+                ],
+            )
+            .frame_height(240.0),
+            button("after"),
+        ))
+    });
+    let press = |ui: &mut TestApp, key: Key| ui.press_key(key, Modifiers::empty());
+    press(&mut ui, Key::Tab);
+    press(&mut ui, Key::Down);
+    assert_eq!(page.get(), 0, "moving does not open");
+    press(&mut ui, Key::Enter);
+    assert_eq!(page.get(), 1);
+    press(&mut ui, Key::Down);
+    press(&mut ui, Key::Space);
+    assert_eq!(page.get(), 3, "skips the disabled one");
+    press(&mut ui, Key::Home);
+    press(&mut ui, Key::Enter);
+    assert_eq!(page.get(), 0);
+    press(&mut ui, Key::End);
+    press(&mut ui, Key::Enter);
+    assert_eq!(page.get(), 3);
+    press(&mut ui, Key::Char('a'));
+    press(&mut ui, Key::Enter);
+    assert_eq!(page.get(), 1);
+    // One stop: the next Tab has left the pane.
+    press(&mut ui, Key::Tab);
+    press(&mut ui, Key::Down);
+    press(&mut ui, Key::Enter);
+    assert_eq!(page.get(), 1);
+    use sagui::core::accesskit::Role;
+    ui.by_role(Role::Button)
+        .name("Toggle navigation")
+        .expect_visible();
+    ui.by_role(Role::Link).name("Settings").click();
+    assert_eq!(page.get(), 3);
+}
+
+#[test]
+fn a_splitter_says_where_it_is_and_moves_on_request() {
+    let ratio = signal(0.5);
+    let mut ui = TestApp::builder()
+        .size(401, 100)
+        .mount(move || hsplitter(ratio, label("L"), label("R")));
+    let divider = |ui: &TestApp| {
+        let tree = ui.accessibility_tree();
+        let (_, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == sagui::core::accesskit::Role::Splitter)
+            .expect("no splitter")
+            .clone();
+        (
+            node.numeric_value(),
+            node.min_numeric_value(),
+            node.max_numeric_value(),
+        )
+    };
+    assert_eq!(divider(&ui), (Some(200.0), Some(60.0), Some(340.0)));
+    ui.by_role(sagui::core::accesskit::Role::Splitter)
+        .perform(sagui::core::accesskit::Action::Increment);
+    assert_eq!(divider(&ui).0, Some(216.0));
+    ui.press_key(Key::Tab, Modifiers::empty());
+    ui.press_key(Key::Left, Modifiers::empty());
+    assert_eq!(divider(&ui).0, Some(200.0));
+    ui.assert_accessible();
+}

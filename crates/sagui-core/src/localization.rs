@@ -61,10 +61,12 @@ pub enum Message {
     KeyPageUp,
     /// The Page Down key as written in a shortcut.
     KeyPageDown,
+    /// Names the button that folds and unfolds a navigation pane.
+    ToggleNavigation,
 }
 
 impl Message {
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 36] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -100,6 +102,7 @@ impl Message {
         Self::KeyEscape,
         Self::KeyPageUp,
         Self::KeyPageDown,
+        Self::ToggleNavigation,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -129,6 +132,7 @@ impl Message {
             Self::KeyEscape => Some("Esc"),
             Self::KeyPageUp => Some("PgUp"),
             Self::KeyPageDown => Some("PgDn"),
+            Self::ToggleNavigation => Some("Toggle navigation"),
             _ => None,
         }
     }
@@ -386,6 +390,7 @@ pub mod packs {
                 (Required, "This field is required"),
                 (Close, "Close"),
                 (MoreItems, "More"),
+                (ToggleNavigation, "Toggle navigation"),
                 (PasswordShow, "Show"),
                 (PasswordHide, "Hide"),
                 (FileHome, "Home"),
@@ -456,6 +461,7 @@ pub mod packs {
                 (Required, "Este campo é obrigatório"),
                 (Close, "Fechar"),
                 (MoreItems, "Mais"),
+                (ToggleNavigation, "Alternar navegação"),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Início"),
@@ -530,6 +536,7 @@ pub mod packs {
                 (KeyPageUp, "RePág"),
                 (KeyPageDown, "AvPág"),
                 (MoreItems, "Más"),
+                (ToggleNavigation, "Mostrar u ocultar navegación"),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Inicio"),
@@ -589,6 +596,7 @@ pub mod packs {
                 (Required, "此字段为必填项"),
                 (Close, "关闭"),
                 (MoreItems, "更多"),
+                (ToggleNavigation, "切换导航"),
                 (PasswordShow, "显示"),
                 (PasswordHide, "隐藏"),
                 (FileHome, "主目录"),
@@ -664,6 +672,7 @@ pub mod packs {
                 (KeyPageUp, "Bild auf"),
                 (KeyPageDown, "Bild ab"),
                 (MoreItems, "Mehr"),
+                (ToggleNavigation, "Navigation ein- oder ausblenden"),
                 (PasswordShow, "Anzeigen"),
                 (PasswordHide, "Ausblenden"),
                 (FileHome, "Persönlicher Ordner"),
@@ -739,6 +748,7 @@ pub mod packs {
                 (KeyPageUp, "Pg préc"),
                 (KeyPageDown, "Pg suiv"),
                 (MoreItems, "Plus"),
+                (ToggleNavigation, "Afficher ou masquer la navigation"),
                 (PasswordShow, "Afficher"),
                 (PasswordHide, "Masquer"),
                 (FileHome, "Dossier personnel"),
@@ -798,6 +808,7 @@ pub mod packs {
                 (Required, "この項目は必須です"),
                 (Close, "閉じる"),
                 (MoreItems, "その他"),
+                (ToggleNavigation, "ナビゲーションの切り替え"),
                 (PasswordShow, "表示"),
                 (PasswordHide, "非表示"),
                 (FileHome, "ホーム"),
