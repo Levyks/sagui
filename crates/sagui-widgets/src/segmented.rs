@@ -199,28 +199,13 @@ impl Look for SegmentLook {
             .iter()
             .map(|w| w - (padding - least) * 2.0)
             .collect();
-        let total: f64 = self.natural.iter().sum();
-        let tight_total: f64 = tight.iter().sum();
-        self.unfit = 0.0;
-        if tight_total >= available {
-            // Then the texts.
-            let floor: Vec<f64> = self
-                .text_sizes
-                .iter()
-                .enumerate()
-                .map(|(i, [_, text])| lead(i, text.width) + text.width.min(dots) + least * 2.0)
-                .collect();
-            (self.widths, self.unfit) = crate::fit::share(&tight, &floor, available);
-        } else if total > available {
-            let kept = (available - tight_total) / (total - tight_total);
-            self.widths = tight
-                .iter()
-                .zip(&self.natural)
-                .map(|(t, n)| t + (n - t) * kept)
-                .collect();
-        } else {
-            self.widths.clone_from(&self.natural);
-        }
+        let floor: Vec<f64> = self
+            .text_sizes
+            .iter()
+            .enumerate()
+            .map(|(i, [_, text])| lead(i, text.width) + text.width.min(dots) + least * 2.0)
+            .collect();
+        (self.widths, self.unfit) = crate::fit::squeeze(&self.natural, &tight, &floor, available);
         self.shown.clone_from(&state.labels);
         self.shown_sizes.clone_from(&self.text_sizes);
         for (i, label) in state.labels.iter().enumerate() {

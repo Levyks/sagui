@@ -28,6 +28,27 @@ pub(crate) fn share(natural: &[f64], floor: &[f64], available: f64) -> (Vec<f64>
     (capped(low).collect(), 0.0)
 }
 
+/// [`share`] in two steps: parts give up what they have to spare, `natural -
+/// tight`, all in the same measure, before any of them goes below `tight`.
+pub(crate) fn squeeze(
+    natural: &[f64],
+    tight: &[f64],
+    floor: &[f64],
+    available: f64,
+) -> (Vec<f64>, f64) {
+    let total: f64 = natural.iter().sum();
+    let least: f64 = tight.iter().sum();
+    if total <= available {
+        (natural.to_vec(), 0.0)
+    } else if least < available {
+        let kept = (available - least) / (total - least);
+        let widths = tight.iter().zip(natural).map(|(t, n)| t + (n - t) * kept);
+        (widths.collect(), 0.0)
+    } else {
+        share(tight, floor, available)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::share;
