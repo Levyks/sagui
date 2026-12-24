@@ -1085,6 +1085,26 @@ impl<T: Clone + PartialEq, W: Widget> InputControl<T, W> {
     }
 }
 
+#[cfg(feature = "a11y")]
+impl<T: Clone + PartialEq, W: Widget> InputControl<T, W> {
+    /// Required, invalid and the hint or error text.
+    fn describe_state(&self, node: &mut sagui_core::accesskit::Node) {
+        if self.options.required {
+            node.set_required();
+        }
+        if let Some((note, error)) = self.note() {
+            if error {
+                node.set_invalid(sagui_core::accesskit::Invalid::True);
+            }
+            // After a name already put there.
+            match node.description() {
+                Some(name) => node.set_description(format!("{name}. {note}")),
+                None => node.set_description(note),
+            }
+        }
+    }
+}
+
 impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
     fn set_sensitive_redaction(&mut self, enabled: bool) {
         self.inner.set_sensitive_redaction(enabled);
@@ -1092,6 +1112,27 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
     fn debug_name(&self) -> &'static str {
         self.inner.debug_name()
     }
+    // What a custom control's field says belongs on the control itself.
+    #[cfg(feature = "a11y")]
+    fn decorates_content(&self) -> bool {
+        self.options.custom
+    }
+
+    #[cfg(feature = "a11y")]
+    fn decorate_content(&self, node: &mut sagui_core::accesskit::Node, first: bool) {
+        if !first {
+            return;
+        }
+        if !self.label.is_empty() {
+            match node.label() {
+                None | Some("") => node.set_label(self.label.clone()),
+                // It has a name of its own: say which field it is for too.
+                Some(_) => node.set_description(self.label.clone()),
+            }
+        }
+        self.describe_state(node);
+    }
+
     fn localization_changed(&mut self, l: &Localization) {
         self.locale = Some(l.clone());
         self.message = self.failure.as_ref().map(|e| e.message_in(l));
@@ -1413,14 +1454,8 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
         if !self.label.is_empty() {
             node.set_label(self.label.clone());
         }
-        if self.options.required {
-            node.set_required();
-        }
-        if let Some((note, error)) = self.note() {
-            if error {
-                node.set_invalid(sagui_core::accesskit::Invalid::True);
-            }
-            node.set_description(note);
+        if !self.options.custom {
+            self.describe_state(&mut node);
         }
         Some(node)
     }

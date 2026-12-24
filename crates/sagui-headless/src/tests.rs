@@ -6,14 +6,14 @@ use sagui_core::reactive::RwSignal;
 use sagui_core::style::{Alignment, Theme};
 use sagui_core::tree::{ViewExt, WindowCommand};
 use sagui_widgets::{
-    DockExt, GridCellExt, GridColumn, GridLength, MenuItem, SimpleDate, TreeNode, border, button,
-    card, checkbox, color_picker, combo_box, context_menu, custom_paint, date_picker, dock_panel,
-    drop_down_button, expander, grid, grid_view, group_box, hseparator, hsplitter, hstack,
-    image_view, label, list_box, menu_bar, multi_line_text_box, nav_factory_item, nav_item,
-    navigation_view, numeric_up_down, password_box, progress_bar, progress_ring, radio_button,
-    scroll_viewer, segmented, slider, split_button, tab_control, tab_factory_item, tab_item,
-    text_box, toast_host, toasts, toggle_button, toggle_switch, tool_bar, tooltip, tree_view,
-    uniform_grid, vseparator, vstack, window_drag_area, wrap_panel,
+    DockExt, GridCellExt, GridLength, MenuItem, SimpleDate, border, button, card, checkbox,
+    color_picker, context_menu, custom_paint, date_picker, dock_panel, drop_down_button, expander,
+    grid, group_box, hseparator, hsplitter, hstack, image_view, label, list, menu_bar,
+    multi_line_text_box, nav_factory_item, nav_item, navigation_view, numeric_up_down,
+    password_box, progress_bar, progress_ring, radio_button, scroll_viewer, segmented, select,
+    slider, split_button, tab_control, tab_factory_item, tab_item, text_box, toast_host, toasts,
+    toggle_button, toggle_switch, tool_bar, tooltip, uniform_grid, vseparator, vstack,
+    window_drag_area, wrap_panel,
 };
 
 #[test]
@@ -102,13 +102,12 @@ fn disabled_parent_blocks_input_and_releases_focus() {
 #[test]
 fn hidden_owner_closes_popup_and_releases_focus() {
     let visible = RwSignal::new(true);
-    let selected = RwSignal::new(0usize);
+    let items = RwSignal::new(vec!["One", "Two"]);
     let mut combo_id = NodeId::default();
     let mut app = TestHarness::new(
-        vstack((
-            combo_box(selected, vec!["One".to_string(), "Two".to_string()])
-                .capture_id(&mut combo_id),
-        ))
+        vstack((select(items, |s| *s)
+            .label(|s| *s)
+            .capture_id(&mut combo_id),))
         .visible(visible),
     );
     app.click(combo_id);
@@ -697,43 +696,6 @@ fn tab_control_switches_active_panel_and_renders_only_selected() {
 }
 
 #[test]
-fn combo_box_opens_popup_selects_item_and_dismisses_on_escape() {
-    let selected = RwSignal::new(0usize);
-    let mut cb_id = NodeId::default();
-
-    let mut app = TestHarness::new(
-        vstack((combo_box(
-            selected,
-            vec!["Light".into(), "Dark".into(), "System".into()],
-        )
-        .capture_id(&mut cb_id),))
-        .padding(16.0),
-    )
-    .with_size(300.0, 240.0);
-
-    assert!(!app.has_open_popups());
-    app.click(cb_id);
-    assert!(app.has_open_popups());
-    assert!(app.drawn_texts().contains(&"Dark"));
-
-    // Escape dismisses without changing selection.
-    app.press_key(Key::Escape, Modifiers::empty());
-    assert!(!app.has_open_popups());
-    assert_eq!(selected.get(), 0);
-
-    // Open again and click the second item ("Dark").
-    app.click(cb_id);
-    let cb_bounds = app.bounds_of(cb_id);
-    // Popup opens at y1 + 2.0, top padding 4.0, item 0 is 28px, item 1 center is +4 + 28 + 14.
-    app.click_at(Point::new(
-        cb_bounds.x0 + 40.0,
-        cb_bounds.y1 + 2.0 + 4.0 + 28.0 + 14.0,
-    ));
-    assert_eq!(selected.get(), 1);
-    assert!(!app.has_open_popups());
-}
-
-#[test]
 fn context_menu_opens_on_right_click_and_executes_action() {
     let ran = RwSignal::new(0);
     let mut target_id = NodeId::default();
@@ -904,125 +866,6 @@ fn popup_menu_opens_nested_submenu_and_runs_action() {
     app.click_at(Point::new(b.x0 + 150.0 + 30.0, b.y1 + 2.0 + 4.0 + 14.0));
     assert_eq!(ran.get(), 1);
     assert!(!app.has_open_popups());
-}
-
-#[test]
-fn list_box_virtualizes_large_list_selects_and_navigates_with_keys() {
-    let items = RwSignal::new((0..10_000).map(|i| format!("Row {i}")).collect::<Vec<_>>());
-    let selected = RwSignal::new(None::<usize>);
-    let mut lb_id = NodeId::default();
-
-    let mut app = TestHarness::new(
-        list_box(selected, items)
-            .row_height(25.0)
-            .size(200.0, 100.0)
-            .capture_id(&mut lb_id),
-    )
-    .with_size(200.0, 100.0);
-
-    // 100px viewport / 25px rows -> should paint only ~5 visible rows, NOT 10,000!
-    assert!(
-        app.drawn_texts().len() <= 6,
-        "expected virtualized paint, got {} rows",
-        app.drawn_texts().len()
-    );
-    assert!(app.drawn_texts().contains(&"Row 0"));
-
-    // Click second row (y = 35 -> Row 1)
-    app.click_at(Point::new(40.0, 35.0));
-    assert_eq!(selected.get(), Some(1));
-
-    // Down arrow -> Row 2, End -> Row 9999 (scrolled into view)
-    app.press_key(Key::Down, Modifiers::empty());
-    assert_eq!(selected.get(), Some(2));
-    app.press_key(Key::End, Modifiers::empty());
-    assert_eq!(selected.get(), Some(9999));
-    assert!(app.drawn_texts().contains(&"Row 9999"));
-}
-
-#[test]
-fn tree_view_expands_collapses_and_navigates_hierarchy() {
-    let roots = RwSignal::new(vec![TreeNode::branch(
-        "src",
-        "src",
-        false,
-        vec![
-            TreeNode::leaf("main", "main.rs"),
-            TreeNode::leaf("lib", "lib.rs"),
-        ],
-    )]);
-    let selected = RwSignal::new(None::<String>);
-    let mut tv_id = NodeId::default();
-
-    let mut app = TestHarness::new(
-        tree_view(selected, roots)
-            .size(240.0, 160.0)
-            .capture_id(&mut tv_id),
-    )
-    .with_size(240.0, 160.0);
-
-    // Initially collapsed: children are not rendered.
-    assert!(app.drawn_texts().contains(&"src"));
-    assert!(!app.drawn_texts().contains(&"main.rs"));
-
-    // Focus via click on label, then Right arrow expands "src".
-    app.click_at(Point::new(40.0, 12.0));
-    assert_eq!(selected.get().as_deref(), Some("src"));
-    app.press_key(Key::Right, Modifiers::empty());
-    assert!(app.drawn_texts().contains(&"main.rs"));
-
-    // Down arrow selects first child "main".
-    app.press_key(Key::Down, Modifiers::empty());
-    assert_eq!(selected.get().as_deref(), Some("main"));
-
-    // Up back to "src" and Left arrow collapses it.
-    app.press_key(Key::Up, Modifiers::empty());
-    app.press_key(Key::Left, Modifiers::empty());
-    assert!(!app.drawn_texts().contains(&"main.rs"));
-}
-
-#[test]
-fn grid_view_sorts_columns_resizes_headers_and_virtualizes_rows() {
-    let rows = RwSignal::new(vec![
-        vec!["Charlie".into(), "30".into()],
-        vec!["Alice".into(), "100".into()],
-        vec!["Bob".into(), "20".into()],
-    ]);
-    let selected = RwSignal::new(None::<usize>);
-    let mut gv_id = NodeId::default();
-
-    let mut app = TestHarness::new(
-        grid_view(
-            vec![
-                GridColumn::new("Name", 120.0),
-                GridColumn::new("Score", 80.0),
-            ],
-            rows,
-            selected,
-        )
-        .size(260.0, 160.0)
-        .capture_id(&mut gv_id),
-    )
-    .with_size(260.0, 160.0);
-
-    // Click "Name" header (x=40, y=15) -> sorts ascending (Alice, Bob, Charlie)
-    app.click_at(Point::new(40.0, 15.0));
-    assert!(app.drawn_texts().contains(&"Name ^"));
-
-    // Click first body row (y=40) -> selects Alice (original index 1)
-    app.click_at(Point::new(40.0, 40.0));
-    assert_eq!(selected.get(), Some(1));
-
-    // Click "Score" header (x=150, y=15) -> numeric ascending: 20 (Bob, idx 2), 30, 100
-    app.click_at(Point::new(150.0, 15.0));
-    app.click_at(Point::new(40.0, 40.0));
-    assert_eq!(selected.get(), Some(2));
-
-    // Drag first column divider (x=120) right by +40px -> widens Name column
-    app.drag(Point::new(120.0, 15.0), Point::new(160.0, 15.0));
-    // Clicking at x=145 now hits Name header instead of Score header!
-    app.click_at(Point::new(145.0, 15.0));
-    assert!(app.drawn_texts().contains(&"Name ^"));
 }
 
 #[test]
@@ -1320,36 +1163,28 @@ fn dirty_region_tracks_only_invalidated_widget() {
 }
 
 #[test]
-fn listbox_scrollbar_drags_without_selecting_underlying_row() {
+fn list_scrollbar_drags_without_selecting_underlying_row() {
     let items = RwSignal::new((0..500).map(|i| format!("Row {i}")).collect::<Vec<_>>());
-    let selected = RwSignal::new(None::<usize>);
-    let mut lb_id = NodeId::default();
-
+    let selected = RwSignal::new(None::<String>);
     let mut app = TestHarness::new(
-        list_box(selected, items)
-            .row_height(25.0)
-            .size(200.0, 100.0)
-            .capture_id(&mut lb_id),
+        list(items, |s| s.clone())
+            .label(|s| s)
+            .row_height(|_| 25.0)
+            .selected(selected)
+            .size(200.0, 100.0),
     )
     .with_size(200.0, 100.0);
 
     assert!(app.drawn_texts().contains(&"Row 0"));
-    assert_eq!(selected.get(), None);
 
-    // Drag the scrollbar thumb near the right edge (x=195) from top (y=10) to bottom (y=90).
+    // Drag the scrollbar thumb near the right edge from the top to the bottom.
     app.drag(Point::new(195.0, 10.0), Point::new(195.0, 90.0));
 
-    // Must NOT have selected the row underneath the scrollbar!
     assert_eq!(selected.get(), None);
-    // Must have scrolled near the end of the 500-item list!
-    assert!(
-        !app.drawn_texts().contains(&"Row 0"),
-        "expected list to scroll away from Row 0, got {:?}",
-        app.drawn_texts()
-    );
+    assert!(!app.drawn_texts().contains(&"Row 0"));
     assert!(
         app.drawn_texts().contains(&"Row 499"),
-        "expected dragging scrollbar to bottom to reach Row 499, got {:?}",
+        "{:?}",
         app.drawn_texts()
     );
 }
@@ -2604,12 +2439,12 @@ fn keyframe_and_devtools() {
 }
 
 #[test]
-fn panel_text_combo_grid_and_menu_bindings_update_live() {
+fn panel_text_select_grid_and_menu_bindings_update_live() {
     let spacing = RwSignal::new(4.0);
     let rows = RwSignal::new(1usize);
     let block_text = RwSignal::new("short".to_string());
-    let combo_items = RwSignal::new(vec!["One".to_string(), "Two".to_string()]);
-    let selected = RwSignal::new(0usize);
+    let choices = RwSignal::new(vec![(0, "One"), (1, "Two")]);
+    let selected = RwSignal::new(Some(0));
     let menu_title = RwSignal::new("File".to_string());
     let menu_action = RwSignal::new("Open".to_string());
     let first = RwSignal::new(NodeId::default());
@@ -2625,7 +2460,10 @@ fn panel_text_combo_grid_and_menu_bindings_update_live() {
         .spacing(spacing),
         uniform_grid((label("U1"), label("U2"))).columns(rows),
         sagui_widgets::text_block(block_text.read_only()),
-        combo_box(selected, combo_items).width(150.0),
+        select(choices, |c| c.0)
+            .label(|c| c.1)
+            .selected(selected)
+            .width(150.0),
         sagui_widgets::popup_menu(vec![MenuItem::action(move || menu_action.get(), |_| {})]),
         menu_bar(vec![(
             move || menu_title.get(),
@@ -2639,7 +2477,7 @@ fn panel_text_combo_grid_and_menu_bindings_update_live() {
     spacing.set(20.0);
     rows.set(2usize);
     block_text.set("a much longer live text block".into());
-    combo_items.set(vec!["Replacement".into(), "Two".into()]);
+    choices.set(vec![(0, "Replacement"), (1, "Two")]);
     menu_title.set("LiveFile".into());
     menu_action.set("LiveOpen".into());
     app.pump_frame();
@@ -2772,22 +2610,6 @@ fn multiple_trees_and_overflown_dirty_log_catch_up_to_current_values() {
 }
 
 #[test]
-fn grid_column_header_title_updates_live() {
-    let title = RwSignal::new("Before".to_string());
-    let rows = RwSignal::new(vec![vec!["cell".to_string()]]);
-    let selected = RwSignal::new(None::<usize>);
-    let mut app = TestHarness::new(grid_view(
-        vec![GridColumn::new(move || title.get(), 100.0)],
-        rows,
-        selected,
-    ));
-    assert!(app.drawn_texts().iter().any(|text| text.contains("Before")));
-    title.set("After".into());
-    app.pump_frame();
-    assert!(app.drawn_texts().iter().any(|text| text.contains("After")));
-}
-
-#[test]
 fn writes_between_layout_and_paint_are_deferred_to_next_frame_snapshot() {
     let text = RwSignal::new("before".to_string());
     let mut app = TestHarness::new(label(text.read_only()));
@@ -2849,44 +2671,6 @@ fn visible_widget_tooltip_updates_its_shared_text_source() {
 }
 
 #[test]
-fn collection_and_combo_template_callbacks_track_reads_at_paint_phase() {
-    let row_prefix = RwSignal::new("old".to_string());
-    let items = RwSignal::new(vec!["row".to_string()]);
-    let selected_list = RwSignal::new(None::<usize>);
-    let suffix = RwSignal::new("A".to_string());
-    let combo_items = RwSignal::new(vec!["item".to_string()]);
-    let selected_combo = RwSignal::new(0usize);
-    let mut combo_id = NodeId::default();
-    let mut app = TestHarness::new(vstack((
-        list_box(selected_list, items)
-            .row_painter(move |cx, _idx, text, rect, _selected, _hovered| {
-                cx.draw_text(
-                    format!("{}-{text}", row_prefix.get()),
-                    rect.origin(),
-                    12.0,
-                    Color::BLACK,
-                );
-            })
-            .size(160.0, 60.0),
-        combo_box(selected_combo, combo_items)
-            .editable(true)
-            .item_formatter(move |_idx, text| format!("{text}-{}", suffix.get()))
-            .capture_id(&mut combo_id),
-    )));
-
-    assert!(app.drawn_texts().contains(&"old-row"));
-    row_prefix.set("new".into());
-    app.pump_frame();
-    assert!(app.drawn_texts().contains(&"new-row"));
-
-    app.click(combo_id);
-    assert!(app.drawn_texts().contains(&"item-A"));
-    suffix.set("B".into());
-    app.pump_frame();
-    assert!(app.drawn_texts().contains(&"item-B"));
-}
-
-#[test]
 fn validated_text_and_numeric_contracts_handle_external_and_user_writes() {
     use sagui_core::reactive::ValidatedSignal;
 
@@ -2916,33 +2700,6 @@ fn validated_text_and_numeric_contracts_handle_external_and_user_writes() {
     name.signal().set("x".into());
     app.pump_frame();
     assert!(app.drawn_texts().contains(&"too short"));
-}
-
-#[test]
-fn open_combo_popup_updates_items_filter_and_supports_keyboard_selection() {
-    let items = RwSignal::new(vec!["Alpha".to_string(), "Beta".to_string()]);
-    let selected = RwSignal::new(0usize);
-    let mut combo_id = NodeId::default();
-    let mut app = TestHarness::new(
-        combo_box(selected, items)
-            .editable(true)
-            .capture_id(&mut combo_id),
-    );
-    app.click(combo_id);
-    assert!(app.drawn_texts().contains(&"Alpha"));
-
-    items.set(vec!["Gamma".into(), "Delta".into()]);
-    app.pump_frame();
-    assert!(app.drawn_texts().contains(&"Gamma"));
-    assert!(!app.drawn_texts().contains(&"Alpha"));
-
-    app.type_text("del");
-    assert!(app.drawn_texts().contains(&"Delta"));
-    assert!(!app.drawn_texts().contains(&"Gamma"));
-
-    app.press_key(Key::Down, Modifiers::empty());
-    app.press_key(Key::Enter, Modifiers::empty());
-    assert_eq!(selected.get(), 1);
 }
 
 #[test]
@@ -3018,187 +2775,19 @@ fn reactive_navigation_reorders_relabels_and_preserves_selection_by_key() {
 }
 
 #[test]
-fn reactive_grid_columns_reorder_relabel_and_keep_data_mapping_and_sort() {
-    let name_title = RwSignal::new("Name".to_string());
-    let make_columns = {
-        move || {
-            vec![
-                GridColumn::new(move || name_title.get(), 100.0).key("name"),
-                GridColumn::new("Age", 80.0).key("age"),
-            ]
-        }
-    };
-    let columns = RwSignal::new(make_columns());
-    let rows = RwSignal::new(vec![
-        vec!["Alice".to_string(), "30".to_string()],
-        vec!["Bob".to_string(), "20".to_string()],
-    ]);
-    let selected = RwSignal::new(None::<usize>);
-    let mut app = TestHarness::new(grid_view(columns, rows, selected));
-
-    assert!(app.drawn_texts().contains(&"Name"));
-    app.click_at(sagui_core::geometry::Point::new(140.0, 12.0));
-    let texts = app.drawn_texts();
-    let bob = texts.iter().position(|text| *text == "Bob").unwrap();
-    let alice = texts.iter().position(|text| *text == "Alice").unwrap();
-    assert!(
-        bob < alice,
-        "age sort should place Bob before Alice: {texts:?}"
-    );
-
-    name_title.set("Person".into());
-    app.pump_frame();
-    assert!(app.drawn_texts().contains(&"Person"));
-
-    let mut reordered = make_columns();
-    reordered.swap(0, 1);
-    columns.set(reordered);
-    app.pump_frame();
-    let texts = app.drawn_texts();
-    let twenty = texts.iter().position(|text| *text == "20").unwrap();
-    let bob = texts.iter().position(|text| *text == "Bob").unwrap();
-    let thirty = texts.iter().position(|text| *text == "30").unwrap();
-    let alice = texts.iter().position(|text| *text == "Alice").unwrap();
-    assert!(
-        twenty < bob && bob < thirty && thirty < alice,
-        "columns must reorder visually without losing row-field mapping or sort: {texts:?}"
-    );
-}
-
-#[test]
-fn grid_column_resize_reorder_and_enabled_state_survive_descriptor_updates() {
-    let age_enabled = RwSignal::new(true);
-    let make_columns = {
-        move || {
-            vec![
-                GridColumn::new("Name", 100.0).key("name"),
-                GridColumn::new("Age", 80.0).key("age").enabled(age_enabled),
-            ]
-        }
-    };
-    let columns = RwSignal::new(make_columns());
-    let rows = RwSignal::new(vec![
-        vec!["Bob".to_string(), "20".to_string()],
-        vec!["Alice".to_string(), "30".to_string()],
-    ]);
-    let selected = RwSignal::new(None::<usize>);
-    let mut app = TestHarness::new(grid_view(columns, rows, selected).reorderable_columns(true));
-
-    app.drag(
-        sagui_core::geometry::Point::new(100.0, 12.0),
-        sagui_core::geometry::Point::new(130.0, 12.0),
-    );
-    columns.set(make_columns());
-    app.pump_frame();
-    app.click_at(sagui_core::geometry::Point::new(110.0, 12.0));
-    let texts = app.drawn_texts();
-    let alice = texts.iter().position(|text| *text == "Alice").unwrap();
-    let bob = texts.iter().position(|text| *text == "Bob").unwrap();
-    assert!(
-        alice < bob,
-        "resized first column should keep the click inside Name: {texts:?}"
-    );
-
-    app.click_at_with_modifiers(
-        sagui_core::geometry::Point::new(20.0, 12.0),
-        Modifiers::SHIFT,
-    );
-    columns.set(make_columns());
-    app.pump_frame();
-    let texts = app.drawn_texts();
-    let thirty = texts.iter().position(|text| *text == "30").unwrap();
-    let alice = texts.iter().position(|text| *text == "Alice").unwrap();
-    assert!(
-        thirty < alice,
-        "user column order should survive an external descriptor refresh: {texts:?}"
-    );
-
-    app.click_at(sagui_core::geometry::Point::new(40.0, 12.0));
-    let texts = app.drawn_texts();
-    let bob = texts.iter().position(|text| *text == "Bob").unwrap();
-    let alice = texts.iter().position(|text| *text == "Alice").unwrap();
-    assert!(
-        bob < alice,
-        "clicking the reordered Age column should sort ascending: {texts:?}"
-    );
-
-    age_enabled.set(false);
-    app.pump_frame();
-    app.click_at(sagui_core::geometry::Point::new(40.0, 12.0));
-    let texts = app.drawn_texts();
-    let bob = texts.iter().position(|text| *text == "Bob").unwrap();
-    let alice = texts.iter().position(|text| *text == "Alice").unwrap();
-    assert!(
-        bob < alice,
-        "disabled Age column must not cycle its sort direction: {texts:?}"
-    );
-}
-
-#[test]
-fn tree_async_loading_rejects_stale_completions_and_preserves_keyed_expansion() {
-    use std::{cell::RefCell, rc::Rc};
-
-    let roots = RwSignal::new(vec![TreeNode::lazy("root", "Root")]);
-    let selected = RwSignal::new(None::<String>);
-    let captured = Rc::new(RefCell::new(None));
-    let capture = captured.clone();
-    let mut app = TestHarness::new(tree_view(selected, roots).on_expand_async(
-        move |_id, completion| {
-            *capture.borrow_mut() = Some(completion);
-        },
-    ));
-
-    app.click_at(sagui_core::geometry::Point::new(10.0, 10.0));
-    let first_completion = captured
-        .borrow_mut()
-        .take()
-        .expect("async load should start");
-    assert!(!app.drawn_texts().contains(&"Child"));
-
-    roots.set(vec![TreeNode::lazy("root", "Root replaced")]);
-    app.pump_frame();
-    assert!(
-        !first_completion.complete(vec![TreeNode::leaf("child", "Child")]),
-        "completion must be stale after replacing the node"
-    );
-    app.pump_frame();
-    assert!(!app.drawn_texts().contains(&"Child"));
-
-    let second_completion = captured
-        .borrow_mut()
-        .take()
-        .expect("expanded replacement should restart its child load");
-    assert!(second_completion.complete(vec![TreeNode::leaf("child", "Child")]));
-    app.pump_frame();
-    assert!(app.drawn_texts().contains(&"Child"));
-
-    roots.set(vec![TreeNode::branch(
-        "root",
-        "Root relabeled",
-        false,
-        vec![TreeNode::leaf("child", "Child relabeled")],
-    )]);
-    app.pump_frame();
-    assert!(
-        app.drawn_texts().contains(&"Child relabeled"),
-        "expansion must survive replacement by stable node key"
-    );
-}
-
-#[test]
-fn listbox_preserves_unique_value_selection_across_insert_reorder_and_removal() {
+fn list_keeps_its_choice_by_key_across_insert_reorder_and_removal() {
     let items = RwSignal::new(vec!["a".to_string(), "b".to_string(), "c".to_string()]);
-    let selected = RwSignal::new(Some(1usize));
-    let mut app = TestHarness::new(list_box(selected, items));
+    let selected = RwSignal::new(Some("b".to_string()));
+    let mut app = TestHarness::new(list(items, |s| s.clone()).label(|s| s).selected(selected));
     assert!(app.drawn_texts().contains(&"b"));
 
     items.set(vec!["x".into(), "a".into(), "b".into(), "c".into()]);
     app.pump_frame();
-    assert_eq!(selected.get(), Some(2));
+    assert_eq!(selected.get().as_deref(), Some("b"));
 
     items.set(vec!["c".into(), "x".into(), "b".into(), "a".into()]);
     app.pump_frame();
-    assert_eq!(selected.get(), Some(2));
+    assert_eq!(selected.get().as_deref(), Some("b"));
 
     items.set(vec!["c".into(), "x".into(), "a".into()]);
     app.pump_frame();
@@ -3206,72 +2795,26 @@ fn listbox_preserves_unique_value_selection_across_insert_reorder_and_removal() 
 }
 
 #[test]
-fn combobox_preserves_unique_value_selection_across_insert_and_reorder() {
-    let items = RwSignal::new(vec!["a".to_string(), "b".to_string(), "c".to_string()]);
-    let selected = RwSignal::new(1usize);
-    let mut app = TestHarness::new(combo_box(selected, items));
-
-    items.set(vec!["x".into(), "a".into(), "b".into(), "c".into()]);
-    app.pump_frame();
-    assert_eq!(selected.get(), 2);
-
-    items.set(vec!["c".into(), "b".into(), "x".into(), "a".into()]);
-    app.pump_frame();
-    assert_eq!(selected.get(), 1);
-}
-
-#[test]
-fn listbox_supports_variable_row_heights_and_hit_testing() {
-    let items = RwSignal::new((0..20).map(|i| format!("row{i}")).collect::<Vec<_>>());
-    let selected = RwSignal::new(None::<usize>);
-    let mut app = TestHarness::new(
-        list_box(selected, items).row_heights(|index, _| if index == 0 { 80.0 } else { 20.0 }),
-    );
-    app.click_at(sagui_core::geometry::Point::new(12.0, 30.0));
-    assert_eq!(selected.get(), Some(0));
-    app.click_at(sagui_core::geometry::Point::new(12.0, 90.0));
-    assert_eq!(selected.get(), Some(1));
-}
-
-#[test]
-fn listbox_virtualizes_large_collections_and_anchors_scroll_by_item_key() {
-    use std::{cell::Cell, rc::Rc};
-
+fn list_keeps_what_is_read_in_place_when_rows_are_added_above() {
     let items = RwSignal::new((0..10_000).map(|i| format!("row{i}")).collect::<Vec<_>>());
-    let selected = RwSignal::new(None::<usize>);
-    let painted = Rc::new(Cell::new(0usize));
-    let painted_rows = painted.clone();
+    let selected = RwSignal::new(None::<String>);
     let mut app = TestHarness::new(
-        list_box(selected, items)
-            .row_height(20.0)
-            .size(240.0, 100.0)
-            .row_painter(move |cx, _idx, text, rect, _sel, _hover| {
-                painted_rows.set(painted_rows.get() + 1);
-                cx.draw_text(text.to_owned(), rect.origin(), 12.0, Color::BLACK);
-            }),
+        list(items, |s| s.clone())
+            .label(|s| s)
+            .row_height(|_| 20.0)
+            .selected(selected)
+            .size(240.0, 100.0),
     );
-    assert!(
-        painted.get() <= 16,
-        "initial layout may repaint once, got {}",
-        painted.get()
-    );
-
-    painted.set(0);
     app.wheel_at(sagui_core::geometry::Point::new(20.0, 20.0), 0.0, -5.0);
-    let after_wheel = painted.get();
-    assert!(
-        after_wheel <= 16,
-        "scrolling must not realize the backing collection, got {after_wheel}"
-    );
-
-    items.set(
-        std::iter::once("inserted".to_string())
-            .chain((0..10_000).map(|i| format!("row{i}")))
-            .collect(),
-    );
-    app.pump_frame();
     app.click_at(sagui_core::geometry::Point::new(12.0, 5.0));
-    assert_eq!(selected.get(), Some(11));
+    let read = selected.get().expect("a row is under the pointer");
+    assert_ne!(read, "row0", "the wheel scrolled");
+
+    items.update(|items| items.insert(0, "inserted".to_string()));
+    app.pump_frame();
+    selected.set(None);
+    app.click_at(sagui_core::geometry::Point::new(12.0, 5.0));
+    assert_eq!(selected.get(), Some(read));
 }
 
 #[test]

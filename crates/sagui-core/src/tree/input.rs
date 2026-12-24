@@ -285,8 +285,12 @@ impl UiTree {
     }
 
     fn route_key(&mut self, event: &Event, key: Key, modifiers: Modifiers) {
-        if key == Key::Escape && self.popups.is_some_and(|layer| (layer.escape)(self)) {
-            return;
+        if key == Key::Escape {
+            let closed = self.popups.is_some_and(|layer| (layer.escape)(self));
+            self.hide_tooltip();
+            if closed {
+                return;
+            }
         }
         let chord = crate::command::KeyChord::new(key, modifiers);
         if let crate::command::InputMapMatch::Matched(cmd_id) = self.input_map.feed(chord)

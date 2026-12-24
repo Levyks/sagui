@@ -168,6 +168,18 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Plugin for TableReorder<T, K> {
         self.drag.localize(localization);
     }
 
+    #[cfg(feature = "a11y")]
+    fn semantics(&self, _table: &Inner, nodes: &mut Vec<sagui_core::tree::SemanticChild>) {
+        if self.any_view || self.engine.in_source_order() {
+            // Rows, not their cells.
+            for child in nodes {
+                if child.key.starts_with("r:") && !child.key.contains('/') {
+                    self.drag.offer(&mut child.node, false);
+                }
+            }
+        }
+    }
+
     fn sync(&mut self, table: &mut Inner) {
         self.drag.refreshed(&rows!(self, table));
     }

@@ -71,6 +71,20 @@ fn notification_controls_are_reachable() {
 4. For virtualized widgets that can expose offscreen results, supply `find_virtual_items` and `reveal_virtual_item`. The test API can then request `.scroll_into_view()`. Collapsed descendants must be expanded before they can be addressed.
 5. Check keyboard behavior, focus restoration, names and assistive activation using [the tree example](tree.md) and [the AccessKit adapter](../crates/sagui-core/src/tree/a11y.rs) as references.
 
+## When the focused control goes away
+
+If the focused control is removed, nothing is focused: a second Enter does not reach
+its neighbour. The next Tab goes to the first control after the place it had, and
+Shift+Tab to the one before. A popup still gives focus back to its opener. What a
+busy indicator covers cannot be focused or operated, and gets the focus back when the
+work ends.
+
+## Actions for drags and key chords
+
+With the `a11y` feature, rows that can be reordered, columns that can be moved or
+resized and tabs that can be moved or closed offer these as custom actions, named in
+the app's language.
+
 ## Coverage limits
 
 Platform adapters depend on the host, OS and installed assistive technology. The WASM canvas demo does not create an accessible DOM mirror of these controls. Native dialogs and tray surfaces have their own accessibility behavior. Automatic high-contrast theme switching and application live-region announcements are outside the current API. Validate screen-reader announcements, keyboard order, contrast and scaling on the actual target platform.

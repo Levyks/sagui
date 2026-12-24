@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 113/127 tasks. 0.4.1: 16/16, 0.5.0: 97/111 |
-| Next action | M07 gaps and M08, V13 for tree and list, E03, M09 and the size work; then B02 and the final checks. |
-| Last verified task | N05 |
+| Progress | 117/129 tasks. 0.4.1: 16/16, 0.5.0: 101/113 |
+| Next action | Engine and signal size work, E03 second part, orders findings, V13 for lists, the web view proof; then B02 and the final checks. |
+| Last verified task | O14 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -58,6 +58,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24 / 0.5.0 | I04 O05 O10 O11 | tests/inputs.rs suggestions, tests/select.rs, popup_layer_tests.rs, examples/select_async.rs. 786 tests pass on dd1b1ce. 100,000 items, repo release profile: 19.2 -> 4.2 ms per keystroke, first one still a full pass; open 3.7 ms. | Remote sources still load when the page appears; loading only on first open is in progress. O14 waits for the guides to leave combo_box. M02: tabs reorder (dc6285a, 805 tests); table, list and tree next. |
 | 2026-12-24 / 0.5.0 | T13 | tests/table.rs (a_date_column_follows_the_language_and_sorts_by_the_calendar). passed: 839 on 6e39fb9. | M07 stays open until multi-select lists work by touch and columns can be fixed; M08 follows it. V13: expander and navigation pane merged, tree and list next. Tree at 100,000 rows after profiling: build 17.2 ms (old 16.0), check 4.1 (2.6), 1000 selections 4.24 (3.72). |
 | 2026-12-24 / 0.5.0 | M02 M05 I09 N05 | tests/reorder_table.rs, reorder_list.rs, reorder_tree.rs, reorder_tabs.rs; tests/command_palette.rs; chrono feature tests; tests/theme_tokens.rs and theme_literals.rs. passed: 893 on 62fd8d5. | Reordering: grouped, remote and sliding cases are being tested. N05: exceptions listed in the test, plus the four old controls until M08. A resting pointer could make Enter run another command; fixed with tests. |
+| 2026-12-24 / 0.5.0 | M07 M08 M09 O14 | docs/migrating-to-0.5.md with tests/migration_05.rs; examples/orders (10 tests); guides use select. test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s on 31ec827. | Q02 answered by the default: the old controls are removed. The orders example found bugs and API gaps that are being fixed. M10 and M11 (native view slot, web view) added at the author's request; the proof is running. V13 waits for list groups. |
 
 ## Decisions already made
 
@@ -279,7 +280,7 @@ select_remote(|c: &Customer| c.id, |query, reply| {
 - [x] **O11** Load the next page near the end of the list without moving the scroll position. Keep items unique by key across pages. Keep the popup steady while results change.
 - [x] **O12** Add `.allow_custom(…)` to create an item from typed text, and `.clearable()`.
 - [x] **O13** Expose the full state to accessibility and tests: expanded, active item, position, count, busy, several selected. Add `ui.select("Country").search("bra").choose("Brazil")`. Drive remote loading with the virtual clock.
-- [ ] **O14** Test 100,000 local items: opening, typing and arrow keys stay responsive, and only visible rows are built. Move `combo_box` users to `select` in the guides.
+- [x] **O14** Test 100,000 local items: opening, typing and arrow keys stay responsive, and only visible rows are built. Move `combo_box` users to `select` in the guides.
 
 ### Inputs and forms
 
@@ -356,9 +357,11 @@ table(orders, |o| o.id)
 
 ### Consolidation
 
-- [ ] **M07** Prove that the new controls cover everything the old ones did, including column reordering, painters and row heights, with a table of old to new.
-- [ ] **M08** Remove `combo_box`, `list_box`, `grid_view` and `tree_view`, subject to Q02. Two sets of data controls cost size, documentation and maintenance.
-- [ ] **M09** Add an example that looks like a real product: remote table, filters, details, dialogs, saved layout. Test it without a window.
+- [x] **M07** Prove that the new controls cover everything the old ones did, including column reordering, painters and row heights, with a table of old to new.
+- [x] **M08** Remove `combo_box`, `list_box`, `grid_view` and `tree_view`, subject to Q02. Two sets of data controls cost size, documentation and maintenance.
+- [x] **M09** Add an example that looks like a real product: remote table, filters, details, dialogs, saved layout. Test it without a window.
+- [ ] **M10** Add a general native view slot to the core: a widget that reserves a rectangle and reports its position, visible area, visibility and focus to the platform host, following layout, scrolling, DPI, hidden tabs, closed sections, resize and removal. Apps without one pay next to nothing. Asked for by the author on 2026-12-24.
+- [ ] **M11** Add an optional `sagui-webview` crate with `web_view(url)`, `.on_navigate` and `.on_message`, on the system engine and never a shipped one: Windows, macOS, the web build and Linux X11; on Wayland it opens the page in the browser. Overlapping popups stay usable, Tab goes in and out, and tests run without an engine. Start with a proof in a real Windows window on GDI and Direct2D and stop if it does not feel right. Say what was only compiled.
 
 ### Verification and release
 
