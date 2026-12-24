@@ -654,7 +654,6 @@ mod win32 {
                             );
                         }
                     }
-                    RenderCommand::PushTransform(_) | RenderCommand::PopTransform => {}
                 }
             }
         }

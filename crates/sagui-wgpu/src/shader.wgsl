@@ -17,7 +17,7 @@ struct InstanceInput {
     @location(0) rect: vec4<f32>,   // x, y, w, h in physical pixels
     @location(1) uv: vec4<f32>,     // u0, v0, u1, v1
     @location(2) color: vec4<f32>,  // sRGB r, g, b, a (0..1)
-    @location(3) params: vec4<f32>, // radius_px, stroke_width_px, kind (0=fill, 1=stroke, 2=glyph), 0
+    @location(3) params: vec4<f32>, // radius_px, stroke_width_px, kind (0=fill, 1=stroke, 2=glyph, 3=line, 4=image), thickness
 };
 
 struct VertexOutput {
@@ -53,7 +53,7 @@ fn vs_main(
     out.clip_pos = vec4<f32>(ndc, 0.0, 1.0);
     out.local_pos = c * inst.rect.zw;
     out.size = inst.rect.zw;
-    if inst.params.z > 2.5 {
+    if inst.params.z == 3.0 {
         // Line segment: pass constant start point in uv.xy (end point is in params.xy).
         out.uv = inst.uv.xy;
     } else {
@@ -94,10 +94,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let kind = in.params.z;
     let base_color = to_target_color(in.color);
 
-    if kind > 2.5 {
-        // Antialiased line segment SDF: in.uv holds (p0.x, p0.y) and (p1.x, p1.y) in local coords
-        // Wait: vs_main interpolates uv, so use params.x/y for thickness and render via capsule in local_pos.
-        let half_size = in.size * 0.5;
+    if kind == 4.0 {
+        let texel = textureSampleLevel(atlas_tex, atlas_samp, in.uv, 0.0);
+        let rgb = texel.rgb / max(texel.a, 0.0001);
+        return to_target_color(vec4<f32>(rgb, texel.a));
+    }
+
+    if kind == 3.0 {
+        // Segment endpoints are expressed in physical pixels relative to the quad.
         let a = in.uv.xy;
         let b = vec2<f32>(in.params.x, in.params.y);
         let pa = in.local_pos - a;

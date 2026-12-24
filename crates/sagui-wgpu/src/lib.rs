@@ -7,8 +7,10 @@ use bytemuck::{Pod, Zeroable};
 use rustc_hash::FxHashMap;
 use sagui_core::color::Color;
 use sagui_core::geometry::{Rect, Size};
-use sagui_core::render::{RenderCommand, RenderList, TextMeasurer};
-use std::sync::Arc;
+use sagui_core::render::{
+    Frame, FrameError, FrameRenderer, ImageData, RenderCommand, RenderList, TextMeasurer,
+};
+use std::sync::{Arc, Weak};
 use swash::FontRef;
 use swash::scale::{Render, ScaleContext, Source};
 use swash::zeno::Format;
@@ -244,6 +246,8 @@ impl GlyphAtlas {
 
     fn get_or_rasterize(
         &mut self,
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
         queue: &wgpu::Queue,
         font: FontRef<'_>,
         gid: u16,
@@ -279,17 +283,18 @@ impl GlyphAtlas {
             return Some(empty);
         }
 
+        if gw > ATLAS_SIZE - 2 * ATLAS_PADDING || gh > ATLAS_SIZE - 2 * ATLAS_PADDING {
+            return None;
+        }
         if self.cursor_x + gw + ATLAS_PADDING > ATLAS_SIZE {
             self.cursor_x = ATLAS_PADDING;
             self.cursor_y += self.row_height + ATLAS_PADDING;
             self.row_height = 0;
         }
         if self.cursor_y + gh + ATLAS_PADDING > ATLAS_SIZE {
-            // Reset atlas if completely full (rare in typical UIs).
-            self.entries.clear();
-            self.cursor_x = ATLAS_PADDING;
-            self.cursor_y = ATLAS_PADDING;
-            self.row_height = 0;
+            // Earlier batches keep their original page alive through their
+            // bind group. Never reuse the texels of a still-pending draw.
+            *self = Self::new(device, layout);
         }
 
         let ax = self.cursor_x;
@@ -335,7 +340,13 @@ impl GlyphAtlas {
     }
 }
 
+struct ImageBinding {
+    source: Weak<[u8]>,
+    group: wgpu::BindGroup,
+}
+
 struct DrawBatch {
+    group: wgpu::BindGroup,
     scissor: Option<[u32; 4]>,
     start: u32,
     end: u32,
@@ -365,6 +376,8 @@ pub struct WgpuRenderer {
     instance_buf: wgpu::Buffer,
     instance_cap: usize,
     atlas: GlyphAtlas,
+    texture_layout: wgpu::BindGroupLayout,
+    images: FxHashMap<(usize, u32, u32), ImageBinding>,
     font: Option<FontData>,
     instances: Vec<QuadInstance>,
     batches: Vec<DrawBatch>,
@@ -417,20 +430,21 @@ impl WgpuRenderer {
             .iter()
             .copied()
             .find(|f| !f.is_srgb())
-            .unwrap_or(caps.formats[0]);
+            .or_else(|| caps.formats.first().copied())
+            .ok_or("wgpu surface has no supported format")?;
 
-        let present_mode = if std::env::var_os("BENCH_STRESS").as_deref() == Some("1".as_ref()) {
-            wgpu::PresentMode::AutoNoVsync
-        } else {
-            wgpu::PresentMode::Fifo
-        };
+        Self::validate_extent(&device, width, height).map_err(|e| e.to_string())?;
+        let present_mode = wgpu::PresentMode::Fifo;
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
             width: width.max(1),
             height: height.max(1),
             present_mode,
-            alpha_mode: caps.alpha_modes[0],
+            alpha_mode: *caps
+                .alpha_modes
+                .first()
+                .ok_or("wgpu surface has no alpha mode")?,
             view_formats: vec![],
             desired_maximum_frame_latency: 1,
         };
@@ -479,20 +493,8 @@ impl WgpuRenderer {
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let w = width.max(1);
         let h = height.max(1);
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("sagui_offscreen_target"),
-            size: wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
+        Self::validate_extent(&device, w, h).map_err(|e| e.to_string())?;
+        let texture = Self::offscreen(&device, w, h, format);
 
         Ok(Self::from_parts(
             device,
@@ -626,6 +628,8 @@ impl WgpuRenderer {
             instance_buf,
             instance_cap,
             atlas,
+            texture_layout: atlas_layout,
+            images: FxHashMap::default(),
             font,
             instances: Vec::with_capacity(256),
             batches: Vec::with_capacity(16),
@@ -637,16 +641,136 @@ impl WgpuRenderer {
         WgpuTextMeasurer::new(self.font.clone())
     }
 
-    pub fn resize(&mut self, width: u32, height: u32) {
-        let w = width.max(1);
-        let h = height.max(1);
-        if let RenderTarget::Surface { surface, config } = &mut self.target
-            && (config.width != w || config.height != h)
-        {
-            config.width = w;
-            config.height = h;
-            surface.configure(&self.device, config);
+    fn validate_extent(device: &wgpu::Device, w: u32, h: u32) -> Result<(), FrameError> {
+        if w.max(h) > device.limits().max_texture_dimension_2d {
+            return Err(FrameError::Unsupported(
+                "extent exceeds adapter texture limit",
+            ));
         }
+        Ok(())
+    }
+
+    fn offscreen(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+    ) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sagui_offscreen_target"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        })
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), FrameError> {
+        let (w, h) = (width.max(1), height.max(1));
+        Self::validate_extent(&self.device, w, h)?;
+        match &mut self.target {
+            RenderTarget::Surface { surface, config }
+                if (config.width, config.height) != (w, h) =>
+            {
+                config.width = w;
+                config.height = h;
+                surface.configure(&self.device, config);
+            }
+            RenderTarget::Offscreen {
+                texture,
+                width,
+                height,
+            } if (*width, *height) != (w, h) => {
+                *texture = Self::offscreen(&self.device, w, h, self.format);
+                *width = w;
+                *height = h;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn image_group(&mut self, image: &ImageData) -> Result<wgpu::BindGroup, FrameError> {
+        Self::validate_extent(&self.device, image.width, image.height)?;
+        let key = (image.rgba.as_ptr() as usize, image.width, image.height);
+        if let Some(cached) = self.images.get(&key) {
+            return Ok(cached.group.clone());
+        }
+        let size = wgpu::Extent3d {
+            width: image.width,
+            height: image.height,
+            depth_or_array_layers: 1,
+        };
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sagui_image"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        // Interpolate premultiplied texels to prevent hidden RGB bleeding
+        // through scaled transparent edges. The shader restores straight alpha.
+        let mut pixels = image
+            .pixels()
+            .ok_or(FrameError::Invalid("RGBA length"))?
+            .to_vec();
+        for pixel in pixels.chunks_exact_mut(4) {
+            let alpha = pixel[3] as u16;
+            for c in &mut pixel[..3] {
+                *c = (((*c as u16) * alpha + 127) / 255) as u8;
+            }
+        }
+        self.queue.write_texture(
+            texture.as_image_copy(),
+            &pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * image.width),
+                rows_per_image: Some(image.height),
+            },
+            size,
+        );
+        let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let view = texture.create_view(&Default::default());
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sagui_image_binding"),
+            layout: &self.texture_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+        if self.images.len() >= 128 {
+            self.images.clear();
+        }
+        self.images.insert(
+            key,
+            ImageBinding {
+                source: Arc::downgrade(&image.rgba),
+                group: group.clone(),
+            },
+        );
+        Ok(group)
     }
 
     fn current_scissor(&self, scale: f32, surf_w: u32, surf_h: u32) -> Option<[u32; 4]> {
@@ -663,15 +787,26 @@ impl WgpuRenderer {
     }
 
     fn push_instance(&mut self, inst: QuadInstance, scissor: Option<[u32; 4]>) {
+        self.push_textured(inst, scissor, self.atlas.bind_group.clone());
+    }
+
+    fn push_textured(
+        &mut self,
+        inst: QuadInstance,
+        scissor: Option<[u32; 4]>,
+        group: wgpu::BindGroup,
+    ) {
         let idx = self.instances.len() as u32;
         self.instances.push(inst);
         if let Some(last) = self.batches.last_mut()
             && last.scissor == scissor
+            && last.group == group
         {
             last.end = idx + 1;
             return;
         }
         self.batches.push(DrawBatch {
+            group,
             scissor,
             start: idx,
             end: idx + 1,
@@ -701,14 +836,22 @@ impl WgpuRenderer {
             }
         };
         wgpu::Color {
-            r: srgb_to_lin(c.r),
-            g: srgb_to_lin(c.g),
-            b: srgb_to_lin(c.b),
+            r: srgb_to_lin(c.r) * f64::from(c.a) / 255.,
+            g: srgb_to_lin(c.g) * f64::from(c.a) / 255.,
+            b: srgb_to_lin(c.b) * f64::from(c.a) / 255.,
             a: c.a as f64 / 255.0,
         }
     }
 
-    fn build_instances(&mut self, width: u32, height: u32, dpi_scale: f64, list: &RenderList) {
+    fn build_instances(
+        &mut self,
+        width: u32,
+        height: u32,
+        dpi_scale: f64,
+        list: &RenderList,
+    ) -> Result<(), FrameError> {
+        self.images
+            .retain(|_, image| image.source.strong_count() != 0);
         self.instances.clear();
         self.batches.clear();
         self.clip_stack.clear();
@@ -954,44 +1097,30 @@ impl WgpuRenderer {
                     }
                 }
                 RenderCommand::DrawImage { rect, image } => {
-                    // Render image pixels via coarse 1x1 or scaled quads for tiny icons, or solid placeholder
-                    // if huge; keeps single-pipeline zero-texture-rebind overhead for now.
-                    if image.width > 0
-                        && image.height > 0
-                        && image.width <= 32
-                        && image.height <= 32
+                    if image.width == 0
+                        || image.height == 0
+                        || rect.width() <= 0.
+                        || rect.height() <= 0.
                     {
-                        let cw = (rect.width() as f32 * s) / image.width as f32;
-                        let ch = (rect.height() as f32 * s) / image.height as f32;
-                        let sc = self.current_scissor(s, width, height);
-                        for py in 0..image.height {
-                            for px in 0..image.width {
-                                let idx = ((py * image.width + px) * 4) as usize;
-                                if idx + 3 < image.rgba.len() && image.rgba[idx + 3] > 0 {
-                                    let c = Color::rgba(
-                                        image.rgba[idx],
-                                        image.rgba[idx + 1],
-                                        image.rgba[idx + 2],
-                                        image.rgba[idx + 3],
-                                    );
-                                    self.push_instance(
-                                        QuadInstance {
-                                            rect: [
-                                                rect.x0 as f32 * s + px as f32 * cw,
-                                                rect.y0 as f32 * s + py as f32 * ch,
-                                                cw + 0.5,
-                                                ch + 0.5,
-                                            ],
-                                            uv: [0.0; 4],
-                                            color: Self::color_f32(c),
-                                            params: [0.0; 4],
-                                        },
-                                        sc,
-                                    );
-                                }
-                            }
-                        }
+                        continue;
                     }
+                    let sc = self.current_scissor(s, width, height);
+                    let group = self.image_group(image)?;
+                    self.push_textured(
+                        QuadInstance {
+                            rect: [
+                                rect.x0 as f32 * s,
+                                rect.y0 as f32 * s,
+                                rect.width() as f32 * s,
+                                rect.height() as f32 * s,
+                            ],
+                            uv: [0., 0., 1., 1.],
+                            color: [1.; 4],
+                            params: [0., 0., 4., 0.],
+                        },
+                        sc,
+                        group,
+                    );
                 }
                 RenderCommand::DrawText {
                     text,
@@ -1018,9 +1147,14 @@ impl WgpuRenderer {
 
                     for ch in text.chars() {
                         let gid = charmap.map(ch);
-                        if let Some(glyph) =
-                            self.atlas.get_or_rasterize(&self.queue, font, gid, px_size)
-                            && glyph.width > 0
+                        if let Some(glyph) = self.atlas.get_or_rasterize(
+                            &self.device,
+                            &self.texture_layout,
+                            &self.queue,
+                            font,
+                            gid,
+                            px_size,
+                        ) && glyph.width > 0
                             && glyph.height > 0
                         {
                             let gx = pen_x.round() + glyph.left as f32;
@@ -1038,9 +1172,9 @@ impl WgpuRenderer {
                         pen_x += gm.advance_width(gid);
                     }
                 }
-                RenderCommand::PushTransform(_) | RenderCommand::PopTransform => {}
             }
         }
+        Ok(())
     }
 
     /// Renders `list` on the GPU and presents the swapchain frame (or completes the offscreen pass).
@@ -1051,11 +1185,19 @@ impl WgpuRenderer {
         dpi_scale: f64,
         clear: Color,
         list: &RenderList,
-    ) {
-        let w = width.max(1);
-        let h = height.max(1);
-        self.resize(w, h);
-        self.build_instances(w, h, dpi_scale, list);
+    ) -> Result<(), FrameError> {
+        Frame {
+            width,
+            height,
+            scale: dpi_scale,
+            clear,
+            damage: None,
+            list,
+        }
+        .validate()?;
+        let (w, h) = (width, height);
+        self.resize(w, h)?;
+        self.build_instances(w, h, dpi_scale, list)?;
 
         let globals = GlobalsUniform {
             viewport: [w as f32, h as f32],
@@ -1066,7 +1208,15 @@ impl WgpuRenderer {
             .write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
 
         if self.instances.len() > self.instance_cap {
-            self.instance_cap = self.instances.len().next_power_of_two();
+            let capacity = self.instances.len().next_power_of_two();
+            if capacity as u64
+                > self.device.limits().max_buffer_size / std::mem::size_of::<QuadInstance>() as u64
+            {
+                return Err(FrameError::Unsupported(
+                    "instance count exceeds adapter limit",
+                ));
+            }
+            self.instance_cap = capacity;
             self.instance_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("sagui_instance_buf"),
                 size: (self.instance_cap * std::mem::size_of::<QuadInstance>()) as u64,
@@ -1081,109 +1231,131 @@ impl WgpuRenderer {
 
         let clear_color = self.clear_wgpu_color(clear);
 
-        match &mut self.target {
-            RenderTarget::Surface { surface, config } => {
-                let frame = match surface.get_current_texture() {
-                    wgpu::CurrentSurfaceTexture::Success(frame)
-                    | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
-                    wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
-                        surface.configure(&self.device, config);
-                        return;
-                    }
-                    _ => return,
-                };
-                let view = frame
-                    .texture
-                    .create_view(&wgpu::TextureViewDescriptor::default());
-                let mut encoder =
-                    self.device
-                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("sagui_encoder"),
-                        });
-                {
-                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("sagui_pass"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: &view,
-                            depth_slice: None,
-                            resolve_target: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(clear_color),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        depth_stencil_attachment: None,
-                        occlusion_query_set: None,
-                        timestamp_writes: None,
-                        multiview_mask: None,
-                    });
-                    pass.set_pipeline(&self.pipeline);
-                    pass.set_bind_group(0, &self.globals_bg, &[]);
-                    pass.set_bind_group(1, &self.atlas.bind_group, &[]);
-                    pass.set_vertex_buffer(0, self.instance_buf.slice(..));
-                    for batch in &self.batches {
-                        if let Some([sx, sy, sw, sh]) = batch.scissor {
-                            if sw == 0 || sh == 0 {
-                                continue;
-                            }
-                            pass.set_scissor_rect(sx, sy, sw, sh);
-                        } else {
-                            pass.set_scissor_rect(0, 0, w, h);
-                        }
-                        pass.draw(0..6, batch.start..batch.end);
-                    }
+        let frame = match &mut self.target {
+            RenderTarget::Surface { surface, config } => match surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(frame)
+                | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Some(frame),
+                wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
+                    surface.configure(&self.device, config);
+                    return Err(FrameError::Retry("wgpu surface reconfigured"));
                 }
-                self.queue.submit(Some(encoder.finish()));
-                frame.present();
-            }
-            RenderTarget::Offscreen {
-                texture,
-                width: ow,
-                height: oh,
-            } => {
-                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-                let mut encoder =
-                    self.device
-                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("sagui_offscreen_encoder"),
-                        });
-                {
-                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("sagui_offscreen_pass"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: &view,
-                            depth_slice: None,
-                            resolve_target: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(clear_color),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        depth_stencil_attachment: None,
-                        occlusion_query_set: None,
-                        timestamp_writes: None,
-                        multiview_mask: None,
-                    });
-                    pass.set_pipeline(&self.pipeline);
-                    pass.set_bind_group(0, &self.globals_bg, &[]);
-                    pass.set_bind_group(1, &self.atlas.bind_group, &[]);
-                    pass.set_vertex_buffer(0, self.instance_buf.slice(..));
-                    for batch in &self.batches {
-                        if let Some([sx, sy, sw, sh]) = batch.scissor {
-                            if sw == 0 || sh == 0 {
-                                continue;
-                            }
-                            pass.set_scissor_rect(sx, sy, sw, sh);
-                        } else {
-                            pass.set_scissor_rect(0, 0, *ow, *oh);
-                        }
-                        pass.draw(0..6, batch.start..batch.end);
-                    }
+                wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                    return Err(FrameError::Retry("wgpu surface unavailable"));
                 }
-                self.queue.submit(Some(encoder.finish()));
-                let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+                _ => return Err(FrameError::Failed("wgpu texture acquisition")),
+            },
+            RenderTarget::Offscreen { .. } => None,
+        };
+        let texture = match (&frame, &self.target) {
+            (Some(frame), _) => &frame.texture,
+            (_, RenderTarget::Offscreen { texture, .. }) => texture,
+            _ => unreachable!(),
+        };
+        let view = texture.create_view(&Default::default());
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("sagui_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear_color),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.globals_bg, &[]);
+            pass.set_vertex_buffer(0, self.instance_buf.slice(..));
+            for batch in &self.batches {
+                let [x, y, sw, sh] = batch.scissor.unwrap_or([0, 0, w, h]);
+                if sw == 0 || sh == 0 {
+                    continue;
+                }
+                pass.set_bind_group(1, &batch.group, &[]);
+                pass.set_scissor_rect(x, y, sw, sh);
+                pass.draw(0..6, batch.start..batch.end);
             }
         }
+        self.queue.submit(Some(encoder.finish()));
+        if let Some(frame) = frame {
+            frame.present();
+        }
+        Ok(())
+    }
+
+    /// Read the offscreen target into tightly packed premultiplied RGBA8 pixels.
+    /// This is a synchronization point and is never used by normal window rendering.
+    pub fn readback(&self) -> Result<Vec<u8>, FrameError> {
+        let RenderTarget::Offscreen {
+            texture,
+            width,
+            height,
+        } = &self.target
+        else {
+            return Err(FrameError::Unsupported(
+                "readback requires an offscreen target",
+            ));
+        };
+        let row = width * 4;
+        let stride = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let size = u64::from(stride) * u64::from(*height);
+        if size > self.device.limits().max_buffer_size {
+            return Err(FrameError::Unsupported("readback too large"));
+        }
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sagui_snapshot"),
+            size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(stride),
+                    rows_per_image: Some(*height),
+                },
+            },
+            texture.size(),
+        );
+        self.queue.submit(Some(encoder.finish()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        buffer.map_async(wgpu::MapMode::Read, .., move |r| {
+            let _ = tx.send(r);
+        });
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|_| FrameError::Failed("device poll"))?;
+        rx.recv()
+            .map_err(|_| FrameError::Failed("readback disconnected"))?
+            .map_err(|_| FrameError::Failed("buffer map"))?;
+        let data = buffer.get_mapped_range(..);
+        let mut rgba = Vec::with_capacity((row as usize) * (*height as usize));
+        for line in data.chunks_exact(stride as usize) {
+            rgba.extend_from_slice(&line[..row as usize]);
+        }
+        drop(data);
+        buffer.unmap();
+        Ok(rgba)
+    }
+}
+
+impl FrameRenderer for WgpuRenderer {
+    fn render(&mut self, frame: Frame<'_>) -> Result<(), FrameError> {
+        self.render_and_present(
+            frame.width,
+            frame.height,
+            frame.scale,
+            frame.clear,
+            frame.list,
+        )
     }
 }
 
@@ -1217,7 +1389,9 @@ mod tests {
         });
         list.push(RenderCommand::PopClip);
 
-        renderer.render_and_present(200, 120, 1.0, Color::rgb(245, 245, 245), &list);
+        renderer
+            .render_and_present(200, 120, 1.0, Color::rgb(245, 245, 245), &list)
+            .unwrap();
         assert!(
             renderer.instances.len() >= 2,
             "expected shape + glyph instances"
@@ -1226,5 +1400,82 @@ mod tests {
             renderer.batches.len() >= 2,
             "expected scissor-clipped batch split"
         );
+    }
+}
+
+#[cfg(test)]
+mod conformance {
+    use super::*;
+    use sagui_core::render::ImageData;
+    #[test]
+    fn images_do_not_disappear_above_icon_size() {
+        let mut gpu = WgpuRenderer::new_headless(8, 8).unwrap();
+        for (w, h) in [(32, 32), (33, 32), (32, 33), (640, 480)] {
+            let mut scene = RenderList::new();
+            scene.push(RenderCommand::DrawImage {
+                rect: Rect::new(0., 0., 8., 8.),
+                image: ImageData::from_rgba(w, h, [255, 0, 0, 255].repeat((w * h) as usize)),
+            });
+            gpu.render_and_present(8, 8, 1., Color::BLACK, &scene)
+                .unwrap();
+            assert_eq!(gpu.readback().unwrap(), [255, 0, 0, 255].repeat(64));
+            assert_eq!(gpu.instances.len(), 1);
+            assert!(!gpu.instances.is_empty(), "missing {w}x{h} image");
+        }
+    }
+    #[test]
+    fn mid_frame_atlas_rollover_keeps_previous_glyph_and_preserves_image_order() {
+        let mut gpu = WgpuRenderer::new_headless(127, 65).unwrap();
+        let mut scene = RenderList::new();
+        scene.push(RenderCommand::DrawText {
+            text: "A".into(),
+            origin: sagui_core::geometry::Point::new(0., 0.),
+            font_size: 40.,
+            font: Default::default(),
+            color: Color::WHITE,
+        });
+        gpu.render_and_present(127, 65, 1., Color::BLACK, &scene)
+            .unwrap();
+        let reference = gpu.readback().unwrap();
+        assert!(reference.chunks_exact(4).any(|p| p[0] > 100));
+        // A remains cached. Force the next new glyph to roll over.
+        gpu.atlas.cursor_y = ATLAS_SIZE;
+        scene.push(RenderCommand::DrawImage {
+            rect: Rect::new(50., 0., 127., 65.),
+            image: ImageData::from_rgba(64, 65, [230, 0, 0, 255].repeat(64 * 65)),
+        });
+        scene.push(RenderCommand::DrawText {
+            text: "B".into(),
+            origin: sagui_core::geometry::Point::new(60., 0.),
+            font_size: 40.,
+            font: Default::default(),
+            color: Color::WHITE,
+        });
+        gpu.render_and_present(127, 65, 1., Color::BLACK, &scene)
+            .unwrap();
+        let actual = gpu.readback().unwrap();
+        assert_eq!(gpu.batches.len(), 3);
+        assert_ne!(gpu.batches[0].group, gpu.batches[2].group);
+        for y in 0..65 {
+            let x = y * 127 * 4;
+            assert_eq!(&reference[x..x + 50 * 4], &actual[x..x + 50 * 4]);
+        }
+        assert!(
+            actual
+                .chunks_exact(4)
+                .enumerate()
+                .any(|(i, p)| i % 127 > 50 && p[1] > 100)
+        );
+        assert_eq!(&actual[(127 * 65 - 1) * 4..], &[230, 0, 0, 255]);
+    }
+    #[test]
+    fn offscreen_target_follows_frame_size() {
+        let mut gpu = WgpuRenderer::new_headless(8, 8).unwrap();
+        gpu.render_and_present(19, 23, 1., Color::BLACK, &RenderList::new())
+            .unwrap();
+        let RenderTarget::Offscreen { texture, .. } = &gpu.target else {
+            unreachable!()
+        };
+        assert_eq!((texture.width(), texture.height()), (19, 23));
     }
 }

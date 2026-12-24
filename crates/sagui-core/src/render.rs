@@ -1,5 +1,5 @@
 use crate::color::{Brush, Color, StrokeStyle};
-use crate::geometry::{Affine, Point, Rect, RoundedRect, Size};
+use crate::geometry::{Point, Rect, RoundedRect, Size};
 use crate::style::{FontFamily, FontSpec, FontWeight, Theme};
 use std::sync::Arc;
 
@@ -384,8 +384,6 @@ impl PartialEq for ImageData {
 /// Retained immediate-mode draw command recorded per widget and replayed by backends.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RenderCommand {
-    PushTransform(Affine),
-    PopTransform,
     PushClip(Rect),
     PopClip,
     FillRect {
@@ -707,12 +705,6 @@ impl<'a> PaintCx<'a> {
         });
     }
 
-    pub fn with_transform(&mut self, transform: Affine, f: impl FnOnce(&mut Self)) {
-        self.list.push(RenderCommand::PushTransform(transform));
-        f(self);
-        self.list.push(RenderCommand::PopTransform);
-    }
-
     pub fn draw_text(
         &mut self,
         text: impl Into<String>,
@@ -747,7 +739,102 @@ impl<'a> PaintCx<'a> {
     }
 }
 
-/// Backend contract implemented by `sagui-wgpu`, `sagui-sw`, `sagui-gdi`, and `sagui-headless`.
+/// One ordered, complete display list. Extent is physical pixels. All drawing
+/// coordinates, clips and optional damage are logical DIPs. Colors and images are
+/// straight-alpha sRGBA. Targets may conservatively repaint the entire frame.
+#[derive(Debug, Clone, Copy)]
+pub struct Frame<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub scale: f64,
+    pub clear: Color,
+    pub damage: Option<Rect>,
+    pub list: &'a RenderList,
+}
+
+/// Only a successful frame acknowledges damage. On target loss, retry with a full frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FrameError {
+    Invalid(&'static str),
+    Unsupported(&'static str),
+    Retry(&'static str),
+    Failed(&'static str),
+}
+impl FrameError {
+    pub fn is_retryable(&self) -> bool {
+        matches!(self, Self::Retry(_))
+    }
+}
+impl std::fmt::Display for FrameError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (kind, detail) = match self {
+            Self::Invalid(m) => ("invalid frame", m),
+            Self::Unsupported(m) => ("unsupported operation", m),
+            Self::Retry(m) => ("transient render failure", m),
+            Self::Failed(m) => ("render failure", m),
+        };
+        write!(f, "{kind}: {detail}")
+    }
+}
+impl std::error::Error for FrameError {}
+
+impl Frame<'_> {
+    pub fn validate(&self) -> Result<(), FrameError> {
+        if self.width == 0
+            || self.height == 0
+            || self.width > i32::MAX as u32
+            || self.height > i32::MAX as u32
+            || ImageData::byte_len(self.width, self.height).is_none()
+        {
+            return Err(FrameError::Invalid("extent"));
+        }
+        if !self.scale.is_finite() || self.scale <= 0. || self.scale > f32::MAX as f64 {
+            return Err(FrameError::Invalid("DPI scale"));
+        }
+        if self.damage.is_some_and(|r| !r.is_finite()) {
+            return Err(FrameError::Invalid("damage"));
+        }
+        let mut depth = 0usize;
+        for command in self.list.commands() {
+            match command {
+                RenderCommand::PushClip(rect) => {
+                    if !rect.is_finite() {
+                        return Err(FrameError::Invalid("clip"));
+                    }
+                    depth += 1;
+                }
+                RenderCommand::PopClip => {
+                    depth = depth
+                        .checked_sub(1)
+                        .ok_or(FrameError::Invalid("unmatched PopClip"))?
+                }
+                RenderCommand::DrawImage { image, .. } if image.pixels().is_none() => {
+                    return Err(FrameError::Invalid("truncated RGBA image"));
+                }
+                RenderCommand::FillRoundedRect { rect, .. }
+                | RenderCommand::StrokeRoundedRect { rect, .. }
+                    if rect.radii().as_single_radius().is_none() =>
+                {
+                    return Err(FrameError::Unsupported("asymmetric corner radii"));
+                }
+                _ => {}
+            }
+        }
+        if depth != 0 {
+            return Err(FrameError::Invalid("unmatched PushClip"));
+        }
+        Ok(())
+    }
+}
+
+/// Fallible submission used by hosts and offscreen renderers. Window presenters
+/// must additionally report failures after rasterization (for example BitBlt).
+pub trait FrameRenderer {
+    fn render(&mut self, frame: Frame<'_>) -> Result<(), FrameError>;
+}
+
+/// Low-level three-phase interface for recorders and CPU/native drawing contexts.
+/// Use [FrameRenderer] for complete validated frames and error reporting.
 pub trait Renderer {
     fn begin_frame(&mut self, width: u32, height: u32, dpi_scale: f64, clear: Color);
 
@@ -767,4 +854,52 @@ pub trait Renderer {
 
     fn replay(&mut self, list: &RenderList);
     fn end_frame(&mut self);
+    /// Backend-specific failures from the last completed frame.
+    fn frame_status(&self) -> Result<(), FrameError> {
+        Ok(())
+    }
+}
+
+impl<R: Renderer + ?Sized> FrameRenderer for R {
+    fn render(&mut self, frame: Frame<'_>) -> Result<(), FrameError> {
+        frame.validate()?;
+        self.begin_frame_dirty(
+            frame.width,
+            frame.height,
+            frame.scale,
+            frame.clear,
+            frame.damage,
+        );
+        self.replay(frame.list);
+        self.end_frame();
+        self.frame_status()
+    }
+}
+
+#[test]
+fn malformed_frames_are_rejected_before_drawing() {
+    let mut list = RenderList::new();
+    let check = |list: &RenderList| {
+        Frame {
+            width: 1,
+            height: 1,
+            scale: 1.,
+            clear: Color::TRANSPARENT,
+            damage: None,
+            list,
+        }
+        .validate()
+    };
+    list.push(RenderCommand::PopClip);
+    assert!(check(&list).is_err());
+    list.clear();
+    list.push(RenderCommand::PushClip(Rect::ZERO));
+    assert!(check(&list).is_err());
+    list.push(RenderCommand::PopClip);
+    assert!(check(&list).is_ok());
+    list.push(RenderCommand::DrawImage {
+        rect: Rect::ZERO,
+        image: ImageData::from_rgba(3, 3, Vec::<u8>::new()),
+    });
+    assert!(check(&list).is_err());
 }

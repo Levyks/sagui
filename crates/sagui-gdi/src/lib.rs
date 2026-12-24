@@ -337,7 +337,6 @@ impl Renderer for GdiRenderer {
                 RenderCommand::PopClip => {
                     canvas.pop_clip();
                 }
-                RenderCommand::PushTransform(_) | RenderCommand::PopTransform => {}
             }
         }
     }

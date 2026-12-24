@@ -686,7 +686,6 @@ impl Renderer for SoftwareRenderer {
                     self.clip_stack.pop();
                     self.clip_mask_dirty = true;
                 }
-                RenderCommand::PushTransform(_) | RenderCommand::PopTransform => {}
                 RenderCommand::FillRect { rect, brush } => {
                     if self.is_culled(*rect) || self.fill_whole_pixels(*rect, brush) {
                         continue;
