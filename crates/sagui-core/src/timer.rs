@@ -1,0 +1,159 @@
+//! Debounced callbacks on the tree clock. Real hosts and the headless virtual
+//! clock drive the same queue, and an idle tree holds no armed timer at all.
+use crate::reactive::on_cleanup;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use web_time::Duration;
+
+type Callback = Box<dyn FnMut()>;
+
+#[derive(Clone, Copy)]
+enum Arm {
+    Off,
+    /// Called since the last tick. The deadline starts at the next one.
+    Called,
+    At(Duration),
+}
+
+struct Timer {
+    delay: Duration,
+    arm: Cell<Arm>,
+    queued: Cell<bool>,
+    disposed: Cell<bool>,
+    callback: RefCell<Option<Callback>>,
+}
+
+impl Timer {
+    fn fire(&self) {
+        self.arm.set(Arm::Off);
+        // Taken out so the callback may call, cancel or flush its own handle.
+        let Some(mut callback) = self.callback.borrow_mut().take() else {
+            return;
+        };
+        callback();
+        if !self.disposed.get() {
+            *self.callback.borrow_mut() = Some(callback);
+        }
+    }
+}
+
+/// The armed timers of one tree.
+#[derive(Clone, Default)]
+pub(crate) struct Timers(Rc<RefCell<Vec<Rc<Timer>>>>);
+
+impl Timers {
+    pub(crate) fn is_idle(&self) -> bool {
+        self.0.borrow().is_empty()
+    }
+
+    /// Stamps new calls with `now`, runs what is due and returns the next deadline.
+    pub(crate) fn tick(&self, now: Duration) -> Option<Duration> {
+        if self.is_idle() {
+            return None;
+        }
+        self.stamp(now);
+        let mut due: Vec<(Duration, Rc<Timer>)> = self
+            .0
+            .borrow()
+            .iter()
+            .filter_map(|timer| match timer.arm.get() {
+                Arm::At(at) if at <= now => Some((at, timer.clone())),
+                _ => None,
+            })
+            .collect();
+        due.sort_by_key(|(at, _)| *at);
+        for (at, timer) in due {
+            // An earlier callback may have cancelled or restarted this one.
+            if matches!(timer.arm.get(), Arm::At(current) if current == at) {
+                timer.fire();
+            }
+        }
+        self.stamp(now);
+        self.0.borrow_mut().retain(|timer| {
+            let keep = !matches!(timer.arm.get(), Arm::Off);
+            timer.queued.set(keep);
+            keep
+        });
+        self.0
+            .borrow()
+            .iter()
+            .filter_map(|timer| match timer.arm.get() {
+                Arm::At(at) => Some(at),
+                _ => None,
+            })
+            .min()
+    }
+
+    fn stamp(&self, now: Duration) {
+        for timer in self.0.borrow().iter() {
+            if matches!(timer.arm.get(), Arm::Called) {
+                timer.arm.set(Arm::At(now + timer.delay));
+            }
+        }
+    }
+}
+
+/// A callback that runs once, after calls have stopped for a while.
+///
+/// Created by [`debounce`]. Clones share one timer.
+#[derive(Clone)]
+pub struct Debounced {
+    timer: Rc<Timer>,
+    timers: Timers,
+}
+
+impl Debounced {
+    /// Starts the delay, or restarts it if the callback is already pending.
+    pub fn call(&self) {
+        if self.timer.disposed.get() {
+            return;
+        }
+        self.timer.arm.set(Arm::Called);
+        if !self.timer.queued.replace(true) {
+            self.timers.0.borrow_mut().push(self.timer.clone());
+        }
+    }
+
+    /// Forgets a pending call.
+    pub fn cancel(&self) {
+        self.timer.arm.set(Arm::Off);
+    }
+
+    /// Runs a pending call now. Does nothing when no call is pending.
+    pub fn flush(&self) {
+        if !matches!(self.timer.arm.get(), Arm::Off) {
+            self.timer.fire();
+        }
+    }
+}
+
+/// Runs `callback` once, `delay` after the latest [`Debounced::call`].
+///
+/// The delay is measured on the tree's clock, from the first tick after the
+/// call, so headless tests drive it with virtual time. Nothing is scheduled
+/// until the first call. Removing the view that created it cancels it.
+///
+/// # Panics
+///
+/// Panics outside a mounted view.
+pub fn debounce(delay: Duration, callback: impl FnMut() + 'static) -> Debounced {
+    let timers = crate::host::timers().expect("create debounce() while a view is mounted");
+    let timer = Rc::new(Timer {
+        delay,
+        arm: Cell::new(Arm::Off),
+        queued: Cell::new(false),
+        disposed: Cell::new(false),
+        callback: RefCell::new(Some(Box::new(callback))),
+    });
+    let owned = Rc::downgrade(&timer);
+    let registered = on_cleanup(move || {
+        if let Some(timer) = owned.upgrade() {
+            timer.disposed.set(true);
+            timer.arm.set(Arm::Off);
+            let callback = timer.callback.borrow_mut().take();
+            drop(callback);
+        }
+    });
+    assert!(registered, "create debounce() while a view is mounted");
+    Debounced { timer, timers }
+}

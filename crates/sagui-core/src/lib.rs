@@ -22,5 +22,6 @@ pub mod platform;
 pub mod reactive;
 pub mod render;
 pub mod style;
+pub mod timer;
 pub mod touch;
 pub mod tree;

@@ -23,6 +23,7 @@ use crate::platform::{Clipboard, MemoryClipboard, UiDispatcher};
 use crate::reactive::{self, ReactiveScope, ReadSignal, RwSignal};
 use crate::render::{ApproximateTextMeasurer, PaintCx, RenderList, TextMeasurer};
 use crate::style::Theme;
+use crate::timer::Timers;
 use bitflags::bitflags;
 use rustc_hash::{FxHashMap, FxHashSet};
 use slotmap::SlotMap;
@@ -689,6 +690,7 @@ pub struct UiTree {
     text_measurer: Box<dyn TextMeasurer>,
     clipboard: Box<dyn Clipboard>,
     dispatcher: Option<UiDispatcher>,
+    timers: Timers,
     diagnostics: crate::diagnostics::FrameDiagnostics,
 }
 
@@ -823,6 +825,7 @@ impl UiTree {
             text_measurer: Box::new(ApproximateTextMeasurer),
             clipboard: Box::new(MemoryClipboard::new()),
             dispatcher: None,
+            timers: Timers::default(),
             diagnostics: crate::diagnostics::FrameDiagnostics::new(),
         }
     }
@@ -1045,7 +1048,10 @@ impl UiTree {
 
     /// Build a retained subtree with automatic disposal of local signals and effects.
     pub fn mount(&mut self, build: impl FnOnce(&mut Self) -> NodeId) -> NodeId {
-        let _host = crate::host::enter(self.dispatcher.clone());
+        let _host = crate::host::enter(crate::host::Host {
+            dispatcher: self.dispatcher.clone(),
+            timers: self.timers.clone(),
+        });
         let mut scope = ReactiveScope::new();
         let node = scope.run(|| build(self));
         self.attach_reactive_scope(node, scope);
@@ -1773,7 +1779,19 @@ impl UiTree {
     }
 
     /// Advances all widget animations to `now`. Returns `true` if any animation is still active.
+    /// Runs [`debounce`](crate::timer::debounce) callbacks that are due at `now`
+    /// and returns the next deadline, on the same clock. A host that sleeps must
+    /// call this before it does, and again at the returned time.
+    pub fn tick_timers(&mut self, now: web_time::Duration) -> Option<web_time::Duration> {
+        // A view that pending writes are about to remove must not fire.
+        if !self.timers.is_idle() && reactive::current_epoch() > self.last_reactive_epoch {
+            self.process_reactive_updates();
+        }
+        self.timers.tick(now)
+    }
+
     pub fn tick_animations(&mut self, now: web_time::Duration) -> bool {
+        self.tick_timers(now);
         // Worker writes may start or hide an animation while the host is asleep.
         if reactive::current_epoch() > self.last_reactive_epoch {
             self.process_reactive_updates();

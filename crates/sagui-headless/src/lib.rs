@@ -197,6 +197,8 @@ impl TestHarness {
     }
 
     pub fn advance_time(&mut self, delta: Duration) {
+        // Calls made since the last frame start counting before time moves.
+        self.tree.tick_timers(self.clock.now());
         self.clock.advance(delta);
         self.touch.tick(&mut self.tree, self.clock.now());
         self.tree.tick_animations(self.clock.now());
@@ -442,6 +444,7 @@ impl TestHarness {
     }
 
     pub fn pump_frame(&mut self) {
+        self.tree.tick_timers(self.clock.now());
         if !self.tree.needs_redraw() {
             return;
         }

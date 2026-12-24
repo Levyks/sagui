@@ -140,6 +140,7 @@ pub mod prelude {
         Alignment, BuiltInAccent, Density, Dock, FontFamily, FontSpec, FontWeight, Theme,
         ThemeSeed, ThemeVariant, WindowBackdrop,
     };
+    pub use sagui_core::timer::{Debounced, debounce};
     pub use sagui_core::tree::{AnyView, props::theme_scope};
     pub use sagui_core::tree::{
         CursorType, Cx, NodeRef, ReactiveInvalidation, View, ViewExt, WindowCommand, scoped_view,

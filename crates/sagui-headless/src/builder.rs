@@ -147,7 +147,8 @@ impl TestHarness {
         renderer.end_frame();
     }
 
-    /// Advance at most two seconds of virtual time. Continuous animations
+    /// Advance at most two seconds of virtual time. Posted tasks run, and a
+    /// debounced callback due within the budget fires. Continuous animations
     /// should be sampled with advance_time instead.
     #[track_caller]
     pub fn run_until_idle(&mut self) {
@@ -162,7 +163,15 @@ impl TestHarness {
             self.pump_frame();
             let active = self.tree.tick_animations(self.clock.now());
             self.pump_frame();
-            if !active && !self.is_flinging() && !self.tree.needs_redraw() && self.tasks.is_empty()
+            let timer_due = self
+                .tree
+                .tick_timers(self.clock.now())
+                .is_some_and(|at| at <= start + budget);
+            if !active
+                && !self.is_flinging()
+                && !self.tree.needs_redraw()
+                && self.tasks.is_empty()
+                && !timer_due
             {
                 return;
             }

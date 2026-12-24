@@ -1227,6 +1227,17 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         for secondary in &mut self.secondary_windows {
             secondary.schedule.wake(&secondary.window, now, &mut next);
         }
+        // Debounced callbacks. Their writes wake the loop through the observer.
+        let elapsed = self.start_time.elapsed();
+        let trees = std::iter::once(&mut self.tree)
+            .chain(self.secondary_windows.iter_mut().map(|w| &mut w.tree))
+            .chain(self.tray_popups.iter_mut().map(|p| &mut p.tree));
+        for tree in trees {
+            if let Some(at) = tree.tick_timers(elapsed) {
+                let at = now + at.saturating_sub(elapsed);
+                next = Some(next.map_or(at, |old| old.min(at)));
+            }
+        }
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
