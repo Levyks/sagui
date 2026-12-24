@@ -1,7 +1,10 @@
 //! The data table from the outside: what a user and an application see.
 #![cfg(feature = "headless")]
 use sagui::{
-    core::accesskit::{Role, SortDirection},
+    core::{
+        accesskit::{Role, SortDirection},
+        touch::TouchPhase,
+    },
     headless::{TestApp, TestHarness},
     prelude::*,
 };
@@ -759,4 +762,181 @@ fn the_position_survives_the_view_being_built_again() {
     shown.set(true);
     ui.pump_frame();
     assert_eq!(handle.offset().y, 1_000.);
+}
+
+#[test]
+fn a_mounted_view_belongs_to_its_cell_for_accessibility() {
+    let rows = orders(2);
+    let mut ui = TestApp::builder().size(400, 200).mount(|| {
+        table(rows, |o: &Order| o.id).columns([
+            customer(),
+            Column::view("Act", |_: Row<Order>| button("Go")),
+        ])
+    });
+    let tree = ui.semantics();
+    let go = tree.iter().find(|n| n.name() == "Go").expect("a button");
+    let cell = tree.iter().find(|n| n.id == go.parent).expect("a parent");
+    assert_eq!(cell.node.role(), Role::GridCell);
+    ui.row("Ada").button("Go").expect_visible();
+    ui.assert_accessible();
+}
+
+#[test]
+fn the_last_row_can_be_read_above_the_horizontal_scrollbar() {
+    let rows = orders(40);
+    let handle = scroll_handle();
+    let mut ui = TestApp::builder().size(300, 200).mount(|| {
+        table(rows, |o: &Order| o.id)
+            .columns([customer().width(250), city().width(250)])
+            .scroll_handle(handle)
+    });
+    let grid = ui.by_role(Role::Grid).bounds();
+    handle.scroll_to_bottom();
+    ui.pump_frame();
+    ui.pump_frame();
+    let last = ui.row("Customer 39").bounds();
+    // The bar takes 12 DIP at the bottom of the frame.
+    assert!(last.y1 <= grid.y1 - 12., "{last:?} in {grid:?}");
+}
+
+#[test]
+fn a_column_as_wide_as_its_content_measures_header_and_rows() {
+    let rows = orders(3);
+    let mut ui = TestApp::builder()
+        .size(600, 200)
+        .mount(|| table(rows, |o: &Order| o.id).columns([customer().auto_width(), city()]));
+    let narrow = header(&mut ui, "Customer").width();
+    assert!(narrow < 150., "{narrow}");
+    // Measured once: new data does not make the columns jump.
+    rows.update(|all| all[0].customer = "A much longer name than before".into());
+    ui.pump_frame();
+    assert_eq!(header(&mut ui, "Customer").width(), narrow);
+}
+
+#[test]
+fn a_failed_load_can_have_its_own_view_and_keeps_the_rows_it_has() {
+    let (source, pending) = server();
+    let handle = scroll_handle();
+    let mut ui = TestApp::builder().size(400, 400).mount(|| {
+        table(source, |o: &Order| o.id)
+            .columns([customer(), total().footer(|rows| rows.count().to_string())])
+            .scroll_handle(handle)
+            .failed(|message, retry| button(format!("Again: {message}")).on_click(move || retry()))
+    });
+    ui.pump_frame();
+    // No totals of nothing.
+    ui.by_role(Role::Label).expect_count(0);
+    take(&pending).1.fail("offline");
+    ui.run_until_idle();
+    ui.button("Again: offline").click();
+    ui.run_until_idle();
+    take(&pending).1.page(page(0, 50), true);
+    ui.run_until_idle();
+    handle.scroll_to_bottom();
+    ui.run_until_idle();
+    ui.pump_frame();
+    take(&pending).1.fail("later");
+    ui.run_until_idle();
+    handle.scroll_to_bottom();
+    ui.pump_frame();
+    let button = ui.button("Again: later").bounds();
+    let last = ui.row("C49").bounds();
+    assert!(button.y0 >= last.y1, "{button:?} covers {last:?}");
+    ui.button("Again: later").click();
+    ui.run_until_idle();
+    assert_eq!(pending.borrow().len(), 1);
+}
+
+#[test]
+fn a_finger_scrolls_both_ways_and_drags_a_divider() {
+    let rows = orders(60);
+    let handle = scroll_handle();
+    let state = table_state();
+    let mut ui = TestApp::builder().size(300, 300).mount(|| {
+        table(rows, |o: &Order| o.id)
+            .columns([customer().width(200), city().width(200)])
+            .state(state)
+            .scroll_handle(handle)
+    });
+    let swipe = |ui: &mut TestApp, from: Point, to: Point| {
+        ui.touch(TouchPhase::Started, 1, from);
+        for step in 1..=8 {
+            let at = from.lerp(to, f64::from(step) / 8.);
+            ui.advance_time(std::time::Duration::from_millis(16));
+            ui.touch(TouchPhase::Moved, 1, at);
+        }
+        ui.advance_time(std::time::Duration::from_millis(200));
+        ui.touch(TouchPhase::Ended, 1, to);
+        ui.run_until_idle();
+    };
+    swipe(&mut ui, Point::new(150., 250.), Point::new(150., 100.));
+    assert!(handle.offset().y > 50., "{:?}", handle.offset());
+    swipe(&mut ui, Point::new(250., 150.), Point::new(100., 150.));
+    assert!(handle.offset().x > 50., "{:?}", handle.offset());
+    handle.set(Point::ZERO);
+    ui.pump_frame();
+    let edge = header(&mut ui, "Customer");
+    let grip = Point::new(edge.x1, edge.center().y);
+    swipe(&mut ui, grip, Point::new(grip.x - 60., grip.y));
+    assert_eq!(state.width("Customer"), Some(140.));
+}
+
+type Stock = (RwSignal<bool>, RwSignal<i32>);
+
+fn stock() -> (Stock, TestApp) {
+    let (paid, total) = (signal(false), signal(10i32));
+    let ui = TestApp::builder().size(500, 300).mount(|| {
+        table(signal(vec![7u32]), |i| *i).columns([
+            Column::computed("Item", |i: &u32| format!("Item {i}")),
+            Column::computed("Paid", move |_: &u32| paid.get().to_string()).editor(move |_| {
+                let value = signal(paid.get());
+                CellEditor::new(checkbox("Paid", value)).on_commit(move || paid.set(value.get()))
+            }),
+            Column::number("Total", move |_: &u32| total.get()).editor(move |_| {
+                let value = signal(total.get());
+                CellEditor::new(number_input(value).accessible_label("Amount"))
+                    .on_commit(move || total.set(value.get()))
+            }),
+        ])
+    });
+    ((paid, total), ui)
+}
+
+#[test]
+fn a_checkbox_edits_a_cell() {
+    let ((paid, _), mut ui) = stock();
+    ui.row("Item 7").cell("false").double_click();
+    ui.by_role(Role::CheckBox).name("Paid").expect_focused();
+    ui.press_key(Key::Space, Modifiers::empty());
+    // Enter is the check box's own key, so Tab accepts and goes on.
+    ui.press_key(Key::Tab, Modifiers::empty());
+    assert!(paid.get());
+    ui.by_role(Role::CheckBox).name("Paid").expect_count(0);
+    ui.press_key(Key::Escape, Modifiers::empty());
+    ui.row("Item 7").cell("true").expect_visible();
+}
+
+#[test]
+fn a_number_input_edits_a_cell() {
+    let ((_, total), mut ui) = stock();
+    ui.row("Item 7").cell("10").double_click();
+    ui.press_key(Key::Char('a'), ctrl());
+    ui.type_text("25");
+    ui.press_key(Key::Enter, Modifiers::empty());
+    assert_eq!(total.get(), 25);
+    ui.row("Item 7").cell("25").expect_visible();
+}
+
+#[test]
+fn a_view_in_a_list_row_belongs_to_its_option() {
+    let rows = orders(2);
+    let ui = TestApp::builder().size(400, 200).mount(|| {
+        list(rows, |o: &Order| o.id)
+            .label(|o| &o.customer)
+            .item(|_| button("Go"))
+    });
+    let tree = ui.semantics();
+    let go = tree.iter().find(|n| n.name() == "Go").expect("a button");
+    let option = tree.iter().find(|n| n.id == go.parent).expect("a parent");
+    assert_eq!(option.node.role(), Role::ListBoxOption);
 }
