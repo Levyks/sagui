@@ -97,6 +97,22 @@ impl TestHarness {
     pub fn builder() -> TestBuilder {
         TestBuilder::new(UiTree::new())
     }
+    /// Mount pending secondary windows with their requested logical size,
+    /// inheriting locale, scale and the current theme from the opener.
+    pub fn take_windows(&mut self) -> Vec<TestApp> {
+        self.tree
+            .take_new_window_requests()
+            .into_iter()
+            .map(|request| {
+                let builder = TestBuilder::new(self.tree.new_child_tree())
+                    .size(request.size.width, request.size.height)
+                    .scale(self.tree.dpi_scale())
+                    .theme(self.tree.theme())
+                    .clock(self.clock.clone());
+                builder.mount(|| RootFactory(request.builder))
+            })
+            .collect()
+    }
     pub fn set_theme(&mut self, theme: Theme) {
         self.tree.set_theme(theme);
         self.pump_frame();
@@ -161,5 +177,12 @@ impl TestHarness {
             self.viewport,
             self.tree.overflow_report()
         );
+    }
+}
+
+struct RootFactory(Box<dyn FnOnce(&mut UiTree) -> sagui_core::id::NodeId>);
+impl View for RootFactory {
+    fn build(self, tree: &mut UiTree) -> sagui_core::id::NodeId {
+        (self.0)(tree)
     }
 }

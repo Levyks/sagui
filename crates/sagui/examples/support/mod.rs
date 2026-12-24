@@ -1,37 +1,73 @@
 //! Shared offscreen mode for the interactive reference examples.
 use sagui::prelude::*;
 use sagui_core::{
-    render::{RenderList, Renderer},
+    render::{Frame, FrameRenderer, RenderList},
     tree::UiTree,
 };
 use sagui_sw::SoftwareRenderer;
 
 pub fn capture_if_requested<V: View>(width: f64, height: f64, build: impl FnOnce() -> V) -> bool {
-    let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() != Some(std::ffi::OsStr::new("--snapshot")) {
+    let args: Vec<_> = std::env::args().collect();
+    if args.get(1).map(String::as_str) != Some("--snapshot") {
         return false;
     }
-    let output = args.next().expect("--snapshot expects a PNG path");
-    let mut renderer = SoftwareRenderer::default();
+    let output = args.get(2).expect("--snapshot expects a PNG path");
+    let scale = args
+        .windows(2)
+        .find_map(|a| (a[0] == "--scale").then(|| a[1].parse::<f64>().expect("invalid scale")))
+        .unwrap_or(1.25);
     let mut tree = UiTree::new();
-    tree.set_text_measurer(renderer.text_measurer());
-    tree.set_dpi_scale(1.25);
-    if args.any(|arg| arg == "--dark") {
+    tree.set_dpi_scale(scale);
+    if args.iter().any(|a| a == "--dark") {
         tree.set_theme(Theme::DARK);
     }
-    let root = build().build(&mut tree);
-    tree.set_root(root);
-    tree.layout(Size::new(width, height));
-    let mut list = RenderList::new();
-    tree.paint(&mut list);
-    renderer.begin_frame(
-        (width * 1.25).round() as u32,
-        (height * 1.25).round() as u32,
-        1.25,
-        tree.theme().window_bg,
-    );
-    renderer.replay(&list);
-    renderer.end_frame();
+    let render = |renderer: &mut dyn FrameRenderer,
+                  measurer: Box<dyn sagui_core::render::TextMeasurer>| {
+        tree.set_text_measurer(measurer);
+        let root = tree.mount(|tree| build().build(tree));
+        tree.set_root(root);
+        tree.layout(Size::new(width, height));
+        let mut list = RenderList::new();
+        tree.paint(&mut list);
+        renderer
+            .render(Frame {
+                width: (width * scale).round() as u32,
+                height: (height * scale).round() as u32,
+                scale,
+                clear: tree.theme().window_bg,
+                damage: None,
+                list: &list,
+            })
+            .expect("render offscreen example");
+    };
+    if args.iter().any(|a| a == "--gdi") {
+        #[cfg(all(windows, feature = "gdi"))]
+        {
+            let mut renderer = sagui_gdi::GdiRenderer::new();
+            let m = renderer.text_measurer();
+            render(&mut renderer, Box::new(m));
+            let mut rgba = renderer.pixels_bgra().to_vec();
+            for p in rgba.chunks_exact_mut(4) {
+                p.swap(0, 2);
+                p[3] = 255;
+            }
+            let size = sagui_sw::tiny_skia::IntSize::from_wh(
+                (width * scale).round() as u32,
+                (height * scale).round() as u32,
+            )
+            .unwrap();
+            sagui_sw::tiny_skia::Pixmap::from_vec(rgba, size)
+                .unwrap()
+                .save_png(output)
+                .unwrap();
+            return true;
+        }
+        #[cfg(not(all(windows, feature = "gdi")))]
+        panic!("--gdi requires Windows and the gdi feature");
+    }
+    let mut renderer = SoftwareRenderer::default();
+    let m = renderer.text_measurer();
+    render(&mut renderer, Box::new(m));
     renderer.pixmap().save_png(output).expect("save snapshot");
     true
 }

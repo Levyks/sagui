@@ -8,8 +8,8 @@
 | --- | --- |
 | Baseline | `ccc0b797f49abdec7749047e07867c4cd088a1ea` on `main`, workspace 0.3.3, Rust 1.92 minimum |
 | Active release | 0.4.0 |
-| Next action | S12 and layout acceptance. Review host, damage and final release fixtures. |
-| Last verified task | S06 S10 B01 B02 B03 B07 B09 |
+| Next action | Complete layout, style, cross-scale and browser verification. |
+| Last verified task | A01 R07 R09 V03 V04 |
 | Open blockers | None recorded. Record unavailable targets and unverified behavior here as discovered. |
 
 **After a context reset**, read this file, check `git status --short --branch` and `git log -3 --oneline`, and inspect the current diff before resuming. Preserve unrelated work. The initial checkout had untracked `design/`, `review/` and `framework-bench/`. The plan is self-contained. Older reviews describe earlier revisions. Recheck claims before acting. The optional `design/0.4/` renders and patches are experiments, never a patch queue to apply blindly.
@@ -35,6 +35,7 @@
 | 0.4.0 | R04 R05 R08 S04 L06 D01 D04 B05 B06 | Integration passed 200 headless tests, 8 composition, 7 forms and 7 data scenarios. Derived adapters and shared commands tested. All 17 renderer tests passed after fixes to alpha and glyph clipping. B03 removes unsupported transforms. | Cross-check semantic children, render damage and final style snapshots. |
 | 0.4.0 | A07 A09 S03 S07 D02 D03 D05 B08 V01 | Typed tabs survive reordering and removal. Composite buttons, all editable callbacks, menu children, offscreen reveal, form and table examples passed targeted tests. Chrome reproduced a 125% backing size bug. Fixed it and verified typing, tree toggling, partial presentation and idle at 680×320 and 850×400. CI added e40e940. | S06, S10, S12 and L04–L11. Final semantic and visual integration. |
 | 0.4.0 | S06 S10 B01 B02 B03 B07 B09 | Clip-aware text runs, nearest matches, shared overflow records, DevTools and structured locator diagnostics tested. Rendering contract and migration in docs/rendering.md. Four backend tests include incremental/full comparisons, explicit transform removal, glyph positioning and loss recovery. | S12 and layout acceptance. Review host, damage and final release fixtures. |
+| 0.4.0 | A01 R07 R09 V03 V04 | Five example flows passed, including Portuguese permission cascade and secondary window from the tray panel. Hidden Win32 lifecycle and retry tests in 3c677c5 and 5e46dd2. Cancellable bounded timers and shared action dispatch. See docs/benchmarks.md for five paired headless and GDI runs including size and frame-time costs. | Complete layout, style, cross-scale and browser verification. |
 
 ## 0.3.4 — Compatible corrections
 
@@ -107,7 +108,7 @@ On Windows, check each of `winit,sw`, `winit,gdi`, `winit,d2d` and `winit,wgpu` 
 
 ### Public API, composition and developer experience
 
-- [ ] **A01** Sketch and compile target consumer examples for the counter, validated form, sorted table, permission tree and multi-window tray app. Track imports, manual IDs, casts, boxing, clones and callback boilerplate. Preserve equivalent behavior and use these examples to evaluate every API change.
+- [x] **A01** Sketch and compile target consumer examples for the counter, validated form, sorted table, permission tree and multi-window tray app. Track imports, manual IDs, casts, boxing, clones and callback boilerplate. Preserve equivalent behavior and use these examples to evaluate every API change.
 - [x] **A02** Split the application prelude from widget-author and renderer APIs. Keep common controls and signals discoverable. Expose low-level types through stable modules. Check for conflicts with Rust and common application names.
 - [x] **A03** Replace universal modifiers that lose the concrete builder type. Share common properties across builders and provide a path for custom views. Both `button("Save").margin(4).on_click(save)` and the reverse order must compile and behave identically. Keep structural wrappers explicit.
 - [ ] **A04** Unify property names and precedence. Separate child alignment from alignment within a parent slot. Standardize `.width()`, `.height()`, `.size()`, `.gap()`, `.padding()`, `.margin()`, `.enabled()`, visibility, clipping, tooltips and focus. Accept integer and fractional DIP values and reactive equivalents without ambiguous inference.
@@ -125,9 +126,9 @@ On Windows, check each of `winit,sw`, `winit,gdi`, `winit,d2d` and `winit,wgpu` 
 - [x] **R04** Add a shared writable `Binding<T>` interface to editable controls. Accept signals, slices, validated values and application adapters. Keep read-only properties read-only. Preserve validation and avoid duplicating a model into a second signal.
 - [x] **R05** Support shared and mutable field projections through explicit accessors and `field!(user.email)`. Provide optional `#[derive(Store)]` for named projections. Verify third-party models, nested fields and unrelated-field invalidation. Keep a plain Rust path.
 - [x] **R06** Provide ordered bounded UI channels and an explicit latest-value channel for progress, with a convenient signal sender. Only sendable payloads cross threads. Test wakeup, backpressure, closure on unmount, stale messages and two windows with distinct owners.
-- [ ] **R07** Share frame scheduling and pending-action ordering across desktop, secondary windows, popups, headless and browser hosts. Keep measure, layout, paint and semantics on a coherent snapshot. Verify worker-triggered animation, paint-only changes, hidden spinners, cancellable timers and return to idle without polling.
+- [x] **R07** Share frame scheduling and pending-action ordering across desktop, secondary windows, popups, headless and browser hosts. Keep measure, layout, paint and semantics on a coherent snapshot. Verify worker-triggered animation, paint-only changes, hidden spinners, cancellable timers and return to idle without polling.
 - [x] **R08** Introduce reusable scoped `Action` values containing label, icon, shortcut, enabled state and handler. Integrate command routing, focus scope and shortcut conflicts. Bind one action to a button, menu, toolbar, tray and keyboard shortcut. Verify one invocation and consistent disabled state across all routes.
-- [ ] **R09** Add close-request handling with cancellation, clean shutdown, windowless tray recovery and actionable startup errors. Verify no benchmark flags, console behavior or forced exits leak into consumer applications.
+- [x] **R09** Add close-request handling with cancellation, clean shutdown, windowless tray recovery and actionable startup errors. Verify no benchmark flags, console behavior or forced exits leak into consumer applications.
 
 ### Shared semantics and headless testing
 
@@ -199,8 +200,8 @@ Primary implementation lives in [treeview.rs](crates/sagui-widgets/src/treeview.
 
 - [x] **V01** Add library CI alongside the existing Pages workflow. Cover the declared Rust minimum and stable, formatting, Clippy, documentation and doctests, core and headless with accessibility on/off, default and minimal consumer builds, optional derives, devtools, locales, tray and dialogs. Set example `required-features` accurately.
 - [ ] **V02** Repeat the 0.3.4 command matrix against the new API. Check individual Windows renderers and combined selection, Linux/macOS portable configurations, actual graphics jobs and the WASM catalog in a browser. Track platform, adapter and font details. Record any gaps and resolve them before claiming parity.
-- [ ] **V03** Run the five reference apps end to end. Make their ordinary flows testable without coordinates or captured node IDs. Include the permission tree in the automated suite. Exercise multiple windows and a keyboard-only form. Preserve low-level tests where exact geometry or event sequencing is the subject.
-- [ ] **V04** Repeat controlled release benchmarks against 0.3.4 using identical profiles, features and backends. Measure binary size, cold startup, idle CPU/redraws, memory after repeated mount/unmount, input latency, incremental redraw, long-text editing and large list/tree operations. Investigate regressions and publish the actual trade-offs.
+- [x] **V03** Run the five reference apps end to end. Make their ordinary flows testable without coordinates or captured node IDs. Include the permission tree in the automated suite. Exercise multiple windows and a keyboard-only form. Preserve low-level tests where exact geometry or event sequencing is the subject.
+- [x] **V04** Repeat controlled release benchmarks against 0.3.4 using identical profiles, features and backends. Measure binary size, cold startup, idle CPU/redraws, memory after repeated mount/unmount, input latency, incremental redraw, long-text editing and large list/tree operations. Investigate regressions and publish the actual trade-offs.
 - [ ] **V05** Update the README, crate docs, getting-started, reactivity, layout, accessibility, headless testing, localization, WASM and benchmark guides. Migrate every shipped example and catalog snippet. Document custom widget semantics, styles, ownership, test IDs, query failures, snapshot updates and worker channels.
 - [ ] **V06** Publish a concise 0.3.4 → 0.4.0 migration guide with before/after examples for renamed widgets, modifiers, handlers, derives, sizing, scroll axes, signal lifetime/threading, keyed selection, checkable trees, removed stylesheets, renderer changes and the harness. Compile representative migrated consumer projects.
 - [ ] **V07** Verify the final asset and package inventory. Include license attribution for fonts and fixtures, keep local review files and temporary captures out of published crates, and check optional dependencies remain optional. Verify release notes, workspace versions, internal dependency constraints and documentation all say 0.4.0. Exclude the non-publishable WASM demo from the package list.

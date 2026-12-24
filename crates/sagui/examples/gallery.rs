@@ -2,11 +2,7 @@
 
 use sagui::prelude::*;
 #[cfg(feature = "sw")]
-use sagui_core::render::{RenderList, Renderer};
-#[cfg(feature = "sw")]
-use sagui_core::tree::UiTree;
-#[cfg(feature = "sw")]
-use sagui_sw::SoftwareRenderer;
+mod support;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Density {
@@ -121,7 +117,7 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
             hstack((
                 label("Form Controls").font_size(15.0),
                 tooltip(
-                    button("Toggle Light / Dark").on_click(move || {
+                    button("Toggle Light / Dark").primary().on_click(move || {
                         theme_sig.update(|t| {
                             *t = if *t == Theme::LIGHT {
                                 Theme::DARK
@@ -516,35 +512,19 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
 
     #[cfg(feature = "sw")]
-    if args.get(1).map(String::as_str) == Some("--snapshot") {
-        let out = args
-            .get(2)
-            .map(String::as_str)
-            .unwrap_or("gallery_slice4.png");
+    if support::capture_if_requested(780., 560., || {
         if args.iter().any(|a| a == "--dark") {
             theme_sig.set(Theme::DARK);
         }
-        let tab = if args.iter().any(|a| a == "--data-tab") {
-            2
-        } else {
-            0
-        };
-        let mut renderer = SoftwareRenderer::default();
-        let mut tree = UiTree::new();
-        tree.set_text_measurer(renderer.text_measurer());
-        tree.bind_theme(theme_sig);
-        let root = build_gallery(theme_sig, tab).build(&mut tree);
-        tree.set_root(root);
-        tree.set_dpi_scale(1.25);
-        tree.layout(Size::new(780.0, 560.0));
-
-        let mut list = RenderList::new();
-        tree.paint(&mut list);
-        renderer.begin_frame(975, 700, 1.25, tree.theme().window_bg);
-        renderer.replay(&list);
-        renderer.end_frame();
-        renderer.pixmap().save_png(out).expect("save gallery png");
-        println!("Saved {out}");
+        build_gallery(
+            theme_sig,
+            if args.iter().any(|a| a == "--data-tab") {
+                2
+            } else {
+                0
+            },
+        )
+    }) {
         return;
     }
 

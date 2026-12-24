@@ -287,6 +287,7 @@ type UiTask = Box<dyn FnOnce() + Send>;
 /// Thread-safe handle for posting closures from background threads / async tasks onto the UI thread.
 #[derive(Clone)]
 pub struct UiDispatcher {
+    shutdown: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
     sender: std::sync::Arc<dyn Fn(UiTask) + Send + Sync>,
     pending_merge_keys: std::sync::Arc<std::sync::Mutex<rustc_hash::FxHashSet<DispatcherMergeKey>>>,
 }
@@ -295,9 +296,25 @@ impl UiDispatcher {
     pub fn new(sender: impl Fn(Box<dyn FnOnce() + Send>) + Send + Sync + 'static) -> Self {
         Self {
             sender: std::sync::Arc::new(sender),
+            shutdown: None,
             pending_merge_keys: std::sync::Arc::new(std::sync::Mutex::new(
                 rustc_hash::FxHashSet::default(),
             )),
+        }
+    }
+
+    /// Connect a host-specific clean shutdown request.
+    pub fn with_shutdown(mut self, callback: impl Fn() + Send + Sync + 'static) -> Self {
+        self.shutdown = Some(std::sync::Arc::new(callback));
+        self
+    }
+    /// Request orderly host teardown, including native tray resources.
+    pub fn request_shutdown(&self) -> bool {
+        if let Some(close) = &self.shutdown {
+            close();
+            true
+        } else {
+            false
         }
     }
 

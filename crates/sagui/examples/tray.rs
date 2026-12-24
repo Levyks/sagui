@@ -12,7 +12,8 @@ fn main() {
         TrayMenuMode::Rendered
     };
 
-    let tray_clicks = RwSignal::new(0);
+    let dispatcher = signal(None::<UiDispatcher>);
+    let tray_clicks = signal(0);
     let last_action = RwSignal::new(format!(
         "Tray ready in {:?} mode (pass --native or --windowless)",
         mode
@@ -43,28 +44,64 @@ fn main() {
                 ],
             ),
             TrayMenuItem::separator(),
-            TrayMenuItem::action("Quit", || std::process::exit(0)),
+            TrayMenuItem::action("Quit", move || {
+                dispatcher.with(|d| {
+                    if let Some(d) = d {
+                        d.request_shutdown();
+                    }
+                })
+            }),
         ]);
 
     let app = App::new()
         .title("sagui — TrayIcon Demo")
         .size(460.0, 220.0)
+        .on_dispatcher_ready(move |d| dispatcher.set(Some(d)))
         .tray_icon(tray);
 
     if windowless {
         app.run_windowless();
     } else {
-        app.run(move || {
-            vstack((
-                label("System Tray Icon Demo").font_size(20.0),
-                label(move || last_action.get()).font_size(14.0).muted(),
-                label(move || format!("Tray interactions: {}", tray_clicks.get())).font_size(15.0),
-                label("Right-click the blue sagui icon in your taskbar notification area.")
-                    .font_size(13.0)
-                    .muted(),
-            ))
-            .spacing(12.0)
-            .padding(20.0)
-        });
+        app.run(move || tray_panel(last_action, tray_clicks));
     }
+}
+
+fn tray_panel(last_action: Signal<String>, tray_clicks: Signal<i32>) -> impl View {
+    col![
+        label("System Tray Icon Demo").font_size(20.0),
+        label(move || last_action.get()).font_size(14.0).muted(),
+        label(move || format!("Tray interactions: {}", tray_clicks.get())).font_size(15.0),
+        text("Right-click the sagui icon in the notification area.")
+            .wrap()
+            .font_size(13.0)
+            .muted(),
+        button("Open activity").on_click_with(move |cx| cx.open_window(
+            "Activity",
+            Size::new(320., 140.),
+            col![
+                text("Activity").heading(),
+                text(move || last_action.get()).wrap(),
+                button("Close").on_click_with(|cx| cx.close_window())
+            ]
+            .padding(12)
+            .gap(8)
+        )),
+    ]
+    .gap(10)
+    .padding(16)
+}
+
+#[cfg(all(test, feature = "headless"))]
+#[test]
+fn tray_opens_activity_and_shares_state() {
+    let status = signal("Ready".to_string());
+    let mut ui = sagui::headless::TestApp::builder()
+        .size(460, 220)
+        .mount(|| tray_panel(status, signal(0)));
+    ui.button("Open activity").click();
+    let mut activity = ui.take_windows().pop().unwrap();
+    status.set("Tray clicked".to_string());
+    activity.expect_text("Tray clicked");
+    activity.button("Close").click();
+    assert_eq!(activity.take_window_commands(), [WindowCommand::Close]);
 }
