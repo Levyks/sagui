@@ -21,7 +21,7 @@ pub use sagui_widgets as widgets;
 #[cfg(feature = "icons")]
 pub use sagui_icons as icons;
 
-#[cfg(feature = "winit")]
+#[cfg(all(feature = "winit", not(target_os = "android")))]
 pub use sagui_winit as winit;
 
 #[cfg(feature = "wgpu")]
@@ -44,7 +44,7 @@ pub use sagui_core::localization;
 pub use sagui_widgets::search;
 
 /// Convenience extension on `App` to run with the default enabled `PlatformHost`.
-#[cfg(feature = "winit")]
+#[cfg(all(feature = "winit", not(target_os = "android")))]
 pub trait AppRunExt {
     fn run<V: sagui_core::tree::View + 'static>(self, build_root: impl FnOnce() -> V + 'static);
     fn run_with_backend<V: sagui_core::tree::View + 'static>(
@@ -55,7 +55,7 @@ pub trait AppRunExt {
     fn run_windowless(self);
 }
 
-#[cfg(feature = "winit")]
+#[cfg(all(feature = "winit", not(target_os = "android")))]
 impl AppRunExt for App {
     fn run<V: sagui_core::tree::View + 'static>(self, build_root: impl FnOnce() -> V + 'static) {
         self.run_with(sagui_winit::WinitPlatformHost::new(), build_root);
@@ -74,6 +74,45 @@ impl AppRunExt for App {
 
     fn run_windowless(self) {
         self.run_windowless_with(sagui_winit::WinitPlatformHost::new());
+    }
+}
+
+/// Names the function that starts the application on Android, for a library that
+/// also builds for the desktop. Does nothing on other systems.
+///
+/// ```
+/// use sagui::prelude::*;
+///
+/// sagui::android_main!(run);
+///
+/// pub fn run() {
+///     # let run = |app: App| drop(app);
+///     # if false {
+///     run(App::new().title("Hello"));
+///     # }
+/// }
+/// ```
+#[macro_export]
+macro_rules! android_main {
+    ($start:path) => {
+        #[cfg(target_os = "android")]
+        #[unsafe(no_mangle)]
+        extern "C" fn sagui_android_main() {
+            $start();
+        }
+    };
+}
+
+/// `App::run` on Android, where it hands the application to the view and returns.
+#[cfg(all(feature = "android", target_os = "android"))]
+pub trait AppRunExt {
+    fn run<V: sagui_core::tree::View + 'static>(self, build_root: impl FnOnce() -> V + 'static);
+}
+
+#[cfg(all(feature = "android", target_os = "android"))]
+impl AppRunExt for App {
+    fn run<V: sagui_core::tree::View + 'static>(self, build_root: impl FnOnce() -> V + 'static) {
+        self.run_with(sagui_android::AndroidHost, build_root);
     }
 }
 
@@ -98,7 +137,10 @@ impl ClipboardFiles for sagui_core::tree::Cx<'_> {
         if let Some(done) = sagui_headless::set_files_on(clipboard, paths) {
             return done;
         }
-        #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+        #[cfg(all(
+            feature = "winit",
+            not(any(target_arch = "wasm32", target_os = "android"))
+        ))]
         if let Some(done) = sagui_winit::set_files_on(clipboard, paths) {
             return done;
         }
@@ -246,7 +288,10 @@ pub mod prelude {
     #[cfg(feature = "devtools")]
     pub use sagui_widgets::{DevToolsOverlay, dev_tools_overlay};
 
-    #[cfg(feature = "winit")]
+    #[cfg(any(
+        all(feature = "winit", not(target_os = "android")),
+        all(feature = "android", target_os = "android")
+    ))]
     pub use crate::AppRunExt as _;
     pub use sagui_core::platform::BackendCallback;
     #[cfg(feature = "chrono")]
@@ -257,9 +302,13 @@ pub mod prelude {
     pub use sagui_widgets::{DateRangePicker, date_range_picker};
     pub use sagui_widgets::{DateValue, SimpleTime};
     pub use sagui_widgets::{TimeInput, time_input};
-    #[cfg(feature = "winit")]
+    #[cfg(all(feature = "winit", not(target_os = "android")))]
     pub use sagui_winit::RenderBackend;
-    #[cfg(all(feature = "winit", feature = "dialogs", not(target_arch = "wasm32")))]
+    #[cfg(all(
+        feature = "winit",
+        feature = "dialogs",
+        not(any(target_arch = "wasm32", target_os = "android"))
+    ))]
     pub use sagui_winit::dialogs::{FileDialog, MessageBox};
 }
 

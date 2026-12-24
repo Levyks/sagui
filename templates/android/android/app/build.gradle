@@ -1,0 +1,39 @@
+plugins {
+    id 'com.android.application'
+}
+
+ext.rustProject = file('../..')
+ext.rustLibrary = 'my_app'
+// Devices of the last years, and the emulator on a PC. Add 'armeabi-v7a' for old phones.
+ext.rustAbis = ['arm64-v8a', 'x86_64']
+
+android {
+    namespace = 'com.example.myapp'
+    compileSdk = 36
+    // Any installed version from 28 on makes libraries for 16 KB pages, which
+    // Google Play asks for.
+    ndkVersion = '28.2.13676358'
+
+    defaultConfig {
+        applicationId = 'com.example.myapp'
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = '0.1.0'
+        manifestPlaceholders = [rustLibrary: rustLibrary]
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+}
+
+apply from: 'rust.gradle'

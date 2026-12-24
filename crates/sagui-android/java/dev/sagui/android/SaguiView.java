@@ -1,0 +1,280 @@
+package dev.sagui.android;
+
+import android.animation.ValueAnimator;
+import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.Canvas;
+import android.os.Build;
+import android.text.TextUtils;
+import android.view.InputDevice;
+import android.view.KeyCharacterMap;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
+
+import java.nio.ByteBuffer;
+
+/**
+ * Shows the sagui application of this process. The library with the Rust code must be
+ * loaded before a view is made. There is one application, shown by the newest view.
+ */
+public final class SaguiView extends View {
+    /** What the view asks of whoever shows it. */
+    public interface Listener {
+        /** The bars are now over a light or dark window of this colour. */
+        void onLook(boolean dark, int color);
+
+        /** Whether the application wants the next Back gesture for itself. */
+        void onTakesBack(boolean takes);
+
+        void onClose();
+    }
+
+    private final Painter painter = new Painter();
+    private final InputMethodManager keyboards;
+    private final float scale;
+    private final Runnable timer = this::sync;
+    private Listener listener;
+    private Keyboard keyboard;
+    private long state;
+    private int color;
+    private boolean told, syncing;
+
+    public SaguiView(Context context) {
+        super(context);
+        setFocusable(true);
+        setFocusableInTouchMode(true);
+        if (Build.VERSION.SDK_INT >= 26) setDefaultFocusHighlightEnabled(false);
+        keyboards = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
+        scale = context.getResources().getDisplayMetrics().density;
+        boolean still = Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled();
+        Sagui.attach(this, isDark(context.getResources().getConfiguration()), still);
+    }
+
+    public void setListener(Listener listener) {
+        this.listener = listener;
+        told = false;
+        sync();
+    }
+
+    /** The Back gesture. Returns whether the application may be left. */
+    public boolean back() {
+        boolean leave = Sagui.back();
+        sync();
+        return leave;
+    }
+
+    private static boolean isDark(Configuration config) {
+        return (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    @Override
+    protected void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        Sagui.setDark(isDark(config));
+        sync();
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        if (getWidth() == 0 || getHeight() == 0) return;
+        ByteBuffer commands = Sagui.frame(System.nanoTime(), getWidth(), getHeight(), scale);
+        if (commands == null) return;
+        canvas.drawColor(Sagui.clearColor());
+        painter.draw(canvas, commands);
+        sync();
+    }
+
+    /** Does what the application wants after an event, a frame or a timer. */
+    void sync() {
+        // Talking to the keyboard can bring us here again.
+        if (syncing) return;
+        syncing = true;
+        long before = state;
+        state = Sagui.state(System.nanoTime());
+        long changed = before ^ state;
+        if ((state & Sagui.REDRAW) != 0) invalidate();
+        removeCallbacks(timer);
+        long wait = state >>> 32;
+        if (wait > 0) postDelayed(timer, wait);
+        syncing = false;
+
+        boolean typing = (state & Sagui.TYPING) != 0;
+        if ((changed >> 16 & 0xff) != 0 || (changed & (Sagui.TYPING | Sagui.MIRRORED | 0xff00)) != 0) {
+            if (keyboard != null || typing) keyboards.restartInput(this);
+            if (!typing) {
+                keyboard = null;
+                keyboards.hideSoftInputFromWindow(getWindowToken(), 0);
+            }
+        } else if (typing && keyboard != null) {
+            keyboard.refresh();
+        }
+        if ((state & Sagui.SHOW_KEYBOARD) != 0) {
+            requestFocus();
+            keyboards.showSoftInput(this, 0);
+        }
+        if (listener != null) {
+            int now = Sagui.clearColor();
+            if (!told || now != color || (changed & Sagui.DARK) != 0) {
+                color = now;
+                listener.onLook((state & Sagui.DARK) != 0, now);
+            }
+            if (!told || (changed & Sagui.TAKES_BACK) != 0) {
+                listener.onTakesBack((state & Sagui.TAKES_BACK) != 0);
+            }
+            told = true;
+            if ((state & Sagui.CLOSE) != 0) listener.onClose();
+        }
+    }
+
+    @Override
+    public boolean onCheckIsTextEditor() {
+        return (state & Sagui.TYPING) != 0;
+    }
+
+    @Override
+    public InputConnection onCreateInputConnection(EditorInfo info) {
+        if ((state & Sagui.TYPING) == 0) {
+            keyboard = null;
+            return null;
+        }
+        Keyboard.describe(info, state);
+        Keyboard old = keyboard;
+        keyboard = new Keyboard(this, keyboards, (state & Sagui.MIRRORED) != 0, old);
+        keyboard.begin(info);
+        return keyboard;
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return mouse(event);
+        int phase;
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                requestFocus();
+                // fall through
+            case MotionEvent.ACTION_POINTER_DOWN:
+                phase = 0;
+                break;
+            case MotionEvent.ACTION_MOVE:
+                for (int i = 0; i < event.getHistorySize(); i++) {
+                    for (int p = 0; p < event.getPointerCount(); p++) {
+                        Sagui.touch(1, event.getPointerId(p), event.getHistoricalX(p, i) / scale,
+                                event.getHistoricalY(p, i) / scale, event.getHistoricalEventTime(i) * 1000000);
+                    }
+                }
+                for (int p = 0; p < event.getPointerCount(); p++) touch(event, 1, p);
+                sync();
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_UP:
+                phase = 2;
+                break;
+            case MotionEvent.ACTION_CANCEL:
+                phase = 3;
+                break;
+            default:
+                return super.onTouchEvent(event);
+        }
+        touch(event, phase, event.getActionIndex());
+        sync();
+        return true;
+    }
+
+    private void touch(MotionEvent event, int phase, int index) {
+        Sagui.touch(phase, event.getPointerId(index), event.getX(index) / scale, event.getY(index) / scale,
+                event.getEventTime() * 1000000);
+    }
+
+    private boolean mouse(MotionEvent event) {
+        int what;
+        float dx = 0, dy = 0;
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_HOVER_ENTER:
+            case MotionEvent.ACTION_HOVER_MOVE:
+            case MotionEvent.ACTION_MOVE:
+                what = 0;
+                break;
+            case MotionEvent.ACTION_HOVER_EXIT:
+                // Also sent just before a press.
+                if (event.getButtonState() != 0) return true;
+                what = 1;
+                break;
+            case MotionEvent.ACTION_BUTTON_PRESS:
+                requestFocus();
+                what = 2 | button(event) << 8;
+                break;
+            case MotionEvent.ACTION_BUTTON_RELEASE:
+                what = 3 | button(event) << 8;
+                break;
+            case MotionEvent.ACTION_SCROLL:
+                what = 4;
+                dx = -event.getAxisValue(MotionEvent.AXIS_HSCROLL);
+                dy = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
+                break;
+            default:
+                return true;
+        }
+        Sagui.pointer(what, event.getX() / scale, event.getY() / scale, dx, dy,
+                Keyboard.modifiers(event.getMetaState()), event.getEventTime() * 1000000);
+        sync();
+        return true;
+    }
+
+    private static int button(MotionEvent event) {
+        switch (event.getActionButton()) {
+            case MotionEvent.BUTTON_SECONDARY: return 1;
+            case MotionEvent.BUTTON_TERTIARY: return 2;
+            case MotionEvent.BUTTON_BACK: return 3;
+            case MotionEvent.BUTTON_FORWARD: return 4;
+            default: return 0;
+        }
+    }
+
+    @Override
+    public boolean onHoverEvent(MotionEvent event) {
+        return event.isFromSource(InputDevice.SOURCE_MOUSE) ? mouse(event) : super.onHoverEvent(event);
+    }
+
+    @Override
+    public boolean onGenericMotionEvent(MotionEvent event) {
+        return event.isFromSource(InputDevice.SOURCE_MOUSE) ? mouse(event) : super.onGenericMotionEvent(event);
+    }
+
+    @Override
+    public boolean onKeyDown(int key, KeyEvent event) {
+        int code = Keyboard.code(event);
+        if (code < 0 || event.isSystem() && key != KeyEvent.KEYCODE_MENU) return super.onKeyDown(key, event);
+        int modifiers = Keyboard.modifiers(event.getMetaState());
+        Sagui.key(code, modifiers, true);
+        int typed = event.getUnicodeChar();
+        boolean command = (modifiers & ~1) != 0 && !event.isAltPressed();
+        if (typed >= ' ' && (typed & KeyCharacterMap.COMBINING_ACCENT) == 0 && !command) {
+            Sagui.type(new String(Character.toChars(typed)));
+        }
+        sync();
+        return true;
+    }
+
+    @Override
+    public boolean onKeyUp(int key, KeyEvent event) {
+        int code = Keyboard.code(event);
+        if (code < 0 || event.isSystem() && key != KeyEvent.KEYCODE_MENU) return super.onKeyUp(key, event);
+        Sagui.key(code, Keyboard.modifiers(event.getMetaState()), false);
+        sync();
+        return true;
+    }
+
+    /** Characters with no key of their own, from older keyboards. */
+    @Override
+    public boolean onKeyMultiple(int key, int count, KeyEvent event) {
+        String text = event.getCharacters();
+        if (TextUtils.isEmpty(text)) return super.onKeyMultiple(key, count, event);
+        Sagui.type(text);
+        sync();
+        return true;
+    }
+}
