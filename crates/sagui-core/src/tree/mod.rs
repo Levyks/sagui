@@ -673,6 +673,13 @@ pub trait Widget: 'static {
     /// without moving it for input or accessibility. Only asked for when
     /// [`Widget::paint`] last called [`PaintCx::move_children`], and applied
     /// inside [`Widget::child_clip`].
+    /// How opaque the child at `index` is drawn, from 0 to 1, for a widget that
+    /// asked for [`PaintCx::move_and_fade_children`].
+    #[doc(hidden)]
+    fn child_paint_alpha(&self, _index: usize) -> f64 {
+        1.0
+    }
+
     fn child_paint_offset(&self, _index: usize) -> f64 {
         0.0
     }
