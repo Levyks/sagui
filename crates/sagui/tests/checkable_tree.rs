@@ -950,27 +950,15 @@ type Marks = Vec<(f64, f64)>;
 /// Where each connector stops, as `(right end, height)`, and the left edge of
 /// each check box.
 fn connectors(ui: &sagui::headless::TestHarness) -> (Marks, Marks) {
-    use sagui_core::render::{PathOp, RenderCommand};
+    use sagui_core::render::RenderCommand;
     let theme = Theme::indigo();
     let (mut ends, mut boxes) = (Vec::new(), Vec::new());
     for command in ui.commands() {
         match command {
-            RenderCommand::StrokePath { path, brush, .. }
-                if *brush == theme.colors.tree_line.into() =>
+            RenderCommand::FillRect { rect, brush }
+                if *brush == theme.colors.tree_line.into() && rect.width() > rect.height() =>
             {
-                let mut from = Point::ZERO;
-                for op in &path.ops {
-                    match *op {
-                        PathOp::MoveTo(p) | PathOp::QuadTo(_, p) => from = p,
-                        PathOp::LineTo(p) => {
-                            if p.y == from.y && p.x > from.x {
-                                ends.push((p.x, p.y));
-                            }
-                            from = p;
-                        }
-                        _ => {}
-                    }
-                }
+                ends.push((rect.x1, rect.center().y));
             }
             RenderCommand::StrokeRoundedRect { rect, .. }
                 if rect.rect().width() == f64::from(theme.check.size) =>
@@ -1007,6 +995,44 @@ fn connectors_reach_the_check_box_of_a_leaf_and_stop_before_a_chevron() {
     let chevron = 4. + 4. + 24. + 12. - 4.;
     assert!((2. ..=4.).contains(&(chevron - branch)), "{branch}");
     assert!(leaf > branch);
+}
+
+/// A path is rasterized on the CPU by GDI and Direct2D, over all it spans, so
+/// only the rounded corners are paths and the rest are rectangles.
+#[test]
+fn connectors_are_crisp_rectangles_with_small_corners() {
+    use sagui_core::render::{PathOp, RenderCommand};
+    let tree_line = Theme::indigo().colors.tree_line.into();
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        let ui = TestApp::builder()
+            .size(400, 300)
+            .scale(scale)
+            .mount(|| model(signal(items())).expanded(signal(HashSet::from([1, 2]))));
+        let (mut rects, mut corners) = (0, 0);
+        for command in ui.commands() {
+            match command {
+                RenderCommand::FillRect { rect, brush } if *brush == tree_line => {
+                    for edge in [rect.x0, rect.y0, rect.x1, rect.y1] {
+                        let device = edge * scale;
+                        assert!(
+                            (device - device.round()).abs() < 1e-6,
+                            "{rect:?} at {scale}"
+                        );
+                    }
+                    rects += 1;
+                }
+                RenderCommand::StrokePath { path, brush, .. } if *brush == tree_line => {
+                    let [PathOp::MoveTo(from), PathOp::QuadTo(_, to)] = path.ops[..] else {
+                        panic!("not a corner: {:?}", path.ops);
+                    };
+                    assert!((to.x - from.x).abs() < 12. && (to.y - from.y).abs() < 12.);
+                    corners += 1;
+                }
+                _ => {}
+            }
+        }
+        assert!(rects > 0 && corners > 0, "{rects} {corners} at {scale}");
+    }
 }
 
 #[test]
