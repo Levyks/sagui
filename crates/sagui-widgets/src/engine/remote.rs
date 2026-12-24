@@ -460,6 +460,7 @@ struct Shared {
     debounce: Duration,
     min_chars: usize,
     preload: bool,
+    total_into: Option<RwSignal<Option<usize>>>,
     state: RefCell<State>,
     reload: RwSignal<u64>,
     version: RwSignal<u64>,
@@ -467,7 +468,7 @@ struct Shared {
 
 impl Shared {
     fn changed(&self) {
-        if let Some(total) = self.source.total_into {
+        if let Some(total) = self.total_into {
             let now = self.state.borrow().total;
             total.set_if_changed(now);
         }
@@ -602,6 +603,7 @@ impl<T: 'static> RemoteSource<T> {
             source.debounce,
             source.min_chars,
             source.preload,
+            source.total_into,
         );
         Self { mail, control }
     }
@@ -618,6 +620,7 @@ impl<T> Driver<T> for RemoteSource<T> {
 }
 
 impl Controller {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         mail: Rc<dyn Mail>,
         receiver: usize,
@@ -625,6 +628,7 @@ impl Controller {
         delay: Duration,
         min_chars: usize,
         preload: bool,
+        total_into: Option<RwSignal<Option<usize>>>,
     ) -> Self {
         let shared = Rc::new(Shared {
             mail,
@@ -632,6 +636,7 @@ impl Controller {
             debounce: delay,
             min_chars,
             preload,
+            total_into,
             state: RefCell::new(State {
                 idle: true,
                 ..State::default()
