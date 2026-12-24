@@ -537,7 +537,9 @@ impl Widget for Rows {
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, _bounds: Rect, _state: NodeFlags) {
-        self.0.frame(cx);
+        if self.0.frame(cx).is_some() {
+            cx.move_children();
+        }
     }
 }
 
@@ -574,4 +576,28 @@ fn rows_are_drawn_on_their_way_and_answer_where_they_will_be() {
     assert_eq!(drawn(&ui, "Two"), start[0] + 30.0);
     assert_eq!(drawn(&ui, "Three"), start[1] + 30.0);
     assert!(!ui.is_animating() && !reveal.is_running());
+}
+
+#[test]
+fn a_press_while_the_pane_slides_lands_on_what_is_under_the_pointer() {
+    let pressed = signal(0);
+    let mut ui = moving(Theme::indigo(), move || {
+        navigation_view(
+            signal(0),
+            vec![nav_item(
+                "Home",
+                vstack((button("Page").on_click(move || pressed.update(|n| *n += 1)),)),
+            )],
+        )
+    });
+    let wide = ui.button("Page").bounds();
+    ui.click_at(Point::new(20.0, 20.0));
+    ui.advance_time(ms(60));
+    let drawn = ui.button("Page").bounds();
+    assert!(drawn.x0 < wide.x0 && ui.is_animating());
+    // Just inside its left edge as it is now, well left of where it started.
+    let at = Point::new(drawn.x0 + 4.0, drawn.center().y);
+    assert!(at.x < wide.x0, "{drawn:?} {wide:?}");
+    ui.click_at(at);
+    assert_eq!(pressed.get(), 1);
 }
