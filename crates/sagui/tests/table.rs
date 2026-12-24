@@ -395,7 +395,7 @@ fn columns_are_moved_by_drag_and_keys_and_hidden_from_the_menu() {
 
     let at = header(&mut ui, "Total").center();
     ui.right_click_at(at);
-    ui.by_role(Role::MenuItem).name("City").click();
+    ui.by_role(Role::MenuItemCheckBox).name("City").click();
     ui.pump_frame();
     assert_eq!(state.hidden(), ["City"]);
     ui.by_role(Role::ColumnHeader).name("City").expect_count(0);
