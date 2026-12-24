@@ -864,3 +864,159 @@ mod folding {
         assert_eq!(options(&mut ui).len(), 4);
     }
 }
+
+mod sliding {
+    use super::*;
+    use sagui::core::render::RenderCommand;
+    use std::time::Duration;
+
+    fn ms(ms: u64) -> Duration {
+        Duration::from_millis(ms)
+    }
+
+    fn app(count: u32, views: bool, hide: RwSignal<bool>) -> TestApp {
+        TestApp::builder()
+            .size(300, 500)
+            .reduced_motion(false)
+            .mount(move || {
+                let people = list(people(count), |p| p.id)
+                    .label(|p| &p.name)
+                    .group_by(|p| p.team)
+                    .collapsible_groups()
+                    .filter(move |p| !hide.get() || p.id % 2 == 0);
+                if views {
+                    people.item(|person| label(move || person.with(|p| p.name.clone())))
+                } else {
+                    people
+                }
+            })
+    }
+
+    /// Where a line of text was last painted, if it was.
+    fn drawn(ui: &TestApp, text: &str) -> Option<f64> {
+        ui.commands().iter().find_map(|c| match c {
+            RenderCommand::DrawText {
+                text: found,
+                origin,
+                ..
+            } if found == text => Some(origin.y),
+            _ => None,
+        })
+    }
+
+    fn toggle(ui: &mut TestApp, name: &str) {
+        ui.by_role(Role::Button).name(name).click();
+        ui.pump_frame();
+    }
+
+    fn check(views: bool) {
+        let mut ui = app(10, views, signal(false));
+        let open = ["Person 0", "Person 5", "Blue"].map(|t| drawn(&ui, t).unwrap());
+        toggle(&mut ui, "Red");
+        assert_eq!(options(&mut ui)[0], "Person 5", "closed at once");
+        ui.advance_time(ms(60));
+        assert!(ui.is_animating());
+        let row = drawn(&ui, "Person 0").expect("the leaving row is still painted");
+        assert!(row < open[0], "going up: {row}");
+        let blue = drawn(&ui, "Blue").unwrap();
+        let closed_blue = ui.by_role(Role::Button).name("Blue").bounds().y0;
+        assert!(blue < open[2] && ui.by_role(Role::Button).name("Blue").bounds().y0 == closed_blue);
+        let below = drawn(&ui, "Person 5").unwrap();
+        assert!(below < open[1] && below > blue);
+        ui.advance_time(ms(200));
+        assert!(!ui.is_animating());
+        assert_eq!(drawn(&ui, "Person 0"), None);
+        let shut = ["Person 5", "Blue"].map(|t| drawn(&ui, t).unwrap());
+        assert!(shut[0] < below && shut[1] < blue);
+
+        toggle(&mut ui, "Red");
+        assert_eq!(options(&mut ui).len(), 10, "open at once");
+        ui.advance_time(ms(60));
+        let row = drawn(&ui, "Person 0").expect("the arriving row");
+        assert!(row < open[0], "coming down: {row}");
+        let below = drawn(&ui, "Person 5").unwrap();
+        assert!(below > shut[0] && below < open[1], "{below}");
+        ui.advance_time(ms(200));
+        assert!(!ui.is_animating());
+        assert_eq!(drawn(&ui, "Person 0"), Some(open[0]));
+        assert_eq!(drawn(&ui, "Person 5"), Some(open[1]));
+    }
+
+    #[test]
+    fn a_group_slides_shut_and_open() {
+        check(false);
+    }
+
+    #[test]
+    fn rows_with_their_own_views_slide_too() {
+        check(true);
+    }
+
+    #[test]
+    fn a_group_longer_than_the_view_slides_what_is_in_sight() {
+        for views in [false, true] {
+            let mut ui = app(200, views, signal(false));
+            let first = drawn(&ui, "Person 1").unwrap();
+            toggle(&mut ui, "Red");
+            ui.advance_time(ms(40));
+            assert!(drawn(&ui, "Person 1").unwrap() < first);
+            assert!(drawn(&ui, "Blue").unwrap() > first, "not there yet");
+            ui.advance_time(ms(200));
+            toggle(&mut ui, "Red");
+            ui.advance_time(ms(40));
+            assert!(drawn(&ui, "Blue").is_some(), "the heading on its way out");
+            ui.advance_time(ms(200));
+            assert_eq!(drawn(&ui, "Blue"), None);
+            assert_eq!(drawn(&ui, "Person 1"), Some(first));
+        }
+    }
+
+    #[test]
+    fn a_stuck_header_stays_while_its_rows_leave() {
+        let mut ui = app(100, false, signal(false));
+        ui.wheel_at(Point::new(100., 100.), 0., -20.);
+        ui.pump_frame();
+        let stuck = drawn(&ui, "Red").unwrap();
+        toggle(&mut ui, "Red");
+        ui.advance_time(ms(60));
+        assert!(ui.is_animating());
+        assert_eq!(drawn(&ui, "Red"), Some(stuck));
+    }
+
+    #[test]
+    fn a_repeated_key_and_new_data_do_not_wait() {
+        let hide = signal(false);
+        let mut ui = app(10, false, hide);
+        ui.press_key(Key::Tab, NONE);
+        ui.press_key(Key::Down, NONE);
+        ui.press_key(Key::Enter, NONE);
+        ui.pump_frame();
+        assert!(ui.is_animating());
+        ui.press_key(Key::Enter, NONE);
+        ui.pump_frame();
+        ui.advance_time(ms(1));
+        assert!(!ui.is_animating(), "a repeated key");
+        ui.press_key(Key::Enter, NONE);
+        ui.pump_frame();
+        ui.advance_time(ms(20));
+        assert!(ui.is_animating());
+        hide.set(true);
+        ui.pump_frame();
+        ui.advance_time(ms(1));
+        assert!(!ui.is_animating(), "filtered");
+        assert_eq!(drawn(&ui, "Person 0"), None);
+    }
+
+    #[test]
+    fn reduced_motion_is_instant() {
+        let mut ui = TestApp::builder().size(300, 500).mount(|| {
+            list(people(10), |p| p.id)
+                .label(|p| &p.name)
+                .group_by(|p| p.team)
+                .collapsible_groups()
+        });
+        toggle(&mut ui, "Red");
+        assert!(!ui.is_animating());
+        assert_eq!(drawn(&ui, "Person 0"), None);
+    }
+}

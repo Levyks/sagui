@@ -130,6 +130,10 @@ pub(crate) struct VirtualRows {
     bar: Scrollbar,
     link: ScrollLink,
     mounted: FxHashMap<u64, Slot>,
+    /// Items whose views stay mounted after they leave the layout, while the
+    /// owner still paints them.
+    pub keeping: FxHashSet<u64>,
+    kept: FxHashMap<u64, Slot>,
     /// Items with a place on screen or in the overscan.
     pub realized: Range<usize>,
     reveal: Option<usize>,
@@ -163,6 +167,8 @@ impl VirtualRows {
             },
             link: ScrollLink::new(handle),
             mounted: FxHashMap::default(),
+            keeping: FxHashSet::default(),
+            kept: FxHashMap::default(),
             realized: 0..0,
             reveal: None,
             reveal_group: None,
@@ -541,7 +547,8 @@ impl VirtualRows {
         let mut ids = Vec::new();
         for item in self.realized.clone() {
             let id = views.id(item);
-            let slot = previous.remove(&id).or_else(|| {
+            let slot = previous.remove(&id).or_else(|| self.kept.remove(&id));
+            let slot = slot.or_else(|| {
                 views.mount(item, cx).map(|built| Slot {
                     node: built.node,
                     touch: built.touch,
@@ -552,7 +559,22 @@ impl VirtualRows {
                 self.mounted.insert(id, slot);
             }
         }
+        if !self.keeping.is_empty() {
+            previous.retain(|id, _| self.keeping.contains(id));
+            self.kept.extend(previous);
+        }
         ids
+    }
+
+    /// The views that left the layout and are kept.
+    pub fn kept(&self) -> impl Iterator<Item = NodeId> {
+        self.kept.values().map(|slot| slot.node)
+    }
+
+    /// Lets the kept views go at the next layout.
+    pub fn release(&mut self) {
+        self.keeping.clear();
+        self.kept.clear();
     }
 
     /// The item whose view `node` is.

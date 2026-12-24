@@ -1,8 +1,9 @@
 //! Groups that close: the state `list` and `table` keep, and the headers of a
 //! collapsible list.
 
+use crate::list::RowLook;
 use rustc_hash::FxHashSet;
-use sagui_core::event::Key;
+use sagui_core::{animation::RowReveal, event::Key, geometry::Rect};
 use std::{cell::RefCell, rc::Rc};
 
 /// The groups that are closed, by their name. All start open.
@@ -35,9 +36,39 @@ pub(crate) enum Step {
     Toggle(usize),
 }
 
+/// The slide of the one group the user just opened or closed.
+#[derive(Default)]
+pub(crate) struct Motion {
+    pub reveal: RowReveal,
+    /// Toggled, to be started by the next layout.
+    pub pending: Option<Pending>,
+    /// The group that moves, and where its rows start on screen.
+    pub group: usize,
+    pub top: f64,
+    /// The distance it travels.
+    pub travel: f64,
+    /// The scroll position it was started at.
+    pub scroll: f64,
+    /// Rows and headings that were in sight and are no longer in the layout,
+    /// where they were.
+    pub ghosts: Vec<RowLook>,
+    pub headings: Vec<(Rc<str>, Rect)>,
+}
+
+/// What was on screen when the group was toggled.
+pub(crate) struct Pending {
+    pub name: Rc<str>,
+    pub opening: bool,
+    /// Where its header was, and where its last row ended.
+    pub header: f64,
+    pub end: f64,
+}
+
 /// The headers of a collapsible list. A list without them links none of this.
 pub(crate) trait Headers {
     fn is_open(&self, name: &str) -> bool;
+    fn motion(&self) -> &Motion;
+    fn motion_mut(&mut self) -> &mut Motion;
     fn toggle(&mut self, name: &Rc<str>);
     /// The group whose header has the keyboard.
     fn current(&self, groups: &Groups) -> Option<usize>;
@@ -61,6 +92,7 @@ struct ListHeaders {
     closed: Rc<RefCell<Closed>>,
     refresh: Box<dyn Fn()>,
     current: Option<Rc<str>>,
+    motion: Motion,
 }
 
 /// `refresh` makes the list read `closed` again.
@@ -69,12 +101,21 @@ pub(crate) fn headers(closed: Rc<RefCell<Closed>>, refresh: Box<dyn Fn()>) -> Bo
         closed,
         refresh,
         current: None,
+        motion: Motion::default(),
     })
 }
 
 impl Headers for ListHeaders {
     fn is_open(&self, name: &str) -> bool {
         !self.closed.borrow().contains(name)
+    }
+
+    fn motion(&self) -> &Motion {
+        &self.motion
+    }
+
+    fn motion_mut(&mut self) -> &mut Motion {
+        &mut self.motion
     }
 
     fn toggle(&mut self, name: &Rc<str>) {

@@ -6,7 +6,7 @@
 
 use crate::{
     CheckState,
-    collapse::{Closed, Headers, Step},
+    collapse::{Closed, Headers, Motion, Pending, Step},
     engine::{Engine, IntoSource, Move, Row, Selection, Selector, Status, TypeAhead, step},
     menu::{MenuItem, popup_menu},
     rich_text::{TextTrimming, trim_line},
@@ -16,8 +16,9 @@ use crate::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::{
+    animation::RevealFrame,
     event::{Event, Key, Modifiers, MouseButton, Propagation},
-    geometry::{BoxConstraints, Point, Rect, RoundedRect, Size},
+    geometry::{BoxConstraints, Point, Rect, RoundedRect, Size, Vec2},
     id::{NodeId, SignalId},
     localization::Localization,
     reactive::{self, Bind, Binding, RwSignal, signal},
@@ -166,6 +167,7 @@ pub(crate) struct PaneStyle {
     pub separators: bool,
 }
 
+#[derive(Clone)]
 struct Fitted {
     full: String,
     width: f64,
@@ -173,6 +175,29 @@ struct Fitted {
     /// The matched part of `shown`, where it starts and how wide it is.
     mark: Option<(Range<usize>, f64, f64)>,
     description: Option<String>,
+}
+
+/// What a row looks like, apart from a view of its own.
+#[derive(Clone)]
+pub(crate) struct RowLook {
+    id: u64,
+    rect: Rect,
+    selected: bool,
+    highlighted: bool,
+    enabled: bool,
+    check: Option<CheckState>,
+    ring: bool,
+    separator: bool,
+    text: RowText,
+}
+
+#[derive(Clone)]
+enum RowText {
+    /// The row has a view.
+    View,
+    /// Still on its way.
+    Missing,
+    Line(Fitted),
 }
 
 /// The non-generic list widget.
@@ -201,6 +226,26 @@ pub(crate) struct ListPane {
     /// Set for collapsible groups.
     headers: Option<Box<dyn Headers>>,
     hover_header: Option<usize>,
+    /// Children from this one on are views of rows that are leaving.
+    leaving: usize,
+}
+
+/// What to add to the former place of a row that left the layout.
+fn leaving_offset(motion: &Motion, frame: RevealFrame) -> f64 {
+    // Closing, it goes up into its header. Opening, it was below and goes down.
+    if frame.count == 0 {
+        frame.ghost_offset()
+    } else {
+        frame.shown.min(motion.travel)
+    }
+}
+
+/// The first row that the slide moves.
+fn motion_first(motion: &Motion) -> usize {
+    motion
+        .reveal
+        .painted()
+        .map_or(usize::MAX, |frame| frame.first)
 }
 
 impl ListPane {
@@ -216,6 +261,7 @@ impl ListPane {
         let pane = ListPane {
             headers,
             hover_header: None,
+            leaving: usize::MAX,
             model,
             rows: VirtualRows::new(false, handle),
             style,
@@ -375,10 +421,249 @@ impl ListPane {
         }
     }
 
-    fn toggle_group(&mut self, group: usize) {
+    fn motion(&self) -> Option<&Motion> {
+        Some(self.headers.as_ref()?.motion())
+    }
+
+    /// Opens or closes a group at once, and slides what is in sight there.
+    /// `repeated` keys do not wait for a slide, so they end it.
+    fn toggle_group(&mut self, group: usize, by_key: bool) {
         self.focus_header(group);
-        if let Some(headers) = &mut self.headers {
-            headers.toggle(&self.groups[group].1);
+        let repeated = by_key && self.motion().is_some_and(|m| m.reveal.is_running());
+        let shown = self.rows.headers();
+        let header = shown
+            .iter()
+            .find(|(g, _)| *g == group)
+            .map(|(_, rect)| *rect);
+        let name = self.groups[group].1.clone();
+        let Some(headers) = &self.headers else {
+            return;
+        };
+        let opening = !headers.is_open(&name);
+        let end = self.groups.get(group + 1).map_or(self.model.len(), |g| g.0);
+        let end = if opening || end == self.groups[group].0 {
+            0.
+        } else {
+            self.rows.item_rect(end - 1).y1
+        };
+        // What is below the header now: it may leave the layout.
+        let mut ghosts = Vec::new();
+        let mut headings = Vec::new();
+        if let Some(header) = header.filter(|_| !repeated) {
+            let below = |rect: Rect| rect.y0 < self.rows.viewport.y1 && rect.y1 > header.y1;
+            for row in self.rows.realized.clone() {
+                if row >= self.groups[group].0 && below(self.rows.item_rect(row)) {
+                    ghosts.push(self.look(row, false, None));
+                }
+            }
+            for &(g, rect) in shown.iter().filter(|&&(g, rect)| g > group && below(rect)) {
+                headings.push((self.groups[g].1.clone(), rect));
+            }
+        }
+        let Some(headers) = &mut self.headers else {
+            return;
+        };
+        headers.toggle(&name);
+        let motion = headers.motion_mut();
+        motion.pending = header.filter(|_| !repeated).map(|header| Pending {
+            name,
+            opening,
+            header: header.y0,
+            end,
+        });
+        if motion.pending.is_none() {
+            motion.reveal.stop();
+        }
+        self.rows.release();
+        self.rows.keeping = ghosts.iter().map(|ghost| ghost.id).collect();
+        motion.ghosts = ghosts;
+        motion.headings = headings;
+    }
+
+    /// Starts the pending slide from the layout just made, or ends one that no
+    /// longer fits it.
+    fn settle_motion(&mut self) {
+        let shown = self.rows.headers();
+        let Some(headers) = &mut self.headers else {
+            return;
+        };
+        let motion = headers.motion_mut();
+        let Some(pending) = motion.pending.take() else {
+            if motion.reveal.is_running() && motion.scroll != self.rows.offset() {
+                motion.reveal.stop();
+            }
+            if !motion.reveal.is_running() {
+                motion.ghosts.clear();
+                motion.headings.clear();
+                self.rows.release();
+            }
+            return;
+        };
+        motion.reveal.stop();
+        let group = self.groups.iter().position(|(_, n)| *n == pending.name);
+        let header = group.and_then(|group| shown.iter().find(|(g, _)| *g == group));
+        // A list that had to scroll moved more than the group.
+        let Some(&(group, header)) = header.filter(|(_, r)| (r.y0 - pending.header).abs() < 0.5)
+        else {
+            return;
+        };
+        let first = self.groups[group].0;
+        let end = self.groups.get(group + 1).map_or(self.model.len(), |g| g.0);
+        let room = self.rows.viewport.y1 - header.y1;
+        let height = if !pending.opening {
+            pending.end - header.y1
+        } else if end > first {
+            self.rows.item_rect(end - 1).y1 - header.y1
+        } else {
+            0.
+        };
+        if height <= 0. || room <= 0. {
+            return;
+        }
+        if pending.opening {
+            motion.reveal.open(first, end - first, height, room);
+        } else {
+            motion.reveal.close(first, height, room);
+        }
+        motion.group = group;
+        motion.top = header.y1;
+        motion.travel = height.min(room);
+        motion.scroll = self.rows.offset();
+        // Rows still in the layout are drawn from it.
+        let realized: FxHashSet<u64> = self
+            .rows
+            .realized
+            .clone()
+            .map(|row| self.model.id(row))
+            .collect();
+        motion.ghosts.retain(|ghost| !realized.contains(&ghost.id));
+        let names: Vec<&Rc<str>> = shown.iter().map(|&(g, _)| &self.groups[g].1).collect();
+        motion.headings.retain(|(name, _)| !names.contains(&name));
+    }
+
+    fn look(&self, row: usize, ring: bool, cursor: Option<usize>) -> RowLook {
+        let picker = self.style.picker.is_some();
+        let check = self.model.check(row);
+        let id = self.model.id(row);
+        let enabled = self.model.enabled(row);
+        let highlighted = self.hover == Some(row) || picker && cursor == Some(row);
+        let text = if !self.model.is_text(row) {
+            RowText::View
+        } else {
+            match self.model.label(row) {
+                None => RowText::Missing,
+                Some(full) => {
+                    let fitted = self.fitted.get(&id).filter(|f| f.full == full);
+                    RowText::Line(fitted.cloned().unwrap_or_else(|| Fitted {
+                        shown: full.clone(),
+                        full,
+                        width: 0.,
+                        mark: None,
+                        description: None,
+                    }))
+                }
+            }
+        };
+        let grouped = self.groups.binary_search_by_key(&row, |g| g.0).is_ok();
+        RowLook {
+            id,
+            rect: self.rows.item_rect(row),
+            selected: self.model.selected(row) && check.is_none(),
+            highlighted: highlighted && enabled,
+            enabled,
+            check,
+            ring: ring && cursor == Some(row),
+            separator: self.style.separators && row > 0 && !grouped,
+            text,
+        }
+    }
+
+    fn paint_row(&self, cx: &mut PaintCx<'_>, look: &RowLook, state: NodeFlags) {
+        let theme = *cx.theme();
+        let (colors, typography) = (theme.colors, theme.typography);
+        let focused = self.style.picker.is_some() || state.contains(NodeFlags::FOCUSED);
+        let size = f64::from(typography.body.size);
+        let padding = f64::from(theme.row.padding_x);
+        let rect = look.rect;
+        crate::chrome::row(cx, rect, focused, look.selected, look.highlighted);
+        if let Some(check) = look.check {
+            let center = Point::new(
+                rect.x0 + padding + f64::from(theme.check.size) * 0.5,
+                rect.center().y,
+            );
+            crate::chrome::check_box(cx, center, check, !look.enabled, false);
+        }
+        if look.ring {
+            let width = f64::from(theme.button.focus_width);
+            cx.stroke_rounded_rect(
+                RoundedRect::from_rect(rect.inset(-width * 0.5), f64::from(theme.row.radius)),
+                colors.focus_ring,
+                width,
+            );
+        }
+        if look.separator {
+            cx.fill_rect(
+                Rect::new(rect.x0 + padding, rect.y0, rect.x1 - padding, rect.y0 + 1.),
+                colors.hairline,
+            );
+        }
+        let x = rect.x0 + padding + self.rows.lead;
+        let fitted = match &look.text {
+            RowText::View => return,
+            RowText::Missing => {
+                // A row still on its way.
+                let bar = Rect::new(
+                    x,
+                    rect.center().y - size * 0.25,
+                    x + rect.width() * 0.4,
+                    rect.center().y + size * 0.25,
+                );
+                cx.fill_rounded_rect(RoundedRect::from_rect(bar, size * 0.25), colors.hover);
+                return;
+            }
+            RowText::Line(fitted) => fitted,
+        };
+        let color = if look.enabled && !state.contains(NodeFlags::DISABLED) {
+            colors.text
+        } else {
+            colors.disabled_text
+        };
+        let second = fitted.description.as_ref();
+        let extra = second.map_or(0., |_| f64::from(typography.caption.line_height));
+        let y = rect.center().y - (self.probe.height + extra) * 0.5;
+        let shown = &fitted.shown;
+        match &fitted.mark {
+            Some((range, before, marked)) => {
+                let strong = FontSpec::new(Default::default(), typography.label.weight);
+                cx.draw_text(
+                    shown[..range.start].to_owned(),
+                    Point::new(x, y),
+                    size,
+                    color,
+                );
+                cx.draw_text_styled(
+                    shown[range.clone()].to_owned(),
+                    Point::new(x + before, y),
+                    size,
+                    strong,
+                    color,
+                );
+                cx.draw_text(
+                    shown[range.end..].to_owned(),
+                    Point::new(x + before + marked, y),
+                    size,
+                    color,
+                );
+            }
+            None => cx.draw_text(shown.clone(), Point::new(x, y), size, color),
+        }
+        if let Some(second) = second {
+            cx.draw_text(
+                second.clone(),
+                Point::new(x, y + self.probe.height),
+                f64::from(typography.caption.size),
+                colors.muted,
+            );
         }
     }
 
@@ -408,7 +693,7 @@ impl ListPane {
                 self.focus_header(group);
                 self.keyboard = true;
             }
-            Step::Toggle(group) => self.toggle_group(group),
+            Step::Toggle(group) => self.toggle_group(group, true),
         }
         true
     }
@@ -565,6 +850,12 @@ impl Widget for ListPane {
         let (_, more) = reactive::track_reads(|| {
             let synced = self.model.sync();
             if synced.data {
+                // Anything but the toggle itself: items, filter or loading.
+                if let Some(headers) = &self.headers
+                    && headers.motion().pending.is_none()
+                {
+                    headers.motion().reveal.stop();
+                }
                 self.version += 1;
                 self.rows.touch(&synced.removed);
                 self.groups = self.model.groups();
@@ -647,6 +938,9 @@ impl Widget for ListPane {
         let model: &mut dyn ListModel = &mut *self.model;
         let mut ids = self.rows.layout(cx, viewport, model);
         self.status.place(cx, &self.rows, &mut ids);
+        self.settle_motion();
+        self.leaving = ids.len();
+        ids.extend(self.rows.kept());
         cx.realize(ids);
         if let Some(picker) = &self.style.picker {
             // Views, a footer or a failure are only measured here: ask for the
@@ -669,11 +963,36 @@ impl Widget for ListPane {
     }
 
     fn child_clip(&self, _: Rect, child: usize) -> Option<ChildClip> {
-        Some(ChildClip::rect(if child == self.status.child {
-            self.rows.viewport
-        } else {
-            self.rows.clip()
-        }))
+        if child == self.status.child {
+            return Some(ChildClip::rect(self.rows.viewport));
+        }
+        let mut clip = self.rows.clip();
+        if let Some(motion) = self.motion()
+            && motion.reveal.is_running()
+            && (child >= self.leaving || self.rows.realized.start + child >= motion_first(motion))
+        {
+            clip.y0 = clip.y0.max(motion.top.min(clip.y1));
+        }
+        Some(ChildClip::rect(clip))
+    }
+
+    fn child_paint_offset(&self, child: usize) -> f64 {
+        let moving = self.motion().and_then(|m| Some((m, m.reveal.painted()?)));
+        match moving {
+            Some((motion, frame)) if child >= self.leaving => leaving_offset(motion, frame),
+            Some((_, frame)) if child != self.status.child => {
+                frame.offset(self.rows.realized.start + child)
+            }
+            _ => 0.,
+        }
+    }
+
+    fn is_child_visible(&self, child: usize) -> bool {
+        child < self.leaving
+    }
+
+    fn paints_hidden_child(&self, child: usize) -> bool {
+        child >= self.leaving && self.motion().is_some_and(|m| m.reveal.is_running())
     }
 
     fn hit_test_overlay(&self, _: Rect, position: Point) -> bool {
@@ -700,7 +1019,7 @@ impl Widget for ListPane {
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
-        let (colors, typography) = (theme.colors, theme.typography);
+        let colors = theme.colors;
         let picker = self.style.picker.is_some();
         if picker {
             crate::chrome::floating(cx, bounds);
@@ -714,121 +1033,39 @@ impl Widget for ListPane {
             };
             cx.stroke_rounded_rect(frame, edge, 1.);
         }
-        let focused = picker || state.contains(NodeFlags::FOCUSED);
         let ring = !picker && state.contains(NodeFlags::FOCUS_VISIBLE) || picker && self.keyboard;
-        let size = f64::from(typography.body.size);
-        let padding = f64::from(theme.row.padding_x);
         let cursor = self
             .model
             .cursor()
             .filter(|_| self.current_header().is_none());
-        cx.with_clip(self.rows.clip(), |cx| {
-            for row in self.rows.realized.clone() {
-                let rect = self.rows.item_rect(row);
-                let selected = self.model.selected(row);
-                let enabled = self.model.enabled(row);
-                let check = self.model.check(row);
-                let highlighted = self.hover == Some(row) || picker && cursor == Some(row);
-                crate::chrome::row(
-                    cx,
-                    rect,
-                    focused,
-                    selected && check.is_none(),
-                    highlighted && enabled,
-                );
-                if let Some(check) = check {
-                    let center = Point::new(
-                        rect.x0 + padding + f64::from(theme.check.size) * 0.5,
-                        rect.center().y,
-                    );
-                    crate::chrome::check_box(cx, center, check, !enabled, false);
+        let motion = self.motion();
+        let frame = motion.and_then(|m| m.reveal.frame(cx));
+        let clip = self.rows.clip();
+        cx.with_clip(clip, |cx| {
+            let Some((motion, frame)) = motion.zip(frame) else {
+                for row in self.rows.realized.clone() {
+                    self.paint_row(cx, &self.look(row, ring, cursor), state);
                 }
-                if ring && cursor == Some(row) {
-                    let width = f64::from(theme.button.focus_width);
-                    cx.stroke_rounded_rect(
-                        RoundedRect::from_rect(
-                            rect.inset(-width * 0.5),
-                            f64::from(theme.row.radius),
-                        ),
-                        colors.focus_ring,
-                        width,
-                    );
-                }
-                let grouped = self.groups.binary_search_by_key(&row, |g| g.0).is_ok();
-                if self.style.separators && row > 0 && !grouped {
-                    cx.fill_rect(
-                        Rect::new(rect.x0 + padding, rect.y0, rect.x1 - padding, rect.y0 + 1.),
-                        colors.hairline,
-                    );
-                }
-                if !self.model.is_text(row) {
-                    continue;
-                }
-                let x = rect.x0 + padding + self.rows.lead;
-                let Some(full) = self.model.label(row) else {
-                    // A row still on its way.
-                    let bar = Rect::new(
-                        x,
-                        rect.center().y - size * 0.25,
-                        x + rect.width() * 0.4,
-                        rect.center().y + size * 0.25,
-                    );
-                    cx.fill_rounded_rect(RoundedRect::from_rect(bar, size * 0.25), colors.hover);
-                    continue;
-                };
-                let fitted = self
-                    .fitted
-                    .get(&self.model.id(row))
-                    .filter(|fitted| fitted.full == full);
-                let color = if enabled && !state.contains(NodeFlags::DISABLED) {
-                    colors.text
-                } else {
-                    colors.disabled_text
-                };
-                let second = fitted.and_then(|f| f.description.as_ref());
-                let extra = second.map_or(0., |_| f64::from(typography.caption.line_height));
-                let y = rect.center().y - (self.probe.height + extra) * 0.5;
-                match fitted {
-                    Some(Fitted {
-                        shown,
-                        mark: Some((range, before, marked)),
-                        ..
-                    }) => {
-                        let strong = FontSpec::new(Default::default(), typography.label.weight);
-                        cx.draw_text(
-                            shown[..range.start].to_owned(),
-                            Point::new(x, y),
-                            size,
-                            color,
-                        );
-                        cx.draw_text_styled(
-                            shown[range.clone()].to_owned(),
-                            Point::new(x + before, y),
-                            size,
-                            strong,
-                            color,
-                        );
-                        cx.draw_text(
-                            shown[range.end..].to_owned(),
-                            Point::new(x + before + marked, y),
-                            size,
-                            color,
-                        );
-                    }
-                    _ => {
-                        let text = fitted.map_or(full, |fitted| fitted.shown.clone());
-                        cx.draw_text(text, Point::new(x, y), size, color);
-                    }
-                }
-                if let Some(second) = second {
-                    cx.draw_text(
-                        second.clone(),
-                        Point::new(x, y + self.probe.height),
-                        f64::from(typography.caption.size),
-                        colors.muted,
-                    );
-                }
+                return;
+            };
+            for row in self.rows.realized.clone().take_while(|&r| r < frame.first) {
+                self.paint_row(cx, &self.look(row, ring, cursor), state);
             }
+            // What moves comes out from under the header.
+            let below = Rect::new(clip.x0, motion.top.max(clip.y0), clip.x1, clip.y1);
+            cx.with_clip(below, |cx| {
+                for row in self.rows.realized.clone().skip_while(|&r| r < frame.first) {
+                    let mut look = self.look(row, ring, cursor);
+                    look.rect = look.rect + Vec2::new(0., frame.offset(row));
+                    self.paint_row(cx, &look, state);
+                }
+                let offset = leaving_offset(motion, frame);
+                for ghost in &motion.ghosts {
+                    let mut look = ghost.clone();
+                    look.rect = look.rect + Vec2::new(0., offset);
+                    self.paint_row(cx, &look, state);
+                }
+            });
         });
         self.status.paint(cx, &self.rows);
     }
@@ -845,44 +1082,78 @@ impl Widget for ListPane {
         let current = self.current_header();
         let ring = self.keyboard && state.contains(NodeFlags::FOCUSED);
         cx.with_clip(self.rows.viewport, |cx| {
-            for (group, rect) in self.rows.headers() {
-                cx.fill_rect(rect, surface);
-                let mut x = rect.x0 + padding;
-                if let Some(headers) = &self.headers {
-                    if self.hover_header == Some(group) {
-                        cx.fill_rect(rect, colors.hover);
-                    }
-                    let size = f64::from(theme.check.size);
-                    let center = Point::new(x + size * 0.5, rect.center().y);
-                    let open = headers.is_open(&self.groups[group].1);
-                    crate::icons::disclosure(cx, center, open, colors.muted);
-                    x += size + f64::from(theme.check.gap);
-                    if ring && current == Some(group) {
-                        let width = f64::from(theme.button.focus_width);
-                        cx.stroke_rounded_rect(
-                            RoundedRect::from_rect(
-                                rect.inset(-width * 0.5),
-                                f64::from(theme.row.radius),
+            let motion = self.motion();
+            let frame = motion.and_then(|m| m.reveal.painted());
+            let moving = motion.zip(frame);
+            let heading =
+                |cx: &mut PaintCx<'_>, name: &Rc<str>, rect: Rect, group: Option<usize>| {
+                    cx.fill_rect(rect, surface);
+                    let mut x = rect.x0 + padding;
+                    if let Some(headers) = &self.headers {
+                        if group.is_some() && self.hover_header == group {
+                            cx.fill_rect(rect, colors.hover);
+                        }
+                        let size = f64::from(theme.check.size);
+                        let center = Point::new(x + size * 0.5, rect.center().y);
+                        let open = headers.is_open(name);
+                        match moving.filter(|(m, _)| group == Some(m.group)) {
+                            Some((m, frame)) => crate::icons::disclosure_turning(
+                                cx,
+                                center,
+                                frame.shown / m.travel,
+                                colors.muted,
                             ),
-                            colors.focus_ring,
-                            width,
+                            None => crate::icons::disclosure(cx, center, open, colors.muted),
+                        }
+                        x += size + f64::from(theme.check.gap);
+                        if ring && group.is_some() && current == group {
+                            let width = f64::from(theme.button.focus_width);
+                            cx.stroke_rounded_rect(
+                                RoundedRect::from_rect(
+                                    rect.inset(-width * 0.5),
+                                    f64::from(theme.row.radius),
+                                ),
+                                colors.focus_ring,
+                                width,
+                            );
+                        }
+                    }
+                    if group != Some(0) {
+                        cx.fill_rect(
+                            Rect::new(rect.x0, rect.y0, rect.x1, rect.y0 + 1.),
+                            colors.hairline,
                         );
                     }
-                }
-                if group > 0 {
-                    cx.fill_rect(
-                        Rect::new(rect.x0, rect.y0, rect.x1, rect.y0 + 1.),
-                        colors.hairline,
+                    cx.draw_text_styled(
+                        name.to_string(),
+                        Point::new(x, rect.center().y - f64::from(label.line_height) * 0.5),
+                        f64::from(label.size),
+                        FontSpec::new(Default::default(), label.weight),
+                        colors.muted,
                     );
+                };
+            let shown = self.rows.headers();
+            let Some((motion, frame)) = moving else {
+                for (group, rect) in shown {
+                    heading(cx, &self.groups[group].1, rect, Some(group));
                 }
-                cx.draw_text_styled(
-                    self.groups[group].1.to_string(),
-                    Point::new(x, rect.center().y - f64::from(label.line_height) * 0.5),
-                    f64::from(label.size),
-                    FontSpec::new(Default::default(), label.weight),
-                    colors.muted,
-                );
+                return;
+            };
+            for &(group, rect) in shown.iter().filter(|h| h.0 <= motion.group) {
+                heading(cx, &self.groups[group].1, rect, Some(group));
             }
+            let viewport = self.rows.viewport;
+            let below = Rect::new(viewport.x0, motion.top, viewport.x1, viewport.y1);
+            cx.with_clip(below, |cx| {
+                let offset = Vec2::new(0., frame.offset(frame.first + frame.count));
+                for &(group, rect) in shown.iter().filter(|h| h.0 > motion.group) {
+                    heading(cx, &self.groups[group].1, rect + offset, Some(group));
+                }
+                let offset = Vec2::new(0., leaving_offset(motion, frame));
+                for (name, rect) in &motion.headings {
+                    heading(cx, name, *rect + offset, None);
+                }
+            });
         });
         self.rows.paint_scrollbar(cx);
     }
@@ -924,7 +1195,7 @@ impl Widget for ListPane {
             } if self.header_at(pos).is_some() => {
                 if let Some(group) = self.header_at(pos) {
                     self.keyboard = false;
-                    self.toggle_group(group);
+                    self.toggle_group(group, false);
                     cx.request_layout();
                 }
             }
@@ -1089,7 +1360,7 @@ impl Widget for ListPane {
         if let Some(group) = key.strip_prefix("head:").and_then(|g| g.parse().ok())
             && group < self.groups.len()
         {
-            self.toggle_group(group);
+            self.toggle_group(group, false);
             cx.request_layout();
             return;
         }
