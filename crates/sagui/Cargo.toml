@@ -15,6 +15,7 @@ workspace = true
 
 [features]
 derive = ["dep:sagui-derive"]
+icons = ["dep:sagui-icons"]
 pixels = ["headless","sw","sagui-headless/pixels"]
 default = ["winit", "sw", "a11y", "dialogs", "locale-en", "devtools"]
 locale-en = ["sagui-widgets/locale-en"]
@@ -39,6 +40,7 @@ devtools = ["sagui-widgets/devtools"]
 sagui-derive = { workspace = true, optional = true }
 sagui-core.workspace = true
 sagui-widgets.workspace = true
+sagui-icons = { workspace = true, optional = true }
 sagui-winit = { workspace = true, optional = true }
 sagui-wgpu = { workspace = true, optional = true }
 sagui-sw = { workspace = true, optional = true }
