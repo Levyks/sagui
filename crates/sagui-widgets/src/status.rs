@@ -124,7 +124,8 @@ impl StatusArea {
                     id,
                     BoxConstraints::new(
                         Size::new(width, 0.),
-                        Size::new(viewport.width(), viewport.height().max(0.)),
+                        // Its natural height, so that a dropdown can grow to it.
+                        Size::new(viewport.width(), f64::INFINITY),
                     ),
                 );
                 if self.footer && !rows.horizontal {
