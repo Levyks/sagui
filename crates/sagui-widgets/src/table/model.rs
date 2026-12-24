@@ -1,7 +1,7 @@
 //! The only part of the table that knows the item and key types. The widget
 //! works with row numbers and row tokens through [`Model`], so its layout,
 //! painting and input code exists once in a program.
-use super::column::{Data, Value};
+use super::column::{Data, Marks, Value};
 use super::edit::CellEditor;
 use super::picks::Picks;
 use crate::CheckState;
@@ -105,8 +105,8 @@ pub(crate) struct Items<T: 'static, K: 'static> {
     pub height: Option<RowHeight<T>>,
     pub detail: Option<Detail<T>>,
     pub row_menu: Option<Menu<T>>,
-    /// The decimal separator of the language.
-    pub decimal: Rc<std::cell::Cell<char>>,
+    /// The separators of the language, shared with the widget.
+    pub marks: Rc<std::cell::Cell<Marks>>,
     tokens: RefCell<Tokens<K>>,
 }
 
@@ -122,7 +122,10 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Items<T, K> {
             height: None,
             detail: None,
             row_menu: None,
-            decimal: Rc::new(std::cell::Cell::new('.')),
+            marks: Rc::new(std::cell::Cell::new(Marks {
+                decimal: '.',
+                group: ',',
+            })),
             tokens: RefCell::new(Tokens {
                 by_key: FxHashMap::default(),
                 keys: FxHashMap::default(),
@@ -224,7 +227,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Model for Items<T, K> {
     fn cell(&self, row: usize, column: usize) -> Option<String> {
         self.engine.with(|rows| {
             let item = rows.item(row)?;
-            Some(self.columns.get(column)?.text(item, self.decimal.get()))
+            Some(self.columns.get(column)?.text(item, self.marks.get()))
         })
     }
 
@@ -233,7 +236,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Model for Items<T, K> {
             let item = rows.item(row)?;
             Some(match (&self.label, self.name_column) {
                 (Some(label), _) => label(item),
-                (None, Some(column)) => self.columns[column].text(item, self.decimal.get()),
+                (None, Some(column)) => self.columns[column].text(item, self.marks.get()),
                 (None, None) => String::new(),
             })
         })
