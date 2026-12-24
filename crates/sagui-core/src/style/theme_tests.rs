@@ -112,7 +112,10 @@ fn a_hovered_row_shows_on_every_dark_surface() {
             assert!(ratio >= 1.2, "{name:?}: hover on {on} is only {ratio:.3}");
         }
         let step = Theme::contrast(c.pressed, c.hover);
-        assert!(step >= 1.12, "{name:?}: pressed over hover is only {step:.3}");
+        assert!(
+            step >= 1.12,
+            "{name:?}: pressed over hover is only {step:.3}"
+        );
         for (on, bg) in [("hover", c.hover), ("pressed", c.pressed)] {
             for (ink, color) in [("text", c.text), ("muted", c.muted)] {
                 let ratio = Theme::contrast(color, bg);

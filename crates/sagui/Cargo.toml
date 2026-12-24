@@ -35,6 +35,7 @@ dialogs = ["sagui-winit?/dialogs"]
 headless = ["dep:sagui-headless", "sagui-headless/a11y", "sagui-widgets/a11y"]
 tray = ["winit", "sagui-winit/tray"]
 devtools = ["sagui-widgets/devtools"]
+chrono = ["sagui-widgets/chrono"]
 
 [dependencies]
 sagui-derive = { workspace = true, optional = true }

@@ -369,6 +369,8 @@ pub use checkbox::{CheckBox, checkbox};
 pub use colorpicker::{ColorPicker, color_picker};
 pub use combobox::{ComboBox, combo_box};
 pub use custom_paint::{CustomPaint, custom_paint};
+#[cfg(feature = "chrono")]
+pub use date::InvalidDateTime;
 pub use date::{DateValue, SimpleTime};
 pub use datepicker::{DatePicker, SimpleDate, date_picker};
 pub use daterange::{DateRangePicker, date_range_picker};

@@ -55,6 +55,9 @@ smallvec = "1"
 unicode-segmentation = "1"
 web-time = "1"
 
+# Optional conversions for the date and time values
+chrono = { version = "0.4", default-features = false }
+
 # Windowing, rendering & platform
 winit = "0.30"
 accesskit = "0.25"

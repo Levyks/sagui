@@ -234,6 +234,8 @@ pub mod prelude {
         )
     ))]
     pub use crate::AppRunExt as _;
+    #[cfg(feature = "chrono")]
+    pub use sagui_widgets::InvalidDateTime;
     pub use sagui_widgets::ScrollBehavior;
     pub use sagui_widgets::{DateRangePicker, date_range_picker};
     pub use sagui_widgets::{DateValue, SimpleTime};
