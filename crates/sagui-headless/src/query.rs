@@ -447,6 +447,13 @@ impl<'a> Locator<'a> {
         let p = self.point(|n| n.bounds);
         self.ui.wheel_at(p, dx, dy);
     }
+    /// The middle of the element, such as to drag something else onto it:
+    /// `let to = ui.by_test_id("target").center(); ui.button("A").drag_to(to);`
+    #[track_caller]
+    pub fn center(&mut self) -> Point {
+        self.point(|n| n.bounds)
+    }
+    #[track_caller]
     pub fn drag_to(&mut self, end: Point) {
         let p = self.point(|n| n.bounds);
         self.ui.drag(p, end);
