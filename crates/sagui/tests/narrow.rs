@@ -156,3 +156,90 @@ fn breadcrumbs_cut_the_last_step_with_an_ellipsis_and_report_no_room() {
     );
     assert_eq!(trail(30.0).performance_stats().overflow_count, 1);
 }
+
+fn buttons(width: f64) -> TestApp {
+    TestApp::builder().size(600, 300).mount(move || {
+        col![
+            button_group((
+                button("Day"),
+                button("Permissions"),
+                button("Notification history"),
+            ))
+            .width(width)
+            .test_id("it")
+        ]
+    })
+}
+
+fn buttons_fit(ui: &mut TestApp) {
+    let bounds = ui.by_test_id("it").bounds();
+    let mut before = bounds.x0;
+    for name in LONG {
+        let button = ui.button(name).bounds();
+        assert!(button.x0 >= before - 0.01, "{name} at {button:?}");
+        assert!(button.x1 <= bounds.x1 + 0.01, "{name} leaves {bounds:?}");
+        before = button.x1;
+    }
+}
+
+#[test]
+fn a_button_group_gives_up_padding_then_cuts_its_names() {
+    let mut roomy = TestApp::builder().size(600, 300).mount(|| {
+        col![
+            button_group((
+                button("Day"),
+                button("Permissions"),
+                button("Notification history"),
+            ))
+            .test_id("it")
+        ]
+    });
+    let natural = roomy.by_test_id("it").bounds().width();
+    let mut ui = buttons(natural - 20.0);
+    ui.expect_no_overflow();
+    buttons_fit(&mut ui);
+    for name in LONG {
+        assert!(texts(&ui).iter().any(|t| t == name), "{:?}", texts(&ui));
+    }
+    let mut ui = buttons(220.0);
+    ui.expect_no_overflow();
+    buttons_fit(&mut ui);
+    drawn_within(&mut ui);
+    let drawn = texts(&ui);
+    assert!(drawn.iter().any(|t| t == "Day"), "{drawn:?}");
+    assert!(
+        drawn
+            .iter()
+            .any(|t| t.starts_with("Noti") && t.ends_with("...")),
+        "{drawn:?}"
+    );
+}
+
+#[test]
+fn a_cut_button_of_a_group_has_a_tooltip() {
+    let mut ui = buttons(220.0);
+    let at = ui.button("Notification history").bounds().center();
+    let whole = |ui: &TestApp| texts(ui).iter().any(|t| t == "Notification history");
+    ui.move_to(at);
+    ui.advance_time(Duration::from_millis(600));
+    assert!(whole(&ui), "{:?}", texts(&ui));
+    ui.move_to(sagui::core::geometry::Point::new(500.0, 200.0));
+    assert!(!whole(&ui), "gone with the pointer");
+    ui.move_to(at);
+    ui.advance_time(Duration::from_millis(100));
+    ui.move_to(sagui::core::geometry::Point::new(500.0, 200.0));
+    ui.advance_time(Duration::from_millis(900));
+    assert!(!whole(&ui), "not after the pointer has left");
+    // A whole name needs none.
+    let day = ui.button("Day").bounds().center();
+    ui.move_to(day);
+    ui.advance_time(Duration::from_millis(600));
+    assert_eq!(texts(&ui).iter().filter(|t| *t == "Day").count(), 1);
+}
+
+#[test]
+fn a_button_group_with_no_room_is_reported_and_paints_nothing_outside() {
+    let mut ui = buttons(50.0);
+    assert_eq!(ui.performance_stats().overflow_count, 1);
+    drawn_within(&mut ui);
+}

@@ -2,6 +2,8 @@
 
 mod builder;
 mod clipboard;
+#[doc(hidden)]
+pub use clipboard::set_files_on;
 #[cfg(feature = "a11y")]
 mod query;
 #[cfg(feature = "a11y")]

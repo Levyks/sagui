@@ -78,10 +78,12 @@ pub trait Clipboard {
     fn get_text(&mut self) -> Option<String>;
     fn set_text(&mut self, text: &str);
 
-    /// Replaces the clipboard with a list of files, as a file manager does.
-    /// `false` where that could not be done or the platform has no such thing.
-    fn set_files(&mut self, _paths: &[std::path::PathBuf]) -> bool {
-        false
+    /// The clipboard itself, for what only some can do, such as files: the
+    /// caller asks for a type it knows, so that the code for it is linked only
+    /// where it is called.
+    #[doc(hidden)]
+    fn as_any(&mut self) -> Option<&mut dyn std::any::Any> {
+        None
     }
 
     fn get_data(&mut self) -> crate::event::DataObject {

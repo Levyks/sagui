@@ -42,6 +42,7 @@ $symbols = [ordered]@{
     'drag and drop'       = 'drag', 'Session'
     'native views'        = 'native', 'NativeState'
     'async validation'    = 'form', 'start_check'
+    'clipboard files'     = 'input', 'set_files_on'
 }
 
 $flags = $env:RUSTFLAGS

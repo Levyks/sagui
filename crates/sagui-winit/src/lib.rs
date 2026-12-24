@@ -21,6 +21,9 @@ mod files;
 #[cfg(all(test, windows, feature = "sw"))]
 mod hidden_windows;
 mod input;
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub use input::set_files_on;
 #[cfg(any(target_arch = "wasm32", test))]
 mod mirror;
 mod motion;
