@@ -158,8 +158,9 @@ pub fn tab_control(selected: RwSignal<usize>, tabs: impl IntoReactive<Vec<TabIte
 }
 
 /// Dynamic pages selected by application key. Page builders are called once per
-/// live key. The selected key is preserved through reorder, and removal selects
-/// the first remaining page. A page may read the source by key for live details.
+/// live key. The selected key is preserved through reorder. When the selected tab is
+/// removed, the one that took its place is selected, or the last if it was at the
+/// end. A page may read the source by key for live details.
 pub fn keyed_tabs<T: 'static, K: Clone + Eq + std::hash::Hash + 'static, V: View + 'static>(
     items: RwSignal<Vec<T>>,
     selected: RwSignal<Option<K>>,
@@ -278,6 +279,21 @@ impl<K: 'static> TabControl<K> {
         self.on_close = Some(Box::new(f));
         self
     }
+}
+
+/// The tab that takes the place of the one at `was` in `old`, which `next` no longer
+/// has: the nearest after it that is left and enabled, else the nearest before it.
+/// With nothing left of `old`, the same place.
+fn successor(old: &[TabItem], was: usize, next: &[TabItem]) -> usize {
+    let after = old.iter().skip(was + 1);
+    let before = old.iter().take(was).rev();
+    after
+        .chain(before)
+        .find_map(|left| {
+            let at = next.iter().position(|item| item.key == left.key)?;
+            next[at].enabled.eval().then_some(at)
+        })
+        .unwrap_or(was.min(next.len().saturating_sub(1)))
 }
 
 struct TabControlWidget {
@@ -585,10 +601,6 @@ impl Widget for TabControlWidget {
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         let out = reactive::track_reads(|| {
             let next_items = self.items_source.eval();
-            let old_selected_key = self
-                .items
-                .get(self.cached_selected)
-                .map(|item| item.key.clone());
             let same_keys = self.items.len() == next_items.len()
                 && self
                     .items
@@ -596,16 +608,26 @@ impl Widget for TabControlWidget {
                     .zip(&next_items)
                     .all(|(old, new)| old.key == new.key);
             let mut changed = false;
+            // Where the selection goes if the selected tab is no longer there.
+            let mut successor_of_gone = None;
             if !same_keys {
                 self.pending_items = Some(next_items.clone());
-                let next_selected = old_selected_key
-                    .and_then(|key| next_items.iter().position(|item| item.key == key))
-                    .unwrap_or(0)
-                    .min(next_items.len().saturating_sub(1));
+                let was = self.cached_selected;
+                let kept = self
+                    .items
+                    .get(was)
+                    .and_then(|old| next_items.iter().position(|item| item.key == old.key));
+                let next_selected = kept.unwrap_or_else(|| {
+                    let next = successor(&self.items, was, &next_items);
+                    successor_of_gone = (!self.items.is_empty()).then_some(next);
+                    next
+                });
                 if next_items.is_empty() {
                     self.cached_selected = 0;
                 } else {
-                    if !self.keyed && next_selected != self.cached_selected {
+                    // An application that chose a tab itself keeps its choice.
+                    let chosen = !self.items.is_empty() && self.selected.get() != was;
+                    if !self.keyed && !chosen && next_selected != was {
                         self.selected.set(next_selected);
                     }
                     self.cached_selected = next_selected;
@@ -641,7 +663,7 @@ impl Widget for TabControlWidget {
                 let max_idx = self.items.len() - 1;
                 let raw = self.selected.get();
                 let requested = if self.keyed && raw > max_idx {
-                    0
+                    successor_of_gone.unwrap_or(0)
                 } else {
                     raw.min(max_idx)
                 };
