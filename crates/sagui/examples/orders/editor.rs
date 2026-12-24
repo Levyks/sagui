@@ -90,10 +90,9 @@ fn order_form(state: State) -> impl View {
             .required()
             .suggestions(signal(PRODUCTS.to_vec())),
         row![
-            // Closures, because `.range(1, 999)` does not compile for a u32 yet.
             number_input(quantity)
                 .label("Quantity")
-                .range(|| 1, || 999)
+                .range(1, 999)
                 .flex(1),
             number_input(price)
                 .label("Unit price")
