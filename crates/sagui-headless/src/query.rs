@@ -171,6 +171,77 @@ impl TestHarness {
 fn visible(n: &SemanticNode) -> bool {
     n.visible_bounds().area() > 0. && !n.node.is_hidden()
 }
+/// Rows, cells and options that repeat the text of what they contain.
+fn is_item(n: &SemanticNode) -> bool {
+    matches!(
+        n.node.role(),
+        Role::Row | Role::GridCell | Role::ListBoxOption | Role::TreeItem
+    )
+}
+/// One place on screen can have several nodes with the same text: a row, its cell
+/// and the label or control inside the cell. Keeps the most specific interactive one.
+fn one_per_place(tree: &UiTree, nodes: &[SemanticNode], found: &mut Vec<SemanticNode>) {
+    // Table cells and list rows are virtual: the views inside them are not their
+    // semantic children, only tree descendants drawn within their bounds.
+    let inside = |n: &SemanticNode, item: &SemanticNode| {
+        n.id != item.id
+            && n.node.role() != item.node.role()
+            && (within(nodes, n, item.id)
+                || item.key.is_some()
+                    && n.owner != item.owner
+                    && tree.is_descendant_of(n.owner, item.owner)
+                    && item.bounds.contains(n.bounds.center()))
+    };
+    let items: Vec<_> = found.iter().filter(|n| is_item(n)).cloned().collect();
+    if items.is_empty() {
+        return;
+    }
+    // Plain text belongs to the item around it.
+    found.retain(|n| n.node.role() != Role::Label || !items.iter().any(|item| inside(n, item)));
+    // An item gives way to a more specific item or control inside it.
+    let rest = found.clone();
+    found.retain(|item| !is_item(item) || !rest.iter().any(|n| inside(n, item)));
+}
+/// Roles and names from the root to `n`.
+fn path(nodes: &[SemanticNode], n: &SemanticNode) -> String {
+    let mut parts = Vec::new();
+    let mut next = Some(n);
+    while let Some(n) = next {
+        let mut part = format!("{:?}", n.node.role());
+        if !n.name().is_empty() {
+            let mut name: String = n.name().chars().take(60).collect();
+            if name.len() < n.name().len() {
+                name.push_str("...");
+            }
+            let _ = write!(part, " {name:?}");
+        }
+        if let Some(id) = &n.test_id {
+            let _ = write!(part, " [{id}]");
+        }
+        parts.push(part);
+        next = nodes.iter().find(|p| p.id == n.parent);
+    }
+    parts.reverse();
+    parts.join(" > ")
+}
+/// A bounded list for failure messages.
+fn listing<'a>(
+    nodes: &[SemanticNode],
+    picks: impl IntoIterator<Item = &'a SemanticNode>,
+) -> String {
+    const LIMIT: usize = 10;
+    let mut picks = picks.into_iter();
+    let mut out = String::new();
+    for n in picks.by_ref().take(LIMIT) {
+        let _ = writeln!(out, "  {}", path(nodes, n));
+    }
+    let more = picks.count();
+    if more > 0 {
+        let _ = writeln!(out, "  and {more} more");
+    }
+    out.push_str("For the full tree, print ui.dump() before this call.");
+    out
+}
 fn within(nodes: &[SemanticNode], n: &SemanticNode, scope: SemanticId) -> bool {
     let mut parent = n.parent;
     while parent != scope {
@@ -214,21 +285,24 @@ impl<'a> Locator<'a> {
                 .iter()
                 .filter(|n| p.matches(n) && within(&nodes, n, scope))
                 .collect::<Vec<_>>();
-            assert_eq!(
+            assert!(
+                candidates.len() == 1,
+                "expected one scope {p:?}, found {}\n{}",
                 candidates.len(),
-                1,
-                "expected one scope {p:?}\n{}",
-                self.ui.dump()
+                listing(&nodes, candidates.iter().copied())
             );
             scope = candidates[0].id;
         }
-        let matches = nodes
+        let mut matches = nodes
             .iter()
             .filter(|n| {
                 self.filter.matches(n) && (scope == WINDOW_ROOT_ID || within(&nodes, n, scope))
             })
             .cloned()
             .collect::<Vec<_>>();
+        if self.filter.text.is_some() && self.filter.role.is_none() {
+            one_per_place(&self.ui.tree, &nodes, &mut matches);
+        }
         if !matches.is_empty() {
             return matches;
         }
@@ -266,32 +340,42 @@ impl<'a> Locator<'a> {
     #[track_caller]
     pub fn resolve(&mut self) -> SemanticNode {
         let mut found = self.matches();
-        if found.is_empty()
-            && let Some(label) = self.filter.label.as_ref().or(self.filter.text.as_ref())
-        {
-            let items = self.ui.semantics();
-            let mut choices: Vec<_> = items
-                .iter()
-                .filter(|n| !n.name().is_empty())
-                .map(|n| n.name())
-                .collect();
-            choices.sort_by_key(|name| distance(label, name));
-            choices.truncate(3);
+        if found.is_empty() {
             panic!(
-                "No match for {:?}. Closest names {choices:?}\n{}",
+                "No match for {:?}. Nearest:\n{}",
                 self.filter,
-                self.ui.dump()
+                self.nearest()
             );
         }
-        assert_eq!(
-            found.len(),
-            1,
+        assert!(
+            found.len() == 1,
             "expected one {:?}, found {}\n{}",
             self.filter,
             found.len(),
-            self.ui.dump()
+            listing(&self.ui.semantics(), &found)
         );
         found.pop().unwrap()
+    }
+    /// Nodes of the wanted role first, then by how close their name is.
+    fn nearest(&self) -> String {
+        let nodes = self.ui.semantics();
+        let wanted = self.filter.label.as_ref().or(self.filter.text.as_ref());
+        let other_role =
+            |n: &SemanticNode| self.filter.role.is_some_and(|role| role != n.node.role());
+        let mut picks: Vec<_> = nodes
+            .iter()
+            .filter(|n| !n.name().is_empty() || !other_role(n))
+            .collect();
+        picks.sort_by_cached_key(|n| {
+            (
+                other_role(n),
+                wanted.map_or(0, |wanted| distance(wanted, n.name())),
+            )
+        });
+        listing(&nodes, picks)
+    }
+    fn describe(&self, n: &SemanticNode) -> String {
+        listing(&self.ui.semantics(), [n])
     }
     #[track_caller]
     fn point(&mut self, part: impl FnOnce(&SemanticNode) -> Rect) -> Point {
@@ -301,15 +385,16 @@ impl<'a> Locator<'a> {
             visible(&n) && bounds.area() > 0. && !n.node.is_disabled(),
             "hidden, clipped or disabled {:?}\n{}",
             self.filter,
-            self.ui.dump()
+            self.describe(&n)
         );
         let p = bounds.center();
         let hit = self.ui.hit_test(p);
         assert!(
             hit.is_some_and(|id| self.ui.tree.is_descendant_of(id, n.owner)),
-            "covered target {:?} at {p:?}\n{}",
+            "covered target {:?} at {p:?} by {}\n{}",
             self.filter,
-            self.ui.dump()
+            hit.map_or_else(|| "nothing".into(), |id| self.ui.tree.node_path(id)),
+            self.describe(&n)
         );
         p
     }
@@ -321,7 +406,11 @@ impl<'a> Locator<'a> {
             let scope = self.parents.last().map(|filter| {
                 let nodes = self.ui.semantics();
                 let candidates: Vec<_> = nodes.iter().filter(|n| filter.matches(n)).collect();
-                assert_eq!(candidates.len(), 1, "expected a unique parent");
+                assert!(
+                    candidates.len() == 1,
+                    "expected a unique parent\n{}",
+                    listing(&nodes, candidates.iter().copied())
+                );
                 candidates[0].owner
             });
             let n = self.ui.tree.reveal_virtual(role, label, scope);
@@ -446,21 +535,23 @@ impl<'a> Locator<'a> {
     }
     #[track_caller]
     pub fn expect_count(&mut self, count: usize) {
+        let found = self.matches();
         assert_eq!(
-            self.matches().len(),
+            found.len(),
             count,
             "{:?}\n{}",
             self.filter,
-            self.ui.dump()
+            listing(&self.ui.semantics(), &found)
         );
     }
     #[track_caller]
     pub fn expect_visible(&mut self) {
+        let n = self.resolve();
         assert!(
-            visible(&self.resolve()),
+            visible(&n),
             "hidden {:?}\n{}",
             self.filter,
-            self.ui.dump()
+            self.describe(&n)
         );
     }
     pub fn expect_hidden(&mut self) {

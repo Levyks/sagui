@@ -6,6 +6,9 @@ mod query;
 pub use builder::TestBuilder;
 #[cfg(feature = "a11y")]
 pub use query::Locator;
+/// The role used by [`TestHarness::by_role`](TestApp::by_role) and found on every semantic node.
+#[cfg(feature = "a11y")]
+pub use sagui_core::accesskit::Role;
 pub type TestApp = TestHarness;
 #[cfg(feature = "pixels")]
 mod pixels;
@@ -490,3 +493,6 @@ mod control_regressions;
 
 #[cfg(all(test, feature = "a11y"))]
 mod driver_tests;
+
+#[cfg(all(test, feature = "a11y"))]
+mod data_tests;
