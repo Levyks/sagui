@@ -789,8 +789,8 @@ impl UiTree {
             Self::new_with_locale(self.localization.clone())
         };
         tree.dispatcher = self.dispatcher.clone();
-        tree.today = self.today.clone();
         tree.reduced_motion = self.reduced_motion;
+        tree.today = self.today.clone();
         tree
     }
 

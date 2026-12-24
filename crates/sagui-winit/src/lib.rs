@@ -462,12 +462,12 @@ impl WinitAppHandler {
             })
         };
         tree.set_dispatcher(dispatcher.clone());
-        tree.set_today_source(today::local_today);
         tree.set_reduced_motion(
             config
                 .reduced_motion
                 .unwrap_or_else(motion::system_reduced_motion),
         );
+        tree.set_today_source(today::local_today);
         tree.set_text_measurer(
             backend_chain[0]
                 .create_text_measurer(config.font_family.as_deref(), config.font_bytes.clone()),
