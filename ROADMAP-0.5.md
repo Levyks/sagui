@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 117/129 tasks. 0.4.1: 16/16, 0.5.0: 101/113 |
-| Next action | Engine and signal size work, E03 second part, orders findings, V13 for lists, the web view proof; then B02 and the final checks. |
-| Last verified task | O14 |
+| Progress | 119/131 tasks. 0.4.1: 16/16, 0.5.0: 103/115 |
+| Next action | V13 for lists, size work, web view, license generator, curve measurements; then B02 and the final checks. |
+| Last verified task | E03 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -59,6 +59,8 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24 / 0.5.0 | T13 | tests/table.rs (a_date_column_follows_the_language_and_sorts_by_the_calendar). passed: 839 on 6e39fb9. | M07 stays open until multi-select lists work by touch and columns can be fixed; M08 follows it. V13: expander and navigation pane merged, tree and list next. Tree at 100,000 rows after profiling: build 17.2 ms (old 16.0), check 4.1 (2.6), 1000 selections 4.24 (3.72). |
 | 2026-12-24 / 0.5.0 | M02 M05 I09 N05 | tests/reorder_table.rs, reorder_list.rs, reorder_tree.rs, reorder_tabs.rs; tests/command_palette.rs; chrono feature tests; tests/theme_tokens.rs and theme_literals.rs. passed: 893 on 62fd8d5. | Reordering: grouped, remote and sliding cases are being tested. N05: exceptions listed in the test, plus the four old controls until M08. A resting pointer could make Enter run another command; fixed with tests. |
 | 2026-12-24 / 0.5.0 | M07 M08 M09 O14 | docs/migrating-to-0.5.md with tests/migration_05.rs; examples/orders (10 tests); guides use select. test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s on 31ec827. | Q02 answered by the default: the old controls are removed. The orders example found bugs and API gaps that are being fixed. M10 and M11 (native view slot, web view) added at the author's request; the proof is running. V13 waits for list groups. |
+| 2026-12-24 / 0.5.0 | V13 | tests/motion.rs, checkable_tree.rs, list.rs (sliding, folding, searching). passed: 1048 on 52e95c1. | List groups close only with .collapsible_groups(). A list without groups still pays about 7.5 KB for it: with the size work. |
+| 2026-12-24 / 0.5.0 | E03 | tests/access.rs (every exported control has a row or a stated reason), tests/focus_rules.rs. 1000 tests pass on 9464035. | Headless only: no real screen reader was tried. The tab overflow menu does not say which tab is current. |
 
 ## Decisions already made
 
@@ -238,7 +240,7 @@ Build this once, before `select` and the table. Prove it with one small list bef
 - [x] **V10** Add an optional `sagui-icons` crate: constants with 16 DIP stroke paths from a permissively licensed set, no SVG parser and no lookup table by name. Prove that unused icons are not in the binary. Icons follow text colour.
 - [x] **V11** Accept vector icons where only text is accepted today: buttons, menu items, navigation, tabs and actions.
 - [x] **V12** Add short transitions for hover, press, switch and tab changes through one shared helper. Respect the system's reduced-motion setting. Record that an idle window still does no work.
-- [ ] **V13** Slide sections open and closed in the expander, navigation pane, tree and list groups, in about 150 ms with the arrow turning. Table groups and details turn the arrow only. The final layout applies at once, only visible rows are drawn, and it is skipped for expand all, search, fast keyboard use, restored state and reduced motion. Asked for by the author on 2026-12-24.
+- [x] **V13** Slide sections open and closed in the expander, navigation pane, tree and list groups, in about 150 ms with the arrow turning. Table groups and details turn the arrow only. The final layout applies at once, only visible rows are drawn, and it is skipped for expand all, search, fast keyboard use, restored state and reduced motion. Asked for by the author on 2026-12-24.
 
 ### Select
 
@@ -362,12 +364,14 @@ table(orders, |o| o.id)
 - [x] **M09** Add an example that looks like a real product: remote table, filters, details, dialogs, saved layout. Test it without a window.
 - [ ] **M10** Add a general native view slot to the core: a widget that reserves a rectangle and reports its position, visible area, visibility and focus to the platform host, following layout, scrolling, DPI, hidden tabs, closed sections, resize and removal. Apps without one pay next to nothing. Asked for by the author on 2026-12-24.
 - [ ] **M11** Add an optional `sagui-webview` crate with `web_view(url)`, `.on_navigate` and `.on_message`, on the system engine and never a shipped one: Windows, macOS, the web build and Linux X11; on Wayland it opens the page in the browser. Overlapping popups stay usable, Tab goes in and out, and tests run without an engine. Start with a proof in a real Windows window on GDI and Direct2D and stop if it does not feel right. Say what was only compiled.
+- [ ] **M12** Add a Canvas 2D renderer for the browser build behind its own feature: the browser draws shapes, curves, gradients and text, with text measured in the same font. The software renderer stays as fallback and for pixel tests. Report download size and frame times against it, and which browsers were not tried. Asked for by the author on 2026-12-24.
+- [ ] **M13** Bring ordinary pages in GDI and Direct2D back to the drawing cost of 0.4.1. Icons, arrows and tree lines became paths in 0.5 and are rasterized on the CPU every frame: up to 17 ms more per frame for a tree with lines at 4K. Found by measurement on 2026-12-24.
 
 ### Verification and release
 
 - [ ] **E01** Rebuild the permissions, form and gallery examples to match the mockups. Compare against B01 at 100% and 125%, in light and dark, and have the author approve the pictures.
 - [x] **E02** Add a `select` example with local, multiple, grouped and slow remote sources, including failures. Test it without a window or a network.
-- [ ] **E03** Run every control by keyboard only and by accessibility actions only.
+- [x] **E03** Run every control by keyboard only and by accessibility actions only.
 - [ ] **E04** Run the full matrix: four backends, WASM in a browser, minimum Rust version, Linux and macOS builds, minimal and headless-only consumers.
 - [ ] **E05** Compare size, build time, idle work, memory (also after long scrolling) and input delay with 0.4.0. Explain any growth and meet the B03 limits.
 - [ ] **E06** Migrate the license generator, or a copy, to 0.5.0. Record every workaround still needed and fix or schedule each one.

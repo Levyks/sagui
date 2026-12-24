@@ -4,6 +4,7 @@
 //! [`ListPane`], which sees the items only through [`ListModel`], so dropdowns
 //! can show the same pane.
 
+use crate::list_fold;
 use crate::list_reorder::{self, PaneReorder};
 use crate::{
     CheckState,
@@ -18,11 +19,12 @@ use crate::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::{
+    color::Color,
     event::{Event, Key, Modifiers, MouseButton, Propagation},
     geometry::{BoxConstraints, Point, Rect, RoundedRect, Size},
     id::{NodeId, SignalId},
     localization::Localization,
-    reactive::{self, Bind, Binding, RwSignal, signal},
+    reactive::{self, Bind, Binding, Effect, IntoReactive, ReactiveProp, RwSignal, signal},
     render::PaintCx,
     style::{FontSpec, Theme},
     tree::{AnyView, ChildClip, Cx, NodeFlags, TreeLayoutCx, UiTree, View, ViewExt, Widget},
@@ -42,6 +44,10 @@ type RowView<T> = Rc<dyn Fn(Row<T>) -> AnyView>;
 type Height<T> = Rc<dyn Fn(&T) -> f64>;
 type Activate<K> = Rc<dyn Fn(&K)>;
 type Group<T> = Rc<dyn Fn(&T) -> String>;
+/// Also gets the search text, if the list has one.
+type MakeFold<T, K> = fn(Engine<T, K>, Option<RwSignal<String>>) -> Box<dyn PaneFold>;
+/// Sets up `.filter_text(..)`.
+type Search<T, K> = Box<dyn FnOnce(&mut ListData<T, K>)>;
 
 /// Identity of a key for the parts of the list that are not generic over it.
 pub(crate) fn key_id(key: &impl Hash) -> u64 {
@@ -108,6 +114,10 @@ pub(crate) trait ListModel: RowViews {
     /// The rows in and near sight: ask for what is missing.
     fn near(&mut self, _rows: Range<usize>) {}
     fn retry(&self) -> Retry;
+    /// Collapsible groups, handed to the pane once.
+    fn take_fold(&mut self) -> Option<Box<dyn PaneFold>> {
+        None
+    }
     /// What moves rows, handed to the pane once.
     fn take_reorder(&mut self) -> Option<Box<dyn PaneReorder>> {
         None
@@ -194,6 +204,7 @@ pub(crate) struct PaneStyle {
     pub bare: bool,
 }
 
+#[derive(Clone)]
 struct Fitted {
     full: String,
     width: f64,
@@ -203,19 +214,93 @@ struct Fitted {
     description: Option<String>,
 }
 
+/// What a row looks like, apart from a view of its own.
+/// What one row shows. Borrowed, so that painting a row copies nothing.
+struct Look<'a> {
+    rect: Rect,
+    selected: bool,
+    highlighted: bool,
+    enabled: bool,
+    check: Option<CheckState>,
+    ring: bool,
+    separator: bool,
+    /// `None` for a row with its own view, `Some(None)` for one still to come.
+    text: Option<Option<(&'a str, Option<&'a Fitted>)>>,
+}
+
+/// A row that has left the list and is still painted. Only collapsible groups
+/// make one.
+pub(crate) struct Ghost {
+    pub(crate) id: u64,
+    pub(crate) rect: Rect,
+    selected: bool,
+    enabled: bool,
+    check: Option<CheckState>,
+    separator: bool,
+    text: Option<Option<(String, Option<Fitted>)>>,
+}
+
+/// Collapsible groups, installed by `.collapsible_groups()`. A pane without
+/// them only finds that there is none. See [`crate::list_fold`].
+pub(crate) trait PaneFold {
+    /// Runs before the pane's own handling. `Some` takes the event.
+    fn event(
+        &mut self,
+        pane: &mut ListPane,
+        cx: &mut Cx<'_>,
+        event: &Event,
+        state: NodeFlags,
+    ) -> Option<Propagation>;
+    /// The rows changed. Returns whether a heading was toggled, which keeps the
+    /// view where it is rather than at an item.
+    fn changed(&mut self) -> bool;
+    /// The rows were laid out. Adds the views that are still painted.
+    fn arranged(&mut self, pane: &mut ListPane, ids: &mut Vec<NodeId>);
+    /// Whether a heading has the keyboard rather than a row.
+    fn holds_cursor(&self, pane: &ListPane) -> bool;
+    /// Paints the rows while a group slides. False when none does.
+    fn paint_rows(
+        &self,
+        pane: &ListPane,
+        cx: &mut PaintCx<'_>,
+        state: NodeFlags,
+        ring: bool,
+        cursor: Option<usize>,
+    ) -> bool;
+    fn paint_headings(
+        &self,
+        pane: &ListPane,
+        cx: &mut PaintCx<'_>,
+        state: NodeFlags,
+        surface: Color,
+    );
+    fn child_clip(&self, pane: &ListPane, child: usize, clip: Rect) -> Rect;
+    fn child_offset(&self, pane: &ListPane, child: usize) -> f64;
+    /// A view of a row that is leaving.
+    fn leaving(&self, child: usize) -> bool;
+    fn sliding(&self) -> bool;
+    #[cfg(feature = "a11y")]
+    fn semantics(&self, pane: &ListPane, nodes: &mut Vec<sagui_core::tree::SemanticChild>);
+    /// An assistive technology's action on a child. Returns whether it was
+    /// about a heading.
+    #[cfg(feature = "a11y")]
+    fn action(&mut self, pane: &mut ListPane, cx: &mut Cx<'_>, key: &str) -> bool;
+}
+
 /// The non-generic list widget.
 pub(crate) struct ListPane {
-    model: Box<dyn ListModel>,
-    rows: VirtualRows,
+    pub(crate) model: Box<dyn ListModel>,
+    pub(crate) rows: VirtualRows,
     style: PaneStyle,
-    groups: Vec<(usize, Rc<str>)>,
+    pub(crate) groups: Vec<(usize, Rc<str>)>,
     /// What the row sizes were computed for, to redo them only on change.
     sized: Option<(u64, f64)>,
     version: u64,
     hover: Option<usize>,
     /// The highlight was last moved by keyboard.
-    keyboard: bool,
+    pub(crate) keyboard: bool,
     type_ahead: TypeAhead,
+    /// Shared so that painting a row copies no text.
     fitted: FxHashMap<u64, Fitted>,
     /// Size of a sample string. It changes with the text service and scale.
     probe: Size,
@@ -227,6 +312,8 @@ pub(crate) struct ListPane {
     /// Sequence number of the last typed character handled.
     typed_seen: u32,
     opened: bool,
+    /// Set for collapsible groups.
+    fold: Option<Box<dyn PaneFold>>,
     /// Where the held item starts, from the top of the view.
     held_at: f64,
     /// The items changed: put the held item back where it was.
@@ -268,6 +355,7 @@ impl ListPane {
     ) -> NodeId {
         let mut model = model;
         let pane = ListPane {
+            fold: model.take_fold(),
             reorder: model.take_reorder(),
             model,
             rows: VirtualRows::new(false, handle),
@@ -310,6 +398,11 @@ impl ListPane {
         self.row_height = row_height;
         self.rows.header =
             f64::from(theme.typography.label.line_height + 2. * theme.metrics.gap_label);
+        if self.fold.is_some() {
+            // A heading that is clicked is a target like any row of a menu.
+            let target = f64::from(theme.floating.row_height);
+            self.rows.header = self.rows.header.max(target);
+        }
         self.rows.padding = f64::from(theme.row.padding_x);
         self.rows.lead = if self.model.checks() {
             Self::check_room(theme)
@@ -394,7 +487,7 @@ impl ListPane {
     }
 
     /// Moves the highlight. In a list, the selection goes with it.
-    fn go(&mut self, row: usize, modifiers: Modifiers) {
+    pub(crate) fn go(&mut self, row: usize, modifiers: Modifiers) {
         let range = modifiers.contains(Modifiers::SHIFT);
         let keep = modifiers.intersects(Modifiers::CTRL | Modifiers::META);
         // With check boxes the keys only move; Shift still takes a range.
@@ -405,6 +498,225 @@ impl ListPane {
         self.model.set_cursor(row);
         self.keyboard = true;
         self.rows.reveal(row);
+    }
+
+    pub(crate) fn paint_heading(
+        &self,
+        cx: &mut PaintCx<'_>,
+        rect: Rect,
+        name: &str,
+        x: f64,
+        line: bool,
+    ) {
+        let theme = *cx.theme();
+        let (colors, label) = (theme.colors, theme.typography.label);
+        if line {
+            cx.fill_rect(
+                Rect::new(rect.x0, rect.y0, rect.x1, rect.y0 + 1.),
+                colors.hairline,
+            );
+        }
+        cx.draw_text_styled(
+            name.to_owned(),
+            Point::new(x, rect.center().y - f64::from(label.line_height) * 0.5),
+            f64::from(label.size),
+            FontSpec::new(Default::default(), label.weight),
+            colors.muted,
+        );
+    }
+
+    /// The label of a text row, and how it was fitted to it.
+    fn text_of(&self, row: usize) -> Option<Option<(String, Option<&Fitted>)>> {
+        self.model.is_text(row).then(|| {
+            self.model.label(row).map(|full| {
+                let fitted = self.fitted.get(&self.model.id(row));
+                let fitted = fitted.filter(|fitted| fitted.full == full);
+                (full, fitted)
+            })
+        })
+    }
+
+    /// Paints a row of the list at `rect`.
+    pub(crate) fn paint_row(
+        &self,
+        cx: &mut PaintCx<'_>,
+        row: usize,
+        rect: Rect,
+        ring: bool,
+        cursor: Option<usize>,
+        state: NodeFlags,
+    ) {
+        let picker = self.style.picker.is_some();
+        let check = self.model.check(row);
+        let enabled = self.model.enabled(row);
+        // A dropdown has one highlight, which the pointer also moves.
+        let highlighted = if picker {
+            cursor == Some(row)
+        } else {
+            self.hover == Some(row)
+        };
+        let grouped = self.groups.binary_search_by_key(&row, |g| g.0).is_ok();
+        let text = self.text_of(row);
+        let look = Look {
+            rect,
+            selected: self.model.selected(row) && check.is_none(),
+            highlighted: highlighted && enabled,
+            enabled,
+            check,
+            ring: ring && cursor == Some(row),
+            separator: self.style.separators && row > 0 && !grouped,
+            text: text
+                .as_ref()
+                .map(|text| text.as_ref().map(|(full, fitted)| (full.as_str(), *fitted))),
+        };
+        self.paint_look(cx, &look, Some(row), state);
+    }
+
+    /// What a row looks like now, to keep painting it once it has left.
+    pub(crate) fn ghost(&self, row: usize) -> Ghost {
+        let check = self.model.check(row);
+        let grouped = self.groups.binary_search_by_key(&row, |g| g.0).is_ok();
+        Ghost {
+            id: self.model.id(row),
+            rect: self.rows.item_rect(row),
+            selected: self.model.selected(row) && check.is_none(),
+            enabled: self.model.enabled(row),
+            check,
+            separator: self.style.separators && row > 0 && !grouped,
+            text: self
+                .text_of(row)
+                .map(|text| text.map(|(full, fitted)| (full, fitted.cloned()))),
+        }
+    }
+
+    pub(crate) fn paint_ghost(
+        &self,
+        cx: &mut PaintCx<'_>,
+        ghost: &Ghost,
+        rect: Rect,
+        state: NodeFlags,
+    ) {
+        let look = Look {
+            rect,
+            selected: ghost.selected,
+            highlighted: false,
+            enabled: ghost.enabled,
+            check: ghost.check,
+            ring: false,
+            separator: ghost.separator,
+            text: ghost.text.as_ref().map(|text| {
+                text.as_ref()
+                    .map(|(full, fitted)| (full.as_str(), fitted.as_ref()))
+            }),
+        };
+        self.paint_look(cx, &look, None, state);
+    }
+
+    fn paint_look(
+        &self,
+        cx: &mut PaintCx<'_>,
+        look: &Look<'_>,
+        // `None` for a row that has left the list.
+        row: Option<usize>,
+        state: NodeFlags,
+    ) {
+        let theme = *cx.theme();
+        let (colors, typography) = (theme.colors, theme.typography);
+        let focused = self.style.picker.is_some() || state.contains(NodeFlags::FOCUSED);
+        let size = f64::from(typography.body.size);
+        let padding = f64::from(theme.row.padding_x);
+        let rect = look.rect;
+        crate::chrome::row(cx, rect, focused, look.selected, look.highlighted);
+        if let Some(check) = look.check {
+            let center = Point::new(
+                rect.x0 + padding + f64::from(theme.check.size) * 0.5,
+                rect.center().y,
+            );
+            crate::chrome::check_box(cx, center, check, !look.enabled, false);
+        }
+        if look.ring {
+            let width = f64::from(theme.button.focus_width);
+            cx.stroke_rounded_rect(
+                RoundedRect::from_rect(rect.inset(-width * 0.5), f64::from(theme.row.radius)),
+                colors.focus_ring,
+                width,
+            );
+        }
+        if look.separator {
+            cx.fill_rect(
+                Rect::new(rect.x0 + padding, rect.y0, rect.x1 - padding, rect.y0 + 1.),
+                colors.hairline,
+            );
+        }
+        if let Some(row) = row
+            && look.text.is_some()
+        {
+            let enabled = look.enabled && !state.contains(NodeFlags::DISABLED);
+            self.model.adorn(cx, row, rect, enabled);
+        }
+        let x = rect.x0 + padding + self.rows.lead;
+        let Some(text) = look.text else {
+            return;
+        };
+        let Some((label, fitted)) = text else {
+            // A row still on its way.
+            let bar = Rect::new(
+                x,
+                rect.center().y - size * 0.25,
+                x + rect.width() * 0.4,
+                rect.center().y + size * 0.25,
+            );
+            cx.fill_rounded_rect(RoundedRect::from_rect(bar, size * 0.25), colors.hover);
+            return;
+        };
+        let color = if look.enabled && !state.contains(NodeFlags::DISABLED) {
+            colors.text
+        } else {
+            colors.disabled_text
+        };
+        let second = fitted.and_then(|f| f.description.as_ref());
+        let extra = second.map_or(0., |_| f64::from(typography.caption.line_height));
+        let y = rect.center().y - (self.probe.height + extra) * 0.5;
+        match fitted {
+            Some(Fitted {
+                shown,
+                mark: Some((range, before, marked)),
+                ..
+            }) => {
+                let strong = FontSpec::new(Default::default(), typography.label.weight);
+                cx.draw_text(
+                    shown[..range.start].to_owned(),
+                    Point::new(x, y),
+                    size,
+                    color,
+                );
+                cx.draw_text_styled(
+                    shown[range.clone()].to_owned(),
+                    Point::new(x + before, y),
+                    size,
+                    strong,
+                    color,
+                );
+                cx.draw_text(
+                    shown[range.end..].to_owned(),
+                    Point::new(x + before + marked, y),
+                    size,
+                    color,
+                );
+            }
+            _ => {
+                let text = fitted.map_or(label, |fitted| &fitted.shown);
+                cx.draw_text(text.to_owned(), Point::new(x, y), size, color);
+            }
+        }
+        if let Some(second) = second {
+            cx.draw_text(
+                second.clone(),
+                Point::new(x, y + self.probe.height),
+                f64::from(typography.caption.size),
+                colors.muted,
+            );
+        }
     }
 
     /// Whether a plain click ticks a row, and keys leave the selection alone.
@@ -429,7 +741,7 @@ impl ListPane {
         }
     }
 
-    fn step_to(&mut self, by: Move) -> Option<usize> {
+    pub(crate) fn step_to(&mut self, by: Move) -> Option<usize> {
         let model = &self.model;
         step(model.cursor(), by, self.rows.page(), model.len(), |row| {
             model.enabled(row)
@@ -571,13 +883,18 @@ impl Widget for ListPane {
                 reorder.sync(&mut *self.model, &mut self.rows);
             }
             if synced.data {
+                let toggled = self.fold.as_mut().is_some_and(|fold| fold.changed());
                 self.version += 1;
                 self.rows.touch(&synced.removed);
                 self.groups = self.model.groups();
                 self.rows.groups = self.groups.iter().map(|(row, _)| *row).collect();
                 self.hover = self.hover.filter(|&row| row < self.model.len());
                 // A new search starts where the list was, not at an item.
-                self.reanchor = !synced.requery;
+                self.reanchor = !synced.requery && !toggled;
+            }
+            // A new search text starts from the top.
+            if synced.requery && self.style.picker.is_none() {
+                self.rows.reveal(0);
             }
             // A dropdown highlights a row for Enter to take, and opens at it.
             // Rows arriving later do not move the view.
@@ -646,14 +963,12 @@ impl Widget for ListPane {
         let viewport = bounds.inset(-padding);
         self.configure(&theme);
         let model = &self.model;
-        self.status.prepare(
-            cx,
-            &mut self.rows,
-            viewport,
-            model.status(),
-            model.len(),
-            || model.retry(),
-        );
+        // Closed groups are not "no items".
+        let listed = model.len() + self.fold.as_ref().map_or(0, |_| self.groups.len());
+        self.status
+            .prepare(cx, &mut self.rows, viewport, model.status(), listed, || {
+                model.retry()
+            });
         let model: &mut dyn ListModel = &mut *self.model;
         let mut ids = self.rows.layout(cx, viewport, model);
         // Not where the user moves rows: the view would go along with a row
@@ -662,6 +977,10 @@ impl Widget for ListPane {
             ids = self.rows.layout(cx, viewport, &mut *self.model);
         }
         self.status.place(cx, &self.rows, &mut ids);
+        if let Some(mut fold) = self.fold.take() {
+            fold.arranged(self, &mut ids);
+            self.fold = Some(fold);
+        }
         cx.realize(ids);
         if let Some(picker) = &self.style.picker {
             // Views, a footer or a failure are only measured here: ask for the
@@ -684,11 +1003,31 @@ impl Widget for ListPane {
     }
 
     fn child_clip(&self, _: Rect, child: usize) -> Option<ChildClip> {
-        Some(ChildClip::rect(if child == self.status.child {
-            self.rows.viewport
-        } else {
-            self.rows.clip()
-        }))
+        if child == self.status.child {
+            return Some(ChildClip::rect(self.rows.viewport));
+        }
+        let clip = self.rows.clip();
+        let clip = self
+            .fold
+            .as_ref()
+            .map_or(clip, |fold| fold.child_clip(self, child, clip));
+        Some(ChildClip::rect(clip))
+    }
+
+    fn child_paint_offset(&self, child: usize) -> f64 {
+        self.fold
+            .as_ref()
+            .map_or(0., |fold| fold.child_offset(self, child))
+    }
+
+    fn is_child_visible(&self, child: usize) -> bool {
+        !self.fold.as_ref().is_some_and(|fold| fold.leaving(child))
+    }
+
+    fn paints_hidden_child(&self, child: usize) -> bool {
+        self.fold
+            .as_ref()
+            .is_some_and(|fold| fold.leaving(child) && fold.sliding())
     }
 
     fn hit_test_overlay(&self, _: Rect, position: Point) -> bool {
@@ -715,7 +1054,7 @@ impl Widget for ListPane {
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
-        let (colors, typography) = (theme.colors, theme.typography);
+        let colors = theme.colors;
         let picker = self.style.picker.is_some();
         if picker {
             if !self.style.bare {
@@ -731,163 +1070,42 @@ impl Widget for ListPane {
             };
             cx.stroke_rounded_rect(frame, edge, 1.);
         }
-        let focused = picker || state.contains(NodeFlags::FOCUSED);
         let ring = !picker && state.contains(NodeFlags::FOCUS_VISIBLE) || picker && self.keyboard;
-        let size = f64::from(typography.body.size);
-        let padding = f64::from(theme.row.padding_x);
-        let cursor = self.model.cursor();
-        cx.with_clip(self.rows.clip(), |cx| {
-            for row in self.rows.realized.clone() {
-                let rect = self.rows.item_rect(row);
-                let selected = self.model.selected(row);
-                let enabled = self.model.enabled(row);
-                let check = self.model.check(row);
-                // A dropdown has one highlight, which the pointer also moves.
-                let highlighted = if picker {
-                    cursor == Some(row)
-                } else {
-                    self.hover == Some(row)
-                };
-                crate::chrome::row(
-                    cx,
-                    rect,
-                    focused,
-                    selected && check.is_none(),
-                    highlighted && enabled,
-                );
-                if let Some(check) = check {
-                    let center = Point::new(
-                        rect.x0 + padding + f64::from(theme.check.size) * 0.5,
-                        rect.center().y,
-                    );
-                    crate::chrome::check_box(cx, center, check, !enabled, false);
+        let fold = self.fold.as_deref();
+        let cursor = self
+            .model
+            .cursor()
+            .filter(|_| !fold.is_some_and(|fold| fold.holds_cursor(self)));
+        if !fold.is_some_and(|fold| fold.paint_rows(self, cx, state, ring, cursor)) {
+            cx.with_clip(self.rows.clip(), |cx| {
+                for row in self.rows.realized.clone() {
+                    let rect = self.rows.item_rect(row);
+                    self.paint_row(cx, row, rect, ring, cursor, state);
                 }
-                if ring && cursor == Some(row) {
-                    let width = f64::from(theme.button.focus_width);
-                    cx.stroke_rounded_rect(
-                        RoundedRect::from_rect(
-                            rect.inset(-width * 0.5),
-                            f64::from(theme.row.radius),
-                        ),
-                        colors.focus_ring,
-                        width,
-                    );
-                }
-                let grouped = self.groups.binary_search_by_key(&row, |g| g.0).is_ok();
-                if self.style.separators && row > 0 && !grouped {
-                    cx.fill_rect(
-                        Rect::new(rect.x0 + padding, rect.y0, rect.x1 - padding, rect.y0 + 1.),
-                        colors.hairline,
-                    );
-                }
-                if !self.model.is_text(row) {
-                    continue;
-                }
-                self.model.adorn(
-                    cx,
-                    row,
-                    rect,
-                    enabled && !state.contains(NodeFlags::DISABLED),
-                );
-                let x = rect.x0 + padding + self.rows.lead;
-                let Some(full) = self.model.label(row) else {
-                    // A row still on its way.
-                    let bar = Rect::new(
-                        x,
-                        rect.center().y - size * 0.25,
-                        x + rect.width() * 0.4,
-                        rect.center().y + size * 0.25,
-                    );
-                    cx.fill_rounded_rect(RoundedRect::from_rect(bar, size * 0.25), colors.hover);
-                    continue;
-                };
-                let fitted = self
-                    .fitted
-                    .get(&self.model.id(row))
-                    .filter(|fitted| fitted.full == full);
-                let color = if enabled && !state.contains(NodeFlags::DISABLED) {
-                    colors.text
-                } else {
-                    colors.disabled_text
-                };
-                let second = fitted.and_then(|f| f.description.as_ref());
-                let extra = second.map_or(0., |_| f64::from(typography.caption.line_height));
-                let y = rect.center().y - (self.probe.height + extra) * 0.5;
-                match fitted {
-                    Some(Fitted {
-                        shown,
-                        mark: Some((range, before, marked)),
-                        ..
-                    }) => {
-                        let strong = FontSpec::new(Default::default(), typography.label.weight);
-                        cx.draw_text(
-                            shown[..range.start].to_owned(),
-                            Point::new(x, y),
-                            size,
-                            color,
-                        );
-                        cx.draw_text_styled(
-                            shown[range.clone()].to_owned(),
-                            Point::new(x + before, y),
-                            size,
-                            strong,
-                            color,
-                        );
-                        cx.draw_text(
-                            shown[range.end..].to_owned(),
-                            Point::new(x + before + marked, y),
-                            size,
-                            color,
-                        );
-                    }
-                    _ => {
-                        let text = fitted.map_or(full, |fitted| fitted.shown.clone());
-                        cx.draw_text(text, Point::new(x, y), size, color);
-                    }
-                }
-                if let Some(second) = second {
-                    cx.draw_text(
-                        second.clone(),
-                        Point::new(x, y + self.probe.height),
-                        f64::from(typography.caption.size),
-                        colors.muted,
-                    );
-                }
-            }
-        });
+            });
+        }
         self.status.paint(cx, &self.rows);
     }
 
-    fn paint_overlay(&self, cx: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {
+    fn paint_overlay(&self, cx: &mut PaintCx<'_>, _: Rect, state: NodeFlags) {
         let theme = *cx.theme();
-        let (colors, label) = (theme.colors, theme.typography.label);
+        let colors = theme.colors;
         let surface = if self.style.picker.is_some() {
             colors.surface_raised
         } else {
             colors.surface
         };
-        let padding = f64::from(theme.row.padding_x);
-        cx.with_clip(self.rows.viewport, |cx| {
-            for (group, rect) in self.rows.headers() {
-                cx.fill_rect(rect, surface);
-                if group > 0 {
-                    cx.fill_rect(
-                        Rect::new(rect.x0, rect.y0, rect.x1, rect.y0 + 1.),
-                        colors.hairline,
-                    );
+        match &self.fold {
+            Some(fold) => fold.paint_headings(self, cx, state, surface),
+            None => cx.with_clip(self.rows.viewport, |cx| {
+                let padding = f64::from(theme.row.padding_x);
+                for (group, rect) in self.rows.headers() {
+                    cx.fill_rect(rect, surface);
+                    let name = &self.groups[group].1;
+                    self.paint_heading(cx, rect, name, rect.x0 + padding, group > 0);
                 }
-                cx.draw_text_styled(
-                    self.groups[group].1.to_string(),
-                    Point::new(
-                        rect.x0 + padding,
-                        rect.center().y - f64::from(label.line_height) * 0.5,
-                    ),
-                    f64::from(label.size),
-                    FontSpec::new(Default::default(), label.weight),
-                    colors.muted,
-                );
-            }
-        });
+            }),
+        }
         self.rows.paint_scrollbar(cx);
         if let Some(reorder) = &self.reorder {
             reorder.paint(&self.rows, cx);
@@ -906,6 +1124,13 @@ impl Widget for ListPane {
             }
             let model = &mut *self.model;
             if let Some(taken) = reorder.event(model, &mut self.rows, cx, event, state) {
+                return taken;
+            }
+        }
+        if let Some(mut fold) = self.fold.take() {
+            let taken = fold.event(self, cx, event, state);
+            self.fold = Some(fold);
+            if let Some(taken) = taken {
                 return taken;
             }
         }
@@ -1074,6 +1299,9 @@ impl Widget for ListPane {
             child.parent = group.map(|group| format!("group:{group}"));
             nodes.push(child);
         }
+        if let Some(fold) = &self.fold {
+            fold.semantics(self, &mut nodes);
+        }
         nodes
     }
 
@@ -1101,6 +1329,13 @@ impl Widget for ListPane {
     ) {
         if action != sagui_core::accesskit::Action::Click {
             return;
+        }
+        if let Some(mut fold) = self.fold.take() {
+            let taken = fold.action(self, cx, key);
+            self.fold = Some(fold);
+            if taken {
+                return;
+            }
         }
         let Some(id) = key
             .strip_prefix("row:")
@@ -1154,6 +1389,7 @@ pub(crate) struct ListData<T: 'static, K: 'static> {
     pub(crate) asked: String,
     pub(crate) mark: Option<Mark>,
     pub(crate) reorder: Option<Box<dyn PaneReorder>>,
+    pub(crate) fold: Option<Box<dyn PaneFold>>,
     /// The item at the top of the view.
     top: Option<K>,
 }
@@ -1182,6 +1418,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> ListData<T, K> {
             asked: String::new(),
             mark: None,
             reorder: None,
+            fold: None,
             top: None,
         }
     }
@@ -1413,6 +1650,10 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> ListModel for ListData<T, K> {
         self.engine.ensure_range(rows);
     }
 
+    fn take_fold(&mut self) -> Option<Box<dyn PaneFold>> {
+        self.fold.take()
+    }
+
     fn take_reorder(&mut self) -> Option<Box<dyn PaneReorder>> {
         self.reorder.take()
     }
@@ -1436,6 +1677,8 @@ pub struct List<T: 'static, K: 'static> {
     filter: Option<Predicate<T>>,
     group: Option<Group<T>>,
     separators: bool,
+    collapsible: Option<MakeFold<T, K>>,
+    search: Option<Search<T, K>>,
     checkboxes: bool,
     on_activate: Option<Activate<K>>,
     menu: Option<Menu<T>>,
@@ -1482,6 +1725,8 @@ pub fn list<T: 'static, K: Clone + Eq + Hash + 'static>(
         filter: None,
         group: None,
         separators: false,
+        collapsible: None,
+        search: None,
         checkboxes: false,
         on_activate: None,
         menu: None,
@@ -1571,6 +1816,18 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
         self
     }
 
+    /// Lets the headings of [`group_by`](Self::group_by) close their group, by
+    /// click, or from the keyboard: Up and Down reach them, Left closes, Right
+    /// opens, Enter and Space toggle. All groups start open. Which are closed is
+    /// kept here by group name, and selected rows in a closed group stay
+    /// selected. Ctrl+A and Shift leave closed rows out. A remote source hides
+    /// the loaded rows of a closed group; rows still to come show until they
+    /// arrive.
+    pub fn collapsible_groups(mut self) -> Self {
+        self.collapsible = Some(list_fold::install::<T, K>);
+        self
+    }
+
     /// Hairlines between rows.
     pub fn separators(mut self) -> Self {
         self.separators = true;
@@ -1600,6 +1857,28 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// target and side are then those on screen.
     pub fn reorder_in_any_view(mut self, any: bool) -> Self {
         self.reorder_any_view = any;
+        self
+    }
+
+    /// Shows the items whose [`label`](Self::label) contains `text`, ignoring
+    /// case and accents, and marks what matched. A new text scrolls to the top,
+    /// empty text shows everything, and [`filter`](Self::filter) still applies.
+    /// While there is text, closed groups show their matches, and they close
+    /// again after. With a remote source the text is sent to the loader as
+    /// [`Query::text`](crate::Query) instead.
+    ///
+    /// ```
+    /// use sagui_core::reactive::signal;
+    /// use sagui_widgets::list;
+    /// let cities = signal(vec!["Recife".to_owned()]);
+    /// let typed = signal(String::new());
+    /// let view = list(cities, |city| city.clone())
+    ///     .label(|city| city)
+    ///     .filter_text(typed);
+    /// ```
+    pub fn filter_text(mut self, text: impl IntoReactive<String>) -> Self {
+        let text = text.into_reactive();
+        self.search = Some(Box::new(move |data| list_search(data, text)));
         self
     }
 
@@ -1653,6 +1932,35 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     }
 }
 
+/// Only `.filter_text(..)` links this.
+fn list_search<T: 'static, K: Clone + Eq + Hash + 'static>(
+    data: &mut ListData<T, K>,
+    source: ReactiveProp<String>,
+) {
+    let engine = data.engine.clone();
+    let label = data.label.clone();
+    engine.set_matcher(Some(Rc::new(move |item: &T, text: &str| {
+        let label = label.as_ref().map_or_else(String::new, |label| label(item));
+        crate::fold::fold(&label).contains(&crate::fold::fold(text))
+    })));
+    engine.set_narrowing();
+    let query = signal(String::new());
+    data.query = Some(query);
+    data.mark = Some(crate::fold::find);
+    let mut text = String::new();
+    Effect::new(move || {
+        source.update(&mut text);
+        let text = text.trim();
+        reactive::untracked(|| {
+            // First, so that closed groups know there is a search.
+            query.set_if_changed(text.to_owned());
+            engine.set_text(text);
+        });
+    });
+    // Text there from the start is asked for at once, not after a pause.
+    data.engine.want(true);
+}
+
 impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
     fn build(self, tree: &mut UiTree) -> NodeId {
         tree.mount(move |tree| {
@@ -1660,16 +1968,20 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
             engine.set_filter(self.filter);
             engine.set_disabled(self.disabled.clone());
             engine.set_group(self.group);
-            engine.start();
             let checks = self.checkboxes && self.many.is_some();
             let (selection, last) = match (self.many, self.selected) {
                 (Some(many), last) => (Some(many), last),
                 (None, single) => (single.map(Selection::Single), None),
             };
-            let mut data = ListData::new(engine, selection);
+            let mut data = ListData::new(engine.clone(), selection);
             data.last = last;
             data.checks = checks;
             data.label = self.label;
+            if let Some(search) = self.search {
+                search(&mut data);
+            }
+            data.fold = self.collapsible.map(|make| make(engine, data.query));
+            data.engine.start();
             data.view = self
                 .view
                 .map(|view| Rc::new(move |row, _: &K| view(row)) as ItemView<T, K>);

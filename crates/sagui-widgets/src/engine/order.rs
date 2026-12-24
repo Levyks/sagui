@@ -129,6 +129,16 @@ fn compare<T>(
     a.cmp(&b)
 }
 
+/// [`Sorted::sort`] for one item type.
+pub(crate) fn sort_items<T>(
+    sorted: &mut Sorted,
+    items: &[T],
+    sorters: &[Sorter<T>],
+    force: bool,
+) -> bool {
+    sorted.sort(&(items, sorters), force)
+}
+
 /// The sorted permutation of all slots, with the values it was made from.
 #[derive(Default)]
 pub(crate) struct Sorted {
@@ -228,11 +238,11 @@ impl Visible {
     }
 }
 
+/// Rows in screen order, and the first row and label of each group.
+pub(crate) type Grouped = (Vec<u32>, Headings);
+
 /// Puts the rows of a group together, groups in order of first appearance.
-pub(crate) fn group(
-    rows: Vec<u32>,
-    label: &dyn Fn(usize) -> String,
-) -> (Vec<u32>, Vec<(usize, Rc<str>)>) {
+pub(crate) fn group(rows: Vec<u32>, label: &dyn Fn(usize) -> String) -> Grouped {
     let mut index = rustc_hash::FxHashMap::<String, usize>::default();
     let mut members: Vec<(Rc<str>, Vec<u32>)> = Vec::new();
     for slot in rows {
@@ -253,6 +263,33 @@ pub(crate) fn group(
         rows.append(&mut slots);
     }
     (rows, groups)
+}
+
+/// The first row and name of each group.
+pub(crate) type Headings = Vec<(usize, Rc<str>)>;
+
+/// Leaves out the rows of the groups `hidden` names, unless `keep` wants one.
+/// Their headings stay.
+pub(crate) fn hide(
+    rows: Vec<u32>,
+    groups: Headings,
+    hidden: &dyn Fn(&str) -> bool,
+    keep: &dyn Fn(u32) -> bool,
+) -> (Vec<u32>, Headings) {
+    let mut shown = Vec::with_capacity(rows.len());
+    shown.extend_from_slice(&rows[..groups[0].0]);
+    let mut headings = Vec::with_capacity(groups.len());
+    for (at, (start, name)) in groups.iter().enumerate() {
+        let end = groups.get(at + 1).map_or(rows.len(), |next| next.0);
+        headings.push((shown.len(), name.clone()));
+        let rows = &rows[*start..end];
+        if !name.is_empty() && hidden(name) {
+            shown.extend(rows.iter().copied().filter(|&slot| keep(slot)));
+        } else {
+            shown.extend_from_slice(rows);
+        }
+    }
+    (shown, headings)
 }
 
 /// A heading wherever the label changes, for rows that keep their order.

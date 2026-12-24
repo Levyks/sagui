@@ -231,6 +231,16 @@ struct ActionSpec {
     icon: Option<ActionIcon>,
     keywords: Option<crate::reactive::ReactiveProp<String>>,
 }
+/// A command of the application with its label, such as "Save", written once
+/// and given to `button`, `menu_item` and the command palette. It
+/// is enabled and does nothing until [`run`](UiAction::run) gives it something
+/// to do.
+///
+/// ```ignore
+/// let save = action("Save")
+///     .shortcut(KeyChord::ctrl(Key::Char('s')))
+///     .run(move || store.save());
+/// ```
 pub fn action(label: impl crate::reactive::IntoReactive<String>) -> UiAction {
     UiAction(crate::reactive::signal(ActionSpec {
         label: label.into_reactive(),
@@ -242,10 +252,15 @@ pub fn action(label: impl crate::reactive::IntoReactive<String>) -> UiAction {
     }))
 }
 impl UiAction {
+    /// Whether it can be used, as a value or a signal. Buttons and menu items of
+    /// a disabled action are disabled, and its shortcut does nothing. Default:
+    /// true.
     pub fn enabled(self, value: impl crate::reactive::IntoReactive<bool>) -> Self {
         self.0.update(|a| a.enabled = value.into_reactive());
         self
     }
+    /// The keys that run it. Buttons and menus show them. Default: none. They
+    /// work while a `button` made from the action is in the view.
     pub fn shortcut(self, chord: KeyChord) -> Self {
         self.0.update(|a| a.shortcut = Some(chord));
         self
@@ -262,11 +277,14 @@ impl UiAction {
         self.0.update(|a| a.keywords = Some(words.into_reactive()));
         self
     }
+    /// What it does. The last call wins. A handler that invokes its own action
+    /// again while running is not entered twice.
     pub fn run(self, handler: impl FnMut() + 'static) -> Self {
         self.0
             .update(|a| a.handler = Some(std::rc::Rc::new(std::cell::RefCell::new(handler))));
         self
     }
+    /// The label as it reads now.
     pub fn label(self) -> String {
         self.0.with(|a| a.label.eval())
     }
@@ -295,6 +313,8 @@ impl UiAction {
     pub fn is_enabled(self) -> bool {
         self.0.is_alive() && self.0.with(|a| a.enabled.eval())
     }
+    /// Runs the handler if the action is enabled. Returns whether it ran: false
+    /// when disabled, without a handler or already running.
     pub fn invoke(self) -> bool {
         if !self.is_enabled() {
             return false;

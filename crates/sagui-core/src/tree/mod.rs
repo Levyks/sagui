@@ -5,11 +5,16 @@ mod a11y;
 mod drag;
 mod input;
 mod layout;
+mod native;
 mod overlay;
 mod paint;
 mod tooltip;
 pub(crate) use drag::DragProps;
 pub use drag::DragSource;
+pub use native::{
+    NativeContent, NativeCover, NativeEvents, NativeFocus, NativeHole, NativePlacement, NativeSlot,
+    NativeStatus, NativeView, native_view,
+};
 pub use overlay::{
     Align, Anchor, CloseReason, Dismiss, ExternalPopupRequest, PopupBuilder, PopupFocus,
     PopupHandle, PopupOptions, PopupRequest, Side,
@@ -836,6 +841,10 @@ pub struct UiTree {
     signal_subs: FxHashMap<SignalId, SmallVec<[SignalSubscriber; 4]>>,
     hovered: Option<NodeId>,
     tooltips: tooltip::TooltipDriver,
+    /// Set once something asks for a native view.
+    native: Option<Box<dyn native::Natives>>,
+    /// The last Tab went backwards.
+    tab_back: bool,
     pressed: Option<NodeId>,
     /// Where the pointer was last seen.
     pointer: Point,
@@ -1034,6 +1043,8 @@ impl UiTree {
             signal_subs: FxHashMap::default(),
             hovered: None,
             tooltips: Default::default(),
+            native: None,
+            tab_back: false,
             pressed: None,
             pointer: Point::ORIGIN,
             pointer_rested: false,
@@ -2122,6 +2133,9 @@ impl UiTree {
         }
         let next = self.timers.tick(now);
         self.open_due_tooltip();
+        if let Some(native) = self.native.take() {
+            native.poll(self);
+        }
         let held = self.dnd.filter(|_| self.long_press.is_some());
         match held.and_then(|driver| (driver.long_press)(self, now)) {
             Some(at) => Some(next.map_or(at, |n| n.min(at))),

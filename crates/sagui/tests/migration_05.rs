@@ -123,7 +123,9 @@ mod plain_list {
 
     #[test]
     fn a_view_paints_its_own_row() {
-        TestApp::new(painted_after()).expect_text("2. Banana");
+        TestApp::new(painted_after())
+            .by_text("2. Banana")
+            .expect_visible();
     }
 }
 

@@ -191,7 +191,7 @@ pub(crate) struct Core {
     /// Lines of a grouped table. Without groups, line = row.
     pub display: Option<Vec<Line>>,
     pub groups: Vec<(usize, Rc<str>)>,
-    pub collapsed: FxHashSet<Rc<str>>,
+    pub collapsed: crate::collapse::Closed,
     pub expanded: FxHashSet<u64>,
     pub detail_heights: FxHashMap<u64, f64>,
     pub wrapped: FxHashMap<u64, f64>,
@@ -297,9 +297,7 @@ impl Core {
 
     pub fn toggle_group(&mut self, group: usize) {
         let name = self.groups[group].1.clone();
-        if !self.collapsed.remove(&name) {
-            self.collapsed.insert(name);
-        }
+        self.collapsed.toggle(&name);
         self.rebuild_display();
     }
 
@@ -1113,12 +1111,9 @@ impl Inner {
                     let message = self.core.failure().unwrap_or_default();
                     let table = self.core.state;
                     let retry: Rc<dyn Fn()> = Rc::new(move || table.retry());
-                    let gap = f64::from(cx.theme().metrics.gap_label);
                     Some(match view {
                         Some(view) => cx.mount_child(|| view(message, retry)),
-                        None => {
-                            cx.mount_child(|| crate::status::default_failed(message, retry, gap))
-                        }
+                        None => crate::status::mount_default_failed(cx, message, retry),
                     })
                 }
             },

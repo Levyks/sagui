@@ -298,8 +298,7 @@ pub(crate) struct WinitAppHandler {
     build_root: Option<RootBuilder>,
     initialized: bool,
     pending_tray: Option<TrayIconConfig>,
-    // Only the tray and the accessibility adapter read it again.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    #[cfg(any(feature = "a11y", all(feature = "tray", not(target_arch = "wasm32"))))]
     proxy: EventLoopProxy<TrayUserEvent>,
     wake_pending: Rc<Cell<bool>>,
     _write_observer: sagui_core::reactive::SignalObserver,
@@ -530,6 +529,7 @@ impl WinitAppHandler {
             build_root,
             initialized: false,
             pending_tray: config.tray,
+            #[cfg(any(feature = "a11y", all(feature = "tray", not(target_arch = "wasm32"))))]
             proxy,
             wake_pending,
             _write_observer: write_observer,
@@ -713,6 +713,9 @@ impl WinitAppHandler {
         if let Some(window) = &self.window {
             update_ime_area(window, &self.tree, &mut self.ime_area);
         }
+        // Native views move before the frame is presented, so that the frame is
+        // clipped around where they are now.
+        self.tree.sync_native_views(window);
         let paint_us = phase_start.elapsed().as_secs_f64() * 1e6;
         let dirty = self.tree.pending_damage();
 
@@ -1685,6 +1688,12 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     }
                 }
             }
+            WindowEvent::Focused(true) if !self.schedule.occluded => {
+                self.tree.refocus_native_view();
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
             WindowEvent::Focused(true) if self.schedule.occluded => {
                 if let Some(w) = &self.window {
                     self.schedule.reset(&mut self.tree, w, false);
@@ -1833,6 +1842,13 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     w.request_redraw();
                 }
             }
+            // Keys already held when the window takes the focus, such as the Tab
+            // that just left a native view, are not presses made here.
+            WindowEvent::KeyboardInput {
+                is_synthetic: true,
+                ref event,
+                ..
+            } if event.state == ElementState::Pressed => {}
             WindowEvent::KeyboardInput { event, .. } => {
                 if let Some(key) = map_key(&event.logical_key) {
                     let ev = match event.state {
