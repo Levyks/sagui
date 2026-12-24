@@ -11,14 +11,11 @@ use sagui_core::reactive::{self, Bind, Binding, RwSignal, signal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{
     Cx, Dismiss, NodeFlags, PopupFocus, PopupHandle, PopupOptions, TreeLayoutCx, UiTree, View,
-    Widget,
+    ViewTuple, Widget,
 };
 use smallvec::{SmallVec, smallvec};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-
-/// Space kept between the dialog and the window edge.
-const EDGE: f64 = 12.0;
 
 type Action = Rc<RefCell<dyn FnMut(&mut Cx<'_>)>>;
 type Guard = Rc<RefCell<dyn FnMut() -> bool>>;
@@ -52,7 +49,7 @@ pub struct Dialog<V> {
     alive: RwSignal<()>,
     content: Rc<dyn Fn() -> V>,
     title: Option<TextSource>,
-    width: f64,
+    width: Option<f64>,
     handlers: Handlers,
 }
 
@@ -80,7 +77,7 @@ pub fn dialog<V: View + 'static>(
         alive: signal(()),
         content: Rc::new(content),
         title: None,
-        width: 360.0,
+        width: None,
         handlers: Handlers::default(),
     }
 }
@@ -92,9 +89,10 @@ impl<V> Dialog<V> {
         self
     }
 
-    /// The width of the dialog's surface. Default 360, less in a narrower window.
+    /// The width of the dialog's surface. Default 360 at the comfortable density,
+    /// less in a narrower window.
     pub fn width(mut self, width: f64) -> Self {
-        self.width = width;
+        self.width = Some(width);
         self
     }
 
@@ -198,7 +196,7 @@ struct Content<V> {
     open: Binding<bool>,
     content: Rc<dyn Fn() -> V>,
     title: Option<TextSource>,
-    width: f64,
+    width: Option<f64>,
     handlers: Handlers,
 }
 
@@ -245,7 +243,7 @@ impl<V: View> View for Content<V> {
 /// The dimmed window behind the dialog, and the keys the dialog answers.
 struct Backdrop {
     open: Binding<bool>,
-    width: f64,
+    width: Option<f64>,
     handlers: Handlers,
     surface: Rect,
 }
@@ -258,8 +256,14 @@ impl Widget for Backdrop {
         c: BoxConstraints,
     ) -> Size {
         let window = c.max;
-        let width = self.width.min((window.width - 2.0 * EDGE).max(0.0));
-        let height = (window.height - 2.0 * EDGE).max(0.0);
+        let theme = cx.theme();
+        // Space kept between the dialog and the window edge.
+        let edge = f64::from(theme.floating.padding) * 3.0;
+        let width = self
+            .width
+            .unwrap_or_else(|| f64::from(theme.metrics.control_height) * 11.25)
+            .min((window.width - 2.0 * edge).max(0.0));
+        let height = (window.height - 2.0 * edge).max(0.0);
         let size = cx.measure_child(
             children[0],
             BoxConstraints::new(Size::new(width, 0.0), Size::new(width, height)),
@@ -349,4 +353,118 @@ impl Widget for Surface {
         }
         Some(node)
     }
+}
+
+/// The footer of a dialog: `buttons` in a row against the trailing edge, the main one
+/// last. Where they do not fit side by side they stack.
+///
+/// ```ignore
+/// // A confirmation of something that cannot be undone.
+/// dialog(open, move || {
+///     vstack((
+///         label("The device and its history are removed."),
+///         dialog_buttons((
+///             button("Cancel").on_click(move || open.set(false)),
+///             button("Remove").danger().on_click(move || remove()),
+///         )),
+///     ))
+///     .gap(16)
+/// })
+/// .title("Remove device?")
+/// ```
+pub fn dialog_buttons<T: ViewTuple>(buttons: T) -> DialogButtons<T> {
+    DialogButtons {
+        modifiers: Default::default(),
+        buttons,
+    }
+}
+
+/// The view made by [`dialog_buttons`].
+pub struct DialogButtons<T> {
+    modifiers: sagui_core::tree::Modifiers,
+    buttons: T,
+}
+
+impl<T: ViewTuple> DialogButtons<T> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
+
+impl<T: ViewTuple> View for DialogButtons<T> {
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let children = self.buttons.build_all(tree);
+        let id = tree.insert_widget(
+            ButtonRow {
+                sizes: SmallVec::new(),
+                stacked: false,
+            },
+            children,
+        );
+        modifiers.apply(tree, id)
+    }
+}
+
+struct ButtonRow {
+    sizes: SmallVec<[Size; 3]>,
+    stacked: bool,
+}
+
+impl Widget for ButtonRow {
+    fn prefers_fill_width(&self) -> bool {
+        true
+    }
+
+    fn measure(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        children: &[NodeId],
+        c: BoxConstraints,
+    ) -> Size {
+        let gap = f64::from(cx.theme().metrics.gap_label) * 2.0;
+        self.sizes.clear();
+        for &child in children {
+            self.sizes
+                .push(cx.measure_child(child, BoxConstraints::loose(c.max)));
+        }
+        let gaps = gap * self.sizes.len().saturating_sub(1) as f64;
+        let side_by_side = self.sizes.iter().map(|s| s.width).sum::<f64>() + gaps;
+        self.stacked = side_by_side > c.max.width;
+        let (width, height) = if self.stacked {
+            (
+                self.sizes.iter().map(|s| s.width).fold(0.0, f64::max),
+                self.sizes.iter().map(|s| s.height).sum::<f64>() + gaps,
+            )
+        } else {
+            (
+                side_by_side,
+                self.sizes.iter().map(|s| s.height).fold(0.0, f64::max),
+            )
+        };
+        let width = if c.max.width.is_finite() {
+            c.max.width
+        } else {
+            width
+        };
+        c.constrain(Size::new(width, height))
+    }
+
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        let gap = f64::from(cx.theme().metrics.gap_label) * 2.0;
+        // Laid out from the trailing edge, so the last button ends the row.
+        let (mut right, mut bottom) = (bounds.x1, bounds.y1);
+        for (&child, &size) in children.iter().zip(&self.sizes).rev() {
+            let rect = Rect::new(right - size.width, bottom - size.height, right, bottom);
+            cx.arrange_child(child, rect);
+            if self.stacked {
+                bottom -= size.height + gap;
+            } else {
+                right -= size.width + gap;
+            }
+        }
+    }
+
+    fn paint(&self, _: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {}
 }

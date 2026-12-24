@@ -163,7 +163,9 @@ fn form_popup(
                 )],
             )])
             .test_id("menubar"),
-            tooltip(button("help"), "Helpful tip").test_id("help"),
+            tooltip(button("help"), "Helpful tip")
+                .delay(std::time::Duration::ZERO)
+                .test_id("help"),
             button("footer"),
         ))
         .frame_width(260.)
@@ -283,7 +285,9 @@ fn tooltip_in_a_popup_leaves_other_popups_alone() {
 fn tooltip_does_not_replace_a_popup_or_take_the_keyboard() {
     let picked = signal(usize::MAX);
     let mut ui = TestHarness::new(vstack((
-        tooltip(button("help"), "Helpful tip").test_id("help"),
+        tooltip(button("help"), "Helpful tip")
+            .delay(std::time::Duration::ZERO)
+            .test_id("help"),
         context_menu(button("area").frame_height(200.), long_menu(3, picked)),
     )))
     .with_size(400., 300.);

@@ -181,6 +181,7 @@ pub mod prelude {
     };
     pub use sagui_widgets::{CheckBehavior, CheckSet, CheckState, Tree, TreeLoad, TreeRow, tree};
     pub use sagui_widgets::{Dialog, dialog};
+    pub use sagui_widgets::{DialogButtons, dialog_buttons};
     pub use sagui_widgets::{
         Form, FormButton, FormField, FormState, field, reset_button, submit_button,
     };

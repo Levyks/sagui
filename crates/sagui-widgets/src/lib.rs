@@ -291,6 +291,7 @@ pub use decorators::{ControlTemplate, ShadowDecorator, shadow_decorator};
 #[cfg(feature = "devtools")]
 pub use devtools::{DevToolsOverlay, dev_tools_overlay};
 pub use dialog::{Dialog, dialog};
+pub use dialog::{DialogButtons, dialog_buttons};
 pub use dock::{DockExt, DockItem, DockPanel, dock_panel};
 pub use dynamic::{
     AdornerLayer, BusyIndicator, ContentTransitionKind, DynView, Either, ItemsControl,

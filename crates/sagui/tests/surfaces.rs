@@ -239,3 +239,22 @@ fn toasts_are_announced_by_level_and_their_buttons_are_named() {
     assert!(live("Close").is_some());
     ui.assert_accessible();
 }
+
+#[test]
+fn dialog_buttons_end_the_row_and_stack_when_they_do_not_fit() {
+    let mut ui = TestApp::builder().size(400, 300).mount(|| {
+        vstack((dialog_buttons((
+            button("Cancel"),
+            button("Remove").danger(),
+        )),))
+    });
+    let cancel = ui.button("Cancel").bounds();
+    let remove = ui.button("Remove").bounds();
+    assert_eq!(remove.x1, 400.0);
+    assert_eq!(cancel.y0, remove.y0);
+    assert_eq!(remove.x0 - cancel.x1, 8.0);
+    ui.resize(100, 300);
+    let cancel = ui.button("Cancel").bounds();
+    let remove = ui.button("Remove").bounds();
+    assert!(cancel.y1 <= remove.y0, "{cancel:?} {remove:?}");
+}

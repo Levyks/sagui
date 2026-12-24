@@ -853,10 +853,10 @@ fn multiline_textbox_enter_arrows_backspace_and_clipboard() {
 fn tooltip_shows_on_hover_and_hides_on_leave() {
     let mut btn_id = NodeId::default();
     let mut app = TestHarness::new(
-        vstack((tooltip(
-            button("Hover me").capture_id(&mut btn_id),
-            "Helpful tip",
-        ),))
+        vstack((
+            tooltip(button("Hover me").capture_id(&mut btn_id), "Helpful tip")
+                .delay(std::time::Duration::ZERO),
+        ))
         .padding(20.0),
     )
     .with_size(300.0, 200.0);
@@ -1059,6 +1059,7 @@ fn splitter_drag_resizes_panes_and_clamps_ratio() {
             border(label("Left")).capture_id(&mut left_id),
             border(label("Right")).capture_id(&mut right_id),
         )
+        .bar_thickness(6.0)
         .clamp(0.2, 0.8),
     )
     .with_size(406.0, 200.0);
@@ -2841,10 +2842,10 @@ fn markup_text_block_updates_live_runs_and_font_size() {
 fn visible_widget_tooltip_updates_its_shared_text_source() {
     let tip = RwSignal::new("before".to_string());
     let mut target = NodeId::default();
-    let mut app = TestHarness::new(tooltip(
-        button("Hover").capture_id(&mut target),
-        move || tip.get(),
-    ));
+    let mut app = TestHarness::new(
+        tooltip(button("Hover").capture_id(&mut target), move || tip.get())
+            .delay(std::time::Duration::ZERO),
+    );
     app.move_to(app.center_of(target));
     assert!(app.drawn_texts().contains(&"before"));
     tip.set("after".into());
@@ -3491,6 +3492,7 @@ fn splitter_min_pane_sizes_are_honored_in_dips() {
     let ratio = RwSignal::new(0.5);
     let mut app = TestHarness::new(
         hsplitter(ratio, label("L"), label("R"))
+            .bar_thickness(6.0)
             .min_first(120.0)
             .min_second(60.0),
     )
@@ -3641,8 +3643,10 @@ fn splitter_pixel_length_sizes_first_pane_exactly() {
 
     let first = RwSignal::new(GridLength::Px(150.0));
     let second = RwSignal::new(GridLength::Star(1.0));
-    let mut app = TestHarness::new(hsplitter_lengths(first, second, label("L"), label("R")))
-        .with_size(400.0, 100.0);
+    let mut app = TestHarness::new(
+        hsplitter_lengths(first, second, label("L"), label("R")).bar_thickness(6.0),
+    )
+    .with_size(400.0, 100.0);
     app.pump_frame();
     let texts = text_x_positions(&app);
     let right_x = texts.iter().find(|(t, _)| t == "R").map(|(_, x)| *x);
@@ -3657,12 +3661,15 @@ fn splitter_auto_length_sizes_to_content() {
     let first = RwSignal::new(GridLength::Auto);
     let second = RwSignal::new(GridLength::Star(1.0));
     // 100px fixed-width content in the first pane -> auto resolves to 100.
-    let mut app = TestHarness::new(hsplitter_lengths(
-        first,
-        second,
-        label("L").frame_size(100.0, 30.0),
-        label("R"),
-    ))
+    let mut app = TestHarness::new(
+        hsplitter_lengths(
+            first,
+            second,
+            label("L").frame_size(100.0, 30.0),
+            label("R"),
+        )
+        .bar_thickness(6.0),
+    )
     .with_size(400.0, 100.0);
     app.pump_frame();
     let texts = text_x_positions(&app);
@@ -3681,8 +3688,10 @@ fn splitter_star_lengths_share_remaining_proportionally() {
     // 1:2 star split of avail 394 => first ~131.33, bar at that x.
     let first = RwSignal::new(GridLength::Star(1.0));
     let second = RwSignal::new(GridLength::Star(2.0));
-    let mut app = TestHarness::new(hsplitter_lengths(first, second, label("L"), label("R")))
-        .with_size(400.0, 100.0);
+    let mut app = TestHarness::new(
+        hsplitter_lengths(first, second, label("L"), label("R")).bar_thickness(6.0),
+    )
+    .with_size(400.0, 100.0);
     app.pump_frame();
     let texts = text_x_positions(&app);
     let right_x = texts
@@ -3703,8 +3712,10 @@ fn splitter_drag_in_lengths_mode_converts_first_to_pixels() {
 
     let first = RwSignal::new(GridLength::Star(1.0));
     let second = RwSignal::new(GridLength::Star(1.0));
-    let mut app = TestHarness::new(hsplitter_lengths(first, second, label("L"), label("R")))
-        .with_size(400.0, 100.0);
+    let mut app = TestHarness::new(
+        hsplitter_lengths(first, second, label("L"), label("R")).bar_thickness(6.0),
+    )
+    .with_size(400.0, 100.0);
     // Drag divider from its 50% position (x~197+3) leftwards to x=100.
     app.drag(
         sagui_core::geometry::Point::new(200.0, 50.0),
