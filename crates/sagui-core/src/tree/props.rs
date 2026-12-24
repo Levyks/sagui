@@ -14,6 +14,7 @@ use std::rc::Rc;
 
 /// OS mouse cursor shape requested by a hovered widget or node modifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum CursorType {
     #[default]
     Default,
@@ -574,6 +575,22 @@ pub trait ViewExt: View + Sized {
         StyledView {
             inner: self,
             apply: Box::new(move |p| p.fill_width = Some(true)),
+            node_ref: None,
+        }
+    }
+
+    /// The width of the parent up to `max_width`, in the middle of it. The same as
+    /// `.fill_width().max_width(max_width).h_align(Alignment::Center)`.
+    fn centered(self, max_width: impl IntoReactive<f64>) -> StyledView<Self> {
+        let source = dimension(max_width);
+        let align = Alignment::Center.into_reactive();
+        StyledView {
+            inner: self,
+            apply: Box::new(move |p| {
+                p.fill_width = Some(true);
+                p.bindings.max_width = Some(source);
+                p.bindings.h_align = Some(align);
+            }),
             node_ref: None,
         }
     }

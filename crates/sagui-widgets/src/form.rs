@@ -478,11 +478,12 @@ impl<V: View> View for FormField<V> {
             let marker = crate::label::localized_label(Message::RequiredMarker).muted();
             title = hstack((title, marker)).gap(gap).boxed();
         }
-        let id = vstack((title, Built(control)))
+        let mut column = vstack((title, Built(control)))
             .gap(gap)
             .stretch()
-            .fill_width()
-            .build(tree);
+            .fill_width();
+        column.control_child = Some(1);
+        let id = column.build(tree);
         self.modifiers.apply(tree, id)
     }
 }
@@ -569,16 +570,25 @@ impl<T: Clone + PartialEq + 'static, V: View> View for FormControl<T, V> {
                 self.control.bind_ref(root).build(tree)
             }
         };
-        let id = self
-            .options
-            .insert_with_children(tree, self.value, FieldBody, smallvec![child]);
+        let id = self.options.insert_with_children(
+            tree,
+            self.value,
+            FieldBody::default(),
+            smallvec![child],
+        );
         self.modifiers.apply(tree, id)
     }
 }
 
 /// The node around a custom control: it carries the field's semantics.
-struct FieldBody;
+#[derive(Default)]
+struct FieldBody {
+    control: Option<(f64, f64)>,
+}
 impl Widget for FieldBody {
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        self.control.unwrap_or((0.0, size.height))
+    }
     fn prefers_fill_width(&self) -> bool {
         true
     }
@@ -588,7 +598,13 @@ impl Widget for FieldBody {
         children: &[NodeId],
         c: BoxConstraints,
     ) -> Size {
-        cx.measure_child(children[0], c)
+        let size = cx.measure_child(children[0], c);
+        let (top, height) = cx.control_box(children[0], size);
+        // A view of several rows with no control of its own: its first row.
+        let row = f64::from(cx.theme().metrics.control_height);
+        let tall = top == 0. && height >= size.height && height > row;
+        self.control = Some((top, if tall { row } else { height }));
+        size
     }
     fn paint(&self, _: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {}
     #[cfg(feature = "a11y")]
@@ -1132,28 +1148,16 @@ fn worded(locale: Option<&Localization>, error: &ValidationError) -> String {
     }
 }
 
-/// Splits `text` at spaces so every line is at most `width` wide, when its
-/// words allow that.
+/// Splits `text` so every line is at most `width` wide.
 fn wrap(text: &str, width: f64, measure: impl Fn(&str) -> f64) -> Vec<String> {
     if measure(text) <= width {
         return vec![text.to_owned()];
     }
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    for word in text.split_whitespace() {
-        let candidate = if line.is_empty() {
-            word.to_owned()
-        } else {
-            format!("{line} {word}")
-        };
-        if !line.is_empty() && measure(&candidate) > width {
-            lines.push(std::mem::replace(&mut line, word.to_owned()));
-        } else {
-            line = candidate;
-        }
-    }
-    lines.push(line);
-    lines
+    let joined = crate::rich_text::collapsed(text);
+    sagui_core::line_break::wrap(&joined, true, &|s| measure(s) <= width)
+        .into_iter()
+        .map(|r| joined[r].to_string())
+        .collect()
 }
 
 impl<I: Widget + ?Sized> InputControl<I> {
@@ -1501,9 +1505,26 @@ impl<I: Widget + ?Sized> Widget for InputControl<I> {
         };
         let caption = f64::from(typography.caption.size);
         let note_line = f64::from(typography.caption.line_height);
+        // Above and below the editor it is left what the label and the message do not take.
+        let room = |extra: f64| {
+            BoxConstraints::new(
+                Size::new(c.min.width, (c.min.height - extra).max(0.)),
+                Size::new(c.max.width, (c.max.height - extra).max(0.)),
+            )
+        };
+        let mut size = self.inner.measure(cx, children, room(self.top));
+        // Along a row nothing limits the width, and a message must not push the
+        // neighbours away: it wraps under the control, or a little wider than it.
+        let offered = if c.max.width.is_finite() && !cx.in_line() {
+            c.max.width
+        } else {
+            size.width
+                .max(5. * f64::from(cx.theme().metrics.control_height))
+                .min(c.max.width)
+        };
         self.lines = match self.note() {
             Some((note, _)) => {
-                let mut width = c.max.width;
+                let mut width = offered;
                 if !self.counter.is_empty() {
                     width -= self.counter_width + gap;
                 }
@@ -1518,11 +1539,9 @@ impl<I: Widget + ?Sized> Widget for InputControl<I> {
             gap + rows as f64 * note_line
         };
         let extra = self.top + self.bottom;
-        let inner = BoxConstraints::new(
-            Size::new(c.min.width, (c.min.height - extra).max(0.)),
-            Size::new(c.max.width, (c.max.height - extra).max(0.)),
-        );
-        let size = self.inner.measure(cx, children, inner);
+        if self.bottom > 0. && c.max.height.is_finite() {
+            size = self.inner.measure(cx, children, room(extra));
+        }
         // A message under a narrow editor takes the width on offer. The field grows
         // for it, not the editor.
         let beside = if self.counter.is_empty() {
@@ -1535,7 +1554,7 @@ impl<I: Widget + ?Sized> Widget for InputControl<I> {
             .iter()
             .map(|s| cx.measure_text(s, caption).width + beside)
             .fold(0., f64::max)
-            .min(c.max.width);
+            .min(offered);
         let width = size.width.max(note_width);
         self.narrowed = (width > size.width + 0.5).then_some((size.width, width));
         // Height the app asked for (`height`, `min_size`) goes to the editor, as does a
@@ -1554,6 +1573,11 @@ impl<I: Widget + ?Sized> Widget for InputControl<I> {
     }
     fn tick(&mut self, now: Duration) -> (bool, bool) {
         self.inner.tick(now)
+    }
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        let editor = self.editor_rect(Rect::from_origin_size(Point::ZERO, size));
+        let (top, height) = self.inner.control_box(editor.size());
+        (editor.y0 + top, height)
     }
     fn claims_touch_drag(&self, p: Point, dx: f64, dy: f64, b: Rect) -> bool {
         self.inner.claims_touch_drag(p, dx, dy, self.editor_rect(b))
@@ -1884,6 +1908,18 @@ mod forwarding {
         assert_eq!(control.tick(Duration::ZERO), (true, true));
         control.set_sensitive_redaction(true);
         assert!(control.inner.redacted);
+    }
+}
+
+#[cfg(test)]
+mod wrapping {
+    #[test]
+    fn a_hint_breaks_a_path_at_its_slashes() {
+        let by_chars = |s: &str| s.chars().count() as f64;
+        assert_eq!(
+            super::wrap("put it in C:/Users/maria", 10.0, by_chars),
+            ["put it in", "C:/Users/", "maria"]
+        );
     }
 }
 

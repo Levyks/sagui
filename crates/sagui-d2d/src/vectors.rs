@@ -138,7 +138,7 @@ fn native_vectors_match_tiny_skia() {
             render(&mut d2d, size, scale, Color::BLACK, &list);
             let outputs = [
                 ("gdi", rgb(gdi.pixels_bgra())),
-                ("d2d", rgb(&d2d.capture_bgra())),
+                ("d2d", rgb(&d2d.pixels_bgra())),
             ];
             for (backend, actual) in outputs {
                 let (mut worst, mut total, mut ink) = (0u8, 0u64, 0u64);
@@ -228,7 +228,7 @@ fn pictures_of_icons() {
             let outputs = [
                 ("sw", sw.pixmap().data().to_vec()),
                 ("gdi", rgb(gdi.pixels_bgra())),
-                ("d2d", rgb(&d2d.capture_bgra())),
+                ("d2d", rgb(&d2d.pixels_bgra())),
             ];
             for (backend, pixels) in outputs {
                 let size = tiny_skia::IntSize::from_wh(size.0, size.1).unwrap();

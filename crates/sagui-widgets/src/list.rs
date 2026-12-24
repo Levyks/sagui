@@ -299,6 +299,7 @@ pub(crate) trait PaneFold {
 
 /// The non-generic list widget.
 pub(crate) struct ListPane {
+    clicks: crate::clicks::Clicks,
     pub(crate) model: Box<dyn ListModel>,
     pub(crate) rows: VirtualRows,
     style: PaneStyle,
@@ -375,6 +376,7 @@ impl ListPane {
             sized: None,
             version: 1,
             hover: None,
+            clicks: Default::default(),
             held_at: 0.,
             reanchor: false,
             keyboard: false,
@@ -1190,11 +1192,17 @@ impl Widget for ListPane {
                 modifiers,
             } => {
                 let Some(row) = self.rows.item_at(pos) else {
+                    self.clicks.clear();
                     return Propagation::Continue;
                 };
                 if !self.model.enabled(row) {
+                    self.clicks.clear();
                     return Propagation::Stop;
                 }
+                let Some(click_count) = self.clicks.press(self.model.id(row), pos, click_count)
+                else {
+                    return Propagation::Stop;
+                };
                 self.keyboard = false;
                 self.model.set_cursor(row);
                 if button == MouseButton::Right {

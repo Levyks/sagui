@@ -26,9 +26,21 @@ impl Clipboard for OsClipboard {
         let _ = self.0.set_text(text.to_owned());
     }
 
-    fn set_files(&mut self, paths: &[std::path::PathBuf]) -> bool {
-        self.0.set().file_list(paths).is_ok()
+    fn as_any(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
     }
+}
+
+/// Puts `paths` on the system clipboard if `clipboard` is that; `None` if it is
+/// not.
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(never)]
+pub fn set_files_on(
+    clipboard: &mut dyn std::any::Any,
+    paths: &[std::path::PathBuf],
+) -> Option<bool> {
+    let os = clipboard.downcast_mut::<OsClipboard>()?;
+    Some(os.0.set().file_list(paths).is_ok())
 }
 
 pub(crate) fn resize_direction_at(

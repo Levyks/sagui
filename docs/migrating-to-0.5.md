@@ -63,7 +63,7 @@ For an application on 0.4.1. Read the checklist, then search [the table](#compil
 | `TreeRow { … }` literal | new `checked_count`, `leaf_count` |
 | `ValidationError` pattern or literal | `#[non_exhaustive]`, no constant patterns |
 | `tiny_gdi` `draw_text_styled`, `measure_text_styled` | the weight is a `u16` (400, 700), not a `bool` |
-| exhaustive `match` on `Event` | new `Event::ReplaceText`, an on-screen keyboard's edit |
+| exhaustive `match` on an enum of `sagui_core` that grows, such as `Event`, `Key`, `MouseButton` or `RenderCommand` | add a `_` arm; they are now `#[non_exhaustive]` |
 
 A widget of your own needs no new methods: every hook added to `Widget` has a default. For keyboard and assistive technology it can now use `blocks_children` (cover its children), `focus_to_scroll`, `decorates_content` with `decorate_content`, and `on_child_custom_action`. A text field of your own can say what it takes with `text_input_kind`, which the browser build uses to choose the on-screen keyboard. With `text_input_state` and `Event::ReplaceText` that keyboard can also suggest and correct in it. Drag events, `Event::LongPress` and file events reach it only after `tree.use_drag_and_drop()`, or once any view in the app uses drag and drop. A form field wrapper should forward the new hooks, such as `focus_left` and `child_paint_offset`, to the widget it wraps.
 
@@ -340,11 +340,14 @@ A rule may return any error that converts into `ValidationError`: a `&str`, a `S
 | `PaneDisplayMode::Auto`, `LeftMinimal`, `LeftCompact` | | `Auto` shows the pane beside the page when wide, icons when medium and only the pane button when narrow; then the pane opens over the page, as in `LeftMinimal`. The button of `LeftCompact` unfolds the pane. |
 | Removed focus | Tab started again from the top | nothing is focused, and Tab goes on from where the control was |
 | Scrolling | | a `scroll_viewer` with nothing focusable inside is a Tab stop; arrows, Page keys, Home and End scroll it |
-| Closable tabs | | Delete closes the selected one, and a middle click the one whose header is under the pointer |
+| `.h_align(…)` on a child of a column, `.v_align(…)` on a child of a row | no effect unless the column or row stretched it | places the child across the column or row at its own size, also over the `.align(…)` of the column or row. The same for `.v_align(…)` in a `wrap_panel` line and both in a cell of a `grid` or `uniform_grid`, which did nothing without a size or maximum. Look for calls that were written and had no effect: they move things now. |
+| Scroll bars | drawn over the content | while a bar is shown, `scroll_viewer`, `virtual_list` and `virtual_grid` give their content the width (or height) beside it, so it wraps and aligns there and a grid may show one column less; a view as large as its content grows by the bar. Remove room you left by hand. `.overlay_scrollbars(true)` keeps the old layout, for pictures and other content that runs to the edges. Lists, tables, trees and text boxes are unchanged. |
+| Closable tabs | | Delete closes the selected one, and a middle click the one whose header is under the pointer. The menu of the tabs that do not fit closes them too: a cross on each entry, Delete and a middle click |
 | Removing the selected tab | the first tab was selected | the tab that took its place is selected, or the last if it was at the end; a selection you set in the same update wins |
 | Popups | | Tab goes from the anchor into a popup that has something to focus; past its end the popup closes |
 | Tooltips on focus | pointer only | also shown when the control gets focus from the keyboard; Escape hides it |
 | Animation | | hover, switches, expanders and tree branches move. `App::reduced_motion(true)` stops it; Windows, macOS and the web follow the system. |
+| Where lines break | at spaces, or at any letter in a long word | also after a hyphen between letters; in a long path or address after `/ \ _ . : ? & = ,`; between Chinese characters and kana, keeping punctuation with its word; never at a no-break space. A long word in a wrapped table cell or field message is broken instead of cut. Pictures with such text change. |
 
 In tests:
 
@@ -358,6 +361,7 @@ A custom `Locale` should translate the new messages too, among them the name of 
 ## Worth adopting
 
 - `splitter(…).label("Sidebar width")` names a divider for screen readers.
+- `.centered(560.)` for a page of at most that width in the middle of the window.
 - `App::theme_mode` takes a signal, so light, dark or the system's can be a setting that applies while running.
 - While text suggestions are open, one click on another control, such as Save, both closes them and acts. A popup of your own can ask for the same in its options.
 - `App::theme((light, dark))`, `Accent` and `.density(…)`: [theming](theming.md).
@@ -646,4 +650,4 @@ fn lazy() -> impl View {
 - **Toasts over dialogs.** While a modal popup is open, toasts that would lie over it now wait until there is room.
 - **Suggestions.** `.suggestions(..)` no longer opens when the only suggestion is exactly the text.
 - **Growing boxes.** A `.rows(..)` box has less room above and below its text; one row is as high as an input.
-- **Too narrow.** `segmented`, a horizontal `radio_group` and `breadcrumbs` given less width than their texts cut them with an ellipsis; 0.4 drew past their edge. `expect_no_overflow()` now fails for one too narrow even for that.
+- **Too narrow.** `segmented`, a horizontal `radio_group`, `button_group` and `breadcrumbs` given less width than their texts cut them with an ellipsis; 0.4 drew past their edge. `expect_no_overflow()` now fails for one too narrow even for that.

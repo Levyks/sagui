@@ -232,6 +232,19 @@ fn inputs(toasts: Toasts) -> impl View {
                 .flex(1),
         ]
         .gap(12),
+        // The button stands beside the boxes, whatever is above and below them.
+        row![
+            text_input(signal(String::new()))
+                .label("Product")
+                .hint("As in the catalog")
+                .flex(1),
+            number_input(signal(1)).label("Quantity").width(110),
+            button("Add").on_click(move || {
+                toasts.success("Line added");
+            }),
+        ]
+        .gap(12)
+        .align_controls(),
     ]
     .gap(12)
     .stretch();
@@ -575,8 +588,7 @@ fn data() -> impl View {
                 text(format!("{i}")).caption()
             )
             .padding(Insets::uniform(8.0))
-            // More room on the right: the scrollbar lies over the last column.
-            .margin(Insets::new(2.0, 2.0, 8.0, 2.0)))
+            .margin(2.0))
             .height(112.0)
             .accessible_label("Virtual grid")
         )

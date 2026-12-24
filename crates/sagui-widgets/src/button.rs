@@ -13,6 +13,7 @@ use sagui_core::tree::{
     Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, ViewExt, Widget,
 };
 use smallvec::SmallVec;
+use std::rc::Rc;
 use std::time::Duration;
 
 pub(crate) type ClickHandler = Box<dyn FnMut(&mut Cx<'_>)>;
@@ -226,15 +227,30 @@ thread_local! {
     /// How many outlined buttons the [`button_group`](crate::button_group) being
     /// built has taken in; `None` outside one.
     static GROUP: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// The buttons of that group, for it to share its width among.
+    static SLOTS: std::cell::RefCell<Vec<Rc<Slot>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// What a button and the group around it tell each other.
+#[derive(Default)]
+pub(crate) struct Slot {
+    pub node: std::cell::Cell<Option<NodeId>>,
+    /// How much narrower the button gets before its text is cut, and the least
+    /// it can be.
+    pub spare: std::cell::Cell<f64>,
+    pub floor: std::cell::Cell<f64>,
+    /// The whole text, while what is drawn is cut.
+    pub cut: std::cell::RefCell<Option<String>>,
 }
 
 /// Runs `build` for the children of a button group. Outlined buttons among them
 /// give up their own outline to the group's; the second value says whether any did.
-pub(crate) fn joined<R>(build: impl FnOnce() -> R) -> (R, bool) {
+pub(crate) fn joined<R>(build: impl FnOnce() -> R) -> (R, bool, Vec<Rc<Slot>>) {
     let outer = GROUP.replace(Some(0));
+    let outer_slots = SLOTS.take();
     let built = build();
     let taken = GROUP.replace(outer).unwrap_or(0);
-    (built, taken > 0)
+    (built, taken > 0, SLOTS.replace(outer_slots))
 }
 
 struct ButtonWidget {
@@ -258,6 +274,10 @@ struct ButtonWidget {
     lead: f64,
     shortcut_size: Size,
     trail: f64,
+    /// Set in a button group.
+    slot: Option<Rc<Slot>>,
+    /// The text as drawn where there is no room for all of it, and its width.
+    short: Option<(String, f64)>,
 }
 
 impl Button {
@@ -279,7 +299,10 @@ impl View for Button {
             if let Some(content) = self.content.take() {
                 children.push(content.build(tree));
             }
+            let slot = GROUP.get().is_some().then(Rc::<Slot>::default);
             let view = ButtonWidget {
+                slot: slot.clone(),
+                short: None,
                 joined: self.variant == ButtonVariant::Secondary
                     && self.style.is_none()
                     && GROUP.with(|group| {
@@ -305,6 +328,10 @@ impl View for Button {
                 trail: 0.0,
             };
             let id = tree.insert_widget(view, children);
+            if let Some(slot) = slot {
+                slot.node.set(Some(id));
+                SLOTS.with_borrow_mut(|slots| slots.push(slot));
+            }
             if let Some(action) = action {
                 tree.bind_action(id, action);
             }
@@ -407,6 +434,17 @@ impl Widget for ButtonWidget {
             cx.measure_text(&self.shortcut, f64::from(theme.typography.caption.size))
         };
         let min_height = f64::from(theme.button.height);
+        if let Some(slot) = &self.slot
+            && children.is_empty()
+            && !self.source.icon_only
+        {
+            let least = padding.x0.min(f64::from(theme.metrics.gap_label));
+            let dots = cx.measure_text_styled("...", size, &font).width;
+            let text = self.text_size.width;
+            slot.spare.set(padding.x_value() - least * 2.0);
+            slot.floor
+                .set(self.beside_text(gap) + text.min(dots) + least * 2.0);
+        }
         if let Some(&child) = children.first() {
             self.content = cx.measure_child(
                 child,
@@ -443,6 +481,8 @@ impl Widget for ButtonWidget {
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], b: Rect) {
         if let Some(&child) = children.first() {
             cx.arrange_child(child, Rect::from_center_size(b.center(), self.content));
+        } else if self.slot.is_some() && !self.source.icon_only {
+            self.shorten(cx, b.width());
         }
     }
     fn child_clip(&self, b: Rect, _: usize) -> Option<sagui_core::tree::ChildClip> {
@@ -489,7 +529,7 @@ impl Widget for ButtonWidget {
         }
         // When arranged narrower than the content, clip so the control never inks
         // outside its own rect. The clip is conditional to avoid command bloat.
-        if self.content.width > bounds.width() || self.content.height > bounds.height() {
+        if self.drawn_width() > bounds.width() + 0.5 || self.content.height > bounds.height() {
             cx.with_clip(bounds, |cx| {
                 self.paint_content(cx, bounds, style.foreground, state)
             });
@@ -571,6 +611,47 @@ impl Widget for ButtonWidget {
 }
 
 impl ButtonWidget {
+    /// The width of what stands beside the text, with the gaps to it.
+    fn beside_text(&self, gap: f64) -> f64 {
+        [self.lead, self.shortcut_size.width, self.trail]
+            .into_iter()
+            .filter(|w| *w > 0.0)
+            .map(|w| w + gap)
+            .sum()
+    }
+
+    fn drawn_width(&self) -> f64 {
+        let cut = self
+            .short
+            .as_ref()
+            .map_or(0.0, |(_, width)| self.text_size.width - width);
+        self.content.width - cut
+    }
+
+    /// Ends the text in an ellipsis where `width` cannot take all of it.
+    fn shorten(&mut self, cx: &mut TreeLayoutCx<'_>, width: f64) {
+        let theme = *cx.theme();
+        let (font, size) = (self.font(), self.size_of_text(&theme));
+        let least = self
+            .insets(&theme)
+            .x0
+            .min(f64::from(theme.metrics.gap_label));
+        let room = width - least * 2.0 - self.beside_text(gap(&theme));
+        self.short = (self.text_size.width > room + 0.5).then(|| {
+            let short = crate::rich_text::trim_line(
+                &self.text,
+                room,
+                crate::rich_text::TextTrimming::CharacterEllipsis,
+                &|s| cx.measure_text_styled(s, size, &font).width,
+            );
+            let width = cx.measure_text_styled(&short, size, &font).width;
+            (short, width)
+        });
+        if let Some(slot) = &self.slot {
+            *slot.cut.borrow_mut() = self.short.as_ref().map(|_| self.text.clone());
+        }
+    }
+
     fn activate(&mut self, cx: &mut Cx<'_>) {
         if self.busy {
             return;
@@ -632,7 +713,7 @@ impl ButtonWidget {
             }
             return;
         }
-        let mut x = bounds.x0 + (bounds.width() - self.content.width).max(0.0) * 0.5;
+        let mut x = bounds.x0 + (bounds.width() - self.drawn_width()).max(0.0) * 0.5;
         let text_y = bounds.y0 + (bounds.height() - self.text_size.height).max(0.0) * 0.5;
         let size = self.size_of_text(&theme);
         if self.lead > 0.0 {
@@ -650,15 +731,10 @@ impl ButtonWidget {
             if self.busy && self.lead == 0.0 {
                 spin(cx, Point::new(x + self.text_size.width * 0.5, center.y));
             } else {
-                cx.draw_text_styled(
-                    self.text.clone(),
-                    Point::new(x, text_y),
-                    size,
-                    self.font(),
-                    ink,
-                );
+                let text = self.short.as_ref().map_or(&self.text, |(short, _)| short);
+                cx.draw_text_styled(text.clone(), Point::new(x, text_y), size, self.font(), ink);
             }
-            x += self.text_size.width + gap;
+            x += self.short.as_ref().map_or(self.text_size.width, |s| s.1) + gap;
         }
         if self.shortcut_size.width > 0.0 {
             let hint = if state.contains(NodeFlags::DISABLED) {

@@ -461,10 +461,9 @@ impl Widget for GridWidget {
             let r = p.row.min(row_heights.len() - 1);
             let c = p.col.min(col_widths.len() - 1);
             let size = self.cell_size(p, &col_widths, &row_heights);
-            cx.arrange_child(
-                child,
-                Rect::from_origin_size(Point::new(col_x[c], row_y[r]), size),
-            );
+            let cell = Rect::from_origin_size(Point::new(col_x[c], row_y[r]), size);
+            let cell = crate::stack::aligned_in_cell(cx, child, cell);
+            cx.arrange_child(child, cell);
         }
     }
 

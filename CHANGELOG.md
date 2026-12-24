@@ -14,6 +14,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - `code_box` for code, JSON and XML, with highlighting, line numbers and a read-only form. Languages are values such as `syntax::JSON`, and you can define your own. Enter keeps the indentation, Tab and Shift+Tab indent, and Escape then Tab leaves the box.
 - `text_handle` reads and sets the selection of a text box, inserts, replaces, scrolls and undoes. Undo stores changes instead of copies, and typing in long texts is many times faster.
 - Tabs move between strips connected with `tab_link` and `.linked`, by dragging or with Ctrl+Alt+PageUp and PageDown.
+- `row![..].align_controls()` and the same on `wrap_panel` line views up on their inputs, so that a button sits level with the fields beside it whatever labels and messages they have.
 - `memo(..)`, short for `Memo::new(..)`.
 - `toast_host(..).placement(..)` and `.inset(..)`, `cx.clipboard_set_files(..)`, `wrap_panel(..).align(..)`, and readers such as `get_untracked` where `Memo`, `ReadSignal` and `Binding` lacked them.
 - Italic text: `.italic()` on labels, text blocks and markup runs, in every renderer.
@@ -30,6 +31,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Dates, times and numbers follow the app's locale.
 - The software and wgpu renderers draw Chinese, Japanese, Korean, Thai, symbols and single-colour emoji with system fonts, loaded when first needed. They showed empty boxes before. Arabic and Hebrew still need GDI, Direct2D or the browser canvas.
 - Bold monospace text is bold in the software and wgpu renderers.
+- When a renderer fails for good while the window is open, the application moves to the next one and keeps its state. `App::on_backend` and `Cx::backend_name` tell which is in use. The feature `d2d-offscreen` draws with Direct2D without a window.
 - Semibold Chinese, Japanese and Korean text looks semibold in GDI. Table headings stay inside their column.
 - An application with only the `winit` and `canvas` features also compiles for desktop targets, so its tests and rust-analyzer work.
 - Moving over the rows of a table, tree or list redraws two rows instead of the window, and in the software renderer a small redraw no longer costs more than a full one. `Cx::request_paint_in` does the same for your own widgets. Full redraws can differ from 0.4 by one-pixel rows or columns at clip edges.
@@ -43,7 +45,12 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - A click is no longer lost when the press itself moves the button, for example because leaving a field showed an error above it.
 - Errors and hints under a check box, switch or other narrow control wrap in the width of the form instead of being cut.
 - Toasts wait instead of covering an open dialog. `segmented`, a row of radio buttons and `breadcrumbs` shorten their texts when there is little room instead of drawing outside. Suggestions no longer open only to repeat the text, and a text box of one row is as tall as an input.
-- In wrapped text, a word too long for a line is split wherever it stands, without leaving an empty line after it.
+- Scroll views, `virtual_list` and `virtual_grid` lay their content out beside the scroll bar instead of under it. `.overlay_scrollbars(true)` is the old way.
+- `h_align` places a child across its column, `v_align` across its row, and both within a grid cell. They had no effect there. `.centered(560.)` centres a view of limited width. `for_each` and `for_each_keyed` have `.gap(..)`.
+- The menu of tabs that do not fit can close them, by the cross, a middle click or Delete.
+- A double click does nothing if another row came under the pointer between the two clicks.
+- Toasts fade and slide in, and the others move over.
+- In wrapped text, a word too long for a line is split wherever it stands, without leaving an empty line after it. Lines also break after hyphens, inside paths and web addresses, and between Chinese and Japanese characters.
 
 **Breaking**
 

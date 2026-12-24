@@ -196,7 +196,6 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
                     Some(Load::Ready(_)) => LoadState::Ready,
                     Some(Load::Failed(message)) => LoadState::Failed(message.clone()),
                 },
-                #[cfg(feature = "a11y")]
                 identity: {
                     let mut h = std::collections::hash_map::DefaultHasher::new();
                     key.hash(&mut h);

@@ -73,6 +73,7 @@ const EVERYWHERE: Rect = Rect::new(
 
 /// Window-level chrome command requested by widgets (for custom title bars and window controls).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WindowCommand {
     Minimize,
     ToggleMaximize,
@@ -88,6 +89,7 @@ pub struct NewWindowRequest {
 }
 
 /// Deferred structural actions queued through `Cx` during event dispatch.
+#[non_exhaustive]
 pub enum PendingAction {
     Focus(Option<NodeId>),
     /// Scroll the focused node into view, however it got the focus.
@@ -248,11 +250,10 @@ impl<'a> Cx<'a> {
         self.clipboard.set_text(text);
     }
 
-    /// Puts files on the clipboard, to be pasted in a file manager, a mail or a
-    /// chat. `false` if that could not be done, as in a browser, and for an empty
-    /// list.
-    pub fn clipboard_set_files(&mut self, paths: &[std::path::PathBuf]) -> bool {
-        !paths.is_empty() && self.clipboard.set_files(paths)
+    /// See [`Clipboard::as_any`].
+    #[doc(hidden)]
+    pub fn clipboard_any(&mut self) -> Option<&mut dyn std::any::Any> {
+        self.clipboard.as_any()
     }
 
     pub fn measure_text(&self, text: &str, font_size: f64) -> Size {
@@ -358,6 +359,40 @@ impl<'a> TreeLayoutCx<'a> {
 
     pub fn measure_child(&mut self, child: NodeId, constraints: BoxConstraints) -> Size {
         self.tree.measure_node(child, constraints)
+    }
+
+    /// [`Widget::control_box`] of a child that measured `size`, margins included.
+    pub fn control_box(&self, child: NodeId, size: Size) -> (f64, f64) {
+        let Some(node) = self.tree.nodes.get(child) else {
+            return (0.0, size.height);
+        };
+        let margin = node.props.margin;
+        let inner = Size::new(
+            (size.width - margin.x_value()).max(0.0),
+            (size.height - margin.y_value()).max(0.0),
+        );
+        let (top, height) = node
+            .widget
+            .as_ref()
+            .map_or((0.0, inner.height), |w| w.control_box(inner));
+        (margin.y0 + top, height)
+    }
+
+    /// [`measure_child`](Self::measure_child) for a child that shares its line
+    /// with others although it is offered the width of the whole line, as in a
+    /// wrapping panel. A view with an explicit width ends this for what is in it.
+    pub fn measure_in_line(&mut self, child: NodeId, constraints: BoxConstraints) -> Size {
+        let before = std::mem::replace(&mut self.tree.in_line, true);
+        let size = self.tree.measure_node(child, constraints);
+        self.tree.in_line = before;
+        size
+    }
+
+    /// Whether this widget was measured by
+    /// [`measure_in_line`](Self::measure_in_line): the width on offer is then not
+    /// all its own.
+    pub fn in_line(&self) -> bool {
+        self.tree.in_line
     }
 
     /// Mount one realized item, owned by this layout's tree.
@@ -619,6 +654,15 @@ pub trait Widget: 'static {
     #[doc(hidden)]
     fn focused_by_tab(&mut self) {}
 
+    /// Where the control is inside this widget when it is `size` large: its top and
+    /// height. Labels, hints and messages around the control are outside it. A row
+    /// with `align_controls` lines these up. Default: all of the widget.
+    ///
+    /// A wrapper answers for what it wraps, from what it learned while measuring.
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        (0.0, size.height)
+    }
+
     /// Default width policy in a column without explicit alignment.
     fn prefers_fill_width(&self) -> bool {
         false
@@ -674,6 +718,13 @@ pub trait Widget: 'static {
     /// without moving it for input or accessibility. Only asked for when
     /// [`Widget::paint`] last called [`PaintCx::move_children`], and applied
     /// inside [`Widget::child_clip`].
+    /// How opaque the child at `index` is drawn, from 0 to 1, for a widget that
+    /// asked for [`PaintCx::move_and_fade_children`].
+    #[doc(hidden)]
+    fn child_paint_alpha(&self, _index: usize) -> f64 {
+        1.0
+    }
+
     fn child_paint_offset(&self, _index: usize) -> f64 {
         0.0
     }
@@ -997,6 +1048,8 @@ pub struct UiTree {
     pressed: Option<NodeId>,
     /// The last button pressed, until it is released.
     press: Option<press::Press>,
+    /// The press before, and the click it counted as.
+    last_click: Option<(press::Press, u8)>,
     /// Where the pointer was last seen.
     pointer: Point,
     /// The last [`Event::PointerMove`] was where the pointer already was.
@@ -1006,6 +1059,9 @@ pub struct UiTree {
     /// What the widget just asked about a drag answered.
     drop_allowed: Option<crate::event::DragDropEffects>,
     keep_pointer: bool,
+    /// Whether what is being measured shares its line, see
+    /// [`TreeLayoutCx::measure_in_line`].
+    in_line: bool,
     /// Where a finger rests and since when its long press is due.
     long_press: Option<(press::Press, Option<web_time::Duration>)>,
     /// The node files hovering over the window would go to.
@@ -1203,11 +1259,13 @@ impl UiTree {
             tab_back: false,
             pressed: None,
             press: None,
+            last_click: None,
             pointer: Point::ORIGIN,
             pointer_rested: false,
             drag: None,
             drop_allowed: None,
             keep_pointer: false,
+            in_line: false,
             long_press: None,
             file_target: None,
             dnd: None,

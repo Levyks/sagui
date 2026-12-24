@@ -172,6 +172,21 @@ impl App {
         self
     }
 
+    /// Calls `f` with the name of the render backend in use (`"d2d"`, `"gdi"`,
+    /// `"sw"`, `"wgpu"` or `"canvas"`), at start and on each change.
+    ///
+    /// The second argument says why the backend is not the first of the
+    /// fallback order: a backend could not start, or stopped working while the
+    /// app ran. It also reports once that every backend failed, and later that
+    /// drawing works again.
+    ///
+    /// The host also writes this to stderr, which nobody sees in a program built
+    /// with `windows_subsystem = "windows"`, so use this to log it.
+    pub fn on_backend(mut self, f: impl FnMut(&'static str, Option<&str>) + 'static) -> Self {
+        self.config.on_backend = Some(Box::new(f));
+        self
+    }
+
     /// Provides the thread-safe `UiDispatcher` once the platform event loop is initialized,
     /// allowing background threads and timers to post updates onto the UI thread.
     pub fn on_dispatcher_ready(mut self, f: impl FnOnce(UiDispatcher) + 'static) -> Self {
