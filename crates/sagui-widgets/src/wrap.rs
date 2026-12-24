@@ -97,6 +97,10 @@ impl<C: ViewTuple> View for WrapPanel<C> {
 }
 
 impl Widget for WrapPanelWidget {
+    fn hit_test_visible(&self) -> bool {
+        self.background.is_some_and(|color| color.a > 0)
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         reactive::track_reads(|| {
             self.source_h_spacing.update(&mut self.h_spacing)

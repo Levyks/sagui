@@ -32,6 +32,18 @@ impl UiTree {
             if let Some(hit) = self.hit_test_node(overlay.node, point) {
                 return Some(hit);
             }
+            // A popup is a surface even when its content paints nothing, so a press on
+            // its empty space must not count as outside it. Passive bubbles opt out.
+            if self.nodes.get(overlay.node).is_some_and(|node| {
+                node.props.cached_visible
+                    && node.bounds.contains(point)
+                    && node
+                        .widget
+                        .as_ref()
+                        .is_some_and(|w| w.blocks_outside_press())
+            }) {
+                return Some(overlay.node);
+            }
         }
         None
     }
@@ -77,10 +89,12 @@ impl UiTree {
             }
         }
         // The node itself can only be the hit target when the point is inside its own
-        // bounds (children above may still be hit outside them).
-        if !node.bounds.contains(point)
-            || node.widget.as_ref().is_some_and(|w| !w.hit_test_visible())
-        {
+        // bounds (children above may still be hit outside them). A widget that paints
+        // nothing opts out, unless the node carries a cursor or tooltip of its own.
+        let passes_through = node.widget.as_ref().is_some_and(|w| !w.hit_test_visible())
+            && node.props.cursor.is_none()
+            && node.props.tooltip_text.is_none();
+        if passes_through || !node.bounds.contains(point) {
             return None;
         }
         Some(id)

@@ -347,6 +347,10 @@ fn resolve_tracks(
 }
 
 impl Widget for GridWidget {
+    fn hit_test_visible(&self) -> bool {
+        self.background.is_some_and(|color| color.a > 0)
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         reactive::track_reads(|| {
             self.source_rows.update(&mut self.rows)

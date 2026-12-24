@@ -105,6 +105,10 @@ impl UniformGridWidget {
 }
 
 impl Widget for UniformGridWidget {
+    fn hit_test_visible(&self) -> bool {
+        false
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         reactive::track_reads(|| {
             self.source_rows.update(&mut self.rows)

@@ -65,6 +65,10 @@ impl<V: View> View for Show<V> {
 }
 
 impl Widget for ShowWidget {
+    fn hit_test_visible(&self) -> bool {
+        false
+    }
+
     fn is_collapsed(&self) -> bool {
         !self.cached
     }
@@ -161,6 +165,10 @@ impl<A: View, B: View> View for Either<A, B> {
 }
 
 impl Widget for EitherWidget {
+    fn hit_test_visible(&self) -> bool {
+        false
+    }
+
     fn is_child_visible(&self, index: usize) -> bool {
         if self.cached { index == 0 } else { index == 1 }
     }
@@ -250,6 +258,10 @@ impl<K: PartialEq + 'static, V: View + 'static> View for DynView<K, V> {
 }
 
 impl<K: PartialEq + 'static, V: View + 'static> Widget for DynViewWidget<K, V> {
+    fn hit_test_visible(&self) -> bool {
+        false
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         let (next, deps) = reactive::track_reads(|| (self.key_fn)());
         let changed = self.cached_key.as_ref() != Some(&next);
@@ -381,6 +393,10 @@ impl<K: PartialEq + 'static, V: View + 'static> View for TransitionContent<K, V>
 }
 
 impl<K: PartialEq + 'static, V: View + 'static> Widget for TransitionContentWidget<K, V> {
+    fn hit_test_visible(&self) -> bool {
+        false
+    }
+
     fn child_clip(&self, bounds: Rect, _child_index: usize) -> Option<sagui_core::tree::ChildClip> {
         Some(sagui_core::tree::ChildClip::rect(bounds))
     }
@@ -696,6 +712,10 @@ impl<T: Clone + 'static, V: View + 'static> View for ItemsControl<T, V> {
 }
 
 impl<T: Clone + 'static, V: View + 'static> Widget for ItemsControlWidget<T, V> {
+    fn hit_test_visible(&self) -> bool {
+        false
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         let items_changed = self.item_epoch.is_none_or(|epoch| {
             reactive::dependencies_changed_since(&self.item_dependencies, epoch)
@@ -1021,6 +1041,11 @@ impl<C: View> View for BusyIndicator<C> {
 }
 
 impl Widget for BusyIndicatorWidget {
+    // Only the busy scrim is painted, so only then can it be hit.
+    fn hit_test_visible(&self) -> bool {
+        self.cached_busy
+    }
+
     fn reactive_invalidation(&self) -> ReactiveInvalidation {
         ReactiveInvalidation::PaintOnly
     }

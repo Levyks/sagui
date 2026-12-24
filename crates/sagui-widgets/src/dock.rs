@@ -183,6 +183,10 @@ impl<C: DockTuple> View for DockPanel<C> {
 }
 
 impl Widget for DockPanelWidget {
+    fn hit_test_visible(&self) -> bool {
+        self.background.is_some_and(|color| color.a > 0)
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         reactive::track_reads(|| {
             self.source_last_child_fill
