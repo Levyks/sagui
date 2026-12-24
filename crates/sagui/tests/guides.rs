@@ -8,33 +8,58 @@ mod cells {
     struct Order {
         id: u64,
         customer: String,
+        total: f64,
         late: bool,
     }
 
-    fn status(order: &Order) -> &'static str {
-        if order.late { "Late" } else { "On time" }
+    fn money(value: f64) -> String {
+        format!("$ {value:.2}")
     }
 
-    // `+ use<>` says that the returned view borrows nothing from `order`.
-    fn status_cell(order: &Order) -> impl View + use<> {
-        text(status(order)).bold()
-    }
-
-    fn orders(rows: Signal<Vec<Order>>) -> impl View {
-        table(rows, |order| order.id)
-            .column_text("Customer", |order| &order.customer)
-            .column("Status", |order| status(order).to_owned())
-            .cell_view(status_cell)
+    fn orders(rows: Signal<Vec<Order>>, open: Signal<Option<u64>>) -> impl View {
+        let state = table_state();
+        table(rows, |o| o.id)
+            .columns([
+                Column::check(),
+                Column::text("Customer", |o: &Order| &o.customer)
+                    .id("customer")
+                    .flex(2),
+                Column::number("Total", |o: &Order| o.total)
+                    .format(money)
+                    .footer(|rows| money(rows.map(|o| o.total).sum())),
+                Column::view("Status", |row: Row<Order>| {
+                    text(move || row.with(|o| if o.late { "Late" } else { "On time" }.to_owned()))
+                })
+                .sort_key(|o| o.late)
+                .as_text(|o| if o.late { "Late" } else { "On time" }.to_owned()),
+            ])
+            .state(state)
+            .on_activate(move |id| open.set(Some(id)))
+            .row_menu(move |o: &Order| {
+                let id = o.id;
+                vec![MenuItem::action("Open", move |_| open.set(Some(id)))]
+            })
+            .configurable_columns()
+            .copy_headers()
+            .flex(1)
     }
 
     #[test]
-    fn helper_cells_render() {
-        let mut ui = sagui::headless::TestApp::new(orders(signal(vec![Order {
-            id: 1,
-            customer: "Ada".into(),
-            late: true,
-        }])));
+    fn the_orders_table_works() {
+        let open = signal(None);
+        let order = |id, customer: &str, late| Order {
+            id,
+            customer: customer.into(),
+            total: 12.5,
+            late,
+        };
+        let rows = signal(vec![order(7, "Ada", true), order(8, "Bob", false)]);
+        let mut ui = sagui::headless::TestApp::new(orders(rows, open));
         ui.cell("Late").expect_visible();
+        // The footer adds them up.
+        ui.expect_text("$ 25.00");
+        ui.row("Ada").double_click();
+        assert_eq!(open.get(), Some(7));
     }
 }
 
@@ -112,7 +137,7 @@ mod locate {
         let mut ui = TestApp::builder().mount(|| {
             let people = signal(vec![(1u32, "Ada")]);
             table(people, |person| person.0)
-                .column_text("Name", |person| person.1)
+                .columns([Column::text("Name", |person: &(u32, &str)| person.1)])
                 .selected(selected)
         });
 

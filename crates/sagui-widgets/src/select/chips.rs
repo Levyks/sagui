@@ -24,6 +24,7 @@ pub(crate) trait Strip {
     fn editor(&self) -> Rect;
     /// The remove buttons of the chips shown, from the area's corner, in the
     /// order of the items.
+    #[cfg(feature = "a11y")]
     fn buttons(&self) -> Vec<Rect>;
     fn paint(
         &self,
@@ -143,6 +144,7 @@ impl Strip for Chips {
         self.editor
     }
 
+    #[cfg(feature = "a11y")]
     fn buttons(&self) -> Vec<Rect> {
         self.placed.iter().map(|chip| button(chip.rect)).collect()
     }

@@ -43,9 +43,11 @@ fn typed_sort_filter_reload_and_accessible_cells() {
     let minimum = signal(0);
     let mut ui = TestApp::builder().mount(|| {
         table(rows, |r| r.id)
-            .column_text("Item", |r| r.name)
-            .column("Quantity", |r| format!("{} units", r.qty))
-            .sort_by(|a, b| a.qty.cmp(&b.qty))
+            .columns([
+                Column::text("Item", |r: &Item| r.name),
+                Column::computed("Quantity", |r: &Item| format!("{} units", r.qty))
+                    .sort_by(|a, b| a.qty.cmp(&b.qty)),
+            ])
             .selected(selected)
             .filter(move |row| row.qty >= minimum.get())
     });
@@ -156,11 +158,14 @@ fn large_tables_only_mount_visible_interactive_cells() {
             count.set(count.get() + 1);
             *r
         })
-        .column("Item", |r| r.to_string())
-        .column_view("Action", move |&r| {
-            seen.set(seen.get() + 1);
-            button(format!("Pick {r}")).on_click(move || picked.set(Some(r)))
-        })
+        .columns([
+            Column::computed("Item", |r: &u32| r.to_string()),
+            Column::view("Action", move |r: Row<u32>| {
+                seen.set(seen.get() + 1);
+                let r = r.with(|r| *r);
+                button(format!("Pick {r}")).on_click(move || picked.set(Some(r)))
+            }),
+        ])
         .selected(selected)
     });
     assert_eq!(keys.get(), 100_000);

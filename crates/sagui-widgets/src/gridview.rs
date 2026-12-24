@@ -277,7 +277,7 @@ impl GridViewWidget {
         let mut seen = std::collections::HashSet::new();
         (first..last.min(self.sorted_order.len())).map(move |pos| {
             let i = self.sorted_order[pos];
-            let mut key = crate::data::semantic_key(&self.key_for_row(&self.cached_rows[i]));
+            let mut key = crate::semantic_key(&self.key_for_row(&self.cached_rows[i]));
             if !seen.insert(key.clone()) {
                 key.push_str(&format!("#{i}"));
             }

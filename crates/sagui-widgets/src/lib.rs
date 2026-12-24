@@ -209,8 +209,6 @@ pub mod checkbox;
 pub mod colorpicker;
 pub mod combobox;
 pub mod custom_paint;
-pub mod data;
-pub use data::{Table, table};
 pub mod select;
 pub use engine::Row;
 pub mod empty_state;
@@ -276,6 +274,7 @@ pub mod splitter;
 pub mod stack;
 pub mod syntax;
 pub mod syntax_viewer;
+pub mod table;
 pub mod tabs;
 mod text_boundary;
 mod text_edit;
@@ -362,6 +361,7 @@ pub use splitter::{Splitter, hsplitter, hsplitter_lengths, vsplitter, vsplitter_
 pub use stack::{Orientation, StackPanel, hstack, layers, spacer, vstack};
 pub use syntax::{SyntaxLanguage, Token, TokenKind, token_color, tokenize};
 pub use syntax_viewer::{SyntaxViewer, syntax_viewer};
+pub use table::{CellEditor, Column, Table, TableSelection, TableState, table, table_state};
 pub use tabs::{TabControl, TabItem, TabPlacement, tab_control, tab_factory_item, tab_item};
 pub use textbox::{TextBox, text_box};
 pub use toast::{ToastId, ToastRef, Toasts, toasts};
@@ -375,3 +375,11 @@ pub use uniform_grid::{UniformGrid, uniform_grid};
 pub use viewbox::{Stretch, StretchDirection, Viewbox, viewbox};
 pub use window_drag::{WindowDragArea, window_drag_area};
 pub use wrap::{WrapPanel, wrap_panel};
+
+#[cfg(feature = "a11y")]
+pub(crate) fn semantic_key(key: &impl std::hash::Hash) -> String {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hash::hash(key, &mut h);
+    format!("row:{}", h.finish())
+}

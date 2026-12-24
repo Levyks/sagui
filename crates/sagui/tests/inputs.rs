@@ -7,6 +7,7 @@ use sagui::{
         accesskit::{Action, Invalid, Role},
         localization::{Localization, Message, packs},
         render::RenderCommand,
+        style::Density,
     },
     headless::TestApp,
     prelude::*,
@@ -611,13 +612,7 @@ fn danger_outlines(ui: &TestApp) -> Vec<Rect> {
 
 #[test]
 fn an_invalid_checkbox_marks_its_box_and_a_custom_control_only_says_why() {
-    let agreed = ValidatedSignal::new(false, |on| {
-        if *on {
-            Ok(())
-        } else {
-            Err("Please agree".into())
-        }
-    });
+    let agreed = ValidatedSignal::new(false, |on| if *on { Ok(()) } else { Err("Please agree") });
     let state = FormState::new();
     let mut ui = TestApp::builder()
         .size(400, 300)
@@ -638,4 +633,140 @@ fn an_invalid_checkbox_marks_its_box_and_a_custom_control_only_says_why() {
     let outlines = danger_outlines(&ui);
     assert_eq!(outlines.len(), 1, "{outlines:?}");
     assert!(outlines[0].width() <= 20.0, "only the box: {outlines:?}");
+}
+
+// --- review decisions ---
+
+#[test]
+fn show_is_a_tab_stop_and_clear_is_not() {
+    let mut ui = TestApp::builder().size(400, 300).mount(|| {
+        col![
+            text_input(signal(String::from("abc")))
+                .label("Search")
+                .clearable(true),
+            password_input(signal(String::from("hunter2"))).label("Password"),
+            button("next"),
+        ]
+    });
+    ui.input("Search").click();
+    leave(&mut ui);
+    ui.input("Password").expect_focused();
+    leave(&mut ui);
+    ui.button("Show").expect_focused();
+    ui.press_key(Key::Enter, Modifiers::empty());
+    ui.button("Hide").expect_focused();
+    ui.press_key(Key::Space, Modifiers::empty());
+    ui.button("Show").expect_focused();
+    leave(&mut ui);
+    ui.button("next").expect_focused();
+}
+
+#[test]
+fn pressing_show_keeps_the_caret_or_puts_it_at_the_end() {
+    let secret = signal(String::from("hunter2"));
+    let mut ui = TestApp::builder()
+        .size(400, 300)
+        .mount(|| col![password_input(secret).label("Password"), button("next")]);
+    // Never focused: typing afterwards adds to the password.
+    ui.button("Show").click();
+    ui.input("Password").expect_focused();
+    ui.type_text("!");
+    assert_eq!(secret.get(), "hunter2!");
+    // While typing: the caret stays where it is.
+    ui.press_key(Key::Home, Modifiers::empty());
+    ui.button("Hide").click();
+    ui.type_text("x");
+    assert_eq!(secret.get(), "xhunter2!");
+    // After leaving: at the end again.
+    ui.button("next").click();
+    ui.button("Show").click();
+    ui.type_text("?");
+    assert_eq!(secret.get(), "xhunter2!?");
+}
+
+#[test]
+fn a_custom_control_can_be_styled_by_its_invalid_state() {
+    let stars = signal(0_u8);
+    let invalid = Rc::new(RefCell::new(None));
+    let seen = invalid.clone();
+    let mut ui = TestApp::builder().size(400, 300).mount(|| {
+        let field = form_field(stars, button("Rate"))
+            .label("Rating")
+            .validate(move |n| if *n > 0 { Ok(()) } else { Err("Rate it") });
+        *seen.borrow_mut() = Some(field.invalid());
+        form![field, submit_button("Save")]
+    });
+    let invalid = invalid.borrow().unwrap();
+    assert!(!invalid.get_untracked(), "not before it was touched");
+    ui.button("Save").click();
+    assert!(invalid.get_untracked());
+    stars.set(3);
+    ui.pump_frame();
+    assert!(!invalid.get_untracked());
+}
+
+#[cfg(feature = "locale-pt-br")]
+#[test]
+fn a_validated_signal_can_name_a_message() {
+    let name = ValidatedSignal::new(String::new(), |_: &String| Err(Message::Required));
+    let mut ui = TestApp::builder()
+        .locale(packs::brazilian_portuguese())
+        .mount(|| col![text_input(&name).label("Nome")]);
+    ui.expect_text("Este campo é obrigatório");
+}
+
+#[test]
+fn a_touch_stepper_is_pressed_across_the_height_of_the_field() {
+    let value = signal(5);
+    let mut ui = TestApp::builder()
+        .size(400, 200)
+        .theme(Theme::default().density(Density::Touch))
+        .mount(|| col![number_input(value).label("N")]);
+    let field = ui.input("N").bounds();
+    let right = field.x1;
+    // The top corner, outside the drawn button.
+    ui.click_at(Point::new(right - 2.0, field.y1 - 43.0));
+    assert_eq!(value.get(), 6);
+    ui.click_at(Point::new(right - 87.0, field.y1 - 1.0));
+    assert_eq!(value.get(), 5);
+}
+
+#[test]
+fn a_read_only_number_has_no_buttons() {
+    let value = signal(5);
+    let mut ui = TestApp::builder()
+        .size(400, 200)
+        .mount(|| col![number_input(value).label("N").read_only(true)]);
+    let field = ui.input("N").bounds();
+    ui.click_at(Point::new(field.x1 - 10.0, field.y1 - 16.0));
+    assert_eq!(value.get(), 5);
+}
+
+#[test]
+fn prose_wraps_and_code_does_not() {
+    let long = "word ".repeat(40);
+    let mut ui = TestApp::builder().size(500, 600).mount(|| {
+        col![
+            multi_line_text_box(signal(long.clone()))
+                .rows(1, 20)
+                .accessible_label("Prose"),
+            multi_line_text_box(signal(long.clone()))
+                .rows(1, 20)
+                .line_numbers(true)
+                .accessible_label("Code"),
+            multi_line_text_box(signal(long.clone()))
+                .rows(1, 20)
+                .line_numbers(true)
+                .word_wrap(true)
+                .accessible_label("Wrapped code"),
+        ]
+    });
+    let mut height = |name: &str| {
+        ui.by_role(Role::MultilineTextInput)
+            .name(name)
+            .bounds()
+            .height()
+    };
+    assert!(height("Prose") > height("Code") * 2.0);
+    assert!(height("Wrapped code") > height("Code") * 2.0);
 }
