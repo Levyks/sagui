@@ -1,5 +1,6 @@
+use crate::chrome;
 use sagui_core::color::Color;
-use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
+use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::NodeId;
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
@@ -9,11 +10,11 @@ use smallvec::smallvec;
 pub struct Border<C> {
     modifiers: sagui_core::tree::Modifiers,
     child: C,
-    padding: ReactiveProp<Insets>,
+    padding: Option<ReactiveProp<Insets>>,
     background: Option<Color>,
     border_color: Option<Color>,
     border_width: f64,
-    corner_radius: f64,
+    corner_radius: Option<f64>,
     themed_surface: bool,
 }
 
@@ -22,32 +23,33 @@ pub fn border<C: View>(child: C) -> Border<C> {
     Border {
         modifiers: Default::default(),
         child,
-        padding: Insets::ZERO.into_reactive(),
+        padding: None,
         background: None,
         border_color: None,
         border_width: 1.0,
-        corner_radius: 0.0,
+        corner_radius: None,
         themed_surface: false,
     }
 }
 
-/// Shorthand for a themed card container (uses `theme.colors.surface` + `theme.colors.hairline` + 8px radius).
+/// A card: the theme's surface colour, a hairline, and the container radius and
+/// padding of `theme.container`. It casts no shadow.
 pub fn card<C: View>(child: C) -> Border<C> {
     Border {
         modifiers: Default::default(),
         child,
-        padding: Insets::uniform(14.0).into_reactive(),
+        padding: None,
         background: None,
         border_color: None,
         border_width: 1.0,
-        corner_radius: 8.0,
+        corner_radius: None,
         themed_surface: true,
     }
 }
 
 impl<C> Border<C> {
     pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
-        self.padding = padding.into_reactive();
+        self.padding = Some(padding.into_reactive());
         self
     }
 
@@ -67,18 +69,18 @@ impl<C> Border<C> {
     }
 
     pub fn corner_radius(mut self, radius: f64) -> Self {
-        self.corner_radius = radius;
+        self.corner_radius = Some(radius);
         self
     }
 }
 
 struct BorderWidget {
-    padding_prop: ReactiveProp<Insets>,
+    padding_prop: Option<ReactiveProp<Insets>>,
     padding: Insets,
     background: Option<Color>,
     border_color: Option<Color>,
     border_width: f64,
-    corner_radius: f64,
+    corner_radius: Option<f64>,
     themed_surface: bool,
 }
 
@@ -118,7 +120,12 @@ impl Widget for BorderWidget {
         paints(self.background) || (self.border_width > 0.0 && paints(self.border_color))
     }
     fn update_reactive(&mut self) -> (bool, rustc_hash::FxHashSet<sagui_core::id::SignalId>) {
-        reactive::track_reads(|| self.padding_prop.update(&mut self.padding))
+        reactive::track_reads(|| {
+            let padding = &mut self.padding;
+            self.padding_prop
+                .as_ref()
+                .is_some_and(|prop| prop.update(padding))
+        })
     }
     fn prefers_fill_width(&self) -> bool {
         self.themed_surface
@@ -129,6 +136,9 @@ impl Widget for BorderWidget {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
+        if self.padding_prop.is_none() && self.themed_surface {
+            self.padding = Insets::uniform(cx.theme().container.padding.into());
+        }
         let bw = if self.themed_surface || self.border_color.is_some() {
             self.border_width
         } else {
@@ -186,9 +196,14 @@ impl Widget for BorderWidget {
         let bc = self
             .border_color
             .or_else(|| self.themed_surface.then_some(theme.colors.hairline));
-        let rr = RoundedRect::from_rect(bounds, self.corner_radius);
+        let radius = self.corner_radius.unwrap_or(if self.themed_surface {
+            theme.container.radius.into()
+        } else {
+            0.0
+        });
+        let rr = chrome::rounded(bounds, radius as f32);
         if let Some(bg) = bg {
-            if self.corner_radius > 0.0 {
+            if radius > 0.0 {
                 cx.fill_rounded_rect(rr, bg);
             } else {
                 cx.fill_rect(bounds, bg);
@@ -197,7 +212,7 @@ impl Widget for BorderWidget {
         if let Some(bc) = bc
             && self.border_width > 0.0
         {
-            if self.corner_radius > 0.0 {
+            if radius > 0.0 {
                 cx.stroke_rounded_rect(rr, bc, self.border_width);
             } else {
                 cx.stroke_rect(bounds, bc, self.border_width);

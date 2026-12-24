@@ -498,9 +498,16 @@ impl Scrollbar {
         else {
             return;
         };
-        let active = self.dragging || self.hovered;
-        let bar_w = if active { 8.0 } else { 6.0 };
-        let margin = if active { 2.0 } else { Self::MARGIN };
+        let theme = cx.theme();
+        // Thin at rest so it covers as little content as it can; twice as wide
+        // under the pointer so it is easy to grab.
+        let unit = f64::from(theme.metrics.gap_label);
+        let bar_w = if self.dragging || self.hovered {
+            unit * 2.0
+        } else {
+            unit
+        };
+        let margin = unit * 0.5;
         let thumb_rect = match self.axis {
             ScrollAxis::Vertical => Rect::from_origin_size(
                 Point::new(track_bounds.x1 - bar_w - margin, thumb_pos),
@@ -512,9 +519,9 @@ impl Scrollbar {
             ),
         };
         let color = if self.dragging {
-            cx.theme().colors.accent
+            theme.colors.muted
         } else {
-            cx.theme().colors.scrollbar
+            theme.colors.scrollbar
         };
         cx.fill_rounded_rect(RoundedRect::from_rect(thumb_rect, bar_w * 0.5), color);
     }

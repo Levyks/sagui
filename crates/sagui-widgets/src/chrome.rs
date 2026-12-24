@@ -4,9 +4,10 @@
 
 use crate::CheckState;
 use sagui_core::color::Color;
-use sagui_core::geometry::{Point, Rect, RoundedRect};
+use sagui_core::geometry::{Point, Rect, RoundedRect, Size};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::NodeFlags;
+use sagui_core::style::{FontFamily, FontSpec, TextStyle};
+use sagui_core::tree::{NodeFlags, TreeLayoutCx};
 
 pub(crate) fn rounded(rect: Rect, radius: f32) -> RoundedRect {
     RoundedRect::from_rect(rect, f64::from(radius))
@@ -185,4 +186,34 @@ pub(crate) fn floating(cx: &mut PaintCx<'_>, bounds: Rect) {
     let shape = rounded(bounds, radius);
     cx.fill_rounded_rect(shape, c.surface_raised);
     cx.stroke_rounded_rect(shape, c.hairline, 1.0);
+}
+
+/// The face a theme text style is measured and drawn with.
+pub(crate) fn font(style: TextStyle) -> FontSpec {
+    FontSpec::new(FontFamily::default(), style.weight)
+}
+
+/// The size of one line of `text` in `style`.
+pub(crate) fn measure(cx: &TreeLayoutCx<'_>, text: &str, style: TextStyle) -> Size {
+    cx.measure_text_styled(text, f64::from(style.size), &font(style))
+}
+
+/// Draws one line of `text` in `style`, starting at `x` and centred on `center_y`.
+pub(crate) fn text(
+    cx: &mut PaintCx<'_>,
+    text: impl Into<String>,
+    x: f64,
+    center_y: f64,
+    style: TextStyle,
+    color: Color,
+) {
+    // Desktop faces put a line at about 4/3 of the font size.
+    let y = center_y - f64::from(style.size) * 0.665;
+    cx.draw_text_styled(
+        text,
+        Point::new(x, y),
+        f64::from(style.size),
+        font(style),
+        color,
+    );
 }

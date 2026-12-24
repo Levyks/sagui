@@ -153,7 +153,8 @@ fn empty_space_of_a_wrapped_container_reaches_the_wrapper() {
     ui.right_click_at(Point::new(300., 200.));
     assert!(ui.has_open_popups(), "context_menu");
 
-    let mut ui = app(|| tooltip(col![text("x")].size(400, 300), "Help"));
+    let mut ui =
+        app(|| tooltip(col![text("x")].size(400, 300), "Help").delay(std::time::Duration::ZERO));
     ui.move_to(Point::new(300., 200.));
     assert!(ui.has_open_popups(), "tooltip");
 

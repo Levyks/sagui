@@ -5,11 +5,10 @@ use crate::stack::Orientation;
 use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::animation::{AnimatedValue, Easing};
 use sagui_core::color::Color;
-use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
+use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp, ReactiveScope, ReadSignal, RwSignal};
 use sagui_core::render::PaintCx;
-use sagui_core::style::FontSpec;
 use sagui_core::tree::{NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::{SmallVec, smallvec};
 use std::f64::consts::TAU;
@@ -1013,6 +1012,8 @@ struct BusyIndicatorWidget {
     cached_busy: bool,
     message: Option<String>,
     angle: f64,
+    /// Measured so that the card can be sized around it.
+    message_size: Size,
 }
 
 impl<C: View> BusyIndicator<C> {
@@ -1032,6 +1033,7 @@ impl<C: View> View for BusyIndicator<C> {
                     cached_busy: false,
                     message: self.message,
                     angle: 0.0,
+                    message_size: Size::ZERO,
                 },
                 smallvec![child],
             )
@@ -1071,6 +1073,10 @@ impl Widget for BusyIndicatorWidget {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
+        if let Some(message) = &self.message {
+            let style = cx.theme().typography.body;
+            self.message_size = crate::chrome::measure(cx, message, style);
+        }
         children
             .first()
             .map(|&c| cx.measure_child(c, constraints))
@@ -1090,49 +1096,49 @@ impl Widget for BusyIndicatorWidget {
             return;
         }
         let theme = *cx.theme();
-        cx.fill_rect(bounds, Color::rgba(0, 0, 0, 96));
+        cx.fill_rect(bounds, theme.colors.scrim);
 
-        let card_w = if self.message.is_some() { 180.0 } else { 64.0 };
-        let card_h = if self.message.is_some() { 76.0 } else { 64.0 };
+        let pad = f64::from(theme.container.padding);
+        let gap = f64::from(theme.metrics.gap_field);
+        let r = f64::from(theme.metrics.icon_size) * 0.8;
+        let line = f64::from(theme.typography.body.line_height);
+        let (below, text_width) = match self.message {
+            Some(_) => (gap + line, self.message_size.width),
+            None => (0.0, 0.0),
+        };
         let center = bounds.center();
-        let card = Rect::from_center_size(center, Size::new(card_w, card_h));
-        cx.fill_rounded_rect(RoundedRect::from_rect(card, 10.0), theme.colors.surface);
-        cx.stroke_rounded_rect(
-            RoundedRect::from_rect(card, 10.0),
-            theme.colors.hairline,
-            1.0,
+        let card = Rect::from_center_size(
+            center,
+            Size::new(
+                text_width.max(r * 2.0) + pad * 2.0,
+                r * 2.0 + below + pad * 2.0,
+            ),
         );
+        crate::chrome::floating(cx, card);
 
-        let ring_center = Point::new(
-            center.x,
-            if self.message.is_some() {
-                center.y - 12.0
-            } else {
-                center.y
-            },
-        );
-        let r = 13.0;
-        cx.stroke_circle(ring_center, r, theme.colors.hairline, 2.5);
+        let ring_center = Point::new(center.x, card.y0 + pad + r);
+        let weight = r * 0.2;
+        cx.stroke_circle(ring_center, r, theme.colors.track, weight);
         for i in 0..8 {
             let a = self.angle + (i as f64) * 0.28;
             let p0 = Point::new(ring_center.x + a.cos() * r, ring_center.y + a.sin() * r);
             let a2 = a + 0.26;
             let p1 = Point::new(ring_center.x + a2.cos() * r, ring_center.y + a2.sin() * r);
-            cx.draw_line(p0, p1, theme.colors.accent, 2.5);
+            cx.draw_line(p0, p1, theme.colors.accent, weight);
         }
 
         if let Some(ref msg) = self.message {
-            cx.draw_text_styled(
-                msg,
-                Point::new(card.x0 + 16.0, center.y + 12.0),
-                12.5,
-                FontSpec::default(),
+            crate::chrome::text(
+                cx,
+                msg.clone(),
+                center.x - text_width * 0.5,
+                card.y1 - pad - line * 0.5,
+                theme.typography.body,
                 theme.colors.text,
             );
         }
     }
 }
-
 /// Remount the child on each false-to-true transition.
 pub fn when<V: View + 'static>(
     condition: impl IntoReactive<bool>,

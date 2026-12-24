@@ -1,11 +1,13 @@
-//! Framed container (`GroupBox`) with an inline header label on its top border.
+//! A titled card that groups related controls.
 
+use crate::chrome;
 use crate::label::{IntoTextSource, TextSource};
 use rustc_hash::FxHashSet;
-use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
+use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
+use sagui_core::style::Theme;
 use sagui_core::tree::{NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
 
@@ -13,22 +15,23 @@ pub struct GroupBox<V: View> {
     modifiers: sagui_core::tree::Modifiers,
     title: TextSource,
     child: V,
-    padding: ReactiveProp<Insets>,
+    padding: Option<ReactiveProp<Insets>>,
 }
 
-/// Framed container with an inline header label on its top border.
+/// A card with a title: the surface colour, a hairline and the container radius and
+/// padding of the theme.
 pub fn group_box<V: View>(title: impl IntoTextSource, child: V) -> GroupBox<V> {
     GroupBox {
         modifiers: Default::default(),
         title: title.into_text_source(),
         child,
-        padding: Insets::uniform(12.0).into_reactive(),
+        padding: None,
     }
 }
 
 impl<V: View> GroupBox<V> {
     pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
-        self.padding = padding.into_reactive();
+        self.padding = Some(padding.into_reactive());
         self
     }
 }
@@ -36,9 +39,14 @@ impl<V: View> GroupBox<V> {
 struct GroupBoxWidget {
     title_source: TextSource,
     title: String,
-    padding_prop: ReactiveProp<Insets>,
+    padding_prop: Option<ReactiveProp<Insets>>,
     padding: Insets,
     title_size: Size,
+}
+
+/// Height taken by the title and the space under it.
+fn header(theme: &Theme, title: Size) -> f64 {
+    title.height + f64::from(theme.metrics.gap_label) * 2.0
 }
 
 impl<V: View> GroupBox<V> {
@@ -57,7 +65,7 @@ impl<V: View> View for GroupBox<V> {
                     title_source: self.title,
                     title: String::new(),
                     padding_prop: self.padding,
-                    padding: Insets::uniform(12.0),
+                    padding: Insets::ZERO,
                     title_size: Size::ZERO,
                 },
                 smallvec![child_id],
@@ -77,7 +85,11 @@ impl Widget for GroupBoxWidget {
             let next_title = self.title_source.eval();
             let title_changed = next_title != self.title;
             self.title = next_title;
-            let pad_changed = self.padding_prop.update(&mut self.padding);
+            let padding = &mut self.padding;
+            let pad_changed = self
+                .padding_prop
+                .as_ref()
+                .is_some_and(|prop| prop.update(padding));
             title_changed || pad_changed
         })
     }
@@ -87,60 +99,58 @@ impl Widget for GroupBoxWidget {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        self.title_size = cx.measure_text(&self.title, 12.5);
-        let header_h = self.title_size.height.max(16.0);
+        let theme = cx.theme();
+        if self.padding_prop.is_none() {
+            self.padding = Insets::uniform(theme.container.padding.into());
+        }
+        self.title_size = chrome::measure(cx, &self.title, theme.typography.label);
+        let header = header(cx.theme(), self.title_size);
         let inner_max = Size::new(
             (constraints.max.width - self.padding.x_value()).max(0.0),
-            (constraints.max.height - self.padding.y_value() - header_h * 0.5).max(0.0),
+            (constraints.max.height - self.padding.y_value() - header).max(0.0),
         );
         let child_size = if let Some(&c) = children.first() {
             cx.measure_child(c, BoxConstraints::loose(inner_max))
         } else {
             Size::ZERO
         };
-        let w = (child_size.width + self.padding.x_value())
-            .max(self.title_size.width + 28.0)
+        let w = (child_size.width.max(self.title_size.width) + self.padding.x_value())
             .min(constraints.max.width);
-        let h = (child_size.height + self.padding.y_value() + header_h * 0.5)
-            .min(constraints.max.height);
+        let h = (child_size.height + self.padding.y_value() + header).min(constraints.max.height);
         Size::new(w, h)
     }
 
+    fn prefers_fill_width(&self) -> bool {
+        true
+    }
+
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
-        let header_h = self.title_size.height.max(16.0);
+        let header = header(cx.theme(), self.title_size);
         if let Some(&c) = children.first() {
+            let x0 = bounds.x0 + self.padding.x0;
+            let y0 = bounds.y0 + self.padding.y0 + header;
             let inner = Rect::new(
-                bounds.x0 + self.padding.x0,
-                bounds.y0 + header_h * 0.5 + self.padding.y0,
-                (bounds.x1 - self.padding.x1).max(bounds.x0 + self.padding.x0),
-                (bounds.y1 - self.padding.y1).max(bounds.y0 + header_h * 0.5 + self.padding.y0),
+                x0,
+                y0,
+                (bounds.x1 - self.padding.x1).max(x0),
+                (bounds.y1 - self.padding.y1).max(y0),
             );
             cx.arrange_child(c, inner);
         }
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
-        let theme = *cx.theme();
-        let top_y = bounds.y0 + self.title_size.height * 0.5;
-        let frame = Rect::new(bounds.x0, top_y, bounds.x1, bounds.y1);
-        cx.stroke_rounded_rect(
-            RoundedRect::from_rect(frame, 6.0),
-            theme.colors.hairline,
-            1.0,
-        );
-
-        let badge = Rect::new(
-            bounds.x0 + 10.0,
-            bounds.y0,
-            bounds.x0 + 18.0 + self.title_size.width,
-            bounds.y0 + self.title_size.height,
-        );
-        cx.fill_rect(badge, theme.colors.window);
-        cx.draw_text(
+        let theme = cx.theme();
+        let shape = chrome::rounded(bounds, theme.container.radius);
+        cx.fill_rounded_rect(shape, theme.colors.surface);
+        cx.stroke_rounded_rect(shape, theme.colors.hairline, 1.0);
+        let origin = Point::new(bounds.x0 + self.padding.x0, bounds.y0 + self.padding.y0);
+        cx.draw_text_styled(
             self.title.clone(),
-            Point::new(bounds.x0 + 14.0, bounds.y0),
-            12.5,
-            theme.colors.muted,
+            origin,
+            theme.typography.label.size.into(),
+            chrome::font(theme.typography.label),
+            theme.colors.text,
         );
     }
 

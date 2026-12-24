@@ -1,7 +1,8 @@
+use crate::chrome;
 use crate::label::{IntoTextSource, TextSource};
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
-use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
+use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
@@ -13,7 +14,7 @@ pub struct Expander<C> {
     header: TextSource,
     expanded: RwSignal<bool>,
     content: C,
-    padding: ReactiveProp<Insets>,
+    padding: Option<ReactiveProp<Insets>>,
 }
 
 /// Creates a collapsible `Expander` panel bound to a reactive `expanded` signal.
@@ -27,13 +28,13 @@ pub fn expander<C: View>(
         header: header.into_text_source(),
         expanded,
         content,
-        padding: Insets::uniform(12.0).into_reactive(),
+        padding: None,
     }
 }
 
 impl<C> Expander<C> {
     pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
-        self.padding = padding.into_reactive();
+        self.padding = Some(padding.into_reactive());
         self
     }
 }
@@ -44,7 +45,7 @@ struct ExpanderWidget {
     expanded: RwSignal<bool>,
     cached_expanded: bool,
     header_height: f64,
-    padding_prop: ReactiveProp<Insets>,
+    padding_prop: Option<ReactiveProp<Insets>>,
     padding: Insets,
     hovered_header: bool,
 }
@@ -66,9 +67,9 @@ impl<C: View> View for Expander<C> {
                     header: String::new(),
                     expanded: self.expanded,
                     cached_expanded: false,
-                    header_height: 34.0,
+                    header_height: 0.0,
                     padding_prop: self.padding,
-                    padding: Insets::uniform(12.0),
+                    padding: Insets::ZERO,
                     hovered_header: false,
                 },
                 smallvec![child_id],
@@ -92,7 +93,11 @@ impl Widget for ExpanderWidget {
             let next_header = self.header_source.eval();
             let header_changed = next_header != self.header;
             self.header = next_header;
-            let pad_changed = self.padding_prop.update(&mut self.padding);
+            let padding = &mut self.padding;
+            let pad_changed = self
+                .padding_prop
+                .as_ref()
+                .is_some_and(|prop| prop.update(padding));
             let next = self.expanded.get();
             let exp_changed = next != self.cached_expanded;
             self.cached_expanded = next;
@@ -106,7 +111,15 @@ impl Widget for ExpanderWidget {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        let header_w = cx.measure_text(&self.header, 14.0).width + 36.0;
+        let theme = cx.theme();
+        if self.padding_prop.is_none() {
+            self.padding = Insets::uniform(theme.container.padding.into());
+        }
+        self.header_height = f64::from(theme.metrics.control_height + theme.metrics.gap_label);
+        let chrome_width = f64::from(theme.row.padding_x) * 2.0
+            + f64::from(theme.metrics.icon_size + theme.check.gap);
+        let style = theme.typography.body;
+        let header_w = chrome::measure(cx, &self.header, style).width + chrome_width;
         if !self.cached_expanded {
             let w = if constraints.max.width.is_finite() {
                 constraints.max.width.max(header_w)
@@ -151,48 +164,56 @@ impl Widget for ExpanderWidget {
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
-        let theme = *cx.theme();
-        let rr = RoundedRect::from_rect(bounds, 6.0);
-        cx.fill_rounded_rect(rr, theme.colors.surface);
-        let border_color = if state.contains(NodeFlags::FOCUS_VISIBLE) {
-            theme.colors.focus_ring
-        } else {
-            theme.colors.hairline
-        };
-        cx.stroke_rounded_rect(rr, border_color, 1.0);
+        let theme = cx.theme();
+        let radius = theme.container.radius;
+        let shape = chrome::rounded(bounds, radius);
+        cx.fill_rounded_rect(shape, theme.colors.surface);
 
         let header_rect = Rect::new(
             bounds.x0 + 1.0,
             bounds.y0 + 1.0,
             (bounds.x1 - 1.0).max(bounds.x0 + 1.0),
-            (bounds.y0 + self.header_height).min(bounds.y1),
+            (bounds.y0 + self.header_height - 1.0).min(bounds.y1),
         );
-        if self.hovered_header {
-            cx.fill_rounded_rect(RoundedRect::from_rect(header_rect, 5.0), theme.colors.hover);
+        if self.hovered_header && !state.contains(NodeFlags::DISABLED) {
+            cx.fill_rounded_rect(
+                chrome::rounded(header_rect, (radius - 1.0).max(0.0)),
+                theme.colors.hover,
+            );
         }
+        cx.stroke_rounded_rect(shape, theme.colors.hairline, 1.0);
         if self.cached_expanded {
+            let y = bounds.y0 + self.header_height;
             cx.fill_rect(
-                Rect::new(
-                    bounds.x0 + 1.0,
-                    bounds.y0 + self.header_height - 1.0,
-                    bounds.x1 - 1.0,
-                    bounds.y0 + self.header_height,
-                ),
+                Rect::new(bounds.x0 + 1.0, y - 1.0, bounds.x1 - 1.0, y),
                 theme.colors.hairline,
             );
         }
+        if state.contains(NodeFlags::FOCUS_VISIBLE) {
+            chrome::focus_ring(cx, bounds, radius);
+        }
 
+        let (ink, quiet) = if state.contains(NodeFlags::DISABLED) {
+            (theme.colors.disabled_text, theme.colors.disabled_text)
+        } else {
+            (theme.colors.text, theme.colors.muted)
+        };
+        let mid = bounds.y0 + self.header_height * 0.5;
+        let icon = f64::from(theme.metrics.icon_size);
+        let x = bounds.x0 + f64::from(theme.row.padding_x);
         crate::icons::disclosure(
             cx,
-            Point::new(bounds.x0 + 15., bounds.y0 + self.header_height * 0.5),
+            Point::new(x + icon * 0.5, mid),
             self.cached_expanded,
-            theme.colors.muted,
+            quiet,
         );
-        cx.draw_text(
+        chrome::text(
+            cx,
             self.header.clone(),
-            Point::new(bounds.x0 + 28.0, bounds.y0 + 8.0),
-            14.0,
-            theme.colors.text,
+            x + icon + f64::from(theme.check.gap),
+            mid,
+            theme.typography.body,
+            ink,
         );
     }
 
