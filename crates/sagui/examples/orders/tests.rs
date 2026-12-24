@@ -34,8 +34,8 @@ fn run(width: u32, height: u32, store: Store) -> Run {
 impl Run {
     /// Lets the server answer everything, in order, and delivers the answers.
     fn settle(&mut self) {
-        // Long enough for a debounced search. Not `run_until_idle`, which never
-        // returns while a spinner waits for an answer.
+        // Long enough for a debounced search. Not `run_until_idle`, which
+        // panics while a spinner waits for an answer.
         self.ui.advance_time(std::time::Duration::from_millis(400));
         while self.server.waiting() > 0 {
             self.server.answer(0);
