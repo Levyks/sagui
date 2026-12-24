@@ -214,7 +214,7 @@ impl View for Label {
                 LabelWidget {
                     source: self,
                     cached_text: String::new(),
-                    font_size: 14.0,
+                    font_size: 0.0,
                     font: FontSpec::default(),
                     line_height: 0.0,
                     color: None,
