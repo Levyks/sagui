@@ -129,10 +129,7 @@ pub(crate) fn event(table: &mut Inner, cx: &mut Cx<'_>, event: &Event) -> Option
             } else {
                 Hover::Header(column_at(core, pos)?)
             };
-            if core.hover != hover {
-                core.hover = hover;
-                cx.request_paint();
-            }
+            core.set_hover(cx, hover);
             Some(Propagation::Continue)
         }
         Event::PointerDown {

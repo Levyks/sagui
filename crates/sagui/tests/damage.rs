@@ -194,3 +194,129 @@ fn changing_clip_or_visibility_retains_the_whole_shadow() {
     visible.set(true);
     surface.refresh();
 }
+
+/// Moves the pointer over rows, headers, boxes and out, comparing every
+/// partial frame with a full one.
+fn wander(mut surface: Surface, seed: u64) {
+    surface.viewport = Size::new(360., 200.);
+    surface.refresh();
+    surface.refresh();
+    let mut state = seed;
+    let mut below = |n: u64| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        (state >> 33) % n
+    };
+    for _ in 0..200 {
+        let pos = Point::new(below(380) as f64 - 10.3, below(220) as f64 - 10.3);
+        surface.tree.dispatch_event(&Event::PointerMove {
+            pos,
+            modifiers: Modifiers::empty(),
+        });
+        surface.refresh();
+    }
+}
+
+/// The height of what moving the pointer from one row to the next damages.
+fn row_to_row(surface: &mut Surface, x: f64, from: f64, to: f64) -> f64 {
+    surface.refresh();
+    surface.refresh();
+    for y in [from, to] {
+        surface.tree.dispatch_event(&Event::PointerMove {
+            pos: Point::new(x, y),
+            modifiers: Modifiers::empty(),
+        });
+        surface.record();
+        if y == from {
+            surface.present();
+        }
+    }
+    let damage = surface.tree.pending_damage().expect("a partial redraw");
+    surface.present();
+    damage.height()
+}
+
+#[derive(Clone)]
+struct Folder {
+    name: String,
+    children: Vec<Folder>,
+}
+
+fn folders(depth: u32, at: u32) -> Vec<Folder> {
+    (0..if depth == 0 { 0 } else { 3 })
+        .map(|i| Folder {
+            name: format!("Folder {at}{i}"),
+            children: folders(depth - 1, at * 10 + i),
+        })
+        .collect()
+}
+
+fn folder_tree() -> impl View {
+    let items = signal(folders(3, 1));
+    let open: std::collections::HashSet<String> = ["Folder 10", "Folder 100", "Folder 11"]
+        .map(String::from)
+        .into();
+    tree(items, |f: &Folder| f.name.clone())
+        .children(|f| &f.children)
+        .label(|f| &f.name)
+        .expanded(signal(open))
+        .checkboxes()
+        .lines(true)
+}
+
+fn people() -> impl View {
+    let rows = signal((0..20u32).collect::<Vec<_>>());
+    table(rows, |&n| n)
+        .columns([
+            Column::check(),
+            Column::text("Name", |_: &u32| "Someone")
+                .width(150.)
+                .pin(Side::Left)
+                .sort_key(|&n| n),
+            Column::text("City", |_: &u32| "Somewhere")
+                .width(150.)
+                .resizable(true),
+            Column::text("Note", |_: &u32| "Something").width(150.),
+        ])
+        .selected_many(signal(std::collections::HashSet::<u32>::new()))
+        .group_by(|&n| format!("Group {}", n / 3))
+        .row_lines()
+}
+
+fn names() -> impl View {
+    let rows = signal((0..20u32).collect::<Vec<_>>());
+    list(rows, |&n| n)
+        .format_label(|n| format!("Row {n}"))
+        .checkboxes()
+}
+
+#[test]
+fn hovering_a_tree_a_table_and_a_list_matches_full_replay() {
+    for scale in [1., 1.25, 1.5] {
+        for (seed, surface) in [
+            Surface::new(folder_tree()),
+            Surface::new(people()),
+            Surface::new(names()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut surface = surface;
+            surface.tree.set_dpi_scale(scale);
+            wander(surface, seed as u64 + 1);
+        }
+    }
+}
+
+#[test]
+fn moving_between_rows_damages_only_the_rows() {
+    for mut surface in [
+        Surface::new(folder_tree()),
+        Surface::new(people()),
+        Surface::new(names()),
+    ] {
+        let height = row_to_row(&mut surface, 200., 75., 110.);
+        assert!(height < 100., "{height}");
+    }
+}

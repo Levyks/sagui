@@ -1394,12 +1394,12 @@ impl UiTree {
         &mut self,
         id: NodeId,
         f: impl FnOnce(&mut Cx<'_>) -> R,
-    ) -> (R, bool, bool, Vec<PendingAction>) {
+    ) -> (R, bool, Option<Rect>, Vec<PendingAction>) {
         let popup = self.overlay_of(id).map(|i| self.overlays[i].handle);
         let mut pending_actions = Vec::new();
         let mut requested_paint = false;
         let mut requested_layout = false;
-        let result = f(&mut Cx {
+        let mut cx = Cx {
             interaction: Some(Interaction {
                 nodes: &self.nodes,
                 root: self.root,
@@ -1409,14 +1409,22 @@ impl UiTree {
             }),
             needs_layout: &mut requested_layout,
             needs_paint: &mut requested_paint,
+            paint_area: None,
             close_requested: &mut self.close_requested,
             pending_actions: &mut pending_actions,
             clipboard: self.clipboard.as_mut(),
             text_measurer: self.text_measurer.as_ref(),
             node: Some(id),
             popup,
-        });
-        (result, requested_layout, requested_paint, pending_actions)
+        };
+        let result = f(&mut cx);
+        let area = cx.paint_area;
+        let paint = if requested_paint {
+            Some(super::EVERYWHERE)
+        } else {
+            area
+        };
+        (result, requested_layout, paint, pending_actions)
     }
 
     /// Applies what a handler at `source` asked of the popup layer. Popups close

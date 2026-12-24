@@ -338,10 +338,7 @@ pub(crate) fn event(widget: &mut TableWidget, cx: &mut Cx<'_>, event: &Event) ->
     match *event {
         Event::PointerMove { pos, .. } => {
             let hover = table.core.line_at(pos).map_or(Hover::None, Hover::Line);
-            if table.core.hover != hover {
-                table.core.hover = hover;
-                cx.request_paint();
-            }
+            table.core.set_hover(cx, hover);
             Propagation::Continue
         }
         Event::PointerLeave => {
