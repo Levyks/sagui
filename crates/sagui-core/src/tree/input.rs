@@ -3,7 +3,7 @@
 use super::overlay::modal_floor;
 use super::{FocusPlace, NodeFlags, PendingAction, UiTree, WindowCommand};
 use crate::event::{Event, Key, Modifiers, MouseButton, Propagation};
-use crate::geometry::Point;
+use crate::geometry::{Point, Rect};
 use crate::id::NodeId;
 use smallvec::SmallVec;
 
@@ -602,7 +602,7 @@ impl UiTree {
         &mut self,
         id: NodeId,
         requested_layout: bool,
-        requested_paint: bool,
+        requested_paint: Option<Rect>,
         pending_actions: Vec<PendingAction>,
     ) {
         if requested_layout {
@@ -610,8 +610,8 @@ impl UiTree {
             // cached size: widgets that rebuild text metrics in `measure` must re-run.
             self.mark_layout_dirty(id);
             self.mark_node_paint_dirty(id);
-        } else if requested_paint {
-            self.mark_node_paint_dirty(id);
+        } else if let Some(area) = requested_paint {
+            self.mark_node_area_dirty(id, area);
         }
         let mut popups = Vec::new();
         for action in pending_actions {

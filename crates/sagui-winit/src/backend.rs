@@ -8,7 +8,15 @@ use std::sync::Arc;
 use web_time::Instant;
 use winit::window::Window;
 
-use sagui_core::render::{Frame, FrameError, FrameRenderer};
+#[cfg(any(
+    feature = "sw",
+    all(feature = "gdi", windows),
+    all(feature = "d2d", windows),
+    feature = "wgpu",
+    all(feature = "canvas", target_arch = "wasm32"),
+))]
+use sagui_core::render::FrameRenderer;
+use sagui_core::render::{Frame, FrameError};
 
 /// Selects which rendering backend `WinitPlatformHost` uses for windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -466,6 +474,9 @@ impl WindowRenderer {
                 }
                 result?;
             }
+            // Without a variant there is nothing to draw, and no value to draw it on.
+            #[allow(unreachable_patterns)]
+            _ => {}
         }
         Ok(())
     }

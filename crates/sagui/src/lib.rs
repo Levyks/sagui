@@ -44,16 +44,7 @@ pub use sagui_core::localization;
 pub use sagui_widgets::search;
 
 /// Convenience extension on `App` to run with the default enabled `PlatformHost`.
-#[cfg(all(
-    feature = "winit",
-    any(
-        feature = "sw",
-        all(feature = "gdi", windows),
-        all(feature = "d2d", windows),
-        feature = "wgpu",
-        all(feature = "canvas", target_arch = "wasm32"),
-    )
-))]
+#[cfg(feature = "winit")]
 pub trait AppRunExt {
     fn run<V: sagui_core::tree::View + 'static>(self, build_root: impl FnOnce() -> V + 'static);
     fn run_with_backend<V: sagui_core::tree::View + 'static>(
@@ -64,16 +55,7 @@ pub trait AppRunExt {
     fn run_windowless(self);
 }
 
-#[cfg(all(
-    feature = "winit",
-    any(
-        feature = "sw",
-        all(feature = "gdi", windows),
-        all(feature = "d2d", windows),
-        feature = "wgpu",
-        all(feature = "canvas", target_arch = "wasm32"),
-    )
-))]
+#[cfg(feature = "winit")]
 impl AppRunExt for App {
     fn run<V: sagui_core::tree::View + 'static>(self, build_root: impl FnOnce() -> V + 'static) {
         self.run_with(sagui_winit::WinitPlatformHost::new(), build_root);
@@ -231,16 +213,7 @@ pub mod prelude {
     #[cfg(feature = "devtools")]
     pub use sagui_widgets::{DevToolsOverlay, dev_tools_overlay};
 
-    #[cfg(all(
-        feature = "winit",
-        any(
-            feature = "sw",
-            all(feature = "gdi", windows),
-            all(feature = "d2d", windows),
-            feature = "wgpu",
-            all(feature = "canvas", target_arch = "wasm32"),
-        )
-    ))]
+    #[cfg(feature = "winit")]
     pub use crate::AppRunExt as _;
     #[cfg(feature = "chrono")]
     pub use sagui_widgets::InvalidDateTime;

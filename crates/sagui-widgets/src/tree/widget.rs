@@ -1287,8 +1287,10 @@ impl Widget for TreeWidget {
                     (p, self.parts(b, p, depth, false).check.contains(pos))
                 });
                 if next != self.hovered {
+                    for (pos, _) in self.hovered.into_iter().chain(next) {
+                        cx.request_paint_in(self.parts(b, pos, 0, false).row);
+                    }
                     self.hovered = next;
-                    cx.request_paint();
                 }
                 return Propagation::Continue;
             }

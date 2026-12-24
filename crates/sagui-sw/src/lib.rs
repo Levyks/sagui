@@ -29,7 +29,8 @@ struct CachedGlyph {
     data: Box<[u8]>,
 }
 
-type ClipMaskKey = (u32, u32, u64, u64, u64, u64, u64);
+/// A clip in physical pixels: left, top, right and bottom.
+type ClipPx = (i32, i32, i32, i32);
 
 /// What a clip does to a shape.
 enum ClipEffect {
@@ -47,9 +48,12 @@ pub struct SoftwareRenderer {
     glyph_cache: FxHashMap<(u64, u16, u16), Option<CachedGlyph>>,
     glyph_bytes: usize,
     clip_stack: Vec<Rect>,
-    cached_clip_mask: Option<Mask>,
-    cached_clip_mask_key: Option<ClipMaskKey>,
-    clip_mask_dirty: bool,
+    /// The area of a partial redraw. It is kept apart from the clips because it
+    /// is rounded to pixels on its own: what it cleared has to be drawn again.
+    damage: Option<ClipPx>,
+    /// As large as the pixmap, as tiny-skia wants it, and set inside `masked`.
+    clip_mask: Option<Mask>,
+    masked: ClipPx,
 }
 
 impl Default for SoftwareRenderer {
@@ -68,9 +72,9 @@ impl SoftwareRenderer {
             glyph_cache: FxHashMap::default(),
             glyph_bytes: 0,
             clip_stack: Vec::new(),
-            cached_clip_mask: None,
-            cached_clip_mask_key: None,
-            clip_mask_dirty: false,
+            damage: None,
+            clip_mask: None,
+            masked: (0, 0, 0, 0),
         }
     }
 
@@ -147,29 +151,62 @@ impl SoftwareRenderer {
         intersect
     }
 
+    /// Whether no pixel of `rect`, or of its antialiasing, is inside the clip.
     fn is_culled(&self, rect: Rect) -> bool {
-        let Some(clip) = self.active_clip_rect() else {
+        if self.is_unclipped() {
             return false;
-        };
-        let inter = clip.intersect(rect);
-        inter.width() <= 0.0 || inter.height() <= 0.0
+        }
+        let (pw, ph) = (self.pixmap.width() as i32, self.pixmap.height() as i32);
+        let (x0, y0, x1, y1) = self.active_clip_px(pw, ph);
+        let px = rect.scale_from_origin(self.dpi_scale).inflate(1., 1.);
+        x0 >= x1
+            || y0 >= y1
+            || px.x1 <= f64::from(x0)
+            || px.x0 >= f64::from(x1)
+            || px.y1 <= f64::from(y0)
+            || px.y0 >= f64::from(y1)
     }
 
-    fn active_clip_px(&self, pw: i32, ph: i32) -> (i32, i32, i32, i32) {
+    /// The clip as boxes are cut to it, or `None` when nothing clips them.
+    fn cut_to(&self) -> Option<ClipPx> {
+        let (pw, ph) = (self.pixmap.width() as i32, self.pixmap.height() as i32);
+        (!self.is_unclipped()).then(|| self.active_clip_px(pw, ph))
+    }
+
+    fn is_unclipped(&self) -> bool {
+        self.clip_stack.is_empty() && self.damage.is_none()
+    }
+
+    fn active_clip_px(&self, pw: i32, ph: i32) -> ClipPx {
+        let all = self.damage.unwrap_or((0, 0, pw, ph));
         let Some(clip) = self.active_clip_rect() else {
-            return (0, 0, pw, ph);
+            return all;
         };
+        // Clips which do not meet leave nothing, not the pixel they would round to.
+        if clip.width() <= 0. || clip.height() <= 0. {
+            return (0, 0, 0, 0);
+        }
+        let (x0, y0, x1, y1) = self.pixels_of(clip, pw, ph);
+        (x0.max(all.0), y0.max(all.1), x1.min(all.2), y1.min(all.3))
+    }
+
+    /// Every pixel which `rect` touches. An edge a hair past a boundary, as
+    /// binary fractions leave it, is on that boundary.
+    fn pixels_of(&self, rect: Rect, pw: i32, ph: i32) -> ClipPx {
         let s = self.dpi_scale;
-        let x0 = ((clip.x0 * s).floor() as i32).clamp(0, pw);
-        let y0 = ((clip.y0 * s).floor() as i32).clamp(0, ph);
-        let x1 = ((clip.x1 * s).ceil() as i32).clamp(0, pw);
-        let y1 = ((clip.y1 * s).ceil() as i32).clamp(0, ph);
-        (x0, y0, x1, y1)
+        let low = |v: f64, max| ((v * s + 1e-6).floor() as i32).clamp(0, max);
+        let high = |v: f64, max| ((v * s - 1e-6).ceil() as i32).clamp(0, max);
+        (
+            low(rect.x0, pw),
+            low(rect.y0, ph),
+            high(rect.x1, pw),
+            high(rect.y1, ph),
+        )
     }
 
     /// How the active clip affects a shape with these physical bounds.
     fn clip_shape(&mut self, bounds: tiny_skia::Rect) -> ClipEffect {
-        if self.clip_stack.is_empty() {
+        if self.is_unclipped() {
             return ClipEffect::None;
         }
         let (pw, ph) = (self.pixmap.width() as i32, self.pixmap.height() as i32);
@@ -198,10 +235,13 @@ impl SoftwareRenderer {
     /// Fills a path, going through the clip mask only if it crosses the clip's edge:
     /// masking makes every pixel several times more expensive.
     fn fill_clipped(&mut self, path: &Path, paint: &Paint<'_>, rule: FillRule) {
-        let mask = match self.clip_shape(path.bounds()) {
-            ClipEffect::Hidden => return,
-            ClipEffect::None => None,
-            ClipEffect::Masked => self.cached_clip_mask.as_ref(),
+        let effect = self.clip_shape(path.bounds());
+        if matches!(effect, ClipEffect::Hidden) {
+            return;
+        }
+        let mask = match effect {
+            ClipEffect::Masked => self.clip_mask.as_ref(),
+            _ => None,
         };
         self.pixmap
             .fill_path(path, paint, rule, Transform::identity(), mask);
@@ -218,14 +258,28 @@ impl SoftwareRenderer {
         let half = f64::from(width / scale) * 0.5;
         let paint = brush_paint(brush, scale);
         if bounds.width().min(bounds.height()) <= half * 4. {
-            if let Some(path) = rounded_rect_path(rect, scale) {
+            if let Some(path) = rounded_rect_path(rect, scale, self.cut_to()) {
                 self.fill_clipped(&path, &paint, FillRule::Winding);
             }
             return;
         }
         let center =
             RoundedRect::from_rect(bounds.inset(-half), (rect.radii().top_left - half).max(0.));
-        if let Some(path) = rounded_rect_path(center, scale) {
+        // Unlike a fill, a stroke cannot be cut down to the clip: tiny-skia rounds
+        // its edges differently when its sides change length. A clip inside
+        // the hole needs none of it, though.
+        if let Some((x0, y0, x1, y1)) = self.cut_to() {
+            let inset = f64::from(width) + rect.radii().top_left * f64::from(scale) + 1.;
+            let hole = bounds.scale_from_origin(f64::from(scale)).inset(-inset);
+            if f64::from(x0) >= hole.x0
+                && f64::from(y0) >= hole.y0
+                && f64::from(x1) <= hole.x1
+                && f64::from(y1) <= hole.y1
+            {
+                return;
+            }
+        }
+        if let Some(path) = rounded_rect_path(center, scale, None) {
             self.stroke_clipped(
                 &path,
                 &paint,
@@ -242,10 +296,13 @@ impl SoftwareRenderer {
         let reach = stroke.width * 0.5 * stroke.miter_limit.max(std::f32::consts::SQRT_2) + 1.0;
         let bounds = path.bounds();
         let bounds = bounds.outset(reach, reach).unwrap_or(bounds);
-        let mask = match self.clip_shape(bounds) {
-            ClipEffect::Hidden => return,
-            ClipEffect::None => None,
-            ClipEffect::Masked => self.cached_clip_mask.as_ref(),
+        let effect = self.clip_shape(bounds);
+        if matches!(effect, ClipEffect::Hidden) {
+            return;
+        }
+        let mask = match effect {
+            ClipEffect::Masked => self.clip_mask.as_ref(),
+            _ => None,
         };
         self.pixmap
             .stroke_path(path, paint, stroke, Transform::identity(), mask);
@@ -282,6 +339,18 @@ impl SoftwareRenderer {
         true
     }
 
+    /// [`fill_whole_pixels`](Self::fill_whole_pixels) for a rounded rectangle
+    /// of which the clip sees no corner.
+    fn fill_flat_part(&mut self, rect: RoundedRect, brush: &Brush) -> bool {
+        let s = self.dpi_scale as f32;
+        let r = rect.rect();
+        let sides = [r.x0, r.y0, r.x1, r.y1].map(|v| v as f32 * s);
+        let radius = rect.radii().top_left as f32 * s;
+        self.cut_to()
+            .is_some_and(|clip| !meets_a_corner(sides, clip, radius))
+            && self.fill_whole_pixels(r, brush)
+    }
+
     /// Replaces the pixels of an area, in physical pixels, that lies within the pixmap.
     fn write_pixels(&mut self, (x0, y0, x1, y1): (i32, i32, i32, i32), color: Color) {
         if x0 >= x1 || y0 >= y1 {
@@ -295,47 +364,32 @@ impl SoftwareRenderer {
         }
     }
 
+    /// Sets the mask to the active clip, writing only the area it had before and
+    /// the one it has now: a frame changes clips often, and they are small in a
+    /// partial redraw.
     fn ensure_clip_mask(&mut self) {
-        if !self.clip_mask_dirty {
-            return;
+        let (width, height) = (self.pixmap.width(), self.pixmap.height());
+        let clip = self.active_clip_px(width as i32, height as i32);
+        let fits = |m: &Mask| m.width() == width && m.height() == height;
+        if !self.clip_mask.as_ref().is_some_and(fits) {
+            self.clip_mask = Mask::new(width, height);
+            self.masked = (0, 0, 0, 0);
         }
-        self.clip_mask_dirty = false;
-        let Some(clip) = self.active_clip_rect() else {
+        let Some(mask) = &mut self.clip_mask else {
             return;
         };
-        let key: ClipMaskKey = (
-            self.pixmap.width(),
-            self.pixmap.height(),
-            self.dpi_scale.to_bits(),
-            clip.x0.to_bits(),
-            clip.y0.to_bits(),
-            clip.x1.to_bits(),
-            clip.y1.to_bits(),
-        );
-        if self.cached_clip_mask_key == Some(key) && self.cached_clip_mask.is_some() {
+        if clip == self.masked {
             return;
         }
-        let mut mask = match Mask::new(self.pixmap.width(), self.pixmap.height()) {
-            Some(m) => m,
-            None => {
-                self.cached_clip_mask = None;
-                return;
+        for ((x0, y0, x1, y1), value) in [(self.masked, 0), (clip, 255)] {
+            if x0 < x1 {
+                let rows = mask.data_mut().chunks_exact_mut(width as usize);
+                for row in rows.take(y1.max(0) as usize).skip(y0 as usize) {
+                    row[x0 as usize..x1 as usize].fill(value);
+                }
             }
-        };
-        let s = self.dpi_scale as f32;
-        if let Some(path) = rect_path(
-            (clip.x0 as f32 * s).floor(),
-            (clip.y0 as f32 * s).floor(),
-            ((clip.x1 as f32 * s).ceil() - (clip.x0 as f32 * s).floor()).max(0.0),
-            ((clip.y1 as f32 * s).ceil() - (clip.y0 as f32 * s).floor()).max(0.0),
-        ) {
-            mask.fill_path(&path, FillRule::Winding, false, Transform::identity());
-            self.cached_clip_mask = Some(mask);
-            self.cached_clip_mask_key = Some(key);
-        } else {
-            self.cached_clip_mask = None;
-            self.cached_clip_mask_key = None;
         }
+        self.masked = clip;
     }
 
     fn resolve_font(&self, spec: &FontSpec) -> Option<FontData> {
@@ -500,14 +554,13 @@ impl Renderer for SoftwareRenderer {
         let dpi_changed = self.dpi_scale != dpi_scale;
         self.dpi_scale = dpi_scale;
         self.clip_stack.clear();
-        self.clip_mask_dirty = false;
+        self.damage = None;
 
         if resized || dpi_changed || dirty.is_none() {
             self.pixmap.fill(to_sk_color(clear));
         } else if let Some(d) = dirty {
-            self.clip_stack.push(d);
-            self.clip_mask_dirty = true;
-            let area = self.active_clip_px(w as i32, h as i32);
+            let area = self.pixels_of(d, w as i32, h as i32);
+            self.damage = Some(area);
             self.write_pixels(area, clear);
         }
     }
@@ -518,31 +571,28 @@ impl Renderer for SoftwareRenderer {
             match cmd {
                 RenderCommand::PushClip(rect) => {
                     self.clip_stack.push(*rect);
-                    self.clip_mask_dirty = true;
                 }
                 RenderCommand::PopClip => {
                     self.clip_stack.pop();
-                    self.clip_mask_dirty = true;
                 }
                 RenderCommand::FillRect { rect, brush } => {
                     if self.is_culled(*rect) || self.fill_whole_pixels(*rect, brush) {
                         continue;
                     }
-                    if let Some(path) = rect_path(
-                        rect.x0 as f32 * s,
-                        rect.y0 as f32 * s,
-                        rect.width() as f32 * s,
-                        rect.height() as f32 * s,
-                    ) {
+                    let (x, y) = (rect.x0 as f32 * s, rect.y0 as f32 * s);
+                    let (w, h) = (rect.width() as f32 * s, rect.height() as f32 * s);
+                    let sides = cut_sides([x, y, x + w, y + h], self.cut_to(), 0.);
+                    let [x0, y0, x1, y1] = sides;
+                    if let Some(path) = rect_path(x0, y0, x1 - x0, y1 - y0) {
                         let paint = brush_paint(brush, s);
                         self.fill_clipped(&path, &paint, FillRule::Winding);
                     }
                 }
                 RenderCommand::FillRoundedRect { rect, brush } => {
-                    if self.is_culled(rect.rect()) {
+                    if self.is_culled(rect.rect()) || self.fill_flat_part(*rect, brush) {
                         continue;
                     }
-                    if let Some(path) = rounded_rect_path(*rect, s) {
+                    if let Some(path) = rounded_rect_path(*rect, s, self.cut_to()) {
                         let paint = brush_paint(brush, s);
                         self.fill_clipped(&path, &paint, FillRule::Winding);
                     }
@@ -706,19 +756,21 @@ impl Renderer for SoftwareRenderer {
                             quality: tiny_skia::FilterQuality::Bilinear,
                             ..Default::default()
                         };
-                        self.ensure_clip_mask();
-                        self.pixmap.draw_pixmap(
-                            0,
-                            0,
-                            src_pm.as_ref(),
-                            &paint,
-                            xf,
-                            if self.clip_stack.is_empty() {
-                                None
-                            } else {
-                                self.cached_clip_mask.as_ref()
-                            },
+                        let bounds = tiny_skia::Rect::from_xywh(
+                            tx,
+                            ty,
+                            rect.width() as f32 * s,
+                            rect.height() as f32 * s,
                         );
+                        let effect =
+                            bounds.map_or(ClipEffect::Masked, |bounds| self.clip_shape(bounds));
+                        let mask = match effect {
+                            ClipEffect::Hidden => continue,
+                            ClipEffect::None => None,
+                            ClipEffect::Masked => self.clip_mask.as_ref(),
+                        };
+                        self.pixmap
+                            .draw_pixmap(0, 0, src_pm.as_ref(), &paint, xf, mask);
                     }
                 }
                 RenderCommand::DrawText {
@@ -847,7 +899,39 @@ fn rect_path(x: f32, y: f32, w: f32, h: f32) -> Option<Path> {
     Some(PathBuilder::from_rect(r))
 }
 
-fn rounded_rect_path(rr: RoundedRect, s: f32) -> Option<Path> {
+/// Whether the clip reaches a corner of the box.
+fn meets_a_corner(
+    [x0, y0, x1, y1]: [f32; 4],
+    (left, top, right, bottom): ClipPx,
+    radius: f32,
+) -> bool {
+    let by = radius + 1.;
+    ((left as f32) < x0 + by || right as f32 > x1 - by)
+        && ((top as f32) < y0 + by || bottom as f32 > y1 - by)
+}
+
+/// Pulls the sides of a box which lie outside the clip in to it, so that a
+/// small clip of a large box costs what the clip does, and needs no mask.
+/// Inside the clip the box stays as it was: with round corners, a cut side and
+/// the corners it makes are left more than two radii outside.
+fn cut_sides([x0, y0, x1, y1]: [f32; 4], clip: Option<ClipPx>, radius: f32) -> [f32; 4] {
+    let Some(clip) = clip else {
+        return [x0, y0, x1, y1];
+    };
+    let by = if radius > 0. {
+        2. * radius.ceil() + 2.
+    } else {
+        0.
+    };
+    [
+        x0.max(clip.0 as f32 - by),
+        y0.max(clip.1 as f32 - by),
+        x1.min(clip.2 as f32 + by),
+        y1.min(clip.3 as f32 + by),
+    ]
+}
+
+fn rounded_rect_path(rr: RoundedRect, s: f32, clip: Option<ClipPx>) -> Option<Path> {
     let rect = rr.rect();
     let x0 = rect.x0 as f32 * s;
     let y0 = rect.y0 as f32 * s;
@@ -856,6 +940,13 @@ fn rounded_rect_path(rr: RoundedRect, s: f32) -> Option<Path> {
     let w = (x1 - x0).max(0.0);
     let h = (y1 - y0).max(0.0);
     let r = (rr.radii().top_left as f32 * s).min(w * 0.5).min(h * 0.5);
+    // A clip away from the corners sees a plain rectangle.
+    let r = match clip {
+        Some(clip) if !meets_a_corner([x0, y0, x1, y1], clip, r) => 0.,
+        _ => r,
+    };
+    let [x0, y0, x1, y1] = cut_sides([x0, y0, x1, y1], clip, r.max(0.));
+    let (w, h) = ((x1 - x0).max(0.0), (y1 - y0).max(0.0));
 
     if r <= 0.01 {
         return rect_path(x0, y0, w, h);
