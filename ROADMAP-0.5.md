@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 108/127 tasks. 0.4.1: 16/16, 0.5.0: 92/111 |
-| Next action | V13, M02, M05, M07 and M08, I04, I09, N05 and the size work. |
-| Last verified task | O11 |
+| Progress | 109/127 tasks. 0.4.1: 16/16, 0.5.0: 93/111 |
+| Next action | M07 gaps and M08, V13, M02, M05, I09, N05 and the size work; then M09. |
+| Last verified task | T13 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -56,6 +56,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24 / 0.5.0 | V12 | tests/motion.rs (8, seen failing against broken versions). 739 tests pass on a65916e. About 4.6 KB; a test proves an idle window does no work. | Reduced motion is read on Windows and web; macOS in progress; Linux needs the app to set it. Not yet watched in a real window. |
 | 2026-12-24 / 0.5.0 | V06 I07 I08 I10 | tests/dates.rs, tests/field_focus.rs, tests/controls.rs, tests/inputs.rs. 770 tests pass on 533163f. | I09 stays open: the conversion for a common date crate is only a recipe in the docs. V13 (animated opening) added at the author's request. |
 | 2026-12-24 / 0.5.0 | I04 O05 O10 O11 | tests/inputs.rs suggestions, tests/select.rs, popup_layer_tests.rs, examples/select_async.rs. 786 tests pass on dd1b1ce. 100,000 items, repo release profile: 19.2 -> 4.2 ms per keystroke, first one still a full pass; open 3.7 ms. | Remote sources still load when the page appears; loading only on first open is in progress. O14 waits for the guides to leave combo_box. M02: tabs reorder (dc6285a, 805 tests); table, list and tree next. |
+| 2026-12-24 / 0.5.0 | T13 | tests/table.rs (a_date_column_follows_the_language_and_sorts_by_the_calendar). passed: 839 on 6e39fb9. | M07 stays open until multi-select lists work by touch and columns can be fixed; M08 follows it. V13: expander and navigation pane merged, tree and list next. Tree at 100,000 rows after profiling: build 17.2 ms (old 16.0), check 4.1 (2.6), 1000 selections 4.24 (3.72). |
 
 ## Decisions already made
 
@@ -326,7 +327,7 @@ table(orders, |o| o.id)
 - [x] **T10** Column sizing: fixed, flexible, minimum, maximum and fit to content by double-clicking the divider.
 - [x] **T11** Drag to reorder columns, which the old `grid_view` has and `table` lost, and hide them from a header menu. Provide keyboard equivalents.
 - [x] **T12** Pin columns to the left or right, and keep the header visible.
-- [ ] **T13** Alignment, number and date formatting, ellipsis with the full text in a tooltip, and wrapped text.
+- [x] **T13** Alignment, number and date formatting, ellipsis with the full text in a tooltip, and wrapped text.
 - [x] **T14** Rows of different heights and expandable detail rows, still building only visible rows and keeping the scroll position steady.
 - [x] **T15** Group rows with collapsible headers and totals, and add a footer with column totals.
 - [x] **T16** Move by cell with the arrow keys, enter interactive cells with Enter, and copy the selection as text that spreadsheets accept.
