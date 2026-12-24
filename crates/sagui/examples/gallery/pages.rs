@@ -150,12 +150,14 @@ fn actions(toasts: Toasts, search: RwSignal<bool>) -> impl View {
         ),
         section(
             "Repeats while held",
-            line![
+            row![
                 repeat_button("Add one")
                     .delay(Duration::from_millis(250))
                     .on_click(move || count.update(|n| *n += 1)),
                 text(move || format!("{} added", count.get())).muted(),
             ]
+            .gap(8)
+            .align(Alignment::Center)
         ),
         section(
             "Commands",
@@ -343,16 +345,18 @@ fn choices() -> impl View {
         ),
         section(
             "Slider",
-            line![
+            row![
                 slider(volume, 0.0, 100.0)
                     .accessible_label("Volume")
                     .width(280.0),
                 text(move || format!("{:.0}%", volume.get())).muted(),
             ]
+            .gap(8)
+            .align(Alignment::Center)
         ),
         section(
             "Range slider",
-            line![
+            row![
                 range_slider(span, 0.0, 100.0)
                     .accessible_label("Range")
                     .width(280.0),
@@ -362,6 +366,8 @@ fn choices() -> impl View {
                 })
                 .muted(),
             ]
+            .gap(8)
+            .align(Alignment::Center)
         ),
     ]
     .gap(16)
@@ -625,10 +631,12 @@ fn feedback(toasts: Toasts) -> impl View {
         section("Progress", progress_bar(65.0).width(320.0)),
         section(
             "Of unknown length",
-            line![
+            row![
                 progress_bar(0.0).indeterminate(true).width(280.0),
                 progress_ring().size(24.0)
             ]
+            .gap(8)
+            .align(Alignment::Center)
         ),
         section(
             "Toasts",
