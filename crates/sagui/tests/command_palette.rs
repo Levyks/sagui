@@ -197,7 +197,10 @@ fn a_pointer_that_rests_does_not_take_the_highlight() {
     let third = {
         let mut ui = app(&log);
         open(&mut ui);
-        ui.by_role(Role::ListBoxOption).name("Save").bounds().center()
+        ui.by_role(Role::ListBoxOption)
+            .name("Save")
+            .bounds()
+            .center()
     };
     let mut ui = app(&log);
     ui.move_to(third);
@@ -224,11 +227,29 @@ fn a_resting_pointer_does_not_move_the_highlight_of_a_select() {
     });
     ui.press_key(Key::Tab, Modifiers::empty());
     ui.press_key(Key::Enter, Modifiers::empty());
-    let third = ui.by_role(Role::ListBoxOption).name("Three").bounds().center();
+    let third = ui
+        .by_role(Role::ListBoxOption)
+        .name("Three")
+        .bounds()
+        .center();
     ui.press_key(Key::Escape, Modifiers::empty());
     ui.move_to(third);
     ui.press_key(Key::Enter, Modifiers::empty());
     ui.move_to(third);
     ui.press_key(Key::Enter, Modifiers::empty());
     assert_eq!(chosen.get_untracked(), Some("One"));
+}
+
+#[test]
+fn a_command_is_found_by_its_keywords() {
+    let mut ui = TestApp::builder().size(600, 400).mount(|| {
+        let quit = action("Quit").keywords("exit close leave");
+        command_palette()
+            .actions([action("Exit preview"), quit, action("Save")])
+            .shortcut(CTRL_K)
+    });
+    open(&mut ui);
+    ui.type_text("EXIT");
+    // What the label says comes first.
+    assert_eq!(listed(&mut ui), ["Exit preview", "Quit"]);
 }

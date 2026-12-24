@@ -141,7 +141,9 @@ impl<'a> Cx<'a> {
     /// not move it. A list that opened or changed under a resting pointer must
     /// not take that for a choice.
     pub fn pointer_rested(&self) -> bool {
-        self.interaction.as_ref().is_some_and(|cx| cx.pointer_rested)
+        self.interaction
+            .as_ref()
+            .is_some_and(|cx| cx.pointer_rested)
     }
 
     pub fn request_layout(&mut self) {

@@ -106,8 +106,8 @@ fn check(name: &str, theme: Theme, failures: &mut Vec<String>) {
     // What is selected reads stronger than what is only hovered, and more so in
     // the widget with the focus.
     for (on, bg) in &backgrounds[..3] {
-        let [hover, idle, focused] = [c.hover, c.selection_inactive, c.selection]
-            .map(|fill| distance(fill, *bg));
+        let [hover, idle, focused] =
+            [c.hover, c.selection_inactive, c.selection].map(|fill| distance(fill, *bg));
         if !(hover < idle && idle < focused) {
             failures.push(format!(
                 "{name}: on {on}, hover {hover:.4}, unfocused {idle:.4}, focused {focused:.4}"
@@ -159,7 +159,10 @@ fn a_hovered_row_shows_on_every_surface() {
             }
             let step = Theme::contrast(c.pressed, c.hover);
             let needs = if theme.dark { 1.12 } else { 1.06 };
-            assert!(step >= needs, "{name}: pressed over hover is only {step:.3}");
+            assert!(
+                step >= needs,
+                "{name}: pressed over hover is only {step:.3}"
+            );
             for (on, bg) in [("hover", c.hover), ("pressed", c.pressed)] {
                 for (ink, color) in [("text", c.text), ("muted", c.muted)] {
                     let ratio = Theme::contrast(color, bg);
