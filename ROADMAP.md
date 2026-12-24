@@ -7,10 +7,10 @@
 | Field | Current value |
 | --- | --- |
 | Baseline | `ccc0b797f49abdec7749047e07867c4cd088a1ea` on `main`, workspace 0.3.3, Rust 1.92 minimum |
-| Active release | 0.4.0 |
-| Next action | V07–V08. Verify the packaged release and final state, then tag locally. |
-| Last verified task | V02 V05 V06 |
-| Open blockers | None recorded. Record unavailable targets and unverified behavior here as discovered. |
+| Active release | Complete — 99/99 |
+| Next action | Complete. Both milestones are local. No external publication or push. |
+| Last verified task | V07 V08 |
+| Verification limits | Native Windows rendering, hidden host windows and Chrome were exercised. Linux and macOS were cross-compiled. OS dialog results were simulated. No live system tray icon was installed. |
 
 **After a context reset**, read this file, check `git status --short --branch` and `git log -3 --oneline`, and inspect the current diff before resuming. Preserve unrelated work. The initial checkout had untracked `design/`, `review/` and `framework-bench/`. The plan is self-contained. Older reviews describe earlier revisions. Recheck claims before acting. The optional `design/0.4/` renders and patches are experiments, never a patch queue to apply blindly.
 
@@ -38,6 +38,7 @@
 | 0.4.0 | A01 R07 R09 V03 V04 | Five example flows passed, including Portuguese permission cascade and secondary window from the tray panel. Hidden Win32 lifecycle and retry tests in 3c677c5 and 5e46dd2. Cancellable bounded timers and shared action dispatch. See docs/benchmarks.md for five paired headless and GDI runs including size and frame-time costs. | Complete layout, style, cross-scale and browser verification. |
 | 0.4.0 | A04 A05 S12 L04 L05 L07 L08 L09 L10 L11 B04 B10 | 64 viewport, scale, locale and theme combinations plus 14 composition tests passed. A collapsed placeholder at an offset failed the sweep. Backported as 9f13086, verified 216 tests, advanced unpublished local v0.3.4 and merged. Inspected gallery and Portuguese form using SW and GDI. Four damage fixtures and hidden Win32 host tests passed. OS dialog responses injected. No live tray icon or Linux/macOS runtime. | V02 and V05–V08. Freeze 0.4.0 versions, migrate docs, re-run all checks and package. |
 | 0.4.0 | V02 V05 V06 | 323 tests passed including opt-in large-tree cases and docs, plus five example flows and standalone guide, migration and PNG tests. Formatting and Clippy with denied warnings clean. Rust 1.92 Windows all-targets, Linux x64 and macOS arm64 cross-checks, WASM release and Chrome 1×/1.25× passed. Guides linked and links checked. Final paired GDI counter measured 1,008,128 bytes versus 850,432. | V07–V08. Verify the packaged release and final state, then tag locally. |
+| Complete — 99/99 | V07 V08 | Verified 11 Cargo archives offline in dependency order, without lockfiles or the non-publishable demo. Checked internal versions, optional dependencies, test font attribution, staged diff and sample contents. Final identifiers are local annotated tags v0.3.4 and v0.4.0. See CHANGELOG.md, docs/benchmarks.md and docs/rendering.md for trade-offs. | Complete. Both milestones are local. No external publication or push. |
 
 ## 0.3.4 — Compatible corrections
 
@@ -206,7 +207,7 @@ Primary implementation lives in [treeview.rs](crates/sagui-widgets/src/treeview.
 - [x] **V04** Repeat controlled release benchmarks against 0.3.4 using identical profiles, features and backends. Measure binary size, cold startup, idle CPU/redraws, memory after repeated mount/unmount, input latency, incremental redraw, long-text editing and large list/tree operations. Investigate regressions and publish the actual trade-offs.
 - [x] **V05** Update the README, crate docs, getting-started, reactivity, layout, accessibility, headless testing, localization, WASM and benchmark guides. Migrate every shipped example and catalog snippet. Document custom widget semantics, styles, ownership, test IDs, query failures, snapshot updates and worker channels.
 - [x] **V06** Publish a concise 0.3.4 → 0.4.0 migration guide with before/after examples for renamed widgets, modifiers, handlers, derives, sizing, scroll axes, signal lifetime/threading, keyed selection, checkable trees, removed stylesheets, renderer changes and the harness. Compile representative migrated consumer projects.
-- [ ] **V07** Verify the final asset and package inventory. Include license attribution for fonts and fixtures, keep local review files and temporary captures out of published crates, and check optional dependencies remain optional. Verify release notes, workspace versions, internal dependency constraints and documentation all say 0.4.0. Exclude the non-publishable WASM demo from the package list.
-- [ ] **V08** Review all outstanding boxes and recorded exceptions, inspect the final diff and run package checks in dependency order. Record final revision, test evidence, performance results and known limitations. Prepare the single stable 0.4.0 release. Treat external publication, pushes and tags separately from local verification.
+- [x] **V07** Verify the final asset and package inventory. Include license attribution for fonts and fixtures, keep local review files and temporary captures out of published crates, and check optional dependencies remain optional. Verify release notes, workspace versions, internal dependency constraints and documentation all say 0.4.0. Exclude the non-publishable WASM demo from the package list.
+- [x] **V08** Review all outstanding boxes and recorded exceptions, inspect the final diff and run package checks in dependency order. Record final revision, test evidence, performance results and known limitations. Prepare the single stable 0.4.0 release. Treat external publication, pushes and tags separately from local verification.
 
 **Scope boundary.** The merged plan includes typed worker delivery, semantic dumps and test diagnostics. A full JSX-like language, runtime-managed async resources, breakpoint DSL, live F12 editor and interaction-to-test recorder remain outside the two requested releases. They are not prerequisites for either release.
