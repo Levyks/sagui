@@ -229,10 +229,10 @@ pub mod prelude {
         )
     ))]
     pub use crate::AppRunExt as _;
+    pub use sagui_widgets::ScrollBehavior;
     pub use sagui_widgets::{DateRangePicker, date_range_picker};
     pub use sagui_widgets::{DateValue, SimpleTime};
     pub use sagui_widgets::{TimeInput, time_input};
-    pub use sagui_widgets::ScrollBehavior;
     #[cfg(feature = "winit")]
     pub use sagui_winit::RenderBackend;
     #[cfg(all(feature = "winit", feature = "dialogs", not(target_arch = "wasm32")))]
