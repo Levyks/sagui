@@ -122,3 +122,74 @@ mod locate {
         ui.by_role(Role::GridCell).name("Ada").expect_visible();
     }
 }
+
+/// docs/popups.md
+mod popups {
+    use sagui::prelude::*;
+
+    fn help() -> impl View {
+        let open = signal(false);
+        popup(
+            open,
+            button("Help").on_click(move || open.set(true)),
+            || card(text("Press F1 for the manual.")),
+        )
+        .placement(PopupPlacement::Top)
+    }
+
+    fn sizes(chosen: RwSignal<&'static str>) -> impl View {
+        button(move || format!("Size: {}", chosen.get())).on_click_with(move |cx| {
+            let choice = move |name: &'static str| {
+                button(name).on_click_with(move |cx| {
+                    chosen.set(name);
+                    cx.choose_popup();
+                })
+            };
+            cx.popup(card(col![choice("Small"), choice("Large")]))
+                .side(Side::Bottom)
+                .focus(PopupFocus::MoveInside)
+                .open();
+        })
+    }
+
+    fn suggestions(query: RwSignal<String>, row: RwSignal<usize>) -> impl View {
+        popup(signal(false), text_box(query), || text("Suggestions")).on_key(move |_, key, _| {
+            match key {
+                Key::Down => {
+                    row.update(|r| *r += 1);
+                    true
+                }
+                Key::Up => {
+                    row.update(|r| *r = r.saturating_sub(1));
+                    true
+                }
+                _ => false,
+            }
+        })
+    }
+
+    fn rename(open: RwSignal<bool>, name: RwSignal<String>, dirty: RwSignal<bool>) -> impl View {
+        dialog(open, move || {
+            col![
+                text_box(name),
+                button("Save").primary().on_click(move || open.set(false)),
+            ]
+        })
+        .title("Rename")
+        .default_action(move |_| open.set(false))
+        .cancel(move |_| name.set(String::new()))
+        .on_close_request(move || !dirty.get())
+    }
+
+    #[test]
+    fn popup_examples_build() {
+        let text = signal(String::new());
+        let off = signal(false);
+        let _ui = sagui::headless::TestApp::new(col![
+            help(),
+            sizes(signal("Small")),
+            suggestions(text, signal(0)),
+            rename(off, text, off),
+        ]);
+    }
+}

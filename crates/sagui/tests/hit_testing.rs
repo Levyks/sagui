@@ -224,6 +224,9 @@ fn a_press_on_empty_space_of_a_popup_keeps_it_open() {
     let mut ui = app(move || popup(open, button("Anchor"), || col![text("in")].size(200, 100)));
     ui.pump_frame();
     assert!(ui.has_open_popups());
-    ui.click_at(Point::new(150., 100.));
+    // The anchor fills the window, so the popup sits over its lower part. Press the
+    // empty space beside the text.
+    let text = ui.by_text("in").bounds();
+    ui.click_at(Point::new(150., text.y0 + 50.));
     assert!(ui.has_open_popups());
 }

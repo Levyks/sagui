@@ -56,6 +56,11 @@ name = "counter"
 required-features = ["winit"]
 
 [[example]]
+name = "custom_picker"
+required-features = ["winit"]
+test = true
+
+[[example]]
 name = "custom_chrome"
 required-features = ["winit"]
 
