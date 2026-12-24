@@ -456,6 +456,8 @@ pub struct AppConfig {
     pub theme: ThemeSource,
     /// Forces light or dark on a `theme` that is not live.
     pub theme_mode: ThemeMode,
+    /// `None` follows the system's reduced-motion setting.
+    pub reduced_motion: Option<bool>,
     pub localization: Option<crate::localization::Localization>,
     pub localization_signal: Option<crate::reactive::ReadSignal<crate::localization::Localization>>,
     pub maximized_signal: Option<RwSignal<bool>>,
@@ -499,6 +501,7 @@ impl Default for AppConfig {
             background: None,
             theme: ThemeSource::Fixed(Theme::indigo()),
             theme_mode: ThemeMode::System,
+            reduced_motion: None,
             localization: None,
             localization_signal: None,
             maximized_signal: None,

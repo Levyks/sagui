@@ -36,6 +36,7 @@ pub fn drop_down_button(label: impl IntoTextSource, items: Vec<MenuItem>) -> Dro
 impl DropDownButton {}
 
 struct DropDownButtonWidget {
+    fade: crate::button::Fade,
     label_source: TextSource,
     label: String,
     items: Vec<MenuItem>,
@@ -54,6 +55,7 @@ impl View for DropDownButton {
         let id = {
             tree.insert_widget(
                 DropDownButtonWidget {
+                    fade: Default::default(),
                     label_source: self.label,
                     label: String::new(),
                     items: self.items,
@@ -103,7 +105,7 @@ impl Widget for DropDownButtonWidget {
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
-        let style = neutral(&theme, state);
+        let style = self.fade.style(cx, state, &|s| neutral(&theme, s));
         crate::button::paint_surface(cx, bounds, &style);
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
             crate::chrome::focus_ring(cx, bounds, theme.button.radius);

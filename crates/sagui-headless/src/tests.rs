@@ -1443,8 +1443,10 @@ fn toggle_switch_animates_smoothly_with_virtual_clock() {
     let on = RwSignal::new(false);
     let mut toggle_id = NodeId::default();
 
-    let mut app = TestHarness::new(toggle_switch("Animated", on).capture_id(&mut toggle_id))
-        .with_size(240.0, 60.0);
+    let mut app = TestHarness::builder()
+        .size(240, 60)
+        .reduced_motion(false)
+        .mount(|| toggle_switch("Animated", on).capture_id(&mut toggle_id));
 
     let knob_x = |app: &TestHarness| -> f64 {
         // The knob is the only circle the switch fills.

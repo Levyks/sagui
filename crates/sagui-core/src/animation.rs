@@ -5,6 +5,8 @@
 
 use crate::color::Color;
 use crate::geometry::{Point, Rect, Size};
+use crate::render::PaintCx;
+use std::cell::Cell;
 use web_time::Duration;
 
 /// Linear interpolation trait (equivalent to MewUI's `Lerp` / `TypeLerp`).
@@ -263,5 +265,62 @@ impl AnimatedValue {
     #[inline]
     pub fn is_active(&self) -> bool {
         self.active
+    }
+}
+
+/// A value of a widget that moves to where it should be instead of jumping: a
+/// hover fade, a switch thumb, an underline. Keep one in the widget and ask it
+/// for the value while painting. Nothing runs outside painting, so a widget
+/// that is removed or hidden leaves nothing behind, and with reduced motion the
+/// value is always the target.
+#[derive(Debug, Default)]
+pub struct Transition {
+    /// What the value belongs to. `None` before the first paint.
+    key: Cell<Option<u32>>,
+    from: Cell<f64>,
+    shown: Cell<f64>,
+    /// When the movement under way started. `None` at rest.
+    since: Cell<Option<Duration>>,
+}
+
+impl Transition {
+    /// The value to paint. A new `key` (the selected tab, or whether a switch
+    /// is on) starts a movement from the value last shown to `target`, so an
+    /// interrupted one continues from where it was. While the key stays the
+    /// same the value follows `target`, so a resize does not animate. The first
+    /// call returns `target`.
+    pub fn toward(&self, cx: &mut PaintCx<'_>, key: u32, target: f64, duration: Duration) -> f64 {
+        let before = self.key.replace(Some(key));
+        // A first value has nowhere to move from.
+        if before.is_some_and(|before| before != key) {
+            self.from.set(self.shown.get());
+            self.since.set(Some(cx.now()));
+        }
+        let mut value = target;
+        if let Some(since) = self.since.get() {
+            let t = if self.from.get() == target {
+                1.0
+            } else {
+                cx.progress(since, duration)
+            };
+            if t < 1.0 {
+                value = self.from.get().lerp(&target, Easing::EaseOutCubic.apply(t));
+            } else {
+                self.since.set(None);
+            }
+        }
+        self.shown.set(value);
+        value
+    }
+
+    /// The strength of a hover or press look, from 0 to 1: full as soon as
+    /// `on` is true, and fading out over the theme's `motion.fade` afterwards.
+    pub fn highlight(&self, cx: &mut PaintCx<'_>, on: bool) -> f64 {
+        let duration = if on {
+            Duration::ZERO
+        } else {
+            cx.theme().motion.fade
+        };
+        self.toward(cx, u32::from(on), f64::from(u8::from(on)), duration)
     }
 }

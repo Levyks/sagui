@@ -45,6 +45,7 @@ struct ExpanderWidget {
     expanded: RwSignal<bool>,
     cached_expanded: bool,
     header_height: f64,
+    turn: sagui_core::animation::Transition,
     padding_prop: Option<ReactiveProp<Insets>>,
     padding: Insets,
     hovered_header: bool,
@@ -68,6 +69,7 @@ impl<C: View> View for Expander<C> {
                     expanded: self.expanded,
                     cached_expanded: false,
                     header_height: 0.0,
+                    turn: Default::default(),
                     padding_prop: self.padding,
                     padding: Insets::ZERO,
                     hovered_header: false,
@@ -205,12 +207,13 @@ impl Widget for ExpanderWidget {
         let mid = bounds.y0 + self.header_height * 0.5;
         let icon = f64::from(theme.metrics.icon_size);
         let x = bounds.x0 + f64::from(theme.row.padding_x);
-        crate::icons::disclosure(
+        let open = self.turn.toward(
             cx,
-            Point::new(x + icon * 0.5, mid),
-            self.cached_expanded,
-            quiet,
+            u32::from(self.cached_expanded),
+            f64::from(u8::from(self.cached_expanded)),
+            theme.motion.slide,
         );
+        crate::icons::disclosure_turning(cx, Point::new(x + icon * 0.5, mid), open, quiet);
         chrome::text(
             cx,
             self.header.clone(),
