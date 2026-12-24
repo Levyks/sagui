@@ -199,4 +199,4 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo
-      - run: cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo --no-default-features --features canvas
+      - run: cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo --no-default-features --features sw
