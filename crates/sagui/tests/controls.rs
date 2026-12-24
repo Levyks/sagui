@@ -631,3 +631,158 @@ fn a_range_slider_is_touched_when_focus_leaves_a_handle() {
     key(&mut ui, Key::Tab);
     assert!(ui.drawn_texts().iter().any(|t| t.contains("wider")));
 }
+
+#[test]
+fn a_stretched_slider_and_range_slider_use_the_whole_width() {
+    let value = signal(0.0);
+    let span = signal((0.0, 100.0));
+    let mut ui = TestApp::builder().size(640, 200).mount(|| {
+        col![
+            slider(value, 0.0, 100.0)
+                .accessible_label("Volume")
+                .fill_width(),
+            range_slider(span, 0.0, 100.0).fill_width(),
+        ]
+        .width(600.0)
+    });
+    let one = ui.by_role(Role::Slider).name("Volume").bounds();
+    assert_eq!(one.width(), 600.0);
+    ui.click_at(sagui::core::geometry::Point::new(
+        one.x0 + 300.0,
+        one.center().y,
+    ));
+    assert!((value.get() - 50.0).abs() <= 1.0, "{}", value.get());
+    let high = ui.by_role(Role::Slider).name("Maximum").bounds();
+    assert!(high.x1 > 599.0, "{high:?}");
+}
+
+/// Gives monospace text a baseline 3 DIPs higher in its box than other text.
+struct TwoBaselines;
+
+impl sagui::core::render::TextMeasurer for TwoBaselines {
+    fn measure_text(&self, text: &str, size: f64) -> sagui::core::geometry::Size {
+        sagui::core::geometry::Size::new(text.len() as f64 * size * 0.5, size * 1.25)
+    }
+
+    fn baseline(&self, size: f64, font: &sagui::core::style::FontSpec) -> Option<f64> {
+        let mono = font.family == sagui::core::style::FontFamily::Monospace;
+        Some(size - if mono { 3.0 } else { 0.0 })
+    }
+}
+
+#[test]
+fn markup_runs_share_one_baseline() {
+    let ui = TestApp::builder()
+        .text_measurer(TwoBaselines)
+        .mount(|| markup_text_block(vec![Run::new("text "), Run::new("code").monospace()]));
+    let top = |wanted: &str| {
+        ui.commands()
+            .iter()
+            .find_map(|c| match c {
+                RenderCommand::DrawText { text, origin, .. } if text == wanted => Some(origin.y),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(top("code") - top("text "), 3.0);
+}
+
+#[test]
+fn layers_place_each_child_by_its_alignment() {
+    let mut ui = TestApp::builder().size(300, 200).mount(|| {
+        col![stack![
+            button("Below").size(200.0, 100.0),
+            button("Middle")
+                .h_align(Alignment::Center)
+                .v_align(Alignment::Center),
+            button("Corner")
+                .h_align(Alignment::End)
+                .v_align(Alignment::End),
+            button("Full"),
+        ]]
+        .align(Alignment::Start)
+    });
+    let below = ui.button("Below").bounds();
+    let middle = ui.button("Middle").bounds();
+    let corner = ui.button("Corner").bounds();
+    assert!(
+        middle.width() < 100.0 && middle.height() < 50.0,
+        "{middle:?}"
+    );
+    assert!(
+        (middle.center().x - below.center().x).abs() < 1.0,
+        "{middle:?}"
+    );
+    assert!(
+        (middle.center().y - below.center().y).abs() < 1.0,
+        "{middle:?}"
+    );
+    assert_eq!((corner.x1, corner.y1), (below.x1, below.y1));
+    assert_eq!(ui.button("Full").bounds(), below);
+}
+
+#[test]
+fn a_file_dialog_fits_360_dips_on_its_own_and_in_a_dialog() {
+    let view = || {
+        file_dialog_view(
+            "Open a file",
+            signal("C:/projects".to_owned()),
+            signal(vec!["licence.txt".to_owned()]),
+            signal(None),
+            |_, _| {},
+            |_| {},
+        )
+    };
+    let mut alone = TestApp::builder()
+        .size(360, 480)
+        .mount(move || col![view()]);
+    alone.expect_no_overflow();
+    assert!(alone.button("Open").bounds().x1 <= 360.0);
+    let open = signal(true);
+    let mut inside = TestApp::builder()
+        .size(360, 480)
+        .mount(move || col![dialog(open, view)]);
+    inside.expect_no_overflow();
+    assert!(inside.button("Open").bounds().x1 <= 360.0);
+}
+
+#[test]
+fn every_view_takes_one_sided_limits_and_forms_and_tabs_take_padding() {
+    let page = signal(0);
+    let mut ui = TestApp::builder().size(600, 500).mount(move || {
+        col![
+            button("Wide").min_width(200.0),
+            button("A rather long label that would be wider").max_width(120.0),
+            button("Tall").min_height(60.0),
+            col![button("Short")].max_height(20.0).test_id("short"),
+            form![button("In a form").test_id("in-form")]
+                .padding(Insets::new(24.0, 8.0, 24.0, 8.0))
+                .test_id("form"),
+            tab_control(page, vec![tab_item("Tab", button("On the page"))])
+                .padding(Insets::uniform(16.0))
+                .test_id("tabs"),
+        ]
+        .align(Alignment::Start)
+    });
+    assert_eq!(ui.button("Wide").bounds().width(), 200.0);
+    let long = ui
+        .button("A rather long label that would be wider")
+        .bounds();
+    assert_eq!(long.width(), 120.0);
+    assert_eq!(ui.button("Tall").bounds().height(), 60.0);
+    assert_eq!(ui.by_test_id("short").bounds().height(), 20.0);
+    let (outer, inner) = (
+        ui.by_test_id("form").bounds(),
+        ui.by_test_id("in-form").bounds(),
+    );
+    assert_eq!((inner.x0 - outer.x0, inner.y0 - outer.y0), (24.0, 8.0));
+    assert_eq!(outer.y1 - inner.y1, 8.0);
+    let tabs = ui.by_test_id("tabs").bounds();
+    let tab = ui.by_role(Role::Tab).name("Tab").bounds();
+    assert!(
+        tab.x0 >= tabs.x0 + 16.0 && tab.y0 >= tabs.y0 + 16.0,
+        "{tab:?}"
+    );
+    let on = ui.button("On the page").bounds();
+    assert!(on.x0 >= tabs.x0 + 16.0 && on.y1 <= tabs.y1 - 16.0, "{on:?}");
+}

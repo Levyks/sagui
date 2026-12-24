@@ -210,6 +210,7 @@ pub mod prelude {
     pub use sagui_widgets::{List, list};
     pub use sagui_widgets::{ScrollHandle, scroll_handle};
     pub use sagui_widgets::{Skeleton, skeleton, skeleton_text};
+    pub use sagui_widgets::{TabDrag, TabLink, TabMove, tab_link};
     pub use sagui_widgets::{TextHandle, text_handle};
     pub use sagui_widgets::{ToastId, ToastRef, Toasts, toasts};
     pub use sagui_widgets::{VirtualGrid, VirtualList, virtual_grid, virtual_list};

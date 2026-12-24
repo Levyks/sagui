@@ -23,7 +23,7 @@ async function chrome({deviceScaleFactor, width, height, preload}) {
     const page = await browser.newPage({deviceScaleFactor, viewport: {width, height}, reducedMotion: 'reduce'});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') console.log('console:', m.text()); });
+    page.on('console', m => { if (!m.text().includes('willReadFrequently') && m.type() === 'error' || m.type() === 'warning') console.log('console:', m.text()); });
     if (preload) await page.addInitScript(preload);
     const cdp = await page.context().newCDPSession(page);
     // One key per code point: playwright inserts text outside the keyboard layout
@@ -55,7 +55,7 @@ async function firefox({deviceScaleFactor, width, height, preload}) {
     const profile = resolve('target/ff-profile');
     await rm(profile, {recursive: true, force: true});
     await mkdir(profile, {recursive: true});
-    await writeFile(resolve(profile, 'user.js'), 'user_pref("ui.prefersReducedMotion", 1);\nuser_pref("ui.systemUsesDarkTheme", 0);\n');
+    await writeFile(resolve(profile, 'user.js'), 'user_pref("ui.prefersReducedMotion", 1);\nuser_pref("ui.systemUsesDarkTheme", 0);\nuser_pref("privacy.reduceTimerPrecision", false);\n');
     const child = spawn(process.env.FIREFOX || 'C:/Program Files/Mozilla Firefox/firefox.exe',
         ['-headless', '-no-remote', '-profile', profile, '--remote-debugging-port', '0']);
     const endpoint = await new Promise((done, fail) => {

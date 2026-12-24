@@ -30,8 +30,33 @@ macro_rules! common_height {
         }
     };
 }
+/// A limit on one side of a view, as a method of its builder.
+macro_rules! common_limit {
+    ($($name:ident)*) => {$(
+        #[doc = concat!("Sets `", stringify!($name), "`, in DIPs, of the view's outer size.")]
+        pub fn $name(mut self, value: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::$name((), value));
+            self
+        }
+    )*};
+}
 macro_rules! common_modifiers {
     () => {
+        common_limit!(min_width max_height);
+        common_modifiers!(without min_width max_height);
+    };
+    // For a builder whose own `min_width` or `max_height` means something else.
+    (without min_width) => {
+        common_limit!(max_height);
+        common_modifiers!(without min_width max_height);
+    };
+    (without max_height) => {
+        common_limit!(min_width);
+        common_modifiers!(without min_width max_height);
+    };
+    (without min_width max_height) => {
+        common_limit!(max_width min_height);
         pub fn visible(mut self, value: impl sagui_core::reactive::IntoReactive<bool>) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::visible((), value));
@@ -439,6 +464,7 @@ pub use stack::{Orientation, StackPanel, hstack, layers, spacer, vstack};
 pub use syntax::{Language, LineState, Token, TokenKind, token_color};
 pub use table::{CellEditor, Column, Table, TableSelection, TableState, table, table_state};
 pub use tabs::{TabControl, TabItem, TabPlacement, tab_control, tab_factory_item, tab_item};
+pub use tabs::{TabDrag, TabLink, TabMove, tab_link};
 pub use textbox::{TextBox, text_box};
 pub use timeinput::{TimeInput, time_input};
 pub use toast::{ToastId, ToastRef, Toasts, toasts};

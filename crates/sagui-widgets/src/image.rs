@@ -205,6 +205,78 @@ struct ImageWidget {
     fit: ImageFit,
     border: bool,
     layout_changed: bool,
+    /// The pixels of a bordered image, rounded off like its border.
+    rounded: Option<ImageData>,
+}
+
+impl ImageWidget {
+    /// Where the pixels go in `bounds`.
+    fn dest(&self, bounds: Rect) -> Rect {
+        let (bw, bh) = (bounds.width().max(1.0), bounds.height().max(1.0));
+        let (img_w, img_h) = (f64::from(self.data.width), f64::from(self.data.height));
+        let scale = match self.fit {
+            ImageFit::Fill => return bounds,
+            ImageFit::Contain => (bw / img_w).min(bh / img_h),
+            ImageFit::Cover => (bw / img_w).max(bh / img_h),
+        };
+        let (w, h) = (img_w * scale, img_h * scale);
+        let (x, y) = (bounds.x0 + (bw - w) * 0.5, bounds.y0 + (bh - h) * 0.5);
+        Rect::new(x, y, x + w, y + h)
+    }
+}
+
+/// `image` resampled to the device pixels it covers in `dest`, clear outside
+/// `frame` with its corners rounded. Renderers clip only to rectangles, so the
+/// corners are cut from the pixels.
+fn round_off(
+    image: &ImageData,
+    dest: Rect,
+    frame: Rect,
+    radius: f64,
+    dpi: f64,
+) -> Option<ImageData> {
+    let source = image.pixels()?;
+    let (sw, sh) = (image.width as usize, image.height as usize);
+    let width = (dest.width() * dpi).round() as u32;
+    let height = (dest.height() * dpi).round() as u32;
+    let len = ImageData::byte_len(width, height)?;
+    if len == 0 || sw == 0 || sh == 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(len);
+    let radius = radius.min(frame.width() * 0.5).min(frame.height() * 0.5);
+    // Source column or row under a device pixel, and the share of the next one.
+    let sample = |at: u32, of: u32, size: usize| {
+        let pos = ((f64::from(at) + 0.5) * size as f64 / f64::from(of) - 0.5).max(0.0);
+        let low = (pos as usize).min(size - 1);
+        (low, (low + 1).min(size - 1), pos - low as f64)
+    };
+    for y in 0..height {
+        let (y0, y1, fy) = sample(y, height, sh);
+        for x in 0..width {
+            let (x0, x1, fx) = sample(x, width, sw);
+            let at = |col: usize, row: usize, channel: usize| {
+                f64::from(source[(row * sw + col) * 4 + channel])
+            };
+            let px = dest.x0 + (f64::from(x) + 0.5) / dpi;
+            let py = dest.y0 + (f64::from(y) + 0.5) / dpi;
+            // Distance outside the rounded rectangle, in device pixels.
+            let dx = (frame.x0 + radius - px).max(px - (frame.x1 - radius));
+            let dy = (frame.y0 + radius - py).max(py - (frame.y1 - radius));
+            let outside = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - radius;
+            let cover = (0.5 - outside * dpi).clamp(0.0, 1.0);
+            for channel in 0..4 {
+                let top = at(x0, y0, channel) * (1.0 - fx) + at(x1, y0, channel) * fx;
+                let bottom = at(x0, y1, channel) * (1.0 - fx) + at(x1, y1, channel) * fx;
+                let mut value = top * (1.0 - fy) + bottom * fy;
+                if channel == 3 {
+                    value *= cover;
+                }
+                out.push(value.round() as u8);
+            }
+        }
+    }
+    Some(ImageData::from_rgba(width, height, out))
 }
 
 impl Image {
@@ -225,6 +297,7 @@ impl View for Image {
                     fit: ImageFit::Contain,
                     border: false,
                     layout_changed: false,
+                    rounded: None,
                 },
                 SmallVec::new(),
             )
@@ -247,10 +320,10 @@ impl Widget for ImageWidget {
             let data_changed = self.source.data.update(&mut self.data);
             self.layout_changed = data_changed
                 | self.source.width.update(&mut self.width)
-                | self.source.height.update(&mut self.height);
-            self.layout_changed
+                | self.source.height.update(&mut self.height)
                 | self.source.fit.update(&mut self.fit)
-                | self.source.border.update(&mut self.border)
+                | self.source.border.update(&mut self.border);
+            self.layout_changed
         })
     }
 
@@ -271,37 +344,25 @@ impl Widget for ImageWidget {
         Size::new(w, h)
     }
 
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, _children: &[NodeId], bounds: Rect) {
+        let radius = f64::from(cx.theme().metrics.radius);
+        self.rounded = if self.border && self.data.width > 0 && self.data.height > 0 {
+            let dest = self.dest(bounds);
+            round_off(&self.data, dest, bounds, radius, cx.dpi_scale())
+        } else {
+            None
+        };
+    }
+
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         if self.data.width == 0 || self.data.height == 0 {
             return;
         }
-        let img_w = self.data.width as f64;
-        let img_h = self.data.height as f64;
-        let bw = bounds.width().max(1.0);
-        let bh = bounds.height().max(1.0);
-
-        let dest = match self.fit {
-            ImageFit::Fill => bounds,
-            ImageFit::Contain => {
-                let scale = (bw / img_w).min(bh / img_h);
-                let dw = img_w * scale;
-                let dh = img_h * scale;
-                let dx = bounds.x0 + (bw - dw) * 0.5;
-                let dy = bounds.y0 + (bh - dh) * 0.5;
-                Rect::new(dx, dy, dx + dw, dy + dh)
-            }
-            ImageFit::Cover => {
-                let scale = (bw / img_w).max(bh / img_h);
-                let dw = img_w * scale;
-                let dh = img_h * scale;
-                let dx = bounds.x0 + (bw - dw) * 0.5;
-                let dy = bounds.y0 + (bh - dh) * 0.5;
-                Rect::new(dx, dy, dx + dw, dy + dh)
-            }
-        };
+        let dest = self.dest(bounds);
+        let pixels = self.rounded.as_ref().unwrap_or(&self.data);
 
         cx.with_clip(bounds, |cx| {
-            cx.draw_image(dest, self.data.clone());
+            cx.draw_image(dest, pixels.clone());
         });
 
         if self.border {

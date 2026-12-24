@@ -223,7 +223,7 @@ struct PopupWidget<C> {
 }
 
 impl<A: View, C: View + 'static> Popup<A, C> {
-    common_modifiers!();
+    common_modifiers!(without max_height);
     common_height!();
     common_width!();
     common_size!();

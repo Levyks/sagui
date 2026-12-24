@@ -128,11 +128,7 @@ fn actions(toasts: Toasts, search: RwSignal<bool>) -> impl View {
             line![
                 toggle_button("Bold", bold),
                 toggle_button("Italic", italic),
-                button_group((
-                    button("Cut").quiet(),
-                    button("Copy").quiet(),
-                    button("Paste").quiet()
-                )),
+                button_group((button("Cut"), button("Copy"), button("Paste"))),
             ]
         ),
         section(
@@ -888,6 +884,7 @@ fn sample_image() -> ImageData {
 }
 
 fn drawing() -> impl View {
+    let inspect = signal(false);
     let roles = col![
         section(
             "Text roles",
@@ -984,15 +981,23 @@ fn drawing() -> impl View {
             })]
         ),
         section(
-            "Canvas, placed by hand",
-            card(
-                canvas(vec![
-                    badge("at 0, 0").canvas_pos(0.0, 0.0),
-                    badge("at 96, 24").accent().canvas_pos(96.0, 24.0),
-                    badge("bottom right").canvas_right(0.0).bottom(0.0),
-                ])
-                .size(320.0, 64.0)
-            )
+            "Canvas, placed by hand, under the developer overlay",
+            col![
+                toggle_switch("Show the frame rate and widget count", inspect),
+                dev_tools_overlay(
+                    inspect,
+                    card(
+                        canvas(vec![
+                            badge("at 0, 0").canvas_pos(0.0, 0.0),
+                            badge("at 96, 24").accent().canvas_pos(96.0, 24.0),
+                            badge("bottom right").canvas_right(0.0).bottom(0.0),
+                        ])
+                        .size(320.0, 64.0)
+                    )
+                ),
+            ]
+            .gap(8)
+            .stretch()
         ),
         section(
             "Image and viewbox",
