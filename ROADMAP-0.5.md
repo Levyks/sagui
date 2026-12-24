@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 99/126 tasks. 0.4.1: 16/16, 0.5.0: 83/110 |
-| Next action | Tree and date follow-ups, then reordering, transitions, removing the old controls and the size work. |
-| Last verified task | V05 |
+| Progress | 104/127 tasks. 0.4.1: 16/16, 0.5.0: 88/111 |
+| Next action | V13, M02, M05, M07 and M08, I04, I09, N05 and the size work. |
+| Last verified task | I10 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -53,6 +53,8 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24 / 0.5.0 | O01 O02 O03 O04 O06 O07 O08 O09 O12 O13 E02 | tests/select.rs, guides.rs selects module, examples/select.rs. 719 tests pass on 3386bd1. Most tests were written after the code. | Held open: O05 paste test, O10 compiled async example, O11 unique keys across pages, O14 keystroke time and guides still using combo_box. Opening a select must highlight the chosen item. |
 | 2026-12-24 / 0.5.0 | T02 T10 T17 T18 | tests/table.rs, 728 tests pass on 91c2107. 100,000 rows x 50 columns, release, headless without real text: open 2.2-2.4 ms, sort 8.1-8.6 ms, scroll frame 0.12 ms, select 0.09 ms, change one item 2.7-3.8 ms. | T13 stays open for a date column, once the date types are merged. A first commit of this merge (c8720aa) held conflict markers; it was removed before anyone used it. |
 | 2026-12-24 / 0.5.0 | C09 V05 | tests/checkable_tree.rs, tests/list.rs, tests/table.rs, tests/scroll_handle.rs. 731 tests pass on 410c9be. Connector lines end 4 DIP before the check box, icon or label, tested. | A second tree over another type adds 142 KB (was 263). The new tree is slower than the old one at 100,000 rows (build 21.3 -> 28.7 ms, check 3.9 -> 6.1 ms): being profiled. |
+| 2026-12-24 / 0.5.0 | V12 | tests/motion.rs (8, seen failing against broken versions). 739 tests pass on a65916e. About 4.6 KB; a test proves an idle window does no work. | Reduced motion is read on Windows and web; macOS in progress; Linux needs the app to set it. Not yet watched in a real window. |
+| 2026-12-24 / 0.5.0 | V06 I07 I08 I10 | tests/dates.rs, tests/field_focus.rs, tests/controls.rs, tests/inputs.rs. 770 tests pass on 533163f. | I09 stays open: the conversion for a common date crate is only a recipe in the docs. V13 (animated opening) added at the author's request. |
 
 ## Decisions already made
 
@@ -225,13 +227,14 @@ Build this once, before `select` and the table. Prove it with one small list bef
 - [x] **V03** Inputs: `field` border, soft focus ring, error state, Semibold label and the new gaps. Windows gets the stronger bottom edge.
 - [x] **V04** Cards, group boxes, separators, splitters, expanders and scrollbars with the quiet `hairline`.
 - [x] **V05** Tree, list and table rows: soft selection with rounded corners, a separate look when unfocused, optional tree lines, and dividers between top-level groups.
-- [ ] **V06** Menus, tooltips, popups, calendar and dialogs with the shared floating surface and shadow.
+- [x] **V06** Menus, tooltips, popups, calendar and dialogs with the shared floating surface and shadow.
 - [x] **V07** Tabs and navigation: underline, optional icon and badge, and the pill and card variants.
 - [x] **V08** Add `badge` with neutral, accent, success, warning and danger. Add the count pill used in the tree mockup.
 - [x] **V09** Rebuild toasts: a queue, levels, an action button, a timeout that pauses on hover, and announcements for screen readers.
 - [x] **V10** Add an optional `sagui-icons` crate: constants with 16 DIP stroke paths from a permissively licensed set, no SVG parser and no lookup table by name. Prove that unused icons are not in the binary. Icons follow text colour.
 - [x] **V11** Accept vector icons where only text is accepted today: buttons, menu items, navigation, tabs and actions.
-- [ ] **V12** Add short transitions for hover, press, switch and tab changes through one shared helper. Respect the system's reduced-motion setting. Record that an idle window still does no work.
+- [x] **V12** Add short transitions for hover, press, switch and tab changes through one shared helper. Respect the system's reduced-motion setting. Record that an idle window still does no work.
+- [ ] **V13** Slide sections open and closed in the expander, navigation pane, tree and list groups, in about 150 ms with the arrow turning. Table groups and details turn the arrow only. The final layout applies at once, only visible rows are drawn, and it is skipped for expand all, search, fast keyboard use, restored state and reduced motion. Asked for by the author on 2026-12-24.
 
 ### Select
 
@@ -283,10 +286,10 @@ select_remote(|c: &Customer| c.id, |query, reply| {
 - [ ] **I04** Add `.suggestions(…)` to `text_input`, using the same engine and remote contract as `select`. The text stays free.
 - [x] **I05** Make `number_input` accept integers and an empty value, with no limits by default. Add prefix, suffix and thousands separators from the locale.
 - [x] **I06** Let the multiline input grow between a minimum and maximum number of lines, and add `.max_length`.
-- [ ] **I07** Make the calendar work with the keyboard: arrows, Page Up and Down, Home, End, Enter and Escape. It has no key handling today.
-- [ ] **I08** Make `date_picker` accept a binding, an empty value, limits and disabled dates. Let the user type a date in the locale's format. Join forms.
+- [x] **I07** Make the calendar work with the keyboard: arrows, Page Up and Down, Home, End, Enter and Escape. It has no key handling today.
+- [x] **I08** Make `date_picker` accept a binding, an empty value, limits and disabled dates. Let the user type a date in the locale's format. Join forms.
 - [ ] **I09** Add date ranges and a time input. Keep the date type free of dependencies, with an optional conversion for a common date crate.
-- [ ] **I10** Make every value control accept `Bind`, `.on_change`, label, hint and error, and join forms: radio, switch, toggle button, segmented, slider and color picker.
+- [x] **I10** Make every value control accept `Bind`, `.on_change`, label, hint and error, and join forms: radio, switch, toggle button, segmented, slider and color picker.
 - [x] **I11** Add a typed `radio_group` and typed segments, built from items like `select`. Arrow keys move the choice and Tab enters the group once.
 - [x] **I12** Add a slider with two handles, and value labels.
 - [x] **I13** Open the form contract so custom controls can join a form with public API only. Let a form find controls that are mounted later.

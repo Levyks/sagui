@@ -57,6 +57,11 @@ impl TestBuilder {
         self.tree.set_redact_secrets(enabled);
         self
     }
+    /// Fixes the date that calendars and date fields take for today.
+    pub fn today(mut self, year: i32, month: u8, day: u8) -> Self {
+        self.tree.set_today_source(move || (year, month, day));
+        self
+    }
     pub fn clipboard(mut self, text: &str) -> Self {
         self.tree.clipboard_mut().set_text(text);
         self

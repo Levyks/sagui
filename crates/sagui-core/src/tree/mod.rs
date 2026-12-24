@@ -638,6 +638,13 @@ pub trait Widget: 'static {
     fn tick(&mut self, _now: web_time::Duration) -> (bool, bool) {
         (false, false)
     }
+
+    /// Focus moved to something that is neither this widget, one of its
+    /// descendants, nor in a popup opened by any of them. Unlike
+    /// [`Event::FocusLost`], it does not come while the widget's own popup or
+    /// inner button has the focus, and it does come when focus later leaves
+    /// from there.
+    fn focus_left(&mut self, _cx: &mut Cx<'_>) {}
 }
 
 /// Builder trait for constructing UI trees with fluent Rust code.
@@ -772,6 +779,8 @@ pub struct UiTree {
     #[cfg(feature = "a11y")]
     announcement: Option<(u32, String)>,
     focused: Option<NodeId>,
+    /// The focused node and everything that owns it, as of the last focus move.
+    focus_chain: SmallVec<[NodeId; 16]>,
     /// Stack of `(scope_root, previous_focus)` for modal/toolbar focus scopes.
     focus_scopes: Vec<(NodeId, Option<NodeId>)>,
     /// Optional keyboard shortcut map + command router wired into `dispatch_event`.
@@ -797,6 +806,7 @@ pub struct UiTree {
     text_measurer: Box<dyn TextMeasurer>,
     clipboard: Box<dyn Clipboard>,
     dispatcher: Option<UiDispatcher>,
+    today: Option<crate::host::TodaySource>,
     timers: Timers,
     diagnostics: crate::diagnostics::FrameDiagnostics,
 }
@@ -827,6 +837,7 @@ impl UiTree {
         };
         tree.dispatcher = self.dispatcher.clone();
         tree.reduced_motion = self.reduced_motion;
+        tree.today = self.today.clone();
         tree
     }
 
@@ -834,6 +845,13 @@ impl UiTree {
     /// [`ui_dispatcher`](crate::host::ui_dispatcher) works while mounting.
     pub fn set_dispatcher(&mut self, dispatcher: UiDispatcher) {
         self.dispatcher = Some(dispatcher);
+    }
+
+    /// Sets where widgets such as calendars read today's date, see
+    /// [`today_source`](crate::host::today_source). Set it before the first view
+    /// is built.
+    pub fn set_today_source(&mut self, today: impl Fn() -> (i32, u8, u8) + 'static) {
+        self.today = Some(std::rc::Rc::new(today));
     }
 
     /// Creates a tree with a live locale before any view is built.
@@ -926,6 +944,7 @@ impl UiTree {
             #[cfg(feature = "a11y")]
             announcement: None,
             focused: None,
+            focus_chain: SmallVec::new(),
             focus_scopes: Vec::new(),
             action_bindings: Vec::new(),
             input_map: crate::command::InputMap::new(),
@@ -949,6 +968,7 @@ impl UiTree {
             text_measurer: Box::new(ApproximateTextMeasurer),
             clipboard: Box::new(MemoryClipboard::new()),
             dispatcher: None,
+            today: None,
             timers: Timers::default(),
             diagnostics: crate::diagnostics::FrameDiagnostics::new(),
         }
@@ -1054,7 +1074,7 @@ impl UiTree {
     fn remove_subtree(&mut self, id: NodeId) {
         self.action_bindings.retain(|(owner, _)| *owner != id);
         if self.focused == Some(id) {
-            self.set_focus(None);
+            self.drop_focus();
         }
         if self.pressed == Some(id) {
             self.cancel_pointer_capture();
@@ -1128,6 +1148,7 @@ impl UiTree {
         let _host = crate::host::enter(crate::host::Host {
             dispatcher: self.dispatcher.clone(),
             timers: self.timers.clone(),
+            today: self.today.clone(),
         });
         let mut scope = ReactiveScope::new();
         let node = scope.run(|| build(self));
@@ -1451,6 +1472,15 @@ impl UiTree {
         self.set_focus_inner(target, false);
     }
 
+    /// Takes focus from a node that can no longer have it. That is not a move
+    /// by the user, so its owners are not told it was left until focus next
+    /// lands somewhere, which may be back where it came from.
+    fn drop_focus(&mut self) {
+        let chain = std::mem::take(&mut self.focus_chain);
+        self.set_focus(None);
+        self.focus_chain = chain;
+    }
+
     fn set_focus_inner(&mut self, target: Option<NodeId>, keyboard_visible: bool) {
         let target = target.filter(|&id| {
             self.nodes
@@ -1468,6 +1498,11 @@ impl UiTree {
             }
             return;
         }
+
+        // Taken before any handler runs, which may move focus again.
+        let chain = target.map_or_else(SmallVec::new, |id| self.owners(id));
+        let mut left = std::mem::replace(&mut self.focus_chain, chain);
+        left.retain(|id| !self.focus_chain.contains(id));
 
         let prev = self.focused.take();
         if let Some(old) = prev {
@@ -1488,7 +1523,32 @@ impl UiTree {
             self.mark_node_paint_dirty(new);
             self.dispatch_direct(new, &Event::FocusGained);
         }
+        for id in left {
+            self.dispatch_focus_left(id);
+        }
         self.needs_paint = true;
+    }
+
+    /// `id`, its ancestors and, past the root of a popup, the widget that
+    /// opened the popup and its ancestors in turn.
+    fn owners(&self, id: NodeId) -> SmallVec<[NodeId; 16]> {
+        let mut chain = SmallVec::new();
+        let mut next = Some(id);
+        while let Some(id) = next {
+            // An owner inside its own popup would go round for ever.
+            if chain.contains(&id) {
+                break;
+            }
+            let Some(node) = self.nodes.get(id) else {
+                break;
+            };
+            chain.push(id);
+            next = node.parent.or_else(|| {
+                let popup = self.overlays.iter().find(|o| o.node == id)?;
+                popup.owner
+            });
+        }
+        chain
     }
 
     /// Shortcuts remain registered only as long as the owner is mounted.
@@ -1571,7 +1631,7 @@ impl UiTree {
             self.dispatch_direct(id, &Event::PointerLeave);
         }
         if self.focused.is_some_and(|id| !self.can_interact(id)) {
-            self.set_focus(None);
+            self.drop_focus();
         }
         self.close_orphaned_popups();
         self.check_tooltip();
