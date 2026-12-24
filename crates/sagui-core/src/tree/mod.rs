@@ -225,6 +225,14 @@ impl<'a> TreeLayoutCx<'a> {
         self.tree.measure_node(child, constraints)
     }
 
+    /// Whether the child contributes to layout, including gaps between siblings.
+    /// A visible child may legitimately measure to zero.
+    pub fn participates(&self, child: NodeId) -> bool {
+        self.tree.nodes.get(child).is_some_and(|node| {
+            node.props.cached_visible && node.widget.as_ref().is_none_or(|w| !w.is_collapsed())
+        })
+    }
+
     pub fn arrange_child(&mut self, child: NodeId, bounds: Rect) {
         self.tree.arrange_node(child, bounds);
     }
@@ -308,6 +316,11 @@ pub trait Widget: 'static {
     /// meant for content beneath them (equivalent to MewUI's `IsHitTestVisible`).
     fn hit_test_visible(&self) -> bool {
         true
+    }
+
+    /// A collapsed control takes no space, including sibling spacing.
+    fn is_collapsed(&self) -> bool {
+        false
     }
 
     /// Returns whether child at `index` is visible for painting, hit-testing, and Tab focus.

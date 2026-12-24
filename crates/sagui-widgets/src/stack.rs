@@ -153,12 +153,17 @@ impl Widget for StackPanelWidget {
         let mut main_axis = 0.0_f64;
         let mut cross_axis = 0.0_f64;
 
-        for (idx, &child) in children.iter().enumerate() {
+        let mut seen = false;
+        for &child in children {
             let size = cx.measure_child(child, child_constraints);
             self.child_sizes.push(size);
-            if idx > 0 {
+            if !cx.participates(child) {
+                continue;
+            }
+            if seen {
                 main_axis += self.spacing;
             }
+            seen = true;
             match self.orientation {
                 Orientation::Vertical => {
                     main_axis += size.height;
@@ -185,6 +190,10 @@ impl Widget for StackPanelWidget {
         let mut y = bounds.y0 + self.padding.y0;
 
         for (idx, &child) in children.iter().enumerate() {
+            if !cx.participates(child) {
+                cx.arrange_child(child, Rect::ZERO);
+                continue;
+            }
             let size = self.child_sizes.get(idx).copied().unwrap_or(Size::ZERO);
             let child_rect = match self.orientation {
                 Orientation::Vertical => {

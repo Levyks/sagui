@@ -58,7 +58,7 @@ impl<C> Border<C> {
     }
 
     pub fn border_width(mut self, width: f64) -> Self {
-        self.border_width = width;
+        self.border_width = width.max(0.0);
         self
     }
 
@@ -102,7 +102,7 @@ impl Widget for BorderWidget {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        let bw = if self.border_color.is_some() {
+        let bw = if self.themed_surface || self.border_color.is_some() {
             self.border_width
         } else {
             0.0
@@ -133,7 +133,7 @@ impl Widget for BorderWidget {
         let Some(&child) = children.first() else {
             return;
         };
-        let bw = if self.border_color.is_some() {
+        let bw = if self.themed_surface || self.border_color.is_some() {
             self.border_width
         } else {
             0.0

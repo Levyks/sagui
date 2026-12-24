@@ -29,7 +29,7 @@ gdi = ["dep:sagui-gdi", "sagui-winit?/gdi"]
 d2d = ["dep:sagui-d2d", "sagui-winit?/d2d"]
 a11y = ["sagui-core/a11y", "sagui-widgets/a11y", "sagui-winit?/a11y"]
 dialogs = ["sagui-winit?/dialogs"]
-headless = ["dep:sagui-headless", "sagui-headless/a11y"]
+headless = ["dep:sagui-headless", "sagui-headless/a11y", "sagui-widgets/a11y"]
 tray = ["winit", "sagui-winit/tray"]
 devtools = ["sagui-widgets/devtools"]
 

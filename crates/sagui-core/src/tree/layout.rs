@@ -47,15 +47,25 @@ impl UiTree {
                 let Some(node) = self.nodes.get(id) else {
                     continue;
                 };
+                if !node.props.cached_visible {
+                    continue;
+                }
                 let parent_bounds = node.bounds;
                 for (idx, &child) in node.children.iter().enumerate() {
-                    stack.push(child);
+                    if node
+                        .widget
+                        .as_ref()
+                        .is_some_and(|w| !w.is_child_visible(idx))
+                    {
+                        continue;
+                    }
                     let Some(cn) = self.nodes.get(child) else {
                         continue;
                     };
                     if !cn.props.cached_visible {
                         continue;
                     }
+                    stack.push(child);
                     let clipped = node
                         .widget
                         .as_ref()

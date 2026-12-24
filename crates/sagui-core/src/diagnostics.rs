@@ -143,7 +143,7 @@ pub(crate) struct FrameDiagnostics {
     pending_layout_ms: f64,
     pending_paint_ms: f64,
     pending_layout_ran: bool,
-    pending_overflow_count: u32,
+    last_layout_overflow_count: u32,
     pending_node_count: usize,
     pending_primitives: RenderPrimitiveStats,
     last_completion: Option<web_time::Instant>,
@@ -156,7 +156,7 @@ impl FrameDiagnostics {
             pending_layout_ms: 0.0,
             pending_paint_ms: 0.0,
             pending_layout_ran: false,
-            pending_overflow_count: 0,
+            last_layout_overflow_count: 0,
             pending_node_count: 0,
             pending_primitives: RenderPrimitiveStats::default(),
             last_completion: None,
@@ -169,7 +169,7 @@ impl FrameDiagnostics {
     }
 
     pub(crate) fn record_overflow(&mut self, count: u32) {
-        self.pending_overflow_count = count;
+        self.last_layout_overflow_count = count;
     }
 
     pub(crate) fn record_paint(
@@ -203,7 +203,7 @@ impl FrameDiagnostics {
         published.last_rasterize_ms = host.rasterize_ms;
         published.last_present_ms = host.present_ms;
         published.layout_ran = self.pending_layout_ran;
-        published.overflow_count = self.pending_overflow_count;
+        published.overflow_count = self.last_layout_overflow_count;
         published.node_count = self.pending_node_count;
         published.primitives = self.pending_primitives;
         if published.frame_times_ms.len() >= MAX_SAMPLES {
@@ -220,7 +220,6 @@ impl FrameDiagnostics {
         self.pending_layout_ms = 0.0;
         self.pending_paint_ms = 0.0;
         self.pending_layout_ran = false;
-        self.pending_overflow_count = 0;
     }
 
     pub(crate) fn published(&self) -> &FramePerformanceStats {

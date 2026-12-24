@@ -3769,29 +3769,34 @@ fn narrow_width_smoke_wrap_toolbar_and_scroll_content_have_no_overflow() {
             .map(|i| (i as u32, format!("Row {i}")))
             .collect::<Vec<_>>(),
     );
-    let mut app = TestHarness::new(vstack((
-        wrap_panel((
-            label("sagui Parity Showcase").bold().font_size(18.0),
-            button("Toggle Theme"),
-            button("Cycle Accent"),
-            checkbox("Banner", RwSignal::new(true)),
-            checkbox("Busy", RwSignal::new(false)),
-            checkbox("DevTools", RwSignal::new(true)),
-        ))
-        .spacing(10.0),
-        scroll_viewer(vstack((sagui_widgets::for_each_keyed(
-            rows,
-            |row: &(u32, String)| row.0,
-            |_index, row| label(move || row.get().1.clone()),
-        ),)))
-        // A scroll viewer nested in a stack must be given a bounded size — stacks
-        // measure children with infinite main-axis space, so an unconstrained viewer
-        // would just grow to fit its content and never scroll (the classic WPF
-        // anti-pattern, now surfaced by overflow diagnostics).
-        .frame_size(280.0, 150.0),
-    )))
-    .with_size(320.0, 240.0);
-    app.pump_frame();
+    let build = |height: f64| {
+        TestHarness::new(vstack((
+            wrap_panel((
+                label("sagui Parity Showcase").bold().font_size(18.0),
+                button("Toggle Theme"),
+                button("Cycle Accent"),
+                checkbox("Banner", RwSignal::new(true)),
+                checkbox("Busy", RwSignal::new(false)),
+                checkbox("DevTools", RwSignal::new(true)),
+            ))
+            .spacing(10.0),
+            scroll_viewer(vstack((sagui_widgets::for_each_keyed(
+                rows,
+                |row: &(u32, String)| row.0,
+                |_index, row| label(move || row.get().1.clone()),
+            ),)))
+            // A scroll viewer nested in a stack must be given a bounded size — stacks
+            // measure children with infinite main-axis space, so an unconstrained viewer
+            // would just grow to fit its content and never scroll (the classic WPF
+            // anti-pattern, now surfaced by overflow diagnostics).
+            .frame_size(280.0, height),
+        )))
+        .with_size(320.0, 240.0)
+    };
+    // The wrapped toolbar uses 92 DIP. The old fixture extended 2 DIP
+    // below the window but inspected the initial frame's diagnostics.
+    assert_eq!(build(150.0).performance_stats().overflow_count, 1);
+    let app = build(148.0);
     assert_eq!(
         app.performance_stats().overflow_count,
         0,

@@ -8,8 +8,8 @@
 | --- | --- |
 | Baseline | `ccc0b797f49abdec7749047e07867c4cd088a1ea` on `main`, workspace 0.3.3, Rust 1.92 minimum |
 | Active release | 0.3.4 |
-| Next action | P04–P09 and P19. Six regression tests reproduced failures. |
-| Last verified task | P01 P02 P03 |
+| Next action | P10–P15 and P17–P18. Verify input, tabs and data widgets. |
+| Last verified task | P04 P05 P06 P07 P08 P09 P16 P19 |
 | Open blockers | None recorded. Record unavailable targets and unverified behavior here as discovered. |
 
 **After a context reset**, read this file, check `git status --short --branch` and `git log -3 --oneline`, and inspect the current diff before resuming. Preserve unrelated work. The initial checkout had untracked `design/`, `review/` and `framework-bench/`. The plan is self-contained. Older reviews describe earlier revisions. Recheck claims before acting. The optional `design/0.4/` renders and patches are experiments, never a patch queue to apply blindly.
@@ -22,6 +22,7 @@
 | --- | --- | --- | --- |
 | Baseline 0.3.3 | Planning | Earlier isolated run passed 175 headless library tests. Probes exposed failures outside that coverage. | Reproduce on the working revision. |
 | 0.3.4 | P01 P02 P03 | Windows x64 Rust/Cargo 1.98.0, wasm32 and cross targets installed. 175 tests passed. Original ignored lock mixed windows 0.58/0.62 in wgpu-hal. Updated resolution to 0.62.2 locally, Clippy and rustdoc passed. scripts/capture-examples.ps1 saved eight Segoe UI software baselines at 125% in target/verify-033. scripts/check-consumer.ps1 compiled default/sw/gdi/headless against 0.3.3 and reproduced P16 at runtime. API baseline in git v0.3.3 and target/doc. | P04–P09 and P19. Six regression tests reproduced failures. |
+| 0.3.4 | P04 P05 P06 P07 P08 P09 P16 P19 | Six new failing regressions now pass. 181 headless tests green, standalone consumer sees the button, direct no-default harness checks. WASM baseline passed. | P10–P15 and P17–P18. Verify input, tabs and data widgets. |
 
 ## 0.3.4 — Compatible corrections
 
@@ -37,12 +38,12 @@
 
 Primary files include `sagui-core/src/tree/layout.rs`, `diagnostics.rs`, `sagui-headless/src/lib.rs` and `sagui-widgets/src/{stack,dynamic,border,tabs}.rs` under `crates/`.
 
-- [ ] **P04** Prune hidden subtrees before descending or counting overflow. Cover `show(false, …)`, `.visible(false)`, both branches of `either`, inactive tabs and collapsed expanders. A real visible escape still counts. Intentional scroll clipping stays exempt.
-- [ ] **P05** Calculate stack spacing between participating children only. Test first, middle, last, all hidden and repeated toggles on both axes. An 8 DIP gap stays 8 when the middle item collapses. Preserve intentional zero-size spacers.
-- [ ] **P06** Make forced and ordinary harness frames publish diagnostics consistently, including after resizing and replacing the text measurer. Three buttons in a 180 × 45 viewport should report two escaping children with the original test metrics. Resizing back should clear the warning.
-- [ ] **P07** Preserve the last layout's overflow result through paint-only frames. Hovering a button must leave an existing overflow visible. A subsequent layout that fixes it must clear it.
-- [ ] **P08** Correct the existing 320 × 240 toolbar regression test. With the original deterministic metrics, 92 + 150 reaches 242 and must fail the fit assertion. Keep that negative control and a fitting 92 + 148 case. Do not weaken tolerances.
-- [ ] **P09** Make card and border measurement, arrangement and painting agree on themed and explicit border widths, including zero and fractional widths. Check padding, child bounds and hit tests in nested cards.
+- [x] **P04** Prune hidden subtrees before descending or counting overflow. Cover `show(false, …)`, `.visible(false)`, both branches of `either`, inactive tabs and collapsed expanders. A real visible escape still counts. Intentional scroll clipping stays exempt.
+- [x] **P05** Calculate stack spacing between participating children only. Test first, middle, last, all hidden and repeated toggles on both axes. An 8 DIP gap stays 8 when the middle item collapses. Preserve intentional zero-size spacers.
+- [x] **P06** Make forced and ordinary harness frames publish diagnostics consistently, including after resizing and replacing the text measurer. Three buttons in a 180 × 45 viewport should report two escaping children with the original test metrics. Resizing back should clear the warning.
+- [x] **P07** Preserve the last layout's overflow result through paint-only frames. Hovering a button must leave an existing overflow visible. A subsequent layout that fixes it must clear it.
+- [x] **P08** Correct the existing 320 × 240 toolbar regression test. With the original deterministic metrics, 92 + 150 reaches 242 and must fail the fit assertion. Keep that negative control and a fitting 92 + 148 case. Do not weaken tolerances.
+- [x] **P09** Make card and border measurement, arrangement and painting agree on themed and explicit border widths, including zero and fractional widths. Check padding, child bounds and hit tests in nested cards.
 - [ ] **P10** Fix tab strip placement for top, bottom, left and right. Measure the correct axis and include close controls. Verify divider, active marker, focus, hit regions, disabled tabs and constrained sizes without introducing the new visual style yet.
 
 ### Input, accessibility and existing controls
@@ -52,13 +53,13 @@ Primary files include `sagui-core/src/tree/layout.rs`, `diagnostics.rs`, `sagui-
 - [ ] **P13** Check focus, keyboard routing, IME, capture and accessibility when a focused control becomes hidden, disabled or unmounted. Verify Escape and focus restoration across popup dismissal and tab changes.
 - [ ] **P14** Make the harness deliver a complete double-click sequence. Preserve a low-level way to test individual events. Verify actual click counts, text selection and single activation where appropriate.
 - [ ] **P15** Report an indeterminate checkbox as mixed through AccessKit. Check checked, unchecked, mixed and disabled transitions with keyboard, pointer and accessibility actions.
-- [ ] **P16** Fix facade feature forwarding so a minimal `sagui` consumer enabling only `headless` can see widget semantics, not just the synthetic window. Test in isolation to avoid workspace feature unification. Retain direct harness builds without accessibility.
+- [x] **P16** Fix facade feature forwarding so a minimal `sagui` consumer enabling only `headless` can see widget semantics, not just the synthetic window. Test in isolation to avoid workspace feature unification. Retain direct harness builds without accessibility.
 - [ ] **P17** Restore visible slider and progress tracks on dark cards. Compare inside and outside a card at empty, partial and full values, in light and dark themes.
 - [ ] **P18** Verify mixed numeric/text grid sorting has a consistent total order, including equal values and failed parses. Check selection after sort and scrollbar thumb updates when content changes at fixed bounds. Correct reproduced regressions without changing model types.
 
 ### Capture, native boundaries and patch release
 
-- [ ] **P19** Reject unequal RGBA buffer lengths and incomplete pixels in `diff_rgba` without changing its signature. Document the invalid-input behavior. Test tolerance boundaries, alpha-only differences, empty buffers and the old one-pixel versus two-pixel false pass.
+- [x] **P19** Reject unequal RGBA buffer lengths and incomplete pixels in `diff_rgba` without changing its signature. Document the invalid-input behavior. Test tolerance boundaries, alpha-only differences, empty buffers and the old one-pixel versus two-pixel false pass.
 - [ ] **P20** Check bitmap dimensions, signed native conversions, row strides, buffer lengths and multiplication before native operations or slice creation. Preserve a valid GDI canvas on failed resize. Verify GDI and GDI+ synchronization before CPU readback. Test validation helpers without allocating oversized buffers.
 - [ ] **P21** Correct the Windows backend comment in `hello_world.rs` and audit quick starts. Distinguish the default `sw` feature from priority among multiple compiled backends. Document current scrolling and wrapping behavior, unsupported transforms and unused built-in style classes.
 - [ ] **P22** Correct `docs/headless-testing.md`. Describe the command-only smoke capture, potentially clipped recorded text, real constructor signatures and virtual-clock limits. Compile the examples and test their assertions.

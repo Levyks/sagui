@@ -145,6 +145,7 @@ impl TestHarness {
         );
         self.renderer.replay(&self.render_list);
         self.renderer.end_frame();
+        self.tree.finish_frame(Default::default());
     }
 
     pub fn bind_theme(
@@ -382,18 +383,7 @@ impl TestHarness {
         if !self.tree.needs_redraw() {
             return;
         }
-        self.tree.layout(self.viewport);
-        self.tree.paint(&mut self.render_list);
-        self.renderer.begin_frame(
-            self.viewport.width as u32,
-            self.viewport.height as u32,
-            self.tree.dpi_scale(),
-            self.clear_color,
-        );
-        self.renderer.replay(&self.render_list);
-        self.renderer.end_frame();
-        self.tree
-            .finish_frame(sagui_core::diagnostics::HostFrameTimings::default());
+        self.force_frame();
     }
 
     pub fn commands(&self) -> &[RenderCommand] {
@@ -444,7 +434,10 @@ pub struct SmokeSnapshot {
 
 impl SmokeSnapshot {
     /// Compares two RGBA pixel buffers with per-channel tolerance; returns count of differing pixels.
+    /// Panics for unequal lengths or incomplete pixels. Check image dimensions separately.
     pub fn diff_rgba(a: &[u8], b: &[u8], tolerance: u8) -> usize {
+        assert_eq!(a.len(), b.len(), "RGBA buffers have different lengths");
+        assert_eq!(a.len() % 4, 0, "expected whole RGBA pixels");
         a.as_chunks::<4>()
             .0
             .iter()
@@ -467,3 +460,6 @@ mod text_layout_tests;
 
 #[cfg(test)]
 mod touch_tests;
+
+#[cfg(test)]
+mod layout_regressions;

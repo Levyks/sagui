@@ -53,6 +53,9 @@ impl<V: View> View for Show<V> {
 }
 
 impl Widget for ShowWidget {
+    fn is_collapsed(&self) -> bool {
+        !self.cached
+    }
     fn is_child_visible(&self, _index: usize) -> bool {
         self.cached
     }
