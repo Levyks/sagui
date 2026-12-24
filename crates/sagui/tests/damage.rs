@@ -16,12 +16,16 @@ struct Surface {
     pixels: SoftwareRenderer,
     list: RenderList,
     viewport: Size,
+    renderer: fn() -> SoftwareRenderer,
 }
 
 impl Surface {
     fn new(content: impl View) -> Self {
+        Self::with_renderer(content, || SoftwareRenderer::new(None))
+    }
+    fn with_renderer(content: impl View, renderer: fn() -> SoftwareRenderer) -> Self {
         let mut tree = UiTree::new();
-        let pixels = SoftwareRenderer::new(None);
+        let pixels = renderer();
         tree.set_text_measurer(pixels.text_measurer());
         let root = content.build(&mut tree);
         tree.set_root(root);
@@ -30,6 +34,7 @@ impl Surface {
             pixels,
             list: RenderList::new(),
             viewport: Size::new(360., 200.),
+            renderer,
         }
     }
     fn record(&mut self) {
@@ -55,7 +60,7 @@ impl Surface {
         };
         self.pixels.render(frame)?;
         present()?;
-        let mut reference = SoftwareRenderer::new(None);
+        let mut reference = (self.renderer)();
         reference
             .render(Frame {
                 damage: None,
@@ -193,4 +198,23 @@ fn changing_clip_or_visibility_retains_the_whole_shadow() {
     surface.refresh();
     visible.set(true);
     surface.refresh();
+}
+
+/// A slanted letter reaches past its advance; a repaint must still erase it.
+#[test]
+fn italic_text_leaves_nothing_behind() {
+    let text = signal(String::from("Wolf"));
+    let mut surface = Surface::with_renderer(
+        col![
+            row![label(move || text.get()).font_size(72).italic()],
+            row![text_block(move || text.get()).font_size(56).italic()],
+        ]
+        .padding(10),
+        SoftwareRenderer::default,
+    );
+    surface.refresh();
+    for next in ["Waff", "l", "Half", "", "jj", "ff"] {
+        text.set(next.into());
+        surface.refresh();
+    }
 }
