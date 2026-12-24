@@ -25,10 +25,16 @@ pub enum Message {
     NoItems,
     /// Shown by an input's `required()` rule.
     Required,
+    /// Shown by a data widget while rows load.
+    Loading,
+    /// The button that asks again after a failed load.
+    Retry,
+    /// Shown for a failed load that gave no message.
+    LoadFailed,
 }
 
 impl Message {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 20] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -46,6 +52,9 @@ impl Message {
         Self::SelectAll,
         Self::NoItems,
         Self::Required,
+        Self::Loading,
+        Self::Retry,
+        Self::LoadFailed,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -57,6 +66,9 @@ impl Message {
             Self::SelectAll => Some("Select all"),
             Self::NoItems => Some("No items"),
             Self::Required => Some("This field is required"),
+            Self::Loading => Some("Loading…"),
+            Self::Retry => Some("Retry"),
+            Self::LoadFailed => Some("Loading failed"),
             _ => None,
         }
     }
@@ -310,6 +322,9 @@ pub mod packs {
                 (FileCancel, "Cancel"),
                 (FileOpen, "Open"),
                 (NoItems, "No items"),
+                (Loading, "Loading…"),
+                (Retry, "Retry"),
+                (LoadFailed, "Loading failed"),
             ],
             None,
         )
@@ -369,6 +384,9 @@ pub mod packs {
                 (FileCancel, "Cancelar"),
                 (FileOpen, "Abrir"),
                 (NoItems, "Nenhum item"),
+                (Loading, "Carregando…"),
+                (Retry, "Tentar novamente"),
+                (LoadFailed, "Falha ao carregar"),
             ],
             None,
         )
@@ -428,6 +446,9 @@ pub mod packs {
                 (FileCancel, "Cancelar"),
                 (FileOpen, "Abrir"),
                 (NoItems, "No hay elementos"),
+                (Loading, "Cargando…"),
+                (Retry, "Reintentar"),
+                (LoadFailed, "No se pudo cargar"),
             ],
             None,
         )
@@ -476,6 +497,9 @@ pub mod packs {
                 (FileCancel, "取消"),
                 (FileOpen, "打开"),
                 (NoItems, "没有项目"),
+                (Loading, "正在加载…"),
+                (Retry, "重试"),
+                (LoadFailed, "加载失败"),
             ],
             None,
         )
@@ -534,6 +558,9 @@ pub mod packs {
                 (FileCancel, "Abbrechen"),
                 (FileOpen, "Öffnen"),
                 (NoItems, "Keine Elemente"),
+                (Loading, "Wird geladen…"),
+                (Retry, "Erneut versuchen"),
+                (LoadFailed, "Laden fehlgeschlagen"),
             ],
             None,
         )
@@ -592,6 +619,9 @@ pub mod packs {
                 (FileCancel, "Annuler"),
                 (FileOpen, "Ouvrir"),
                 (NoItems, "Aucun élément"),
+                (Loading, "Chargement…"),
+                (Retry, "Réessayer"),
+                (LoadFailed, "Échec du chargement"),
             ],
             None,
         )
@@ -640,6 +670,9 @@ pub mod packs {
                 (FileCancel, "キャンセル"),
                 (FileOpen, "開く"),
                 (NoItems, "項目がありません"),
+                (Loading, "読み込み中…"),
+                (Retry, "再試行"),
+                (LoadFailed, "読み込みに失敗しました"),
             ],
             None,
         )
