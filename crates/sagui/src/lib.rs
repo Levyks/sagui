@@ -17,6 +17,10 @@
 pub use sagui_core as core;
 pub use sagui_widgets as widgets;
 
+/// Lucide icon constants for [`prelude::icon`]. See `docs/icons.md`.
+#[cfg(feature = "icons")]
+pub use sagui_icons as icons;
+
 #[cfg(feature = "winit")]
 pub use sagui_winit as winit;
 
@@ -132,8 +136,8 @@ pub mod prelude {
         SignalSlice, ValidatedSignal, ValidationError, WriteSignal, batch, on_cleanup, signal,
     };
     pub use sagui_core::render::{
-        BitmapCache, FillRule, ImageData, ImageFilter, PathGeometry, PathOp, RenderPrimitiveStats,
-        apply_image_filter,
+        BitmapCache, FillRule, Icon, ImageData, ImageFilter, PathGeometry, PathOp,
+        RenderPrimitiveStats, apply_image_filter,
     };
     pub use sagui_core::style::{
         Accent, Alignment, ButtonTokens, CheckTokens, Colors, ContainerTokens, Density, Dock,
@@ -177,6 +181,7 @@ pub mod prelude {
     pub use sagui_widgets::{
         Form, FormButton, FormField, FormState, field, reset_button, submit_button,
     };
+    pub use sagui_widgets::{IconView, icon};
     pub use sagui_widgets::{List, Select, Table, list, select, table};
     pub use sagui_widgets::{ScrollHandle, scroll_handle};
     pub use sagui_widgets::{breakpoints, responsive};

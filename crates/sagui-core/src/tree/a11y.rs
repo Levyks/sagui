@@ -130,7 +130,9 @@ impl UiTree {
         if semantic.is_none()
             && (popup_root || n.props.test_id.is_some() || n.props.accessible_label.is_some())
         {
-            semantic = Some(A11yNode::new(Role::Group));
+            let named = n.props.accessible_label.is_some();
+            let role = w.named_role().filter(|_| named);
+            semantic = Some(A11yNode::new(role.unwrap_or(Role::Group)));
         }
         let mut parent = parent;
         let disabled = n.flags.contains(NodeFlags::DISABLED);

@@ -1,0 +1,22 @@
+[package]
+name = "sagui-icons"
+description = "Lucide icons for sagui, as compact data that is only linked when used"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# The code is MIT. The icon data is from Lucide (ISC), partly from Feather (MIT).
+license = "MIT AND ISC"
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# `ALL`, a list of every icon by name. It keeps all of them in the binary.
+catalog = []
+
+[dependencies]
+sagui-core.workspace = true

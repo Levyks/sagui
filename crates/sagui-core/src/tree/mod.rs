@@ -516,6 +516,13 @@ pub trait Widget: 'static {
         None
     }
 
+    /// The role of a widget without semantics of its own once the app names it with
+    /// `accessible_label`, for example an image for an icon. `None` makes it a group.
+    #[cfg(feature = "a11y")]
+    fn named_role(&self) -> Option<accesskit::Role> {
+        None
+    }
+
     /// Adjust scrolling to bring a descendant in logical window coordinates into view.
     fn scroll_to_rect(&mut self, _viewport: Rect, _target: Rect) -> bool {
         false
