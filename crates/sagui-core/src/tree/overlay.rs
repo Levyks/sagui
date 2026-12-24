@@ -468,6 +468,54 @@ pub(super) fn modal_floor(overlays: &[Overlay]) -> Option<usize> {
     overlays.iter().rposition(|o| o.options.modal)
 }
 
+/// Where the topmost modal popup is, for what is kept above it.
+#[doc(hidden)]
+#[derive(Debug, Clone, Default)]
+pub struct ModalArea {
+    /// What it shows: for one that fills the window, what is in it, not the scrim.
+    pub surface: Rect,
+    /// The controls in it that take the keyboard focus.
+    pub controls: Vec<Rect>,
+    /// The one that has the focus.
+    pub focused: Option<Rect>,
+}
+
+impl UiTree {
+    pub(super) fn modal_area(&self) -> Option<ModalArea> {
+        let overlay = &self.overlays[modal_floor(&self.overlays)?];
+        let node = self.nodes.get(overlay.node)?;
+        let surface = if overlay.options.fill_window {
+            node.children
+                .iter()
+                .filter_map(|&child| self.bounds(child))
+                .reduce(|all, next| all.union(next))?
+        } else {
+            node.bounds
+        };
+        if surface.width() <= 0.0 || surface.height() <= 0.0 {
+            return None;
+        }
+        let mut area = ModalArea {
+            surface,
+            ..Default::default()
+        };
+        let mut stack = vec![overlay.node];
+        while let Some(id) = stack.pop() {
+            let Some(node) = self.nodes.get(id) else {
+                continue;
+            };
+            if node.flags.contains(NodeFlags::FOCUSABLE) && node.props.cached_visible {
+                area.controls.push(node.bounds);
+                if self.focused == Some(id) {
+                    area.focused = Some(node.bounds);
+                }
+            }
+            stack.extend(node.children.iter().copied());
+        }
+        Some(area)
+    }
+}
+
 pub(super) struct Interaction<'a> {
     pub(super) pointer_rested: bool,
     pub(super) nodes: &'a SlotMap<NodeId, super::Node>,
@@ -909,6 +957,13 @@ impl UiTree {
     fn layout_popups(&mut self, viewport: Size) {
         for index in 0..self.overlays.len() {
             self.place_popup(index, viewport);
+        }
+        // What is above the popups makes way for a modal one, now that it has
+        // its place.
+        for id in self.raised.clone() {
+            if let Some(bounds) = self.bounds(id) {
+                self.arrange_node(id, bounds);
+            }
         }
     }
 

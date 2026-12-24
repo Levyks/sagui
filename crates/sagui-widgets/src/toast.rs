@@ -257,6 +257,7 @@ impl<V: View> View for ToastHost<V> {
                 inset: self.inset,
                 wanted: Vec::new(),
                 mounted: Vec::new(),
+                waiting: SmallVec::new(),
             },
             SmallVec::new(),
         );
@@ -299,11 +300,17 @@ struct Layer {
     /// `(id, revision)` of the toasts that should be on screen, oldest first.
     wanted: Vec<(u64, u32)>,
     mounted: Vec<((u64, u32), NodeId)>,
+    /// The children that a modal popup leaves no room for.
+    waiting: SmallVec<[usize; 4]>,
 }
 
 impl Widget for Layer {
     fn hit_test_visible(&self) -> bool {
         false
+    }
+
+    fn is_child_visible(&self, index: usize) -> bool {
+        !self.waiting.contains(&index)
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
@@ -347,6 +354,7 @@ impl Widget for Layer {
         if self.placement.at_top() {
             shown.reverse();
         }
+        self.waiting.clear();
         tree.replace_children(self_id, shown.into_iter().collect());
         true
     }
@@ -391,24 +399,73 @@ impl Widget for Layer {
             }
             ToastPlacement::TopRight | ToastPlacement::BottomRight => right - width,
         };
-        let top = self.placement.at_top();
-        // How far the stack reaches from its edge. The children are in visual
-        // order, so the newest, last or first, is next to that edge.
-        let mut edge = if top {
-            bounds.y0 + margin + inset.y0
-        } else {
-            bounds.y1 - margin - inset.y1
-        };
-        for i in 0..children.len() {
-            let child = children[if top { i } else { children.len() - 1 - i }];
-            let height = cx
-                .measure_child(
-                    child,
-                    BoxConstraints::new(Size::new(width, 0.0), Size::new(width, bounds.height())),
-                )
-                .height;
+        let count = children.len();
+        let heights: SmallVec<[f64; 4]> = children
+            .iter()
+            .map(|&child| {
+                let limits =
+                    BoxConstraints::new(Size::new(width, 0.0), Size::new(width, bounds.height()));
+                cx.measure_child(child, limits).height
+            })
+            .collect();
+        let low = bounds.y0 + margin + inset.y0;
+        let high = bounds.y1 - margin - inset.y1;
+        // The children are in visual order, the newest next to the stack's edge:
+        // `age` 0 is the oldest.
+        let mut top = self.placement.at_top();
+        let child_at = |top: bool, age: usize| if top { count - 1 - age } else { age };
+        let mut shown = 0..count;
+        if let Some(modal) = cx.modal_area() {
+            // As many as fit beside it, the oldest first; the others wait.
+            let mut length = -gap;
+            let fit = (0..count)
+                .take_while(|&age| {
+                    length += heights[child_at(top, age)] + gap;
+                    let (y0, y1) = if top {
+                        (low, low + length)
+                    } else {
+                        (high - length, high)
+                    };
+                    let met = modal.surface.intersect(Rect::new(x, y0, x + width, y1));
+                    y0 >= bounds.y0 && y1 <= bounds.y1 && !(met.width() > 0.0 && met.height() > 0.0)
+                })
+                .count();
+            shown = 0..fit;
+            if fit == 0 && count > 0 {
+                // The newest one, at the end where it hides less: never the whole
+                // of the focused control, then as few whole controls as can be.
+                shown = count - 1..count;
+                let newest = heights[child_at(top, count - 1)];
+                let cost = |at_top: bool| {
+                    let y = if at_top { low } else { high - newest };
+                    let card = Rect::new(x, y, x + width, y + newest);
+                    let hidden = |r: &Rect| r.intersect(card).area() >= r.area() - 0.5;
+                    (
+                        modal.focused.as_ref().is_some_and(hidden),
+                        modal.controls.iter().filter(|r| hidden(r)).count(),
+                        modal.surface.intersect(card).area(),
+                    )
+                };
+                let other = cost(!top);
+                if other.partial_cmp(&cost(top)) == Some(std::cmp::Ordering::Less) {
+                    top = !top;
+                }
+            }
+        }
+        // `child_at` follows the order of the children, not the edge used now.
+        let newest_first = self.placement.at_top();
+        let mut edge = if top { low } else { high };
+        self.waiting.clear();
+        for age in (0..count).rev() {
+            let index = child_at(newest_first, age);
+            if !shown.contains(&age) {
+                self.waiting.push(index);
+                cx.arrange_child(children[index], Rect::ZERO);
+                continue;
+            }
+            let height = heights[index];
             let y = if top { edge } else { edge - height };
-            cx.arrange_child(child, Rect::new(x, y, x + width, y + height));
+            cx.arrange_child(children[index], Rect::new(x, y, x + width, y + height));
             edge += if top { height + gap } else { -(height + gap) };
         }
     }
@@ -463,6 +520,7 @@ fn card(tree: &mut UiTree, toasts: Toasts, entry: Entry) -> NodeId {
             focused,
             cached_focused: false,
             hovered: false,
+            waiting: false,
             started: false,
             sizes: SmallVec::new(),
         },
@@ -477,6 +535,8 @@ struct Card {
     focused: RwSignal<bool>,
     cached_focused: bool,
     hovered: bool,
+    /// Off screen until there is room for it, its time stopped.
+    waiting: bool,
     started: bool,
     sizes: SmallVec<[Size; 3]>,
 }
@@ -485,7 +545,7 @@ impl Card {
     /// The countdown runs only while nobody is on the toast.
     fn countdown(&self) {
         if let Some(timer) = &self.timer {
-            if self.hovered || self.cached_focused {
+            if self.waiting || self.hovered || self.cached_focused {
                 timer.cancel();
             } else {
                 timer.call();
@@ -541,6 +601,12 @@ impl Widget for Card {
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        let waiting = bounds.height() <= 0.0;
+        if waiting != self.waiting {
+            self.waiting = waiting;
+            self.hovered = false;
+            self.countdown();
+        }
         let (pad, _, mark, gap) = Self::pad(cx.theme());
         let row = f64::from(cx.theme().metrics.control_height);
         let mid = bounds.center().y;

@@ -1,9 +1,13 @@
 //! Where notifications stack.
 #![cfg(feature = "headless")]
 
+use sagui::core::event::{Key, Modifiers};
 use sagui::core::geometry::{Insets, Rect};
 use sagui::headless::{Role, TestApp};
 use sagui::prelude::*;
+use std::time::Duration;
+
+type Signal = sagui::core::reactive::RwSignal<bool>;
 
 const VIEW: (f64, f64) = (800.0, 600.0);
 
@@ -94,5 +98,191 @@ fn the_inset_keeps_them_clear_of_the_edges() {
         };
         assert!((b.x0 - a.x0 - dx).abs() < 0.01, "{placement:?} {a:?} {b:?}");
         assert!((b.y0 - a.y0 - dy).abs() < 0.01, "{placement:?} {a:?} {b:?}");
+    }
+}
+
+/// The cards on screen, by their messages, each with the room it takes.
+fn cards(ui: &TestApp) -> Vec<(String, Rect)> {
+    let nodes = ui.semantics();
+    let buttons: Vec<Rect> = nodes
+        .iter()
+        .filter(|n| matches!(n.node.label(), Some("Close" | "Undo")))
+        .map(|n| n.bounds)
+        .collect();
+    nodes
+        .iter()
+        .filter_map(|n| Some((n.node.label()?.to_owned(), n.bounds)))
+        .filter(|(label, _)| label.starts_with("toast "))
+        .map(|(label, text)| {
+            let row = buttons
+                .iter()
+                .filter(|b| (b.center().y - text.center().y).abs() < 8.0)
+                .fold(text, |all, b| all.union(*b));
+            (label, row.inflate(8.0, 8.0))
+        })
+        .collect()
+}
+
+fn names(ui: &TestApp) -> Vec<String> {
+    cards(ui).into_iter().map(|c| c.0).collect()
+}
+
+fn overlap(a: Rect, b: Rect) -> bool {
+    a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1
+}
+
+/// A page whose button raises three toasts, then opens a dialog `tall` higher
+/// than its buttons.
+fn under_dialog(size: (f64, f64), placement: ToastPlacement, tall: f64) -> (TestApp, Signal) {
+    let notes = toasts();
+    let open = signal(false);
+    let ui = TestApp::builder().size(size.0, size.1).mount(move || {
+        toast_host(
+            notes,
+            col![
+                button("Raise").on_click(move || {
+                    for n in 1..=3 {
+                        notes.success(format!("toast {n}")).action("Undo", || {});
+                    }
+                }),
+                dialog(open, move || {
+                    col![
+                        spacer().height(tall),
+                        dialog_buttons((
+                            button("Cancel").on_click(move || open.set(false)),
+                            button("Remove"),
+                        )),
+                    ]
+                })
+                .title("Remove device?"),
+            ],
+        )
+        .placement(placement)
+    });
+    (ui, open)
+}
+
+fn dialog_bounds(ui: &mut TestApp) -> Rect {
+    ui.by_role(Role::Dialog).bounds()
+}
+
+#[test]
+fn a_dialog_opening_over_toasts_keeps_its_room() {
+    use ToastPlacement::*;
+    for placement in [BottomRight, BottomLeft, TopCenter] {
+        let (mut ui, open) = under_dialog((400.0, 420.0), placement, 0.0);
+        ui.button("Raise").click();
+        assert_eq!(cards(&ui).len(), 3);
+        open.set(true);
+        ui.pump_frame();
+        let dialog = dialog_bounds(&mut ui);
+        let shown = cards(&ui);
+        assert!(
+            !shown.is_empty() && shown.len() < 3,
+            "{placement:?} {shown:?}"
+        );
+        for (name, card) in &shown {
+            assert!(
+                !overlap(*card, dialog),
+                "{placement:?} {name} {card:?} {dialog:?}"
+            );
+        }
+        // The oldest are up; the others wait.
+        assert!(shown.iter().any(|c| c.0 == "toast 1"), "{shown:?}");
+        assert!(!names(&ui).contains(&"toast 3".to_owned()));
+        open.set(false);
+        ui.pump_frame();
+        assert_eq!(cards(&ui).len(), 3, "{placement:?}");
+    }
+}
+
+#[test]
+fn waiting_toasts_keep_their_time() {
+    let (mut ui, open) = under_dialog((400.0, 420.0), ToastPlacement::BottomRight, 0.0);
+    ui.button("Raise").click();
+    open.set(true);
+    ui.pump_frame();
+    let up = cards(&ui).len();
+    ui.advance_time(Duration::from_secs(6));
+    ui.pump_frame();
+    let next = names(&ui);
+    assert!(
+        !next.is_empty() && !next.contains(&"toast 1".to_owned()),
+        "{next:?}"
+    );
+    assert!(next.contains(&"toast 3".to_owned()), "{next:?} after {up}");
+    ui.advance_time(Duration::from_secs(4));
+    ui.pump_frame();
+    assert!(
+        names(&ui).contains(&"toast 3".to_owned()),
+        "a full time on screen"
+    );
+    ui.advance_time(Duration::from_secs(2));
+    ui.pump_frame();
+    assert!(names(&ui).is_empty(), "{:?}", names(&ui));
+}
+
+#[test]
+fn with_no_room_the_newest_shows_on_the_edge_that_covers_less() {
+    use ToastPlacement::*;
+    for (placement, size) in [
+        (BottomRight, (400.0, 420.0)),
+        (TopRight, (400.0, 420.0)),
+        (BottomRight, (400.0, 200.0)),
+    ] {
+        let (mut ui, open) = under_dialog(size, placement, 320.0);
+        ui.button("Raise").click();
+        open.set(true);
+        ui.pump_frame();
+        let shown = cards(&ui);
+        assert_eq!(names(&ui), ["toast 3"], "{placement:?} {size:?}");
+        let card = shown[0].1;
+        assert!(card.y0 < 24.0 || card.y1 > size.1 - 24.0, "{card:?}");
+        for name in ["Cancel", "Remove"] {
+            let button = ui.button(name).bounds();
+            assert!(
+                button.intersect(card).area() < button.area() - 0.5,
+                "{name} {button:?} under {card:?}"
+            );
+        }
+        let close = ui
+            .semantics()
+            .iter()
+            .find(|n| n.node.label() == Some("Close"))
+            .map(|n| n.bounds.center())
+            .unwrap();
+        ui.click_at(close);
+        ui.pump_frame();
+        assert_eq!(names(&ui), ["toast 2"], "{placement:?} {size:?}");
+    }
+}
+
+/// A tall dialog scrolls to show what has the focus; the card must not be on it.
+#[test]
+fn a_focused_control_scrolled_into_view_stays_uncovered() {
+    for placement in [ToastPlacement::BottomRight, ToastPlacement::TopRight] {
+        let (mut ui, open) = under_dialog((400.0, 420.0), placement, 320.0);
+        ui.button("Raise").click();
+        open.set(true);
+        ui.pump_frame();
+        for _ in 0..4 {
+            ui.press_key(Key::Tab, Modifiers::empty());
+            ui.pump_frame();
+            let id = ui.focused();
+            let focused = ui
+                .semantics()
+                .iter()
+                .find(|n| Some(n.owner) == id)
+                .filter(|n| matches!(n.node.label(), Some("Cancel" | "Remove")))
+                .map(|n| n.bounds);
+            let card = cards(&ui)[0].1;
+            if let Some(focused) = focused {
+                eprintln!("{placement:?} focused {focused:?} card {card:?}");
+                assert!(
+                    focused.intersect(card).area() < focused.area() - 0.5,
+                    "{placement:?} {focused:?} under {card:?}"
+                );
+            }
+        }
     }
 }

@@ -16,7 +16,7 @@ pub use native::{
     NativeStatus, NativeView, native_view,
 };
 pub use overlay::{
-    Align, Anchor, CloseReason, Dismiss, ExternalPopupRequest, PopupBuilder, PopupFocus,
+    Align, Anchor, CloseReason, Dismiss, ExternalPopupRequest, ModalArea, PopupBuilder, PopupFocus,
     PopupHandle, PopupOptions, PopupRequest, Side,
 };
 use overlay::{Interaction, Overlay, PopupLayer};
@@ -266,6 +266,15 @@ impl<'a> Cx<'a> {
 pub struct TreeLayoutCx<'a> {
     current: NodeId,
     tree: &'a mut UiTree,
+}
+
+impl TreeLayoutCx<'_> {
+    /// The modal popup that is open, if any, for a widget kept above popups. Such
+    /// a widget is arranged again once the popups have their places.
+    #[doc(hidden)]
+    pub fn modal_area(&self) -> Option<ModalArea> {
+        self.tree.modal_area()
+    }
 }
 
 impl crate::animation::FrameClock for TreeLayoutCx<'_> {

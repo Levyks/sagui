@@ -67,7 +67,11 @@ toast_host(notes, app_view(notes))
 A new toast appears next to the edge the stack is at, and the keyboard and screen
 readers go through them from top to bottom.
 
-Toasts stay above dialogs and can be used while one is open. Screen readers
+Toasts stay above dialogs and can be used while one is open, without taking the
+dialog's buttons away: while a modal popup is open only as many are on screen as
+fit beside it, and the rest wait, their time stopped. In a window with no room
+beside it at all, the newest one shows alone, at the top or bottom edge,
+whichever hides less, never the whole of the focused control. Screen readers
 announce warnings and errors at once. A message the user needs in order to go on,
 such as why a form could not be saved, belongs in the form as well.
 
