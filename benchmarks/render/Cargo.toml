@@ -1,0 +1,20 @@
+[package]
+name = "bench-render"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Not part of the sagui workspace.
+[workspace]
+
+[features]
+# Build against the 0.4.1 API, from a checkout of that tag.
+v041 = []
+
+[dependencies]
+sagui = { path = "../../crates/sagui", default-features = false, features = ["sw", "gdi", "d2d", "locale-en"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
