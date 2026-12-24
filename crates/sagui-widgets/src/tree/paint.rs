@@ -9,7 +9,7 @@ use super::{
 use sagui_core::{
     color::{Color, StrokeStyle},
     geometry::{Point, Rect},
-    render::{Icon, PaintCx, PathGeometry},
+    render::{Icon, PaintCx, PathGeometry, PathOp},
     style::FontSpec,
     tree::NodeFlags,
 };
@@ -25,6 +25,13 @@ impl TreeWidget {
         cx.fill_rounded_rect(frame, t.colors.surface);
         cx.stroke_rounded_rect(frame, t.colors.hairline, 1.);
         cx.with_clip(b.inset(-1.), |cx| {
+            // The lines of all rows are one path, so their number costs nothing.
+            let mut lines = PathGeometry::new();
+            if self.options.lines {
+                // A branch and a few levels above it, for each row.
+                lines.ops.reserve(self.range().len() * 6);
+            }
+            let mut ring = None;
             for pos in self.range() {
                 let Some(&i) = self.model.flat.get(pos) else {
                     if let Some(note) = &self.footer {
@@ -53,19 +60,14 @@ impl TreeWidget {
                     hovered.is_some() && entry.enabled,
                 );
                 if self.options.lines {
-                    self.paint_lines(cx, &parts, i);
+                    self.add_lines(cx.dpi_scale(), t.row.radius, &parts, i, &mut lines);
                 }
                 if let Some(note) = &entry.note {
                     self.paint_note(cx, parts, note);
                     continue;
                 }
                 if state.contains(NodeFlags::FOCUS_VISIBLE) && self.current == Some(i) {
-                    let width = f64::from(t.button.focus_width);
-                    cx.stroke_rounded_rect(
-                        crate::chrome::rounded(parts.row.inset(-width / 2.), t.row.radius),
-                        t.colors.focus_ring,
-                        width,
-                    );
+                    ring = Some(parts.row);
                 }
                 let ink = if disabled {
                     t.colors.disabled_text
@@ -98,6 +100,18 @@ impl TreeWidget {
                     let font = self.font(&t, entry.depth);
                     self.paint_text(cx, parts.label, text.clone(), font, color);
                 }
+            }
+            if !lines.ops.is_empty() {
+                cx.stroke_path(lines, t.colors.tree_line, StrokeStyle::solid(1.));
+            }
+            // After the lines, which cross the edge of a row.
+            if let Some(row) = ring {
+                let width = f64::from(t.button.focus_width);
+                cx.stroke_rounded_rect(
+                    crate::chrome::rounded(row.inset(-width / 2.), t.row.radius),
+                    t.colors.focus_ring,
+                    width,
+                );
             }
         });
     }
@@ -160,19 +174,16 @@ impl TreeWidget {
         }
     }
 
-    fn paint_lines(&self, cx: &mut PaintCx<'_>, parts: &Parts, i: usize) {
+    fn add_lines(&self, scale: f64, radius: f32, parts: &Parts, i: usize, path: &mut PathGeometry) {
         let entries = &self.model.entries;
         let depth = entries[i].depth;
         if depth == 0 {
             return;
         }
-        let t = *cx.theme();
-        let scale = cx.dpi_scale();
         let snap = |v: f64| ((v * scale).floor() + 0.5) / scale;
-        let radius = f64::from(t.row.radius);
+        let radius = f64::from(radius);
         let (top, bottom) = (parts.row.y0, parts.row.y1);
         let middle = snap(parts.row.center().y);
-        let mut path = PathGeometry::new();
         let end = self.connector_end(parts, i);
         // From the row's own level up to the top one.
         let (mut at, mut own) = (i, true);
@@ -182,25 +193,27 @@ impl TreeWidget {
             let x = snap(arrow + self.geo.slot / 2.);
             let more = !entries[at].last;
             if own && !more {
-                path = path
-                    .move_to(Point::new(x, top))
-                    .line_to(Point::new(x, middle - radius))
-                    .quad_to(Point::new(x, middle), Point::new(x + radius, middle));
-                path = path.line_to(Point::new(end, middle));
+                path.ops.extend([
+                    PathOp::MoveTo(Point::new(x, top)),
+                    PathOp::LineTo(Point::new(x, middle - radius)),
+                    PathOp::QuadTo(Point::new(x, middle), Point::new(x + radius, middle)),
+                    PathOp::LineTo(Point::new(end, middle)),
+                ]);
             } else if more {
-                path = path
-                    .move_to(Point::new(x, top))
-                    .line_to(Point::new(x, bottom));
+                path.ops.extend([
+                    PathOp::MoveTo(Point::new(x, top)),
+                    PathOp::LineTo(Point::new(x, bottom)),
+                ]);
                 if own {
-                    path = path
-                        .move_to(Point::new(x, middle))
-                        .line_to(Point::new(end, middle));
+                    path.ops.extend([
+                        PathOp::MoveTo(Point::new(x, middle)),
+                        PathOp::LineTo(Point::new(end, middle)),
+                    ]);
                 }
             }
             at = parent;
             own = false;
         }
-        cx.stroke_path(path, t.colors.tree_line, StrokeStyle::solid(1.));
     }
 
     /// Where the line into a row stops: short of its chevron, or else across

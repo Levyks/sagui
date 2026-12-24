@@ -408,13 +408,6 @@ impl TreeWidget {
         };
         let mut on = mark != CheckState::Checked;
         let behavior = self.options.behavior;
-        let value = |on| {
-            if on {
-                CheckState::Checked
-            } else {
-                CheckState::Unchecked
-            }
-        };
         if behavior != CheckBehavior::Custom {
             let leaves = if behavior == CheckBehavior::Cascade
                 && self.options.check_visible_only
@@ -432,39 +425,16 @@ impl TreeWidget {
                 on = leaves
                     .iter()
                     .any(|&j| model.entries[j].mark != CheckState::Checked);
-                let rules: Vec<_> = leaves.iter().map(|&j| (j, Some(on))).collect();
                 // Marked stale on purpose: the parents are worked out again.
-                self.items.apply_checks(&rules, &[]);
+                self.items.apply_checks(&mut |emit| {
+                    for &j in &leaves {
+                        emit(j, Some(Some(on)), None);
+                    }
+                });
             } else {
-                let (end, before) = (model.entries[i].end, model.entries[i].counts);
-                let mut rules = vec![(i, Some(on))];
-                let mut marks = vec![(i, value(on))];
-                if behavior == CheckBehavior::Independent {
-                    let e = &mut model.entries[i];
-                    e.mark = value(on);
-                    if e.leaf {
-                        e.counts = before.uniform(on);
-                        model.propagate(i, before, None);
-                    }
-                } else {
-                    // A parent gesture supersedes old descendant exceptions,
-                    // even under collapsed branches. Disabled branches remain
-                    // untouched.
-                    for j in i..end {
-                        let e = &mut model.entries[j];
-                        if !e.enabled {
-                            continue;
-                        }
-                        e.counts = e.counts.uniform(on);
-                        e.mark = value(on);
-                        if j > i {
-                            rules.push((j, None));
-                            marks.push((j, e.mark));
-                        }
-                    }
-                    model.propagate(i, before, Some(&mut marks));
-                }
-                let revision = self.items.apply_checks(&rules, &marks);
+                let revision = self
+                    .items
+                    .apply_checks(&mut |emit| model.gesture(i, on, behavior, emit));
                 if let Some(seen) = &mut self.seen {
                     seen.checks = revision;
                 }
@@ -863,6 +833,7 @@ impl Widget for TreeWidget {
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         let (_, mut reads) = self.link.poll();
         let ((), more) = reactive::track_reads(|| self.refresh());
+        reads.reserve(more.len() + self.deps.len());
         reads.extend(more);
         reads.extend(self.deps.iter().copied());
         (true, reads)
@@ -914,7 +885,8 @@ impl Widget for TreeWidget {
             }
         }
         self.link.publish(Point::new(0., self.scroll), max);
-        if self.items.has_more() && self.range().end >= self.model.flat.len() {
+        // The cheap test first: asking the source reads a signal.
+        if self.range().end >= self.model.flat.len() && self.items.has_more() {
             self.items.load_more();
         }
     }
@@ -992,7 +964,7 @@ impl Widget for TreeWidget {
                     }
                     return Propagation::Stop;
                 };
-                if let Some(Note::Failed(_)) = self.model.entries[i].note {
+                if let Some(Note::Failed(_)) = self.model.entries[i].note.as_deref() {
                     self.retry(Some(i));
                 }
                 let e = &self.model.entries[i];
