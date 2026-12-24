@@ -17,15 +17,19 @@ mod tests;
 pub(crate) use diff::Changed;
 pub(crate) use navigation::{Move, TypeAhead, step};
 pub(crate) use order::{SortBy, SortValue, Sorter};
-pub(crate) use remote::Status;
 pub use remote::{Query, Remote, Reply, Sort, remote};
+pub(crate) use remote::{Status, request};
 pub(crate) use selection::{Selection, Selector};
 pub use source::IntoSource;
+pub(crate) use source::Source;
 
 use diff::Keys;
 use order::{Sorted, Visible};
 use remote::{Delivery, Driver};
-use sagui_core::reactive::{self, Memo, RwSignal, signal};
+use sagui_core::{
+    id::SignalId,
+    reactive::{self, Memo, RwSignal, signal},
+};
 use source::{Kind, Local};
 use std::{cell::RefCell, hash::Hash, rc::Rc};
 
@@ -170,6 +174,15 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
 
     pub fn is_remote(&self) -> bool {
         matches!(*self.backend, Backend::Remote(_))
+    }
+
+    /// The signal behind a local source, to tell whether it was written since a
+    /// request was made. `None` for a remote source.
+    pub fn source_id(&self) -> Option<SignalId> {
+        match &*self.backend {
+            Backend::Local(local) => Some(local.id),
+            Backend::Remote(_) => None,
+        }
     }
 
     /// Changes whenever the rows, their content or the loading state do. Reading
