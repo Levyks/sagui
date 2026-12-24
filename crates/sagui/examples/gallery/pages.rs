@@ -981,15 +981,23 @@ fn drawing() -> impl View {
             })]
         ),
         section(
-            "Canvas, placed by hand",
-            card(
-                canvas(vec![
-                    badge("at 0, 0").canvas_pos(0.0, 0.0),
-                    badge("at 96, 24").accent().canvas_pos(96.0, 24.0),
-                    badge("bottom right").canvas_right(0.0).bottom(0.0),
-                ])
-                .size(320.0, 64.0)
-            )
+            "Canvas, placed by hand, under the developer overlay",
+            col![
+                toggle_switch("Show the frame rate and widget count", inspect),
+                dev_tools_overlay(
+                    inspect,
+                    card(
+                        canvas(vec![
+                            badge("at 0, 0").canvas_pos(0.0, 0.0),
+                            badge("at 96, 24").accent().canvas_pos(96.0, 24.0),
+                            badge("bottom right").canvas_right(0.0).bottom(0.0),
+                        ])
+                        .size(320.0, 64.0)
+                    )
+                ),
+            ]
+            .gap(8)
+            .stretch()
         ),
         section(
             "Image and viewbox",
@@ -1007,20 +1015,6 @@ fn drawing() -> impl View {
                     cx.fill_circle(Point::new(area.x1, area.y0), 4.0, colour);
                 }),
             ]
-        ),
-        section(
-            "Developer overlay",
-            col![
-                toggle_switch("Show it", inspect),
-                dev_tools_overlay(
-                    inspect,
-                    card(text("Frame rate and widget count, over its content.").muted())
-                        .padding(Insets::uniform(12.0)),
-                )
-                .height(56.0),
-            ]
-            .gap(8)
-            .stretch()
         ),
     ]
     .gap(16)
