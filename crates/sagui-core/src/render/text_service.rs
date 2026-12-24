@@ -45,7 +45,12 @@ impl FontData {
     }
 
     pub fn from_arc(bytes: Arc<[u8]>) -> Option<Self> {
-        let font = FontRef::from_index(&bytes, 0)?;
+        Self::from_index(bytes, 0)
+    }
+
+    /// The face at `index` of a font collection.
+    fn from_index(bytes: Arc<[u8]>, index: usize) -> Option<Self> {
+        let font = FontRef::from_index(&bytes, index)?;
         let offset = font.offset;
         let key = font.key;
         Some(Self {

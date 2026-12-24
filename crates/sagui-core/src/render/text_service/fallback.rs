@@ -2,7 +2,7 @@
 //! read the first time a character needs it and then kept for the process.
 use super::FontData;
 use rustc_hash::FxHashMap;
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use swash::scale::ScaleContext;
 
 /// Which forms of the shared Han characters the language wants.
@@ -69,18 +69,20 @@ const FILES: [&[&str]; 8] = [
         "/System/Library/Fonts/Helvetica.ttc",
     ],
 ];
-/// Never run. Noto Sans CJK holds every Han form in one file, of which the
-/// first face, the Japanese one, is used.
+/// Noto Sans CJK holds every Han form in one file, a face for each; see
+/// [`face_index`].
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_arch = "wasm32")))]
+const NOTO_CJK: &[&str] = &[
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+];
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_arch = "wasm32")))]
 const FILES: [&[&str]; 8] = [
-    &[
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
-    ],
-    &[],
-    &[],
-    &[],
+    NOTO_CJK,
+    NOTO_CJK,
+    NOTO_CJK,
+    NOTO_CJK,
     &[
         "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
         "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
@@ -106,6 +108,35 @@ const FILES: [&[&str]; 8] = [
 #[cfg(target_arch = "wasm32")]
 const FILES: [&[&str]; 8] = [&[]; 8];
 
+/// Which face of a slot's file to use.
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_arch = "wasm32")))]
+fn face_index(slot: usize) -> usize {
+    // The order of the faces in NotoSansCJK: JP, KR, SC, TC, HK.
+    match slot {
+        SC => 2,
+        TC => 3,
+        KO => 1,
+        _ => 0,
+    }
+}
+#[cfg(any(target_os = "windows", target_os = "macos", target_arch = "wasm32"))]
+fn face_index(_: usize) -> usize {
+    0
+}
+
+/// The file is large and serves four slots, so it is read once.
+fn read(path: &str) -> Option<Arc<[u8]>> {
+    static SHARED: Mutex<Option<Arc<[u8]>>> = Mutex::new(None);
+    if !path.ends_with("NotoSansCJK-Regular.ttc") {
+        return Some(std::fs::read(path).ok()?.into());
+    }
+    let mut shared = SHARED.lock().ok()?;
+    if shared.is_none() {
+        *shared = Some(std::fs::read(path).ok()?.into());
+    }
+    shared.clone()
+}
+
 static FACES: [OnceLock<Option<FontData>>; 8] = [const { OnceLock::new() }; 8];
 
 fn face(slot: usize) -> Option<&'static FontData> {
@@ -113,7 +144,7 @@ fn face(slot: usize) -> Option<&'static FontData> {
         .get_or_init(|| {
             FILES[slot]
                 .iter()
-                .find_map(|path| FontData::from_bytes(std::fs::read(path).ok()?))
+                .find_map(|path| FontData::from_index(read(path)?, face_index(slot)))
         })
         .as_ref()
 }
@@ -256,4 +287,14 @@ mod tests {
         let cache = CACHE.lock().unwrap();
         assert!(matches!(cache.get(&('\u{10FFFD}', OTHER)), Some(None)));
     }
+}
+
+/// The shared Han characters take the shapes of the language.
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn chinese_and_japanese_get_their_own_forms() {
+    let (Some(chinese), Some(japanese)) = (find('直', OTHER), find('直', JAPANESE)) else {
+        return;
+    };
+    assert_ne!(chinese.face.offset, japanese.face.offset);
 }
