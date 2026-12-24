@@ -106,14 +106,35 @@ impl NavItem {
     }
 }
 
+/// How a `NavigationView` shows its pane. `Left` is the default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PaneDisplayMode {
+    /// Beside the page, with names. The pane button folds it to icons.
     #[default]
     Left,
+    /// Beside the page, starting folded to icons.
     LeftCompact,
+    /// Hidden behind the pane button, which sits above the page. The pane opens
+    /// over the page and closes after a choice, on Escape, on a press beside it
+    /// and when focus leaves it.
     LeftMinimal,
-    Top,
+    /// Follows the width of the view itself: `Left` from about 1000 DIP,
+    /// `LeftMinimal` below about 640 DIP, and in between icons whose button
+    /// opens the names over the page. The widths grow with the density of the
+    /// theme. Pages keep their state when the width changes.
     Auto,
+}
+
+/// How much room the view has, which decides where the pane goes.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Room {
+    /// The pane is beside the page.
+    #[default]
+    Wide,
+    /// Icons beside the page; the names open over it.
+    Medium,
+    /// Only the pane button; the pane opens over the page.
+    Narrow,
 }
 
 pub struct NavigationView {
@@ -145,19 +166,24 @@ pub fn navigation_view(
 }
 
 impl NavigationView {
+    /// Width of the pane when it shows names, in DIP. At least 80. Default: 5.5
+    /// times the control height of the theme.
     pub fn pane_width(mut self, width: f64) -> Self {
         self.pane_width = Some(width.max(80.0));
         self
     }
 
+    /// Starts folded to icons, where the pane is beside the page. The user can
+    /// open it with the pane button. Default: false.
     pub fn collapsed(mut self, collapsed: bool) -> Self {
         self.collapsed = collapsed;
         self
     }
 
+    /// Default: `PaneDisplayMode::Left`.
     pub fn display_mode(mut self, mode: PaneDisplayMode) -> Self {
         self.display_mode = mode;
-        if mode == PaneDisplayMode::LeftCompact || mode == PaneDisplayMode::LeftMinimal {
+        if mode == PaneDisplayMode::LeftCompact {
             self.collapsed = true;
         }
         self
@@ -180,6 +206,9 @@ struct NavigationViewWidget {
     look: NavLook,
     collapsed: bool,
     display_mode: PaneDisplayMode,
+    room: Room,
+    /// The pane is open over the page, for want of room beside it.
+    open: bool,
     hovered_item: Option<usize>,
     hover_toggle: bool,
     pane: sagui_core::animation::Transition,
@@ -227,6 +256,8 @@ impl View for NavigationView {
                         pane_width: self.pane_width,
                         collapsed: self.collapsed,
                         display_mode: self.display_mode,
+                        room: Room::default(),
+                        open: false,
                         hovered_item: None,
                         hover_toggle: false,
                         pane: Default::default(),
@@ -281,20 +312,70 @@ impl NavLook {
 }
 
 impl NavigationViewWidget {
+    fn full_width(&self) -> f64 {
+        self.pane_width.unwrap_or(self.look.pane)
+    }
+
+    /// Width of the pane where it is going.
     fn current_pane_w(&self) -> f64 {
+        match self.room {
+            Room::Wide if self.collapsed => self.look.collapsed,
+            Room::Wide => self.full_width(),
+            _ if self.open => self.full_width(),
+            Room::Medium => self.look.collapsed,
+            Room::Narrow => 0.0,
+        }
+    }
+
+    /// Width the page leaves to the pane.
+    fn reserved(&self) -> f64 {
+        match self.room {
+            Room::Wide => self.current_pane_w(),
+            Room::Medium => self.look.collapsed,
+            Room::Narrow => 0.0,
+        }
+    }
+
+    /// Room above the page, which the pane button takes when there is no pane.
+    fn above_page(&self) -> f64 {
+        match self.room {
+            Room::Narrow => self.look.margin * 2.0 + self.look.row,
+            _ => self.look.inset,
+        }
+    }
+
+    /// Whether there are destinations to see.
+    fn pane_is_there(&self) -> bool {
+        self.room != Room::Narrow || self.open
+    }
+
+    fn room_for(&self, width: f64, control: f64) -> Room {
         match self.display_mode {
-            PaneDisplayMode::LeftCompact => self.look.collapsed,
-            _ if self.collapsed => self.look.collapsed,
-            _ => self.pane_width.unwrap_or(self.look.pane),
+            PaneDisplayMode::LeftMinimal => Room::Narrow,
+            // About 1000 and 640 DIP with the usual control height.
+            PaneDisplayMode::Auto if width < control * 20.0 => Room::Narrow,
+            PaneDisplayMode::Auto if width < control * 31.5 => Room::Medium,
+            _ => Room::Wide,
+        }
+    }
+
+    fn set_open(&mut self, cx: &mut Cx<'_>, open: bool) {
+        if self.open != open {
+            self.open = open;
+            self.hovered_item = None;
+            self.hover_toggle = false;
+            cx.request_layout();
         }
     }
 
     fn row_rect(&self, bounds: Rect, top: f64) -> Rect {
         let margin = self.look.margin;
+        // The pane button stays where it is when there is no pane.
+        let width = self.current_pane_w().max(self.look.collapsed);
         Rect::new(
             bounds.x0 + margin,
             top,
-            bounds.x0 + self.current_pane_w() - margin,
+            bounds.x0 + width - margin,
             top + self.look.row,
         )
     }
@@ -318,16 +399,35 @@ impl NavigationViewWidget {
             self.selected.set(i);
             cx.request_layout();
         }
+        if self.enabled.get(i).copied().unwrap_or(false) {
+            self.set_open(cx, false);
+        }
     }
 
     fn toggle(&mut self, cx: &mut Cx<'_>) {
-        self.collapsed = !self.collapsed;
-        cx.request_layout();
+        if self.room == Room::Wide {
+            self.collapsed = !self.collapsed;
+            cx.request_layout();
+        } else {
+            self.set_open(cx, !self.open);
+        }
     }
 
     fn key(&mut self, cx: &mut Cx<'_>, key: Key, modifiers: Modifiers) -> Propagation {
         let count = self.titles.len();
         let enabled = |i: &usize| self.enabled[*i];
+        if key == Key::Escape && self.open {
+            self.set_open(cx, false);
+            self.active = None;
+            return Propagation::Stop;
+        }
+        let arrows = matches!(
+            key,
+            Key::Down | Key::Up | Key::Home | Key::End | Key::Char(_)
+        );
+        if arrows && !self.pane_is_there() {
+            return Propagation::Continue;
+        }
         let next = match key {
             Key::Down => match self.active {
                 None => (0..count).find(enabled),
@@ -391,7 +491,17 @@ impl Widget for NavigationViewWidget {
     }
 
     fn is_child_visible(&self, index: usize) -> bool {
-        index == self.cached_selected
+        // Under an open pane the page is out of reach.
+        index == self.cached_selected && !self.open
+    }
+
+    fn paints_hidden_child(&self, index: usize) -> bool {
+        index == self.cached_selected && self.open
+    }
+
+    fn hit_test_overlay(&self, _bounds: Rect, _position: Point) -> bool {
+        // With the pane open, a press on the page only closes it.
+        self.open
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
@@ -468,6 +578,7 @@ impl Widget for NavigationViewWidget {
                     self.selected.set(clamped);
                 }
                 if clamped != self.cached_selected {
+                    self.open = false;
                     self.cached_selected = clamped;
                     self.active = Some(clamped);
                     changed = true;
@@ -529,10 +640,19 @@ impl Widget for NavigationViewWidget {
                 }
             })
             .collect();
-        let pane_w = self.current_pane_w();
+        let control = f64::from(cx.theme().metrics.control_height);
+        let room = self.room_for(constraints.max.width, control);
+        if room != self.room {
+            self.room = room;
+            self.open = false;
+            // The window changed size; nothing to animate.
+            self.jump = true;
+        }
+        let pane_w = self.reserved();
+        let above = self.above_page();
         let content_max = Size::new(
             (constraints.max.width - pane_w - look.inset * 2.0).max(0.0),
-            (constraints.max.height - look.inset * 2.0).max(0.0),
+            (constraints.max.height - above - look.inset).max(0.0),
         );
         let mut content_sz = Size::ZERO;
         if let Some(&child) = children.get(self.cached_selected) {
@@ -548,53 +668,89 @@ impl Widget for NavigationViewWidget {
         let h = if constraints.max.height.is_finite() {
             constraints.max.height
         } else {
-            (content_sz.height + look.inset * 2.0).max(min_h)
+            (content_sz.height + above + look.inset).max(min_h)
         };
         Size::new(w, h)
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
         let pane_w = self.current_pane_w();
-        let folded = u32::from(pane_w == self.look.collapsed);
+        // Any value that is different for each width the pane goes to.
+        let target = pane_w as u32;
         if std::mem::take(&mut self.jump) {
-            self.pane.jump(folded, pane_w);
+            self.pane.jump(target, pane_w);
         }
         let slide = cx.theme().motion.slide;
-        let shown = self.pane.toward(cx, folded, pane_w, slide);
+        let shown = self.pane.toward(cx, target, pane_w, slide);
         if shown != self.shown_w {
             self.shown_w = shown;
             cx.request_paint();
         }
-        // The page is laid out once, at its final width, and slides with the pane.
+        // The page is laid out once, at its final width, and slides with a pane
+        // that is beside it.
         let inset = self.look.inset;
-        let width = (bounds.width() - pane_w - inset * 2.0).max(0.0);
-        let left = (bounds.x0 + shown + inset).min(bounds.x1);
-        let content_rect = Rect::new(
-            left,
-            bounds.y0 + inset,
-            left + width,
-            (bounds.y1 - inset).max(bounds.y0 + inset),
-        );
+        let reserved = self.reserved();
+        let width = (bounds.width() - reserved - inset * 2.0).max(0.0);
+        let beside = if self.room == Room::Wide {
+            shown
+        } else {
+            reserved
+        };
+        let left = (bounds.x0 + beside + inset).min(bounds.x1);
+        let top = bounds.y0 + self.above_page();
+        let content_rect = Rect::new(left, top, left + width, (bounds.y1 - inset).max(top));
         if let Some(&child) = children.get(self.cached_selected) {
             cx.arrange_child(child, content_rect);
         }
     }
 
     fn child_clip(&self, bounds: Rect, _index: usize) -> Option<sagui_core::tree::ChildClip> {
-        (self.shown_w != self.current_pane_w()).then(|| {
+        (self.room == Room::Wide && self.shown_w != self.current_pane_w()).then(|| {
             let left = (bounds.x0 + self.shown_w).min(bounds.x1);
             let rect = Rect::new(left, bounds.y0, bounds.x1, bounds.y1);
             sagui_core::tree::ChildClip::rect(rect)
         })
     }
 
-    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
+    fn paint(&self, _: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {}
+
+    // Everything is painted after the page, which an open pane covers.
+    fn paint_overlay(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
         let c = theme.colors;
         let look = self.look;
+        let narrow = self.room == Room::Narrow;
+        let keyboard = state.contains(NodeFlags::FOCUS_VISIBLE);
+        let highlight = |cx: &mut PaintCx<'_>, rect: Rect| {
+            cx.fill_rounded_rect(chrome::rounded(rect, theme.row.radius), c.hover);
+        };
+        let button = |cx: &mut PaintCx<'_>, toggle: Rect| {
+            if self.hover_toggle {
+                highlight(cx, toggle);
+            }
+            if keyboard && self.active.is_none() {
+                chrome::focus_ring(cx, toggle, theme.row.radius);
+            }
+            crate::icons::draw_hamburger(
+                cx,
+                toggle.x0 + look.pad_x,
+                toggle.center().y,
+                look.icon,
+                c.text,
+            );
+        };
+        if narrow && !self.open && self.shown_w <= 0.5 {
+            button(cx, self.toggle_rect(bounds));
+            return;
+        }
+        if self.open {
+            cx.fill_rect(bounds, c.scrim);
+        }
         let pane_w = self.shown_w;
-        // Names show while there is any room for them.
-        let labels = pane_w > look.collapsed + 0.5;
+        // A pane coming out of nowhere slides in; one that folds loses its names
+        // when there is no room for them.
+        let row_w = if narrow { self.full_width() } else { pane_w };
+        let labels = row_w > look.collapsed + 0.5;
         let pane = Rect::new(bounds.x0, bounds.y0, bounds.x0 + pane_w, bounds.y1);
         cx.fill_rect(pane, c.surface);
         cx.draw_line(
@@ -604,25 +760,9 @@ impl Widget for NavigationViewWidget {
             1.0,
         );
 
-        let widened = |rect: Rect| Rect::new(rect.x0, rect.y0, pane.x1 - look.margin, rect.y1);
-        let toggle = widened(self.toggle_rect(bounds));
-        let keyboard = state.contains(NodeFlags::FOCUS_VISIBLE);
-        let highlight = |cx: &mut PaintCx<'_>, rect: Rect| {
-            cx.fill_rounded_rect(chrome::rounded(rect, theme.row.radius), c.hover);
-        };
-        if self.hover_toggle {
-            highlight(cx, toggle);
-        }
-        if keyboard && self.active.is_none() {
-            chrome::focus_ring(cx, toggle, theme.row.radius);
-        }
-        crate::icons::draw_hamburger(
-            cx,
-            toggle.x0 + look.pad_x,
-            toggle.center().y,
-            look.icon,
-            c.text,
-        );
+        let rows_end = bounds.x0 + if narrow { pane_w.max(row_w) } else { pane_w };
+        let widened = |rect: Rect| Rect::new(rect.x0, rect.y0, rows_end - look.margin, rect.y1);
+        button(cx, widened(self.toggle_rect(bounds)));
 
         // One icon column for all, so that the names line up.
         let icons = self.items.iter().any(|item| item.icon.is_some());
@@ -715,7 +855,12 @@ impl Widget for NavigationViewWidget {
             Event::PointerMove { pos, .. } => {
                 let over_toggle = self.toggle_rect(bounds).contains(*pos);
                 let mut over_item = None;
-                for i in 0..self.titles.len() {
+                let rows = if self.pane_is_there() {
+                    self.titles.len()
+                } else {
+                    0
+                };
+                for i in 0..rows {
                     if self.item_rect(bounds, i).contains(*pos) {
                         over_item = Some(i);
                         break;
@@ -746,7 +891,12 @@ impl Widget for NavigationViewWidget {
                     self.toggle(cx);
                     return Propagation::Stop;
                 }
-                for i in 0..self.titles.len() {
+                let rows = if self.pane_is_there() {
+                    self.titles.len()
+                } else {
+                    0
+                };
+                for i in 0..rows {
                     if self.item_rect(bounds, i).contains(*pos) {
                         if self.enabled.get(i).copied().unwrap_or(false) {
                             self.active = Some(i);
@@ -755,6 +905,16 @@ impl Widget for NavigationViewWidget {
                         return Propagation::Stop;
                     }
                 }
+                if self.open {
+                    if pos.x >= bounds.x0 + self.current_pane_w() {
+                        self.set_open(cx, false);
+                    }
+                    return Propagation::Stop;
+                }
+                Propagation::Continue
+            }
+            Event::FocusLost => {
+                self.set_open(cx, false);
                 Propagation::Continue
             }
             _ => Propagation::Continue,
@@ -766,12 +926,17 @@ impl Widget for NavigationViewWidget {
         use sagui_core::accesskit::{Action, Node, Role};
         let mut pane = Node::new(Role::Button);
         pane.set_label(self.toggle_name.clone());
-        pane.set_expanded(!self.collapsed);
+        pane.set_expanded(self.current_pane_w() > self.look.collapsed);
         pane.add_action(Action::Click);
         let rect = self.toggle_rect(bounds);
         let mut pane = sagui_core::tree::SemanticChild::new(TOGGLE_KEY, rect, pane);
         pane.current = self.active.is_none();
-        let items = self.titles.iter().enumerate().map(|(i, title)| {
+        let rows = if self.pane_is_there() {
+            self.titles.len()
+        } else {
+            0
+        };
+        let items = self.titles.iter().take(rows).enumerate().map(|(i, title)| {
             let mut node = Node::new(Role::Link);
             node.set_label(title.clone());
             if !self.badges[i].is_empty() {

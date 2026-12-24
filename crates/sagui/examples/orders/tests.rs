@@ -224,6 +224,10 @@ fn the_narrow_layout_opens_details_in_a_dialog() {
     let mut r = run(420, 760, Store::default());
     r.settle();
     r.shot("orders-420");
+    r.ui.button("Toggle navigation").click();
+    r.ui.advance_time(std::time::Duration::from_millis(400));
+    r.shot("orders-420-pane");
+    r.ui.press_key(Key::Escape, Modifiers::empty());
     r.ui.expect_no_overflow();
     r.ui.button("#1136").click();
     r.settle();
@@ -345,6 +349,10 @@ fn other_window_sizes_and_dark() {
     let mut r = run(900, 600, Store::default());
     r.settle();
     r.shot("orders-900");
+    r.ui.button("Toggle navigation").click();
+    r.ui.advance_time(std::time::Duration::from_millis(400));
+    r.shot("orders-900-pane");
+    r.ui.press_key(Key::Escape, Modifiers::empty());
     r.ui.button("#1136").click();
     r.settle();
     r.shot("orders-900-details");

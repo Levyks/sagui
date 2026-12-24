@@ -43,12 +43,13 @@ fn app(server: Server, store: &Store, prefs: layout::Prefs) -> impl View + use<>
     let state = State::new(server, prefs);
     store.restore(state.table);
     store.keep(prefs, state.table);
-    // The pane does not collapse by itself yet (`PaneDisplayMode::Auto` does
-    // nothing), so a narrow window gets a collapsed one.
-    let pages = breakpoints(move || shell(state).collapsed(true)).at(700.0, move || shell(state));
     toast_host(
         state.notes,
-        stack![pages, editor::dialogs(state), commands::palette(state)],
+        stack![
+            shell(state),
+            editor::dialogs(state),
+            commands::palette(state)
+        ],
     )
 }
 
@@ -62,4 +63,5 @@ fn shell(state: State) -> NavigationView {
         ],
     )
     .pane_width(200.0)
+    .display_mode(PaneDisplayMode::Auto)
 }

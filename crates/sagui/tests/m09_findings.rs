@@ -107,7 +107,6 @@ fn a_toast_shown_while_a_dialog_is_open_is_accessible() {
 }
 
 #[test]
-#[ignore = "M09: PaneDisplayMode::Auto behaves like Left"]
 fn an_automatic_navigation_pane_collapses_in_a_narrow_window() {
     let mut ui = TestApp::builder().size(420, 500).mount(|| {
         navigation_view(
