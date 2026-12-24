@@ -197,7 +197,7 @@ enum RowText {
     View,
     /// Still on its way.
     Missing,
-    Line(Fitted),
+    Line(Rc<Fitted>),
 }
 
 /// The non-generic list widget.
@@ -213,7 +213,8 @@ pub(crate) struct ListPane {
     /// The highlight was last moved by keyboard.
     keyboard: bool,
     type_ahead: TypeAhead,
-    fitted: FxHashMap<u64, Fitted>,
+    /// Shared so that painting a row copies no text.
+    fitted: FxHashMap<u64, Rc<Fitted>>,
     /// Size of a sample string. It changes with the text service and scale.
     probe: Size,
     status: StatusArea,
@@ -355,21 +356,22 @@ impl ListPane {
                 _ => {
                     let measure = |s: &str| cx.measure_text(s, size).width;
                     let shown = trim_line(&full, width, TextTrimming::CharacterEllipsis, &measure);
-                    Fitted {
+                    Rc::new(Fitted {
                         full,
                         width,
                         shown,
                         mark: None,
                         description: None,
-                    }
+                    })
                 }
             };
-            fitted.description = self.model.description(row);
-            fitted.mark = self.model.mark(&fitted.shown).map(|range| {
-                let before = cx.measure_text(&fitted.shown[..range.start], size).width;
+            let slot = Rc::make_mut(&mut fitted);
+            slot.description = self.model.description(row);
+            slot.mark = self.model.mark(&slot.shown).map(|range| {
+                let before = cx.measure_text(&slot.shown[..range.start], size).width;
                 let strong = FontSpec::new(Default::default(), weight);
                 let marked = cx
-                    .measure_text_styled(&fitted.shown[range.clone()], size, &strong)
+                    .measure_text_styled(&slot.shown[range.clone()], size, &strong)
                     .width;
                 (range, before, marked)
             });
@@ -554,12 +556,14 @@ impl ListPane {
                 None => RowText::Missing,
                 Some(full) => {
                     let fitted = self.fitted.get(&id).filter(|f| f.full == full);
-                    RowText::Line(fitted.cloned().unwrap_or_else(|| Fitted {
-                        shown: full.clone(),
-                        full,
-                        width: 0.,
-                        mark: None,
-                        description: None,
+                    RowText::Line(fitted.cloned().unwrap_or_else(|| {
+                        Rc::new(Fitted {
+                            shown: full.clone(),
+                            full,
+                            width: 0.,
+                            mark: None,
+                            description: None,
+                        })
                     }))
                 }
             }
