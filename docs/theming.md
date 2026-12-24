@@ -119,6 +119,9 @@ button("Flat").style(|style, _theme, _flags| ButtonStyle {
 `metrics` and the per-widget groups are filled together by the presets,
 `.radius` and `.density`. Editing one by hand does not change the other.
 
+The colours of highlighted code in `syntax_viewer` are not tokens. It has one
+fixed palette for light themes and one for dark themes.
+
 ## Text
 
 `label` and `text_block` take `.title()`, `.heading()`, `.field_label()`,
@@ -130,7 +133,8 @@ changes. `.font_size`, `.font_weight` and `.color` override them.
 ## Motion
 
 Hover and press looks appear at once and fade out. Switches, underline tabs,
-segmented controls and expander arrows move to their new place. Menu and list
+segmented controls and expander arrows move to their new place, and expanders
+and the navigation pane slide open and shut. Menu and list
 rows highlight at once. `App::reduced_motion(true)` turns all of it off; without
 that call Windows, macOS and the web follow the system setting, and Linux
 keeps the motion on. A window at rest draws no frames and sets no timers.
