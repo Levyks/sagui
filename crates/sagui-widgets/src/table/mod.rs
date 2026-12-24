@@ -17,6 +17,7 @@ mod layout;
 mod menu;
 mod model;
 mod picks;
+mod reorder;
 #[cfg(feature = "a11y")]
 mod semantics;
 mod state;
@@ -68,6 +69,8 @@ pub struct Table<T: 'static, K: 'static> {
     cell_navigation: bool,
     configurable: Option<fn(usize) -> Box<dyn Plugin>>,
     copy: Option<fn(bool) -> Box<dyn Plugin>>,
+    reorder: Option<reorder::Make<T, K>>,
+    reorder_any_view: bool,
     copy_headers: bool,
     scroll: Option<ScrollHandle>,
     slots: Slots,
@@ -131,6 +134,8 @@ pub fn table<T: 'static, K: Clone + Eq + Hash + 'static>(
         cell_navigation: false,
         configurable: None,
         copy: None,
+        reorder: None,
+        reorder_any_view: false,
         copy_headers: false,
         scroll: None,
         slots: Slots::default(),
@@ -233,6 +238,25 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
         self
     }
 
+    /// Lets the rows be moved, by drag (the whole selection, if the row is part
+    /// of it), by finger after a long press, and with Alt+Up and Alt+Down. The
+    /// table reports the move in keys and changes nothing itself: apply it to the
+    /// items, for instance with [`crate::Reorder::apply`].
+    ///
+    /// Rows do not move while the table is sorted, filtered to fewer rows,
+    /// grouped or remote, since what it shows is then not the order being changed.
+    /// See [`Table::reorder_in_any_view`].
+    pub fn on_reorder(mut self, report: impl Fn(crate::Reorder<K>) + 'static) -> Self {
+        self.reorder = Some(reorder::plugin(Rc::new(report)));
+        self
+    }
+    /// Lets `on_reorder` move rows while sorted, filtered, grouped or remote too.
+    /// The target and side are then those on screen, for the application to make
+    /// sense of.
+    pub fn reorder_in_any_view(mut self, any: bool) -> Self {
+        self.reorder_any_view = any;
+        self
+    }
     /// Runs on a double click or Enter on a row.
     pub fn on_activate(mut self, activate: impl Fn(K) + 'static) -> Self {
         self.on_activate = Some(Rc::new(activate));
@@ -459,6 +483,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
             }
             if let Some(configure) = self.configurable {
                 plugins.push(configure(columns));
+            }
+            if let Some(reorder) = self.reorder {
+                plugins.push(reorder(tree, engine.clone(), self.reorder_any_view));
             }
             plugins.push(Box::new(tip::Tip::new(move || waker.update(|n| *n += 1))));
 

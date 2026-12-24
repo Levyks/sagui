@@ -2,7 +2,7 @@ use crate::chrome;
 use crate::drag::{DropEdge, drop_edge, paint_drop_mark};
 use crate::label::{IntoTextSource, TextSource};
 use crate::menu::{IntoItemIcon, ItemIcon, MenuItem, popup_menu};
-use crate::reorder::{MoveWords, Reorder, order, step};
+use crate::reorder::{MoveWords, Reorder, landed, order, step};
 use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::event::{
     DragDropEffects, DragEvent, Event, Key, Modifiers, MouseButton, Propagation,
@@ -242,6 +242,10 @@ impl<K: 'static> TabControl<K> {
             owner: Default::default(),
             words: MoveWords::default(),
             mark: None,
+            awaiting: None,
+            say: None,
+            dragging: false,
+            shift: None,
             report: Box::new(move |moved, target, edge| {
                 if let (Some(moved), Some(target)) = (to_key(moved), to_key(target)) {
                     f(Reorder {
@@ -563,7 +567,7 @@ impl Widget for TabControlWidget {
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        reactive::track_reads(|| {
+        let out = reactive::track_reads(|| {
             let next_items = self.items_source.eval();
             let old_selected_key = self
                 .items
@@ -649,10 +653,17 @@ impl Widget for TabControlWidget {
                 changed = true;
             }
             changed
-        })
+        });
+        if let Some(reorder) = &mut self.reorder {
+            reorder.refreshed(&self.items);
+        }
+        out
     }
 
     fn update_dynamic_children(&mut self, tree: &mut UiTree, self_id: NodeId) -> bool {
+        if let Some(text) = self.reorder.as_mut().and_then(|r| r.to_say()) {
+            tree.announce(text);
+        }
         let Some(items) = self.pending_items.take() else {
             return false;
         };
@@ -809,16 +820,18 @@ impl Widget for TabControlWidget {
         });
         self.viewport = viewport;
 
+        let dragged = self.reorder.as_ref().and_then(|r| r.shift());
         if let Some(active) = self.full_rects.get(self.cached_selected).copied() {
             // Keep keyboard selection reachable even in a very narrow strip.
-            let offset = if horizontal {
-                (active.x1 - viewport.x1 + look.space)
+            let offset = match dragged {
+                // A drag held near an end has scrolled the strip itself.
+                Some(shift) => shift,
+                None if horizontal => (active.x1 - viewport.x1 + look.space)
                     .max(0.)
-                    .min(active.x0 - viewport.x0)
-            } else {
-                (active.y1 - viewport.y1 + look.space)
+                    .min(active.x0 - viewport.x0),
+                None => (active.y1 - viewport.y1 + look.space)
                     .max(0.)
-                    .min(active.y0 - viewport.y0)
+                    .min(active.y0 - viewport.y0),
             };
             for rect in &mut self.full_rects {
                 if horizontal {
@@ -1131,6 +1144,20 @@ trait Reordering {
         state: NodeFlags,
     ) -> Option<Propagation>;
     fn paint(&self, tabs: &TabControlWidget, cx: &mut PaintCx<'_>);
+    /// The source was read again: note whether a reported move is in it.
+    fn refreshed(&mut self, items: &[TabItem]);
+    /// What to tell screen readers, once.
+    fn to_say(&mut self) -> Option<String>;
+    /// How far a drag has scrolled an overflowing strip.
+    fn shift(&self) -> Option<f64>;
+}
+
+/// A move handed to the application and not yet seen in the tabs.
+struct Awaiting {
+    moved: String,
+    target: String,
+    edge: DropEdge,
+    name: String,
 }
 
 /// A header being dragged. `owner` keeps one strip from taking another's.
@@ -1148,6 +1175,11 @@ struct TabReorder {
     /// Where the dragged header would land.
     mark: Option<(usize, DropEdge)>,
     report: Report,
+    awaiting: Option<Awaiting>,
+    say: Option<String>,
+    /// One of these headers is being dragged.
+    dragging: bool,
+    shift: Option<f64>,
 }
 
 impl TabReorder {
@@ -1176,7 +1208,36 @@ impl TabReorder {
         Some((from, target, edge))
     }
 
-    /// Reports the move and says it, unless it would change nothing.
+    /// Scrolls an overflowing strip under a drag held near one of its ends.
+    fn scroll(&mut self, tabs: &TabControlWidget, event: &Event) -> bool {
+        let Event::DragScroll { pos, .. } = *event else {
+            return false;
+        };
+        let (Some(first), Some(last)) = (tabs.full_rects.first(), tabs.full_rects.last()) else {
+            return false;
+        };
+        if !self.dragging || tabs.more.is_none() || !tabs.strip.contains(pos) {
+            return false;
+        }
+        let space = tabs.look.space;
+        let view = tabs.viewport;
+        let (offset, max) = if tabs.vertical() {
+            let at = tabs.strip.y0 + space - first.y0;
+            let max = last.y1 + at + space - view.y1;
+            (Point::new(0.0, at), Point::new(0.0, max.max(0.0)))
+        } else {
+            let at = tabs.strip.x0 + space - first.x0;
+            let max = last.x1 + at + space - view.x1;
+            (Point::new(at, 0.0), Point::new(max.max(0.0), 0.0))
+        };
+        let Some(next) = event.drag_scroll(view, offset, max) else {
+            return false;
+        };
+        self.shift = Some(if tabs.vertical() { next.y } else { next.x });
+        true
+    }
+
+    /// Reports the move, unless it would change nothing.
     fn move_tab(
         &mut self,
         tabs: &TabControlWidget,
@@ -1184,12 +1245,17 @@ impl TabReorder {
         (from, target, edge): (usize, usize, DropEdge),
     ) {
         let count = tabs.items.len();
-        let Some(order) = order(count, &[from], target, edge) else {
+        if order(count, &[from], target, edge).is_none() {
             return;
-        };
-        let position = order.iter().position(|&i| i == from).map_or(0, |i| i + 1);
-        (self.report)(&tabs.items[from].key, &tabs.items[target].key, edge);
-        cx.announce(self.words.moved(&tabs.headers[from], 1, position, count));
+        }
+        let (moved, target) = (&tabs.items[from].key, &tabs.items[target].key);
+        self.awaiting = Some(Awaiting {
+            moved: moved.clone(),
+            target: target.clone(),
+            edge,
+            name: tabs.headers[from].clone(),
+        });
+        (self.report)(moved, target, edge);
         cx.request_layout();
     }
 
@@ -1261,11 +1327,26 @@ impl Reordering for TabReorder {
                 self.move_tab(tabs, cx, aim);
                 Some(Propagation::Stop)
             }
-            Event::DragLeave | Event::DragEnd { .. } => {
+            Event::DragStart => {
+                self.dragging = true;
+                None
+            }
+            Event::DragLeave => {
                 self.mark = None;
                 cx.request_paint();
                 None
             }
+            Event::DragEnd { .. } => {
+                self.dragging = false;
+                self.mark = None;
+                self.shift = None;
+                cx.request_layout();
+                None
+            }
+            Event::DragScroll { .. } => self.scroll(tabs, event).then(|| {
+                cx.request_layout();
+                Propagation::Stop
+            }),
             Event::KeyDown {
                 key: key @ (Key::PageUp | Key::PageDown),
                 modifiers,
@@ -1281,6 +1362,24 @@ impl Reordering for TabReorder {
             }
             _ => None,
         }
+    }
+
+    fn refreshed(&mut self, items: &[TabItem]) {
+        let Some(wait) = self.awaiting.take() else {
+            return;
+        };
+        let at = |key: &str| items.iter().position(|item| item.key == key);
+        if let Some(first) = landed(&[at(&wait.moved)], at(&wait.target), wait.edge) {
+            self.say = Some(self.words.moved(&wait.name, 1, first + 1, items.len()));
+        }
+    }
+
+    fn to_say(&mut self) -> Option<String> {
+        self.say.take()
+    }
+
+    fn shift(&self) -> Option<f64> {
+        self.shift
     }
 
     fn paint(&self, tabs: &TabControlWidget, cx: &mut PaintCx<'_>) {
