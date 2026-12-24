@@ -278,7 +278,9 @@ pub mod skeleton;
 pub use engine::SelectedKeys;
 pub use engine::{IntoSource, Query, Remote, Reply, Sort, remote};
 mod date;
-pub use select::{Choice, OptionState, Select, SelectValue, select, select_of};
+pub use select::{
+    BeforeRules, Choice, HasRules, NoRules, OptionState, Select, SelectValue, select, select_of,
+};
 pub mod datepicker;
 pub mod daterange;
 pub mod decorators;
@@ -297,6 +299,7 @@ mod engine;
 pub mod expander;
 pub mod extra_buttons;
 pub mod form;
+pub mod reorder;
 pub use form::{Form, FormButton, FormField, FormState, field, form, reset_button, submit_button};
 pub mod glyph;
 pub mod grid;
@@ -417,6 +420,7 @@ pub use popup::{Popup, PopupPlacement, popup};
 pub use progress::{ProgressBar, progress_bar};
 pub use radio::{IntoOptions, RadioGroup, radio_group};
 pub use radio::{RadioButton, radio_button};
+pub use reorder::Reorder;
 pub use responsive::{Breakpoints, Responsive, breakpoints, responsive};
 pub use rich_text::{
     MarkupTextBlock, Run, TextAlignment, TextBlock, TextTrimming, TextWrapping, access_text,

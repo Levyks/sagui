@@ -770,3 +770,139 @@ fn prose_wraps_and_code_does_not() {
     assert!(height("Prose") > height("Code") * 2.0);
     assert!(height("Wrapped code") > height("Code") * 2.0);
 }
+
+mod suggestions {
+    use sagui::{
+        core::{
+            accesskit::Role,
+            event::{Key, Modifiers},
+        },
+        headless::TestApp,
+        prelude::*,
+        widgets::{Query, Reply, remote},
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    const NONE: Modifiers = Modifiers::empty();
+
+    fn options(ui: &mut TestApp) -> Vec<String> {
+        ui.semantics()
+            .into_iter()
+            .filter(|node| node.node.role() == Role::ListBoxOption)
+            .map(|node| node.name().to_owned())
+            .collect()
+    }
+
+    fn app(text: RwSignal<String>, sent: Rc<RefCell<Vec<String>>>) -> TestApp {
+        let log = sent.clone();
+        let changes = sent;
+        TestApp::builder().size(320, 480).mount(move || {
+            col![
+                text_input(text)
+                    .label("City")
+                    .suggestions(signal(vec!["Porto", "Recife", "São Paulo", "Santos"]))
+                    .on_change(move |value| changes.borrow_mut().push(value))
+                    .on_submit(move || log.borrow_mut().push("submit".into())),
+                text_input(signal(String::new())).label("Next"),
+            ]
+        })
+    }
+
+    #[test]
+    fn typing_offers_matches_and_the_text_stays_free() {
+        let text = signal(String::new());
+        let sent: Rc<RefCell<Vec<String>>> = Rc::default();
+        let mut ui = app(text, sent.clone());
+        ui.press_key(Key::Tab, NONE);
+        assert!(!ui.has_open_popups());
+        ui.type_text("sa");
+        assert_eq!(options(&mut ui), ["São Paulo", "Santos"]);
+        // Nothing is highlighted: Enter belongs to the input.
+        ui.press_key(Key::Enter, NONE);
+        assert_eq!(text.get(), "sa");
+        assert!(!ui.has_open_popups());
+        assert_eq!(sent.borrow().last().unwrap(), "submit");
+        ui.type_text("x");
+        assert!(!ui.has_open_popups(), "nothing matches");
+        assert_eq!(text.get(), "sax");
+    }
+
+    #[test]
+    fn arrows_enter_the_list_and_enter_takes_a_suggestion() {
+        let text = signal(String::new());
+        let sent: Rc<RefCell<Vec<String>>> = Rc::default();
+        let mut ui = app(text, sent.clone());
+        ui.press_key(Key::Tab, NONE);
+        ui.type_text("s");
+        ui.press_key(Key::Down, NONE);
+        ui.press_key(Key::Down, NONE);
+        ui.press_key(Key::Enter, NONE);
+        assert_eq!(text.get(), "Santos");
+        assert!(!ui.has_open_popups());
+        assert_eq!(sent.borrow().last().unwrap(), "Santos", "the user's change");
+        // The same one can be taken again.
+        ui.press_key(Key::Backspace, NONE);
+        ui.press_key(Key::Down, NONE);
+        ui.press_key(Key::Enter, NONE);
+        assert_eq!(text.get(), "Santos");
+        assert!(!sent.borrow().contains(&"submit".to_owned()));
+    }
+
+    #[test]
+    fn escape_and_tab_leave_the_text_alone() {
+        let text = signal(String::new());
+        let mut ui = app(text, Rc::default());
+        ui.press_key(Key::Tab, NONE);
+        ui.type_text("p");
+        ui.press_key(Key::Escape, NONE);
+        assert!(!ui.has_open_popups());
+        assert_eq!(text.get(), "p");
+        ui.press_key(Key::Down, NONE);
+        assert!(ui.has_open_popups(), "Down brings it back");
+        ui.press_key(Key::Down, NONE);
+        ui.press_key(Key::Tab, NONE);
+        assert!(!ui.has_open_popups());
+        assert_eq!(text.get(), "p", "Tab takes nothing");
+        let next = ui.by_role(Role::TextInput).name("Next").resolve().owner;
+        assert_eq!(ui.focused(), Some(next));
+    }
+
+    #[test]
+    fn a_click_takes_a_suggestion_and_the_focus_stays() {
+        let text = signal(String::new());
+        let mut ui = app(text, Rc::default());
+        ui.press_key(Key::Tab, NONE);
+        ui.type_text("rec");
+        ui.by_role(Role::ListBoxOption).name("Recife").click();
+        assert_eq!(text.get(), "Recife");
+        assert!(!ui.has_open_popups());
+        ui.type_text("!");
+        assert_eq!(text.get(), "Recife!");
+    }
+
+    #[test]
+    fn a_remote_source_suggests() {
+        type Requests = Rc<RefCell<Vec<(Query, Reply<String>)>>>;
+        let requests: Requests = Rc::default();
+        let log = requests.clone();
+        let text = signal(String::new());
+        let mut ui = TestApp::builder().size(320, 480).mount(|| {
+            let source =
+                remote(move |query, reply| log.borrow_mut().push((query, reply))).min_chars(2);
+            col![text_input(text).label("City").suggestions(source)]
+        });
+        ui.press_key(Key::Tab, NONE);
+        ui.type_text("a");
+        ui.advance_time(std::time::Duration::from_secs(1));
+        assert!(requests.borrow().is_empty());
+        ui.type_text("b");
+        ui.advance_time(std::time::Duration::from_secs(1));
+        let (query, reply) = requests.borrow_mut().pop().expect("a request");
+        assert_eq!(query.text, "ab");
+        reply.page(vec!["Abadia".into()], false);
+        ui.run_tasks();
+        ui.press_key(Key::Down, NONE);
+        ui.press_key(Key::Enter, NONE);
+        assert_eq!(text.get(), "Abadia");
+    }
+}

@@ -35,12 +35,12 @@ impl UiTree {
             .and_then(|s| s.preview);
         for node_id in overlay_nodes {
             if preview == Some(node_id) {
-                self.paint_drop_marks(list, &theme);
+                self.paint_dnd(list, &theme);
             }
             self.paint_node_cached(node_id, list, dpi_scale, &theme, &diagnostics);
         }
         if preview.is_none() {
-            self.paint_drop_marks(list, &theme);
+            self.paint_dnd(list, &theme);
         }
         self.needs_paint = deferred_snapshot_write;
         self.frozen_reactive_epoch = None;
@@ -62,6 +62,12 @@ impl UiTree {
             .and_then(|node| node.subtree_ink.take())
         {
             self.add_dirty_rect(old);
+        }
+    }
+
+    fn paint_dnd(&mut self, list: &mut RenderList, theme: &Theme) {
+        if let Some(driver) = self.dnd {
+            (driver.paint)(self, list, theme);
         }
     }
 

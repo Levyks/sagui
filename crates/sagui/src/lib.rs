@@ -159,6 +159,7 @@ pub mod prelude {
     #[cfg(feature = "derive")]
     pub use sagui_derive::{Form, Store};
     pub use sagui_widgets::NumberValue;
+    pub use sagui_widgets::Reorder;
     pub use sagui_widgets::Row;
     pub use sagui_widgets::SelectedKeys;
     pub use sagui_widgets::tabs::{TabStyle, keyed_tabs};

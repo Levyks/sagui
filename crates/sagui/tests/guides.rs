@@ -407,3 +407,18 @@ mod selects {
         }
     }
 }
+
+/// docs/data-controls.md
+mod suggestions {
+    use sagui::prelude::*;
+
+    fn address(city: Signal<String>) -> impl View {
+        let cities = signal(vec!["Porto", "Recife", "Santos"]);
+        text_input(city).label("City").suggestions(cities)
+    }
+
+    #[test]
+    fn renders() {
+        let _ui = sagui::headless::TestApp::builder().mount(|| address(signal(String::new())));
+    }
+}
