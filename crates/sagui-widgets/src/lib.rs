@@ -313,7 +313,7 @@ pub use rich_text::{
     MarkupTextBlock, Run, TextAlignment, TextBlock, TextTrimming, TextWrapping, access_text,
     markup_text_block, text_block,
 };
-pub use scroll::{ScrollBarVisibility, ScrollViewer, scroll_viewer};
+pub use scroll::{ScrollBarVisibility, ScrollHandle, ScrollViewer, scroll_handle, scroll_viewer};
 pub use shapes::{Shape, path_shape, shape_ellipse, shape_line, shape_rect};
 pub use slider::{Slider, slider};
 pub use split_button::{DropDownButton, SplitButton, drop_down_button, split_button};

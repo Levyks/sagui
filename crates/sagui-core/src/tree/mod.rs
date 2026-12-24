@@ -319,6 +319,33 @@ impl<'a> TreeLayoutCx<'a> {
         })
     }
 
+    /// Arranged bounds, in window coordinates, of the view bound to `target`, if it is
+    /// mounted, shown and inside this widget. Meaningful after arranging the children.
+    pub fn descendant_bounds(&self, target: &NodeRef) -> Option<Rect> {
+        let found = target.resolve(self.tree)?;
+        let mut id = found;
+        while id != self.current {
+            let node = self.tree.nodes.get(id)?;
+            if !node.props.cached_visible || node.widget.as_ref().is_some_and(|w| w.is_collapsed())
+            {
+                return None;
+            }
+            let parent = node.parent?;
+            let above = self.tree.nodes.get(parent)?;
+            let index = above.children.iter().position(|&child| child == id)?;
+            // The calling widget is detached while it runs, so it is not asked.
+            if above
+                .widget
+                .as_ref()
+                .is_some_and(|w| !w.is_child_visible(index))
+            {
+                return None;
+            }
+            id = parent;
+        }
+        self.tree.bounds(found)
+    }
+
     pub fn arrange_child(&mut self, child: NodeId, bounds: Rect) {
         self.tree.arrange_node(child, bounds);
     }

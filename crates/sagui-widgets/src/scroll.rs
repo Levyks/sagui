@@ -1,10 +1,243 @@
 use sagui_core::color::Color;
 use sagui_core::event::{Event, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
-use sagui_core::id::NodeId;
+use sagui_core::id::{NodeId, SignalId};
+use sagui_core::reactive::{FxHashSet, RwSignal, signal, track_reads};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{Cx, NodeFlags, NodeRef, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
+use std::any::Any;
+use std::rc::Rc;
+
+/// Reads and moves the position of a scroll view. Create one with [`scroll_handle`].
+///
+/// The handle is `Copy` and works before the view exists. It belongs to the component
+/// that created it, like a signal, so it can outlive the view: a view that is removed and
+/// built again with the same handle comes back at the same position.
+///
+/// Requests ([`set`](Self::set), [`scroll_to`](Self::scroll_to), ...) take effect at the
+/// next layout, or at the first one if the view is not mounted yet. Each is carried out
+/// once, the latest one wins, and scrolling by the user cancels one that is still
+/// waiting. Positions are clamped to the content and rounded to whole device pixels.
+///
+/// Use one handle per view. If two views hold the same one, requests move both and
+/// [`offset`](Self::offset) reports whichever moved last; they do not follow each other.
+///
+/// ```
+/// use sagui_widgets::{scroll_handle, scroll_viewer, label, vstack};
+/// let log = scroll_handle();
+/// let view = vstack((
+///     label(move || format!("at {}", log.offset().y)),
+///     scroll_viewer(label("...")).scroll_handle(log),
+/// ));
+/// log.scroll_to_bottom();
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct ScrollHandle {
+    offset: RwSignal<Point>,
+    max: RwSignal<Point>,
+    request: RwSignal<Request>,
+    /// Id of the last request some view carried out, so a new view does not repeat it.
+    done: RwSignal<u64>,
+}
+
+/// Creates a [`ScrollHandle`] at the top left.
+pub fn scroll_handle() -> ScrollHandle {
+    ScrollHandle {
+        offset: signal(Point::ZERO),
+        max: signal(Point::ZERO),
+        request: signal(Request::default()),
+        done: signal(0),
+    }
+}
+
+#[derive(Default)]
+struct Request {
+    id: u64,
+    target: Option<Target>,
+}
+
+#[derive(Clone)]
+enum Target {
+    Offset(Point),
+    Top,
+    Bottom,
+    View(NodeRef),
+    Key(Rc<dyn Any>),
+}
+
+impl ScrollHandle {
+    /// Where the view is, in DIPs from the top left of the content. Tracked.
+    pub fn offset(self) -> Point {
+        self.offset.get()
+    }
+
+    /// The farthest the view can scroll: content size minus viewport size. Tracked.
+    pub fn max_offset(self) -> Point {
+        self.max.get()
+    }
+
+    /// Scrolls to `offset`. `f64::INFINITY` means the end of that axis.
+    pub fn set(self, offset: Point) {
+        self.ask(Target::Offset(offset));
+    }
+
+    /// Scrolls to the top, keeping the horizontal position.
+    pub fn scroll_to_top(self) {
+        self.ask(Target::Top);
+    }
+
+    /// Scrolls to the current end, keeping the horizontal position. It does not stick
+    /// there when more content arrives later.
+    pub fn scroll_to_bottom(self) {
+        self.ask(Target::Bottom);
+    }
+
+    /// Scrolls as little as needed to show the view bound to `target`, which must be
+    /// inside the scroll view. If it is not there yet, this waits for it. Only this view
+    /// scrolls: scroll views around it stay where they are.
+    pub fn scroll_to(self, target: &NodeRef) {
+        self.ask(Target::View(target.clone()));
+    }
+
+    /// Scrolls to the row with `key` in a data widget that holds this handle, waiting
+    /// for the row to exist. A plain scroll view has no keys and ignores it.
+    pub fn scroll_to_key<K: 'static>(self, key: K) {
+        self.ask(Target::Key(Rc::new(key)));
+    }
+
+    fn ask(self, target: Target) {
+        self.request.update(|request| {
+            request.id += 1;
+            request.target = Some(target);
+        });
+    }
+}
+
+/// A target that only the widget holding the content can place.
+pub(crate) enum Reveal<'a> {
+    View(&'a NodeRef),
+    /// The key given to [`ScrollHandle::scroll_to_key`]; downcast it to the row key type.
+    /// Only data widgets, which have keys, read it.
+    Key(#[allow(dead_code)] &'a dyn Any),
+}
+
+/// The offset that shows `target` with the least movement, given both in window coordinates.
+pub(crate) fn reveal_offset(offset: Point, viewport: Rect, target: Rect) -> Point {
+    fn delta(lo: f64, hi: f64, start: f64, end: f64) -> f64 {
+        if start < lo {
+            start - lo
+        } else if end > hi {
+            (end - hi).min(start - lo)
+        } else {
+            0.
+        }
+    }
+    Point::new(
+        offset.x + delta(viewport.x0, viewport.x1, target.x0, target.x1),
+        offset.y + delta(viewport.y0, viewport.y1, target.y0, target.y1),
+    )
+}
+
+/// The side of a [`ScrollHandle`] that a scrolling widget keeps. Every widget that scrolls
+/// and accepts a handle uses it in the same order:
+///
+/// 1. `poll` from `update_reactive`, so a request wakes the widget.
+/// 2. In `arrange`: `restore`, clamp the offset, place the content, then `requested`
+///    (place the content again if the offset changed) and `publish`.
+/// 3. `user_scrolled` when input moves the content.
+#[derive(Default)]
+pub(crate) struct ScrollLink {
+    handle: Option<ScrollHandle>,
+    seen: u64,
+    pending: Option<Target>,
+    restored: bool,
+    published: Option<(Point, Point)>,
+}
+
+impl ScrollLink {
+    pub(crate) fn new(handle: Option<ScrollHandle>) -> Self {
+        Self {
+            handle,
+            seen: handle.map_or(0, |h| h.done.get_untracked()),
+            ..Self::default()
+        }
+    }
+
+    /// Picks up a new request. Returns whether there is one, and what to subscribe to.
+    pub(crate) fn poll(&mut self) -> (bool, FxHashSet<SignalId>) {
+        track_reads(|| {
+            let Some(handle) = self.handle else {
+                return false;
+            };
+            handle.request.with(|request| {
+                if request.id == self.seen {
+                    return false;
+                }
+                self.seen = request.id;
+                self.pending = request.target.clone();
+                true
+            })
+        })
+    }
+
+    /// On the first layout, takes the position the handle remembers.
+    pub(crate) fn restore(&mut self, offset: &mut Point) {
+        if !std::mem::replace(&mut self.restored, true)
+            && let Some(handle) = self.handle
+        {
+            *offset = handle.offset.get_untracked();
+        }
+    }
+
+    /// The unclamped offset a waiting request asks for. `resolve` places a view or a key
+    /// and returns `None` while it does not exist, which keeps the request waiting.
+    pub(crate) fn requested(
+        &mut self,
+        offset: Point,
+        max: Point,
+        resolve: impl FnOnce(Reveal<'_>) -> Option<Point>,
+    ) -> Option<Point> {
+        let next = match self.pending.as_ref()? {
+            Target::Offset(to) => Point::new(
+                if to.x.is_nan() { offset.x } else { to.x },
+                if to.y.is_nan() { offset.y } else { to.y },
+            ),
+            Target::Top => Point::new(offset.x, 0.),
+            Target::Bottom => Point::new(offset.x, max.y),
+            Target::View(node) => resolve(Reveal::View(node))?,
+            Target::Key(key) => resolve(Reveal::Key(key.as_ref()))?,
+        };
+        self.finish();
+        Some(next)
+    }
+
+    fn finish(&mut self) {
+        self.pending = None;
+        if let Some(handle) = self.handle {
+            handle.done.set_if_changed(self.seen);
+        }
+    }
+
+    /// Tells the handle where the view is. Only writes when this view moved or resized, so
+    /// an idle window stays idle and two views never answer each other.
+    pub(crate) fn publish(&mut self, offset: Point, max: Point) {
+        let Some(handle) = self.handle else {
+            return;
+        };
+        if self.published.replace((offset, max)) != Some((offset, max)) {
+            handle.offset.set_if_changed(offset);
+            handle.max.set_if_changed(max);
+        }
+    }
+
+    pub(crate) fn user_scrolled(&mut self, offset: Point, max: Point) {
+        if self.pending.is_some() {
+            self.finish();
+        }
+        self.publish(offset, max);
+    }
+}
 
 /// Axis a [`Scrollbar`] scrolls along.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -257,6 +490,7 @@ pub struct ScrollViewer<C> {
     fixed_height: Option<f64>,
     h_vis: ScrollBarVisibility,
     v_vis: ScrollBarVisibility,
+    handle: Option<ScrollHandle>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -279,12 +513,19 @@ pub fn scroll_viewer<C: View>(child: C) -> ScrollViewer<C> {
         fixed_height: None,
         h_vis: ScrollBarVisibility::Disabled,
         v_vis: ScrollBarVisibility::Auto,
+        handle: None,
     }
 }
 
 impl<C: View> ScrollViewer<C> {
     pub fn background(mut self, color: Color) -> Self {
         self.background = Some(color);
+        self
+    }
+
+    /// Lets the app read and move the position. See [`ScrollHandle`].
+    pub fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
+        self.handle = Some(handle);
         self
     }
 
@@ -333,8 +574,10 @@ struct ScrollViewerWidget {
     fixed_height: Option<f64>,
     h_vis: ScrollBarVisibility,
     v_vis: ScrollBarVisibility,
-    offset_x: f64,
-    offset_y: f64,
+    offset: Point,
+    link: ScrollLink,
+    /// Device pixels per DIP at the last layout.
+    dpi: f64,
     content_size: Size,
     viewport_size: Size,
     scrollbar: VScrollbar,
@@ -357,8 +600,9 @@ impl<C: View> View for ScrollViewer<C> {
                     fixed_height: self.fixed_height,
                     h_vis: self.h_vis,
                     v_vis: self.v_vis,
-                    offset_x: 0.0,
-                    offset_y: 0.0,
+                    offset: Point::ZERO,
+                    dpi: 1.0,
+                    link: ScrollLink::new(self.handle),
                     content_size: Size::ZERO,
                     viewport_size: Size::ZERO,
                     scrollbar: VScrollbar::default(),
@@ -371,40 +615,70 @@ impl<C: View> View for ScrollViewer<C> {
 }
 
 impl ScrollViewerWidget {
-    fn max_scroll_y(&self) -> f64 {
-        if self.v_vis == ScrollBarVisibility::Disabled {
-            0.0
-        } else {
-            (self.content_size.height - self.viewport_size.height).max(0.0)
-        }
+    fn max_offset(&self) -> Point {
+        let max = |vis, content: f64, viewport: f64| {
+            if vis == ScrollBarVisibility::Disabled {
+                0.0
+            } else {
+                (content - viewport).max(0.0)
+            }
+        };
+        Point::new(
+            max(
+                self.h_vis,
+                self.content_size.width,
+                self.viewport_size.width,
+            ),
+            max(
+                self.v_vis,
+                self.content_size.height,
+                self.viewport_size.height,
+            ),
+        )
     }
 
-    fn max_scroll_x(&self) -> f64 {
-        if self.h_vis == ScrollBarVisibility::Disabled {
-            0.0
-        } else {
-            (self.content_size.width - self.viewport_size.width).max(0.0)
+    fn clamped(&self, offset: Point) -> Point {
+        let max = self.max_offset();
+        Point::new(offset.x.clamp(0.0, max.x), offset.y.clamp(0.0, max.y))
+    }
+
+    // Offsets land on whole physical pixels (MewUI does the same): fractional ones make
+    // every glyph rasterize at subpixel positions, exploding text-cache misses and
+    // blurring text while scrolling.
+    fn snapped(&self, offset: Point) -> Point {
+        let offset = self.clamped(offset);
+        self.clamped(Point::new(
+            (offset.x * self.dpi).round() / self.dpi,
+            (offset.y * self.dpi).round() / self.dpi,
+        ))
+    }
+
+    /// The end as a position the view can be at, so "offset equals maximum" means the end.
+    fn end(&self) -> Point {
+        self.snapped(self.max_offset())
+    }
+
+    fn place_content(&self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        if let Some(&child) = children.first() {
+            let size = Size::new(
+                self.content_size.width.max(bounds.width()),
+                self.content_size.height.max(bounds.height()),
+            );
+            let origin = Point::new(bounds.x0 - self.offset.x, bounds.y0 - self.offset.y);
+            cx.arrange_child(child, Rect::from_origin_size(origin, size));
         }
     }
 }
 
 impl Widget for ScrollViewerWidget {
     fn scroll_to_rect(&mut self, viewport: Rect, target: Rect) -> bool {
-        fn delta(lo: f64, hi: f64, start: f64, end: f64) -> f64 {
-            if start < lo {
-                start - lo
-            } else if end > hi {
-                (end - hi).min(start - lo)
-            } else {
-                0.
-            }
-        }
-        let old = (self.offset_x, self.offset_y);
-        self.offset_x = (old.0 + delta(viewport.x0, viewport.x1, target.x0, target.x1))
-            .clamp(0., self.max_scroll_x());
-        self.offset_y = (old.1 + delta(viewport.y0, viewport.y1, target.y0, target.y1))
-            .clamp(0., self.max_scroll_y());
-        old != (self.offset_x, self.offset_y)
+        let old = self.offset;
+        self.offset = self.clamped(reveal_offset(old, viewport, target));
+        old != self.offset
+    }
+
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        self.link.poll()
     }
 
     fn prefers_fill_width(&self) -> bool {
@@ -416,7 +690,7 @@ impl Widget for ScrollViewerWidget {
             ScrollBarVisibility::Auto | ScrollBarVisibility::Visible
         ) && self
             .scrollbar
-            .hit_track(bounds, pos, self.offset_y, self.content_size.height)
+            .hit_track(bounds, pos, self.offset.y, self.content_size.height)
     }
 
     fn child_clip(&self, bounds: Rect, _child_index: usize) -> Option<sagui_core::tree::ChildClip> {
@@ -482,28 +756,32 @@ impl Widget for ScrollViewerWidget {
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
         self.viewport_size = bounds.size();
-        self.offset_x = self.offset_x.clamp(0.0, self.max_scroll_x());
-        self.offset_y = self.offset_y.clamp(0.0, self.max_scroll_y());
+        let before = self.offset;
+        self.dpi = cx.dpi_scale().max(0.01);
+        self.link.restore(&mut self.offset);
+        self.offset = self.snapped(self.offset);
+        self.place_content(cx, children, bounds);
 
-        // Pixel-align scroll offsets in physical pixels (MewUI does the same):
-        // fractional DIP offsets make every glyph rasterize at subpixel positions,
-        // exploding text-cache misses and blurring text while scrolling. Alignment is
-        // a no-op visually at rest and a large cache-reuse win in motion.
-        let dpi = cx.dpi_scale().max(0.01);
-        self.offset_x = ((self.offset_x * dpi).round() / dpi).clamp(0.0, self.max_scroll_x());
-        self.offset_y = ((self.offset_y * dpi).round() / dpi).clamp(0.0, self.max_scroll_y());
-
-        if let Some(&child) = children.first() {
-            let child_w = self.content_size.width.max(bounds.width());
-            let child_h = self.content_size.height.max(bounds.height());
-            cx.arrange_child(
-                child,
-                Rect::from_origin_size(
-                    Point::new(bounds.x0 - self.offset_x, bounds.y0 - self.offset_y),
-                    Size::new(child_w, child_h),
-                ),
-            );
+        // A request is resolved after placing the content: a view's position is only
+        // known then.
+        let (offset, max) = (self.offset, self.end());
+        let next = self.link.requested(offset, max, |reveal| match reveal {
+            Reveal::View(node) => cx
+                .descendant_bounds(node)
+                .map(|target| reveal_offset(offset, bounds, target)),
+            Reveal::Key(_) => None,
+        });
+        if let Some(next) = next {
+            self.offset = self.snapped(next);
+            if self.offset != offset {
+                self.place_content(cx, children, bounds);
+            }
         }
+        if self.offset != before {
+            // The scrollbar thumb is this node's own ink.
+            cx.request_paint();
+        }
+        self.link.publish(self.offset, max);
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
@@ -518,19 +796,19 @@ impl Widget for ScrollViewerWidget {
             ScrollBarVisibility::Auto | ScrollBarVisibility::Visible
         ) {
             self.scrollbar
-                .paint(cx, bounds, self.offset_y, self.content_size.height);
+                .paint(cx, bounds, self.offset.y, self.content_size.height);
         }
         if matches!(
             self.h_vis,
             ScrollBarVisibility::Auto | ScrollBarVisibility::Visible
         ) {
-            let max_x = self.max_scroll_x();
+            let max_x = self.max_offset().x;
             if max_x > 0.5 || self.h_vis == ScrollBarVisibility::Visible {
                 let track_w = (bounds.width() - 16.0).max(1.0);
                 let ratio = (bounds.width() / self.content_size.width.max(1.0)).clamp(0.08, 1.0);
                 let thumb_w = (track_w * ratio).max(20.0).min(track_w);
                 let progress = if max_x > 0.0 {
-                    (self.offset_x / max_x).clamp(0.0, 1.0)
+                    (self.offset.x / max_x).clamp(0.0, 1.0)
                 } else {
                     0.0
                 };
@@ -551,7 +829,7 @@ impl Widget for ScrollViewerWidget {
         self.v_vis != ScrollBarVisibility::Disabled
             && self
                 .scrollbar
-                .hit_thumb(bounds, pos, self.offset_y, self.content_size.height)
+                .hit_thumb(bounds, pos, self.offset.y, self.content_size.height)
     }
 
     fn event(
@@ -565,12 +843,14 @@ impl Widget for ScrollViewerWidget {
             match self.scrollbar.handle_event(
                 event,
                 bounds,
-                self.offset_y,
+                self.offset.y,
                 self.content_size.height,
             ) {
                 ScrollbarOutcome::Consumed(Some(next)) => {
-                    if (next - self.offset_y).abs() > 0.01 {
-                        self.offset_y = next;
+                    if (next - self.offset.y).abs() > 0.01 {
+                        self.offset.y = next;
+                        self.link
+                            .user_scrolled(self.snapped(self.offset), self.end());
                         cx.request_layout();
                     }
                     cx.request_paint();
@@ -588,24 +868,20 @@ impl Widget for ScrollViewerWidget {
         }
 
         if let Some((dx, dy)) = event.scroll_delta(self.scroll_step) {
+            let max = self.max_offset();
+            let next = self.clamped(Point::new(self.offset.x - dx, self.offset.y - dy));
             let mut changed = false;
-            let max_y = self.max_scroll_y();
-            if max_y > 0.0 && dy.abs() > 0.01 {
-                let next = (self.offset_y - dy).clamp(0.0, max_y);
-                if (next - self.offset_y).abs() > 0.01 {
-                    self.offset_y = next;
-                    changed = true;
-                }
+            if max.y > 0.0 && dy.abs() > 0.01 && (next.y - self.offset.y).abs() > 0.01 {
+                self.offset.y = next.y;
+                changed = true;
             }
-            let max_x = self.max_scroll_x();
-            if max_x > 0.0 && dx.abs() > 0.01 {
-                let next = (self.offset_x - dx).clamp(0.0, max_x);
-                if (next - self.offset_x).abs() > 0.01 {
-                    self.offset_x = next;
-                    changed = true;
-                }
+            if max.x > 0.0 && dx.abs() > 0.01 && (next.x - self.offset.x).abs() > 0.01 {
+                self.offset.x = next.x;
+                changed = true;
             }
             if changed {
+                self.link
+                    .user_scrolled(self.snapped(self.offset), self.end());
                 cx.request_paint();
                 cx.request_layout();
                 return Propagation::Stop;
