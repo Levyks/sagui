@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 119/131 tasks. 0.4.1: 16/16, 0.5.0: 103/115 |
-| Next action | V13 for lists, size work, web view, license generator, curve measurements; then B02 and the final checks. |
-| Last verified task | E03 |
+| Progress | 120/131 tasks. 0.4.1: 16/16, 0.5.0: 104/115 |
+| Next action | M10 to M13, E01, cost per page; then M03, B02, E04, E05, E07 and E08. |
+| Last verified task | E06 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -61,6 +61,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24 / 0.5.0 | M07 M08 M09 O14 | docs/migrating-to-0.5.md with tests/migration_05.rs; examples/orders (10 tests); guides use select. test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s on 31ec827. | Q02 answered by the default: the old controls are removed. The orders example found bugs and API gaps that are being fixed. M10 and M11 (native view slot, web view) added at the author's request; the proof is running. V13 waits for list groups. |
 | 2026-12-24 / 0.5.0 | V13 | tests/motion.rs, checkable_tree.rs, list.rs (sliding, folding, searching). passed: 1048 on 52e95c1. | List groups close only with .collapsible_groups(). A list without groups still pays about 7.5 KB for it: with the size work. |
 | 2026-12-24 / 0.5.0 | E03 | tests/access.rs (every exported control has a row or a stated reason), tests/focus_rules.rs. 1000 tests pass on 9464035. | Headless only: no real screen reader was tried. The tab overflow menu does not say which tab is current. |
+| 2026-12-24 / 0.5.0 | E06 | A copy of the license generator runs on 0.5: 12 files, +225 -304. Its tests pass except one that needs the real development key. | Its search matcher, registry theme, required validators and tree rebuilds are gone; one setting on search fields stays by design. Not tried by hand in a real window. |
 
 ## Decisions already made
 
@@ -374,7 +375,7 @@ table(orders, |o| o.id)
 - [x] **E03** Run every control by keyboard only and by accessibility actions only.
 - [ ] **E04** Run the full matrix: four backends, WASM in a browser, minimum Rust version, Linux and macOS builds, minimal and headless-only consumers.
 - [ ] **E05** Compare size, build time, idle work, memory (also after long scrolling) and input delay with 0.4.0. Explain any growth and meet the B03 limits.
-- [ ] **E06** Migrate the license generator, or a copy, to 0.5.0. Record every workaround still needed and fix or schedule each one.
+- [x] **E06** Migrate the license generator, or a copy, to 0.5.0. Record every workaround still needed and fix or schedule each one.
 - [ ] **E07** Write the 0.4 → 0.5 migration guide with compiled before and after examples, including every removed control. Update all guides and the web catalog.
 - [ ] **E08** Review open boxes and exceptions, check the packages in dependency order, set versions and tag locally. Pushing and publishing need the author's yes.
 

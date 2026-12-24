@@ -41,6 +41,7 @@ pub use sagui_headless as headless;
 
 pub use sagui_core::app::App;
 pub use sagui_core::localization;
+pub use sagui_widgets::search;
 
 /// Convenience extension on `App` to run with the default enabled `PlatformHost`.
 #[cfg(all(
@@ -49,7 +50,8 @@ pub use sagui_core::localization;
         feature = "sw",
         all(feature = "gdi", windows),
         all(feature = "d2d", windows),
-        feature = "wgpu"
+        feature = "wgpu",
+        all(feature = "canvas", target_arch = "wasm32"),
     )
 ))]
 pub trait AppRunExt {
@@ -68,7 +70,8 @@ pub trait AppRunExt {
         feature = "sw",
         all(feature = "gdi", windows),
         all(feature = "d2d", windows),
-        feature = "wgpu"
+        feature = "wgpu",
+        all(feature = "canvas", target_arch = "wasm32"),
     )
 ))]
 impl AppRunExt for App {
@@ -232,13 +235,15 @@ pub mod prelude {
             feature = "sw",
             all(feature = "gdi", windows),
             all(feature = "d2d", windows),
-            feature = "wgpu"
+            feature = "wgpu",
+            all(feature = "canvas", target_arch = "wasm32"),
         )
     ))]
     pub use crate::AppRunExt as _;
     #[cfg(feature = "chrono")]
     pub use sagui_widgets::InvalidDateTime;
     pub use sagui_widgets::ScrollBehavior;
+    pub use sagui_widgets::search;
     pub use sagui_widgets::{CommandPalette, command_palette};
     pub use sagui_widgets::{DateRangePicker, date_range_picker};
     pub use sagui_widgets::{DateValue, SimpleTime};

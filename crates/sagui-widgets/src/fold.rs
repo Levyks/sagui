@@ -33,8 +33,8 @@ fn fold_char(c: char) -> impl Iterator<Item = char> {
     })
 }
 
-/// Text as search compares it.
-pub(crate) fn fold(text: &str) -> String {
+/// `text` as the built-in searches compare it: lowercase, without accents.
+pub fn fold(text: &str) -> String {
     // Most labels, and a long list is folded on every keystroke.
     if text.is_ascii() {
         return text.to_ascii_lowercase();
@@ -42,9 +42,50 @@ pub(crate) fn fold(text: &str) -> String {
     text.chars().flat_map(fold_char).collect()
 }
 
-/// The bytes of `text` that match `query`, ignoring case and accents.
+/// Whether every word of `query` is somewhere in `text`, in any order, ignoring
+/// case and accents. Each word needs letters of its own, so "zoom o" finds "Zoom
+/// out" and not "Zoom in". A query with no words matches any text. The search of
+/// `list`, `tree`, `table`, `select` and the command palette works this way.
+pub fn matches_words(text: &str, query: &str) -> bool {
+    has_words(&fold(text), &fold(query))
+}
+
+/// [`matches_words`] for text that went through [`fold`] already.
+pub(crate) fn has_words(text: &str, query: &str) -> bool {
+    if !query.split_whitespace().all(|word| text.contains(word)) {
+        return false;
+    }
+    // One word, or the words as they were typed.
+    if text.contains(query.trim()) {
+        return true;
+    }
+    let mut words: Vec<&str> = query.split_whitespace().collect();
+    // The longest first: they have the fewest places to go.
+    words.sort_by_key(|word| std::cmp::Reverse(word.len()));
+    let mut taken: Vec<Range<usize>> = Vec::with_capacity(words.len());
+    words.into_iter().all(|word| {
+        let free = text.match_indices(word).map(|(at, _)| at..at + word.len());
+        let mut free = free.filter(|m| taken.iter().all(|t| m.end <= t.start || t.end <= m.start));
+        match free.next() {
+            Some(place) => {
+                taken.push(place);
+                true
+            }
+            None => false,
+        }
+    })
+}
+
+/// The bytes of `text` to mark for `query`, when `text` matches it.
 pub(crate) fn find(text: &str, query: &str) -> Option<Range<usize>> {
-    let wanted = fold(query);
+    matches_words(text, query).then(|| find_part(text, query))?
+}
+
+/// The bytes of `text` that are the query, or else the first of its words that
+/// `text` has, ignoring case and accents.
+pub(crate) fn find_part(text: &str, query: &str) -> Option<Range<usize>> {
+    let query = fold(query);
+    let wanted = query.trim();
     if wanted.is_empty() {
         return None;
     }
@@ -55,8 +96,10 @@ pub(crate) fn find(text: &str, query: &str) -> Option<Range<usize>> {
         starts.push((folded.len(), at));
         folded.extend(fold_char(c));
     }
-    let start = folded.find(&wanted)?;
-    let end = start + wanted.len();
+    let (start, len) = std::iter::once(wanted)
+        .chain(wanted.split_whitespace())
+        .find_map(|part| Some((folded.find(part)?, part.len())))?;
+    let end = start + len;
     let from = starts.iter().rev().find(|(f, _)| *f <= start)?.1;
     let to = starts
         .iter()
@@ -78,5 +121,21 @@ mod tests {
         assert_eq!(find("Sa\u{303}o", "sao"), Some(0..5));
         assert_eq!(find("Brazil", "x"), None);
         assert_eq!(find("Brazil", ""), None);
+        // The whole query when it is there, or else its first word.
+        assert_eq!(find("red apple pie", "apple pie"), Some(4..13));
+        assert_eq!(find("red apple pie", "pie red"), Some(10..13));
+        assert_eq!(find("red apple", "apple pie"), None);
+        assert_eq!(find_part("red apple", "pie apple"), Some(4..9));
+    }
+
+    #[test]
+    fn each_word_needs_letters_of_its_own() {
+        assert!(matches_words("Zoom out", "zoom o"));
+        assert!(!matches_words("Zoom in", "zoom o"));
+        assert!(matches_words("Zoom out", "out zoom"));
+        assert!(matches_words("São Paulo, Brasil", "bra sao"));
+        assert!(matches_words("New New York", "new new"));
+        assert!(!matches_words("New York", "new new"));
+        assert!(matches_words("anything", "  "));
     }
 }

@@ -300,7 +300,7 @@ fn build_pane<T: 'static, K: Clone + Eq + Hash + 'static>(
     let config = &shared.config;
     let mut data = ListData::new(
         shared.engine.clone(),
-        Some(Selection::Ordered(shared.mirror.bind())),
+        Some(Selection::Several(Box::new(shared.mirror.bind()))),
     );
     data.single = !shared.many;
     data.keep_missing = true;
@@ -489,7 +489,7 @@ struct Search<T> {
 }
 
 fn matcher<T: 'static>(label: Label<T>) -> Matcher<T> {
-    Rc::new(move |item, text| crate::fold::fold(&label(item)).contains(&crate::fold::fold(text)))
+    Rc::new(move |item, text| crate::fold::matches_words(&label(item), text))
 }
 
 /// The state of a [`Select`] that has no rules yet, so

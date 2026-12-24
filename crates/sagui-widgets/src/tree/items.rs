@@ -44,6 +44,8 @@ pub(super) trait TreeItems {
     fn has_more(&self) -> bool;
     fn load_more(&self);
     fn retry(&self);
+    /// [`retry`](Self::retry) for a view of the application to call later.
+    fn retrier(&self) -> crate::status::Retry;
     fn search(&self, text: &str);
 
     /// Walks every item into `model`.
@@ -237,6 +239,10 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
     }
     fn retry(&self) {
         self.engine.retry();
+    }
+    fn retrier(&self) -> crate::status::Retry {
+        let engine = self.engine.clone();
+        std::rc::Rc::new(move || engine.retry())
     }
     fn search(&self, text: &str) {
         self.engine.set_text(text);

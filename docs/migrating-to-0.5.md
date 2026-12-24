@@ -210,6 +210,8 @@ Create the queue once with `toasts()` and keep it in your application state: `To
 
 Toasts queue up, three at a time, and leave after 5 seconds, or `.duration(…)`. `.persistent()` keeps one until closed. A test that needs one gone advances the clock past that, as in `ui.advance_time(Duration::from_secs(6))`, or calls `Toasts::clear()`.
 
+`message.set(None)` becomes `messages.clear()`, or `messages.dismiss(toast)` for the one `show` or `success` returned.
+
 ## Segmented
 
 ```text
@@ -264,7 +266,8 @@ A rule may return any error that converts into `ValidationError`: a `&str`, a `S
 | Theme mode | | `.dark()` or `.light()` keeps that mode on any system; see [theming](theming.md#applying-it). Colour edits made with `configure` are lost when the mode changes. |
 | Number input | range 0 to 100; a value outside was shown clamped | no range; a value outside a range you set is shown as it is, with an error. `.clamp(true)` clamps. Thousands are grouped. |
 | Table cells | 8 DIP of padding on the left only | 8 on each side, so a column with a fixed width holds less text and may end in "…". Use `.auto_width()` or a wider `.width(…)`. |
-| Required fields | `Name *` | `Name (required)`, in the app's language |
+| Required fields | `Name *` | `Name (required)`, in the app's language. If you replace a validator of your own with `.required()`, the label gains the marker too (remove a ` *` you typed yourself) and the message becomes the locale's, so tests that expect your wording change. |
+| Empty `table` and `list` | nothing was drawn | "No items", in the app's language. Remove an overlay of your own, or pass it to `.empty(..)`. Tests that look for your sentence need `.empty(..)`. |
 | Tooltips | `.tooltip()` appeared at once as an inverted box | a card after 500 ms, at once on a neighbour; also the node's description |
 | Field buttons, colour field, calendar days | acted on press | act on release, like other buttons |
 | `select` | removing the chosen item cleared the selection | the key stays; check it still exists before using it. `list` and `table` still clear it. |
@@ -296,6 +299,7 @@ A custom `Locale` should translate the new messages too, among them the name of 
 - `App::theme((light, dark))`, `Accent` and `.density(…)`: [theming](theming.md).
 - `select` with `.search()`, chips and groups; `table` with footers, editors, grouping and copy; `list` sections; `tree` checkboxes and filter: [data controls](data-controls.md), [tree](tree.md).
 - `remote(…)` sources with loading, empty and failed states.
+- `table(…).filter_text(query)` for a search box over a table, and `sagui::search::matches_words` for a filter of your own that matches the way the built-in searches do.
 - `dialog`, `toasts` with actions, `command_palette`: [popups](popups.md).
 - Drag and drop between views and from the file manager: [drag and drop](drag-and-drop.md).
 - `time_input`, `date_range_picker`, typed `date_picker` (optional `chrono` feature): [forms](forms.md).
@@ -496,6 +500,8 @@ fn changing_columns(
 ## `tree_view` to `tree`
 
 See [tree.md](tree.md) for checkboxes, filtering and icons.
+
+While `.filter(..)` or `.filter_text(..)` hides something, every branch above a match is open, however many matches there are. An app that opened branches itself only when the results were few has no equivalent. Replace your own empty text with `.empty(..)`. To open branches from their names use `.expand_on_click()`: writing `.expanded` from `.on_activate` does nothing while a filter is on.
 
 | Old | New |
 | --- | --- |

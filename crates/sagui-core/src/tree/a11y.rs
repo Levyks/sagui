@@ -397,6 +397,7 @@ impl UiTree {
         }
         if req.action == Action::Focus {
             self.set_focus(Some(id));
+            self.reveal_focus = self.focused;
             // A virtual child is also told which of them it is.
             if target.key.is_none() {
                 self.process_reactive_updates();

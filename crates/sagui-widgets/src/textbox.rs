@@ -240,7 +240,8 @@ impl TextBox {
     /// memo, or a [`remote`](crate::remote) loader, as for
     /// [`select_of`](crate::select_of). The text stays free.
     ///
-    /// Local items that contain the text are listed, ignoring case and accents;
+    /// Local items that have every word of the text are listed, in any order,
+    /// ignoring case and accents;
     /// a remote source gets the text in its query. Nothing is highlighted until
     /// an arrow key is pressed, so Enter still submits. Enter or a click takes
     /// a suggestion, Escape closes the list and keeps the text, Tab moves on.

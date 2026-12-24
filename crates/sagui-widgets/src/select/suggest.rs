@@ -47,7 +47,7 @@ pub(crate) fn factory<T: Choice>(source: impl IntoSource<T> + 'static) -> Sugges
             item.group().map(|g| g.into_owned()).unwrap_or_default()
         })));
         engine.set_matcher(Some(Rc::new(|item: &T, text| {
-            crate::fold::fold(&item.label()).contains(&crate::fold::fold(text))
+            crate::fold::matches_words(&item.label(), text)
         })));
         engine.set_narrowing();
         engine.start_lazy();

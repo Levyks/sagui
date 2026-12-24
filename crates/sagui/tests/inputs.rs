@@ -1,11 +1,12 @@
 #![cfg(feature = "headless")]
 //! Text, number and multiline inputs, and the form contract.
 
+#[cfg(feature = "locale-pt-br")]
+use sagui::core::localization::{Localization, Message, packs};
 use sagui::widgets::form::{FormState, submit_button};
 use sagui::{
     core::{
         accesskit::{Action, Invalid, Role},
-        localization::{Localization, Message, packs},
         render::RenderCommand,
         style::Density,
     },

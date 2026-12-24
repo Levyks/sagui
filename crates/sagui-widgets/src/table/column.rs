@@ -88,6 +88,26 @@ impl<T> Data<T> {
         }
     }
 
+    /// [`text`](Self::text) on its own, for a search. `None` for a column
+    /// without text.
+    pub fn searched(&self) -> Option<MarkedText<T>> {
+        Some(match &self.value {
+            Value::Text(text) | Value::View(_, Some(text)) => {
+                let text = text.clone();
+                Rc::new(move |item, _| text(item))
+            }
+            Value::Number(value, format) => {
+                let (value, format) = (value.clone(), format.clone());
+                Rc::new(move |item, marks| match &format {
+                    Some(format) => format(value(item)),
+                    None => plain_number(value(item), marks),
+                })
+            }
+            Value::Date(_, text) => text.clone(),
+            Value::View(_, None) | Value::None => return None,
+        })
+    }
+
     /// What sorting without a comparator uses.
     pub fn sort_value(&self) -> Option<SortKey<T>> {
         match &self.value {
