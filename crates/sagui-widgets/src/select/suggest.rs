@@ -173,6 +173,7 @@ fn build_pane<T: Choice>(
     let style = PaneStyle {
         picker: Some(picker),
         separators: false,
+        bare: false,
     };
     ListPane::insert(
         tree,

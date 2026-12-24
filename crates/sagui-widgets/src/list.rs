@@ -128,6 +128,21 @@ pub(crate) trait ListModel: RowViews {
     fn check(&self, _row: usize) -> Option<CheckState> {
         None
     }
+    /// Room before the text of every row, for what [`adorn`](Self::adorn) paints.
+    fn lead(&self, _theme: &Theme) -> f64 {
+        0.
+    }
+    /// Room after the text of a row, likewise.
+    fn trail(&self, _cx: &TreeLayoutCx<'_>, _row: usize) -> f64 {
+        0.
+    }
+    /// Paints what a text row has besides its text.
+    fn adorn(&self, _cx: &mut PaintCx<'_>, _row: usize, _rect: Rect, _enabled: bool) {}
+    /// The keyboard shortcut of a row.
+    #[cfg(feature = "a11y")]
+    fn keys(&self, _row: usize) -> Option<String> {
+        None
+    }
     /// The row a dropdown highlights first, when it is not the first one.
     fn home(&self) -> Option<usize> {
         None
@@ -167,6 +182,8 @@ pub(crate) struct PaneStyle {
     pub picker: Option<Picker>,
     /// Hairlines between rows.
     pub separators: bool,
+    /// A dropdown that is part of a larger surface and draws none of its own.
+    pub bare: bool,
 }
 
 #[derive(Clone)]
@@ -308,7 +325,7 @@ impl ListPane {
         self.rows.lead = if self.model.checks() {
             Self::check_room(theme)
         } else {
-            0.
+            self.model.lead(theme)
         };
         self.rows.min_extent = row_height;
         self.rows.margin = f64::from(theme.metrics.gap_label);
@@ -351,7 +368,8 @@ impl ListPane {
             let Some(full) = self.model.label(row).filter(|_| self.model.is_text(row)) else {
                 continue;
             };
-            let width = (self.rows.item_rect(row).width() - 2. * padding - lead).max(0.);
+            let trail = self.model.trail(cx, row);
+            let width = (self.rows.item_rect(row).width() - 2. * padding - lead - trail).max(0.);
             let id = self.model.id(row);
             let mut fitted = match previous.remove(&id) {
                 Some(fitted) if fitted.width == width && fitted.full == full => fitted,
@@ -584,7 +602,14 @@ impl ListPane {
         }
     }
 
-    fn paint_row(&self, cx: &mut PaintCx<'_>, look: &RowLook, state: NodeFlags) {
+    fn paint_row(
+        &self,
+        cx: &mut PaintCx<'_>,
+        look: &RowLook,
+        // `None` for a row that has left the list.
+        row: Option<usize>,
+        state: NodeFlags,
+    ) {
         let theme = *cx.theme();
         let (colors, typography) = (theme.colors, theme.typography);
         let focused = self.style.picker.is_some() || state.contains(NodeFlags::FOCUSED);
@@ -612,6 +637,12 @@ impl ListPane {
                 Rect::new(rect.x0 + padding, rect.y0, rect.x1 - padding, rect.y0 + 1.),
                 colors.hairline,
             );
+        }
+        if let Some(row) = row
+            && !matches!(look.text, RowText::View)
+        {
+            let enabled = look.enabled && !state.contains(NodeFlags::DISABLED);
+            self.model.adorn(cx, row, rect, enabled);
         }
         let x = rect.x0 + padding + self.rows.lead;
         let fitted = match &look.text {
@@ -1028,7 +1059,9 @@ impl Widget for ListPane {
         let colors = theme.colors;
         let picker = self.style.picker.is_some();
         if picker {
-            crate::chrome::floating(cx, bounds);
+            if !self.style.bare {
+                crate::chrome::floating(cx, bounds);
+            }
         } else {
             let frame = RoundedRect::from_rect(bounds, f64::from(theme.container.radius));
             cx.fill_rounded_rect(frame, colors.surface);
@@ -1053,12 +1086,12 @@ impl Widget for ListPane {
         cx.with_clip(clip, |cx| {
             let Some((motion, frame)) = motion.zip(frame) else {
                 for row in self.rows.realized.clone() {
-                    self.paint_row(cx, &self.look(row, ring, cursor), state);
+                    self.paint_row(cx, &self.look(row, ring, cursor), Some(row), state);
                 }
                 return;
             };
             for row in self.rows.realized.clone().take_while(|&r| r < frame.first) {
-                self.paint_row(cx, &self.look(row, ring, cursor), state);
+                self.paint_row(cx, &self.look(row, ring, cursor), Some(row), state);
             }
             // What moves comes out from under the header.
             let below = Rect::new(clip.x0, motion.top.max(clip.y0), clip.x1, clip.y1);
@@ -1066,13 +1099,13 @@ impl Widget for ListPane {
                 for row in self.rows.realized.clone().skip_while(|&r| r < frame.first) {
                     let mut look = self.look(row, ring, cursor);
                     look.rect = look.rect + Vec2::new(0., frame.offset(row));
-                    self.paint_row(cx, &look, state);
+                    self.paint_row(cx, &look, Some(row), state);
                 }
                 let offset = leaving_offset(motion, frame);
                 for ghost in &motion.ghosts {
                     let mut look = ghost.clone();
                     look.rect = look.rect + Vec2::new(0., offset);
-                    self.paint_row(cx, &look, state);
+                    self.paint_row(cx, &look, None, state);
                 }
             });
         });
@@ -1338,6 +1371,9 @@ impl Widget for ListPane {
             node.set_selected(self.model.selected(row));
             node.set_position_in_set(row + 1);
             node.set_size_of_set(total);
+            if let Some(keys) = self.model.keys(row) {
+                node.set_keyboard_shortcut(keys);
+            }
             if self.model.enabled(row) {
                 node.add_action(Action::Click);
             } else {
@@ -1926,6 +1962,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
             let style = PaneStyle {
                 picker: None,
                 separators: self.separators,
+                bare: false,
             };
             let id = ListPane::insert(
                 tree,
@@ -1961,6 +1998,7 @@ mod tests {
             let style = PaneStyle {
                 picker: Some(Picker::new(8)),
                 separators: false,
+                bare: false,
             };
             ListPane::insert(
                 tree,
@@ -2029,6 +2067,7 @@ mod tests {
             let style = PaneStyle {
                 picker: Some(Picker::new(8)),
                 separators: false,
+                bare: false,
             };
             ListPane::insert(
                 tree,

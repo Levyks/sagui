@@ -479,3 +479,51 @@ fn a_day_is_chosen_on_release_and_not_after_sliding_off() {
     ui.release_at(fifteenth);
     assert_eq!(date.get().day, 15);
 }
+
+/// Presses on `target`, drags off and lets go, then clicks it in two halves.
+fn half_click(ui: &mut TestApp, target: Point, done: impl Fn(&mut TestApp) -> bool) {
+    ui.press_at(target);
+    assert!(!done(ui), "acted on the press");
+    let away = Point::new(5.0, 250.0);
+    ui.move_to(away);
+    ui.release_at(away);
+    assert!(!done(ui), "acted although released elsewhere");
+    ui.press_at(target);
+    ui.release_at(target);
+    assert!(done(ui), "did not act on the release");
+}
+
+#[test]
+fn the_buttons_of_a_date_field_act_on_release() {
+    let date = signal(Some(SimpleDate::new(2026, 12, 24)));
+    let mut ui = TestApp::builder()
+        .size(400, 300)
+        .mount(move || date_picker(date).clearable());
+    let clear = ui.by_role(Role::Button).name("Clear").bounds().center();
+    half_click(&mut ui, clear, |_| date.get_untracked().is_none());
+
+    let open = ui
+        .by_role(Role::Button)
+        .name("Open calendar")
+        .bounds()
+        .center();
+    half_click(&mut ui, open, |ui| ui.dump().contains("GridCell"));
+}
+
+#[test]
+fn a_range_field_and_a_colour_field_open_on_release() {
+    let span = signal(None);
+    let mut ui = TestApp::builder()
+        .size(400, 300)
+        .mount(move || vstack((date_range_picker(span),)));
+    half_click(&mut ui, Point::new(60.0, 16.0), |ui| {
+        ui.dump().contains("GridCell")
+    });
+
+    let color = signal(Color::rgb(255, 0, 0));
+    let mut ui = TestApp::builder()
+        .size(400, 300)
+        .mount(move || vstack((color_picker(color),)));
+    let field = ui.by_role(Role::ColorWell).bounds().center();
+    half_click(&mut ui, field, |ui| ui.dump().contains("Slider"));
+}

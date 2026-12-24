@@ -115,6 +115,12 @@ pub enum Message {
     KeyPageDown,
     /// Names the button that folds and unfolds a navigation pane.
     ToggleNavigation,
+    /// Names the command palette for screen readers.
+    CommandPalette,
+    /// The hint in the search box of the command palette.
+    SearchCommands,
+    /// Shown by the command palette when nothing matches.
+    NoCommands,
     /// Said after one item is moved; `{name}`, `{position}` and `{total}`.
     ReorderMoved,
     /// Said after several items are moved; `{count}`, `{position}` and `{total}`.
@@ -122,7 +128,7 @@ pub enum Message {
 }
 
 impl Message {
-    pub const ALL: [Self; 64] = [
+    pub const ALL: [Self; 67] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -185,6 +191,9 @@ impl Message {
         Self::KeyPageUp,
         Self::KeyPageDown,
         Self::ToggleNavigation,
+        Self::CommandPalette,
+        Self::SearchCommands,
+        Self::NoCommands,
         Self::ReorderMoved,
         Self::ReorderMovedMany,
     ];
@@ -243,6 +252,9 @@ impl Message {
             Self::KeyPageUp => Some("PgUp"),
             Self::KeyPageDown => Some("PgDn"),
             Self::ToggleNavigation => Some("Toggle navigation"),
+            Self::CommandPalette => Some("Command palette"),
+            Self::SearchCommands => Some("Search commands"),
+            Self::NoCommands => Some("No matching commands"),
             Self::ReorderMoved => Some("Moved {name} to position {position} of {total}"),
             Self::ReorderMovedMany => Some("Moved {count} items to position {position} of {total}"),
             _ => None,
@@ -554,6 +566,9 @@ pub mod packs {
                 (RangeMinimum, "Minimum"),
                 (RangeMaximum, "Maximum"),
                 (ToggleNavigation, "Toggle navigation"),
+                (CommandPalette, "Command palette"),
+                (SearchCommands, "Search commands"),
+                (NoCommands, "No matching commands"),
                 (
                     ReorderMoved,
                     "Moved {name} to position {position} of {total}",
@@ -672,6 +687,9 @@ pub mod packs {
                 (RangeMinimum, "Mínimo"),
                 (RangeMaximum, "Máximo"),
                 (ToggleNavigation, "Alternar navegação"),
+                (CommandPalette, "Paleta de comandos"),
+                (SearchCommands, "Pesquisar comandos"),
+                (NoCommands, "Nenhum comando encontrado"),
                 (
                     ReorderMoved,
                     "{name} movido para a posição {position} de {total}",
@@ -794,6 +812,9 @@ pub mod packs {
                 (RangeMinimum, "Mínimo"),
                 (RangeMaximum, "Máximo"),
                 (ToggleNavigation, "Mostrar u ocultar navegación"),
+                (CommandPalette, "Paleta de comandos"),
+                (SearchCommands, "Buscar comandos"),
+                (NoCommands, "No hay comandos que coincidan"),
                 (
                     ReorderMoved,
                     "{name} se ha movido a la posición {position} de {total}",
@@ -901,6 +922,9 @@ pub mod packs {
                 (RangeMinimum, "最小值"),
                 (RangeMaximum, "最大值"),
                 (ToggleNavigation, "切换导航"),
+                (CommandPalette, "命令面板"),
+                (SearchCommands, "搜索命令"),
+                (NoCommands, "没有匹配的命令"),
                 (
                     ReorderMoved,
                     "已将 {name} 移到第 {position} 位，共 {total} 项",
@@ -1024,6 +1048,9 @@ pub mod packs {
                 (RangeMinimum, "Minimum"),
                 (RangeMaximum, "Maximum"),
                 (ToggleNavigation, "Navigation ein- oder ausblenden"),
+                (CommandPalette, "Befehlspalette"),
+                (SearchCommands, "Befehle suchen"),
+                (NoCommands, "Keine passenden Befehle"),
                 (
                     ReorderMoved,
                     "{name} an Position {position} von {total} verschoben",
@@ -1141,6 +1168,9 @@ pub mod packs {
                 (RangeMinimum, "Minimum"),
                 (RangeMaximum, "Maximum"),
                 (ToggleNavigation, "Afficher ou masquer la navigation"),
+                (CommandPalette, "Palette de commandes"),
+                (SearchCommands, "Rechercher une commande"),
+                (NoCommands, "Aucune commande trouvée"),
                 (
                     ReorderMoved,
                     "{name} déplacé à la position {position} sur {total}",
@@ -1248,6 +1278,9 @@ pub mod packs {
                 (RangeMinimum, "最小値"),
                 (RangeMaximum, "最大値"),
                 (ToggleNavigation, "ナビゲーションの切り替え"),
+                (CommandPalette, "コマンドパレット"),
+                (SearchCommands, "コマンドを検索"),
+                (NoCommands, "一致するコマンドがありません"),
                 (
                     ReorderMoved,
                     "{name} を {total} 件中 {position} 番目に移動しました",
