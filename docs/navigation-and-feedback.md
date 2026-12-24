@@ -53,6 +53,20 @@ it is `persistent()` or given a `duration(..)`. Three show at once and the rest
 wait; `max_visible(..)` changes that. `dismiss(id)` removes one and `clear()`
 removes all, shown and waiting, for example on signing out.
 
+They stack in the bottom right corner. Where that covers something, such as the
+main button of a form with an action bar, `.inset(..)` holds them further from the
+edges and `.placement(..)` moves them to another corner or to the top or bottom
+centre:
+
+```rust
+toast_host(notes, app_view(notes))
+    .placement(ToastPlacement::BottomRight)
+    .inset(Insets::new(0.0, 0.0, 0.0, 56.0)) // above a footer of 56 DIP
+```
+
+A new toast appears next to the edge the stack is at, and the keyboard and screen
+readers go through them from top to bottom.
+
 Toasts stay above dialogs and can be used while one is open. Screen readers
 announce warnings and errors at once. A message the user needs in order to go on,
 such as why a form could not be saved, belongs in the form as well.

@@ -469,7 +469,7 @@ pub use tabs::{TabControl, TabItem, TabPlacement, tab_control, tab_factory_item,
 pub use tabs::{TabDrag, TabLink, TabMove, tab_link};
 pub use textbox::{TextBox, text_box};
 pub use timeinput::{TimeInput, time_input};
-pub use toast::{ToastId, ToastRef, Toasts, toasts};
+pub use toast::{ToastId, ToastPlacement, ToastRef, Toasts, toasts};
 pub use toggle::{ToggleSwitch, toggle_switch};
 pub use toolbar::{ToolBar, tool_bar, tool_bar_host};
 pub use tooltip::tooltip_view;

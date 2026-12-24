@@ -1,10 +1,10 @@
-//! Short notifications stacked in the bottom right corner: [`toasts`] and [`toast_host`].
+//! Short notifications stacked in a corner or along an edge: [`toasts`] and [`toast_host`].
 
 use crate::chrome;
 use crate::rich_text::{TextWrapping, text_block};
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
-use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, FxHashSet, RwSignal, signal};
@@ -177,13 +177,35 @@ impl ToastRef {
     }
 }
 
-/// Wraps a root view and stacks the notifications of `toasts` over its bottom right
-/// corner. See [`toasts`].
+/// Where a [`toast_host`] stacks its cards. A new one appears at the edge named
+/// and pushes the older ones away from it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToastPlacement {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    BottomLeft,
+    BottomCenter,
+    #[default]
+    BottomRight,
+}
+
+impl ToastPlacement {
+    fn at_top(self) -> bool {
+        matches!(self, Self::TopLeft | Self::TopCenter | Self::TopRight)
+    }
+}
+
+/// Wraps a root view and stacks the notifications of `toasts` over it, in its
+/// bottom right corner unless [`placed`](ToastHost::placement) elsewhere. See
+/// [`toasts`].
 pub fn toast_host<V: View>(toasts: Toasts, child: V) -> ToastHost<V> {
     ToastHost {
         modifiers: Default::default(),
         toasts,
         max_visible: 3,
+        placement: ToastPlacement::default(),
+        inset: Insets::uniform(0.0),
         child,
     }
 }
@@ -192,6 +214,8 @@ pub struct ToastHost<V> {
     modifiers: sagui_core::tree::Modifiers,
     toasts: Toasts,
     max_visible: usize,
+    placement: ToastPlacement,
+    inset: Insets,
     child: V,
 }
 
@@ -199,6 +223,19 @@ impl<V: View> ToastHost<V> {
     /// How many are on screen at once; the rest wait their turn. Default 3.
     pub fn max_visible(mut self, count: usize) -> Self {
         self.max_visible = count.max(1);
+        self
+    }
+
+    /// The corner or edge the cards stack at. Default bottom right.
+    pub fn placement(mut self, placement: ToastPlacement) -> Self {
+        self.placement = placement;
+        self
+    }
+
+    /// Keeps the cards this much further from each edge, for example above the
+    /// buttons of a footer.
+    pub fn inset(mut self, inset: Insets) -> Self {
+        self.inset = inset;
         self
     }
 
@@ -216,6 +253,8 @@ impl<V: View> View for ToastHost<V> {
             Layer {
                 toasts: self.toasts,
                 max_visible: self.max_visible,
+                placement: self.placement,
+                inset: self.inset,
                 wanted: Vec::new(),
                 mounted: Vec::new(),
             },
@@ -255,6 +294,8 @@ impl Widget for Host {
 struct Layer {
     toasts: Toasts,
     max_visible: usize,
+    placement: ToastPlacement,
+    inset: Insets,
     /// `(id, revision)` of the toasts that should be on screen, oldest first.
     wanted: Vec<(u64, u32)>,
     mounted: Vec<((u64, u32), NodeId)>,
@@ -301,7 +342,12 @@ impl Widget for Layer {
             return false;
         }
         self.mounted = next;
-        tree.replace_children(self_id, self.mounted.iter().map(|(_, id)| *id).collect());
+        // Keyboard and screen readers go from the top of the stack down.
+        let mut shown: Vec<NodeId> = self.mounted.iter().map(|(_, id)| *id).collect();
+        if self.placement.at_top() {
+            shown.reverse();
+        }
+        tree.replace_children(self_id, shown.into_iter().collect());
         true
     }
 
@@ -314,7 +360,8 @@ impl Widget for Layer {
         let theme = cx.theme();
         let widest = f64::from(theme.typography.body.size) * 26.0;
         let margin = f64::from(theme.container.padding);
-        let width = widest.min((constraints.max.width - margin * 2.0).max(0.0));
+        let room = constraints.max.width - margin * 2.0 - self.inset.x_value();
+        let width = widest.min(room.max(0.0));
         for &child in children {
             cx.measure_child(
                 child,
@@ -332,26 +379,37 @@ impl Widget for Layer {
         let widest = f64::from(theme.typography.body.size) * 26.0;
         let margin = f64::from(theme.container.padding);
         let gap = f64::from(theme.floating.padding) * 2.0;
-        let width = widest.min((bounds.width() - margin * 2.0).max(0.0));
-        let mut bottom = bounds.y1 - margin;
-        // The newest sits at the bottom.
-        for &child in children.iter().rev() {
+        let inset = self.inset;
+        let room = bounds.width() - margin * 2.0 - inset.x_value();
+        let width = widest.min(room.max(0.0));
+        let left = bounds.x0 + margin + inset.x0;
+        let right = bounds.x1 - margin - inset.x1;
+        let x = match self.placement {
+            ToastPlacement::TopLeft | ToastPlacement::BottomLeft => left,
+            ToastPlacement::TopCenter | ToastPlacement::BottomCenter => {
+                (left + right - width) * 0.5
+            }
+            ToastPlacement::TopRight | ToastPlacement::BottomRight => right - width,
+        };
+        let top = self.placement.at_top();
+        // How far the stack reaches from its edge. The children are in visual
+        // order, so the newest, last or first, is next to that edge.
+        let mut edge = if top {
+            bounds.y0 + margin + inset.y0
+        } else {
+            bounds.y1 - margin - inset.y1
+        };
+        for i in 0..children.len() {
+            let child = children[if top { i } else { children.len() - 1 - i }];
             let height = cx
                 .measure_child(
                     child,
                     BoxConstraints::new(Size::new(width, 0.0), Size::new(width, bounds.height())),
                 )
                 .height;
-            cx.arrange_child(
-                child,
-                Rect::new(
-                    bounds.x1 - margin - width,
-                    bottom - height,
-                    bounds.x1 - margin,
-                    bottom,
-                ),
-            );
-            bottom -= height + gap;
+            let y = if top { edge } else { edge - height };
+            cx.arrange_child(child, Rect::new(x, y, x + width, y + height));
+            edge += if top { height + gap } else { -(height + gap) };
         }
     }
 
