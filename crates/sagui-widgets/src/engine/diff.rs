@@ -41,27 +41,40 @@ impl<K> Default for Keys<K> {
     }
 }
 
+/// Where a delivered page goes.
+pub(crate) struct Page {
+    /// The first answer to a new query replaces every row.
+    pub reset: bool,
+    pub offset: usize,
+    pub len: usize,
+    pub total: Option<usize>,
+    pub more: bool,
+    /// Pages land at their offset. Otherwise the list only grows.
+    pub sparse: bool,
+}
+
 impl<K: Clone + Eq + Hash> Keys<K> {
     /// Takes the keys of a local model. Returns false, having hashed nothing,
     /// when every item still has the key it had at the same position.
-    pub fn assign<T>(
+    pub fn assign(
         &mut self,
-        items: &[T],
-        key: &dyn Fn(&T) -> K,
+        len: usize,
+        key: &dyn Fn(usize) -> K,
         changed: &mut Changed<K>,
     ) -> bool {
-        if items.len() == self.slots.len()
-            && items
+        if len == self.slots.len()
+            && self
+                .slots
                 .iter()
-                .zip(&self.slots)
-                .all(|(item, old)| old.as_ref() == Some(&key(item)))
+                .enumerate()
+                .all(|(index, old)| old.as_ref() == Some(&key(index)))
         {
             return false;
         }
-        let mut slots = Vec::with_capacity(items.len());
-        let mut by_key = FxHashMap::with_capacity_and_hasher(items.len(), Default::default());
-        for (index, item) in items.iter().enumerate() {
-            let key = key(item);
+        let mut slots = Vec::with_capacity(len);
+        let mut by_key = FxHashMap::with_capacity_and_hasher(len, Default::default());
+        for index in 0..len {
+            let key = key(index);
             if let Some(other) = by_key.insert(key.clone(), index as u32) {
                 panic!("duplicate item key at source positions {other} and {index}");
             }
@@ -74,6 +87,66 @@ impl<K: Clone + Eq + Hash> Keys<K> {
         }
         changed.moved = true;
         true
+    }
+
+    /// Places the keys of a page that starts at `offset`, and returns the slot
+    /// of each of its items. `None` for one that falls past a known total.
+    pub fn place(
+        &mut self,
+        page: &Page,
+        key: &dyn Fn(usize) -> K,
+        changed: &mut Changed<K>,
+    ) -> Vec<Option<u32>> {
+        let &Page {
+            reset,
+            offset,
+            len,
+            total,
+            more,
+            sparse,
+        } = page;
+        if let Some(total) = total {
+            self.resize(total, changed);
+        } else if sparse && !more {
+            self.resize(offset + len, changed);
+        }
+        let mut placed = Vec::with_capacity(len);
+        for i in 0..len {
+            let key = key(i);
+            if let Some(&slot) = self.by_key.get(&key) {
+                // A repeated key updates the row it already has.
+                changed.updated = true;
+                placed.push(Some(slot));
+                continue;
+            }
+            let slot = if sparse { offset + i } else { self.slots.len() };
+            if slot >= self.slots.len() {
+                if total.is_some() {
+                    placed.push(None);
+                    continue;
+                }
+                self.resize(slot + 1, changed);
+            }
+            if let Some(gone) = self.slots[slot].take() {
+                self.by_key.remove(&gone);
+                changed.removed.push(gone);
+            }
+            self.by_key.insert(key.clone(), slot as u32);
+            if !reset {
+                changed.inserted.push(key.clone());
+            }
+            self.slots[slot] = Some(key);
+            placed.push(Some(slot as u32));
+        }
+        placed
+    }
+
+    fn resize(&mut self, len: usize, changed: &mut Changed<K>) {
+        for gone in self.slots.iter_mut().skip(len).filter_map(Option::take) {
+            self.by_key.remove(&gone);
+            changed.removed.push(gone);
+        }
+        self.slots.resize_with(len, || None);
     }
 
     /// Records the keys that are new and gone compared with `old`.
