@@ -30,6 +30,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Dates, times and numbers follow the app's locale.
 - The software and wgpu renderers draw Chinese, Japanese, Korean, Thai, symbols and single-colour emoji with system fonts, loaded when first needed. They showed empty boxes before. Arabic and Hebrew still need GDI, Direct2D or the browser canvas.
 - Bold monospace text is bold in the software and wgpu renderers.
+- When a renderer fails for good while the window is open, the application moves to the next one and keeps its state. `App::on_backend` and `Cx::backend_name` tell which is in use. The feature `d2d-offscreen` draws with Direct2D without a window.
 - Semibold Chinese, Japanese and Korean text looks semibold in GDI. Table headings stay inside their column.
 - An application with only the `winit` and `canvas` features also compiles for desktop targets, so its tests and rust-analyzer work.
 - Moving over the rows of a table, tree or list redraws two rows instead of the window, and in the software renderer a small redraw no longer costs more than a full one. `Cx::request_paint_in` does the same for your own widgets. Full redraws can differ from 0.4 by one-pixel rows or columns at clip edges.
@@ -43,6 +44,10 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - A click is no longer lost when the press itself moves the button, for example because leaving a field showed an error above it.
 - Errors and hints under a check box, switch or other narrow control wrap in the width of the form instead of being cut.
 - Toasts wait instead of covering an open dialog. `segmented`, a row of radio buttons and `breadcrumbs` shorten their texts when there is little room instead of drawing outside. Suggestions no longer open only to repeat the text, and a text box of one row is as tall as an input.
+- Scroll views, `virtual_list` and `virtual_grid` lay their content out beside the scroll bar instead of under it. `.overlay_scrollbars(true)` is the old way.
+- `h_align` places a child across its column. It had no effect there. `for_each` and `for_each_keyed` have `.gap(..)`.
+- A double click does nothing if another row came under the pointer between the two clicks.
+- Toasts fade and slide in, and the others move over.
 - In wrapped text, a word too long for a line is split wherever it stands, without leaving an empty line after it.
 
 **Breaking**
