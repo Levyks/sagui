@@ -24,6 +24,8 @@ mod input;
 #[cfg(any(target_arch = "wasm32", test))]
 mod mirror;
 mod motion;
+#[cfg(target_arch = "wasm32")]
+mod page_share;
 mod secondary;
 #[cfg(target_arch = "wasm32")]
 mod text_agent;
@@ -254,6 +256,8 @@ pub(crate) struct WinitAppHandler {
     pub(crate) modifiers: Modifiers,
     #[cfg(target_arch = "wasm32")]
     text_agent: Option<text_agent::TextAgent>,
+    #[cfg(target_arch = "wasm32")]
+    page_share: Option<page_share::PageShare>,
 }
 
 #[cfg(feature = "a11y")]
@@ -464,6 +468,8 @@ impl WinitAppHandler {
             modifiers: Modifiers::empty(),
             #[cfg(target_arch = "wasm32")]
             text_agent: None,
+            #[cfg(target_arch = "wasm32")]
+            page_share: None,
         }
     }
 
@@ -1152,9 +1158,8 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 // winit focuses the canvas when it is pressed, and `focus()` scrolls
                 // the page to what it focuses. This canvas is told not to.
                 text_agent::keep_page_still(&canvas);
+                self.page_share = Some(page_share::PageShare::new(&canvas));
                 let style = canvas.style();
-                // Otherwise the browser pans the page instead and cancels our touches.
-                let _ = style.set_property("touch-action", "none");
                 let _ = style.set_property("width", &format!("{}px", self.initial_size.width));
                 let _ = style.set_property("height", &format!("{}px", self.initial_size.height));
                 if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
@@ -1166,7 +1171,11 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     }
                 }
                 let proxy = self.proxy.clone();
-                self.text_agent = text_agent::TextAgent::new(canvas, move || {
+                let used = self
+                    .page_share
+                    .as_ref()
+                    .map_or_else(Default::default, page_share::PageShare::used_flag);
+                self.text_agent = text_agent::TextAgent::new(canvas, used, move || {
                     let _ = proxy.send_event(TrayUserEvent::ReactiveWake);
                 });
             }
@@ -1717,6 +1726,10 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     delta_y: dy,
                     modifiers: self.modifiers,
                 });
+                #[cfg(target_arch = "wasm32")]
+                if let Some(page) = &self.page_share {
+                    page.used(self.tree.event_used());
+                }
                 if self.tree.needs_redraw()
                     && let Some(w) = &self.window
                 {
@@ -1729,7 +1742,11 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 if let Some(agent) = &mut self.text_agent {
                     agent.touch(
                         touch.phase == winit::event::TouchPhase::Started,
-                        touch.phase == winit::event::TouchPhase::Ended,
+                        matches!(
+                            touch.phase,
+                            winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled
+                        ),
+                        touch.phase == winit::event::TouchPhase::Cancelled,
                         logical_point(touch.location, scale),
                     );
                 }
@@ -1741,6 +1758,10 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     self.start_time.elapsed(),
                     self.modifiers,
                 );
+                #[cfg(target_arch = "wasm32")]
+                if let Some(page) = &self.page_share {
+                    page.claimed(self.touch.claim());
+                }
                 if (self.tree.needs_redraw() || self.touch.is_flinging())
                     && let Some(w) = &self.window
                 {
@@ -1776,6 +1797,10 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     };
                     let dragging = self.tree.is_dragging();
                     self.tree.dispatch_event(&ev);
+                    #[cfg(target_arch = "wasm32")]
+                    if let Some(page) = &self.page_share {
+                        page.used(self.tree.event_used());
+                    }
                     if dragging
                         && !self.tree.is_dragging()
                         && let Some(w) = &self.window

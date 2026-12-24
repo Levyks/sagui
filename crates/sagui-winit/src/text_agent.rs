@@ -39,6 +39,8 @@ struct Shared {
     /// Text and compositions on their way to the tree.
     queue: RefCell<Vec<Event>>,
     wake: Box<dyn Fn()>,
+    /// Whether the application used the key it was just sent.
+    used: Rc<Cell<bool>>,
     composing: Cell<bool>,
     /// The composition that ends now belongs to a field that lost the focus.
     dropped: Cell<bool>,
@@ -295,9 +297,13 @@ impl Shared {
             "modifierAltGraph",
             event.get_modifier_state("AltGraph"),
         );
-        // The field must not act on it as well.
-        event.prevent_default();
+        self.used.set(false);
         self.send(&event.type_(), &init);
+        // The field must not act on it as well. Of the browser's shortcuts, the
+        // application's copy says whether it wants this one.
+        if !crate::page_share::browser_shortcut(event) || self.used.get() {
+            event.prevent_default();
+        }
     }
 
     fn before_input(&self, event: &InputEvent) {
@@ -410,7 +416,11 @@ impl Shared {
 impl TextAgent {
     /// Puts the hidden fields next to `canvas`, which is already in the page.
     /// `wake` makes the host come and [`take`](Self::take) what was typed.
-    pub(crate) fn new(canvas: HtmlCanvasElement, wake: impl Fn() + 'static) -> Option<Self> {
+    pub(crate) fn new(
+        canvas: HtmlCanvasElement,
+        used: Rc<Cell<bool>>,
+        wake: impl Fn() + 'static,
+    ) -> Option<Self> {
         let document = canvas.owner_document()?;
         let parent = canvas.parent_node()?;
         let create = |tag: &str| -> Option<HtmlElement> {
@@ -451,6 +461,7 @@ impl TextAgent {
             fields,
             queue: RefCell::default(),
             wake: Box::new(wake),
+            used,
             composing: Cell::new(false),
             dropped: Cell::new(false),
             taken: Cell::new(false),
@@ -595,12 +606,13 @@ impl TextAgent {
 
     /// Follows a finger, so that a tap on the focused field can bring back a
     /// keyboard that was put away.
-    pub(crate) fn touch(&mut self, started: bool, ended: bool, at: Point) {
+    pub(crate) fn touch(&mut self, started: bool, ended: bool, cancelled: bool, at: Point) {
         if started {
             self.touch = Some((at, self.shared.field().is_some()));
         } else if ended
             && let Some((from, held)) = self.touch.take()
             && held
+            && !cancelled
             && from.distance(at) < TAP_SLOP
         {
             self.reopen = true;
@@ -621,8 +633,11 @@ impl TextAgent {
             }
             return;
         };
-        // The application takes the keyboard only if the page gave it to us.
-        if held.is_none() && (self.shared.middle.get() || !focused(&self.shared.canvas)) {
+        // The application takes the keyboard only if the page gave it to us, and
+        // not for a finger that may be about to scroll.
+        if held.is_none()
+            && (self.shared.middle.get() || self.touch.is_some() || !focused(&self.shared.canvas))
+        {
             return;
         }
         let kind = tree.text_input_kind();

@@ -960,6 +960,8 @@ pub struct UiTree {
     /// A key press is being routed, so focus moved now is keyboard focus.
     in_key_event: bool,
     viewport: Size,
+    /// See [`UiTree::event_used`].
+    event_used: bool,
     signal_subs: FxHashMap<SignalId, SmallVec<[SignalSubscriber; 4]>>,
     hovered: Option<NodeId>,
     tooltips: tooltip::TooltipDriver,
@@ -1166,6 +1168,7 @@ impl UiTree {
             queued_popups: Vec::new(),
             in_key_event: false,
             viewport: Size::ZERO,
+            event_used: false,
             signal_subs: FxHashMap::default(),
             hovered: None,
             tooltips: Default::default(),

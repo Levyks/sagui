@@ -17,5 +17,5 @@
   window.saguiFields = values => { document.getElementById('values').textContent = values; };
   import init, {start} from './web_fields.js';
   await init();
-  start();
+  start(undefined, document.documentElement.clientWidth);
 </script>

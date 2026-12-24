@@ -65,8 +65,10 @@ fn fields() -> impl View {
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
-pub fn start(mount: Option<String>) {
-    let mut app = App::new().title("Fields").size(340.0, 900.0);
+pub fn start(mount: Option<String>, width: Option<f64>) {
+    let mut app = App::new()
+        .title("Fields")
+        .size(width.unwrap_or(340.0), 900.0);
     if let Some(id) = mount {
         app = app.mount_id(id);
     }
