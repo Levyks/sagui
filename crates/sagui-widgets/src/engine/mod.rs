@@ -17,7 +17,7 @@ mod tests;
 
 pub(crate) use diff::Changed;
 pub(crate) use navigation::{Move, TypeAhead, step};
-pub(crate) use order::{SortBy, SortValue, Sorter};
+pub(crate) use order::{Headings, SortBy, SortValue, Sorter, hide};
 pub use remote::{Query, Remote, Reply, Sort, remote};
 pub(crate) use remote::{Status, request};
 pub use row::Row;
@@ -42,8 +42,9 @@ type Predicate<T> = Rc<dyn Fn(&T) -> bool>;
 /// Gets the item and the search text in lower case.
 type Matcher<T> = Rc<dyn Fn(&T, &str) -> bool>;
 type GroupOf<T> = Rc<dyn Fn(&T) -> String>;
-/// Whether the group of this name is closed.
-type Hidden = Rc<dyn Fn(&str) -> bool>;
+/// Leaves rows of the sorted ones out, given the groups. The last argument says
+/// which rows are not loaded yet.
+type Fold = Rc<dyn Fn(Vec<u32>, Headings, &dyn Fn(u32) -> bool) -> (Vec<u32>, Headings)>;
 
 enum Backend<T: 'static> {
     Local(Local<T>),
@@ -68,8 +69,8 @@ struct Core<T: 'static, K> {
     matched: Option<(String, Vec<u32>)>,
     disabled: Option<Predicate<T>>,
     group: Option<GroupOf<T>>,
-    /// Groups whose rows are left out, by name.
-    hidden: Option<Hidden>,
+    /// Closed groups, see [`Engine::set_fold`].
+    fold: Option<Fold>,
     sorters: Rc<Vec<Sorter<T>>>,
     /// Bumped with `sorters`, to force a sort.
     sorters_revision: u64,
@@ -133,7 +134,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
             matched: None,
             disabled: None,
             group: None,
-            hidden: None,
+            fold: None,
             sorters: Rc::default(),
             sorters_revision: 0,
             sorted_revision: 0,
@@ -347,11 +348,10 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
         self.refilter(|core| core.group = group);
     }
 
-    /// Leaves out the rows of these groups, keeping their headings. Call again
-    /// when the answer changes. Rows of a remote source that are not loaded
-    /// stay.
-    pub fn set_hidden_groups(&self, hidden: Option<Hidden>) {
-        self.refilter(|core| core.hidden = hidden);
+    /// Leaves rows of closed groups out, keeping their headings. Call again
+    /// when what is closed changes.
+    pub fn set_fold(&self, fold: Option<Fold>) {
+        self.refilter(|core| core.fold = fold);
     }
 
     /// The search text: filters local items, or asks a remote source again.
@@ -424,7 +424,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
             return;
         };
         let core = self.core.borrow();
-        let range = if core.hidden.is_some() {
+        let range = if core.fold.is_some() {
             // The source counts the rows that are left out too.
             let slot = |row: usize| core.visible.rows.get(row).map(|&slot| slot as usize);
             let (Some(start), Some(end)) = (slot(range.start), slot(range.end.wrapping_sub(1)))
@@ -619,14 +619,14 @@ impl<T: 'static, K: Clone + Eq + Hash> Core<T, K> {
                 (rows, groups)
             }
         };
-        let (rows, groups) = match &self.hidden {
-            Some(hidden) if !groups.is_empty() => {
+        let (rows, groups) = match &self.fold {
+            Some(fold) if !groups.is_empty() => {
                 // A remote row still to come is in no group yet.
                 let unloaded = |slot: u32| {
                     matches!(backend, Backend::Remote(_))
                         && self.rows.get(slot as usize).is_none_or(Option::is_none)
                 };
-                order::hide(rows, groups, &**hidden, &unloaded)
+                fold(rows, groups, &unloaded)
             }
             _ => (rows, groups),
         };

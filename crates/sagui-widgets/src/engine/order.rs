@@ -185,11 +185,11 @@ pub(crate) fn group(
 }
 
 /// The first row and name of each group.
-type Headings = Vec<(usize, Rc<str>)>;
+pub(crate) type Headings = Vec<(usize, Rc<str>)>;
 
 /// Leaves out the rows of the groups `hidden` names, unless `keep` wants one.
 /// Their headings stay.
-pub(super) fn hide(
+pub(crate) fn hide(
     rows: Vec<u32>,
     groups: Headings,
     hidden: &dyn Fn(&str) -> bool,

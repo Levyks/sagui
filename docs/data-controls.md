@@ -355,6 +355,7 @@ fn devices(rows: Signal<Vec<Device>>, picked: Signal<Vec<u64>>) -> impl View {
 - Rows take the theme's row height, or the height of their view. `.row_height` sets it per item and is called for every item when the data changes.
 - `.group_by` headings stay at the top while their group scrolls.
 - `.group_by(..)` adds sticky headings. `.collapsible_groups()` lets them close their group: click a heading, or reach it with Up and Down and use Left, Right, Enter or Space. All start open, the list keeps which are closed by group name, and rows selected inside stay selected. A `.filter(..)` leaves closed groups closed.
+- `.filter_text(query)` searches the labels ignoring case and accents and marks the match; with a `remote` source the text is sent to the loader as `Query::text`. While there is text, closed groups show their matches, and they close again after. It applies together with `.filter`.
 - A `remote` source loads the next page as the end comes near. `.empty`, `.loading` and `.failed` replace the localized defaults.
 - `.scroll_handle` reads and moves the position, and `scroll_to_key` reveals an item.
 

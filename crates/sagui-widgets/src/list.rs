@@ -4,10 +4,10 @@
 //! [`ListPane`], which sees the items only through [`ListModel`], so dropdowns
 //! can show the same pane.
 
+use crate::list_fold;
 use crate::list_reorder::{self, PaneReorder};
 use crate::{
     CheckState,
-    collapse::{Closed, Headers, Motion, Pending, Step},
     engine::{
         Engine, IntoSource, Move, Row, SelectedKeys, Selection, Selector, Status, TypeAhead, step,
     },
@@ -19,17 +19,17 @@ use crate::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::{
-    animation::RevealFrame,
+    color::Color,
     event::{Event, Key, Modifiers, MouseButton, Propagation},
-    geometry::{BoxConstraints, Point, Rect, RoundedRect, Size, Vec2},
+    geometry::{BoxConstraints, Point, Rect, RoundedRect, Size},
     id::{NodeId, SignalId},
     localization::Localization,
-    reactive::{self, Bind, Binding, RwSignal, signal},
+    reactive::{self, Bind, Binding, Effect, IntoReactive, ReactiveProp, RwSignal, signal},
     render::PaintCx,
     style::{FontSpec, Theme},
     tree::{AnyView, ChildClip, Cx, NodeFlags, TreeLayoutCx, UiTree, View, ViewExt, Widget},
 };
-use std::{cell::Cell, cell::RefCell, hash::Hash, ops::Range, rc::Rc};
+use std::{cell::Cell, hash::Hash, ops::Range, rc::Rc};
 
 type Label<T> = Rc<dyn Fn(&T) -> String>;
 /// Builds a row's own view. The key is for state that follows it.
@@ -44,7 +44,9 @@ type RowView<T> = Rc<dyn Fn(Row<T>) -> AnyView>;
 type Height<T> = Rc<dyn Fn(&T) -> f64>;
 type Activate<K> = Rc<dyn Fn(&K)>;
 type Group<T> = Rc<dyn Fn(&T) -> String>;
-type MakeHeaders<T, K> = fn(Engine<T, K>) -> Box<dyn Headers>;
+type MakeFold<T, K> = fn(Engine<T, K>, Rc<Cell<bool>>) -> Box<dyn PaneFold>;
+/// Sets up `.filter_text(..)`.
+type Search<T, K> = Box<dyn FnOnce(&mut ListData<T, K>, Rc<Cell<bool>>)>;
 
 /// Identity of a key for the parts of the list that are not generic over it.
 pub(crate) fn key_id(key: &impl Hash) -> u64 {
@@ -105,6 +107,10 @@ pub(crate) trait ListModel: RowViews {
     /// The rows in and near sight: ask for what is missing.
     fn near(&mut self, _rows: Range<usize>) {}
     fn retry(&self) -> Retry;
+    /// Collapsible groups, handed to the pane once.
+    fn take_fold(&mut self) -> Option<Box<dyn PaneFold>> {
+        None
+    }
     /// What moves rows, handed to the pane once.
     fn take_reorder(&mut self) -> Option<Box<dyn PaneReorder>> {
         None
@@ -204,8 +210,8 @@ struct Fitted {
 /// What a row looks like, apart from a view of its own.
 #[derive(Clone)]
 pub(crate) struct RowLook {
-    id: u64,
-    rect: Rect,
+    pub(crate) id: u64,
+    pub(crate) rect: Rect,
     selected: bool,
     highlighted: bool,
     enabled: bool,
@@ -224,18 +230,64 @@ enum RowText {
     Line(Rc<Fitted>),
 }
 
+/// Collapsible groups, installed by `.collapsible_groups()`. A pane without
+/// them only finds that there is none. See [`crate::list_fold`].
+pub(crate) trait PaneFold {
+    /// Runs before the pane's own handling. `Some` takes the event.
+    fn event(
+        &mut self,
+        pane: &mut ListPane,
+        cx: &mut Cx<'_>,
+        event: &Event,
+        state: NodeFlags,
+    ) -> Option<Propagation>;
+    /// The rows changed.
+    fn changed(&mut self);
+    /// The rows were laid out. Adds the views that are still painted.
+    fn arranged(&mut self, pane: &mut ListPane, ids: &mut Vec<NodeId>);
+    /// Whether a heading has the keyboard rather than a row.
+    fn holds_cursor(&self, pane: &ListPane) -> bool;
+    /// Paints the rows while a group slides. False when none does.
+    fn paint_rows(
+        &self,
+        pane: &ListPane,
+        cx: &mut PaintCx<'_>,
+        state: NodeFlags,
+        ring: bool,
+        cursor: Option<usize>,
+    ) -> bool;
+    fn paint_headings(
+        &self,
+        pane: &ListPane,
+        cx: &mut PaintCx<'_>,
+        state: NodeFlags,
+        surface: Color,
+    );
+    fn child_clip(&self, pane: &ListPane, child: usize, clip: Rect) -> Rect;
+    fn child_offset(&self, pane: &ListPane, child: usize) -> f64;
+    /// A view of a row that is leaving.
+    fn leaving(&self, child: usize) -> bool;
+    fn sliding(&self) -> bool;
+    #[cfg(feature = "a11y")]
+    fn semantics(&self, pane: &ListPane, nodes: &mut Vec<sagui_core::tree::SemanticChild>);
+    /// An assistive technology's action on a child. Returns whether it was
+    /// about a heading.
+    #[cfg(feature = "a11y")]
+    fn action(&mut self, pane: &mut ListPane, cx: &mut Cx<'_>, key: &str) -> bool;
+}
+
 /// The non-generic list widget.
 pub(crate) struct ListPane {
-    model: Box<dyn ListModel>,
-    rows: VirtualRows,
+    pub(crate) model: Box<dyn ListModel>,
+    pub(crate) rows: VirtualRows,
     style: PaneStyle,
-    groups: Vec<(usize, Rc<str>)>,
+    pub(crate) groups: Vec<(usize, Rc<str>)>,
     /// What the row sizes were computed for, to redo them only on change.
     sized: Option<(u64, f64)>,
     version: u64,
     hover: Option<usize>,
     /// The highlight was last moved by keyboard.
-    keyboard: bool,
+    pub(crate) keyboard: bool,
     type_ahead: TypeAhead,
     /// Shared so that painting a row copies no text.
     fitted: FxHashMap<u64, Rc<Fitted>>,
@@ -250,28 +302,7 @@ pub(crate) struct ListPane {
     typed_seen: u32,
     opened: bool,
     /// Set for collapsible groups.
-    headers: Option<Box<dyn Headers>>,
-    hover_header: Option<usize>,
-    /// Children from this one on are views of rows that are leaving.
-    leaving: usize,
-}
-
-/// What to add to the former place of a row that left the layout.
-fn leaving_offset(motion: &Motion, frame: RevealFrame) -> f64 {
-    // Closing, it goes up into its header. Opening, it was below and goes down.
-    if frame.count == 0 {
-        frame.ghost_offset()
-    } else {
-        frame.shown.min(motion.travel)
-    }
-}
-
-/// The first row that the slide moves.
-fn motion_first(motion: &Motion) -> usize {
-    motion
-        .reveal
-        .painted()
-        .map_or(usize::MAX, |frame| frame.first)
+    fold: Option<Box<dyn PaneFold>>,
 }
 
 impl ListPane {
@@ -282,13 +313,10 @@ impl ListPane {
         style: PaneStyle,
         views: StatusViews,
         handle: Option<ScrollHandle>,
-        headers: Option<Box<dyn Headers>>,
     ) -> NodeId {
         let mut model = model;
         let pane = ListPane {
-            headers,
-            hover_header: None,
-            leaving: usize::MAX,
+            fold: model.take_fold(),
             reorder: model.take_reorder(),
             model,
             rows: VirtualRows::new(false, handle),
@@ -414,8 +442,7 @@ impl ListPane {
     }
 
     /// Moves the highlight. In a list, the selection goes with it.
-    fn go(&mut self, row: usize, modifiers: Modifiers) {
-        self.leave_header();
+    pub(crate) fn go(&mut self, row: usize, modifiers: Modifiers) {
         let range = modifiers.contains(Modifiers::SHIFT);
         let keep = modifiers.intersects(Modifiers::CTRL | Modifiers::META);
         if self.style.picker.is_none() && !(self.model.multiple() && keep && !range) {
@@ -426,152 +453,7 @@ impl ListPane {
         self.rows.reveal(row);
     }
 
-    fn leave_header(&mut self) {
-        if let Some(headers) = &mut self.headers {
-            headers.focus(None);
-        }
-    }
-
-    /// The header that has the keyboard.
-    fn current_header(&self) -> Option<usize> {
-        self.headers.as_ref()?.current(&self.groups)
-    }
-
-    fn header_at(&self, pos: Point) -> Option<usize> {
-        self.headers.as_ref()?;
-        let headers = self.rows.headers();
-        let found = headers.iter().find(|(_, rect)| rect.contains(pos));
-        found.map(|(group, _)| *group)
-    }
-
-    fn focus_header(&mut self, group: usize) {
-        if let Some(headers) = &mut self.headers {
-            headers.focus(Some(self.groups[group].1.clone()));
-            self.rows.reveal_group(group);
-        }
-    }
-
-    fn motion(&self) -> Option<&Motion> {
-        Some(self.headers.as_ref()?.motion())
-    }
-
-    /// Opens or closes a group at once, and slides what is in sight there.
-    /// `repeated` keys do not wait for a slide, so they end it.
-    fn toggle_group(&mut self, group: usize, by_key: bool) {
-        self.focus_header(group);
-        let repeated = by_key && self.motion().is_some_and(|m| m.reveal.is_running());
-        let shown = self.rows.headers();
-        let header = shown
-            .iter()
-            .find(|(g, _)| *g == group)
-            .map(|(_, rect)| *rect);
-        let name = self.groups[group].1.clone();
-        let Some(headers) = &self.headers else {
-            return;
-        };
-        let opening = !headers.is_open(&name);
-        let end = self.groups.get(group + 1).map_or(self.model.len(), |g| g.0);
-        let end = if opening || end == self.groups[group].0 {
-            0.
-        } else {
-            self.rows.item_rect(end - 1).y1
-        };
-        // What is below the header now: it may leave the layout.
-        let mut ghosts = Vec::new();
-        let mut headings = Vec::new();
-        if let Some(header) = header.filter(|_| !repeated) {
-            let below = |rect: Rect| rect.y0 < self.rows.viewport.y1 && rect.y1 > header.y1;
-            for row in self.rows.realized.clone() {
-                if row >= self.groups[group].0 && below(self.rows.item_rect(row)) {
-                    ghosts.push(self.look(row, false, None));
-                }
-            }
-            for &(g, rect) in shown.iter().filter(|&&(g, rect)| g > group && below(rect)) {
-                headings.push((self.groups[g].1.clone(), rect));
-            }
-        }
-        let Some(headers) = &mut self.headers else {
-            return;
-        };
-        headers.toggle(&name);
-        let motion = headers.motion_mut();
-        motion.pending = header.filter(|_| !repeated).map(|header| Pending {
-            name,
-            opening,
-            header: header.y0,
-            end,
-        });
-        if motion.pending.is_none() {
-            motion.reveal.stop();
-        }
-        self.rows.release();
-        self.rows.keeping = ghosts.iter().map(|ghost| ghost.id).collect();
-        motion.ghosts = ghosts;
-        motion.headings = headings;
-    }
-
-    /// Starts the pending slide from the layout just made, or ends one that no
-    /// longer fits it.
-    fn settle_motion(&mut self) {
-        let shown = self.rows.headers();
-        let Some(headers) = &mut self.headers else {
-            return;
-        };
-        let motion = headers.motion_mut();
-        let Some(pending) = motion.pending.take() else {
-            if motion.reveal.is_running() && motion.scroll != self.rows.offset() {
-                motion.reveal.stop();
-            }
-            if !motion.reveal.is_running() {
-                motion.ghosts.clear();
-                motion.headings.clear();
-                self.rows.release();
-            }
-            return;
-        };
-        motion.reveal.stop();
-        let group = self.groups.iter().position(|(_, n)| *n == pending.name);
-        let header = group.and_then(|group| shown.iter().find(|(g, _)| *g == group));
-        // A list that had to scroll moved more than the group.
-        let Some(&(group, header)) = header.filter(|(_, r)| (r.y0 - pending.header).abs() < 0.5)
-        else {
-            return;
-        };
-        let first = self.groups[group].0;
-        let end = self.groups.get(group + 1).map_or(self.model.len(), |g| g.0);
-        let room = self.rows.viewport.y1 - header.y1;
-        let height = if !pending.opening {
-            pending.end - header.y1
-        } else if end > first {
-            self.rows.item_rect(end - 1).y1 - header.y1
-        } else {
-            0.
-        };
-        if height <= 0. || room <= 0. {
-            return;
-        }
-        if pending.opening {
-            motion.reveal.open(first, end - first, height, room);
-        } else {
-            motion.reveal.close(first, height, room);
-        }
-        motion.group = group;
-        motion.top = header.y1;
-        motion.travel = height.min(room);
-        motion.scroll = self.rows.offset();
-        // Rows still in the layout are drawn from it.
-        let realized: FxHashSet<u64> = self
-            .rows
-            .realized
-            .clone()
-            .map(|row| self.model.id(row))
-            .collect();
-        motion.ghosts.retain(|ghost| !realized.contains(&ghost.id));
-        let names: Vec<&Rc<str>> = shown.iter().map(|&(g, _)| &self.groups[g].1).collect();
-        motion.headings.retain(|(name, _)| !names.contains(&name));
-    }
-
-    fn look(&self, row: usize, ring: bool, cursor: Option<usize>) -> RowLook {
+    pub(crate) fn look(&self, row: usize, ring: bool, cursor: Option<usize>) -> RowLook {
         let picker = self.style.picker.is_some();
         let check = self.model.check(row);
         let id = self.model.id(row);
@@ -610,7 +492,33 @@ impl ListPane {
         }
     }
 
-    fn paint_row(
+    /// The name of a group and the line above it, on a surface already filled.
+    pub(crate) fn paint_heading(
+        &self,
+        cx: &mut PaintCx<'_>,
+        rect: Rect,
+        name: &str,
+        x: f64,
+        line: bool,
+    ) {
+        let theme = *cx.theme();
+        let (colors, label) = (theme.colors, theme.typography.label);
+        if line {
+            cx.fill_rect(
+                Rect::new(rect.x0, rect.y0, rect.x1, rect.y0 + 1.),
+                colors.hairline,
+            );
+        }
+        cx.draw_text_styled(
+            name.to_owned(),
+            Point::new(x, rect.center().y - f64::from(label.line_height) * 0.5),
+            f64::from(label.size),
+            FontSpec::new(Default::default(), label.weight),
+            colors.muted,
+        );
+    }
+
+    pub(crate) fn paint_row(
         &self,
         cx: &mut PaintCx<'_>,
         look: &RowLook,
@@ -712,37 +620,6 @@ impl ListPane {
         }
     }
 
-    /// Keys that move onto a header or act on one.
-    fn header_key(&mut self, key: Key, by: Option<Move>, modifiers: Modifiers) -> bool {
-        if self.headers.is_none() {
-            return false;
-        }
-        let stepped = by.and_then(|by| self.step_to(by));
-        let Some(headers) = &self.headers else {
-            return false;
-        };
-        let model = &self.model;
-        let step = headers.key(
-            key,
-            &self.groups,
-            model.len(),
-            model.cursor(),
-            stepped,
-            &|row| model.enabled(row),
-        );
-        match step {
-            Step::Pass => return false,
-            Step::Taken => {}
-            Step::Row(row) => self.go(row, modifiers),
-            Step::Header(group) => {
-                self.focus_header(group);
-                self.keyboard = true;
-            }
-            Step::Toggle(group) => self.toggle_group(group, true),
-        }
-        true
-    }
-
     /// The row a dropdown highlights when nothing else does.
     fn first_row(&mut self) -> Option<usize> {
         self.model.home().or_else(|| self.step_to(Move::Home))
@@ -760,7 +637,7 @@ impl ListPane {
         }
     }
 
-    fn step_to(&mut self, by: Move) -> Option<usize> {
+    pub(crate) fn step_to(&mut self, by: Move) -> Option<usize> {
         let model = &self.model;
         step(model.cursor(), by, self.rows.page(), model.len(), |row| {
             model.enabled(row)
@@ -789,9 +666,6 @@ impl ListPane {
             && matches!(key, Key::Home | Key::End)
         {
             return false;
-        }
-        if self.header_key(key, by, modifiers) {
-            return true;
         }
         if let Some(by) = by {
             if let Some(row) = self.step_to(by) {
@@ -905,17 +779,18 @@ impl Widget for ListPane {
                 reorder.sync(&mut *self.model, &mut self.rows);
             }
             if synced.data {
-                // Anything but the toggle itself: items, filter or loading.
-                if let Some(headers) = &self.headers
-                    && headers.motion().pending.is_none()
-                {
-                    headers.motion().reveal.stop();
+                if let Some(fold) = &mut self.fold {
+                    fold.changed();
                 }
                 self.version += 1;
                 self.rows.touch(&synced.removed);
                 self.groups = self.model.groups();
                 self.rows.groups = self.groups.iter().map(|(row, _)| *row).collect();
                 self.hover = self.hover.filter(|&row| row < self.model.len());
+            }
+            // A new search text starts from the top.
+            if synced.requery && self.style.picker.is_none() {
+                self.rows.reveal(0);
             }
             // A dropdown highlights a row for Enter to take, and opens at it.
             // Rows arriving later do not move the view.
@@ -985,7 +860,7 @@ impl Widget for ListPane {
         self.configure(&theme);
         let model = &self.model;
         // Closed groups are not "no items".
-        let listed = model.len() + self.headers.as_ref().map_or(0, |_| self.groups.len());
+        let listed = model.len() + self.fold.as_ref().map_or(0, |_| self.groups.len());
         self.status
             .prepare(cx, &mut self.rows, viewport, model.status(), listed, || {
                 model.retry()
@@ -993,9 +868,10 @@ impl Widget for ListPane {
         let model: &mut dyn ListModel = &mut *self.model;
         let mut ids = self.rows.layout(cx, viewport, model);
         self.status.place(cx, &self.rows, &mut ids);
-        self.settle_motion();
-        self.leaving = ids.len();
-        ids.extend(self.rows.kept());
+        if let Some(mut fold) = self.fold.take() {
+            fold.arranged(self, &mut ids);
+            self.fold = Some(fold);
+        }
         cx.realize(ids);
         if let Some(picker) = &self.style.picker {
             // Views, a footer or a failure are only measured here: ask for the
@@ -1021,33 +897,28 @@ impl Widget for ListPane {
         if child == self.status.child {
             return Some(ChildClip::rect(self.rows.viewport));
         }
-        let mut clip = self.rows.clip();
-        if let Some(motion) = self.motion()
-            && motion.reveal.is_running()
-            && (child >= self.leaving || self.rows.realized.start + child >= motion_first(motion))
-        {
-            clip.y0 = clip.y0.max(motion.top.min(clip.y1));
-        }
+        let clip = self.rows.clip();
+        let clip = self
+            .fold
+            .as_ref()
+            .map_or(clip, |fold| fold.child_clip(self, child, clip));
         Some(ChildClip::rect(clip))
     }
 
     fn child_paint_offset(&self, child: usize) -> f64 {
-        let moving = self.motion().and_then(|m| Some((m, m.reveal.painted()?)));
-        match moving {
-            Some((motion, frame)) if child >= self.leaving => leaving_offset(motion, frame),
-            Some((_, frame)) if child != self.status.child => {
-                frame.offset(self.rows.realized.start + child)
-            }
-            _ => 0.,
-        }
+        self.fold
+            .as_ref()
+            .map_or(0., |fold| fold.child_offset(self, child))
     }
 
     fn is_child_visible(&self, child: usize) -> bool {
-        child < self.leaving
+        !self.fold.as_ref().is_some_and(|fold| fold.leaving(child))
     }
 
     fn paints_hidden_child(&self, child: usize) -> bool {
-        child >= self.leaving && self.motion().is_some_and(|m| m.reveal.is_running())
+        self.fold
+            .as_ref()
+            .is_some_and(|fold| fold.leaving(child) && fold.sliding())
     }
 
     fn hit_test_overlay(&self, _: Rect, position: Point) -> bool {
@@ -1091,130 +962,40 @@ impl Widget for ListPane {
             cx.stroke_rounded_rect(frame, edge, 1.);
         }
         let ring = !picker && state.contains(NodeFlags::FOCUS_VISIBLE) || picker && self.keyboard;
+        let fold = self.fold.as_deref();
         let cursor = self
             .model
             .cursor()
-            .filter(|_| self.current_header().is_none());
-        let motion = self.motion();
-        let frame = motion.and_then(|m| m.reveal.frame(cx));
-        if frame.is_some() {
-            cx.move_children();
-        }
-        let clip = self.rows.clip();
-        cx.with_clip(clip, |cx| {
-            let Some((motion, frame)) = motion.zip(frame) else {
+            .filter(|_| !fold.is_some_and(|fold| fold.holds_cursor(self)));
+        if !fold.is_some_and(|fold| fold.paint_rows(self, cx, state, ring, cursor)) {
+            cx.with_clip(self.rows.clip(), |cx| {
                 for row in self.rows.realized.clone() {
                     self.paint_row(cx, &self.look(row, ring, cursor), Some(row), state);
                 }
-                return;
-            };
-            for row in self.rows.realized.clone().take_while(|&r| r < frame.first) {
-                self.paint_row(cx, &self.look(row, ring, cursor), Some(row), state);
-            }
-            // What moves comes out from under the header.
-            let below = Rect::new(clip.x0, motion.top.max(clip.y0), clip.x1, clip.y1);
-            cx.with_clip(below, |cx| {
-                for row in self.rows.realized.clone().skip_while(|&r| r < frame.first) {
-                    let mut look = self.look(row, ring, cursor);
-                    look.rect = look.rect + Vec2::new(0., frame.offset(row));
-                    self.paint_row(cx, &look, Some(row), state);
-                }
-                let offset = leaving_offset(motion, frame);
-                for ghost in &motion.ghosts {
-                    let mut look = ghost.clone();
-                    look.rect = look.rect + Vec2::new(0., offset);
-                    self.paint_row(cx, &look, None, state);
-                }
             });
-        });
+        }
         self.status.paint(cx, &self.rows);
     }
 
     fn paint_overlay(&self, cx: &mut PaintCx<'_>, _: Rect, state: NodeFlags) {
         let theme = *cx.theme();
-        let (colors, label) = (theme.colors, theme.typography.label);
+        let colors = theme.colors;
         let surface = if self.style.picker.is_some() {
             colors.surface_raised
         } else {
             colors.surface
         };
-        let padding = f64::from(theme.row.padding_x);
-        let current = self.current_header();
-        let ring = self.keyboard && state.contains(NodeFlags::FOCUSED);
-        cx.with_clip(self.rows.viewport, |cx| {
-            let motion = self.motion();
-            let frame = motion.and_then(|m| m.reveal.painted());
-            let moving = motion.zip(frame);
-            let heading =
-                |cx: &mut PaintCx<'_>, name: &Rc<str>, rect: Rect, group: Option<usize>| {
+        match &self.fold {
+            Some(fold) => fold.paint_headings(self, cx, state, surface),
+            None => cx.with_clip(self.rows.viewport, |cx| {
+                let padding = f64::from(theme.row.padding_x);
+                for (group, rect) in self.rows.headers() {
                     cx.fill_rect(rect, surface);
-                    let mut x = rect.x0 + padding;
-                    if let Some(headers) = &self.headers {
-                        if group.is_some() && self.hover_header == group {
-                            cx.fill_rect(rect, colors.hover);
-                        }
-                        let size = f64::from(theme.check.size);
-                        let center = Point::new(x + size * 0.5, rect.center().y);
-                        let open = headers.is_open(name);
-                        match moving.filter(|(m, _)| group == Some(m.group)) {
-                            Some((m, frame)) => crate::icons::disclosure_turning(
-                                cx,
-                                center,
-                                frame.shown / m.travel,
-                                colors.muted,
-                            ),
-                            None => crate::icons::disclosure(cx, center, open, colors.muted),
-                        }
-                        x += size + f64::from(theme.check.gap);
-                        if ring && group.is_some() && current == group {
-                            let width = f64::from(theme.button.focus_width);
-                            cx.stroke_rounded_rect(
-                                RoundedRect::from_rect(
-                                    rect.inset(-width * 0.5),
-                                    f64::from(theme.row.radius),
-                                ),
-                                colors.focus_ring,
-                                width,
-                            );
-                        }
-                    }
-                    if group != Some(0) {
-                        cx.fill_rect(
-                            Rect::new(rect.x0, rect.y0, rect.x1, rect.y0 + 1.),
-                            colors.hairline,
-                        );
-                    }
-                    cx.draw_text_styled(
-                        name.to_string(),
-                        Point::new(x, rect.center().y - f64::from(label.line_height) * 0.5),
-                        f64::from(label.size),
-                        FontSpec::new(Default::default(), label.weight),
-                        colors.muted,
-                    );
-                };
-            let shown = self.rows.headers();
-            let Some((motion, frame)) = moving else {
-                for (group, rect) in shown {
-                    heading(cx, &self.groups[group].1, rect, Some(group));
+                    let name = &self.groups[group].1;
+                    self.paint_heading(cx, rect, name, rect.x0 + padding, group > 0);
                 }
-                return;
-            };
-            for &(group, rect) in shown.iter().filter(|h| h.0 <= motion.group) {
-                heading(cx, &self.groups[group].1, rect, Some(group));
-            }
-            let viewport = self.rows.viewport;
-            let below = Rect::new(viewport.x0, motion.top, viewport.x1, viewport.y1);
-            cx.with_clip(below, |cx| {
-                let offset = Vec2::new(0., frame.offset(frame.first + frame.count));
-                for &(group, rect) in shown.iter().filter(|h| h.0 > motion.group) {
-                    heading(cx, &self.groups[group].1, rect + offset, Some(group));
-                }
-                let offset = Vec2::new(0., leaving_offset(motion, frame));
-                for (name, rect) in &motion.headings {
-                    heading(cx, name, *rect + offset, None);
-                }
-            });
-        });
+            }),
+        }
         self.rows.paint_scrollbar(cx);
         if let Some(reorder) = &self.reorder {
             reorder.paint(&self.rows, cx);
@@ -1236,14 +1017,16 @@ impl Widget for ListPane {
                 return taken;
             }
         }
+        if let Some(mut fold) = self.fold.take() {
+            let taken = fold.event(self, cx, event, state);
+            self.fold = Some(fold);
+            if let Some(taken) = taken {
+                return taken;
+            }
+        }
         let picker = self.style.picker.is_some();
         match *event {
             Event::PointerMove { pos, .. } => {
-                let header = self.header_at(pos);
-                if header != self.hover_header {
-                    self.hover_header = header;
-                    cx.request_paint();
-                }
                 let hover = self.rows.item_at(pos);
                 if hover != self.hover {
                     self.hover = hover;
@@ -1257,20 +1040,8 @@ impl Widget for ListPane {
             }
             Event::PointerLeave => {
                 self.hover = None;
-                self.hover_header = None;
                 cx.request_paint();
                 return Propagation::Continue;
-            }
-            Event::PointerDown {
-                pos,
-                button: MouseButton::Left,
-                ..
-            } if self.header_at(pos).is_some() => {
-                if let Some(group) = self.header_at(pos) {
-                    self.keyboard = false;
-                    self.toggle_group(group, false);
-                    cx.request_layout();
-                }
             }
             Event::PointerDown {
                 pos,
@@ -1285,7 +1056,6 @@ impl Widget for ListPane {
                     return Propagation::Stop;
                 }
                 self.keyboard = false;
-                self.leave_header();
                 self.model.set_cursor(row);
                 if button == MouseButton::Right {
                     if !self.model.selected(row) {
@@ -1361,19 +1131,6 @@ impl Widget for ListPane {
         let total = self.model.total();
         let clip = self.rows.clip();
         let headers = self.rows.headers();
-        let current = self.current_header();
-        if let Some(folding) = &self.headers {
-            for (group, rect) in &headers {
-                let mut node = Node::new(Role::Button);
-                let name = &self.groups[*group].1;
-                node.set_label(name.to_string());
-                node.set_expanded(folding.is_open(name));
-                node.add_action(Action::Click);
-                let mut child = SemanticChild::new(format!("head:{group}"), *rect, node);
-                child.current = current == Some(*group);
-                nodes.push(child);
-            }
-        }
         // The group of the last option listed, and where its node is.
         let mut open: Option<(usize, usize)> = None;
         for row in self.rows.realized.clone() {
@@ -1411,9 +1168,12 @@ impl Widget for ListPane {
                 node.set_disabled();
             }
             let mut child = SemanticChild::new(format!("row:{}", self.model.id(row)), rect, node);
-            child.current = current.is_none() && cursor == Some(row);
+            child.current = cursor == Some(row);
             child.parent = group.map(|group| format!("group:{group}"));
             nodes.push(child);
+        }
+        if let Some(fold) = &self.fold {
+            fold.semantics(self, &mut nodes);
         }
         nodes
     }
@@ -1433,12 +1193,12 @@ impl Widget for ListPane {
         if action != sagui_core::accesskit::Action::Click {
             return;
         }
-        if let Some(group) = key.strip_prefix("head:").and_then(|g| g.parse().ok())
-            && group < self.groups.len()
-        {
-            self.toggle_group(group, false);
-            cx.request_layout();
-            return;
+        if let Some(mut fold) = self.fold.take() {
+            let taken = fold.action(self, cx, key);
+            self.fold = Some(fold);
+            if taken {
+                return;
+            }
         }
         let Some(id) = key
             .strip_prefix("row:")
@@ -1492,6 +1252,7 @@ pub(crate) struct ListData<T: 'static, K: 'static> {
     pub(crate) asked: String,
     pub(crate) mark: Option<Mark>,
     pub(crate) reorder: Option<Box<dyn PaneReorder>>,
+    pub(crate) fold: Option<Box<dyn PaneFold>>,
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> ListData<T, K> {
@@ -1518,6 +1279,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> ListData<T, K> {
             asked: String::new(),
             mark: None,
             reorder: None,
+            fold: None,
         }
     }
 
@@ -1739,6 +1501,10 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> ListModel for ListData<T, K> {
         self.engine.ensure_range(rows);
     }
 
+    fn take_fold(&mut self) -> Option<Box<dyn PaneFold>> {
+        self.fold.take()
+    }
+
     fn take_reorder(&mut self) -> Option<Box<dyn PaneReorder>> {
         self.reorder.take()
     }
@@ -1762,7 +1528,8 @@ pub struct List<T: 'static, K: 'static> {
     filter: Option<Predicate<T>>,
     group: Option<Group<T>>,
     separators: bool,
-    collapsible: Option<MakeHeaders<T, K>>,
+    collapsible: Option<MakeFold<T, K>>,
+    search: Option<Search<T, K>>,
     on_activate: Option<Activate<K>>,
     menu: Option<Menu<T>>,
     status: StatusViews,
@@ -1809,6 +1576,7 @@ pub fn list<T: 'static, K: Clone + Eq + Hash + 'static>(
         group: None,
         separators: false,
         collapsible: None,
+        search: None,
         on_activate: None,
         menu: None,
         status: StatusViews::default(),
@@ -1896,7 +1664,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// the loaded rows of a closed group; rows still to come show until they
     /// arrive.
     pub fn collapsible_groups(mut self) -> Self {
-        self.collapsible = Some(collapsible::<T, K>);
+        self.collapsible = Some(list_fold::install::<T, K>);
         self
     }
 
@@ -1929,6 +1697,30 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// target and side are then those on screen.
     pub fn reorder_in_any_view(mut self, any: bool) -> Self {
         self.reorder_any_view = any;
+        self
+    }
+
+    /// Shows the items whose [`label`](Self::label) contains `text`, ignoring
+    /// case and accents, and marks what matched. A new text scrolls to the top,
+    /// empty text shows everything, and [`filter`](Self::filter) still applies.
+    /// While there is text, closed groups show their matches, and they close
+    /// again after. With a remote source the text is sent to the loader as
+    /// [`Query::text`](crate::Query) instead.
+    ///
+    /// ```
+    /// use sagui_core::reactive::signal;
+    /// use sagui_widgets::list;
+    /// let cities = signal(vec!["Recife".to_owned()]);
+    /// let typed = signal(String::new());
+    /// let view = list(cities, |city| city.clone())
+    ///     .label(|city| city)
+    ///     .filter_text(typed);
+    /// ```
+    pub fn filter_text(mut self, text: impl IntoReactive<String>) -> Self {
+        let text = text.into_reactive();
+        self.search = Some(Box::new(move |data, searching| {
+            list_search(data, text, searching);
+        }));
         self
     }
 
@@ -1982,18 +1774,34 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     }
 }
 
-/// Only `.collapsible_groups()` links this.
-fn collapsible<T: 'static, K: Clone + Eq + Hash + 'static>(
-    engine: Engine<T, K>,
-) -> Box<dyn Headers> {
-    let closed: Rc<RefCell<Closed>> = Rc::default();
-    let state = closed.clone();
-    let refresh = move || {
-        let closed = state.clone();
-        engine.set_hidden_groups(Some(Rc::new(move |name| closed.borrow().contains(name))));
-    };
-    refresh();
-    crate::collapse::headers(closed, Box::new(refresh))
+/// Only `.filter_text(..)` links this.
+fn list_search<T: 'static, K: Clone + Eq + Hash + 'static>(
+    data: &mut ListData<T, K>,
+    source: ReactiveProp<String>,
+    searching: Rc<Cell<bool>>,
+) {
+    let engine = data.engine.clone();
+    let label = data.label.clone();
+    engine.set_matcher(Some(Rc::new(move |item: &T, text: &str| {
+        let label = label.as_ref().map_or_else(String::new, |label| label(item));
+        crate::fold::fold(&label).contains(&crate::fold::fold(text))
+    })));
+    engine.set_narrowing();
+    let query = signal(String::new());
+    data.query = Some(query);
+    data.mark = Some(crate::fold::find);
+    let mut text = String::new();
+    Effect::new(move || {
+        source.update(&mut text);
+        let text = text.trim();
+        searching.set(!text.is_empty());
+        reactive::untracked(|| {
+            engine.set_text(text);
+            query.set_if_changed(text.to_owned());
+        });
+    });
+    // Text there from the start is asked for at once, not after a pause.
+    data.engine.want(true);
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
@@ -2003,8 +1811,11 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
             engine.set_filter(self.filter);
             engine.set_disabled(self.disabled.clone());
             engine.set_group(self.group);
-            let headers = self.collapsible.map(|make| make(engine.clone()));
-            engine.start();
+            // Set while there is search text.
+            let searching: Rc<Cell<bool>> = Rc::default();
+            let fold = self
+                .collapsible
+                .map(|make| make(engine.clone(), searching.clone()));
             let (selection, last) = match (self.many, self.selected) {
                 (Some(many), last) => (Some(many), last),
                 (None, single) => (single.map(Selection::Single), None),
@@ -2012,6 +1823,11 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
             let mut data = ListData::new(engine, selection);
             data.last = last;
             data.label = self.label;
+            data.fold = fold;
+            if let Some(search) = self.search {
+                search(&mut data, searching);
+            }
+            data.engine.start();
             data.view = self
                 .view
                 .map(|view| Rc::new(move |row, _: &K| view(row)) as ItemView<T, K>);
@@ -2027,14 +1843,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
                 separators: self.separators,
                 bare: false,
             };
-            let id = ListPane::insert(
-                tree,
-                Box::new(data),
-                style,
-                self.status,
-                self.handle,
-                headers,
-            );
+            let id = ListPane::insert(tree, Box::new(data), style, self.status, self.handle);
             self.modifiers.apply(tree, id)
         })
     }
@@ -2063,14 +1872,7 @@ mod tests {
                 separators: false,
                 bare: false,
             };
-            ListPane::insert(
-                tree,
-                Box::new(data),
-                style,
-                StatusViews::default(),
-                None,
-                None,
-            )
+            ListPane::insert(tree, Box::new(data), style, StatusViews::default(), None)
         });
         tree.set_root(root);
         tree.process_reactive_updates();
@@ -2132,14 +1934,7 @@ mod tests {
                 separators: false,
                 bare: false,
             };
-            ListPane::insert(
-                tree,
-                Box::new(data),
-                style,
-                StatusViews::default(),
-                None,
-                None,
-            )
+            ListPane::insert(tree, Box::new(data), style, StatusViews::default(), None)
         });
         tree.set_root(root);
         tree.layout(Size::new(300., 300.));

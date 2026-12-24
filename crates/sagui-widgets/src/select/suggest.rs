@@ -175,12 +175,5 @@ fn build_pane<T: Choice>(
         separators: false,
         bare: false,
     };
-    ListPane::insert(
-        tree,
-        Box::new(data),
-        style,
-        StatusViews::default(),
-        None,
-        None,
-    )
+    ListPane::insert(tree, Box::new(data), style, StatusViews::default(), None)
 }

@@ -533,7 +533,7 @@ impl View for Content {
                 names,
                 ends: RefCell::default(),
             };
-            let list = ListPane::insert(tree, Box::new(model), style, views, Some(scroll), None);
+            let list = ListPane::insert(tree, Box::new(model), style, views, Some(scroll));
             let title = localized(tree, Message::CommandPalette);
             tree.insert_widget(
                 Surface {

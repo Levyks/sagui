@@ -130,14 +130,9 @@ pub(crate) struct VirtualRows {
     bar: Scrollbar,
     link: ScrollLink,
     mounted: FxHashMap<u64, Slot>,
-    /// Items whose views stay mounted after they leave the layout, while the
-    /// owner still paints them.
-    pub keeping: FxHashSet<u64>,
-    kept: FxHashMap<u64, Slot>,
     /// Items with a place on screen or in the overscan.
     pub realized: Range<usize>,
     reveal: Option<usize>,
-    reveal_group: Option<usize>,
     dpi: f64,
 }
 
@@ -167,11 +162,8 @@ impl VirtualRows {
             },
             link: ScrollLink::new(handle),
             mounted: FxHashMap::default(),
-            keeping: FxHashSet::default(),
-            kept: FxHashMap::default(),
             realized: 0..0,
             reveal: None,
-            reveal_group: None,
             dpi: 1.,
         }
     }
@@ -341,9 +333,12 @@ impl VirtualRows {
         shown
     }
 
-    /// Brings the header of a group into sight at the next layout.
-    pub fn reveal_group(&mut self, group: usize) {
-        self.reveal_group = Some(group);
+    /// Scrolls so that the header of a group is in sight. One stuck over its
+    /// rows stays where it is on screen.
+    pub fn bring_group(&mut self, group: usize) {
+        let start = self.header_start(group);
+        let lowest = start + self.header - self.view_length();
+        self.scroll = self.snapped(self.scroll.max(lowest).min(start));
     }
 
     /// The part of the viewport items are seen through: below a header that is
@@ -507,10 +502,6 @@ impl VirtualRows {
         let reveal = self.reveal.take().filter(|&item| item < self.count);
 
         let mut ids = Vec::new();
-        // A header that was stuck over its rows stays where it was.
-        if let Some(group) = self.reveal_group.take().filter(|&g| g < self.groups.len()) {
-            self.scroll = self.scroll.min(self.header_start(group));
-        }
         // Measuring changes sizes, which can change what is in sight.
         for _ in 0..4 {
             if let Some(item) = reveal {
@@ -547,8 +538,7 @@ impl VirtualRows {
         let mut ids = Vec::new();
         for item in self.realized.clone() {
             let id = views.id(item);
-            let slot = previous.remove(&id).or_else(|| self.kept.remove(&id));
-            let slot = slot.or_else(|| {
+            let slot = previous.remove(&id).or_else(|| {
                 views.mount(item, cx).map(|built| Slot {
                     node: built.node,
                     touch: built.touch,
@@ -559,22 +549,12 @@ impl VirtualRows {
                 self.mounted.insert(id, slot);
             }
         }
-        if !self.keeping.is_empty() {
-            previous.retain(|id, _| self.keeping.contains(id));
-            self.kept.extend(previous);
-        }
         ids
     }
 
-    /// The views that left the layout and are kept.
-    pub fn kept(&self) -> impl Iterator<Item = NodeId> {
-        self.kept.values().map(|slot| slot.node)
-    }
-
-    /// Lets the kept views go at the next layout.
-    pub fn release(&mut self) {
-        self.keeping.clear();
-        self.kept.clear();
+    /// The view of a mounted item.
+    pub fn node_of(&self, id: u64) -> Option<NodeId> {
+        self.mounted.get(&id).map(|slot| slot.node)
     }
 
     /// The item whose view `node` is.

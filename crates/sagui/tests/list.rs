@@ -1027,6 +1027,26 @@ mod sliding {
     }
 
     #[test]
+    fn the_same_header_clicked_mid_slide_turns_round_from_there() {
+        let mut ui = app(10, false, signal(false));
+        let open = drawn(&ui, "Person 5").unwrap();
+        toggle(&mut ui, "Red");
+        ui.advance_time(ms(60));
+        let mid = drawn(&ui, "Person 5").unwrap();
+        assert!(mid < open);
+        toggle(&mut ui, "Red");
+        let turned = drawn(&ui, "Person 5").unwrap();
+        assert!((turned - mid).abs() < 1., "no jump: {mid} then {turned}");
+        assert!(ui.is_animating());
+        ui.advance_time(ms(40));
+        let back = drawn(&ui, "Person 5").unwrap();
+        assert!(back > turned && back <= open, "{turned} {back}");
+        ui.advance_time(ms(200));
+        assert_eq!(drawn(&ui, "Person 5"), Some(open));
+        assert!(!ui.is_animating());
+    }
+
+    #[test]
     fn reduced_motion_is_instant() {
         let mut ui = TestApp::builder().size(300, 500).mount(|| {
             list(people(10), |p| p.id)
@@ -1038,4 +1058,146 @@ mod sliding {
         assert!(!ui.is_animating());
         assert_eq!(drawn(&ui, "Person 0"), None);
     }
+}
+
+mod searching {
+    use super::*;
+
+    const CITIES: [&str; 6] = [
+        "Santos",
+        "São Paulo",
+        "Recife",
+        "Porto",
+        "Salvador",
+        "Natal",
+    ];
+
+    fn app(text: RwSignal<String>, long: RwSignal<bool>) -> TestApp {
+        TestApp::builder().size(300, 500).mount(move || {
+            list(signal(CITIES.to_vec()), |c| *c)
+                .format_label(|c| c.to_string())
+                .group_by(|c| if c.starts_with('S') { "S" } else { "Other" })
+                .collapsible_groups()
+                .filter(move |c| !long.get() || c.len() > 6)
+                .filter_text(move || text.get())
+        })
+    }
+
+    fn expanded(ui: &mut TestApp, name: &str) -> bool {
+        let header = ui.by_role(Role::Button).name(name).resolve();
+        header.node.is_expanded().unwrap()
+    }
+
+    #[test]
+    fn the_text_matches_without_case_or_accents_and_is_marked() {
+        let text = signal(String::new());
+        let long = signal(false);
+        let mut ui = app(text, long);
+        text.set("SAO".into());
+        ui.pump_frame();
+        assert_eq!(options(&mut ui), ["São Paulo"]);
+        assert!(
+            ui.text_runs().iter().any(|run| run.text == "São"),
+            "the match is drawn on its own"
+        );
+        // Both filters apply.
+        text.set("sa".into());
+        ui.pump_frame();
+        assert_eq!(options(&mut ui), ["Santos", "São Paulo", "Salvador"]);
+        long.set(true);
+        ui.pump_frame();
+        assert_eq!(options(&mut ui), ["São Paulo", "Salvador"]);
+        text.set("zz".into());
+        ui.pump_frame();
+        ui.expect_text("No items");
+    }
+
+    #[test]
+    fn closed_groups_show_their_matches_and_close_again() {
+        let text = signal(String::new());
+        let mut ui = app(text, signal(false));
+        ui.by_role(Role::Button).name("S").click();
+        ui.by_role(Role::Button).name("Other").click();
+        assert_eq!(options(&mut ui), [""; 0]);
+        text.set("r".into());
+        ui.pump_frame();
+        assert!(expanded(&mut ui, "Other") && expanded(&mut ui, "S"));
+        // Groups come in the order their first match does.
+        assert_eq!(options(&mut ui), ["Recife", "Porto", "Salvador"]);
+        // Nothing to close while searching.
+        ui.by_role(Role::Button).name("Other").click();
+        assert_eq!(options(&mut ui), ["Recife", "Porto", "Salvador"]);
+        text.set(String::new());
+        ui.pump_frame();
+        assert!(!expanded(&mut ui, "Other") && !expanded(&mut ui, "S"));
+        assert_eq!(options(&mut ui), [""; 0]);
+    }
+
+    #[test]
+    fn a_new_text_scrolls_to_the_top() {
+        let text = signal(String::new());
+        let mut ui = TestApp::builder().size(300, 200).mount(|| {
+            list(signal((0..100).collect::<Vec<u32>>()), |n| *n)
+                .format_label(|n| format!("Item {n}"))
+                .filter_text(text)
+        });
+        ui.by_role(Role::ListBox).wheel(0., -600.);
+        ui.advance_time(std::time::Duration::from_secs(1));
+        assert!(!options(&mut ui).contains(&"Item 1".to_owned()));
+        text.set("item".into());
+        ui.pump_frame();
+        assert_eq!(options(&mut ui)[0], "Item 0");
+    }
+
+    #[test]
+    fn a_new_text_goes_to_a_remote_source() {
+        type Asked = Rc<RefCell<VecDeque<(Query, Reply<u32>)>>>;
+        let asked: Asked = Rc::default();
+        let log = asked.clone();
+        let text = signal(String::new());
+        let mut ui = TestApp::builder().size(300, 320).mount(|| {
+            let source = remote(move |query, reply| log.borrow_mut().push_back((query, reply)));
+            list(source, |n| *n)
+                .format_label(|n| format!("Item {n}"))
+                .filter_text(text)
+        });
+        asked
+            .borrow_mut()
+            .pop_front()
+            .unwrap()
+            .1
+            .page(vec![1], false);
+        ui.run_tasks();
+        text.set("ab".into());
+        ui.pump_frame();
+        ui.advance_time(std::time::Duration::from_secs(1));
+        assert_eq!(asked.borrow().back().unwrap().0.text, "ab");
+    }
+}
+
+#[test]
+fn a_header_the_keyboard_reaches_is_scrolled_into_sight() {
+    let mut ui = TestApp::builder().size(300, 200).mount(|| {
+        list(people(40), |p| p.id)
+            .label(|p| &p.name)
+            .group_by(|p| p.team)
+            .collapsible_groups()
+    });
+    ui.press_key(Key::Tab, NONE);
+    // The first header, twenty rows, the second header.
+    for _ in 0..22 {
+        ui.press_key(Key::Down, NONE);
+    }
+    ui.pump_frame();
+    let header = ui.by_role(Role::Button).name("Blue").bounds();
+    assert!(header.height() > 20. && header.y1 <= 200., "{header:?}");
+    ui.press_key(Key::Enter, NONE);
+    assert_eq!(
+        ui.by_role(Role::Button)
+            .name("Blue")
+            .resolve()
+            .node
+            .is_expanded(),
+        Some(false)
+    );
 }
