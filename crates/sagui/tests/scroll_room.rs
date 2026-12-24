@@ -131,3 +131,16 @@ fn virtual_lists_and_grids_give_items_the_width_without_the_bar() {
     let mut ui = app(move || virtual_list(200, end).overlay_scrollbars(true));
     assert_eq!(right(&mut ui), 300.);
 }
+
+#[test]
+fn a_calendar_popup_in_a_short_window_keeps_both_months() {
+    let mut ui = TestApp::builder().size(640, 260).mount(|| {
+        col![date_range_picker(signal(Some((
+            SimpleDate::new(2026, 12, 3),
+            SimpleDate::new(2026, 12, 9),
+        ))))]
+    });
+    ui.click_at(Point::new(624., 15.));
+    ui.run_until_idle();
+    ui.expect_text("January 2027");
+}

@@ -339,6 +339,7 @@ A rule may return any error that converts into `ValidationError`: a `&str`, a `S
 | `PaneDisplayMode::Auto`, `LeftMinimal`, `LeftCompact` | | `Auto` shows the pane beside the page when wide, icons when medium and only the pane button when narrow; then the pane opens over the page, as in `LeftMinimal`. The button of `LeftCompact` unfolds the pane. |
 | Removed focus | Tab started again from the top | nothing is focused, and Tab goes on from where the control was |
 | Scrolling | | a `scroll_viewer` with nothing focusable inside is a Tab stop; arrows, Page keys, Home and End scroll it |
+| Scroll bars | drawn over the content | while a bar is shown, `scroll_viewer`, `virtual_list` and `virtual_grid` give their content the width (or height) beside it, so it wraps and aligns there and a grid may show one column less; a view as large as its content grows by the bar. Remove room you left by hand. `.overlay_scrollbars(true)` keeps the old layout, for pictures and other content that runs to the edges. Lists, tables, trees and text boxes are unchanged. |
 | Closable tabs | | Delete closes the selected one, and a middle click the one whose header is under the pointer |
 | Removing the selected tab | the first tab was selected | the tab that took its place is selected, or the last if it was at the end; a selection you set in the same update wins |
 | Popups | | Tab goes from the anchor into a popup that has something to focus; past its end the popup closes |
