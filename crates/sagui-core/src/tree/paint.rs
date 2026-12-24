@@ -88,7 +88,7 @@ impl UiTree {
         };
         let (now, motion) = (self.now, !self.reduced_motion);
         let mut moving = false;
-        let (children, child_clips, visible_mask, paint_deps, mut ink) = {
+        let (children, child_clips, offsets, visible_mask, paint_deps, mut ink) = {
             let node = self.nodes.get_mut(id)?;
             if !node.props.cached_visible {
                 self.hide_subtree(id);
@@ -135,7 +135,18 @@ impl UiTree {
                 })
                 .collect();
             let visible_mask: SmallVec<[bool; 8]> = (0..node.children.len())
-                .map(|i| node.widget.as_ref().is_none_or(|w| w.is_child_visible(i)))
+                .map(|i| {
+                    node.widget
+                        .as_ref()
+                        .is_none_or(|w| w.is_child_visible(i) || w.paints_hidden_child(i))
+                })
+                .collect();
+            let offsets: SmallVec<[f64; 8]> = (0..node.children.len())
+                .map(|i| {
+                    node.widget
+                        .as_ref()
+                        .map_or(0.0, |w| w.child_paint_offset(i))
+                })
                 .collect();
             let own = if node.cached_paint.is_empty() && node.cached_overlay.is_empty() {
                 None
@@ -145,6 +156,7 @@ impl UiTree {
             (
                 node.children.clone(),
                 child_clips,
+                offsets,
                 visible_mask,
                 paint_deps,
                 own,
@@ -176,7 +188,12 @@ impl UiTree {
                 }
                 open_clip = want;
             }
-            if let Some(r) = self.paint_node_cached(child, out, dpi_scale, theme, diagnostics) {
+            let (start, offset) = (out.len(), offsets[idx]);
+            let painted = self.paint_node_cached(child, out, dpi_scale, theme, diagnostics);
+            if offset != 0.0 {
+                out.shift_down(start, offset);
+            }
+            if let Some(r) = painted.map(|r| r + crate::geometry::Vec2::new(0.0, offset)) {
                 let clipped = want.map_or(r, |clip| clip.intersect(r));
                 if clipped.area() > 0. {
                     ink = Some(ink.map_or(clipped, |acc| acc.union(clipped)));

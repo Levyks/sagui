@@ -221,6 +221,16 @@ pub struct TreeLayoutCx<'a> {
     tree: &'a mut UiTree,
 }
 
+impl crate::animation::FrameClock for TreeLayoutCx<'_> {
+    fn now(&self) -> web_time::Duration {
+        TreeLayoutCx::now(self)
+    }
+
+    fn progress(&mut self, since: web_time::Duration, duration: web_time::Duration) -> f64 {
+        TreeLayoutCx::progress(self, since, duration)
+    }
+}
+
 impl<'a> TreeLayoutCx<'a> {
     /// Invalidate cached ink when a layout-derived value changes at fixed bounds.
     pub fn request_paint(&mut self) {
@@ -239,6 +249,29 @@ impl<'a> TreeLayoutCx<'a> {
         }
         &self.tree.theme
     }
+    /// The time on the tree's clock. Zero with reduced motion.
+    pub fn now(&self) -> web_time::Duration {
+        if self.tree.reduced_motion {
+            Default::default()
+        } else {
+            self.tree.now
+        }
+    }
+
+    /// Like [`PaintCx::progress`], for a value that sizes or places things: below
+    /// 1 the widget is laid out again on the next frame. What it lays out should
+    /// keep its constraints, so that its content is not measured every frame.
+    pub fn progress(&mut self, since: web_time::Duration, duration: web_time::Duration) -> f64 {
+        let elapsed = self.tree.now.saturating_sub(since);
+        if self.tree.reduced_motion || elapsed >= duration {
+            return 1.0;
+        }
+        if !self.tree.moving_layout.contains(&self.current) {
+            self.tree.moving_layout.push(self.current);
+        }
+        elapsed.as_secs_f64() / duration.as_secs_f64()
+    }
+
     pub fn measure_child(&mut self, child: NodeId, constraints: BoxConstraints) -> Size {
         self.tree.measure_node(child, constraints)
     }
@@ -457,6 +490,18 @@ pub trait Widget: 'static {
     }
 
     /// Re-evaluates any reactive signal dependencies; returns `(changed, deps)`.
+    /// Paint a child that [`Widget::is_child_visible`] reports as hidden, such
+    /// as content that is closing. It stays out of input, focus and
+    /// accessibility.
+    fn paints_hidden_child(&self, _index: usize) -> bool {
+        false
+    }
+    /// Draws a child and what is in it this far below where it was laid out,
+    /// without moving it for input or accessibility. Read after the widget's own
+    /// paint, inside [`Widget::child_clip`].
+    fn child_paint_offset(&self, _index: usize) -> f64 {
+        0.0
+    }
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         (false, FxHashSet::default())
     }
@@ -695,6 +740,8 @@ pub struct UiTree {
     reduced_motion: bool,
     /// Painted in the middle of a transition, so to be painted again.
     moving: Vec<NodeId>,
+    /// Laid out in the middle of one, so to be laid out again.
+    moving_layout: Vec<NodeId>,
     nodes: SlotMap<NodeId, Node>,
     root: Option<NodeId>,
     overlays: Vec<Overlay>,
@@ -857,6 +904,7 @@ impl UiTree {
             now: Default::default(),
             reduced_motion: false,
             moving: Vec::new(),
+            moving_layout: Vec::new(),
             root: None,
             overlays: Vec::new(),
             external_popups: false,
@@ -1748,10 +1796,13 @@ impl UiTree {
         self.reduced_motion
     }
 
-    /// Whether the last paint left a transition unfinished. A host asks after
-    /// painting, and if so draws another frame.
+    /// Whether the last layout or paint left a transition unfinished. A host
+    /// asks after painting, and if so draws another frame.
     pub fn is_animating(&self) -> bool {
-        self.moving.iter().any(|&id| self.nodes.contains_key(id))
+        self.moving
+            .iter()
+            .chain(&self.moving_layout)
+            .any(|&id| self.nodes.contains_key(id))
     }
 
     /// Advances all widget animations to `now`. Returns `true` if any animation is still active.
@@ -1786,6 +1837,11 @@ impl UiTree {
         self.active_animations.clear();
         for id in std::mem::take(&mut self.moving) {
             self.mark_node_paint_dirty(id);
+        }
+        for id in std::mem::take(&mut self.moving_layout) {
+            if self.nodes.contains_key(id) {
+                self.mark_layout_dirty(id);
+            }
         }
         let mut any_active = self.gesture_tick(now);
         while let Some(id) = ids.pop() {
