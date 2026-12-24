@@ -1,0 +1,374 @@
+# Sagui release checklist: 0.4.1 → 0.5.0
+
+Continues [ROADMAP.md](ROADMAP.md), which is complete for 0.3.4 and 0.4.0 and stays unchanged as a record.
+
+| Release | Goal | Breaking |
+| --- | --- | --- |
+| **0.4.1** | Fix the bugs found by the first real application and by the widget audit | No |
+| **0.5.0** | Everything else, together: the new look, a theme every widget obeys, a real popup layer, one data engine for `select`, table, list and tree, better inputs, drag and drop, and removal of the old index-based controls | Yes |
+
+The sections inside 0.5.0 are an order of work, not separate releases. There are no intermediate versions.
+
+## Resume here
+
+| Field | Current value |
+| --- | --- |
+| Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
+| Active release | 0.4.1, not started |
+| Progress | 0/126 tasks. 0.4.1: 0/16, 0.5.0: 0/110 |
+| Next action | F01 |
+| Last verified task | None |
+| Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
+
+**After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
+
+**Progress rule.** Give each bug a failing test first. Change `[ ]` to `[x]` only after checking the task's acceptance criteria. For partial work leave the box open and write the exact remaining step in the log. Add an evidence line and update the table above at every stopping point. Put newly found work under the release that owns it, with a new ID. Never renumber.
+
+**Trust rule.** Line numbers and claims below describe `0a1853f`. Check them again before acting. Each finding is marked:
+
+- **Ran**: reproduced by a test, by the license generator session.
+- **Read**: seen in the source, not run. Its first step is a failing test. If the test passes, record that and close the task.
+
+### Execution log
+
+| Date / revision | Task IDs | Files, tests or artifacts and result | Remaining work |
+| --- | --- | --- | --- |
+| 2026-12-24 / `0a1853f` | Planning | Read the license generator report and its repros, all widget sources' public APIs, and the popup, input, table, select, form and theme code. Nothing was built or run. | F01 |
+
+## Decisions already made
+
+1. **Default theme: Indigo.** Near-black main button. Purple only marks what is checked, selected or focused.
+2. **Built-in themes: Indigo and Windows.** Any accent can replace the purple in one line, and Blue ships as a named accent.
+3. **Sage is dropped.** The author does not like it. Anyone can get a soft look with an accent and a larger radius. Carbon is not included either, because its amber reads as a warning.
+4. **Semibold (600) is the only new font weight.** Segoe UI has no Medium face, so a 500 weight would silently draw as Regular on Windows.
+5. **No gradients or blur on controls.** Only floating surfaces get a shadow, made of offset rounded rectangles.
+6. **Closures stay the main way to describe items** (`key`, `label`). A small optional trait is added for convenience. See O02.
+7. **No async runtime in the core.** Remote loading hands the application a request and a reply object that can cross threads.
+8. **One release.** The author chose to ship all of this as 0.5.0. Time is not a constraint, so nothing is cut to meet a date.
+9. **Licensing rules, presets and grants stay in the application.**
+
+### Open questions
+
+- [ ] **Q01** Ship 0.4.1 publicly, or keep it local and let 0.5.0 be the first public release after 0.3.3?
+- [ ] **Q02** Remove the old index-based controls in 0.5.0 as planned (M08), or keep them behind a `legacy` feature for one release?
+
+## Design specification
+
+Mockups: [Merged indigo](https://claude.ai/artifact/GBqRqVyyg33hmMFVvsN3uN#page-merge), private to the author. The values below are the source of truth, so the plan works without the link. Sage still appears in the mockup but is not part of this plan.
+
+### Colours
+
+| Token | Indigo light | Indigo dark | Windows light | Windows dark |
+| --- | --- | --- | --- | --- |
+| `window` | `#FCFCFD` | `#18181D` | `#F3F3F3` | `#202020` |
+| `surface` | `#FFFFFF` | `#1F1F25` | `#FBFBFB` | `#2B2B2B` |
+| `text` | `#17171B` | `#F6F6FA` | `#1A1A1A` | `#FFFFFF` |
+| `muted` | `#60616B` | `#B1B0BD` | `#5C5C5C` | `#C0C0C0` |
+| `hairline` | `#E3E3E8` | `#33333A` | `#E1E1E1` | `#3D3D3D` |
+| `control` | `#82838F` | `#868694` | `#828282` | `#9A9A9A` |
+| `field` | `#C3C4CE` | `#4A4A56` | `#DADADA` | `#454545` |
+| `field_bottom` | `#C3C4CE` | `#4A4A56` | `#858585` | `#9A9A9A` |
+| `accent` | `#674ACD` | `#B5A2FF` | `#005FB8` | `#60CDFF` |
+| `on_accent` | `#FFFFFF` | `#221844` | `#FFFFFF` | `#000000` |
+| `selection` | `#F0EDFF` | `#34304B` | `#EAEAEA` | `#383838` |
+| `pill` | `#E2DBFC` | `#423B64` | `#DADADA` | `#484848` |
+| `primary` | `#202024` | `#F3F3FA` | `#005FB8` | `#60CDFF` |
+| `on_primary` | `#FFFFFF` | `#19191F` | `#FFFFFF` | `#000000` |
+| `tree_line` | `#D9D9E1` | `#45454F` | `#D6D6D6` | `#4A4A4A` |
+
+`control` is the outline of checkboxes, radios and switches and must reach 3:1 against `surface`. `field` is the outline of inputs and neutral buttons. `hairline` separates containers and is deliberately faint. In the Windows theme, inputs have a stronger bottom edge (`field_bottom`) and the selected row has a 3 DIP accent bar.
+
+The Blue accent changes only `accent`, `on_accent`, `selection` and `pill`: light `#2C5CC5`, `#FFFFFF`, `#EAF0FD`, `#D6E2FA`. Dark `#9DBBFF`, `#0F1D3D`, `#2A3450`, `#384669`.
+
+### Sizes
+
+| Element | Value in DIP |
+| --- | --- |
+| Title | 20 text, 28 line, Semibold |
+| Body and controls | 14 text, 20 line, Regular |
+| Field label, group label | 13 text, 18 line, Semibold |
+| Description | 13 text, 20 line, muted |
+| Caption, badge, count | 12 text |
+| Control and row height | Compact 26, comfortable 32, touch 44 |
+| Checkbox and icon | 16, checkbox corner 4 (Windows 3) |
+| Corners, control / container | Indigo 7 / 9, Windows 4 / 6 |
+| Gaps | 2 title to description, 4 label to field, 16 field to field, 16 between sections, 20 window padding |
+| Focus | Buttons: 2 accent ring with a 2 gap. Inputs: accent border plus a 2 soft ring |
+| Menu row | 28, inside 4 padding |
+
+## Widget audit
+
+What each widget lacks, and whether an application could add it with today's public API. "No" means only sagui can fix it.
+
+| Widget | State in 0.4.0 | Main gaps | Possible in an app? | Tasks |
+| --- | --- | --- | --- | --- |
+| `select` | Takes your own structs with a stable key. Picks one item | No search, multiple choice, disabled items, groups, custom rows, remote loading or form support. Clears the choice when its item leaves the source | **No** | D01–D05, O01–O14 |
+| `combo_box` | Strings by index. Can filter while typing | Drops down a menu that cannot scroll | **No** | F06, M08 |
+| `table` | Typed, keyed, virtual rows, sorting, custom cells, multiple selection | No horizontal scroll. Editing a cell drops focus. Sort and widths are private. Headers are fixed text. No row activation or remote rows | **Mostly no** | D01–D05, T01–T18 |
+| `list` | Same engine as the table | Fixed row height, no groups, no reordering | **No** | L05–L07 |
+| `tree` | The strongest data widget | Filtering loses checks. Custom checks cannot be mixed. No row activation or multiple selection | **No** | L01–L04 |
+| `text_input` | Undo, IME, clear button, validation | No icon, prefix or button inside. No length limit, character filter, read-only mode or suggestions | **No** | I01–I04 |
+| `number_input` | Typing, stepping, wheel, validation | Only `f64`. Allows only 0 to 100 unless told otherwise. Cannot be empty | Partly | F10, I05 |
+| `multiline` | Wrap, line numbers, highlighting | Does not grow with its text. No length limit | **No** | I06 |
+| `date_picker`, `calendar` | Localized month grid | No keyboard navigation in the calendar. No empty value, limits, typing, ranges or form support | **No** | I07–I09 |
+| `radio`, `toggle`, `segmented`, `slider`, `color_picker` | Work with a signal | Do not accept field bindings or join a form. Radios ignore arrow keys. Segments are strings by index | Partly | I10–I12 |
+| `checkbox` | Accepts bindings, joins forms, mixed state | Nothing important | n/a | None |
+| `popup`, `tooltip`, menus | Work alone | Opening one closes all others, so a select cannot live inside a popup. Long menus cannot scroll | **No** | F06–F08, C01–C06 |
+| Dialogs | Native dialogs and themed content | No modal layer inside a window. Focus trapping exists in the core and nothing uses it | **No** | C07 |
+| `toast_host` | Shows one text | No queue, level, action or timeout | Partly | V09 |
+| `scroll` | One or both axes | Position cannot be read, set or kept | **No** | C09 |
+| Drag and drop | Events are defined and routed | Nothing ever sends them. File drops have no position | **No** | M01–M03 |
+| Size-aware layout | `wrap_panel` only | A view cannot react to its available width | Only with a custom widget | C10 |
+| `tabs`, `nav_view` | Keyed, closable, strip scrolls | No icons or badges in headers | **No** | V07 |
+| `splitter`, `progress`, `expander`, `context_menu` | Good | Only the new look | n/a | N05 |
+
+## 0.4.1: Compatible fixes
+
+**Contract.** Same public API. Only wrong behaviour changes.
+
+### From the license generator
+
+- [ ] **F01** *(Ran)* Stop a hidden `show` inside `stack!` from taking clicks. `ShowWidget` never overrides `hit_test_visible`, which defaults to true. Test the report's repro, `either`, and a hidden layer with an explicit size over a tree.
+- [ ] **F02** *(Read)* Check the same flaw in other containers. Only `Layers`, the tooltip and DevTools opt out of hit testing, so a `col!` or `row!` with no background on an upper layer may block what is under it. Decide the rule, write it in `docs/layout-contract.md`, and test clicks, scrolling and clickable parents.
+- [ ] **F03** *(Ran)* Keep the height of an input when its grid neighbour is taller. `InputControl` gives all spare height to the editor. Label, box and message keep their sizes and the spare space goes below. A validation error must not resize the neighbour.
+- [ ] **F04** *(Ran)* Translate the `.required()` message, both in `form.rs:355` and in the `Form` derive (`sagui-derive/src/lib.rs:87`). Add it to every locale pack. Switching language updates a visible message.
+- [ ] **F05** *(Ran for the startup theme, Read for the signal)* Read the Windows light/dark setting at startup, not only when it changes. When the app passes its own theme signal, decide who wins and keep the signal and window in agreement. Cover the main window, secondary windows and popups.
+
+### From the widget audit
+
+- [ ] **F06** *(Read)* Make long menus usable. `PopupMenu` is cut to the window height and has no scrolling, so the last items cannot be reached. This also affects `combo_box`. Test 200 items with wheel, touch, arrows, Home and End.
+- [ ] **F07** *(Read)* Keep a popup open when something inside it opens another. `open_popup` closes every popup first, so a `select`, date picker or tooltip inside a popup closes its container. Fix the common cases here. C01 does the full redesign.
+- [ ] **F08** *(Read)* Set the `is_open` signal of `popup` back to false when it is dismissed by Escape or an outside click. Today it looks as if it stays true, so the next open does nothing. Also stop one `popup` from closing unrelated ones.
+- [ ] **F09** *(Read)* Place popups using the real anchor height. The upward flip subtracts a fixed 38 DIP, which is wrong for touch density and tall inputs.
+- [ ] **F10** *(Read)* Document that `number_input` allows only 0 to 100 by default and add a diagnostic when a bound value starts outside its range. I05 changes the default.
+- [ ] **F11** *(Read)* Show a "no items" row when a `select` has nothing to list. Today the click does nothing.
+- [ ] **F12** *(Read)* Shorten long `column_text` values with an ellipsis, and align custom cells with plain cells and headers. The offsets are 6 and 8 DIP today.
+- [ ] **F13** *(Reported)* Make `by_text` in tests treat a row or cell and the label inside it as one match. Shorten failed-locator output to the nearest matches, with the full tree on request.
+- [ ] **F14** Add documentation for: `cell_view` helpers that need `+ use<>` in edition 2024, a search field inside `form!` that must not submit it, and the `show` and `stack!` behaviour. Compile the examples. Re-export `Role` from the headless module.
+
+### Release
+
+- [ ] **F15** Run the 0.4.0 verification matrix from [ROADMAP.md](ROADMAP.md), and the repros from the license generator as permanent tests. Compare binary size with 0.4.0.
+- [ ] **F16** Update versions, changelog and guides. Tag locally. Tell the license generator session which workarounds it can remove: the registry read, `.visible` in place of `show`, `row!` in place of `grid!`, and the Portuguese "required" validators.
+
+## 0.5.0: One complete release
+
+**Contract.** Keep build-once views, plain functions as components, fine-grained signals, zero work while idle, small binaries, all four backends, WASM and windowless tests. Table, list, tree and select share one data engine: the same keys, selection, remote loading and keyboard rules.
+
+**Work order.** Baselines (B), theme and text (N), popup layer and core services (C), the data engine (D), the widgets' look (V), `select` (O), inputs (I), table (T), tree and list (L), drag and drop and commands (M01–M06), consolidation (M07–M09), then verification (E). C and D come before O because a searchable, remote select cannot be done well without them. Run the relevant E03 and E04 checks and the B03 size check at the end of every section, not only at the end of the release.
+
+### Baselines and size budget
+
+- [ ] **B01** Capture the gallery, form, data table and permissions examples in light and dark, at 100% and 125%, on software and GDI. These are the "before" pictures.
+- [ ] **B02** Record sizes for the minimal GDI counter (1,008,128 bytes in 0.4.0), the permissions example and the license generator. Record clean and incremental build times.
+- [ ] **B03** Add a size check to CI with a limit per example. **Target: the minimal counter stays under 1 MiB**, which leaves about 40 KB of growth. An app that does not use `select` search, icons or remote loading must not pay for them.
+- [ ] **B04** Study the GDI path fallback, about 106 KiB. Icons, ticks and tree lines need paths, so test whether a smaller routine for short strokes can replace it in apps that use nothing else.
+
+### Theme and text
+
+- [ ] **N01** Add `FontWeight::Semibold` to all four backends, text measurement and the headless font. Test that it is measured with the same face it is drawn with. Fall back to Bold when a system has no Semibold face.
+- [ ] **N02** Rebuild `Theme` around the tokens in the design specification. Separate the main button colour from the accent, and split the current `border` into `hairline`, `field` and `control`.
+- [ ] **N03** Ship `Theme::indigo()` as the default and `Theme::windows()`, both in light and dark, with `.accent(…)`, `.radius(…)` and `.density(…)`. Changing the accent must recompute its text, selection and pill colours and keep them readable.
+- [ ] **N04** Follow the system light/dark setting by default, with a clear way to force one. Following the Windows accent colour is optional.
+- [ ] **N05** Make every widget read corners, heights, gaps and text sizes from the theme. In 0.4.0 only the button reads `radius`, nothing reads `spacing`, and 71 corner sizes are written in the code. Finish with a test that sets extreme values and finds no widget ignoring them.
+- [ ] **N06** Give each widget its own small set of overridable tokens, for example `theme.button.radius`. A `.style(…)` closure receives the finished default style, so an app can change one value.
+- [ ] **N07** Add text presets for title, heading, label, description, caption and code, plus `.danger()`, `.warning()` and `.success()` that follow the theme. Give text blocks `.padding(…)`, which they lack.
+- [ ] **N08** Test contrast for both themes, both modes, every built-in accent and a range of custom accents: 4.5:1 for text and 3:1 for control outlines, including on selected rows.
+- [ ] **N09** Measure the cost of passing the larger theme to paint calls. Share it instead of copying it if that matters.
+
+### Popup layer and core services
+
+- [ ] **C01** Give popups a parent and child relationship. Opening one keeps its ancestors and closes only its siblings. Cover a select inside a popup, a tooltip inside a menu, a date picker inside a dialog, and nested submenus.
+- [ ] **C02** Attach a popup to an anchor, not a point: preferred side, alignment, gap, flip, shift, match the anchor's width, and maximum height. Follow the anchor when it scrolls, moves or resizes. Close when it leaves the view.
+- [ ] **C03** Define focus for popups: keep focus on the anchor (select search) or move it inside (dialogs, pickers). Restore it on close. Tab must behave predictably in both.
+- [ ] **C04** Define dismissal: Escape closes only the top popup, outside clicks close the right ones, and every popup reports why it closed.
+- [ ] **C05** Expose all of this publicly so an application can build its own picker. Rewrite `popup` on top of it and prove it with an example that uses only the public API.
+- [ ] **C06** Decide whether popups may leave the window. Today they are limited to it, except in the tray. If separate popup windows are too risky for 0.5.0, record the limit and make small windows work well.
+- [ ] **C07** Add `dialog(open, || view)`: dimmed background, trapped focus, default and cancel buttons, a close guard for unsaved changes, and correct semantics. Use the core's existing focus scopes.
+- [ ] **C08** Add a debounce helper based on the app clock, so tests control time and an idle app does no work.
+- [ ] **C09** Give `scroll` and the data widgets a scroll handle: read, set, scroll to a key or view, and go to the top. Restore the position when a view comes back.
+- [ ] **C10** Let a view choose its layout from its available width, for example `responsive(|size| …)`. Prevent layout loops and test sizes around the switching point.
+
+### Data engine
+
+Build this once, before `select` and the table. Prove it with one small list before any widget depends on it.
+
+- [ ] **D01** Extract one engine from the 0.4.0 table: keyed items, visible order, filter, sort, and single or multiple selection. `select`, table, list and tree must not keep private copies of these rules.
+- [ ] **D02** Define item sources: a local signal, or a remote loader that receives the query, sort, filter and page. O10 and T06 are the two users and must fit the same contract. Write both as compile tests before fixing the API.
+- [ ] **D03** Define selection for items that are filtered out, not loaded, or deleted. The three cases differ. Today a key missing from the source is always dropped.
+- [ ] **D04** Update by key when the data changes: keep mounted views, focus and scroll position, and rebuild only what changed.
+- [ ] **D05** Test the engine alone at 100,000 items: change one item, select, filter, sort and load a page. Record the cost and the binary size it adds.
+
+### Look of the widgets
+
+- [ ] **V01** Buttons: near-black main button, neutral, quiet, link and danger, in rest, hover, pressed, focus and disabled. Support a leading icon and a shortcut hint.
+- [ ] **V02** Checkbox, radio, switch and slider with the new sizes, `control` outline and accent fill. Keep tick and dash crisp at 100%, 125%, 150% and 200%.
+- [ ] **V03** Inputs: `field` border, soft focus ring, error state, Semibold label and the new gaps. Windows gets the stronger bottom edge.
+- [ ] **V04** Cards, group boxes, separators, splitters, expanders and scrollbars with the quiet `hairline`.
+- [ ] **V05** Tree, list and table rows: soft selection with rounded corners, a separate look when unfocused, optional tree lines, and dividers between top-level groups.
+- [ ] **V06** Menus, tooltips, popups, calendar and dialogs with the shared floating surface and shadow.
+- [ ] **V07** Tabs and navigation: underline, optional icon and badge, and the pill and card variants.
+- [ ] **V08** Add `badge` with neutral, accent, success, warning and danger. Add the count pill used in the tree mockup.
+- [ ] **V09** Rebuild toasts: a queue, levels, an action button, a timeout that pauses on hover, and announcements for screen readers.
+- [ ] **V10** Add an optional `sagui-icons` crate: constants with 16 DIP stroke paths from a permissively licensed set, no SVG parser and no lookup table by name. Prove that unused icons are not in the binary. Icons follow text colour.
+- [ ] **V11** Accept vector icons where only text is accepted today: buttons, menu items, navigation, tabs and actions.
+- [ ] **V12** Add short transitions for hover, press, switch and tab changes through one shared helper. Respect the system's reduced-motion setting. Record that an idle window still does no work.
+
+### Select
+
+Target API, to be tested in real examples before it is fixed:
+
+```rust
+// Your own type, as today, now with search and disabled items
+select(countries, |c| c.code)
+    .label(|c| &c.name)
+    .disabled_if(|c| !c.available)
+    .search()
+    .clearable()
+    .selected(country)
+
+// Several choices, shown as removable chips, in the order they were picked
+select(tags, |t| t.id).label(|t| &t.name).search().selected_many(chosen)
+
+// Remote search. The closure runs on the UI thread. `reply` can move to a worker
+select_remote(|c: &Customer| c.id, |query, reply| {
+    std::thread::spawn(move || match api::find(query.text(), query.page()) {
+        Ok(page) => reply.page(page.items, page.has_more),
+        Err(e) => reply.fail(e.to_string()),
+    });
+})
+.label(|c| &c.name)
+.selected(customer)
+```
+
+- [ ] **O01** Write the examples above, plus an enum select and a grouped one, as compile tests. Adjust names before building the widget.
+- [ ] **O02** Add an optional trait for types that describe themselves, so `select_of(items)` needs no closures: key and label required, disabled, group and description optional. Name it `Choice`, because `Option` would clash with Rust's own. Implement it for strings and integers. Closures remain the main API, because Rust does not allow implementing the trait for a type from another crate.
+- [ ] **O03** Accept any `Bind`, not only a signal, for the selected key. Add `.on_change`, `.required`, `.validate`, hint and error, and join forms: dirty state, reset and focus on the first error.
+- [ ] **O04** Keep the choice when its item is missing from the current items. Today the widget clears it, which would break remote search. Remember the chosen item's label, and accept `.missing_label(|key| …)` for a value loaded from a database.
+- [ ] **O05** Add `.search()`: type in the field or in the popup, ignore case and accents, highlight the match. Add `.search_by(|item, text| …)` for custom matching. Handle IME and pasted text.
+- [ ] **O06** Add typing to jump to an item when search is off.
+- [ ] **O07** Add `.disabled_if(…)`. Disabled items are skipped by the keyboard, cannot be chosen by any route and are announced as disabled.
+- [ ] **O08** Add `.selected_many(…)` keeping the order of choice, with chips, removal by click and Backspace, a "+3" summary when space runs out, a maximum, and optional select-all for the filtered items.
+- [ ] **O09** Add `.group_by(…)` with headers that stay visible while scrolling, and `.option(|item, state| view)` for custom rows with an icon or second line. Add a custom view for the closed field.
+- [ ] **O10** Apply the remote contract from D02 to `select_remote`: query text, page or cursor, debounce, minimum characters, stale replies ignored, loading, error with retry, and empty states. Dropping `reply` unanswered counts as a failure. The core gets no async runtime. Show one example with threads and one with an async runtime.
+- [ ] **O11** Load the next page near the end of the list without moving the scroll position. Keep items unique by key across pages. Keep the popup steady while results change.
+- [ ] **O12** Add `.allow_custom(…)` to create an item from typed text, and `.clearable()`.
+- [ ] **O13** Expose the full state to accessibility and tests: expanded, active item, position, count, busy, several selected. Add `ui.select("Country").search("bra").choose("Brazil")`. Drive remote loading with the virtual clock.
+- [ ] **O14** Test 100,000 local items: opening, typing and arrow keys stay responsive, and only visible rows are built. Move `combo_box` users to `select` in the guides.
+
+### Inputs and forms
+
+- [ ] **I01** Let inputs hold views at the start and end: icon, prefix such as "R$", suffix such as "kg", or a button such as "show password". Clicks, focus, padding and accessible names must be right.
+- [ ] **I02** Add `.read_only`, `.max_length` with an optional counter, and `.accept(|c| …)` to filter characters. The filter exists inside the editor and is not public.
+- [ ] **I03** Add input masks for fixed formats such as CPF, phone and date. Keep caret movement, paste, deletion and undo natural. Bind the raw value.
+- [ ] **I04** Add `.suggestions(…)` to `text_input`, using the same engine and remote contract as `select`. The text stays free.
+- [ ] **I05** Make `number_input` accept integers and an empty value, with no limits by default. Add prefix, suffix and thousands separators from the locale.
+- [ ] **I06** Let the multiline input grow between a minimum and maximum number of lines, and add `.max_length`.
+- [ ] **I07** Make the calendar work with the keyboard: arrows, Page Up and Down, Home, End, Enter and Escape. It has no key handling today.
+- [ ] **I08** Make `date_picker` accept a binding, an empty value, limits and disabled dates. Let the user type a date in the locale's format. Join forms.
+- [ ] **I09** Add date ranges and a time input. Keep the date type free of dependencies, with an optional conversion for a common date crate.
+- [ ] **I10** Make every value control accept `Bind`, `.on_change`, label, hint and error, and join forms: radio, switch, toggle button, segmented, slider and color picker.
+- [ ] **I11** Add a typed `radio_group` and typed segments, built from items like `select`. Arrow keys move the choice and Tab enters the group once.
+- [ ] **I12** Add a slider with two handles, and value labels.
+- [ ] **I13** Open the form contract so custom controls can join a form with public API only. Let a form find controls that are mounted later.
+- [ ] **I14** Translate all built-in validation. Validators may return a translatable message instead of plain text. Support a check that needs the network, such as "name already taken".
+
+### Table
+
+Target API, to be tested first:
+
+```rust
+table(orders, |o| o.id)
+    .columns([
+        Column::check(),                                   // select-all in the header
+        Column::text("Customer", |o| &o.customer).id("customer").flex(2),
+        Column::number("Total", |o| o.total).format(brl).align(End).footer(sum_total),
+        Column::view("Status", |o| badge(o.status.name())).sort_key(|o| o.status),
+    ])
+    .state(table_state)          // sort, widths, order, hidden columns. Can be saved
+    .on_activate(move |id| open(id))
+    .row_menu(|o| order_menu(o))
+    .flex(1)
+```
+
+- [ ] **T01** Replace the chain of methods that change "the previous column", and panic when there is none, with a `Column` value. Test the API on the data table example and one real screen. Column titles accept translated and changing text. Today they are fixed.
+- [ ] **T02** Scroll horizontally when columns do not fit, with wheel, touch, keyboard and scrollbar. Today extra columns are cut off and unreachable. Keep header and body aligned.
+- [ ] **T03** Keep cell views alive when the data changes, using D04. Today any change to the items rebuilds every visible custom cell, so an input inside a cell loses its focus and caret. Update cells in place, by key.
+- [ ] **T04** Make editing a cell a real feature: start with Enter, F2 or a double click, commit, cancel, validate, and move with Tab. Any input widget can be the editor.
+- [ ] **T05** Expose sort, column widths, order and visibility as state the app can read, set and save. Sorting by several columns uses Shift.
+- [ ] **T06** On top of D02, support data that is sorted, filtered and paged elsewhere. The table asks for a range with the current sort and filter. Rows not loaded yet show a placeholder. The total may be unknown.
+- [ ] **T07** On top of D03, keep selection for rows that are not loaded. Today a key missing from the items is removed from the selection. Define "all matching rows" separately from "all loaded rows".
+- [ ] **T08** Add the checkbox column with a mixed state in the header, Ctrl+A, clear, and ranges.
+- [ ] **T09** Add `.on_activate` for double click and Enter, a context menu per row that knows its key, and disabled rows.
+- [ ] **T10** Column sizing: fixed, flexible, minimum, maximum and fit to content by double-clicking the divider.
+- [ ] **T11** Drag to reorder columns, which the old `grid_view` has and `table` lost, and hide them from a header menu. Provide keyboard equivalents.
+- [ ] **T12** Pin columns to the left or right, and keep the header visible.
+- [ ] **T13** Alignment, number and date formatting, ellipsis with the full text in a tooltip, and wrapped text.
+- [ ] **T14** Rows of different heights and expandable detail rows, still building only visible rows and keeping the scroll position steady.
+- [ ] **T15** Group rows with collapsible headers and totals, and add a footer with column totals.
+- [ ] **T16** Move by cell with the arrow keys, enter interactive cells with Enter, and copy the selection as text that spreadsheets accept.
+- [ ] **T17** Add slots for empty, loading and error states.
+- [ ] **T18** Report sort direction, row and column positions and totals to accessibility. Test 100,000 rows and 50 columns for scrolling, sorting, selecting and changing one item. A one-item change must not rebuild the whole order without need.
+
+### Tree and list
+
+- [ ] **L01** Add `Tree::filter(…)`. Checks outside the filter survive, parents show their true state, and matching branches open temporarily. Today checks whose keys leave the source are dropped.
+- [ ] **L02** Let the application supply check states, including mixed, when it controls the rules.
+- [ ] **L03** Add `.on_activate(key)`, and an option for a click on the label to toggle the check.
+- [ ] **L04** Choose what happens to the scroll position when the source is replaced: keep it for live updates or go to the top for a new search. Add multiple selection.
+- [ ] **L05** Give `list` rows of different heights, sticky groups and separators.
+- [ ] **L06** Use the shared remote loading, empty and error states from D02 in lists and trees.
+- [ ] **L07** Offer the virtual scrolling engine publicly, for vertical, horizontal and grid layouts of any view. Today `for_each` builds every item, however many there are.
+
+### Drag, drop and commands
+
+- [ ] **M01** Make drag and drop work between widgets. The core defines and routes the events, but nothing sends them. Add drag sources, drop targets, a preview, allowed effects, Escape to cancel, and scrolling near the edges.
+- [ ] **M02** Use it to reorder lists, tables, trees and tabs. A tree can refuse a drop. Every reorder has a keyboard equivalent.
+- [ ] **M03** Give file drops a position and a target widget, several files at once, and a hover state. Add a `drop_zone`.
+- [ ] **M04** Investigate dragging to and from other applications. Ship it only if it works on all supported systems. Otherwise document the limit.
+- [ ] **M05** Add a command palette built from existing `Action` values and the select's search.
+- [ ] **M06** Add breadcrumbs, a skeleton placeholder and an empty-state view.
+
+### Consolidation
+
+- [ ] **M07** Prove that the new controls cover everything the old ones did, including column reordering, painters and row heights, with a table of old to new.
+- [ ] **M08** Remove `combo_box`, `list_box`, `grid_view` and `tree_view`, subject to Q02. Two sets of data controls cost size, documentation and maintenance.
+- [ ] **M09** Add an example that looks like a real product: remote table, filters, details, dialogs, saved layout. Test it without a window.
+
+### Verification and release
+
+- [ ] **E01** Rebuild the permissions, form and gallery examples to match the mockups. Compare against B01 at 100% and 125%, in light and dark, and have the author approve the pictures.
+- [ ] **E02** Add a `select` example with local, multiple, grouped and slow remote sources, including failures. Test it without a window or a network.
+- [ ] **E03** Run every control by keyboard only and by accessibility actions only.
+- [ ] **E04** Run the full matrix: four backends, WASM in a browser, minimum Rust version, Linux and macOS builds, minimal and headless-only consumers.
+- [ ] **E05** Compare size, build time, idle work, memory (also after long scrolling) and input delay with 0.4.0. Explain any growth and meet the B03 limits.
+- [ ] **E06** Migrate the license generator, or a copy, to 0.5.0. Record every workaround still needed and fix or schedule each one.
+- [ ] **E07** Write the 0.4 → 0.5 migration guide with compiled before and after examples, including every removed control. Update all guides and the web catalog.
+- [ ] **E08** Review open boxes and exceptions, check the packages in dependency order, set versions and tag locally. Pushing and publishing need the author's yes.
+
+## Where each report item went
+
+| License generator report | Task |
+| --- | --- |
+| Hidden `show` takes clicks | F01, F02 |
+| Input grows beside a taller cell | F03 |
+| "Required" in English | F04, I14 |
+| Starts light on a dark Windows | F05, N04 |
+| Tree keeps its scroll | L04, C09 |
+| Custom checks cannot be mixed | L02 |
+| Filtering drops checks | L01 |
+| Clicking a label only selects | L03 |
+| Text status colours | N07 |
+| Enter in a search field submits the form | F14 |
+| Date picker outside form validation | I08 |
+| `text_block` has no padding | N07 |
+| Long table text, misaligned cells | F12, T13 |
+| `cell_view` and edition 2024 | F14 |
+| Ambiguous `by_text`, long failure output | F13 |
+| `Role` hard to reach | F14 |
+| Layout by available width | C10 |
+| Base size grew by about 100 KB | B02, B03, B04 |
+
+## Out of scope
+
+A CSS or JSX-like language, a built-in async runtime, charts, a rich text editor, a docking layout, a live theme editor and an interaction recorder. None is needed by 0.5.0.
