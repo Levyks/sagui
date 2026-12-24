@@ -1705,7 +1705,7 @@ fn live_locale_updates_open_menus_and_preserves_focus_and_edits() {
         "31/12/2026",
         "dez. de 2026",
         "Ocultar",
-        "secret",
+        "••••••",
     ] {
         assert!(app.drawn_texts().contains(&label), "missing {label}");
     }
@@ -1974,17 +1974,34 @@ fn textbox_right_click_context_menu_copies_and_pastes() {
         assert!(app.drawn_texts().contains(&locale.message(key)));
     }
 
-    // Undo, separator (9px), Cut, Copy, Paste: the menu opens at `center` with 4px padding
-    // and 28px items.
-    let copy_y = center.y + 4.0 + 28.0 + 9.0 + 28.0 + 14.0;
-    app.click_at(Point::new(center.x + 30.0, copy_y));
+    // A menu near the window edge can flip or shift to stay in bounds.
+    let choose = |app: &mut TestHarness, key| {
+        let title = locale.message(key);
+        #[cfg(feature = "a11y")]
+        app.menu_item(title).click();
+        #[cfg(not(feature = "a11y"))]
+        {
+            let point = app
+                .commands()
+                .iter()
+                .find_map(|cmd| match cmd {
+                    RenderCommand::DrawText { text, origin, .. } if text == title => {
+                        Some(Point::new(origin.x + 3., origin.y + 3.))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            app.click_at(point);
+        }
+    };
+    choose(&mut app, Message::Copy);
     assert_eq!(app.clipboard_text().as_deref(), Some("Hello"));
     assert!(!app.has_open_popups());
 
     // Set clipboard to "World", right-click again, and click "Paste"
     app.set_clipboard_text("World");
     app.right_click_at(center);
-    app.click_at(Point::new(center.x + 30.0, copy_y + 28.0));
+    choose(&mut app, Message::Paste);
     assert_eq!(text.get(), "World");
 }
 
@@ -2022,10 +2039,10 @@ fn password_box_masks_and_toggles_visibility() {
     let secret = RwSignal::new("hunter2".to_owned());
     let mut pw_id = NodeId::default();
 
-    let mut app = TestHarness::new(vstack((password_box(secret)
-        .width(220.0)
-        .capture_id(&mut pw_id),)))
-    .with_size(300.0, 100.0);
+    let mut app = TestHarness::builder()
+        .redact_secrets(false)
+        .size(300, 100)
+        .mount(|| vstack((password_box(secret).width(220.0).capture_id(&mut pw_id),)));
 
     assert!(app.drawn_texts().contains(&"•••••••"));
     assert!(!app.drawn_texts().contains(&"hunter2"));
@@ -2566,13 +2583,10 @@ fn rich_text_syntax_viewer_calendar_and_shapes() {
 }
 
 #[test]
-fn theme_seed_stylesheet_keyframe_and_devtools() {
+fn theme_seed_keyframe_and_devtools() {
     use sagui_core::animation::{DiscreteKeyframeTrack, Easing, Keyframe, KeyframeTrack};
-    use sagui_core::color::Color;
     use sagui_core::diagnostics::FramePerformanceStats;
-    use sagui_core::style::{
-        BuiltInAccent, StyleRule, StyleSheet, ThemeSeed, ThemeVariant, VisualState,
-    };
+    use sagui_core::style::{BuiltInAccent, ThemeSeed, ThemeVariant};
     use sagui_widgets::dev_tools_overlay;
 
     let theme = Theme::from_seed(
@@ -2580,27 +2594,6 @@ fn theme_seed_stylesheet_keyframe_and_devtools() {
         ThemeSeed::from_accent(BuiltInAccent::Terracotta),
     );
     assert_eq!(theme.accent, BuiltInAccent::Terracotta.color());
-
-    let mut sheet = StyleSheet::new();
-    sheet.set_rule(
-        "primary",
-        VisualState::Normal,
-        StyleRule {
-            corner_radius: Some(8.0),
-            ..Default::default()
-        },
-    );
-    sheet.set_rule(
-        "primary",
-        VisualState::Hovered,
-        StyleRule {
-            background: Some(Color::from_hex(0x2563EB)),
-            ..Default::default()
-        },
-    );
-    let resolved = sheet.resolve("primary", VisualState::Hovered);
-    assert_eq!(resolved.corner_radius, Some(8.0));
-    assert_eq!(resolved.background, Some(Color::from_hex(0x2563EB)));
 
     let track = KeyframeTrack::new(vec![
         Keyframe::new(0.0, 0.0_f64, Easing::Linear),

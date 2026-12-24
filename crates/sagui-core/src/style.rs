@@ -42,9 +42,37 @@ impl FontSpec {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Density {
+    Compact,
+    #[default]
+    Comfortable,
+    Touch,
+}
+
+impl crate::reactive::IntoReactive<Theme> for Theme {
+    fn into_reactive(self) -> crate::reactive::ReactiveProp<Theme> {
+        crate::reactive::ReactiveProp::Static(self)
+    }
+}
+
 /// Semantic color palette for Light and Dark themes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
+    pub selection: Color,
+    pub selection_inactive: Color,
+    pub accent_ink: Color,
+    pub track: Color,
+    pub disabled_bg: Color,
+    pub danger: Color,
+    pub success: Color,
+    pub warning: Color,
+    pub divider: Color,
+    pub control_height: u16,
+    pub radius: u16,
+    pub spacing: u16,
+    pub body_size: u16,
+
     pub window_bg: Color,
     pub surface_bg: Color,
     pub surface_alt_bg: Color,
@@ -61,16 +89,55 @@ pub struct Theme {
 }
 
 impl Theme {
+    pub const fn light() -> Self {
+        Self::LIGHT
+    }
+    pub const fn dark() -> Self {
+        Self::DARK
+    }
+    pub fn density(mut self, d: Density) -> Self {
+        (self.control_height, self.spacing, self.radius) = match d {
+            Density::Compact => (26, 6, 4),
+            Density::Comfortable => (32, 8, 6),
+            Density::Touch => (44, 12, 8),
+        };
+        self
+    }
+    pub fn contrast(a: Color, b: Color) -> f64 {
+        let (a, b) = (relative_luminance(a), relative_luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+    pub fn foreground_on(bg: Color) -> Color {
+        if Self::contrast(bg, Color::WHITE) >= Self::contrast(bg, Color::BLACK) {
+            Color::WHITE
+        } else {
+            Color::BLACK
+        }
+    }
+
     pub const LIGHT: Self = Self {
+        selection: Color::from_hex(0xDFE9FC),
+        selection_inactive: Color::from_hex(0xE9EEF5),
+        accent_ink: Color::from_hex(0x2056CC),
+        track: Color::from_hex(0xDAE2EE),
+        disabled_bg: Color::from_hex(0xE5EAF1),
+        danger: Color::from_hex(0xB72032),
+        success: Color::from_hex(0x107442),
+        warning: Color::from_hex(0x965500),
+        divider: Color::from_hex(0xCED8E5),
+        control_height: 32,
+        radius: 6,
+        spacing: 8,
+        body_size: 14,
         window_bg: Color::from_hex(0xF8FAFC),
         surface_bg: Color::from_hex(0xFFFFFF),
         surface_alt_bg: Color::from_hex(0xF1F5F9),
         border: Color::from_hex(0xCBD5E1),
         text: Color::from_hex(0x0F172A),
-        muted_text: Color::from_hex(0x64748B),
-        accent: Color::from_hex(0x3B82F6),
-        accent_hover: Color::from_hex(0x2563EB),
-        accent_pressed: Color::from_hex(0x1D4ED8),
+        muted_text: Color::from_hex(0x52637A),
+        accent: Color::from_hex(0x235BD5),
+        accent_hover: Color::from_hex(0x1C4EC1),
+        accent_pressed: Color::from_hex(0x193FA5),
         accent_text: Color::WHITE,
         focus_ring: Color::rgba(59, 130, 246, 150),
         scrollbar_track: Color::from_hex(0xE2E8F0),
@@ -78,16 +145,29 @@ impl Theme {
     };
 
     pub const DARK: Self = Self {
+        selection: Color::from_hex(0x2A405E),
+        selection_inactive: Color::from_hex(0x2E3D51),
+        accent_ink: Color::from_hex(0x91BFFF),
+        track: Color::from_hex(0x475569),
+        disabled_bg: Color::from_hex(0x293649),
+        danger: Color::from_hex(0xFF96A0),
+        success: Color::from_hex(0x61DA93),
+        warning: Color::from_hex(0xFFD380),
+        divider: Color::from_hex(0x42546D),
+        control_height: 32,
+        radius: 6,
+        spacing: 8,
+        body_size: 14,
         window_bg: Color::from_hex(0x0F172A),
         surface_bg: Color::from_hex(0x1E293B),
         surface_alt_bg: Color::from_hex(0x334155),
         border: Color::from_hex(0x475569),
         text: Color::from_hex(0xF8FAFC),
         muted_text: Color::from_hex(0x94A3B8),
-        accent: Color::from_hex(0x3B82F6),
-        accent_hover: Color::from_hex(0x60A5FA),
-        accent_pressed: Color::from_hex(0x2563EB),
-        accent_text: Color::WHITE,
+        accent: Color::from_hex(0x87B6FF),
+        accent_hover: Color::from_hex(0xACCEFF),
+        accent_pressed: Color::from_hex(0x72A6F8),
+        accent_text: Color::from_hex(0x0F172A),
         focus_ring: Color::from_hex(0x93C5FD),
         scrollbar_track: Color::from_hex(0x475569),
         scrollbar_thumb: Color::from_hex(0x64748B),
@@ -97,18 +177,22 @@ impl Theme {
     pub fn from_seed(variant: ThemeVariant, seed: ThemeSeed) -> Self {
         let accent = seed.accent;
         let is_dark = variant == ThemeVariant::Dark;
-        let (accent_hover, accent_pressed) = if is_dark {
-            (lighten(accent, 0.16), darken(accent, 0.14))
+        let accent_text = Self::foreground_on(accent);
+        let (accent_hover, accent_pressed) = if accent_text == Color::BLACK {
+            (lighten(accent, 0.12), lighten(accent, 0.23))
         } else {
             (darken(accent, 0.12), darken(accent, 0.24))
         };
-        let accent_text = if relative_luminance(accent) > 0.42 {
-            Color::from_hex(0x0F172A)
-        } else {
-            Color::WHITE
-        };
-        let focus_ring = Color::rgba(accent.r, accent.g, accent.b, 160);
         let base = if is_dark { Self::DARK } else { Self::LIGHT };
+        let surface = seed.surface_bg.unwrap_or(base.surface_bg);
+        let window = seed.window_bg.unwrap_or(base.window_bg);
+        let accent_ink =
+            if Self::contrast(accent, surface).min(Self::contrast(accent, window)) >= 4.5 {
+                accent
+            } else {
+                base.accent_ink
+            };
+        let focus_ring = accent_ink;
         Self {
             window_bg: seed.window_bg.unwrap_or(base.window_bg),
             surface_bg: seed.surface_bg.unwrap_or(base.surface_bg),
@@ -117,12 +201,15 @@ impl Theme {
             text: base.text,
             muted_text: base.muted_text,
             accent,
+            accent_ink,
+            selection: accent.with_alpha(38),
             accent_hover,
             accent_pressed,
             accent_text,
             focus_ring,
             scrollbar_track: base.scrollbar_track,
             scrollbar_thumb: base.scrollbar_thumb,
+            ..base
         }
     }
 }
@@ -218,75 +305,6 @@ impl ThemeSeed {
     }
 }
 
-/// Visual state selector for [`StyleSheet`] rules (equivalent to MewUI's `VisualStateFlags` / `StateTrigger`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum VisualState {
-    #[default]
-    Normal,
-    Hovered,
-    Pressed,
-    Focused,
-    Disabled,
-}
-
-/// Style properties that can be applied by a [`StyleSheet`] rule.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct StyleRule {
-    pub background: Option<Color>,
-    pub foreground: Option<Color>,
-    pub border_color: Option<Color>,
-    pub border_width: Option<f64>,
-    pub corner_radius: Option<f64>,
-    pub transition_ms: Option<u64>,
-}
-
-impl StyleRule {
-    pub fn merge(self, overlay: StyleRule) -> StyleRule {
-        StyleRule {
-            background: overlay.background.or(self.background),
-            foreground: overlay.foreground.or(self.foreground),
-            border_color: overlay.border_color.or(self.border_color),
-            border_width: overlay.border_width.or(self.border_width),
-            corner_radius: overlay.corner_radius.or(self.corner_radius),
-            transition_ms: overlay.transition_ms.or(self.transition_ms),
-        }
-    }
-}
-
-/// Class-based stylesheet with state triggers (equivalent to MewUI's `StyleSheet` + `Style`).
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct StyleSheet {
-    rules: rustc_hash::FxHashMap<(String, VisualState), StyleRule>,
-}
-
-impl StyleSheet {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn set_rule(&mut self, class: impl Into<String>, state: VisualState, rule: StyleRule) {
-        self.rules.insert((class.into(), state), rule);
-    }
-
-    /// Resolves the merged `StyleRule` for `class` in `state` (merging `Normal` base + state override).
-    pub fn resolve(&self, class: &str, state: VisualState) -> StyleRule {
-        let base = self
-            .rules
-            .get(&(class.to_string(), VisualState::Normal))
-            .copied()
-            .unwrap_or_default();
-        if state == VisualState::Normal {
-            return base;
-        }
-        let ov = self
-            .rules
-            .get(&(class.to_string(), state))
-            .copied()
-            .unwrap_or_default();
-        base.merge(ov)
-    }
-}
-
 impl Default for Theme {
     fn default() -> Self {
         Self::LIGHT
@@ -321,4 +339,22 @@ pub enum WindowBackdrop {
     Mica,
     Acrylic,
     Tabbed,
+}
+
+#[test]
+fn accent_is_readable_across_states() {
+    for theme in [Theme::LIGHT, Theme::DARK] {
+        for color in [theme.accent, theme.accent_hover, theme.accent_pressed] {
+            assert!(Theme::contrast(color, theme.accent_text) >= 4.5);
+        }
+    }
+    for byte in 0..=255u8 {
+        let t = Theme::from_seed(
+            ThemeVariant::Light,
+            ThemeSeed::custom(Color::rgb(byte, 255 - byte, byte)),
+        );
+        for color in [t.accent, t.accent_hover, t.accent_pressed] {
+            assert!(Theme::contrast(color, t.accent_text) >= 4.5);
+        }
+    }
 }

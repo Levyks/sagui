@@ -206,6 +206,28 @@ impl UiTree {
                     self.process_reactive_updates();
                     return;
                 }
+                let chord = crate::command::KeyChord::new(key, modifiers);
+                // Explicit command bindings win. Otherwise choose the first
+                // eligible owner in this focus scope, preferring the focused one.
+                if self.overlays.is_empty()
+                    && let Some((_, action)) = self
+                        .action_bindings
+                        .iter()
+                        .filter(|(id, action)| {
+                            self.can_interact(*id)
+                                && self
+                                    .focus_scopes
+                                    .last()
+                                    .is_none_or(|(root, _)| self.is_descendant_of(*id, *root))
+                                && action.is_enabled()
+                                && action.key() == Some(chord)
+                        })
+                        .min_by_key(|(id, _)| Some(*id) != self.focused)
+                    && action.invoke()
+                {
+                    self.process_reactive_updates();
+                    return;
+                }
                 let start = self.focused.or(self.root);
                 let handled = start
                     .map(|id| self.bubble_event(id, event) == Propagation::Stop)
@@ -347,6 +369,11 @@ impl UiTree {
         let mut requested_layout = false;
         let prop = {
             let mut cx = Cx {
+                interaction: Some(super::Interaction {
+                    nodes: &self.nodes,
+                    root: self.root,
+                    overlays: &self.overlays,
+                }),
                 needs_layout: &mut requested_layout,
                 needs_paint: &mut requested_paint,
                 close_requested: &mut self.close_requested,

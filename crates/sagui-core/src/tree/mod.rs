@@ -76,6 +76,7 @@ pub enum PendingAction {
 
 /// Context passed into widget `event` and user event callbacks.
 pub struct Cx<'a> {
+    interaction: Option<Interaction<'a>>,
     needs_layout: &'a mut bool,
     needs_paint: &'a mut bool,
     close_requested: &'a mut bool,
@@ -95,6 +96,7 @@ impl<'a> Cx<'a> {
         text_measurer: &'a dyn TextMeasurer,
     ) -> Self {
         Self {
+            interaction: None,
             needs_layout,
             needs_paint,
             close_requested,
@@ -102,6 +104,13 @@ impl<'a> Cx<'a> {
             clipboard,
             text_measurer,
         }
+    }
+
+    /// Returns false for a detached, disabled or hidden target, or outside a real event.
+    pub fn can_interact(&self, id: NodeId) -> bool {
+        self.interaction
+            .as_ref()
+            .is_some_and(|cx| cx.can_interact(id))
     }
 
     pub fn request_layout(&mut self) {
@@ -228,6 +237,17 @@ impl<'a> TreeLayoutCx<'a> {
         self.tree.mark_node_paint_dirty(self.current);
     }
 
+    pub fn theme(&self) -> Theme {
+        let mut current = Some(self.current);
+        while let Some(id) = current {
+            let node = &self.tree.nodes[id];
+            if let Some(theme) = node.props.scoped_theme {
+                return theme;
+            }
+            current = node.parent;
+        }
+        self.tree.theme()
+    }
     pub fn measure_child(&mut self, child: NodeId, constraints: BoxConstraints) -> Size {
         self.tree.measure_node(child, constraints)
     }
@@ -379,6 +399,9 @@ pub trait Widget: 'static {
             .unwrap_or("Widget")
     }
 
+    /// Redact sensitive content in recorded commands and pixel captures.
+    fn set_sensitive_redaction(&mut self, _enabled: bool) {}
+
     /// Default width policy in a column without explicit alignment.
     fn prefers_fill_width(&self) -> bool {
         false
@@ -426,6 +449,11 @@ pub trait Widget: 'static {
         for &child in children {
             cx.arrange_child(child, bounds);
         }
+    }
+
+    /// Conservative ink extent in logical coordinates, including focus outlines.
+    fn paint_bounds(&self, bounds: Rect) -> Rect {
+        bounds.inflate(4., 4.)
     }
 
     /// Paints this widget's background / content before its children are painted.
@@ -595,6 +623,7 @@ struct Overlay {
 
 /// Arena-backed widget tree that owns all nodes, bounds, focus, overlays, signal subscriptions, and input state.
 pub struct UiTree {
+    redact_secrets: bool,
     overflow: Vec<(NodeId, NodeId)>,
     active_animations: Vec<NodeId>,
     nodes: SlotMap<NodeId, Node>,
@@ -610,13 +639,12 @@ pub struct UiTree {
     /// Stack of `(scope_root, previous_focus)` for modal/toolbar focus scopes.
     focus_scopes: Vec<(NodeId, Option<NodeId>)>,
     /// Optional keyboard shortcut map + command router wired into `dispatch_event`.
+    action_bindings: Vec<(NodeId, crate::command::UiAction)>,
     input_map: crate::command::InputMap,
     command_router: crate::command::CommandRouter,
     dpi_scale: f64,
     theme: Theme,
     theme_signal: Option<RwSignal<Theme>>,
-    stylesheet: crate::style::StyleSheet,
-    stylesheet_signal: Option<RwSignal<crate::style::StyleSheet>>,
     localization: Option<Localization>,
     localization_signal: Option<ReadSignal<Localization>>,
     last_reactive_epoch: u64,
@@ -720,6 +748,7 @@ impl UiTree {
     fn new_with_locale(localization: Option<Localization>) -> Self {
         Self {
             nodes: SlotMap::with_key(),
+            redact_secrets: false,
             overflow: Vec::new(),
             active_animations: Vec::new(),
             root: None,
@@ -732,13 +761,12 @@ impl UiTree {
             pressed: None,
             focused: None,
             focus_scopes: Vec::new(),
+            action_bindings: Vec::new(),
             input_map: crate::command::InputMap::new(),
             command_router: crate::command::CommandRouter::new(),
             dpi_scale: 1.0,
             theme: Theme::LIGHT,
             theme_signal: None,
-            stylesheet: crate::style::StyleSheet::new(),
-            stylesheet_signal: None,
             localization,
             localization_signal: None,
             last_reactive_epoch: reactive::current_epoch(),
@@ -764,12 +792,14 @@ impl UiTree {
     pub fn set_theme(&mut self, theme: Theme) {
         if self.theme != theme {
             self.theme = theme;
+            self.invalidate_all_layout();
             self.invalidate_all_paint();
         }
     }
 
     /// Binds the tree's active `Theme` to a reactive `RwSignal<Theme>`.
     pub fn bind_theme(&mut self, signal: RwSignal<Theme>) {
+        self.invalidate_all_layout();
         self.theme = signal.get();
         self.theme_signal = Some(signal);
         self.invalidate_all_paint();
@@ -788,7 +818,10 @@ impl UiTree {
     fn mark_node_paint_dirty(&mut self, id: NodeId) {
         if let Some(node) = self.nodes.get_mut(id) {
             node.flags.insert(NodeFlags::NEEDS_PAINT);
-            let rect = node.bounds.inflate(4.0, 4.0);
+            let rect = node.widget.as_ref().map_or_else(
+                || node.bounds.inflate(4., 4.),
+                |w| w.paint_bounds(node.bounds),
+            );
             if rect.width() > 0.0 && rect.height() > 0.0 {
                 self.add_dirty_rect(rect);
             }
@@ -804,6 +837,15 @@ impl UiTree {
             Some(acc) => acc.union(rect),
             None => rect,
         });
+    }
+
+    /// Inspect damage without consuming it. A presenter acknowledges only successful submissions.
+    pub fn pending_damage(&self) -> Option<Rect> {
+        if self.full_repaint {
+            None
+        } else {
+            self.dirty_rect
+        }
     }
 
     /// Returns the dirty region for the upcoming frame (`None` means full-frame repaint),
@@ -851,42 +893,6 @@ impl UiTree {
         self.needs_a11y = true;
     }
 
-    /// Attaches a static [`crate::style::StyleSheet`] to this tree.
-    pub fn set_stylesheet(&mut self, sheet: crate::style::StyleSheet) {
-        self.stylesheet_signal = None;
-        self.stylesheet = sheet;
-        self.invalidate_all_paint();
-    }
-
-    /// Binds a live reactive [`crate::style::StyleSheet`] to this tree.
-    pub fn bind_stylesheet(&mut self, signal: RwSignal<crate::style::StyleSheet>) {
-        self.stylesheet = signal.get_untracked();
-        self.stylesheet_signal = Some(signal);
-        self.invalidate_all_paint();
-    }
-
-    /// Resolves the effective [`crate::style::StyleRule`] for `id` based on its `style_class` and live `NodeFlags`.
-    pub fn resolve_node_style(&self, id: NodeId) -> crate::style::StyleRule {
-        let Some(node) = self.nodes.get(id) else {
-            return crate::style::StyleRule::default();
-        };
-        let Some(ref class) = node.props.style_class else {
-            return crate::style::StyleRule::default();
-        };
-        let state = if node.flags.contains(NodeFlags::DISABLED) {
-            crate::style::VisualState::Disabled
-        } else if node.flags.contains(NodeFlags::PRESSED) {
-            crate::style::VisualState::Pressed
-        } else if node.flags.contains(NodeFlags::HOVERED) {
-            crate::style::VisualState::Hovered
-        } else if node.flags.contains(NodeFlags::FOCUSED) {
-            crate::style::VisualState::Focused
-        } else {
-            crate::style::VisualState::Normal
-        };
-        self.stylesheet.resolve(class, state)
-    }
-
     /// Marks `id` and all of its ancestors layout-dirty so incremental layout re-measures the dirty path
     /// while clean sibling subtrees reuse their cached measurement.
     pub fn mark_layout_dirty(&mut self, id: NodeId) {
@@ -924,6 +930,7 @@ impl UiTree {
     }
 
     fn remove_subtree(&mut self, id: NodeId) {
+        self.action_bindings.retain(|(owner, _)| *owner != id);
         if self.focused == Some(id) {
             self.set_focus(None);
         }
@@ -943,7 +950,10 @@ impl UiTree {
             }
         }
         if node.bounds.width() > 0.0 && node.bounds.height() > 0.0 {
-            self.add_dirty_rect(node.bounds.inflate(4.0, 4.0));
+            self.add_dirty_rect(node.widget.as_ref().map_or_else(
+                || node.bounds.inflate(4., 4.),
+                |w| w.paint_bounds(node.bounds),
+            ));
         }
         if node.prev_bounds.width() > 0.0 && node.prev_bounds.height() > 0.0 {
             self.add_dirty_rect(node.prev_bounds.inflate(4.0, 4.0));
@@ -1027,6 +1037,17 @@ impl UiTree {
         node.widget.as_ref()?.ime_cursor_area(node.bounds)
     }
 
+    pub fn set_redact_secrets(&mut self, enabled: bool) {
+        self.redact_secrets = enabled;
+        for node in self.nodes.values_mut() {
+            if let Some(w) = &mut node.widget {
+                w.set_sensitive_redaction(enabled);
+            }
+        }
+        self.invalidate_all_layout();
+        self.invalidate_all_paint();
+    }
+
     pub fn insert_widget(
         &mut self,
         mut widget: impl Widget,
@@ -1035,6 +1056,7 @@ impl UiTree {
         if let Some(localization) = &self.localization {
             widget.localization_changed(localization);
         }
+        widget.set_sensitive_redaction(self.redact_secrets);
         let initial_flags = widget.initial_flags();
         let (_changed, deps) = widget.update_reactive();
         let id = self.nodes.insert(Node {
@@ -1272,6 +1294,10 @@ impl UiTree {
             || reactive::current_epoch() > self.last_reactive_epoch
     }
 
+    pub fn cancel_close_request(&mut self) {
+        self.close_requested = false;
+    }
+
     pub fn close_requested(&self) -> bool {
         self.close_requested
     }
@@ -1377,6 +1403,10 @@ impl UiTree {
         }
     }
 
+    /// Shortcuts remain registered only as long as the owner is mounted.
+    pub fn bind_action(&mut self, owner: NodeId, action: crate::command::UiAction) {
+        self.action_bindings.push((owner, action));
+    }
     pub fn input_map_mut(&mut self) -> &mut crate::command::InputMap {
         &mut self.input_map
     }
@@ -1385,39 +1415,13 @@ impl UiTree {
         &mut self.command_router
     }
 
-    pub(super) fn can_interact(&self, id: NodeId) -> bool {
-        let Some(target) = self.nodes.get(id) else {
-            return false;
-        };
-        if target.flags.contains(NodeFlags::DISABLED) {
-            return false;
+    pub fn can_interact(&self, id: NodeId) -> bool {
+        Interaction {
+            nodes: &self.nodes,
+            root: self.root,
+            overlays: &self.overlays,
         }
-
-        let mut id = id;
-        while let Some(node) = self.nodes.get(id) {
-            if !node.props.cached_visible {
-                return false;
-            }
-            let Some(parent_id) = node.parent else {
-                return self.root == Some(id)
-                    || self.overlays.iter().any(|overlay| overlay.node == id);
-            };
-            let Some(parent) = self.nodes.get(parent_id) else {
-                return false;
-            };
-            let Some(index) = parent.children.iter().position(|&child| child == id) else {
-                return false;
-            };
-            if parent
-                .widget
-                .as_ref()
-                .is_some_and(|widget| !widget.is_child_visible(index))
-            {
-                return false;
-            }
-            id = parent_id;
-        }
-        false
+        .can_interact(id)
     }
 
     fn refresh_enabled_subtree(&mut self, id: NodeId) {
@@ -1538,13 +1542,7 @@ impl UiTree {
             let next = sig.get();
             if next != self.theme {
                 self.theme = next;
-                self.invalidate_all_paint();
-            }
-        }
-        if let Some(sig) = self.stylesheet_signal {
-            let next = sig.get();
-            if next != self.stylesheet {
-                self.stylesheet = next;
+                self.invalidate_all_layout();
                 self.invalidate_all_paint();
             }
         }
@@ -1570,18 +1568,23 @@ impl UiTree {
             }
             if props {
                 // 1. Update universal reactive NodeProps (visible, enabled, layout, style).
-                let (prop_deps, prop_layout_dirty) = {
+                let (prop_deps, prop_layout_dirty, theme_changed) = {
                     let Some(node) = self.nodes.get_mut(node_id) else {
                         continue;
                     };
+                    let old_theme = node.props.scoped_theme;
                     let (layout_changed, paint_changed, pdeps) = node.props.eval_reactive();
+                    let theme_changed = old_theme != node.props.scoped_theme;
                     if node.props.enabled_prop.is_some() {
                         node.local_disabled = !node.props.cached_enabled;
                     }
                     if layout_changed {
                         node.flags
                             .insert(NodeFlags::NEEDS_LAYOUT | NodeFlags::NEEDS_PAINT);
-                        let rect = node.bounds.inflate(4.0, 4.0);
+                        let rect = node.widget.as_ref().map_or_else(
+                            || node.bounds.inflate(4., 4.),
+                            |w| w.paint_bounds(node.bounds),
+                        );
                         self.needs_layout = true;
                         self.needs_paint = true;
                         self.needs_a11y = true;
@@ -1590,15 +1593,22 @@ impl UiTree {
                         }
                     } else if paint_changed {
                         node.flags.insert(NodeFlags::NEEDS_PAINT);
-                        let rect = node.bounds.inflate(4.0, 4.0);
+                        let rect = node.widget.as_ref().map_or_else(
+                            || node.bounds.inflate(4., 4.),
+                            |w| w.paint_bounds(node.bounds),
+                        );
                         self.needs_paint = true;
                         self.needs_a11y = true;
                         if rect.width() > 0.0 && rect.height() > 0.0 {
                             self.add_dirty_rect(rect);
                         }
                     }
-                    (pdeps, layout_changed)
+                    (pdeps, layout_changed, theme_changed)
                 };
+                if theme_changed {
+                    self.invalidate_all_layout();
+                    self.invalidate_all_paint();
+                }
                 if prop_layout_dirty {
                     self.mark_layout_dirty(node_id);
                 }
@@ -1644,7 +1654,10 @@ impl UiTree {
                 }
                 self.needs_paint = true;
                 self.needs_a11y = true;
-                let rect = node.bounds.inflate(4.0, 4.0);
+                let rect = node.widget.as_ref().map_or_else(
+                    || node.bounds.inflate(4., 4.),
+                    |w| w.paint_bounds(node.bounds),
+                );
                 if rect.width() > 0.0 && rect.height() > 0.0 {
                     self.add_dirty_rect(rect);
                 }
@@ -1783,5 +1796,47 @@ impl<C: ViewTuple, V: View> ViewTuple for Append<C, V> {
         let mut ids = self.0.build_all(tree);
         ids.push(self.1.build(tree));
         ids
+    }
+}
+
+struct Interaction<'a> {
+    nodes: &'a SlotMap<NodeId, Node>,
+    root: Option<NodeId>,
+    overlays: &'a [Overlay],
+}
+impl Interaction<'_> {
+    fn can_interact(&self, id: NodeId) -> bool {
+        let Some(target) = self.nodes.get(id) else {
+            return false;
+        };
+        if target.flags.contains(NodeFlags::DISABLED) {
+            return false;
+        }
+
+        let mut id = id;
+        while let Some(node) = self.nodes.get(id) {
+            if !node.props.cached_visible {
+                return false;
+            }
+            let Some(parent_id) = node.parent else {
+                return self.root == Some(id)
+                    || self.overlays.iter().any(|overlay| overlay.node == id);
+            };
+            let Some(parent) = self.nodes.get(parent_id) else {
+                return false;
+            };
+            let Some(index) = parent.children.iter().position(|&child| child == id) else {
+                return false;
+            };
+            if parent
+                .widget
+                .as_ref()
+                .is_some_and(|widget| !widget.is_child_visible(index))
+            {
+                return false;
+            }
+            id = parent_id;
+        }
+        false
     }
 }

@@ -272,6 +272,11 @@ impl UiTree {
         let mut requested_layout = false;
         {
             let mut cx = Cx {
+                interaction: Some(super::Interaction {
+                    nodes: &self.nodes,
+                    root: self.root,
+                    overlays: &self.overlays,
+                }),
                 needs_layout: &mut requested_layout,
                 needs_paint: &mut requested_paint,
                 close_requested: &mut self.close_requested,

@@ -19,11 +19,7 @@ unsafe extern "system" fn win32_ctrl_handler(ctrl_type: u32) -> i32 {
         {
             let _ = proxy.send_event(TrayUserEvent::Shutdown);
         }
-        // Give the UI thread a brief window to drop `LiveTray` cleanly, then force-exit if still alive.
-        std::thread::spawn(|| {
-            std::thread::sleep(std::time::Duration::from_millis(150));
-            std::process::exit(130);
-        });
+
         return 1;
     }
     0

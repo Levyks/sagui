@@ -77,6 +77,7 @@ impl std::fmt::Debug for NodeRef {
 /// Reactive sources for universal properties. Cached values are exposed through NodeProps.
 #[derive(Default)]
 pub struct NodeBindings {
+    theme: Option<ReactiveProp<Option<crate::style::Theme>>>,
     flex: Option<ReactiveProp<f64>>,
     margin: Option<ReactiveProp<Insets>>,
     h_align: Option<ReactiveProp<Alignment>>,
@@ -89,7 +90,6 @@ pub struct NodeBindings {
     max_height: Option<ReactiveProp<Option<f64>>>,
     cursor: Option<ReactiveProp<Option<CursorType>>>,
     tooltip_text: Option<ReactiveProp<Option<String>>>,
-    style_class: Option<ReactiveProp<Option<String>>>,
     clip_to_bounds: Option<ReactiveProp<bool>>,
 }
 
@@ -106,6 +106,7 @@ fn dimension(value: impl IntoReactive<f64>) -> ReactiveProp<Option<f64>> {
 
 /// Universal layout, visibility, state, and interaction properties attached to every `UiTree` node.
 pub struct NodeProps {
+    pub scoped_theme: Option<crate::style::Theme>,
     pub flex: f64,
     pub fill_width: Option<bool>,
     pub test_id: Option<String>,
@@ -126,13 +127,13 @@ pub struct NodeProps {
     pub max_height: Option<f64>,
     pub cursor: Option<CursorType>,
     pub tooltip_text: Option<String>,
-    pub style_class: Option<String>,
     pub cached_clip_to_bounds: bool,
 }
 
 impl Default for NodeProps {
     fn default() -> Self {
         Self {
+            scoped_theme: None,
             bindings: NodeBindings::default(),
             flex: 0.,
             fill_width: None,
@@ -153,7 +154,6 @@ impl Default for NodeProps {
             max_height: None,
             cursor: None,
             tooltip_text: None,
-            style_class: None,
             cached_clip_to_bounds: false,
         }
     }
@@ -164,7 +164,8 @@ impl NodeProps {
     pub(super) fn eval_reactive(&mut self) -> (bool, bool, FxHashSet<SignalId>) {
         let ((layout_changed, paint_changed), deps) = reactive::track_reads(|| {
             let binding = &self.bindings;
-            let layout_changed = update_bound(&binding.flex, &mut self.flex)
+            let layout_changed = update_bound(&binding.theme, &mut self.scoped_theme)
+                | update_bound(&binding.flex, &mut self.flex)
                 | update_bound(&self.visible_prop, &mut self.cached_visible)
                 | update_bound(&binding.margin, &mut self.margin)
                 | update_bound(&binding.h_align, &mut self.h_align)
@@ -178,7 +179,6 @@ impl NodeProps {
             let paint_changed = update_bound(&self.enabled_prop, &mut self.cached_enabled)
                 | update_bound(&binding.cursor, &mut self.cursor)
                 | update_bound(&binding.tooltip_text, &mut self.tooltip_text)
-                | update_bound(&binding.style_class, &mut self.style_class)
                 | update_bound(&binding.clip_to_bounds, &mut self.cached_clip_to_bounds);
             (layout_changed, paint_changed)
         });
@@ -451,16 +451,6 @@ pub trait ViewExt: View + Sized {
         }
     }
 
-    /// Assigns a stylesheet class name to this node.
-    fn style_class(self, value: impl IntoReactive<String>) -> StyledView<Self> {
-        let source = value.into_reactive().map(Some);
-        StyledView {
-            inner: self,
-            apply: Box::new(move |props| props.bindings.style_class = Some(source)),
-            node_ref: None,
-        }
-    }
-
     /// Erase the one-shot builder at a heterogeneous branch boundary.
     fn boxed(self) -> AnyView
     where
@@ -557,5 +547,18 @@ impl Modifiers {
             });
         }
         id
+    }
+}
+
+/// Override the palette and metrics for this subtree, including reactive themes.
+pub fn theme_scope<V: View>(
+    theme: impl IntoReactive<crate::style::Theme>,
+    view: V,
+) -> StyledView<V> {
+    let value = theme.into_reactive().map(Some);
+    StyledView {
+        inner: view,
+        apply: Box::new(move |p| p.bindings.theme = Some(value)),
+        node_ref: None,
     }
 }

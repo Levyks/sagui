@@ -48,6 +48,11 @@ impl UiTree {
         theme: Theme,
         diagnostics: &crate::diagnostics::FramePerformanceStats,
     ) {
+        let theme = self
+            .nodes
+            .get(id)
+            .and_then(|n| n.props.scoped_theme)
+            .unwrap_or(theme);
         let (children, child_clips, visible_mask, paint_deps) = {
             let Some(node) = self.nodes.get_mut(id) else {
                 return;

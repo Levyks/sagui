@@ -85,10 +85,19 @@ pub enum TabPlacement {
     Right,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TabStyle {
+    #[default]
+    Underline,
+    Card,
+    Pill,
+}
+
 pub struct TabControl {
     modifiers: sagui_core::tree::Modifiers,
     selected: RwSignal<usize>,
     tabs: ReactiveProp<Vec<TabItem>>,
+    style: TabStyle,
     placement: TabPlacement,
     closable: bool,
     on_close: Option<Box<dyn FnMut(usize)>>,
@@ -100,6 +109,7 @@ pub fn tab_control(selected: RwSignal<usize>, tabs: impl IntoReactive<Vec<TabIte
         modifiers: Default::default(),
         selected,
         tabs: tabs.into_reactive(),
+        style: TabStyle::Underline,
         placement: TabPlacement::Top,
         closable: false,
         on_close: None,
@@ -107,6 +117,10 @@ pub fn tab_control(selected: RwSignal<usize>, tabs: impl IntoReactive<Vec<TabIte
 }
 
 impl TabControl {
+    pub fn style(mut self, style: TabStyle) -> Self {
+        self.style = style;
+        self
+    }
     pub fn placement(mut self, placement: TabPlacement) -> Self {
         self.placement = placement;
         self
@@ -137,6 +151,7 @@ struct TabControlWidget {
     header_height: f64,
     strip: Rect,
     hovered_tab: Option<usize>,
+    style: TabStyle,
     placement: TabPlacement,
     closable: bool,
     on_close: Option<Box<dyn FnMut(usize)>>,
@@ -167,6 +182,7 @@ impl View for TabControl {
                     header_height: 36.0,
                     strip: Rect::ZERO,
                     hovered_tab: None,
+                    style: self.style,
                     placement: self.placement,
                     closable: self.closable,
                     on_close: self.on_close,
@@ -394,8 +410,9 @@ impl Widget for TabControlWidget {
             TabPlacement::Left => Rect::new(r.x1 - t, r.y0 + inset, r.x1, r.y1 - inset),
             TabPlacement::Right => Rect::new(r.x0, r.y0 + inset, r.x0 + t, r.y1 - inset),
         };
-        cx.fill_rect(strip, theme.surface_alt_bg);
-        cx.fill_rect(edge(strip, 1., 0.), theme.border);
+        if self.style != TabStyle::Pill {
+            cx.fill_rect(edge(strip, 1., 0.), theme.divider);
+        }
         cx.with_clip(strip, |cx| {
             for (i, (label, &rect)) in self.headers.iter().zip(&self.header_rects).enumerate() {
                 if rect.width() < 16. || rect.height() < 16. {
@@ -404,19 +421,39 @@ impl Widget for TabControlWidget {
                 let active = i == self.cached_selected;
                 let hovered = self.hovered_tab == Some(i);
 
-                if active {
-                    let rr = RoundedRect::from_rect(rect, 5.0);
-                    cx.fill_rounded_rect(rr, theme.surface_bg);
-                    cx.stroke_rounded_rect(rr, theme.border, 1.0);
-                    cx.fill_rect(edge(rect, 2.5, 8.), theme.accent);
-                } else if hovered {
-                    let hover_rect = Rect::new(rect.x0, rect.y0 + 1.0, rect.x1, rect.y1 - 2.0);
-                    cx.fill_rounded_rect(
-                        RoundedRect::from_rect(hover_rect, 5.0),
-                        sagui_core::color::Color::rgba(128, 128, 128, 28),
-                    );
+                if active && self.enabled[i] {
+                    match self.style {
+                        TabStyle::Underline => {
+                            let mut marker = edge(strip, 2., 0.);
+                            if matches!(self.placement, TabPlacement::Top | TabPlacement::Bottom) {
+                                marker.x0 = rect.x0 + 12.;
+                                marker.x1 = (rect.x1 - 12. - if self.closable { 16. } else { 0. })
+                                    .max(marker.x0);
+                            } else {
+                                marker.y0 = rect.y0 + 4.;
+                                marker.y1 = rect.y1 - 4.;
+                            }
+                            cx.fill_rect(marker, theme.accent);
+                        }
+                        TabStyle::Pill => {
+                            cx.fill_rounded_rect(RoundedRect::from_rect(rect, 14.), theme.selection)
+                        }
+                        TabStyle::Card => {
+                            let mut card = rect;
+                            match self.placement {
+                                TabPlacement::Top => card.y1 = strip.y1,
+                                TabPlacement::Bottom => card.y0 = strip.y0,
+                                TabPlacement::Left => card.x1 = strip.x1,
+                                TabPlacement::Right => card.x0 = strip.x0,
+                            }
+                            cx.fill_rect(card, theme.surface_bg);
+                            cx.stroke_rect(card, theme.border, 1.);
+                            cx.fill_rect(edge(card, 1.5, 0.5), theme.surface_bg);
+                        }
+                    }
+                } else if hovered && self.style == TabStyle::Pill {
+                    cx.fill_rounded_rect(RoundedRect::from_rect(rect, 14.), theme.surface_alt_bg);
                 }
-
                 if active && state.contains(NodeFlags::FOCUS_VISIBLE) {
                     cx.stroke_rounded_rect(
                         RoundedRect::from_rect(rect.inset(-1.5), 6.0),
@@ -428,9 +465,11 @@ impl Widget for TabControlWidget {
                 let text_color = if !self.enabled.get(i).copied().unwrap_or(false) {
                     theme.muted_text
                 } else if active {
-                    theme.accent
-                } else {
+                    theme.accent_ink
+                } else if hovered {
                     theme.text
+                } else {
+                    theme.muted_text
                 };
                 // Tab header text is interior-clipped to its own header rect —
                 // squeezed tabs must not ink over neighboring tabs.

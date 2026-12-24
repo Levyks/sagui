@@ -86,6 +86,7 @@ pub mod widget_prelude {
 }
 
 pub mod prelude {
+    pub use crate::form;
     pub use crate::{column as col, dock, grid, row, stack};
     pub use sagui_core::animation::{
         AnimatedValue, DiscreteKeyframeTrack, Easing, Keyframe, KeyframeTrack, Lerp,
@@ -99,16 +100,19 @@ pub mod prelude {
     pub use sagui_core::command::{
         CommandId, CommandRouter, InputMap, InputMapMatch, KeyChord, KeySequence, StandardCommands,
     };
+    pub use sagui_core::command::{UiAction, action};
     pub use sagui_core::diagnostics::FramePerformanceStats;
     pub use sagui_core::event::{
         DataObject, DragDropEffects, ImeEvent, Key, Modifiers, MouseButton,
     };
+    pub use sagui_core::field;
     pub use sagui_core::geometry::{Affine, Insets, Point, Rect, Size};
     pub use sagui_core::id::NodeId;
     pub use sagui_core::platform::{
         DispatcherMergeKey, DispatcherPriority, PlatformHost, TrayClickDisambiguator,
         TrayIconConfig, TrayMenuItem, TrayMenuMode, UiDispatcher, WindowStartupLocation,
     };
+    pub use sagui_core::reactive::{Bind, Binding, FormModel, Store, store};
     pub use sagui_core::reactive::{
         Effect, IntoReactive, Memo, ReactiveProp, ReactiveScope, ReadSignal, RwSignal, Signal,
         SignalSlice, ValidatedSignal, ValidationError, WriteSignal, batch, on_cleanup, signal,
@@ -118,13 +122,16 @@ pub mod prelude {
         apply_image_filter,
     };
     pub use sagui_core::style::{
-        Alignment, BuiltInAccent, Dock, FontFamily, FontSpec, FontWeight, StyleRule, StyleSheet,
-        Theme, ThemeSeed, ThemeVariant, VisualState, WindowBackdrop,
+        Alignment, BuiltInAccent, Density, Dock, FontFamily, FontSpec, FontWeight, Theme,
+        ThemeSeed, ThemeVariant, WindowBackdrop,
     };
-    pub use sagui_core::tree::AnyView;
+    pub use sagui_core::tree::{AnyView, props::theme_scope};
     pub use sagui_core::tree::{
         CursorType, Cx, NodeRef, ReactiveInvalidation, View, ViewExt, WindowCommand, scoped_view,
     };
+    #[cfg(feature = "derive")]
+    pub use sagui_derive::{Form, Store};
+    pub use sagui_widgets::tabs::TabStyle;
     pub use sagui_widgets::{
         CalendarMode, CanvasExt, CanvasItem, ContentTransitionKind, ControlTemplate, DockExt,
         GlyphKind, GridCellExt, GridColumn, GridLength, ImageFit, ImageOrientation,
@@ -140,14 +147,22 @@ pub mod prelude {
         items_control, label, list_box, localized_button, markup_text_block, menu_bar,
         message_box_view, multi_line_text_box, nav_factory_item, nav_item, navigation_view,
         numeric_up_down, orient_image, password_box, path_shape, popup, progress_bar,
-        progress_ring, prompt_icon, radio_button, repeat_button, rotation_decorator, scroll_viewer,
-        segmented_control, shadow_decorator, shape_ellipse, shape_line, shape_rect, show, slider,
-        split_button, syntax_viewer, tab_control, tab_factory_item, tab_item, text_block, text_box,
-        toast_host, toggle_button, toggle_switch, tool_bar, tool_bar_host, tooltip,
-        transform_decorator, transition_content, tree_view, uniform_grid, viewbox, vseparator,
-        vsplitter, vsplitter_lengths, vstack, window_drag_area, wrap_panel,
+        progress_ring, prompt_icon, radio_button, repeat_button, scroll_viewer, segmented_control,
+        shadow_decorator, shape_ellipse, shape_line, shape_rect, show, slider, split_button,
+        syntax_viewer, tab_control, tab_factory_item, tab_item, text_block, text_box, toast_host,
+        toggle_button, toggle_switch, tool_bar, tool_bar_host, tooltip, transition_content,
+        tree_view, uniform_grid, viewbox, vseparator, vsplitter, vsplitter_lengths, vstack,
+        window_drag_area, wrap_panel,
     };
     pub use sagui_widgets::{CheckBehavior, CheckSet, CheckState, Tree, TreeLoad, TreeRow, tree};
+    pub use sagui_widgets::{
+        Form, FormButton, FormField, FormState, field, reset_button, submit_button,
+    };
+    pub use sagui_widgets::{List, Select, Table, list, select, table};
+    pub use sagui_widgets::{
+        button::{ButtonStyle, ButtonVariant},
+        menu::menu_item,
+    };
     pub use sagui_widgets::{
         dynamic::{switch, when},
         hseparator as separator, hstack as row, numeric_up_down as number_input,
@@ -210,4 +225,10 @@ macro_rules! dock {
 #[macro_export]
 macro_rules! stack {
     ($($v:expr),* $(,)?) => { $crate::widgets::layers($crate::__children![$($v),*]) };
+}
+
+pub use sagui_widgets::form::form;
+#[macro_export]
+macro_rules! form {
+    ($($v:expr),* $(,)?) => { $crate::widgets::form($crate::__children![$($v),*]) };
 }

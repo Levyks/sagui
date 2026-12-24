@@ -369,6 +369,8 @@ impl UiDispatcher {
 
 /// Configuration for launching a `sagui` application window.
 pub struct AppConfig {
+    pub benchmark: bool,
+    pub console_shutdown: bool,
     pub title: String,
     pub title_signal: Option<crate::reactive::ReadSignal<String>>,
     pub size: Size,
@@ -409,6 +411,8 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            benchmark: false,
+            console_shutdown: false,
             title: "sagui".to_owned(),
             title_signal: None,
             size: Size::new(520.0, 360.0),

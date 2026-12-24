@@ -29,7 +29,10 @@ impl Filter {
             && (!self.input
                 || matches!(
                     n.node.role(),
-                    Role::TextInput | Role::PasswordInput | Role::SpinButton
+                    Role::TextInput
+                        | Role::MultilineTextInput
+                        | Role::PasswordInput
+                        | Role::SpinButton
                 ))
     }
 }
@@ -300,7 +303,15 @@ impl<'a> Locator<'a> {
         });
     }
     pub fn select(&mut self) {
-        self.click();
+        // The leading gutter of a tree row is reserved for selection.
+        let pos = self.point(|n| {
+            if n.node.role() == Role::TreeItem {
+                Rect::new(n.bounds.x0, n.bounds.y0, n.bounds.x0 + 2., n.bounds.y1)
+            } else {
+                n.bounds
+            }
+        });
+        self.ui.click_at(pos);
         self.expect_selected();
     }
     pub fn check(&mut self) {

@@ -10,7 +10,8 @@ pub struct TestBuilder {
     renderer: Option<sagui_sw::SoftwareRenderer>,
 }
 impl TestBuilder {
-    pub(super) fn new(tree: UiTree) -> Self {
+    pub(super) fn new(mut tree: UiTree) -> Self {
+        tree.set_redact_secrets(true);
         Self {
             tree,
             viewport: Size::new(400., 300.),
@@ -37,6 +38,11 @@ impl TestBuilder {
     }
     pub fn locale(mut self, locale: Localization) -> Self {
         self.tree.set_localization(locale);
+        self
+    }
+    /// Disable only with synthetic values when testing password reveal.
+    pub fn redact_secrets(mut self, enabled: bool) -> Self {
+        self.tree.set_redact_secrets(enabled);
         self
     }
     pub fn clipboard(mut self, text: &str) -> Self {

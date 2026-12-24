@@ -185,11 +185,10 @@ impl Widget for ExpanderWidget {
             );
         }
 
-        let chevron = if self.cached_expanded { "v" } else { ">" };
-        cx.draw_text(
-            chevron.to_owned(),
-            Point::new(bounds.x0 + 12.0, bounds.y0 + 8.0),
-            13.0,
+        crate::icons::disclosure(
+            cx,
+            Point::new(bounds.x0 + 15., bounds.y0 + self.header_height * 0.5),
+            self.cached_expanded,
             theme.muted_text,
         );
         cx.draw_text(

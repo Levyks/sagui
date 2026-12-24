@@ -189,12 +189,14 @@ fn main() {
         match sagui_wgpu::WgpuRenderer::new_headless(PHYS_W, PHYS_H) {
             Ok(mut gpu) => {
                 // Warmup glyph atlas & pipeline
-                gpu.render_and_present(PHYS_W, PHYS_H, SCALE, clear, &list);
+                gpu.render_and_present(PHYS_W, PHYS_H, SCALE, clear, &list)
+                    .expect("render benchmark frame");
 
                 let mut full = Vec::with_capacity(ITERS);
                 for _ in 0..ITERS {
                     let t0 = Instant::now();
-                    gpu.render_and_present(PHYS_W, PHYS_H, SCALE, clear, &list);
+                    gpu.render_and_present(PHYS_W, PHYS_H, SCALE, clear, &list)
+                        .expect("render benchmark frame");
                     full.push(t0.elapsed().as_secs_f64() * 1e6);
                 }
                 summarize("wgpu (full frame)", &mut full);

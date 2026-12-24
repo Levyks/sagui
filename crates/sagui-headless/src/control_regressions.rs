@@ -142,7 +142,7 @@ fn mixed_state_is_exposed_and_disabled_actions_are_ignored() {
 #[test]
 fn dark_tracks_do_not_disappear_inside_cards() {
     let t = Theme::DARK;
-    assert_ne!(t.surface_bg, t.scrollbar_track);
+    assert_ne!(t.surface_bg, t.track);
     for value in [0., 0.5, 1.] {
         let controls = || {
             vstack((
@@ -152,7 +152,7 @@ fn dark_tracks_do_not_disappear_inside_cards() {
         };
         let ui =
             TestHarness::new(vstack((controls(), card(controls())))).bind_theme(RwSignal::new(t));
-        assert_eq!(ui.commands().iter().filter(|c|matches!(c,RenderCommand::FillRoundedRect{brush:Brush::Solid(color),..} if color==&t.scrollbar_track)).count(),4);
+        assert_eq!(ui.commands().iter().filter(|c|matches!(c,RenderCommand::FillRoundedRect{brush:Brush::Solid(color),..} if color==&t.track)).count(),4);
     }
 }
 
@@ -207,7 +207,7 @@ fn tabs_follow_their_placement_and_skip_disabled_entries() {
                 RenderCommand::FillRect {
                     rect,
                     brush: Brush::Solid(color),
-                } if *color == Theme::LIGHT.surface_alt_bg => Some(*rect),
+                } if *color == Theme::LIGHT.divider => Some(*rect),
                 _ => None,
             })
             .unwrap();
@@ -224,7 +224,15 @@ fn tabs_follow_their_placement_and_skip_disabled_entries() {
             Modifiers::empty(),
         );
         assert_eq!(active.get(), 2);
-        ui.click_at(Point::new(strip.x0 + 16., strip.y0 + 16.));
+        let first = ui
+            .commands()
+            .iter()
+            .find_map(|c| match c {
+                RenderCommand::DrawText { text, origin, .. } if text == "A" => Some(*origin),
+                _ => None,
+            })
+            .unwrap();
+        ui.click_at(Point::new(first.x + 1., first.y + 2.));
         assert_eq!(active.get(), 0);
     }
 }

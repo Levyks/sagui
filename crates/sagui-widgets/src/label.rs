@@ -116,7 +116,7 @@ pub fn label(text: impl IntoTextSource) -> Label {
     Label {
         modifiers: Default::default(),
         source: text.into_text_source(),
-        font_size: ReactiveProp::Static(16.0),
+        font_size: ReactiveProp::Static(14.0),
         font_family: ReactiveProp::Static(FontFamily::System),
         font_weight: ReactiveProp::Static(FontWeight::Normal),
         color: ReactiveProp::Static(None),
@@ -204,7 +204,7 @@ impl View for Label {
                 LabelWidget {
                     source: self,
                     cached_text: String::new(),
-                    font_size: 16.0,
+                    font_size: 14.0,
                     font: FontSpec::default(),
                     color: None,
                     muted: false,

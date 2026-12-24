@@ -66,6 +66,7 @@ fn main() {
     // backend feature enabled, so the default backend IS the measured one.
     // No runtime switching — what you ship is what you measure.
     App::new()
+        .benchmark_mode()
         .title("sagui — Benchmark")
         .size(780.0, 560.0)
         .run(build_bench_app);

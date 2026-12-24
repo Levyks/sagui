@@ -220,7 +220,10 @@ impl UiTree {
                 node.bounds = Rect::ZERO;
                 node.flags.remove(NodeFlags::NEEDS_LAYOUT);
                 if prev.width() > 0.0 && prev.height() > 0.0 {
-                    let r = prev.inflate(4.0, 4.0);
+                    let r = node
+                        .widget
+                        .as_ref()
+                        .map_or_else(|| prev.inflate(4., 4.), |w| w.paint_bounds(prev));
                     self.add_dirty_rect(r);
                 }
                 return;
@@ -272,14 +275,14 @@ impl UiTree {
             node.prev_bounds = prev;
             node.bounds = inner;
             node.flags.remove(NodeFlags::NEEDS_LAYOUT);
-            let moved_rects = if moved {
-                node.flags.insert(NodeFlags::NEEDS_PAINT);
-                Some((prev.inflate(4.0, 4.0), inner.inflate(4.0, 4.0)))
-            } else {
-                None
-            };
             let Some(widget) = node.widget.take() else {
                 return;
+            };
+            let moved_rects = if moved {
+                node.flags.insert(NodeFlags::NEEDS_PAINT);
+                Some((widget.paint_bounds(prev), widget.paint_bounds(inner)))
+            } else {
+                None
             };
             (widget, node.children.clone(), moved_rects, inner)
         };

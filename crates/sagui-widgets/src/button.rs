@@ -14,27 +14,87 @@ use smallvec::SmallVec;
 
 pub(crate) type ClickHandler = Box<dyn FnMut(&mut Cx<'_>)>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ButtonVariant {
+    #[default]
+    Secondary,
+    Primary,
+    Quiet,
+    Link,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct ButtonStyle {
+    pub background: sagui_core::color::Color,
+    pub foreground: sagui_core::color::Color,
+    pub border: Option<sagui_core::color::Color>,
+    pub radius: f64,
+}
+type ButtonPainter = Box<dyn Fn(&sagui_core::style::Theme, NodeFlags) -> ButtonStyle>;
+
 pub struct Button {
+    variant: ButtonVariant,
+    destructive: bool,
+    style: Option<ButtonPainter>,
+    content: Option<sagui_core::tree::AnyView>,
+    action: Option<sagui_core::command::UiAction>,
+
     modifiers: sagui_core::tree::Modifiers,
     text: TextSource,
     text_key: Option<Message>,
     font_size: ReactiveProp<f64>,
     padding: ReactiveProp<Insets>,
     corner_radius: ReactiveProp<f64>,
-    disabled: Option<ReactiveProp<bool>>,
+
     on_click: Option<ClickHandler>,
 }
 
 /// Creates a focusable, clickable `Button` (activates via left-click, Enter, or Space).
-pub fn button(text: impl IntoTextSource) -> Button {
+pub fn button(source: impl IntoButton) -> Button {
+    source.into_button()
+}
+
+pub trait IntoButton {
+    fn into_button(self) -> Button;
+}
+impl<T: IntoTextSource> IntoButton for T {
+    fn into_button(self) -> Button {
+        plain(self)
+    }
+}
+impl IntoButton for sagui_core::command::UiAction {
+    fn into_button(self) -> Button {
+        let mut button = plain(move || self.label())
+            .enabled(move || self.is_enabled())
+            .on_click(move || {
+                self.invoke();
+            });
+        button.action = Some(self);
+        if let Some(icon) = self.icon_text() {
+            button = button.content(
+                crate::hstack((
+                    crate::label(icon),
+                    crate::label(move || self.label()).font_size(14),
+                ))
+                .gap(6),
+            );
+        }
+        button
+    }
+}
+fn plain(text: impl IntoTextSource) -> Button {
     Button {
+        variant: ButtonVariant::Secondary,
+        style: None,
+        content: None,
+        action: None,
+        destructive: false,
         modifiers: Default::default(),
         text: text.into_text_source(),
         text_key: None,
         font_size: CONTROL_FONT_SIZE.into_reactive(),
         padding: Insets::new(16.0, CONTROL_PADDING_Y, 16.0, CONTROL_PADDING_Y).into_reactive(),
         corner_radius: 6.0.into_reactive(),
-        disabled: None,
+
         on_click: None,
     }
 }
@@ -49,6 +109,38 @@ pub fn localized_button(message: Message) -> Button {
 }
 
 impl Button {
+    pub fn primary(mut self) -> Self {
+        self.variant = ButtonVariant::Primary;
+        self
+    }
+    pub fn secondary(mut self) -> Self {
+        self.variant = ButtonVariant::Secondary;
+        self
+    }
+    pub fn quiet(mut self) -> Self {
+        self.variant = ButtonVariant::Quiet;
+        self
+    }
+    pub fn link(mut self) -> Self {
+        self.variant = ButtonVariant::Link;
+        self
+    }
+    pub fn danger(mut self) -> Self {
+        self.destructive = true;
+        self
+    }
+    pub fn style(
+        mut self,
+        f: impl Fn(&sagui_core::style::Theme, NodeFlags) -> ButtonStyle + 'static,
+    ) -> Self {
+        self.style = Some(Box::new(f));
+        self
+    }
+    /// The button label remains its accessible name. Content is decorative.
+    pub fn content(mut self, view: impl View + 'static) -> Self {
+        self.content = Some(view.boxed());
+        self
+    }
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
         self.font_size = size.into_reactive();
         self
@@ -64,9 +156,8 @@ impl Button {
         self
     }
 
-    pub fn disabled(mut self, disabled: impl IntoReactive<bool>) -> Self {
-        self.disabled = Some(disabled.into_reactive());
-        self
+    pub fn disabled(self, disabled: impl IntoReactive<bool>) -> Self {
+        self.disabled_when(disabled)
     }
 
     pub fn on_click(self, mut handler: impl FnMut() + 'static) -> Self {
@@ -81,6 +172,7 @@ impl Button {
 
 struct ButtonWidget {
     source: Button,
+    custom_content: bool,
     text: String,
     font_size: f64,
     padding: Insets,
@@ -103,9 +195,14 @@ impl View for Button {
                 Some(key) => tree.localization().message(key).to_owned(),
                 None => String::new(),
             };
-            let disabled = self.disabled.take();
+            let action = self.action;
+            let mut children = SmallVec::new();
+            if let Some(content) = self.content.take() {
+                children.push(content.build(tree));
+            }
             let view = ButtonWidget {
                 source: self,
+                custom_content: !children.is_empty(),
                 text,
                 font_size: CONTROL_FONT_SIZE,
                 padding: Insets::ZERO,
@@ -113,18 +210,13 @@ impl View for Button {
                 layout_changed: false,
                 text_size: Size::ZERO,
             };
-            match disabled {
-                Some(disabled) => view.disabled_when(disabled).build(tree),
-                None => view.build(tree),
+            let id = tree.insert_widget(view, children);
+            if let Some(action) = action {
+                tree.bind_action(id, action);
             }
+            id
         };
         modifiers.apply(tree, id)
-    }
-}
-
-impl View for ButtonWidget {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(self, SmallVec::new())
     }
 }
 
@@ -165,44 +257,118 @@ impl Widget for ButtonWidget {
     fn measure(
         &mut self,
         cx: &mut TreeLayoutCx<'_>,
-        _children: &[NodeId],
+        children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
         self.text_size = cx.measure_text(&self.text, self.font_size);
         // Height from the font's line box (not the label's glyphs) so every button with
         // the same font has the same height as `text_box` / `combo_box`.
         self.text_size.height = cx.measure_text("Ag", self.font_size).height;
+        if let Some(&child) = children.first() {
+            self.text_size = cx.measure_child(
+                child,
+                BoxConstraints::loose(Size::new(
+                    (constraints.max.width - self.padding.x_value()).max(0.),
+                    (constraints.max.height - self.padding.y_value()).max(0.),
+                )),
+            );
+        }
         // MewUI contract: a leaf control never reports a desired size larger than the
         // constraints it was offered; painting clips the text to the arranged bounds
         // so the control can never ink outside them.
         constraints.constrain(Size::new(
             self.text_size.width + self.padding.x_value(),
-            self.text_size.height + self.padding.y_value(),
+            (self.text_size.height + self.padding.y_value()).max(cx.theme().control_height as f64),
         ))
     }
 
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], b: Rect) {
+        if let Some(&child) = children.first() {
+            let size = self.text_size;
+            cx.arrange_child(child, Rect::from_center_size(b.center(), size));
+        }
+    }
+    fn child_clip(&self, b: Rect, _: usize) -> Option<sagui_core::tree::ChildClip> {
+        Some(sagui_core::tree::ChildClip::rect(b))
+    }
+    fn hit_test_overlay(&self, b: Rect, p: Point) -> bool {
+        b.contains(p)
+    }
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
+        use sagui_core::{color::Color, style::Theme};
         let theme = *cx.theme();
-        let bg = if state.contains(NodeFlags::DISABLED) {
-            theme.muted_text
-        } else if state.contains(NodeFlags::PRESSED) {
-            theme.accent_pressed
-        } else if state.contains(NodeFlags::HOVERED) {
-            theme.accent_hover
-        } else {
-            theme.accent
+        let down = state.contains(NodeFlags::PRESSED);
+        let hover = state.contains(NodeFlags::HOVERED);
+        let mut style = ButtonStyle {
+            background: Color::TRANSPARENT,
+            foreground: theme.text,
+            border: None,
+            radius: self.corner_radius,
         };
-
-        let rounded = RoundedRect::from_rect(bounds, self.corner_radius);
-        cx.fill_rounded_rect(rounded, bg);
-        cx.stroke_rounded_rect(rounded, theme.accent_pressed, 1.0);
-
+        let accent = if self.source.destructive {
+            theme.danger
+        } else {
+            theme.accent_ink
+        };
+        match self.source.variant {
+            ButtonVariant::Primary => {
+                style.background = if self.source.destructive {
+                    theme.danger
+                } else if down {
+                    theme.accent_pressed
+                } else if hover {
+                    theme.accent_hover
+                } else {
+                    theme.accent
+                };
+                style.foreground = if self.source.destructive {
+                    Theme::foreground_on(theme.danger)
+                } else {
+                    theme.accent_text
+                };
+            }
+            ButtonVariant::Secondary | ButtonVariant::Quiet => {
+                if self.source.variant == ButtonVariant::Secondary {
+                    style.border = Some(theme.border);
+                    style.background = theme.surface_bg;
+                }
+                if down {
+                    style.background = theme.border;
+                } else if hover {
+                    style.background = theme.surface_alt_bg;
+                }
+                if self.source.destructive {
+                    style.foreground = accent;
+                }
+            }
+            ButtonVariant::Link => style.foreground = accent,
+        }
+        if let Some(custom) = &self.source.style {
+            style = custom(&theme, state);
+        }
+        if state.contains(NodeFlags::DISABLED) {
+            style.foreground = theme.muted_text;
+            style.border = None;
+            if style.background.a != 0 {
+                style.background = theme.disabled_bg;
+            }
+        }
+        let rounded = RoundedRect::from_rect(bounds, style.radius);
+        if style.background.a > 0 {
+            cx.fill_rounded_rect(rounded, style.background);
+        }
+        if let Some(stroke) = style.border {
+            cx.stroke_rounded_rect(rounded, stroke, 1.);
+        }
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
             let focus_rect =
                 RoundedRect::from_rect(bounds.inflate(2.0, 2.0), self.corner_radius + 2.0);
             cx.stroke_rounded_rect(focus_rect, theme.focus_ring, 2.0);
         }
 
+        if self.custom_content {
+            return;
+        }
         // When arranged narrower than the text desires, clip so the control never
         // inks outside its own rect (paint/hit-test agreement — only what is visible
         // is clickable). The clip is conditional to avoid command bloat when text fits.
@@ -213,7 +379,7 @@ impl Widget for ButtonWidget {
                 self.text.clone(),
                 Point::new(text_x, text_y),
                 self.font_size,
-                theme.accent_text,
+                style.foreground,
             );
         };
         if self.text_size.width > bounds.width() || self.text_size.height > bounds.height() {

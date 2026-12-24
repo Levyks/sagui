@@ -81,6 +81,24 @@ pub enum MenuItem {
     Separator,
 }
 
+/// A menu representation of a shared desktop action.
+pub fn menu_item(action: sagui_core::command::UiAction) -> MenuItem {
+    let mut item = MenuItem::action(
+        move || action.label(),
+        move |_| {
+            action.invoke();
+        },
+    )
+    .enabled(move || action.is_enabled());
+    if let Some(icon) = action.icon_text() {
+        item = item.icon(icon);
+    }
+    if let Some(chord) = action.key() {
+        item = item.shortcut(format!("{:?} {:?}", chord.modifiers, chord.key));
+    }
+    item
+}
+
 impl MenuItem {
     pub fn action(label: impl IntoTextSource, on_click: impl Fn(&mut Cx<'_>) + 'static) -> Self {
         Self::Action {
@@ -385,6 +403,63 @@ impl Widget for PopupMenuWidget {
             {
                 *label = TextSource::Static(localization.message(key).to_string());
             }
+        }
+    }
+
+    #[cfg(feature = "a11y")]
+    fn semantic_children(&self, _: Rect) -> Vec<sagui_core::tree::SemanticChild> {
+        use sagui_core::accesskit::{Action, Node, Role, Toggled};
+        self.items
+            .iter()
+            .zip(&self.item_rects)
+            .enumerate()
+            .filter_map(|(i, (item, &rect))| {
+                let mut node = Node::new(Role::MenuItem);
+                let (label, enabled) = match item {
+                    MenuItem::Action {
+                        label,
+                        enabled,
+                        checked,
+                        ..
+                    } => {
+                        if let Some(value) = checked {
+                            node.set_toggled(if value.get() {
+                                Toggled::True
+                            } else {
+                                Toggled::False
+                            });
+                        }
+                        (label, enabled)
+                    }
+                    MenuItem::Submenu { label, enabled, .. } => (label, enabled),
+                    MenuItem::Separator => return None,
+                };
+                node.set_label(label.eval());
+                if enabled.eval() {
+                    node.add_action(Action::Click);
+                } else {
+                    node.set_disabled();
+                }
+                Some(sagui_core::tree::SemanticChild::new(
+                    i.to_string(),
+                    rect,
+                    node,
+                ))
+            })
+            .collect()
+    }
+    #[cfg(feature = "a11y")]
+    fn on_child_action(
+        &mut self,
+        cx: &mut Cx<'_>,
+        key: &str,
+        action: sagui_core::accesskit::Action,
+    ) {
+        if action == sagui_core::accesskit::Action::Click
+            && let Ok(index) = key.parse::<usize>()
+            && let Some(&rect) = self.item_rects.get(index)
+        {
+            self.activate_item(cx, index, rect);
         }
     }
 
@@ -748,6 +823,39 @@ impl Widget for MenuBarWidget {
                 true
             }
         })
+    }
+
+    #[cfg(feature = "a11y")]
+    fn semantic_children(&self, _: Rect) -> Vec<sagui_core::tree::SemanticChild> {
+        use sagui_core::accesskit::{Action, Node, Role};
+        self.menus
+            .iter()
+            .zip(&self.item_rects)
+            .enumerate()
+            .map(|(i, ((title, _), &rect))| {
+                let mut node = Node::new(Role::MenuItem);
+                node.set_label(title.eval());
+                node.add_action(Action::Click);
+                sagui_core::tree::SemanticChild::new(i.to_string(), rect, node)
+            })
+            .collect()
+    }
+    #[cfg(feature = "a11y")]
+    fn on_child_action(
+        &mut self,
+        cx: &mut Cx<'_>,
+        key: &str,
+        action: sagui_core::accesskit::Action,
+    ) {
+        if action == sagui_core::accesskit::Action::Click
+            && let Ok(index) = key.parse::<usize>()
+            && let Some(&rect) = self.item_rects.get(index)
+        {
+            cx.open_popup(
+                Point::new(rect.x0, rect.y1 + 2.),
+                popup_menu(self.menus[index].1.clone()),
+            );
+        }
     }
 
     #[cfg(feature = "a11y")]

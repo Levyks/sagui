@@ -145,7 +145,7 @@ impl Widget for ProgressBarWidget {
         let radius = bounds.height() * 0.5;
         cx.fill_rounded_rect(
             RoundedRect::from_rect(bounds, radius),
-            theme.scrollbar_track,
+            theme.track,
         );
 
         if self.cached_indeterminate {

@@ -1,4 +1,4 @@
-//! Visual decorators (`ShadowDecorator`, `RotationDecorator`, `TransformDecorator`) and
+//! Visual decorators (`ShadowDecorator`) and
 //! swappable [`ControlTemplate`] wrapper (equivalent to MewUI's decorators & `ControlTemplate`).
 
 use sagui_core::color::Color;
@@ -84,6 +84,10 @@ impl<C: View> View for ShadowDecorator<C> {
 }
 
 impl Widget for ShadowDecoratorWidget {
+    fn paint_bounds(&self, b: Rect) -> Rect {
+        let spread = self.blur_radius * 0.5 + 1.;
+        b.union(b.inflate(spread, spread) + self.offset.to_vec2())
+    }
     fn measure(
         &mut self,
         cx: &mut TreeLayoutCx<'_>,
@@ -120,115 +124,6 @@ impl Widget for ShadowDecoratorWidget {
             );
         }
     }
-}
-
-/// Applies a 2D affine transform (translate, scale, rotate in degrees) to its child's layout/render.
-pub struct TransformDecorator<C> {
-    modifiers: sagui_core::tree::Modifiers,
-    child: C,
-    translate: Point,
-    scale_x: f64,
-    scale_y: f64,
-    rotation_deg: f64,
-}
-
-pub fn transform_decorator<C: View>(child: C) -> TransformDecorator<C> {
-    TransformDecorator {
-        modifiers: Default::default(),
-        child,
-        translate: Point::ORIGIN,
-        scale_x: 1.0,
-        scale_y: 1.0,
-        rotation_deg: 0.0,
-    }
-}
-
-/// Shorthand for a rotation-only [`TransformDecorator`] (equivalent to MewUI's `RotationDecorator`).
-pub fn rotation_decorator<C: View>(child: C, degrees: f64) -> TransformDecorator<C> {
-    transform_decorator(child).rotate_deg(degrees)
-}
-
-impl<C> TransformDecorator<C> {
-    pub fn translate(mut self, dx: f64, dy: f64) -> Self {
-        self.translate = Point::new(dx, dy);
-        self
-    }
-
-    pub fn scale(mut self, sx: f64, sy: f64) -> Self {
-        self.scale_x = sx;
-        self.scale_y = sy;
-        self
-    }
-
-    pub fn rotate_deg(mut self, degrees: f64) -> Self {
-        self.rotation_deg = degrees;
-        self
-    }
-}
-
-struct TransformDecoratorWidget {
-    translate: Point,
-    scale_x: f64,
-    scale_y: f64,
-    rotation_deg: f64,
-}
-
-impl<C: View> TransformDecorator<C> {
-    common_modifiers!();
-    common_height!();
-    common_width!();
-    common_size!();
-}
-impl<C: View> View for TransformDecorator<C> {
-    fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let modifiers = std::mem::take(&mut self.modifiers);
-        let id = {
-            let child = self.child.build(tree);
-            tree.insert_widget(
-                TransformDecoratorWidget {
-                    translate: self.translate,
-                    scale_x: self.scale_x,
-                    scale_y: self.scale_y,
-                    rotation_deg: self.rotation_deg,
-                },
-                smallvec![child],
-            )
-        };
-        modifiers.apply(tree, id)
-    }
-}
-
-impl Widget for TransformDecoratorWidget {
-    fn measure(
-        &mut self,
-        cx: &mut TreeLayoutCx<'_>,
-        children: &[NodeId],
-        constraints: BoxConstraints,
-    ) -> Size {
-        let sz = children
-            .first()
-            .map(|&c| cx.measure_child(c, constraints))
-            .unwrap_or(Size::ZERO);
-        let _ = self.rotation_deg;
-        constraints.constrain(Size::new(
-            (sz.width * self.scale_x.abs()).max(0.0),
-            (sz.height * self.scale_y.abs()).max(0.0),
-        ))
-    }
-
-    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
-        if let Some(&c) = children.first() {
-            let shifted = Rect::new(
-                bounds.x0 + self.translate.x,
-                bounds.y0 + self.translate.y,
-                bounds.x1 + self.translate.x,
-                bounds.y1 + self.translate.y,
-            );
-            cx.arrange_child(c, shifted);
-        }
-    }
-
-    fn paint(&self, _cx: &mut PaintCx<'_>, _bounds: Rect, _state: NodeFlags) {}
 }
 
 type TemplateFn<T> = Box<dyn FnOnce(T) -> Box<dyn FnOnce(&mut UiTree) -> NodeId>>;

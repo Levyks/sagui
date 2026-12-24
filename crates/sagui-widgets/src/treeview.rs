@@ -507,7 +507,26 @@ impl Widget for TreeViewWidget {
                 }
 
                 if is_sel {
-                    cx.fill_rounded_rect(RoundedRect::from_rect(row_rect, 4.0), theme.accent);
+                    cx.fill_rounded_rect(
+                        RoundedRect::from_rect(row_rect, 4.),
+                        if state.contains(NodeFlags::FOCUSED) {
+                            theme.selection
+                        } else {
+                            theme.selection_inactive
+                        },
+                    );
+                    cx.fill_rounded_rect(
+                        RoundedRect::from_rect(
+                            Rect::new(
+                                row_rect.x0,
+                                y + 5.,
+                                row_rect.x0 + 3.,
+                                y + self.row_height - 5.,
+                            ),
+                            1.5,
+                        ),
+                        theme.accent,
+                    );
                 } else if is_hov {
                     cx.fill_rounded_rect(
                         RoundedRect::from_rect(row_rect, 4.0),
@@ -517,20 +536,14 @@ impl Widget for TreeViewWidget {
 
                 let x_base = bounds.x0 + 8.0 + row.depth as f64 * self.indent;
                 let text_y = y + (self.row_height - 15.0) * 0.5;
-                let text_color = if is_sel {
-                    theme.accent_text
-                } else {
-                    theme.text
-                };
-
+                let text_color = theme.text;
                 if row.has_children {
-                    let ch = if row.expanded { "v" } else { ">" };
-                    let ch_color = if is_sel {
-                        theme.accent_text
-                    } else {
-                        theme.muted_text
-                    };
-                    cx.draw_text(ch.to_owned(), Point::new(x_base, text_y), 12.5, ch_color);
+                    crate::icons::disclosure(
+                        cx,
+                        Point::new(x_base + 4., y + self.row_height * 0.5),
+                        row.expanded,
+                        theme.muted_text,
+                    );
                 }
                 cx.draw_text(
                     row.label.clone(),

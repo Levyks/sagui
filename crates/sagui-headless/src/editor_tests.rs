@@ -663,7 +663,7 @@ fn button_and_text_inputs_share_default_height() {
         .measure_text("Ag", sagui_widgets::metrics::CONTROL_FONT_SIZE)
         .height
         + 2.0 * sagui_widgets::metrics::CONTROL_PADDING_Y;
-    assert!((h - expected).abs() < 1e-6);
+    assert!((h - expected.max(sagui_core::style::Theme::LIGHT.control_height as f64)).abs() < 1e-6);
 }
 
 #[test]

@@ -182,6 +182,79 @@ impl CommandRouter {
     }
 }
 
+/// A shared, UI-local command. Create it in the owning view builder.
+#[derive(Clone, Copy)]
+pub struct UiAction(crate::reactive::RwSignal<ActionSpec>);
+struct ActionSpec {
+    label: crate::reactive::ReactiveProp<String>,
+    enabled: crate::reactive::ReactiveProp<bool>,
+    handler: Option<std::rc::Rc<std::cell::RefCell<dyn FnMut()>>>,
+    shortcut: Option<KeyChord>,
+    icon: Option<String>,
+}
+pub fn action(label: impl crate::reactive::IntoReactive<String>) -> UiAction {
+    UiAction(crate::reactive::signal(ActionSpec {
+        label: label.into_reactive(),
+        enabled: crate::reactive::ReactiveProp::Static(true),
+        handler: None,
+        shortcut: None,
+        icon: None,
+    }))
+}
+impl UiAction {
+    pub fn enabled(self, value: impl crate::reactive::IntoReactive<bool>) -> Self {
+        self.0.update(|a| a.enabled = value.into_reactive());
+        self
+    }
+    pub fn shortcut(self, chord: KeyChord) -> Self {
+        self.0.update(|a| a.shortcut = Some(chord));
+        self
+    }
+    pub fn icon(self, icon: impl Into<String>) -> Self {
+        self.0.update(|a| a.icon = Some(icon.into()));
+        self
+    }
+    pub fn run(self, handler: impl FnMut() + 'static) -> Self {
+        self.0
+            .update(|a| a.handler = Some(std::rc::Rc::new(std::cell::RefCell::new(handler))));
+        self
+    }
+    pub fn label(self) -> String {
+        self.0.with(|a| a.label.eval())
+    }
+    pub fn icon_text(self) -> Option<String> {
+        self.0.with(|a| a.icon.clone())
+    }
+    pub fn key(self) -> Option<KeyChord> {
+        self.0.with(|a| a.shortcut)
+    }
+    pub fn is_enabled(self) -> bool {
+        self.0.is_alive() && self.0.with(|a| a.enabled.eval())
+    }
+    pub fn invoke(self) -> bool {
+        if !self.is_enabled() {
+            return false;
+        }
+        if let Some(callback) = self.0.with(|a| a.handler.clone())
+            && let Ok(mut handler) = callback.try_borrow_mut()
+        {
+            handler();
+            true
+        } else {
+            false
+        }
+    }
+    /// Native tray menus use a snapshot at open. Rebuild via the tray menu builder.
+    pub fn tray_item(self) -> crate::platform::TrayMenuItem {
+        if self.is_enabled() {
+            crate::platform::TrayMenuItem::action(self.label(), move || {
+                self.invoke();
+            })
+        } else {
+            crate::platform::TrayMenuItem::disabled(self.label())
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

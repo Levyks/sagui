@@ -161,6 +161,18 @@ impl App {
         self
     }
 
+    /// Opt into the bundled desktop benchmark protocol. Normal apps ignore BENCH_*.
+    pub fn benchmark_mode(mut self) -> Self {
+        self.config.benchmark = true;
+        self
+    }
+
+    /// Explicitly attach the parent console and request a clean shutdown on Ctrl+C on Windows.
+    pub fn console_shutdown(mut self) -> Self {
+        self.config.console_shutdown = true;
+        self
+    }
+
     pub fn config(&self) -> &AppConfig {
         &self.config
     }

@@ -119,7 +119,7 @@ impl WinitAppHandler {
         sec.tree.layout(logical);
         sec.tree.paint(&mut sec.render_list);
         update_ime_area(&sec.window, &sec.tree, &mut sec.ime_area);
-        let dirty = sec.tree.take_dirty_region();
+        let dirty = sec.tree.pending_damage();
         #[cfg(feature = "a11y")]
         sec.a11y_adapter
             .update_if_active(|| sec.tree.build_accessibility_update(&sec.title));
@@ -127,7 +127,7 @@ impl WinitAppHandler {
         let clear = sec.tree.theme().window_bg;
         sec.renderer.set_language_tag(sec.tree.language_tag());
         let render_start = Instant::now();
-        sec.renderer.render_frame(
+        if let Err(error) = sec.renderer.render_frame(
             phys.width,
             phys.height,
             scale,
@@ -135,7 +135,15 @@ impl WinitAppHandler {
             dirty,
             &sec.render_list,
             None,
-        );
+        ) {
+            eprintln!("sagui: frame failed: {error}");
+            if error.is_retryable() {
+                sec.tree.invalidate_all_paint();
+                sec.window.request_redraw();
+            }
+            return;
+        }
+        sec.tree.take_dirty_region();
         sec.tree
             .finish_frame(sagui_core::diagnostics::HostFrameTimings {
                 render_ms: render_start.elapsed().as_secs_f64() * 1000.0,

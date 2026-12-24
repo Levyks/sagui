@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/sagui",
     "crates/sagui-core",
+    "crates/sagui-derive",
     "crates/sagui-widgets",
     "crates/sagui-headless",
     "crates/sagui-winit",
@@ -32,6 +33,7 @@ all = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
 # Internal crates
+sagui-derive = { path = "crates/sagui-derive", version = "0.3.4" }
 sagui-core = { path = "crates/sagui-core", version = "0.3.4", default-features = false }
 sagui-widgets = { path = "crates/sagui-widgets", version = "0.3.4", default-features = false }
 sagui-headless = { path = "crates/sagui-headless", version = "0.3.4", default-features = false }

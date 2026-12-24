@@ -234,7 +234,7 @@ impl Widget for SliderWidget {
             );
             cx.fill_rounded_rect(
                 RoundedRect::from_rect(track, track_t * 0.5),
-                theme.scrollbar_track,
+                theme.track,
             );
 
             let fill_h = track_h * t;
@@ -266,7 +266,7 @@ impl Widget for SliderWidget {
         );
         cx.fill_rounded_rect(
             RoundedRect::from_rect(track, track_t * 0.5),
-            theme.scrollbar_track,
+            theme.track,
         );
 
         let fill_w = track_w * t;

@@ -177,3 +177,60 @@ fn scroll_axes_and_unbounded_flex() {
         assert_eq!(ui.drawn_texts().len() > 1, !horizontal);
     }
 }
+
+#[test]
+fn actions_share_enablement_across_input_routes() {
+    let hits = signal(0);
+    let enabled = signal(true);
+    let save = action("Save")
+        .enabled(enabled)
+        .shortcut(KeyChord::ctrl(Key::Char('s')))
+        .run(move || hits.update(|n| *n += 1));
+    let mut ui = TestHarness::new(col![
+        menu_bar(vec![("File", vec![menu_item(save)])]),
+        button(save).primary(),
+        button(save).quiet().test_id("toolbar")
+    ]);
+    ui.press_key(Key::Char('s'), Modifiers::CTRL);
+    assert_eq!(hits.get(), 1);
+    ui.by_test_id("toolbar").click();
+    assert_eq!(hits.get(), 2);
+    ui.menu_item("File").click();
+    ui.menu_item("Save").click();
+    assert_eq!(hits.get(), 3);
+    let TrayMenuItem::Action { on_click, .. } = save.tray_item() else {
+        panic!()
+    };
+    on_click();
+    assert_eq!(hits.get(), 4);
+    enabled.set(false);
+    ui.press_key(Key::Char('s'), Modifiers::CTRL);
+    ui.by_test_id("toolbar").expect_disabled();
+    on_click();
+    assert_eq!(hits.get(), 4);
+}
+#[test]
+fn scoped_theme_updates_do_not_change_siblings() {
+    let theme = signal(Theme::DARK);
+    let mut ui = TestHarness::new(col![
+        button("One").primary(),
+        theme_scope(theme, button("Two").primary()),
+    ]);
+    let colors = |ui: &TestHarness| {
+        ui.commands()
+            .iter()
+            .filter_map(|cmd| match cmd {
+                sagui::core::render::RenderCommand::FillRoundedRect {
+                    brush: Brush::Solid(c),
+                    ..
+                } => Some(*c),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(colors(&ui), [Theme::LIGHT.accent, Theme::DARK.accent]);
+    theme.set(Theme::light().density(sagui::core::style::Density::Touch));
+    ui.pump_frame();
+    assert_eq!(colors(&ui), [Theme::LIGHT.accent; 2]);
+    assert_eq!(ui.button("Two").bounds().height(), 44.);
+}

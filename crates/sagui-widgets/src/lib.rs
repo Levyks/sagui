@@ -197,6 +197,8 @@ pub mod checkbox;
 pub mod colorpicker;
 pub mod combobox;
 pub mod custom_paint;
+pub mod data;
+pub use data::{List, Select, Table, list, select, table};
 pub mod datepicker;
 pub mod decorators;
 #[cfg(feature = "devtools")]
@@ -206,6 +208,8 @@ pub mod dynamic;
 mod edit_command;
 pub mod expander;
 pub mod extra_buttons;
+pub mod form;
+pub use form::{Form, FormButton, FormField, FormState, field, form, reset_button, submit_button};
 pub mod glyph;
 pub mod grid;
 pub mod gridview;
@@ -264,10 +268,7 @@ pub use colorpicker::{ColorPicker, color_picker};
 pub use combobox::{ComboBox, combo_box};
 pub use custom_paint::{CustomPaint, custom_paint};
 pub use datepicker::{DatePicker, SimpleDate, date_picker};
-pub use decorators::{
-    ControlTemplate, ShadowDecorator, TransformDecorator, rotation_decorator, shadow_decorator,
-    transform_decorator,
-};
+pub use decorators::{ControlTemplate, ShadowDecorator, shadow_decorator};
 #[cfg(feature = "devtools")]
 pub use devtools::{DevToolsOverlay, dev_tools_overlay};
 pub use dock::{DockExt, DockItem, DockPanel, dock_panel};
