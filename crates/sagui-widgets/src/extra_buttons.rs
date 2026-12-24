@@ -1,9 +1,10 @@
 //! Additional button controls: [`RepeatButton`] and [`ButtonGroup`].
 
+use crate::button::{ButtonVariant, RING_ROOM};
 use crate::label::{IntoTextSource, TextSource};
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
-use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
+use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive;
 use sagui_core::render::PaintCx;
@@ -21,7 +22,6 @@ pub struct RepeatButton {
     on_click: Option<crate::button::ClickHandler>,
     delay: Duration,
     interval: Duration,
-    padding: Insets,
 }
 
 /// Creates a `RepeatButton` that fires once on press, then repeatedly every `interval` after `delay`.
@@ -32,7 +32,6 @@ pub fn repeat_button(text: impl IntoTextSource) -> RepeatButton {
         on_click: None,
         delay: Duration::from_millis(350),
         interval: Duration::from_millis(75),
-        padding: Insets::new(14.0, 8.0, 14.0, 8.0),
     }
 }
 
@@ -63,7 +62,7 @@ struct RepeatButtonWidget {
     on_click: Option<crate::button::ClickHandler>,
     delay: Duration,
     interval: Duration,
-    padding: Insets,
+    text_size: Size,
     held: bool,
     hold_started: Option<Duration>,
     last_fire: Option<Duration>,
@@ -87,7 +86,7 @@ impl View for RepeatButton {
                     on_click: self.on_click,
                     delay: self.delay,
                     interval: self.interval,
-                    padding: self.padding,
+                    text_size: Size::ZERO,
                     held: false,
                     hold_started: None,
                     last_fire: None,
@@ -152,46 +151,43 @@ impl Widget for RepeatButtonWidget {
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        let text_sz = cx.measure_text(&self.cached_text, 14.0);
+        let theme = *cx.theme();
+        let size = f64::from(theme.typography.body.size);
+        self.text_size = cx.measure_text(&self.cached_text, size);
         constraints.constrain(Size::new(
-            text_sz.width + self.padding.x_value(),
-            (text_sz.height + self.padding.y_value()).max(32.0),
+            self.text_size.width + f64::from(theme.button.padding_x) * 2.0,
+            (self.text_size.height + f64::from(theme.button.padding_y) * 2.0)
+                .max(f64::from(theme.button.height)),
         ))
+    }
+
+    fn paint_bounds(&self, bounds: Rect) -> Rect {
+        bounds.inflate(RING_ROOM, RING_ROOM)
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
-        let bg = if state.contains(NodeFlags::DISABLED) {
-            theme.colors.disabled_fill
-        } else if state.contains(NodeFlags::PRESSED) || self.held {
-            theme.colors.primary_pressed
-        } else if state.contains(NodeFlags::HOVERED) {
-            theme.colors.primary_hover
+        let held = if self.held {
+            state | NodeFlags::PRESSED
         } else {
-            theme.colors.primary
+            state
         };
-        let rr = RoundedRect::from_rect(bounds, 6.0);
-        cx.fill_rounded_rect(rr, bg);
-        if state.contains(NodeFlags::FOCUS_VISIBLE) {
-            cx.stroke_rounded_rect(
-                RoundedRect::from_rect(bounds.inflate(2.0, 2.0), 8.0),
-                theme.colors.focus_ring,
-                2.0,
-            );
+        let mut style = crate::button::colors(&theme, ButtonVariant::Primary, false, held);
+        if state.contains(NodeFlags::DISABLED) {
+            crate::button::disable(&theme, &mut style);
         }
-        let text_col = if state.contains(NodeFlags::DISABLED) {
-            theme.colors.muted
-        } else {
-            theme.colors.on_primary
-        };
+        crate::button::paint_surface(cx, bounds, &style);
+        if state.contains(NodeFlags::FOCUS_VISIBLE) {
+            crate::chrome::focus_ring(cx, bounds, theme.button.radius);
+        }
         cx.draw_text(
             self.cached_text.clone(),
             Point::new(
-                bounds.x0 + self.padding.x0,
-                bounds.y0 + (bounds.height() - 16.0) * 0.5,
+                bounds.x0 + (bounds.width() - self.text_size.width).max(0.0) * 0.5,
+                bounds.y0 + (bounds.height() - self.text_size.height) * 0.5,
             ),
-            14.0,
-            text_col,
+            f64::from(theme.typography.body.size),
+            style.foreground,
         );
     }
 
@@ -335,14 +331,16 @@ impl Widget for ButtonGroupWidget {
                 total_h = total_h.max(sz.height);
             }
         }
-        constraints.constrain(Size::new(total_w + 4.0, total_h + 4.0))
+        let pad = group_padding(cx.theme()) * 2.0;
+        constraints.constrain(Size::new(total_w + pad, total_h + pad))
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        let pad = group_padding(cx.theme());
         let mut cursor = if self.vertical {
-            bounds.y0 + 2.0
+            bounds.y0 + pad
         } else {
-            bounds.x0 + 2.0
+            bounds.x0 + pad
         };
         for (i, &c) in children.iter().enumerate() {
             let sz = self.child_sizes.get(i).copied().unwrap_or(Size::ZERO);
@@ -350,8 +348,8 @@ impl Widget for ButtonGroupWidget {
                 cx.arrange_child(
                     c,
                     Rect::from_origin_size(
-                        Point::new(bounds.x0 + 2.0, cursor),
-                        Size::new((bounds.width() - 4.0).max(0.0), sz.height),
+                        Point::new(bounds.x0 + pad, cursor),
+                        Size::new((bounds.width() - pad * 2.0).max(0.0), sz.height),
                     ),
                 );
                 cursor += sz.height;
@@ -359,8 +357,8 @@ impl Widget for ButtonGroupWidget {
                 cx.arrange_child(
                     c,
                     Rect::from_origin_size(
-                        Point::new(cursor, bounds.y0 + 2.0),
-                        Size::new(sz.width, (bounds.height() - 4.0).max(0.0)),
+                        Point::new(cursor, bounds.y0 + pad),
+                        Size::new(sz.width, (bounds.height() - pad * 2.0).max(0.0)),
                     ),
                 );
                 cursor += sz.width;
@@ -370,8 +368,17 @@ impl Widget for ButtonGroupWidget {
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = *cx.theme();
-        let rr = RoundedRect::from_rect(bounds, 7.0);
-        cx.fill_rounded_rect(rr, theme.colors.hover);
-        cx.stroke_rounded_rect(rr, theme.colors.field, 1.0);
+        let style = crate::button::ButtonStyle {
+            background: theme.colors.hover,
+            foreground: theme.colors.text,
+            border: Some(theme.colors.field),
+            radius: f64::from(theme.button.radius) + group_padding(&theme),
+        };
+        crate::button::paint_surface(cx, bounds, &style);
     }
+}
+
+/// Space between the group's outline and its buttons.
+fn group_padding(theme: &sagui_core::style::Theme) -> f64 {
+    f64::from(theme.metrics.gap_label) * 0.5
 }

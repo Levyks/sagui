@@ -7,12 +7,16 @@ use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 use std::time::Duration;
 
+/// Width of a bar that was given none.
+const DEFAULT_WIDTH: f64 = 200.0;
+
 pub struct ProgressBar {
     modifiers: sagui_core::tree::Modifiers,
     value: ReactiveProp<f64>,
     max: ReactiveProp<f64>,
     width: ReactiveProp<f64>,
-    height: ReactiveProp<f64>,
+    /// `None` follows the theme.
+    height: Option<ReactiveProp<f64>>,
     indeterminate: ReactiveProp<bool>,
 }
 
@@ -22,8 +26,8 @@ pub fn progress_bar(value: impl IntoReactive<f64>) -> ProgressBar {
         modifiers: Default::default(),
         value: value.into_reactive(),
         max: ReactiveProp::Static(100.0),
-        width: ReactiveProp::Static(200.0),
-        height: ReactiveProp::Static(10.0),
+        width: ReactiveProp::Static(DEFAULT_WIDTH),
+        height: None,
         indeterminate: ReactiveProp::Static(false),
     }
 }
@@ -40,7 +44,7 @@ impl ProgressBar {
     }
 
     pub fn height(mut self, height: impl IntoReactive<f64>) -> Self {
-        self.height = height.into_reactive().map(|height| height.max(0.0));
+        self.height = Some(height.into_reactive().map(|height| height.max(0.0)));
         self
     }
 
@@ -61,7 +65,7 @@ struct ProgressBarWidget {
     cached_value: f64,
     max: f64,
     width: f64,
-    height: f64,
+    height: Option<f64>,
     cached_indeterminate: bool,
     layout_changed: bool,
     phase: f64,
@@ -80,8 +84,8 @@ impl View for ProgressBar {
                     source: self,
                     cached_value: 0.0,
                     max: 100.0,
-                    width: 200.0,
-                    height: 10.0,
+                    width: DEFAULT_WIDTH,
+                    height: None,
                     cached_indeterminate: false,
                     layout_changed: false,
                     phase: 0.0,
@@ -108,8 +112,9 @@ impl Widget for ProgressBarWidget {
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         reactive::track_reads(|| {
             let source = &self.source;
-            self.layout_changed =
-                source.width.update(&mut self.width) | source.height.update(&mut self.height);
+            let height = source.height.as_ref().map(ReactiveProp::eval);
+            self.layout_changed = source.width.update(&mut self.width) | (height != self.height);
+            self.height = height;
             let max_changed = source.max.update(&mut self.max);
             let value = source.value.eval().clamp(0.0, self.max);
             let value = if value.is_nan() { 0.0 } else { value };
@@ -133,11 +138,15 @@ impl Widget for ProgressBarWidget {
 
     fn measure(
         &mut self,
-        _cx: &mut TreeLayoutCx<'_>,
+        cx: &mut TreeLayoutCx<'_>,
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        Size::new(self.width.min(constraints.max.width), self.height)
+        // Three eighths of a checkbox: 6 DIP at the default sizes.
+        let height = self
+            .height
+            .unwrap_or_else(|| f64::from(cx.theme().check.size) * 0.375);
+        Size::new(self.width.min(constraints.max.width), height)
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {

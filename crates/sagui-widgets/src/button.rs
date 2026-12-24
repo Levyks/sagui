@@ -1,16 +1,18 @@
 use crate::label::{IntoTextSource, TextSource};
-use crate::metrics::{CONTROL_FONT_SIZE, CONTROL_PADDING_Y};
 use rustc_hash::FxHashSet;
+use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
-use sagui_core::render::PaintCx;
+use sagui_core::render::{Icon, PaintCx};
+use sagui_core::style::{FontFamily, FontSpec, FontWeight, Theme};
 use sagui_core::tree::{
     Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, ViewExt, Widget,
 };
 use smallvec::SmallVec;
+use std::time::Duration;
 
 pub(crate) type ClickHandler = Box<dyn FnMut(&mut Cx<'_>)>;
 
@@ -24,9 +26,9 @@ pub enum ButtonVariant {
 }
 #[derive(Clone, Copy, Debug)]
 pub struct ButtonStyle {
-    pub background: sagui_core::color::Color,
-    pub foreground: sagui_core::color::Color,
-    pub border: Option<sagui_core::color::Color>,
+    pub background: Color,
+    pub foreground: Color,
+    pub border: Option<Color>,
     pub radius: f64,
 }
 type ButtonPainter = Box<dyn Fn(ButtonStyle, &sagui_core::style::Theme, NodeFlags) -> ButtonStyle>;
@@ -41,10 +43,17 @@ pub struct Button {
     modifiers: sagui_core::tree::Modifiers,
     text: TextSource,
     text_key: Option<Message>,
-    font_size: ReactiveProp<f64>,
-    padding: ReactiveProp<Insets>,
-    corner_radius: ReactiveProp<f64>,
-    theme_radius: bool,
+    /// `None` follows the theme, as do `padding` and `corner_radius`.
+    font_size: Option<ReactiveProp<f64>>,
+    padding: Option<ReactiveProp<Insets>>,
+    corner_radius: Option<ReactiveProp<f64>>,
+    icon: Option<Icon>,
+    trailing_icon: Option<Icon>,
+    /// The text icon of a `UiAction`, drawn before the label.
+    text_icon: Option<String>,
+    shortcut: Option<TextSource>,
+    busy: ReactiveProp<bool>,
+    icon_only: bool,
 
     on_click: Option<ClickHandler>,
 }
@@ -70,15 +79,8 @@ impl IntoButton for sagui_core::command::UiAction {
                 self.invoke();
             });
         button.action = Some(self);
-        if let Some(icon) = self.icon_text() {
-            button = button.content(
-                crate::hstack((
-                    crate::label(icon),
-                    crate::label(move || self.label()).font_size(14),
-                ))
-                .gap(6),
-            );
-        }
+        button.icon = self.vector_icon();
+        button.text_icon = self.icon_text();
         button
     }
 }
@@ -92,13 +94,34 @@ fn plain(text: impl IntoTextSource) -> Button {
         modifiers: Default::default(),
         text: text.into_text_source(),
         text_key: None,
-        font_size: CONTROL_FONT_SIZE.into_reactive(),
-        padding: Insets::new(16.0, CONTROL_PADDING_Y, 16.0, CONTROL_PADDING_Y).into_reactive(),
-        corner_radius: 6.0.into_reactive(),
-        theme_radius: true,
-
+        font_size: None,
+        padding: None,
+        corner_radius: None,
+        icon: None,
+        trailing_icon: None,
+        text_icon: None,
+        shortcut: None,
+        busy: ReactiveProp::Static(false),
+        icon_only: false,
         on_click: None,
     }
+}
+
+/// A square button that shows only `icon`. `name` is required: it is the
+/// accessible name and the tooltip, so nobody has to guess what the icon does.
+///
+/// ```ignore
+/// icon_button(icons::TRASH, "Delete").quiet().on_click(remove)
+/// ```
+pub fn icon_button(icon: Icon, name: impl IntoTextSource) -> Button {
+    let mut button = plain(name);
+    let name = button.text.clone();
+    button
+        .modifiers
+        .push(ViewExt::with_tooltip((), move || name.eval()));
+    button.icon = Some(icon);
+    button.icon_only = true;
+    button
 }
 
 /// Creates a button whose label follows a message in the tree's active locale.
@@ -147,19 +170,43 @@ impl Button {
         self.content = Some(view.boxed());
         self
     }
+    /// An icon before the label, in the theme's icon size.
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self.text_icon = None;
+        self
+    }
+    /// An icon after the label.
+    pub fn trailing_icon(mut self, icon: Icon) -> Self {
+        self.trailing_icon = Some(icon);
+        self
+    }
+    /// A keyboard shortcut shown after the label, such as `"Ctrl S"`, and read
+    /// by assistive technology. It does not bind the key.
+    pub fn shortcut_hint(mut self, hint: impl IntoTextSource) -> Self {
+        self.shortcut = Some(hint.into_text_source());
+        self
+    }
+    /// While `true`, a spinner takes the place of the leading icon (or of the
+    /// label when there is none), the button does not respond and it is reported
+    /// as disabled and busy. Its width does not change.
+    pub fn busy(mut self, busy: impl IntoReactive<bool>) -> Self {
+        self.busy = busy.into_reactive();
+        self
+    }
+
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
-        self.font_size = size.into_reactive();
+        self.font_size = Some(size.into_reactive());
         self
     }
 
     pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
-        self.padding = padding.into_reactive();
+        self.padding = Some(padding.into_reactive());
         self
     }
 
     pub fn corner_radius(mut self, radius: impl IntoReactive<f64>) -> Self {
-        self.theme_radius = false;
-        self.corner_radius = radius.into_reactive();
+        self.corner_radius = Some(radius.into_reactive());
         self
     }
 
@@ -177,11 +224,20 @@ struct ButtonWidget {
     source: Button,
     custom_content: bool,
     text: String,
-    font_size: f64,
-    padding: Insets,
-    corner_radius: f64,
+    shortcut: String,
+    busy: bool,
+    /// Turns of the busy spinner.
+    phase: f64,
+    font_size: Option<f64>,
+    padding: Option<Insets>,
+    corner_radius: Option<f64>,
     layout_changed: bool,
+    /// Sizes of the last layout.
+    content: Size,
     text_size: Size,
+    lead: f64,
+    shortcut_size: Size,
+    trail: f64,
 }
 
 impl Button {
@@ -207,11 +263,18 @@ impl View for Button {
                 source: self,
                 custom_content: !children.is_empty(),
                 text,
-                font_size: CONTROL_FONT_SIZE,
-                padding: Insets::ZERO,
-                corner_radius: 6.0,
+                shortcut: String::new(),
+                busy: false,
+                phase: 0.0,
+                font_size: None,
+                padding: None,
+                corner_radius: None,
                 layout_changed: false,
+                content: Size::ZERO,
                 text_size: Size::ZERO,
+                lead: 0.0,
+                shortcut_size: Size::ZERO,
+                trail: 0.0,
             };
             let id = tree.insert_widget(view, children);
             if let Some(action) = action {
@@ -247,17 +310,41 @@ impl Widget for ButtonWidget {
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         reactive::track_reads(|| {
-            let mut text_changed = false;
+            let mut layout = false;
             if self.source.text_key.is_none() {
                 let text = self.source.text.eval();
-                text_changed = self.text != text;
+                layout |= self.text != text;
                 self.text = text;
             }
-            self.layout_changed = text_changed
-                | self.source.font_size.update(&mut self.font_size)
-                | self.source.padding.update(&mut self.padding);
-            self.layout_changed | self.source.corner_radius.update(&mut self.corner_radius)
+            let shortcut = self
+                .source
+                .shortcut
+                .as_ref()
+                .map(TextSource::eval)
+                .unwrap_or_default();
+            layout |= self.shortcut != shortcut;
+            self.shortcut = shortcut;
+            layout |= update_override(&self.source.font_size, &mut self.font_size);
+            layout |= update_override(&self.source.padding, &mut self.padding);
+            let radius = update_override(&self.source.corner_radius, &mut self.corner_radius);
+            let busy = self.source.busy.update(&mut self.busy);
+            self.layout_changed = layout;
+            layout | radius | busy
         })
+    }
+
+    fn tick(&mut self, now: Duration) -> (bool, bool) {
+        if !self.busy {
+            return (false, false);
+        }
+        let next = crate::progress_ring::spinner_phase(now);
+        let changed = (next - self.phase).abs() > 1e-3;
+        self.phase = next;
+        (changed, true)
+    }
+
+    fn is_child_visible(&self, _index: usize) -> bool {
+        !self.busy
     }
 
     fn measure(
@@ -266,33 +353,68 @@ impl Widget for ButtonWidget {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        self.text_size = cx.measure_text(&self.text, self.font_size);
+        let theme = *cx.theme();
+        let font = self.font();
+        let size = self.size_of_text(&theme);
+        let icon = f64::from(theme.metrics.icon_size);
+        let gap = gap(&theme);
+        let padding = self.insets(&theme);
+        self.text_size = cx.measure_text_styled(&self.text, size, &font);
         // Height from the font's line box (not the label's glyphs) so every button with
-        // the same font has the same height as `text_box` / `combo_box`.
-        self.text_size.height = cx.measure_text("Ag", self.font_size).height;
+        // the same font has the same height.
+        self.text_size.height = cx.measure_text_styled("Ag", size, &font).height;
+        self.lead = match &self.source.text_icon {
+            Some(text) => cx.measure_text_styled(text, size, &font).width,
+            None if self.source.icon.is_some() => icon,
+            None => 0.0,
+        };
+        self.trail = if self.source.trailing_icon.is_some() {
+            icon
+        } else {
+            0.0
+        };
+        self.shortcut_size = if self.shortcut.is_empty() {
+            Size::ZERO
+        } else {
+            cx.measure_text(&self.shortcut, f64::from(theme.typography.caption.size))
+        };
+        let min_height = f64::from(theme.button.height);
         if let Some(&child) = children.first() {
-            self.text_size = cx.measure_child(
+            self.content = cx.measure_child(
                 child,
                 BoxConstraints::loose(Size::new(
-                    (constraints.max.width - self.padding.x_value()).max(0.),
-                    (constraints.max.height - self.padding.y_value()).max(0.),
+                    (constraints.max.width - padding.x_value()).max(0.),
+                    (constraints.max.height - padding.y_value()).max(0.),
                 )),
             );
+        } else if self.source.icon_only {
+            let side = (icon + padding.y_value()).max(min_height);
+            self.content = Size::new(icon, icon);
+            return constraints.constrain(Size::new(side, side));
+        } else {
+            let parts = [
+                self.lead,
+                self.text_size.width,
+                self.shortcut_size.width,
+                self.trail,
+            ];
+            let present = parts.iter().filter(|w| **w > 0.0).count();
+            let width = parts.iter().sum::<f64>() + gap * present.saturating_sub(1) as f64;
+            let height = self.text_size.height;
+            self.content = Size::new(width, height);
         }
         // MewUI contract: a leaf control never reports a desired size larger than the
         // constraints it was offered; painting clips the text to the arranged bounds
         // so the control can never ink outside them.
         constraints.constrain(Size::new(
-            self.text_size.width + self.padding.x_value(),
-            (self.text_size.height + self.padding.y_value())
-                .max(f64::from(cx.theme().button.height)),
+            self.content.width + padding.x_value(),
+            (self.content.height + padding.y_value()).max(min_height),
         ))
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], b: Rect) {
         if let Some(&child) = children.first() {
-            let size = self.text_size;
-            cx.arrange_child(child, Rect::from_center_size(b.center(), size));
+            cx.arrange_child(child, Rect::from_center_size(b.center(), self.content));
         }
     }
     fn child_clip(&self, b: Rect, _: usize) -> Option<sagui_core::tree::ChildClip> {
@@ -301,102 +423,40 @@ impl Widget for ButtonWidget {
     fn hit_test_overlay(&self, b: Rect, p: Point) -> bool {
         b.contains(p)
     }
+    fn paint_bounds(&self, bounds: Rect) -> Rect {
+        // Room for the focus ring, whose width the theme decides.
+        bounds.inflate(RING_ROOM, RING_ROOM)
+    }
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
-        use sagui_core::{color::Color, style::Theme};
-        let theme = cx.theme();
-        let down = state.contains(NodeFlags::PRESSED);
-        let hover = state.contains(NodeFlags::HOVERED);
-        let mut style = ButtonStyle {
-            background: Color::TRANSPARENT,
-            foreground: theme.colors.text,
-            border: None,
-            radius: if self.source.theme_radius {
-                f64::from(theme.button.radius)
-            } else {
-                self.corner_radius
-            },
-        };
-        let accent = if self.source.destructive {
-            theme.colors.danger
+        let theme = *cx.theme();
+        let state = if self.busy {
+            state | NodeFlags::DISABLED
         } else {
-            theme.colors.accent_ink
+            state
         };
-        match self.source.variant {
-            ButtonVariant::Primary => {
-                style.background = if self.source.destructive {
-                    theme.colors.danger
-                } else if down {
-                    theme.colors.primary_pressed
-                } else if hover {
-                    theme.colors.primary_hover
-                } else {
-                    theme.colors.primary
-                };
-                style.foreground = if self.source.destructive {
-                    Theme::foreground_on(theme.colors.danger)
-                } else {
-                    theme.colors.on_primary
-                };
-            }
-            ButtonVariant::Secondary | ButtonVariant::Quiet => {
-                if self.source.variant == ButtonVariant::Secondary {
-                    style.border = Some(theme.colors.field);
-                    style.background = theme.colors.surface;
-                }
-                if down {
-                    style.background = theme.colors.field;
-                } else if hover {
-                    style.background = theme.colors.hover;
-                }
-                if self.source.destructive {
-                    style.foreground = accent;
-                }
-            }
-            ButtonVariant::Link => style.foreground = accent,
-        }
+        let radius = self
+            .corner_radius
+            .unwrap_or_else(|| f64::from(theme.button.radius));
+        let mut style = colors(&theme, self.source.variant, self.source.destructive, state);
+        style.radius = radius;
         if let Some(custom) = &self.source.style {
-            style = custom(style, theme, state);
+            style = custom(style, &theme, state);
         }
         if state.contains(NodeFlags::DISABLED) {
-            style.foreground = theme.colors.muted;
-            style.border = None;
-            if style.background.a != 0 {
-                style.background = theme.colors.disabled_fill;
-            }
+            disable(&theme, &mut style);
         }
-        let rounded = RoundedRect::from_rect(bounds, style.radius);
-        if style.background.a > 0 {
-            cx.fill_rounded_rect(rounded, style.background);
-        }
-        if let Some(stroke) = style.border {
-            cx.stroke_rounded_rect(rounded, stroke, 1.);
-        }
+        paint_surface(cx, bounds, &style);
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
-            let focus_rect =
-                RoundedRect::from_rect(bounds.inflate(2.0, 2.0), self.corner_radius + 2.0);
-            cx.stroke_rounded_rect(focus_rect, theme.colors.focus_ring, 2.0);
+            crate::chrome::focus_ring(cx, bounds, style.radius as f32);
         }
-
-        if self.custom_content {
-            return;
-        }
-        // When arranged narrower than the text desires, clip so the control never
-        // inks outside its own rect (paint/hit-test agreement — only what is visible
-        // is clickable). The clip is conditional to avoid command bloat when text fits.
-        let paint_text = |cx: &mut PaintCx<'_>| {
-            let text_x = bounds.x0 + (bounds.width() - self.text_size.width).max(0.0) * 0.5;
-            let text_y = bounds.y0 + (bounds.height() - self.text_size.height).max(0.0) * 0.5;
-            cx.draw_text(
-                self.text.clone(),
-                Point::new(text_x, text_y),
-                self.font_size,
-                style.foreground,
-            );
-        };
-        if self.text_size.width > bounds.width() || self.text_size.height > bounds.height() {
-            cx.with_clip(bounds, paint_text);
+        // When arranged narrower than the content, clip so the control never inks
+        // outside its own rect. The clip is conditional to avoid command bloat.
+        if self.content.width > bounds.width() || self.content.height > bounds.height() {
+            cx.with_clip(bounds, |cx| {
+                self.paint_content(cx, bounds, style.foreground, state)
+            });
         } else {
-            paint_text(cx);
+            self.paint_content(cx, bounds, style.foreground, state);
         }
     }
 
@@ -421,20 +481,14 @@ impl Widget for ButtonWidget {
                 button: MouseButton::Left,
                 ..
             } if bounds.contains(pos) => {
-                if let Some(handler) = &mut self.source.on_click {
-                    handler(cx);
-                }
-                cx.request_paint();
+                self.activate(cx);
                 Propagation::Stop
             }
             Event::KeyDown {
                 key: Key::Enter | Key::Space,
                 ..
             } if state.contains(NodeFlags::FOCUSED) => {
-                if let Some(handler) = &mut self.source.on_click {
-                    handler(cx);
-                }
-                cx.request_paint();
+                self.activate(cx);
                 Propagation::Stop
             }
             _ => Propagation::Continue,
@@ -449,7 +503,15 @@ impl Widget for ButtonWidget {
     ) -> Option<sagui_core::accesskit::Node> {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Button);
         node.set_label(self.text.clone());
-        node.add_action(sagui_core::accesskit::Action::Click);
+        if !self.shortcut.is_empty() {
+            node.set_keyboard_shortcut(self.shortcut.clone());
+        }
+        if self.busy {
+            node.set_busy();
+            node.set_disabled();
+        } else {
+            node.add_action(sagui_core::accesskit::Action::Click);
+        }
         Some(node)
     }
 
@@ -465,10 +527,224 @@ impl Widget for ButtonWidget {
             return;
         }
         if req.action == sagui_core::accesskit::Action::Click {
-            if let Some(handler) = &mut self.source.on_click {
-                handler(cx);
-            }
-            cx.request_paint();
+            self.activate(cx);
         }
+    }
+}
+
+impl ButtonWidget {
+    fn activate(&mut self, cx: &mut Cx<'_>) {
+        if self.busy {
+            return;
+        }
+        if let Some(handler) = &mut self.source.on_click {
+            handler(cx);
+        }
+        cx.request_paint();
+    }
+
+    /// The main button is set in the semibold face.
+    fn font(&self) -> FontSpec {
+        let weight = if self.source.variant == ButtonVariant::Primary {
+            FontWeight::Semibold
+        } else {
+            FontWeight::Normal
+        };
+        FontSpec::new(FontFamily::System, weight)
+    }
+    fn size_of_text(&self, theme: &Theme) -> f64 {
+        self.font_size
+            .unwrap_or_else(|| f64::from(theme.typography.body.size))
+    }
+    fn insets(&self, theme: &Theme) -> Insets {
+        self.padding.unwrap_or_else(|| {
+            let (x, y) = (theme.button.padding_x.into(), theme.button.padding_y.into());
+            Insets::new(x, y, x, y)
+        })
+    }
+
+    fn paint_content(&self, cx: &mut PaintCx<'_>, bounds: Rect, ink: Color, state: NodeFlags) {
+        let theme = *cx.theme();
+        let icon = f64::from(theme.metrics.icon_size);
+        let gap = gap(&theme);
+        let center = bounds.center();
+        let square = |x: f64| {
+            let y = center.y - icon * 0.5;
+            Rect::new(x, y, x + icon, y + icon)
+        };
+        let spin = |cx: &mut PaintCx<'_>, at: Point| {
+            crate::progress_ring::spinner(cx, at, icon * 0.5, self.phase, ink);
+        };
+        if self.custom_content {
+            if self.busy {
+                spin(cx, center);
+            }
+            return;
+        }
+        if self.source.icon_only {
+            match self.source.icon {
+                _ if self.busy => spin(cx, center),
+                Some(glyph) => cx.draw_icon(glyph, square(center.x - icon * 0.5), ink),
+                None => {}
+            }
+            return;
+        }
+        let mut x = bounds.x0 + (bounds.width() - self.content.width).max(0.0) * 0.5;
+        let text_y = bounds.y0 + (bounds.height() - self.text_size.height).max(0.0) * 0.5;
+        let size = self.size_of_text(&theme);
+        if self.lead > 0.0 {
+            match (&self.source.text_icon, self.source.icon) {
+                _ if self.busy => spin(cx, Point::new(x + self.lead * 0.5, center.y)),
+                (Some(text), _) => {
+                    cx.draw_text_styled(text.clone(), Point::new(x, text_y), size, self.font(), ink)
+                }
+                (None, Some(glyph)) => cx.draw_icon(glyph, square(x), ink),
+                (None, None) => {}
+            }
+            x += self.lead + gap;
+        }
+        if self.text_size.width > 0.0 {
+            if self.busy && self.lead == 0.0 {
+                spin(cx, Point::new(x + self.text_size.width * 0.5, center.y));
+            } else {
+                cx.draw_text_styled(
+                    self.text.clone(),
+                    Point::new(x, text_y),
+                    size,
+                    self.font(),
+                    ink,
+                );
+            }
+            x += self.text_size.width + gap;
+        }
+        if self.shortcut_size.width > 0.0 {
+            let hint = if state.contains(NodeFlags::DISABLED) {
+                ink
+            } else {
+                ink.with_alpha(SHORTCUT_ALPHA)
+            };
+            cx.draw_text(
+                self.shortcut.clone(),
+                Point::new(x, center.y - self.shortcut_size.height * 0.5),
+                f64::from(theme.typography.caption.size),
+                hint,
+            );
+            x += self.shortcut_size.width + gap;
+        }
+        if let Some(glyph) = self.source.trailing_icon {
+            cx.draw_icon(glyph, square(x), ink);
+        }
+    }
+}
+
+const SHORTCUT_ALPHA: u8 = 190;
+/// Damage room around a button, enough for any reasonable focus ring.
+pub(crate) const RING_ROOM: f64 = 6.0;
+
+/// Space between an icon, the label and the shortcut.
+pub(crate) fn gap(theme: &Theme) -> f64 {
+    f64::from(theme.metrics.gap_label) * 2.0
+}
+
+/// Takes a new value of an override into `cached`, reporting whether it changed.
+fn update_override<T: Clone + PartialEq>(
+    source: &Option<ReactiveProp<T>>,
+    cached: &mut Option<T>,
+) -> bool {
+    let next = source.as_ref().map(ReactiveProp::eval);
+    let changed = next != *cached;
+    *cached = next;
+    changed
+}
+
+/// The colours of every button-like control at rest, under the pointer and
+/// pressed. Disabled colours come from [`disable`].
+pub(crate) fn colors(
+    theme: &Theme,
+    variant: ButtonVariant,
+    destructive: bool,
+    state: NodeFlags,
+) -> ButtonStyle {
+    let c = theme.colors;
+    let down = state.contains(NodeFlags::PRESSED);
+    let hover = state.contains(NodeFlags::HOVERED);
+    let mut style = ButtonStyle {
+        background: Color::TRANSPARENT,
+        foreground: c.text,
+        border: None,
+        radius: theme.button.radius.into(),
+    };
+    let accent = if destructive { c.danger } else { c.accent_ink };
+    match variant {
+        ButtonVariant::Primary if destructive => {
+            let ink = Theme::foreground_on(c.danger);
+            style.foreground = ink;
+            // Move away from the ink so the label stays readable.
+            let away = if ink == Color::WHITE {
+                Color::BLACK
+            } else {
+                Color::WHITE
+            };
+            style.background = match () {
+                () if down => mix(c.danger, away, 16),
+                () if hover => mix(c.danger, away, 8),
+                () => c.danger,
+            };
+        }
+        ButtonVariant::Primary => {
+            style.foreground = c.on_primary;
+            style.background = match () {
+                () if down => c.primary_pressed,
+                () if hover => c.primary_hover,
+                () => c.primary,
+            };
+        }
+        ButtonVariant::Secondary | ButtonVariant::Quiet => {
+            if variant == ButtonVariant::Secondary {
+                style.border = Some(c.field);
+                style.background = c.surface;
+            }
+            if down {
+                style.background = c.pressed;
+            } else if hover {
+                style.background = c.hover;
+            }
+            if destructive {
+                style.foreground = accent;
+            }
+        }
+        ButtonVariant::Link => style.foreground = accent,
+    }
+    style
+}
+
+/// `percent` of `toward` over `color`.
+fn mix(color: Color, toward: Color, percent: u16) -> Color {
+    let channel =
+        |a: u8, b: u8| ((u16::from(a) * (100 - percent) + u16::from(b) * percent) / 100) as u8;
+    Color::rgb(
+        channel(color.r, toward.r),
+        channel(color.g, toward.g),
+        channel(color.b, toward.b),
+    )
+}
+
+/// Greys out a style. An outlined button keeps a faint outline.
+pub(crate) fn disable(theme: &Theme, style: &mut ButtonStyle) {
+    style.foreground = theme.colors.disabled_text;
+    if style.border.is_some() {
+        style.border = Some(theme.colors.hairline);
+    } else if style.background.a != 0 {
+        style.background = theme.colors.disabled_fill;
+    }
+}
+
+pub(crate) fn paint_surface(cx: &mut PaintCx<'_>, bounds: Rect, style: &ButtonStyle) {
+    let shape = RoundedRect::from_rect(bounds, style.radius);
+    if style.background.a > 0 {
+        cx.fill_rounded_rect(shape, style.background);
+    }
+    if let Some(stroke) = style.border {
+        cx.stroke_rounded_rect(shape, stroke, 1.);
     }
 }
