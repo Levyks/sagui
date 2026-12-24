@@ -1,17 +1,15 @@
 use super::*;
-
 use sagui_core::{
     geometry::{BoxConstraints, Point, Rect, Size},
     id::{NodeId, SignalId},
     platform::UiDispatcher,
-    reactive::FxHashSet,
+    reactive::{Bind, FxHashSet},
     render::{PaintCx, RenderCommand, RenderList},
     tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget},
 };
-
 use std::{
     cell::Cell,
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -258,6 +256,30 @@ fn a_one_item_update_neither_rekeys_nor_resorts() {
 }
 
 #[test]
+fn value_sorting_recomputes_values_but_only_resorts_when_one_differs() {
+    let mut host = Host::new();
+    let model = signal(items(&["c", "a", "b"]));
+    let calls = Rc::new(Cell::new(0));
+    let engine = engine(&mut host, model);
+    engine.set_sort(vec![sorter("name", false, by_name(&calls))]);
+    assert_eq!(names(&engine), ["a", "b", "c"]);
+    engine.take_changes();
+    calls.set(0);
+    let before = engine.revision();
+    model.update(|_| {});
+    assert!(engine.revision() > before, "content may have changed");
+    assert_eq!(calls.get(), 3);
+    assert!(!engine.take_changes().moved);
+    // Selecting, or anything else outside the engine, costs it nothing.
+    calls.set(0);
+    let chosen = signal(None::<u32>);
+    Selector::new(Selection::Single(chosen.bind())).set_only(2);
+    host.run();
+    let _ = names(&engine);
+    assert_eq!(calls.get(), 0);
+}
+
+#[test]
 fn changes_list_new_and_gone_keys() {
     let mut host = Host::new();
     let model = signal(items(&["a", "b", "c"]));
@@ -312,6 +334,108 @@ fn groups_gather_rows_in_order_of_first_appearance() {
             .collect::<Vec<_>>()
     });
     assert_eq!(groups, [(0, "b".to_owned()), (2, "a".to_owned())]);
+}
+
+#[test]
+fn ranges_follow_screen_order_and_skip_disabled_rows() {
+    let mut host = Host::new();
+    let engine = engine(&mut host, signal(items(&["d", "c", "b", "a"])));
+    engine.set_sort(vec![sorter("name", false, by_name(&Rc::default()))]);
+    engine.set_disabled(Some(Rc::new(|i: &Item| i.name == "b")));
+    let set = signal(HashSet::new());
+    let mut selector = Selector::new(Selection::Set(set.bind()));
+    // On screen: a(4) b(3) c(2) d(1).
+    engine.with(|rows| selector.choose(&rows, 0, false, false));
+    engine.with(|rows| selector.choose(&rows, 2, false, true));
+    assert_eq!(set.get(), HashSet::from([4, 2]));
+    // The anchor stays, so another Shift click replaces the range.
+    engine.with(|rows| selector.choose(&rows, 3, false, true));
+    assert_eq!(set.get(), HashSet::from([4, 2, 1]));
+    engine.with(|rows| selector.choose(&rows, 2, true, false));
+    assert_eq!(set.get(), HashSet::from([4, 1]));
+    engine.with(|rows| selector.choose(&rows, 1, false, false));
+    assert_eq!(set.get(), HashSet::from([4, 1]), "disabled");
+    engine.with(|rows| selector.choose(&rows, 3, false, false));
+    assert_eq!(set.get(), HashSet::from([1]));
+    // Ctrl+Shift adds the range to what is there.
+    engine.with(|rows| selector.choose(&rows, 0, true, false));
+    engine.with(|rows| selector.choose(&rows, 2, true, true));
+    assert_eq!(set.get(), HashSet::from([4, 2, 1]));
+    selector.clear();
+    engine.with(|rows| selector.select_all(&rows));
+    assert_eq!(set.get(), HashSet::from([4, 2, 1]));
+}
+
+#[test]
+fn ordered_selection_keeps_the_order_of_choosing_up_to_a_maximum() {
+    let mut host = Host::new();
+    let engine = engine(&mut host, signal(items(&["a", "b", "c", "d"])));
+    let chosen = signal(Vec::new());
+    let mut selector = Selector::new(Selection::Ordered(chosen.bind()));
+    selector.max = 3;
+    for row in [2, 0, 3, 1] {
+        engine.with(|rows| selector.choose(&rows, row, true, false));
+    }
+    assert_eq!(chosen.get(), [3, 1, 4], "full");
+    engine.with(|rows| selector.choose(&rows, 0, true, false));
+    assert_eq!(chosen.get(), [3, 4]);
+    selector.clear();
+    engine.with(|rows| selector.select_all(&rows));
+    assert_eq!(chosen.get(), [1, 2, 3]);
+}
+
+#[test]
+fn pruning_drops_deleted_keys_but_not_filtered_ones() {
+    let mut host = Host::new();
+    let model = signal(items(&["a", "b", "c"]));
+    let engine = engine(&mut host, model);
+    let single = signal(Some(1u32));
+    let set = signal(HashSet::from([1, 2, 3]));
+    let one = Selector::new(Selection::Single(single.bind()));
+    let many = Selector::new(Selection::Set(set.bind()));
+    engine.set_filter(Some(Rc::new(|i: &Item| i.name != "a")));
+    engine.prune(&one);
+    engine.prune(&many);
+    assert_eq!((single.get(), set.get().len()), (Some(1), 3));
+    model.update(|m| {
+        m.remove(0);
+    });
+    engine.prune(&one);
+    engine.prune(&many);
+    assert_eq!((single.get(), set.get()), (None, HashSet::from([2, 3])));
+}
+
+#[test]
+fn keys_skip_disabled_rows_and_stop_at_the_ends() {
+    let enabled = |row: usize| ![0, 3, 4, 9].contains(&row);
+    let go = |from, by| step(from, by, 3, 10, enabled);
+    assert_eq!(go(None, Move::Down), Some(1));
+    assert_eq!(go(None, Move::Home), Some(1));
+    assert_eq!(go(None, Move::End), Some(8));
+    assert_eq!(go(Some(2), Move::Down), Some(5));
+    assert_eq!(go(Some(5), Move::Up), Some(2));
+    assert_eq!(go(Some(1), Move::Up), Some(1));
+    assert_eq!(go(Some(8), Move::Down), Some(8));
+    assert_eq!(go(Some(1), Move::PageDown), Some(5));
+    assert_eq!(go(Some(8), Move::PageUp), Some(5));
+    assert_eq!(step(None, Move::Down, 3, 0, |_| true), None);
+    assert_eq!(step(None, Move::Down, 3, 4, |_| false), None);
+}
+
+#[test]
+fn typing_jumps_to_labels_and_forgets_after_a_pause() {
+    let mut host = Host::new();
+    let search = host.mount(TypeAhead::new);
+    let labels = ["Apple", "banana", "Avocado", "Blueberry"];
+    let label = |row: usize| Some(labels[row].to_owned());
+    assert_eq!(search.push('a', None, 4, label), Some(0));
+    // The same letter again moves to the next match.
+    assert_eq!(search.push('A', Some(0), 4, label), Some(2));
+    host.advance(1000);
+    assert_eq!(search.push('b', Some(2), 4, label), Some(3));
+    assert_eq!(search.push('l', Some(3), 4, label), Some(3));
+    host.advance(1000);
+    assert_eq!(search.push('b', Some(0), 4, label), Some(1));
 }
 
 /// A remote source that keeps every request for the test to answer.
@@ -497,6 +621,33 @@ fn typing_is_debounced_and_older_answers_lose() {
     engine.set_text("a");
     host.run();
     assert_eq!((engine.status(), names(&engine).len()), (Status::Idle, 0));
+}
+
+#[test]
+fn sorting_asks_the_server_again_and_never_sorts_locally() {
+    let mut host = Host::new();
+    let server = Server::default();
+    let engine = engine(&mut host, server.source());
+    engine.set_filter(Some(Rc::new(|_: &Item| false)));
+    server.take().1.page(items(&["b", "a"]), false);
+    host.run();
+    engine.set_sort(vec![sorter("name", false, by_name(&Rc::default()))]);
+    host.run();
+    let (query, reply) = server.take();
+    assert_eq!(
+        query.sort,
+        [Sort {
+            column: "name".into(),
+            descending: false
+        }]
+    );
+    assert_eq!(names(&engine), ["b", "a"], "not sorted or filtered here");
+    let chosen = signal(Some(99u32));
+    engine.prune(&Selector::new(Selection::Single(chosen.bind())));
+    assert_eq!(chosen.get(), Some(99), "a remote source never prunes");
+    reply.page(items(&["z", "y"]), false);
+    host.run();
+    assert_eq!(names(&engine), ["z", "y"]);
 }
 
 #[test]

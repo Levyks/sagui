@@ -1,21 +1,25 @@
-//! The one implementation of keyed items, visible order, filtering, sorting
-//! and loading behind the data widgets.
+//! The one implementation of keyed items, visible order, filtering, sorting,
+//! selection and navigation behind the data widgets.
 //!
 //! Three memos keep the work proportional to what changed: keys follow the
 //! source, sorting follows keys and sort values, and the visible rows follow
 //! both plus the filter. Selecting an item touches none of them.
 
 mod diff;
+mod navigation;
 mod order;
 mod remote;
+mod selection;
 mod source;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use diff::Changed;
+pub(crate) use navigation::{Move, TypeAhead, step};
 pub(crate) use order::{SortBy, SortValue, Sorter};
 pub(crate) use remote::Status;
 pub use remote::{Query, Remote, Reply, Sort, remote};
+pub(crate) use selection::{Selection, Selector};
 pub use source::IntoSource;
 
 use diff::Keys;
@@ -190,6 +194,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
                 core: &core,
                 local: None,
             }),
+        }
+    }
+
+    /// Drops selected keys that were deleted from a local source. A remote source
+    /// never prunes, and a widget that keeps missing keys does not call this.
+    pub fn prune(&self, selector: &Selector<K>) {
+        if !self.is_remote() {
+            self.with(|rows| selector.prune(&rows));
         }
     }
 
