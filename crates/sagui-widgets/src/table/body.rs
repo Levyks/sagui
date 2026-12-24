@@ -62,7 +62,12 @@ fn row_line(table: &Inner, cx: &mut PaintCx<'_>, shown: &Shown, row: usize, stat
     let (c, look) = (theme.colors, table.core.look);
     let core = &table.core;
     let focused = state.contains(NodeFlags::FOCUSED);
-    let area = Rect::new(core.body.x0, shown.y0 + 1., core.body.x1, shown.y1 - 1.);
+    let area = Rect::new(
+        core.body.x0,
+        shown.y0 + 1.,
+        core.rows_end(theme),
+        shown.y1 - 1.,
+    );
     let selected = table.model.selected(row);
     let enabled = table.model.enabled(row);
     let hovered = enabled && core.hover == Hover::Line(shown.line);
@@ -190,7 +195,12 @@ fn group_line(table: &Inner, cx: &mut PaintCx<'_>, shown: &Shown, group: usize, 
     let theme = cx.theme();
     let (c, core) = (theme.colors, &table.core);
     let look = core.look;
-    let area = Rect::new(core.body.x0, shown.y0 + 1., core.body.x1, shown.y1 - 1.);
+    let area = Rect::new(
+        core.body.x0,
+        shown.y0 + 1.,
+        core.rows_end(theme),
+        shown.y1 - 1.,
+    );
     let name = &core.groups[group].1;
     let current = matches!(&core.cursor, Some(At::Group(g)) if g == name);
     let focused = state.contains(NodeFlags::FOCUSED);

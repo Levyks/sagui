@@ -831,15 +831,8 @@ impl Look for RadioLook {
         let mut size = Size::ZERO;
         for (text, label) in self.text_sizes.iter().zip(&state.labels) {
             let width = d + f64::from(theme.check.gap) + text.width;
-            let content = text.height.max(d);
-            let height = if self.horizontal {
-                // Side by side they are a row like a single radio's.
-                crate::chrome::labelled_height(&theme, content, label)
-            } else {
-                // Stacked rows are as tall as menu rows (24, 28 or 44 DIPs by
-                // density) and touch, which gives the circles air between them.
-                crate::chrome::choice_height(&theme, content).max(theme.floating.row_height.into())
-            };
+            // Stacked or side by side, a row is like a single radio's.
+            let height = crate::chrome::labelled_height(&theme, text.height.max(d), label);
             let item = Rect::new(x, y, x + width, y + height);
             self.items.push(item);
             size = Size::new(size.width.max(item.x1), size.height.max(item.y1));

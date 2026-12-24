@@ -404,6 +404,15 @@ impl ListPane {
             self.rows.header = self.rows.header.max(target);
         }
         self.rows.padding = f64::from(theme.row.padding_x);
+        // A dropdown that is part of a larger surface has a viewport reaching
+        // half a unit past that surface's content, so that the thumb ends where
+        // the content does; rows that all fit end there too.
+        let fitting = if self.style.bare {
+            f64::from(theme.metrics.gap_label) * 0.5
+        } else {
+            0.
+        };
+        self.rows.gutter = (crate::chrome::scrollbar_gutter(theme), fitting);
         self.rows.lead = if self.model.checks() {
             Self::check_room(theme)
         } else {
@@ -434,19 +443,6 @@ impl ListPane {
         }
     }
 
-    /// Where a row is painted. In a dropdown that is part of a larger surface the
-    /// viewport reaches half a unit past that surface's content, so that the thumb
-    /// ends where the content does; rows end there too, or clear of the thumb.
-    fn row_rect(&self, theme: &Theme, row: usize) -> Rect {
-        let mut rect = self.rows.item_rect(row);
-        if self.style.bare {
-            let unit = f64::from(theme.metrics.gap_label);
-            let scrolls = self.rows.content() > self.rows.viewport.height() + 0.5;
-            rect.x1 -= unit * if scrolls { 2.5 } else { 0.5 };
-        }
-        rect
-    }
-
     fn fit_text(&mut self, cx: &mut TreeLayoutCx<'_>) {
         let theme = *cx.theme();
         let size = f64::from(theme.typography.body.size);
@@ -464,7 +460,7 @@ impl ListPane {
                 continue;
             };
             let trail = self.model.trail(cx, row);
-            let width = (self.row_rect(&theme, row).width() - 2. * padding - lead - trail).max(0.);
+            let width = (self.rows.item_rect(row).width() - 2. * padding - lead - trail).max(0.);
             let id = self.model.id(row);
             let mut fitted = match previous.remove(&id) {
                 Some(fitted) if fitted.width == width && fitted.full == full => fitted,
@@ -1096,7 +1092,7 @@ impl Widget for ListPane {
         if !fold.is_some_and(|fold| fold.paint_rows(self, cx, state, ring, cursor)) {
             cx.with_clip(self.rows.clip(), |cx| {
                 for row in self.rows.realized.clone() {
-                    let rect = self.row_rect(&theme, row);
+                    let rect = self.rows.item_rect(row);
                     self.paint_row(cx, row, rect, ring, cursor, state);
                 }
             });

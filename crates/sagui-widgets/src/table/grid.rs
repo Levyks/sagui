@@ -309,6 +309,15 @@ impl Core {
         self.lines.total()
     }
 
+    /// The right edge of a row's fill: before the thumb while the rows scroll.
+    pub fn rows_end(&self, theme: &sagui_core::style::Theme) -> f64 {
+        if self.height_of_content() > self.body.height() {
+            self.body.x1 - crate::chrome::scrollbar_gutter(theme)
+        } else {
+            self.body.x1
+        }
+    }
+
     /// The body with the horizontal scrollbar's strip, which is its track.
     pub fn with_bar(&self) -> Rect {
         let body = self.body;

@@ -320,7 +320,7 @@ fn choices() -> impl View {
                     .accessible_label("Report"),
                 radio_button("Never", 4, pick),
             ]
-            // Its row is already a little taller than the group's.
+            // The single one follows the group at the same pitch.
             .gap(0)
         ),
         section(

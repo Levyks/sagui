@@ -231,6 +231,12 @@ pub(crate) fn labelled_height(theme: &Theme, content: f64, label: &str) -> f64 {
     }
 }
 
+/// How much room rows leave at the right of a view that scrolls, so that their
+/// fill and contents end before the thumb, also when it widens under the pointer.
+pub(crate) fn scrollbar_gutter(theme: &Theme) -> f64 {
+    f64::from(theme.metrics.gap_label) * 2.5
+}
+
 /// Height of a slider, or of a mark without a label, whose content is `content`
 /// tall. Only the touch density grows them, to a finger-sized target.
 pub(crate) fn choice_height(theme: &Theme, content: f64) -> f64 {
