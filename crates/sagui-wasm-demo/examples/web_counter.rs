@@ -25,10 +25,14 @@ fn counter() -> impl View {
 }
 
 /// `font` may be empty: the software renderer then has no font to draw with.
+/// `mount` names the element that takes the canvas, `sagui-root` if not given.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
-pub fn start(font: &[u8]) {
+pub fn start(font: &[u8], mount: Option<String>) {
     let mut app = App::new().title("Counter").size(360.0, 200.0);
+    if let Some(id) = mount {
+        app = app.mount_id(id);
+    }
     if !font.is_empty() {
         app = app.font_bytes(std::sync::Arc::<[u8]>::from(font));
     }

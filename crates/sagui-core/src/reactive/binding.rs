@@ -94,9 +94,26 @@ impl<T: 'static> Bind<T> for RwSignal<T> {
 }
 impl<S: 'static, T: Clone + PartialEq + 'static> Bind<T> for SignalSlice<S, T> {
     fn bind(self) -> Binding<T> {
-        // Filter writes to siblings. Only the projected value is cloned.
-        let value = Memo::new(move || self.get());
-        Binding::new(move || value.get(), move |new| self.set(new))
+        // Only these two closures name the struct. Boxed here, the memo and the
+        // adapter are built once for each field type, not for each struct.
+        projected(
+            Box::new(move || self.get()),
+            Rc::new(move |new| self.set_field(new)),
+        )
+    }
+}
+fn projected<T: Clone + PartialEq + 'static>(
+    get: Box<dyn Fn() -> T>,
+    set: Rc<dyn Fn(T)>,
+) -> Binding<T> {
+    // Filter writes to siblings. Only the projected value is cloned.
+    let value = Memo::new(get);
+    Binding {
+        source: Source::Adapter {
+            get: Rc::new(move || value.get()),
+            set,
+        },
+        error: None,
     }
 }
 impl<T: Clone + 'static> Bind<T> for &ValidatedSignal<T> {

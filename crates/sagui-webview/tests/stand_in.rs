@@ -257,3 +257,20 @@ fn a_dialog_hides_the_page_and_a_removed_view_is_dropped() {
     ui.run_until_idle();
     assert!(pages.page(0).dropped);
 }
+
+/// Without the stand-in, a headless tree has no window for an engine to be in.
+#[test]
+fn where_there_is_no_engine_a_web_address_is_offered_to_the_browser() {
+    let mut ui = app(|| web_view("https://example.com/").frame_height(200));
+    ui.run_until_idle();
+    ui.by_text("Open in browser").expect_visible();
+    ui.by_text("Retry").expect_count(0);
+}
+
+#[test]
+fn where_there_is_no_engine_markup_is_not_offered_to_the_browser() {
+    let mut ui = app(|| web_view("").html("<p>here</p>").frame_height(200));
+    ui.run_until_idle();
+    ui.by_text("Open in browser").expect_count(0);
+    ui.by_text("Retry").expect_visible();
+}

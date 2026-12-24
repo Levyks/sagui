@@ -140,6 +140,14 @@ impl App {
         self
     }
 
+    /// In the browser, appends the canvas to the element with this id instead of
+    /// `sagui-root`. The page body takes it if there is no such element. Ignored
+    /// elsewhere.
+    pub fn mount_id(mut self, id: impl Into<String>) -> Self {
+        self.config.mount_id = Some(id.into());
+        self
+    }
+
     /// Loads custom TTF/OTF font bytes as the default font (works on desktop `sw`/`wgpu` and WASM).
     pub fn font_bytes(mut self, bytes: impl Into<std::sync::Arc<[u8]>>) -> Self {
         self.config.font_bytes = Some(bytes.into());
