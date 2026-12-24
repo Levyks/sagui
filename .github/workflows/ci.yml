@@ -113,6 +113,7 @@ jobs:
           cargo check -p sagui --features locale-pt-br,locale-es-es,locale-zh-cn,locale-de-de,locale-fr-fr,locale-ja-jp,devtools,dialogs --examples
           cargo test -p sagui --features headless,derive,pixels,locale-pt-br --tests
           cargo test -p sagui --features headless --example form --example data_table --example permissions --example counter
+          cargo test -p sagui --features icons,headless,pixels --example orders
       - name: Software renderer and downstream consumer
         run: |
           cargo test -p sagui-sw
