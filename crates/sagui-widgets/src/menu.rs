@@ -725,7 +725,7 @@ impl PopupMenuWidget {
         let theme = cx.theme();
         let (c, look) = (theme.colors, self.look);
         if row.active && row.enabled {
-            cx.fill_rounded_rect(chrome::rounded(rect, theme.floating.row_radius), c.pressed);
+            cx.fill_rounded_rect(chrome::rounded(rect, theme.floating.row_radius), c.hover);
         }
         let (ink, quiet) = match () {
             () if !row.enabled => (c.disabled_text, c.disabled_text),
