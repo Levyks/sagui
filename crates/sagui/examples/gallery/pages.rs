@@ -884,6 +884,7 @@ fn sample_image() -> ImageData {
 }
 
 fn drawing() -> impl View {
+    let inspect = signal(false);
     let roles = col![
         section(
             "Text roles",
@@ -1006,6 +1007,20 @@ fn drawing() -> impl View {
                     cx.fill_circle(Point::new(area.x1, area.y0), 4.0, colour);
                 }),
             ]
+        ),
+        section(
+            "Developer overlay",
+            col![
+                toggle_switch("Show it", inspect),
+                dev_tools_overlay(
+                    inspect,
+                    card(text("Frame rate and widget count, over its content.").muted())
+                        .padding(Insets::uniform(12.0)),
+                )
+                .height(56.0),
+            ]
+            .gap(8)
+            .stretch()
         ),
     ]
     .gap(16)
