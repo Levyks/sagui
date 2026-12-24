@@ -44,10 +44,21 @@ enum Content {
     View(BuildView),
 }
 
-/// Shows the card of a tooltip. Held by each [`Tooltip`], so that an application
-/// that never makes one does not carry the card and the popup placement.
-type OpenCard =
-    fn(&mut UiTree, Option<NodeId>, NodeId, Content, TooltipPlacement, Point) -> PopupHandle;
+/// The waiting, showing and hiding. The tree only reaches them through a
+/// [`Tooltip`], so an application that never makes one does not carry them.
+struct Driver {
+    start: fn(&mut UiTree, Duration),
+    hide: fn(&mut UiTree),
+    check: fn(&mut UiTree),
+    open_due: fn(&mut UiTree),
+}
+
+static DRIVER: Driver = Driver {
+    start: UiTree::start_tooltip,
+    hide: UiTree::close_tooltip,
+    check: UiTree::drop_lost_tooltip,
+    open_due: UiTree::open_due_card,
+};
 
 /// What a node shows while the pointer rests on it. It takes no input.
 #[derive(Clone)]
@@ -55,7 +66,7 @@ pub struct Tooltip {
     content: Content,
     placement: TooltipPlacement,
     delay: Duration,
-    open: OpenCard,
+    driver: &'static Driver,
 }
 
 impl Tooltip {
@@ -64,7 +75,7 @@ impl Tooltip {
             content,
             placement: TooltipPlacement::default(),
             delay: DELAY,
-            open: open_card,
+            driver: &DRIVER,
         }
     }
 
@@ -94,6 +105,8 @@ impl Tooltip {
 /// The one tooltip a tree can be showing or about to show.
 #[derive(Default)]
 pub(super) struct TooltipDriver {
+    /// Set by the first tooltip the pointer reaches.
+    driver: Option<&'static Driver>,
     /// The node with a tooltip that the pointer is on.
     target: Option<NodeId>,
     pointer: Point,
@@ -145,11 +158,34 @@ impl UiTree {
         let Some(id) = target.filter(|_| self.pressed.is_none()) else {
             return;
         };
-        let delay = self.nodes[id]
-            .props
-            .tooltip
-            .as_ref()
-            .map_or(DELAY, |t| t.delay);
+        if let Some(tooltip) = &self.nodes[id].props.tooltip {
+            let (driver, delay) = (tooltip.driver, tooltip.delay);
+            self.tooltips.driver = Some(driver);
+            (driver.start)(self, delay);
+        }
+    }
+
+    /// Takes the card down and stops waiting for one.
+    pub(super) fn hide_tooltip(&mut self) {
+        if let Some(driver) = self.tooltips.driver {
+            (driver.hide)(self);
+        }
+    }
+
+    /// A node that went away or was hidden takes its card with it.
+    pub(super) fn check_tooltip(&mut self) {
+        if let Some(driver) = self.tooltips.driver {
+            (driver.check)(self);
+        }
+    }
+
+    pub(super) fn open_due_tooltip(&mut self) {
+        if let Some(driver) = self.tooltips.driver {
+            (driver.open_due)(self);
+        }
+    }
+
+    fn start_tooltip(&mut self, delay: Duration) {
         if delay.is_zero() || self.tooltips.warm.get() {
             self.open_tooltip();
             return;
@@ -172,8 +208,7 @@ impl UiTree {
         self.tooltips.wait = Some(wait);
     }
 
-    /// Takes the card down and stops waiting for one.
-    pub(super) fn hide_tooltip(&mut self) {
+    fn close_tooltip(&mut self) {
         if let Some(wait) = self.tooltips.wait.take() {
             wait.cancel();
         }
@@ -191,8 +226,7 @@ impl UiTree {
             .call();
     }
 
-    /// A node that went away or was hidden takes its card with it.
-    pub(super) fn check_tooltip(&mut self) {
+    fn drop_lost_tooltip(&mut self) {
         if self
             .tooltips
             .target
@@ -203,7 +237,7 @@ impl UiTree {
         }
     }
 
-    pub(super) fn open_due_tooltip(&mut self) {
+    fn open_due_card(&mut self) {
         if self.tooltips.due.replace(false) {
             self.open_tooltip();
         }
@@ -232,7 +266,7 @@ impl UiTree {
             owner = self.nodes[id].parent;
         }
         let pointer = self.tooltips.pointer;
-        let popup = (tooltip.open)(self, owner, target, content, tooltip.placement, pointer);
+        let popup = open_card(self, owner, target, content, tooltip.placement, pointer);
         self.tooltips.popup = Some(popup);
     }
 
