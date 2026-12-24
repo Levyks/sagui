@@ -49,8 +49,12 @@ let price = Binding::new(
     move || cents.get() as f64 / 100.0,
     move |dollars: f64| cents.set((100.0 * dollars).round() as i32),
 );
-number_input(price).label("Price").decimals(2)
+number_input(price).label("Price").decimals(2).range(0.0, 1_000_000.0)
 ```
+
+## Number ranges
+
+**`number_input` allows only 0 to 100 unless you call `.range(min, max)`.** A bound value outside the range, such as a year or a port number, is shown clamped. The signal keeps the original value until the user steps or types, so what is on screen and what you save can differ. Set a range for any number that is not a percentage.
 
 ## Input height
 
