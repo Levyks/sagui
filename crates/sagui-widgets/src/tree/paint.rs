@@ -11,9 +11,17 @@ use sagui_core::{
     color::{Color, StrokeStyle},
     geometry::{Point, Rect, Vec2},
     render::{Icon, PaintCx, PathGeometry, PathOp},
-    style::FontSpec,
+    style::{FontSpec, Theme},
     tree::NodeFlags,
 };
+
+/// What every row of one paint is drawn with. The theme is large, so it is
+/// copied out once.
+#[derive(Clone, Copy)]
+struct Look<'a> {
+    theme: &'a Theme,
+    state: NodeFlags,
+}
 
 /// Where in the layout a painted row is.
 #[derive(Clone, Copy)]
@@ -44,8 +52,7 @@ impl Pass {
         pass
     }
 
-    fn finish(self, cx: &mut PaintCx<'_>) {
-        let t = *cx.theme();
+    fn finish(self, cx: &mut PaintCx<'_>, t: &Theme) {
         if !self.lines.ops.is_empty() {
             cx.stroke_path(self.lines, t.colors.tree_line, StrokeStyle::solid(1.));
         }
@@ -75,22 +82,24 @@ impl TreeWidget {
             let frame = self.motion.reveal.frame(cx);
             // Rows that move are drawn after the others, under one clip.
             let still = frame.map_or(usize::MAX, |frame| frame.first);
-            let mut pass = Pass::new(self.options.lines, self.range().len());
-            for pos in self.range().take_while(|&pos| pos < still) {
-                self.paint_row(cx, b, state, pos, frame, &mut pass);
+            let range = self.range();
+            let look = Look { theme: &t, state };
+            let mut pass = Pass::new(self.options.lines, range.len());
+            for pos in range.clone().take_while(|&pos| pos < still) {
+                self.paint_row(cx, look, b, pos, frame, &mut pass);
             }
-            pass.finish(cx);
+            pass.finish(cx, &t);
             let Some(frame) = frame else {
                 return;
             };
             let mut clip = b.inset(-1.);
             clip.y0 = clip.y0.max(self.moving_top(b, &frame));
             cx.with_clip(clip, |cx| {
-                let mut pass = Pass::new(self.options.lines, self.range().len());
-                let rows = self.range().chain(self.displaced(&frame));
+                let mut pass = Pass::new(self.options.lines, range.len());
+                let rows = range.clone().chain(self.displaced(&frame));
                 for pos in rows.filter(|&pos| pos >= frame.first) {
                     let moved = b + Vec2::new(0., frame.offset(pos));
-                    self.paint_row(cx, moved, state, pos, Some(frame), &mut pass);
+                    self.paint_row(cx, look, moved, pos, Some(frame), &mut pass);
                 }
                 // Rows that have left, from where they were below their parent.
                 let parent = frame.first.saturating_sub(1);
@@ -98,9 +107,9 @@ impl TreeWidget {
                     let y = (k + 1) as f64 * self.geo.row + frame.ghost_offset();
                     let e = &self.model.entries[i];
                     let parts = self.parts(b + Vec2::new(0., y), parent, e.depth, e.icon.is_some());
-                    self.paint_item(cx, state, i, parts, None, &mut pass);
+                    self.paint_item(cx, look, i, parts, None, &mut pass);
                 }
-                pass.finish(cx);
+                pass.finish(cx, &t);
             });
         });
     }
@@ -109,8 +118,8 @@ impl TreeWidget {
     fn paint_row(
         &self,
         cx: &mut PaintCx<'_>,
+        look: Look<'_>,
         b: Rect,
-        state: NodeFlags,
         pos: usize,
         frame: Option<RevealFrame>,
         pass: &mut Pass,
@@ -121,7 +130,7 @@ impl TreeWidget {
             }
             return;
         };
-        let t = *cx.theme();
+        let t = look.theme;
         let entry = &self.model.entries[i];
         let parts = self.parts(b, pos, entry.depth, entry.icon.is_some());
         if self.model.dividers.binary_search(&pos).is_ok() {
@@ -138,20 +147,20 @@ impl TreeWidget {
             .map(|frame| frame.shown / self.motion.travel);
         let hovered = self.hovered.filter(|h| h.0 == pos).map(|h| h.1);
         let at = Place { hovered, turning };
-        self.paint_item(cx, state, i, parts, Some(at), pass);
+        self.paint_item(cx, look, i, parts, Some(at), pass);
     }
 
     /// The item `i` in `parts`. Without `at` it has left the layout.
     fn paint_item(
         &self,
         cx: &mut PaintCx<'_>,
-        state: NodeFlags,
+        look: Look<'_>,
         i: usize,
         parts: Parts,
         at: Option<Place>,
         pass: &mut Pass,
     ) {
-        let t = *cx.theme();
+        let Look { theme: t, state } = look;
         let entry = &self.model.entries[i];
         let disabled = !entry.enabled || state.contains(NodeFlags::DISABLED);
         let selected = entry.note.is_none() && self.items.is_selected(i);
@@ -207,7 +216,7 @@ impl TreeWidget {
             } else {
                 t.colors.text
             };
-            let font = self.font(&t, entry.depth);
+            let font = self.font(t, entry.depth);
             self.paint_text(cx, parts.label, text.clone(), font, color);
         }
     }
