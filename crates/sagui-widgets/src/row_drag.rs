@@ -3,6 +3,7 @@
 //! drop mark and what is said afterwards. Only `on_reorder` creates it.
 
 use crate::drag::{DropEdge, drop_edge, paint_drop_mark};
+use crate::engine::Engine;
 use crate::reorder::{MoveWords, Reorder, landed, order, step};
 use sagui_core::{
     event::{DragDropEffects, DragEvent, Event, Key, Modifiers, MouseButton, Propagation},
@@ -45,6 +46,19 @@ pub(crate) trait Rows<K> {
     /// Scrolls a row into view.
     fn reveal(&mut self, row: usize);
 
+    /// The group a row is in, for a list shown in groups.
+    fn group(&self, _row: usize) -> usize {
+        0
+    }
+    /// Whether a drop would change anything: the order, or the group, which a
+    /// drop at the edge between two groups changes without passing a row.
+    fn changes(&self, moved: &[usize], target: usize, edge: DropEdge) -> bool {
+        order(self.len(), moved, target, edge).is_some()
+            || !moved.contains(&target)
+                && moved
+                    .iter()
+                    .any(|&row| self.group(row) != self.group(target))
+    }
     /// The row and what goes with it: the selection, if it is part of it.
     fn moved_with(&self, row: usize) -> Vec<usize> {
         if self.multiple() && self.selected(row) {
@@ -58,8 +72,7 @@ pub(crate) trait Rows<K> {
     fn aim(&self, pos: Point, moved: &[usize]) -> Option<(usize, DropEdge)> {
         let target = self.row_at(pos)?;
         let edge = drop_edge(pos.y, self.rect(target)?, false);
-        order(self.len(), moved, target, edge)?;
-        Some((target, edge))
+        self.changes(moved, target, edge).then_some((target, edge))
     }
     /// Whether this arrow with Alt moves rows.
     fn moves_with(&self, key: Key) -> bool {
@@ -84,12 +97,29 @@ pub(crate) trait Rows<K> {
         name: &str,
     ) -> Option<String> {
         let first = landed(at, target, edge)?;
+        // Next to the target is not enough if it is across a group's edge.
+        let group = self.group(target?);
+        if at
+            .iter()
+            .any(|at| at.is_none_or(|row| self.group(row) != group))
+        {
+            return None;
+        }
         Some(words.moved(name, at.len(), first + 1, self.len()))
     }
     /// Keeps a row that has just moved in view.
     fn follow(&mut self, row: usize, _edge: DropEdge) {
         self.reveal(row);
     }
+}
+
+/// Which of the engine's groups a row is in.
+pub(crate) fn group_of<T, K>(engine: &Engine<T, K>, row: usize) -> usize
+where
+    T: 'static,
+    K: Clone + Eq + Hash + 'static,
+{
+    engine.with(|rows| rows.groups().partition_point(|&(first, _)| first <= row))
 }
 
 /// The rows being dragged. `owner` keeps one widget from taking another's.
@@ -183,6 +213,8 @@ impl<K: Clone + Eq + Hash + 'static> RowDrag<K> {
         let mut moved: Vec<usize> = held.keys.iter().filter_map(|k| rows.position(k)).collect();
         moved.sort_unstable();
         let (target, edge) = rows.aim(drag.pos, &moved)?;
+        // A row still on its way has no key to report.
+        rows.key(target)?;
         rows.allowed(&moved, target, edge)
             .then_some((moved, target, edge))
     }

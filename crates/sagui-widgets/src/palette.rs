@@ -35,8 +35,9 @@ const RECENT: usize = 8;
 /// of the window near its top.
 ///
 /// Each command shows the action's icon, label and shortcut, and the group it was
-/// added with. Typing searches labels and groups without regard to case or accents
-/// and highlights what matched. With no text, the commands run last come first.
+/// added with. Typing searches labels, groups and
+/// [`keywords`](UiAction::keywords) without regard to case or accents, and
+/// highlights what matched in a label. With no text, the commands run last come first.
 /// Up and Down move, Enter runs, Escape closes and focus goes back to where it was.
 /// A disabled action is listed but cannot be run.
 ///
@@ -155,14 +156,16 @@ impl Shared {
             return recent.iter().copied().chain(rest).collect();
         }
         let in_label = |i: usize| crate::fold::find(&self.commands[i].action.label(), query);
+        let found = |text: String| crate::fold::find(&text, query).is_some();
         let mut shown: Vec<usize> = all
             .filter(|&i| {
-                let group = self.commands[i].group.as_ref();
+                let command = &self.commands[i];
                 in_label(i).is_some()
-                    || group.is_some_and(|g| crate::fold::find(&g.eval(), query).is_some())
+                    || command.group.as_ref().is_some_and(|g| found(g.eval()))
+                    || command.action.keyword_text().is_some_and(&found)
             })
             .collect();
-        // What the text names comes before what only its group does.
+        // What the label says comes before what only the group or keywords do.
         shown.sort_by_key(|&i| in_label(i).is_none());
         shown
     }

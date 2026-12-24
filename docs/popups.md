@@ -124,8 +124,8 @@ command_palette()
 
 No key opens it unless `shortcut` gives one; Ctrl+K is a common choice.
 `open(signal)` opens it from a button or menu item. Each row shows the action's
-icon, label, group and shortcut. Typing searches labels and groups without regard
-to case or accents. With no text, the commands run last come first; they are
+icon, label, group and shortcut. Typing searches labels, groups and the words
+given to `action(..).keywords(..)`, without regard to case or accents. With no text, the commands run last come first; they are
 remembered while the palette's view is mounted. Enter runs the highlighted
 command after the palette has closed and focus is back where it was, so a command
 acts on what the user was working on. Escape or a press beside it closes it.
