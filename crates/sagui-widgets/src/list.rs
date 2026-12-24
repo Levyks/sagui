@@ -1423,13 +1423,22 @@ pub(crate) struct ListData<K: 'static> {
 
 impl<K: Clone + Eq + Hash + 'static> ListData<K> {
     pub fn new<T: 'static>(engine: &Engine<T, K>, selection: Option<Selection<K>>) -> Self {
-        let selection = selection.unwrap_or_else(|| Selection::Single(signal(None::<K>).bind()));
         let items = engine.clone();
+        Self::over(
+            Keyed::clone(engine),
+            Rc::new(move |row| items.with(|rows| rows.item(row).map(|_| String::new()))),
+            selection,
+        )
+    }
+
+    #[inline(never)]
+    fn over(engine: Keyed<K>, label: RowText, selection: Option<Selection<K>>) -> Self {
+        let selection = selection.unwrap_or_else(|| Selection::Single(signal(None::<K>).bind()));
         Self {
-            engine: Keyed::clone(engine),
+            engine,
             selector: Selector::new(selection),
             last: None,
-            label: Rc::new(move |row| items.with(|rows| rows.item(row).map(|_| String::new()))),
+            label,
             view: None,
             heights: None,
             on_activate: None,
@@ -2025,7 +2034,13 @@ fn list_search<T: 'static, K: Clone + Eq + Hash + 'static>(
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.mount(move |tree| {
+        let style = PaneStyle {
+            picker: None,
+            separators: self.separators,
+            bare: false,
+        };
+        let (modifiers, status, handle) = (self.modifiers, self.status, self.handle);
+        let make = move |tree: &mut UiTree| -> Box<dyn ListModel> {
             let engine = (self.engine)();
             engine.set_filter(self.filter);
             engine.set_disabled(self.disabled.clone());
@@ -2062,15 +2077,31 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
             data.reorder = self
                 .reorder
                 .map(|make| make(tree, Keyed::clone(&engine), self.reorder_any_view));
-            let style = PaneStyle {
-                picker: None,
-                separators: self.separators,
-                bare: false,
-            };
-            let id = ListPane::insert(tree, Box::new(data), style, self.status, self.handle);
-            self.modifiers.apply(tree, id)
-        })
+            Box::new(data)
+        };
+        mount_pane(tree, Box::new(make), style, modifiers, status, handle)
     }
+}
+
+/// Reads the source and makes the pane's model.
+type MakeModel<'a> = Box<dyn FnOnce(&mut UiTree) -> Box<dyn ListModel> + 'a>;
+
+/// The part of [`List::build`] that is the same for every list: out of line, so
+/// that it is compiled once.
+#[inline(never)]
+fn mount_pane(
+    tree: &mut UiTree,
+    make: MakeModel<'_>,
+    style: PaneStyle,
+    modifiers: sagui_core::tree::Modifiers,
+    status: StatusViews,
+    handle: Option<ScrollHandle>,
+) -> NodeId {
+    tree.mount(move |tree| {
+        let model = make(tree);
+        let id = ListPane::insert(tree, model, style, status, handle);
+        modifiers.apply(tree, id)
+    })
 }
 
 #[cfg(test)]
