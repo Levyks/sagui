@@ -429,7 +429,7 @@ struct PopupMenuWidget {
 }
 
 impl PopupMenu {
-    common_modifiers!();
+    common_modifiers!(without min_width);
     common_height!();
     common_width!();
     common_size!();

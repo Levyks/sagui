@@ -8,6 +8,7 @@ use crate::{
 use rustc_hash::FxHashSet;
 use sagui_core::{
     event::{Event, ImeEvent, Key, Propagation},
+    geometry::Insets,
     geometry::{BoxConstraints, Point, Rect, RoundedRect, Size},
     host::ui_dispatcher,
     id::{NodeId, SignalId},
@@ -265,6 +266,7 @@ pub struct Form<C> {
     state: FormState,
     submit: Option<Submit>,
     gap: Option<ReactiveProp<f64>>,
+    padding: Option<ReactiveProp<Insets>>,
 }
 pub fn form<C: ViewTuple>(children: C) -> Form<C> {
     Form {
@@ -273,6 +275,7 @@ pub fn form<C: ViewTuple>(children: C) -> Form<C> {
         state: FormState::new(),
         submit: None,
         gap: None,
+        padding: None,
     }
 }
 impl<C: ViewTuple> Form<C> {
@@ -286,6 +289,11 @@ impl<C: ViewTuple> Form<C> {
     }
     pub fn gap(mut self, gap: impl IntoReactive<f64>) -> Self {
         self.gap = Some(gap.into_reactive());
+        self
+    }
+    /// Space around the fields, as on a stack. Default: none.
+    pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
+        self.padding = Some(padding.into_reactive());
         self
     }
     pub fn on_submit(self, mut submit: impl FnMut() + 'static) -> Self {
@@ -328,6 +336,7 @@ impl<C: ViewTuple> View for Form<C> {
             let child = vstack(self.children).gap(gap).build(tree);
             drop(guard);
             let id = tree.insert_widget(FormWidget(self.state, callback), smallvec![child]);
+            let id = crate::stack::padded(tree, id, self.padding, true);
             self.modifiers.apply(tree, id)
         })
     }

@@ -745,3 +745,44 @@ fn a_file_dialog_fits_360_dips_on_its_own_and_in_a_dialog() {
     inside.expect_no_overflow();
     assert!(inside.button("Open").bounds().x1 <= 360.0);
 }
+
+#[test]
+fn every_view_takes_one_sided_limits_and_forms_and_tabs_take_padding() {
+    let page = signal(0);
+    let mut ui = TestApp::builder().size(600, 500).mount(move || {
+        col![
+            button("Wide").min_width(200.0),
+            button("A rather long label that would be wider").max_width(120.0),
+            button("Tall").min_height(60.0),
+            col![button("Short")].max_height(20.0).test_id("short"),
+            form![button("In a form").test_id("in-form")]
+                .padding(Insets::new(24.0, 8.0, 24.0, 8.0))
+                .test_id("form"),
+            tab_control(page, vec![tab_item("Tab", button("On the page"))])
+                .padding(Insets::uniform(16.0))
+                .test_id("tabs"),
+        ]
+        .align(Alignment::Start)
+    });
+    assert_eq!(ui.button("Wide").bounds().width(), 200.0);
+    let long = ui
+        .button("A rather long label that would be wider")
+        .bounds();
+    assert_eq!(long.width(), 120.0);
+    assert_eq!(ui.button("Tall").bounds().height(), 60.0);
+    assert_eq!(ui.by_test_id("short").bounds().height(), 20.0);
+    let (outer, inner) = (
+        ui.by_test_id("form").bounds(),
+        ui.by_test_id("in-form").bounds(),
+    );
+    assert_eq!((inner.x0 - outer.x0, inner.y0 - outer.y0), (24.0, 8.0));
+    assert_eq!(outer.y1 - inner.y1, 8.0);
+    let tabs = ui.by_test_id("tabs").bounds();
+    let tab = ui.by_role(Role::Tab).name("Tab").bounds();
+    assert!(
+        tab.x0 >= tabs.x0 + 16.0 && tab.y0 >= tabs.y0 + 16.0,
+        "{tab:?}"
+    );
+    let on = ui.button("On the page").bounds();
+    assert!(on.x0 >= tabs.x0 + 16.0 && on.y1 <= tabs.y1 - 16.0, "{on:?}");
+}

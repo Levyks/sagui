@@ -139,6 +139,7 @@ pub struct TabControl<K = String> {
     placement: TabPlacement,
     closable: bool,
     on_close: Option<Box<dyn FnMut(usize)>>,
+    padding: Option<ReactiveProp<Insets>>,
 }
 
 /// Creates a `TabControl` bound to a reactive `selected` tab index.
@@ -154,6 +155,7 @@ pub fn tab_control(selected: RwSignal<usize>, tabs: impl IntoReactive<Vec<TabIte
         placement: TabPlacement::Top,
         closable: false,
         on_close: None,
+        padding: None,
     }
 }
 
@@ -217,6 +219,7 @@ pub fn keyed_tabs<T: 'static, K: Clone + Eq + std::hash::Hash + 'static, V: View
         placement: TabPlacement::Top,
         closable: false,
         on_close: None,
+        padding: None,
     }
 }
 
@@ -318,6 +321,12 @@ struct TabControlWidget {
 }
 
 impl<K> TabControl<K> {
+    /// Space around the strip and the page, as on a stack. Default: none.
+    pub fn padding(mut self, padding: impl sagui_core::reactive::IntoReactive<Insets>) -> Self {
+        self.padding = Some(padding.into_reactive());
+        self
+    }
+
     common_modifiers!();
     common_height!();
     common_width!();
@@ -366,6 +375,7 @@ impl<K: 'static> View for TabControl<K> {
                 SmallVec::new(),
             )
         };
+        let id = crate::stack::padded(tree, id, self.padding, false);
         modifiers.apply(tree, id)
     }
 }
