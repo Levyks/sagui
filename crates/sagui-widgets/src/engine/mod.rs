@@ -21,6 +21,7 @@ pub(crate) use order::{SortBy, SortValue, Sorter};
 pub use remote::{Query, Remote, Reply, Sort, remote};
 pub(crate) use remote::{Status, request};
 pub use row::Row;
+pub(crate) use selection::Many;
 pub use selection::SelectedKeys;
 pub(crate) use selection::{Selection, Selector};
 pub use source::IntoSource;

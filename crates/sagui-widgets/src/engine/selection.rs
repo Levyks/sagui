@@ -11,19 +11,102 @@ impl<K: 'static> SelectedKeys<K> for Vec<K> {}
 impl<K: 'static> SelectedKeys<K> for HashSet<K> {}
 
 pub(crate) mod sealed {
-    use super::{Binding, HashSet, Selection};
+    use super::{Binding, Hash, HashSet, Many, Selection};
     pub trait Keys<K: 'static>: Sized + 'static {
         fn selection(value: Binding<Self>) -> Selection<K>;
+        /// For the tree, which links only the kind of collection in use.
+        fn many(value: Binding<Self>) -> Box<dyn Many<K>>
+        where
+            K: Clone + Eq + Hash;
     }
     impl<K: 'static> Keys<K> for Vec<K> {
         fn selection(value: Binding<Self>) -> Selection<K> {
             Selection::Ordered(value)
+        }
+        fn many(value: Binding<Self>) -> Box<dyn Many<K>>
+        where
+            K: Clone + Eq + Hash,
+        {
+            Box::new(value)
         }
     }
     impl<K: 'static> Keys<K> for HashSet<K> {
         fn selection(value: Binding<Self>) -> Selection<K> {
             Selection::Set(value)
         }
+        fn many(value: Binding<Self>) -> Box<dyn Many<K>>
+        where
+            K: Clone + Eq + Hash,
+        {
+            Box::new(value)
+        }
+    }
+}
+
+/// A collection of chosen keys, whichever kind it is.
+pub trait Many<K> {
+    /// Reads it, so that a tracked caller wakes when it changes.
+    fn touch(&self);
+    fn contains(&self, key: &K) -> bool;
+    /// Drops the keys `keep` rejects, writing only when there are any.
+    fn retain(&self, keep: &dyn Fn(&K) -> bool);
+    /// A click on `key`: added or removed with `toggle`, together with `range`
+    /// when one is given.
+    fn choose(&self, key: &K, toggle: bool, range: Option<&mut dyn Iterator<Item = K>>);
+}
+
+impl<K: Clone + Eq + Hash + 'static> Many<K> for Binding<HashSet<K>> {
+    fn touch(&self) {
+        self.with(|_| {});
+    }
+    fn contains(&self, key: &K) -> bool {
+        self.with(|set| set.contains(key))
+    }
+    fn retain(&self, keep: &dyn Fn(&K) -> bool) {
+        if self.with(|set| set.iter().any(|k| !keep(k))) {
+            self.update(|set| set.retain(|k| keep(k)));
+        }
+    }
+    fn choose(&self, key: &K, toggle: bool, range: Option<&mut dyn Iterator<Item = K>>) {
+        self.update(|set| {
+            if !toggle {
+                set.clear();
+            }
+            if let Some(range) = range {
+                set.extend(range);
+            } else if !set.remove(key) {
+                set.insert(key.clone());
+            }
+        });
+    }
+}
+
+impl<K: Clone + Eq + Hash + 'static> Many<K> for Binding<Vec<K>> {
+    fn touch(&self) {
+        self.with(|_| {});
+    }
+    fn contains(&self, key: &K) -> bool {
+        self.with(|keys| keys.contains(key))
+    }
+    fn retain(&self, keep: &dyn Fn(&K) -> bool) {
+        if self.with(|keys| keys.iter().any(|k| !keep(k))) {
+            self.update(|keys| keys.retain(|k| keep(k)));
+        }
+    }
+    fn choose(&self, key: &K, toggle: bool, range: Option<&mut dyn Iterator<Item = K>>) {
+        self.update(|keys| {
+            if !toggle {
+                keys.clear();
+            }
+            if let Some(range) = range {
+                let mut have: HashSet<K> = keys.iter().cloned().collect();
+                keys.extend(range.filter(|k| have.insert(k.clone())));
+            } else if let Some(at) = keys.iter().position(|k| k == key) {
+                keys.remove(at);
+            } else {
+                keys.push(key.clone());
+            }
+        });
     }
 }
 
@@ -70,15 +153,6 @@ impl<K: Clone + Eq + Hash + 'static> Selector<K> {
             Selection::Single(value) => value.with(|v| usize::from(v.is_some())),
             Selection::Ordered(value) => value.with(Vec::len),
             Selection::Set(value) => value.with(HashSet::len),
-        }
-    }
-
-    /// Reads the model, so that a tracked caller wakes when it changes.
-    pub fn touch(&self) {
-        match &self.selection {
-            Selection::Single(value) => value.with(|_| {}),
-            Selection::Ordered(value) => value.with(|_| {}),
-            Selection::Set(value) => value.with(|_| {}),
         }
     }
 

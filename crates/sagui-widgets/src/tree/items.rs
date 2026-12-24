@@ -7,7 +7,7 @@ use super::{
     model::{Item, LoadState, Model, RowData},
 };
 use crate::{
-    engine::{Engine, Selector, Status},
+    engine::{Engine, Many, Status},
     scroll::RowKey,
 };
 use sagui_core::{
@@ -114,7 +114,7 @@ pub(super) struct Keyed<T: 'static, K: 'static> {
     config: Tree<T, K>,
     engine: Rc<Engine<T, K>>,
     selected: RwSignal<Option<K>>,
-    multi: Option<Selector<K>>,
+    multi: Option<Box<dyn Many<K>>>,
     expanded: RwSignal<HashSet<K>>,
     loads: Loads<T, K>,
     /// The key of each entry of the model. Notes have none.
@@ -128,7 +128,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
     pub(super) fn new(mut config: Tree<T, K>, engine: Engine<T, K>) -> Self {
         Self {
             selected: config.selected.unwrap_or_else(|| signal(None)),
-            multi: config.selected_many.take().map(Selector::new),
+            multi: config.selected_many.take(),
             expanded: config.expanded.unwrap_or_else(|| signal(HashSet::new())),
             loads: signal(HashMap::new()),
             keys: Vec::new(),
@@ -365,22 +365,18 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
             write(self.selected, &mut |s| *s = None);
         }
         if let Some(multi) = &self.multi {
-            multi.retain(|key| index.contains_key(key));
+            multi.retain(&|key| index.contains_key(key));
         }
     }
     fn select(&mut self, i: usize, toggle: bool, range: Option<&[usize]>) {
         let Some(key) = self.key(i).cloned() else {
             return;
         };
-        if let Some(multi) = &mut self.multi {
-            if let Some(range) = range {
-                let keys = &self.keys;
-                multi.extend(range.iter().filter_map(|&i| keys[i].clone()), !toggle);
-            } else if toggle {
-                multi.toggle(key.clone());
-            } else {
-                multi.set_only(key.clone());
-            }
+        if let Some(multi) = &self.multi {
+            let keys = &self.keys;
+            let mut range = range.map(|range| range.iter().filter_map(|&i| keys[i].clone()));
+            let range = range.as_mut().map(|r| r as &mut dyn Iterator<Item = K>);
+            multi.choose(&key, toggle, range);
         }
         let mut key = Some(key);
         write(self.selected, &mut |s| *s = key.take());

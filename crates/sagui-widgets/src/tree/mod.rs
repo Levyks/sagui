@@ -12,7 +12,7 @@ mod widget;
 
 use crate::{
     IntoSource, Reply, ScrollHandle,
-    engine::{Engine, SelectedKeys, Selection, Source},
+    engine::{Engine, Many, SelectedKeys, Source},
 };
 use sagui_core::{
     id::{NodeId, SignalId},
@@ -230,7 +230,7 @@ pub struct Tree<T: 'static, K: 'static> {
     filter_text: Option<ReactiveProp<String>>,
     icon: Option<IconOf<T>>,
     selected: Option<RwSignal<Option<K>>>,
-    selected_many: Option<Selection<K>>,
+    selected_many: Option<Box<dyn Many<K>>>,
     expanded: Option<RwSignal<HashSet<K>>>,
     checked: Option<RwSignal<CheckSet<K>>>,
     check_state: Option<StateOf<K>>,
@@ -396,7 +396,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
     /// Several selected rows: Ctrl adds or removes one, Shift takes a range of
     /// the rows on screen, by pointer or arrow keys.
     pub fn selected_many<C: SelectedKeys<K>>(mut self, s: impl Bind<C>) -> Self {
-        self.selected_many = Some(C::selection(s.bind()));
+        self.selected_many = Some(C::many(s.bind()));
         self
     }
     pub fn expanded(mut self, s: RwSignal<HashSet<K>>) -> Self {
