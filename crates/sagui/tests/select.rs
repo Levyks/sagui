@@ -652,3 +652,26 @@ fn the_dropdown_takes_your_loading_and_empty_views() {
     ui.run_tasks();
     ui.expect_text("Nothing here");
 }
+
+#[test]
+fn a_failed_view_of_your_own_can_retry_without_closing_the_dropdown() {
+    type Replies = Rc<RefCell<Vec<Reply<u32>>>>;
+    let replies: Replies = Rc::default();
+    let log = replies.clone();
+    let mut ui = TestApp::builder().size(320, 480).mount(|| {
+        let source = remote(move |_, reply| log.borrow_mut().push(reply));
+        select_of(source)
+            .field_label("Number")
+            .failed(|message, retry| button(format!("{message}: again")).on_click(move || retry()))
+            .selected(signal(None))
+    });
+    ui.select("Number").open();
+    let next = || replies.borrow_mut().pop().expect("a request");
+    next().fail("Broke");
+    ui.run_tasks();
+    ui.button("Broke: again").click();
+    assert!(expanded(&mut ui));
+    next().page(vec![4], false);
+    ui.run_tasks();
+    assert_eq!(options(&mut ui), ["4"]);
+}

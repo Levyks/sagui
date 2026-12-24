@@ -9,7 +9,6 @@ mod actions;
 mod chips;
 mod choice;
 mod field;
-mod retry;
 mod search;
 
 pub use choice::Choice;
@@ -42,6 +41,7 @@ use std::{
 const MAX_ROWS: usize = 8;
 
 type Slot = Rc<dyn Fn() -> AnyView>;
+type FailedSlot = Rc<dyn Fn(String, Rc<dyn Fn()>) -> AnyView>;
 type Label<T> = Rc<dyn Fn(&T) -> String>;
 type Predicate<T> = Rc<dyn Fn(&T) -> bool>;
 type Group<T> = Rc<dyn Fn(&T) -> String>;
@@ -117,6 +117,7 @@ struct Config<T: 'static, K: 'static> {
     value_view: Option<ValueView<T>>,
     empty: Option<Slot>,
     loading: Option<Slot>,
+    failed: Option<FailedSlot>,
     missing: Option<Missing<K>>,
     custom: Option<Custom<K>>,
     max: usize,
@@ -323,7 +324,7 @@ fn build_pane<T: 'static, K: Clone + Eq + Hash + 'static>(
     let views = StatusViews {
         empty: config.empty.clone(),
         loading: config.loading.clone(),
-        failed: Some(Rc::new(retry::view)),
+        failed: config.failed.clone(),
     };
     ListPane::insert(tree, model, style, views, None)
 }
@@ -514,6 +515,7 @@ pub fn select<T: 'static, K: Clone + Eq + Hash + 'static>(
             value_view: None,
             empty: None,
             loading: None,
+            failed: None,
             missing: None,
             custom: None,
             max: usize::MAX,
@@ -657,16 +659,27 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>> Select<T, K,
     }
 
     /// Shown in the dropdown when there is nothing to list, instead of "No
-    /// items". Do not put buttons in it: taking the focus closes the dropdown.
+    /// items".
     pub fn empty<W: View + 'static>(mut self, f: impl Fn() -> W + 'static) -> Self {
         self.config.empty = Some(Rc::new(move || f().boxed()));
         self
     }
 
-    /// Shown in the dropdown while items load, instead of "Loading…". The same
-    /// rule about buttons applies as for [`empty`](Self::empty).
+    /// Shown in the dropdown while items load, instead of "Loading…".
     pub fn loading<W: View + 'static>(mut self, f: impl Fn() -> W + 'static) -> Self {
         self.config.loading = Some(Rc::new(move || f().boxed()));
+        self
+    }
+
+    /// Shown in the dropdown when loading failed, with the message (localized
+    /// when the loader gave none) and a function that tries again. Enter tries
+    /// again too while nothing is listed. Default: the message and a Retry
+    /// button.
+    pub fn failed<W: View + 'static>(
+        mut self,
+        f: impl Fn(String, Rc<dyn Fn()>) -> W + 'static,
+    ) -> Self {
+        self.config.failed = Some(Rc::new(move |message, retry| f(message, retry).boxed()));
         self
     }
 
