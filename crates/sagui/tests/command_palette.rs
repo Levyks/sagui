@@ -2,7 +2,9 @@
 #![cfg(feature = "headless")]
 
 use sagui::core::accesskit::Role;
+use sagui::core::color::Brush;
 use sagui::core::command::KeyChord;
+use sagui::core::render::RenderCommand;
 use sagui::headless::TestApp;
 use sagui::prelude::*;
 use std::cell::RefCell;
@@ -252,4 +254,42 @@ fn a_command_is_found_by_its_keywords() {
     ui.type_text("EXIT");
     // What the label says comes first.
     assert_eq!(listed(&mut ui), ["Exit preview", "Quit"]);
+}
+
+#[test]
+fn the_highlighted_row_lines_up_with_the_search_box_and_clears_the_scrollbar() {
+    for count in [3, 30] {
+        let open = signal(true);
+        let ui = TestApp::builder().size(800, 600).mount(move || {
+            let commands: Vec<_> = (0..count)
+                .map(|i| action(format!("Page {i}")).run(|| {}))
+                .collect();
+            command_palette().actions(commands).open(open)
+        });
+        let fill = Theme::default().colors.hover;
+        let row = ui
+            .commands()
+            .iter()
+            .find_map(|c| match c {
+                RenderCommand::FillRoundedRect {
+                    rect,
+                    brush: Brush::Solid(color),
+                } if *color == fill => Some(rect.rect()),
+                _ => None,
+            })
+            .expect("a highlighted row");
+        let semantics = ui.semantics();
+        let field = semantics
+            .iter()
+            .find(|n| n.node.role() == Role::SearchInput)
+            .unwrap()
+            .bounds;
+        assert_eq!(row.x0, field.x0, "{count} commands");
+        if count == 3 {
+            assert_eq!(row.x1, field.x1);
+        } else {
+            // The thumb ends at the box's edge and is 8 wide under the pointer.
+            assert!(row.x1 <= field.x1 - 8.0, "{row:?} {field:?}");
+        }
+    }
 }
