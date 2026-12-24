@@ -163,6 +163,7 @@ impl Widget for DropDownButtonWidget {
         node.set_has_popup(sagui_core::accesskit::HasPopup::Menu);
         node.set_label(self.label.clone());
         node.add_action(sagui_core::accesskit::Action::Click);
+        node.add_action(sagui_core::accesskit::Action::Expand);
         Some(node)
     }
 
@@ -174,8 +175,9 @@ impl Widget for DropDownButtonWidget {
         bounds: Rect,
         state: NodeFlags,
     ) {
+        use sagui_core::accesskit::Action;
         if !state.contains(NodeFlags::DISABLED)
-            && req.action == sagui_core::accesskit::Action::Click
+            && matches!(req.action, Action::Click | Action::Expand)
         {
             open_menu(cx, &self.items, bounds);
         }
@@ -402,6 +404,7 @@ impl Widget for SplitButtonWidget {
         node.set_has_popup(sagui_core::accesskit::HasPopup::Menu);
         node.set_label(self.label.clone());
         node.add_action(sagui_core::accesskit::Action::Click);
+        node.add_action(sagui_core::accesskit::Action::Expand);
         Some(node)
     }
 
@@ -410,14 +413,17 @@ impl Widget for SplitButtonWidget {
         &mut self,
         cx: &mut Cx<'_>,
         req: &sagui_core::accesskit::ActionRequest,
-        _bounds: Rect,
+        bounds: Rect,
         state: NodeFlags,
     ) {
-        if !state.contains(NodeFlags::DISABLED)
-            && req.action == sagui_core::accesskit::Action::Click
-            && let Some(cb) = &mut self.on_click
-        {
-            cb(cx);
+        use sagui_core::accesskit::Action;
+        if state.contains(NodeFlags::DISABLED) {
+            return;
+        }
+        match (req.action, &mut self.on_click) {
+            (Action::Click, Some(cb)) => cb(cx),
+            (Action::Expand, _) => open_menu(cx, &self.items, bounds),
+            _ => {}
         }
     }
 }

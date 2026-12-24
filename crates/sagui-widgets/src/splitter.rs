@@ -630,6 +630,7 @@ impl Widget for SplitterWidget {
         node.set_numeric_value(size.round());
         node.set_min_numeric_value(min.round());
         node.set_max_numeric_value(max.round());
+        node.add_action(Action::Focus);
         node.add_action(Action::Increment);
         node.add_action(Action::Decrement);
         let rect = self.grab_rect(bounds);
