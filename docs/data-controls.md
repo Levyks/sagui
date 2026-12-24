@@ -251,7 +251,7 @@ fn people(value: Signal<Option<String>>) -> impl View {
 }
 ```
 
-With an async runtime, spawn on its handle instead. The reply is `Send`:
+With an async runtime, spawn on its handle instead. The reply is `Send`, and [this example](../crates/sagui/examples/select_async.rs) does it with tokio:
 
 ```rust,ignore
 let runtime = tokio::runtime::Handle::current();
