@@ -348,6 +348,7 @@ pub mod table;
 pub mod tabs;
 mod text_boundary;
 mod text_edit;
+pub mod text_handle;
 mod text_lines;
 pub mod textbox;
 pub mod toast;
@@ -455,3 +456,4 @@ pub use wrap::{WrapPanel, wrap_panel};
 pub mod search {
     pub use crate::fold::{fold, matches_words};
 }
+pub use text_handle::{TextHandle, text_handle};

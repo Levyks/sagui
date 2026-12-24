@@ -236,6 +236,36 @@ impl MenuQueue {
     }
 }
 
+/// What the requests of a [`TextHandle`](crate::TextHandle) did that the widget shows.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct TextEffect {
+    pub changed: bool,
+    /// Scroll to the caret.
+    pub reveal: bool,
+    pub scroll: Option<TextScroll>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum TextScroll {
+    /// This logical line to the top.
+    Line(usize),
+    /// As little as shows this char.
+    Char(usize),
+}
+
+/// The handle of a box, as the box sees it. A trait object, so that an application
+/// without a handle does not link it.
+pub(crate) trait TextLink {
+    /// Carries out the waiting requests, and says what to wake up for.
+    fn run(
+        &mut self,
+        buf: &mut TextBuffer,
+        policy: EditPolicy,
+    ) -> (TextEffect, FxHashSet<SignalId>);
+    /// Makes the selection and the history readable.
+    fn publish(&mut self, buf: &TextBuffer, editable: bool);
+}
+
 /// Reactive text with caret, selection, bounded undo/redo, IME composition and context menu.
 pub(crate) struct TextBuffer {
     text: Binding<String>,
@@ -250,6 +280,7 @@ pub(crate) struct TextBuffer {
     drag: Option<Drag>,
     menu: MenuQueue,
     pub rules: Rules,
+    pub link: Option<Box<dyn TextLink>>,
 }
 
 impl TextBuffer {
@@ -272,6 +303,7 @@ impl TextBuffer {
                 changed: RwSignal::new(0),
             },
             rules: Rules::default(),
+            link: None,
         }
     }
 
@@ -295,7 +327,7 @@ impl TextBuffer {
         (self.caret != self.anchor).then(|| self.selection_or_caret())
     }
 
-    fn selection_or_caret(&self) -> (usize, usize) {
+    pub fn selection_or_caret(&self) -> (usize, usize) {
         (self.caret.min(self.anchor), self.caret.max(self.anchor))
     }
 
@@ -417,6 +449,81 @@ impl TextBuffer {
         self.caret = caret;
         self.anchor = caret;
         self.publish();
+    }
+
+    pub fn run_link(&mut self, policy: EditPolicy) -> (TextEffect, FxHashSet<SignalId>) {
+        let Some(mut link) = self.link.take() else {
+            return Default::default();
+        };
+        let result = link.run(self, policy);
+        link.publish(self, policy.editable);
+        self.link = Some(link);
+        result
+    }
+
+    pub fn publish_link(&mut self, editable: bool) {
+        if let Some(mut link) = self.link.take() {
+            link.publish(self, editable);
+            self.link = Some(link);
+        }
+    }
+
+    /// Whether there is something to undo and to redo.
+    pub fn history(&self) -> (bool, bool) {
+        (!self.undo_stack.is_empty(), !self.redo_stack.is_empty())
+    }
+
+    /// Drops text that is still being composed.
+    pub fn end_composition(&mut self) {
+        if self.cancel_preedit() {
+            self.publish();
+        }
+    }
+
+    /// Replaces `start..end` for the application, as one undoable step. `cut` says whether
+    /// `max_length` shortens `with`. Returns the length of what went in, `None` if the
+    /// rules refused it. A change that leaves the text as it was is not recorded.
+    pub fn edit(
+        &mut self,
+        policy: EditPolicy,
+        (start, end): (usize, usize),
+        with: &str,
+        cut: bool,
+    ) -> Option<usize> {
+        let with = policy.filter(with);
+        let b0 = char_to_byte(&self.cached_text, start);
+        let b1 = char_to_byte(&self.cached_text, end);
+        let text = &self.cached_text;
+        let with = if with.is_empty() || !self.rules.any() {
+            with
+        } else {
+            let shaped = self
+                .rules
+                .shape(&text[..b0], &text[b0..b1], &text[b1..], &with, cut);
+            if shaped.is_empty() {
+                return None;
+            }
+            shaped
+        };
+        let len = with.chars().count();
+        match &self.rules.mask {
+            Some(mask) => {
+                let mut full = text.clone();
+                full.replace_range(b0..b1, &with);
+                if mask.conform(&full) != *text {
+                    self.apply(EditKind::Other, start, (b0, b1), &with);
+                }
+            }
+            // Only what differs is stored and laid out again.
+            None => {
+                let (from, to, new) = difference(&text[b0..b1], &with);
+                if from != to || !new.is_empty() {
+                    let at = start + text[b0..b0 + from].chars().count();
+                    self.apply(EditKind::Other, at, (b0 + from, b0 + to), new);
+                }
+            }
+        }
+        Some(len)
     }
 
     /// Replaces the selection with typed text.
@@ -970,7 +1077,7 @@ impl SingleLineEditor {
         &self.buf.cached_text
     }
 
-    fn policy(&self) -> EditPolicy {
+    pub fn policy(&self) -> EditPolicy {
         EditPolicy {
             editable: !self.read_only,
             concealed: self.mask.is_some(),
@@ -1047,8 +1154,24 @@ impl SingleLineEditor {
     }
 
     fn reveal_caret(&mut self, bounds: Rect) {
+        self.reveal(self.buf.caret, bounds);
+    }
+
+    /// Where the handle of the box asked to scroll.
+    pub fn scroll_as_asked(&mut self, effect: TextEffect, bounds: Rect) {
+        if effect.reveal {
+            self.reveal_caret(bounds);
+        }
+        match effect.scroll {
+            Some(TextScroll::Line(_)) => self.scroll_x = 0.0,
+            Some(TextScroll::Char(idx)) => self.reveal(idx, bounds),
+            None => {}
+        }
+    }
+
+    fn reveal(&mut self, idx: usize, bounds: Rect) {
         let (x0, x1) = self.view(bounds);
-        let x = self.x_of(self.buf.caret);
+        let x = self.x_of(idx);
         if x < self.scroll_x {
             self.scroll_x = x;
         } else if x + 2.0 > self.scroll_x + (x1 - x0) {
@@ -1184,6 +1307,18 @@ impl SingleLineEditor {
     }
 
     pub fn handle_event(
+        &mut self,
+        cx: &mut Cx<'_>,
+        event: &Event,
+        bounds: Rect,
+        state: NodeFlags,
+    ) -> Propagation {
+        let propagation = self.on_event(cx, event, bounds, state);
+        self.buf.publish_link(!self.read_only);
+        propagation
+    }
+
+    fn on_event(
         &mut self,
         cx: &mut Cx<'_>,
         event: &Event,
