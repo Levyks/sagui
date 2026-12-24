@@ -53,10 +53,16 @@ pub(crate) struct Handlers {
     pub error: Option<Failed>,
     /// The slot shows the failure and has no view.
     failed: Cell<bool>,
+    /// The address the system's browser can be offered for, where there is no
+    /// engine to show it.
+    pub browser: RefCell<Option<String>>,
 }
 
 // Only an engine that hears of a page's moves asks these.
-#[cfg_attr(not(any(windows, feature = "headless")), allow(dead_code))]
+#[cfg_attr(
+    not(any(windows, target_os = "macos", feature = "headless")),
+    allow(dead_code)
+)]
 impl Handlers {
     /// Whether the page may go to `url`; `by_app` if the app asked for it.
     pub fn allows(&self, url: &str, by_app: bool) -> bool {
@@ -89,13 +95,11 @@ impl Handlers {
     }
 }
 
-#[cfg_attr(not(any(windows, feature = "headless")), allow(dead_code))]
 fn has_scheme(url: &str, scheme: &str) -> bool {
     url.split_once(':')
         .is_some_and(|(s, _)| s.eq_ignore_ascii_case(scheme))
 }
 
-#[cfg_attr(not(any(windows, feature = "headless")), allow(dead_code))]
 /// Whether a new window for `url` may be handed to the system, which would start
 /// whatever program claims the address.
 pub(crate) fn opens_outside(url: &str) -> bool {
@@ -235,11 +239,14 @@ impl NativeContent for Page {
             .borrow_mut()
             .retain(|c| !matches!(c, Command::Load(_)));
         self.watch(events.clone());
+        let source = self.source.now();
+        let address = (!source.html && opens_outside(&source.text)).then(|| source.text.clone());
+        self.handlers.browser.take();
         let start = Start {
             host,
             events,
             placement,
-            source: self.source.now(),
+            source,
             handlers: self.handlers.clone(),
             data_folder: self.data_folder.clone(),
         };
@@ -249,12 +256,33 @@ impl NativeContent for Page {
                 backend,
             })),
             Err(error) => {
+                if error == WebViewError::Unsupported && cfg!(not(target_arch = "wasm32")) {
+                    *self.handlers.browser.borrow_mut() = address;
+                }
                 self.handlers.failed.set(true);
                 self.handlers.report(&error);
                 Err(error.to_string())
             }
         }
     }
+}
+
+/// Shows `url` in the system's browser.
+pub(crate) fn open_in_system(url: String) {
+    #[cfg(windows)]
+    super::windows_view::open_in_system(url);
+    #[cfg(all(unix, not(target_os = "android")))]
+    {
+        let program = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        // Waited for on a thread, so that no dead process is left behind.
+        std::thread::spawn(move || std::process::Command::new(program).arg(url).status());
+    }
+    #[cfg(not(any(windows, all(unix, not(target_os = "android")))))]
+    let _ = url;
 }
 
 fn backend(start: Start<'_>) -> Result<Box<dyn Backend>, WebViewError> {
@@ -267,7 +295,9 @@ fn backend(start: Start<'_>) -> Result<Box<dyn Backend>, WebViewError> {
     return super::windows_view::start(start);
     #[cfg(target_arch = "wasm32")]
     return super::web::start(start);
-    #[cfg(not(any(windows, target_arch = "wasm32")))]
+    #[cfg(target_os = "macos")]
+    return super::mac_view::start(start);
+    #[cfg(not(any(windows, target_os = "macos", target_arch = "wasm32")))]
     {
         let _ = start;
         Err(WebViewError::Unsupported)

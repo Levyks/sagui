@@ -89,7 +89,16 @@
 //!   at the next frame.
 //! - [`data_folder`](WebView::data_folder) does nothing.
 //!
-//! macOS and Linux show no pages yet.
+//! # macOS and Linux
+//!
+//! **Neither has been run.** On macOS pages show in a `WKWebView`, with less than
+//! on Windows: the view is hidden while it is partly scrolled out of sight or
+//! anything is drawn over it, a page that cannot be loaded is left blank, new
+//! windows do not open and [`data_folder`](WebView::data_folder) does nothing.
+//!
+//! Linux shows no pages yet, on X11 or Wayland: the view fails with
+//! [`WebViewError::Unsupported`] and, for a web address, offers to open it in the
+//! system's browser.
 //!
 //! # Tests
 //!
@@ -106,6 +115,8 @@ use std::rc::Rc;
 
 #[cfg(any(test, target_arch = "wasm32"))]
 mod clip;
+#[cfg(target_os = "macos")]
+mod mac_view;
 mod page;
 #[cfg(feature = "headless")]
 pub mod testing;
@@ -114,7 +125,7 @@ mod web;
 #[cfg(windows)]
 mod windows_view;
 
-use page::{Command, Handlers, Page, Source};
+use page::{Command, Handlers, Page, Source, open_in_system};
 
 /// Why a page could not be shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,11 +166,11 @@ pub struct WebMessage {
 
 /// The version of the installed web engine, or why there is none.
 pub fn runtime_version() -> Result<String, WebViewError> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     return wry::webview_version().map_err(|e| WebViewError::Engine(e.to_string()));
     #[cfg(target_arch = "wasm32")]
     return Ok("the browser".to_owned());
-    #[cfg(not(any(windows, target_arch = "wasm32")))]
+    #[cfg(not(any(windows, target_os = "macos", target_arch = "wasm32")))]
     Err(WebViewError::Unsupported)
 }
 
@@ -285,7 +296,7 @@ impl WebView {
 }
 
 /// What the slot shows while there is no page to show.
-fn cover(cx: &NativeCover<'_>) -> impl View + use<> {
+fn cover(cx: &NativeCover<'_>, handlers: &Rc<Handlers>) -> impl View + use<> {
     let failed = cx.status == NativeStatus::Failed;
     let text = cx.localization.message(if failed {
         Message::PageFailed
@@ -294,7 +305,19 @@ fn cover(cx: &NativeCover<'_>) -> impl View + use<> {
     });
     let text = text.to_owned();
     let retry = cx.retry.clone();
-    let button = failed.then(|| localized_button(Message::Retry).on_click(move || retry()));
+    let button = failed.then(|| {
+        if handlers.browser.borrow().is_some() {
+            // Trying again would not bring an engine.
+            let handlers = handlers.clone();
+            localized_button(Message::OpenInBrowser).on_click(move || {
+                if let Some(url) = handlers.browser.borrow().clone() {
+                    open_in_system(url);
+                }
+            })
+        } else {
+            localized_button(Message::Retry).on_click(move || retry())
+        }
+    });
     vstack((
         label(text),
         button.map(ViewExt::boxed).unwrap_or_else(|| ().boxed()),
@@ -305,12 +328,10 @@ fn cover(cx: &NativeCover<'_>) -> impl View + use<> {
 
 impl View for WebView {
     fn build(self, tree: &mut UiTree) -> sagui_core::id::NodeId {
-        let page = Page::new(
-            self.source,
-            Rc::new(self.handlers),
-            self.handle,
-            self.data_folder,
-        );
-        native_view(page).cover(cover).build(tree)
+        let handlers = Rc::new(self.handlers);
+        let page = Page::new(self.source, handlers.clone(), self.handle, self.data_folder);
+        native_view(page)
+            .cover(move |cx| cover(cx, &handlers))
+            .build(tree)
     }
 }
