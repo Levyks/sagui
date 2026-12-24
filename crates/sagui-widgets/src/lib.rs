@@ -347,3 +347,5 @@ pub use uniform_grid::{UniformGrid, uniform_grid};
 pub use viewbox::{Stretch, StretchDirection, Viewbox, viewbox};
 pub use window_drag::{WindowDragArea, window_drag_area};
 pub use wrap::{WrapPanel, wrap_panel};
+pub use menu::{IntoItemIcon, ItemIcon};
+pub use tooltip::tooltip_view;
