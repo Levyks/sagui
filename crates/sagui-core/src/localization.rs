@@ -115,14 +115,26 @@ pub enum Message {
     KeyPageDown,
     /// Names the button that folds and unfolds a navigation pane.
     ToggleNavigation,
+    /// Names the command palette for screen readers.
+    CommandPalette,
+    /// The hint in the search box of the command palette.
+    SearchCommands,
+    /// Shown by the command palette when nothing matches.
+    NoCommands,
     /// Said after one item is moved; `{name}`, `{position}` and `{total}`.
     ReorderMoved,
     /// Said after several items are moved; `{count}`, `{position}` and `{total}`.
     ReorderMovedMany,
+    /// Said after one item without a text is moved; `{position}` and `{total}`.
+    ReorderMovedUnnamed,
+    /// Said after one item is moved into another; `{name}` and `{target}`.
+    ReorderMovedInto,
+    /// Said after several are; `{count}` and `{target}`.
+    ReorderMovedManyInto,
 }
 
 impl Message {
-    pub const ALL: [Self; 64] = [
+    pub const ALL: [Self; 70] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -185,8 +197,14 @@ impl Message {
         Self::KeyPageUp,
         Self::KeyPageDown,
         Self::ToggleNavigation,
+        Self::CommandPalette,
+        Self::SearchCommands,
+        Self::NoCommands,
         Self::ReorderMoved,
         Self::ReorderMovedMany,
+        Self::ReorderMovedUnnamed,
+        Self::ReorderMovedInto,
+        Self::ReorderMovedManyInto,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -243,8 +261,14 @@ impl Message {
             Self::KeyPageUp => Some("PgUp"),
             Self::KeyPageDown => Some("PgDn"),
             Self::ToggleNavigation => Some("Toggle navigation"),
+            Self::CommandPalette => Some("Command palette"),
+            Self::SearchCommands => Some("Search commands"),
+            Self::NoCommands => Some("No matching commands"),
             Self::ReorderMoved => Some("Moved {name} to position {position} of {total}"),
             Self::ReorderMovedMany => Some("Moved {count} items to position {position} of {total}"),
+            Self::ReorderMovedUnnamed => Some("Moved the item to position {position} of {total}"),
+            Self::ReorderMovedInto => Some("Moved {name} into {target}"),
+            Self::ReorderMovedManyInto => Some("Moved {count} items into {target}"),
             _ => None,
         }
     }
@@ -554,6 +578,9 @@ pub mod packs {
                 (RangeMinimum, "Minimum"),
                 (RangeMaximum, "Maximum"),
                 (ToggleNavigation, "Toggle navigation"),
+                (CommandPalette, "Command palette"),
+                (SearchCommands, "Search commands"),
+                (NoCommands, "No matching commands"),
                 (
                     ReorderMoved,
                     "Moved {name} to position {position} of {total}",
@@ -562,6 +589,12 @@ pub mod packs {
                     ReorderMovedMany,
                     "Moved {count} items to position {position} of {total}",
                 ),
+                (
+                    ReorderMovedUnnamed,
+                    "Moved the item to position {position} of {total}",
+                ),
+                (ReorderMovedInto, "Moved {name} into {target}"),
+                (ReorderMovedManyInto, "Moved {count} items into {target}"),
                 (PasswordShow, "Show"),
                 (PasswordHide, "Hide"),
                 (FileHome, "Home"),
@@ -672,6 +705,9 @@ pub mod packs {
                 (RangeMinimum, "Mínimo"),
                 (RangeMaximum, "Máximo"),
                 (ToggleNavigation, "Alternar navegação"),
+                (CommandPalette, "Paleta de comandos"),
+                (SearchCommands, "Pesquisar comandos"),
+                (NoCommands, "Nenhum comando encontrado"),
                 (
                     ReorderMoved,
                     "{name} movido para a posição {position} de {total}",
@@ -679,6 +715,15 @@ pub mod packs {
                 (
                     ReorderMovedMany,
                     "{count} itens movidos para a posição {position} de {total}",
+                ),
+                (
+                    ReorderMovedUnnamed,
+                    "Item movido para a posição {position} de {total}",
+                ),
+                (ReorderMovedInto, "{name} movido para dentro de {target}"),
+                (
+                    ReorderMovedManyInto,
+                    "{count} itens movidos para dentro de {target}",
                 ),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
@@ -794,6 +839,9 @@ pub mod packs {
                 (RangeMinimum, "Mínimo"),
                 (RangeMaximum, "Máximo"),
                 (ToggleNavigation, "Mostrar u ocultar navegación"),
+                (CommandPalette, "Paleta de comandos"),
+                (SearchCommands, "Buscar comandos"),
+                (NoCommands, "No hay comandos que coincidan"),
                 (
                     ReorderMoved,
                     "{name} se ha movido a la posición {position} de {total}",
@@ -801,6 +849,15 @@ pub mod packs {
                 (
                     ReorderMovedMany,
                     "{count} elementos movidos a la posición {position} de {total}",
+                ),
+                (
+                    ReorderMovedUnnamed,
+                    "El elemento se ha movido a la posición {position} de {total}",
+                ),
+                (ReorderMovedInto, "{name} se ha movido dentro de {target}"),
+                (
+                    ReorderMovedManyInto,
+                    "{count} elementos movidos dentro de {target}",
                 ),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
@@ -901,6 +958,9 @@ pub mod packs {
                 (RangeMinimum, "最小值"),
                 (RangeMaximum, "最大值"),
                 (ToggleNavigation, "切换导航"),
+                (CommandPalette, "命令面板"),
+                (SearchCommands, "搜索命令"),
+                (NoCommands, "没有匹配的命令"),
                 (
                     ReorderMoved,
                     "已将 {name} 移到第 {position} 位，共 {total} 项",
@@ -909,6 +969,12 @@ pub mod packs {
                     ReorderMovedMany,
                     "已将 {count} 项移到第 {position} 位，共 {total} 项",
                 ),
+                (
+                    ReorderMovedUnnamed,
+                    "已将该项移到第 {position} 位，共 {total} 项",
+                ),
+                (ReorderMovedInto, "已将 {name} 移入 {target}"),
+                (ReorderMovedManyInto, "已将 {count} 项移入 {target}"),
                 (PasswordShow, "显示"),
                 (PasswordHide, "隐藏"),
                 (FileHome, "主目录"),
@@ -1024,6 +1090,9 @@ pub mod packs {
                 (RangeMinimum, "Minimum"),
                 (RangeMaximum, "Maximum"),
                 (ToggleNavigation, "Navigation ein- oder ausblenden"),
+                (CommandPalette, "Befehlspalette"),
+                (SearchCommands, "Befehle suchen"),
+                (NoCommands, "Keine passenden Befehle"),
                 (
                     ReorderMoved,
                     "{name} an Position {position} von {total} verschoben",
@@ -1031,6 +1100,15 @@ pub mod packs {
                 (
                     ReorderMovedMany,
                     "{count} Elemente an Position {position} von {total} verschoben",
+                ),
+                (
+                    ReorderMovedUnnamed,
+                    "Element an Position {position} von {total} verschoben",
+                ),
+                (ReorderMovedInto, "{name} in {target} verschoben"),
+                (
+                    ReorderMovedManyInto,
+                    "{count} Elemente in {target} verschoben",
                 ),
                 (PasswordShow, "Anzeigen"),
                 (PasswordHide, "Ausblenden"),
@@ -1141,6 +1219,9 @@ pub mod packs {
                 (RangeMinimum, "Minimum"),
                 (RangeMaximum, "Maximum"),
                 (ToggleNavigation, "Afficher ou masquer la navigation"),
+                (CommandPalette, "Palette de commandes"),
+                (SearchCommands, "Rechercher une commande"),
+                (NoCommands, "Aucune commande trouvée"),
                 (
                     ReorderMoved,
                     "{name} déplacé à la position {position} sur {total}",
@@ -1148,6 +1229,15 @@ pub mod packs {
                 (
                     ReorderMovedMany,
                     "{count} éléments déplacés à la position {position} sur {total}",
+                ),
+                (
+                    ReorderMovedUnnamed,
+                    "Élément déplacé à la position {position} sur {total}",
+                ),
+                (ReorderMovedInto, "{name} déplacé dans {target}"),
+                (
+                    ReorderMovedManyInto,
+                    "{count} éléments déplacés dans {target}",
                 ),
                 (PasswordShow, "Afficher"),
                 (PasswordHide, "Masquer"),
@@ -1248,6 +1338,9 @@ pub mod packs {
                 (RangeMinimum, "最小値"),
                 (RangeMaximum, "最大値"),
                 (ToggleNavigation, "ナビゲーションの切り替え"),
+                (CommandPalette, "コマンドパレット"),
+                (SearchCommands, "コマンドを検索"),
+                (NoCommands, "一致するコマンドがありません"),
                 (
                     ReorderMoved,
                     "{name} を {total} 件中 {position} 番目に移動しました",
@@ -1255,6 +1348,15 @@ pub mod packs {
                 (
                     ReorderMovedMany,
                     "{count} 件を {total} 件中 {position} 番目に移動しました",
+                ),
+                (
+                    ReorderMovedUnnamed,
+                    "項目を {total} 件中 {position} 番目に移動しました",
+                ),
+                (ReorderMovedInto, "{name} を {target} の中に移動しました"),
+                (
+                    ReorderMovedManyInto,
+                    "{count} 件を {target} の中に移動しました",
                 ),
                 (PasswordShow, "表示"),
                 (PasswordHide, "非表示"),

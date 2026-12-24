@@ -4,6 +4,7 @@
 //! [`ListPane`], which sees the items only through [`ListModel`], so dropdowns
 //! can show the same pane.
 
+use crate::list_reorder::{self, PaneReorder};
 use crate::{
     CheckState,
     engine::{
@@ -107,6 +108,10 @@ pub(crate) trait ListModel: RowViews {
     /// The rows in and near sight: ask for what is missing.
     fn near(&mut self, _rows: Range<usize>) {}
     fn retry(&self) -> Retry;
+    /// What moves rows, handed to the pane once.
+    fn take_reorder(&mut self) -> Option<Box<dyn PaneReorder>> {
+        None
+    }
     /// Whether some rows have a second line.
     fn has_descriptions(&self) -> bool {
         false
@@ -129,6 +134,21 @@ pub(crate) trait ListModel: RowViews {
     }
     /// The check box of a row, if it has one.
     fn check(&self, _row: usize) -> Option<CheckState> {
+        None
+    }
+    /// Room before the text of every row, for what [`adorn`](Self::adorn) paints.
+    fn lead(&self, _theme: &Theme) -> f64 {
+        0.
+    }
+    /// Room after the text of a row, likewise.
+    fn trail(&self, _cx: &TreeLayoutCx<'_>, _row: usize) -> f64 {
+        0.
+    }
+    /// Paints what a text row has besides its text.
+    fn adorn(&self, _cx: &mut PaintCx<'_>, _row: usize, _rect: Rect, _enabled: bool) {}
+    /// The keyboard shortcut of a row.
+    #[cfg(feature = "a11y")]
+    fn keys(&self, _row: usize) -> Option<String> {
         None
     }
     /// The row a dropdown highlights first, when it is not the first one.
@@ -170,6 +190,8 @@ pub(crate) struct PaneStyle {
     pub picker: Option<Picker>,
     /// Hairlines between rows.
     pub separators: bool,
+    /// A dropdown that is part of a larger surface and draws none of its own.
+    pub bare: bool,
 }
 
 struct Fitted {
@@ -201,6 +223,7 @@ pub(crate) struct ListPane {
     row_height: f64,
     /// Height the rows of a dropdown ask for, as of the last layout.
     wanted: Option<f64>,
+    reorder: Option<Box<dyn PaneReorder>>,
     /// Sequence number of the last typed character handled.
     typed_seen: u32,
     opened: bool,
@@ -243,7 +266,9 @@ impl ListPane {
         views: StatusViews,
         handle: Option<ScrollHandle>,
     ) -> NodeId {
+        let mut model = model;
         let pane = ListPane {
+            reorder: model.take_reorder(),
             model,
             rows: VirtualRows::new(false, handle),
             style,
@@ -289,7 +314,7 @@ impl ListPane {
         self.rows.lead = if self.model.checks() {
             Self::check_room(theme)
         } else {
-            0.
+            self.model.lead(theme)
         };
         self.rows.min_extent = row_height;
         self.rows.margin = f64::from(theme.metrics.gap_label);
@@ -332,7 +357,8 @@ impl ListPane {
             let Some(full) = self.model.label(row).filter(|_| self.model.is_text(row)) else {
                 continue;
             };
-            let width = (self.rows.item_rect(row).width() - 2. * padding - lead).max(0.);
+            let trail = self.model.trail(cx, row);
+            let width = (self.rows.item_rect(row).width() - 2. * padding - lead - trail).max(0.);
             let id = self.model.id(row);
             let mut fitted = match previous.remove(&id) {
                 Some(fitted) if fitted.width == width && fitted.full == full => fitted,
@@ -528,12 +554,22 @@ impl Widget for ListPane {
 
     fn localization_changed(&mut self, localization: &Localization) {
         self.status.localize(localization);
+        if let Some(reorder) = &mut self.reorder {
+            reorder.localize(localization);
+        }
+    }
+
+    fn has_pending_change(&self) -> bool {
+        self.reorder.as_ref().is_some_and(|r| r.unsettled())
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         let (_, mut dependencies) = self.rows.poll();
         let (_, more) = reactive::track_reads(|| {
             let synced = self.model.sync();
+            if let Some(reorder) = &mut self.reorder {
+                reorder.sync(&mut *self.model, &mut self.rows);
+            }
             if synced.data {
                 self.version += 1;
                 self.rows.touch(&synced.removed);
@@ -620,7 +656,9 @@ impl Widget for ListPane {
         );
         let model: &mut dyn ListModel = &mut *self.model;
         let mut ids = self.rows.layout(cx, viewport, model);
-        if self.style.picker.is_none() && self.hold_position(viewport) {
+        // Not where the user moves rows: the view would go along with a row
+        // taken from the top.
+        if self.style.picker.is_none() && self.reorder.is_none() && self.hold_position(viewport) {
             ids = self.rows.layout(cx, viewport, &mut *self.model);
         }
         self.status.place(cx, &self.rows, &mut ids);
@@ -680,7 +718,9 @@ impl Widget for ListPane {
         let (colors, typography) = (theme.colors, theme.typography);
         let picker = self.style.picker.is_some();
         if picker {
-            crate::chrome::floating(cx, bounds);
+            if !self.style.bare {
+                crate::chrome::floating(cx, bounds);
+            }
         } else {
             let frame = RoundedRect::from_rect(bounds, f64::from(theme.container.radius));
             cx.fill_rounded_rect(frame, colors.surface);
@@ -738,6 +778,12 @@ impl Widget for ListPane {
                 if !self.model.is_text(row) {
                     continue;
                 }
+                self.model.adorn(
+                    cx,
+                    row,
+                    rect,
+                    enabled && !state.contains(NodeFlags::DISABLED),
+                );
                 let x = rect.x0 + padding + self.rows.lead;
                 let Some(full) = self.model.label(row) else {
                     // A row still on its way.
@@ -838,12 +884,25 @@ impl Widget for ListPane {
             }
         });
         self.rows.paint_scrollbar(cx);
+        if let Some(reorder) = &self.reorder {
+            reorder.paint(&self.rows, cx);
+        }
     }
 
     fn event(&mut self, cx: &mut Cx<'_>, event: &Event, _: Rect, state: NodeFlags) -> Propagation {
         if let Some(taken) = self.rows.event(cx, event) {
             self.hover = None;
             return taken;
+        }
+        if let Some(reorder) = &mut self.reorder {
+            if matches!(event, Event::PendingChange) {
+                reorder.settle(&mut *self.model, &mut self.rows, cx);
+                return Propagation::Stop;
+            }
+            let model = &mut *self.model;
+            if let Some(taken) = reorder.event(model, &mut self.rows, cx, event, state) {
+                return taken;
+            }
         }
         let picker = self.style.picker.is_some();
         match *event {
@@ -989,6 +1048,9 @@ impl Widget for ListPane {
             }
             node.set_position_in_set(row + 1);
             node.set_size_of_set(total);
+            if let Some(keys) = self.model.keys(row) {
+                node.set_keyboard_shortcut(keys);
+            }
             if self.model.enabled(row) {
                 node.add_action(Action::Click);
             } else {
@@ -1068,6 +1130,7 @@ pub(crate) struct ListData<T: 'static, K: 'static> {
     pub(crate) query: Option<RwSignal<String>>,
     pub(crate) asked: String,
     pub(crate) mark: Option<Mark>,
+    pub(crate) reorder: Option<Box<dyn PaneReorder>>,
     /// The item at the top of the view.
     top: Option<K>,
 }
@@ -1095,6 +1158,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> ListData<T, K> {
             query: None,
             asked: String::new(),
             mark: None,
+            reorder: None,
             top: None,
         }
     }
@@ -1326,6 +1390,10 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> ListModel for ListData<T, K> {
         self.engine.ensure_range(rows);
     }
 
+    fn take_reorder(&mut self) -> Option<Box<dyn PaneReorder>> {
+        self.reorder.take()
+    }
+
     fn retry(&self) -> Retry {
         let engine = self.engine.clone();
         Rc::new(move || engine.retry())
@@ -1350,6 +1418,8 @@ pub struct List<T: 'static, K: 'static> {
     menu: Option<Menu<T>>,
     status: StatusViews,
     handle: Option<ScrollHandle>,
+    reorder: Option<list_reorder::Make<T, K>>,
+    reorder_any_view: bool,
 }
 
 /// A keyed list over `source`: a `Vec` signal or memo, or a
@@ -1394,6 +1464,8 @@ pub fn list<T: 'static, K: Clone + Eq + Hash + 'static>(
         menu: None,
         status: StatusViews::default(),
         handle: None,
+        reorder: None,
+        reorder_any_view: false,
     }
 }
 
@@ -1489,6 +1561,25 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
         self
     }
 
+    /// Lets the rows be moved, by drag (the whole selection, if the row is part
+    /// of it), by finger after a long press, and with Alt+Up and Alt+Down. The
+    /// list reports the move in keys and changes nothing itself: apply it to the
+    /// items, for instance with [`crate::Reorder::apply`].
+    ///
+    /// Rows do not move while the list is filtered to fewer rows, grouped or
+    /// remote, since what it shows is then not the order being changed. See
+    /// [`List::reorder_in_any_view`].
+    pub fn on_reorder(mut self, report: impl Fn(crate::Reorder<K>) + 'static) -> Self {
+        self.reorder = Some(list_reorder::plugin(Rc::new(report)));
+        self
+    }
+    /// Lets `on_reorder` move rows while filtered, grouped or remote too. The
+    /// target and side are then those on screen.
+    pub fn reorder_in_any_view(mut self, any: bool) -> Self {
+        self.reorder_any_view = any;
+        self
+    }
+
     /// Enter or a double click on a row.
     pub fn on_activate(mut self, f: impl Fn(&K) + 'static) -> Self {
         self.on_activate = Some(Rc::new(f));
@@ -1563,9 +1654,13 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
             data.disabled = self.disabled;
             data.on_activate = self.on_activate;
             data.menu = self.menu;
+            data.reorder = self
+                .reorder
+                .map(|make| make(tree, data.engine.clone(), self.reorder_any_view));
             let style = PaneStyle {
                 picker: None,
                 separators: self.separators,
+                bare: false,
             };
             let id = ListPane::insert(tree, Box::new(data), style, self.status, self.handle);
             self.modifiers.apply(tree, id)
@@ -1594,6 +1689,7 @@ mod tests {
             let style = PaneStyle {
                 picker: Some(Picker::new(8)),
                 separators: false,
+                bare: false,
             };
             ListPane::insert(tree, Box::new(data), style, StatusViews::default(), None)
         });
@@ -1655,6 +1751,7 @@ mod tests {
             let style = PaneStyle {
                 picker: Some(Picker::new(8)),
                 separators: false,
+                bare: false,
             };
             ListPane::insert(tree, Box::new(data), style, StatusViews::default(), None)
         });

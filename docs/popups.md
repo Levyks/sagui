@@ -110,6 +110,28 @@ Popups form a tree. Opening one from inside another keeps its ancestors and clos
 siblings. Closing one closes what was opened from it. A menu item may open a popup: it
 survives the menu closing.
 
+## Command palette
+
+`command_palette()` is a search box over a list of the application's `action`
+values, opened near the top of the window. It takes no space where it is placed.
+
+```rust,ignore
+command_palette()
+    .group("File", [open_file, save])
+    .actions([settings])
+    .shortcut(KeyChord::ctrl(Key::Char('k')))
+```
+
+No key opens it unless `shortcut` gives one; Ctrl+K is a common choice.
+`open(signal)` opens it from a button or menu item. Each row shows the action's
+icon, label, group and shortcut. Typing searches labels and groups without regard
+to case or accents. With no text, the commands run last come first; they are
+remembered while the palette's view is mounted. Enter runs the highlighted
+command after the palette has closed and focus is back where it was, so a command
+acts on what the user was working on. Escape or a press beside it closes it.
+
+See the `command_palette` example.
+
 ## Dialogs
 
 `dialog(open, || view)` is a modal layer inside the window: the rest is dimmed and

@@ -290,6 +290,7 @@ pub mod dock;
 pub mod drag;
 pub mod drop_zone;
 pub mod dynamic;
+mod palette;
 pub mod timeinput;
 // Not yet used by the widgets: select, table and list move onto it next.
 mod edit_command;
@@ -298,7 +299,9 @@ mod engine;
 pub mod expander;
 pub mod extra_buttons;
 pub mod form;
+mod list_reorder;
 pub mod reorder;
+mod row_drag;
 pub use form::{Form, FormButton, FormField, FormState, field, form, reset_button, submit_button};
 pub mod glyph;
 pub mod grid;
@@ -366,6 +369,8 @@ pub use canvas::{Canvas, CanvasExt, CanvasItem, CanvasSlot, canvas};
 pub use checkbox::{CheckBox, checkbox};
 pub use colorpicker::{ColorPicker, color_picker};
 pub use custom_paint::{CustomPaint, custom_paint};
+#[cfg(feature = "chrono")]
+pub use date::InvalidDateTime;
 pub use date::{DateValue, SimpleTime};
 pub use datepicker::{DatePicker, SimpleDate, date_picker};
 pub use daterange::{DateRangePicker, date_range_picker};
@@ -405,6 +410,7 @@ pub use nav_view::{
     NavItem, NavigationView, PaneDisplayMode, nav_factory_item, nav_item, navigation_view,
 };
 pub use numeric::{NumberValue, NumericUpDown, numeric_up_down};
+pub use palette::{CommandPalette, command_palette};
 pub use password::{PasswordBox, password_box};
 pub use popup::{Popup, PopupPlacement, popup};
 pub use progress::{ProgressBar, progress_bar};
