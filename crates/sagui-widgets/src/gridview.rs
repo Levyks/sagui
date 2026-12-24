@@ -650,7 +650,13 @@ impl Widget for GridViewWidget {
                 let is_hov = self.hovered_row == Some(display_idx);
 
                 if is_sel || is_hov {
-                    crate::data::paint_row(cx, row_rect, state, is_sel, is_hov);
+                    crate::chrome::row(
+                        cx,
+                        row_rect,
+                        state.contains(NodeFlags::FOCUSED),
+                        is_sel,
+                        is_hov,
+                    );
                 } else if display_idx % 2 == 1 {
                     cx.fill_rect(row_rect, sagui_core::color::Color::rgba(128, 128, 128, 12));
                 }

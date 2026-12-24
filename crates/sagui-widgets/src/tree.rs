@@ -781,7 +781,13 @@ impl<T, K: Clone + Eq + Hash> Widget for TreeWidget<T, K> {
                 } else {
                     t.colors.text
                 };
-                crate::data::paint_row(cx, rect, state, r.selected, self.hovered == Some(i));
+                crate::chrome::row(
+                    cx,
+                    rect,
+                    state.contains(NodeFlags::FOCUSED),
+                    r.selected,
+                    self.hovered == Some(i),
+                );
                 if state.contains(NodeFlags::FOCUS_VISIBLE)
                     && self.current.as_ref() == Some(&entry.key)
                 {
@@ -795,7 +801,7 @@ impl<T, K: Clone + Eq + Hash> Widget for TreeWidget<T, K> {
                     crate::icons::disclosure(cx, arrow.center(), r.expanded, t.colors.muted);
                 }
                 if let Some(value) = r.checked {
-                    crate::icons::check(cx, check.center(), value, disabled, false);
+                    crate::chrome::check_box(cx, check.center(), value, disabled, false);
                 }
                 if self.config.render.is_none() {
                     let title = if entry.loading {

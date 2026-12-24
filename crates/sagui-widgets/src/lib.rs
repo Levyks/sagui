@@ -229,6 +229,9 @@ pub mod grid;
 pub mod gridview;
 pub mod group_box;
 pub mod icon;
+// `field` and `floating` gain callers as widgets move to them.
+#[allow(dead_code)]
+mod chrome;
 mod icons;
 pub mod image;
 pub mod items;

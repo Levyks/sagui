@@ -534,7 +534,13 @@ impl Widget for ListBoxWidget {
                     if let Some(ref custom) = self.row_painter {
                         custom(cx, idx, text.as_str(), row_rect, is_sel, is_hov);
                     } else {
-                        crate::data::paint_row(cx, row_rect, state, is_sel, is_hov);
+                        crate::chrome::row(
+                            cx,
+                            row_rect,
+                            state.contains(NodeFlags::FOCUSED),
+                            is_sel,
+                            is_hov,
+                        );
                         let text_color = theme.colors.text;
                         cx.draw_text(
                             text.clone(),

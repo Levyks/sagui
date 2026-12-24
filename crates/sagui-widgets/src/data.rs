@@ -272,41 +272,6 @@ impl<T, K: Clone + Eq + Hash> Select<T, K> {
     }
 }
 
-pub(crate) fn paint_row(
-    cx: &mut PaintCx<'_>,
-    rect: Rect,
-    flags: NodeFlags,
-    selected: bool,
-    hovered: bool,
-) {
-    let t = *cx.theme();
-    if selected {
-        let focused = flags.contains(NodeFlags::FOCUSED);
-        cx.fill_rounded_rect(
-            RoundedRect::from_rect(rect, 4.),
-            if focused {
-                t.colors.selection
-            } else {
-                t.colors.selection_inactive
-            },
-        );
-        let inset = (rect.height() / 4.).min(6.);
-        cx.fill_rounded_rect(
-            RoundedRect::from_rect(
-                Rect::new(rect.x0 + 1., rect.y0 + inset, rect.x0 + 4., rect.y1 - inset),
-                1.5,
-            ),
-            if focused {
-                t.colors.accent
-            } else {
-                t.colors.muted
-            },
-        );
-    } else if hovered {
-        cx.fill_rounded_rect(RoundedRect::from_rect(rect, 4.), t.colors.hover);
-    }
-}
-
 #[cfg(feature = "a11y")]
 pub(crate) fn semantic_key(key: &impl Hash) -> String {
     use std::hash::Hasher;
@@ -865,10 +830,10 @@ impl<T, K: Clone + Eq + Hash> Widget for Panel<T, K> {
                         let i = order.rows[pos];
                         let row = self.row_rect(pos);
                         let selected = self.is_selected(&order.keys[i]);
-                        paint_row(
+                        crate::chrome::row(
                             cx,
                             row,
-                            state,
+                            state.contains(NodeFlags::FOCUSED),
                             selected,
                             self.hover == Some(pos) || self.focus == Some(pos),
                         );

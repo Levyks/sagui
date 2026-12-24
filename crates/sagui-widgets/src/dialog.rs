@@ -5,7 +5,7 @@ use crate::scroll::scroll_viewer;
 use crate::stack::vstack;
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, Propagation};
-use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
+use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, Bind, Binding, RwSignal, signal};
 use sagui_core::render::PaintCx;
@@ -331,11 +331,12 @@ impl Widget for Surface {
         cx.arrange_child(children[0], bounds);
     }
 
+    fn paint_bounds(&self, bounds: Rect) -> Rect {
+        bounds.inflate(crate::chrome::SHADOW, crate::chrome::SHADOW)
+    }
+
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _: NodeFlags) {
-        let theme = *cx.theme();
-        let shape = RoundedRect::from_rect(bounds, f64::from(theme.floating.radius));
-        cx.fill_rounded_rect(shape, theme.colors.surface_raised);
-        cx.stroke_rounded_rect(shape, theme.colors.hairline, 1.0);
+        crate::chrome::floating(cx, bounds);
     }
 
     #[cfg(feature = "a11y")]

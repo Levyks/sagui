@@ -161,7 +161,7 @@ impl Widget for CheckBoxWidget {
         } else {
             crate::CheckState::Unchecked
         };
-        crate::icons::check(
+        crate::chrome::check_box(
             cx,
             box_rect.center(),
             check,
