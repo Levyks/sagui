@@ -1724,6 +1724,7 @@ pub struct List<T: 'static, K: 'static> {
 ///     .label(|person| &person.1)
 ///     .selected(picked);
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn list<T: 'static, K: Clone + Eq + Hash + 'static>(
     source: impl IntoSource<T> + 'static,
     key: impl Fn(&T) -> K + 'static,

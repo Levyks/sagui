@@ -1,0 +1,354 @@
+//! Finds what a user would trip over. Few checks that are right beat many that are not.
+
+use crate::engine::{edges, id_text, interactive, is_editor, kind_of, source_of};
+use crate::protocol::Problem;
+use sagui_core::accesskit::Role;
+use sagui_core::color::Color;
+use sagui_core::geometry::{Point, Rect};
+use sagui_core::id::NodeId;
+use sagui_core::style::Theme;
+use sagui_core::tree::{NodeFlags, SemanticNode, TextRun, UiTree};
+use std::collections::HashMap;
+
+/// A picture of the window, to compare colours in.
+pub struct Pixels {
+    pub width: u32,
+    pub height: u32,
+    pub scale: f64,
+    /// Red, green, blue, opacity.
+    pub rgba: Vec<u8>,
+}
+
+impl Pixels {
+    /// The colour that fills most of `area`.
+    fn ground(&self, area: Rect) -> Option<Color> {
+        let edge = |v: f64, max: u32| (v * self.scale).round().clamp(0.0, f64::from(max)) as usize;
+        let (x0, x1) = (edge(area.x0, self.width), edge(area.x1, self.width));
+        let (y0, y1) = (edge(area.y0, self.height), edge(area.y1, self.height));
+        let mut counts: HashMap<[u8; 3], usize> = HashMap::new();
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let at = (y * self.width as usize + x) * 4;
+                let p = self.rgba.get(at..at + 3)?;
+                *counts.entry([p[0], p[1], p[2]]).or_default() += 1;
+            }
+        }
+        let (color, _) = counts.into_iter().max_by_key(|(_, n)| *n)?;
+        Some(Color {
+            r: color[0],
+            g: color[1],
+            b: color[2],
+            a: 255,
+        })
+    }
+}
+
+struct Look<'a> {
+    tree: &'a UiTree,
+    nodes: Vec<SemanticNode>,
+    whole: Rect,
+}
+
+impl Look<'_> {
+    fn problem(
+        &self,
+        kind: &str,
+        id: NodeId,
+        key: Option<&str>,
+        widget: String,
+        bounds: Rect,
+        what: String,
+        fix: &str,
+    ) -> Problem {
+        let id_of = id_text(id);
+        Problem {
+            kind: kind.into(),
+            target: key.map_or(id_of.clone(), |key| format!("{id_of}/{key}")),
+            widget,
+            what,
+            fix: fix.into(),
+            source: source_of(self.tree, id),
+            bounds: edges(bounds),
+        }
+    }
+
+    fn above(&self, id: NodeId) -> impl Iterator<Item = (NodeId, Option<NodeId>)> + '_ {
+        // Each ancestor with the child of it that leads down to `id`.
+        let mut below = id;
+        std::iter::from_fn(move || {
+            let parent = self.tree.node_info(below)?.parent?;
+            let step = (parent, Some(below));
+            below = parent;
+            Some(step)
+        })
+    }
+
+    fn scrolls(&self, id: NodeId) -> bool {
+        self.tree.node_info(id).is_some_and(|i| {
+            ["Scroll", "Virtual", "List", "Table", "Tree"]
+                .iter()
+                .any(|n| i.name.contains(n))
+        })
+    }
+
+    /// Whether the user can bring hidden parts of `id` into view sideways.
+    fn scrolls_sideways(&self, id: NodeId) -> bool {
+        self.above(id).any(|(parent, child)| {
+            let wide = |id| self.tree.bounds(id).map_or(0.0, |b| b.width());
+            // A strip of tabs has a list for those that do not fit.
+            self.tree
+                .node_info(id)
+                .is_some_and(|i| i.name.contains("Tab"))
+                || self.scrolls(parent) && child.is_some_and(|c| wide(c) > wide(parent) + 1.0)
+        })
+    }
+
+    fn role(&self, id: NodeId) -> Option<Role> {
+        self.nodes
+            .iter()
+            .find(|n| n.owner == id && n.key.is_none())
+            .map(|n| n.node.role())
+    }
+
+    /// Disabled, or a button that is busy: nobody has to read it now.
+    fn off(&self, id: NodeId) -> bool {
+        if self.nodes.iter().any(|n| {
+            n.node.role() == Role::Button
+                && n.node.is_busy()
+                && (n.owner == id || self.tree.is_descendant_of(id, n.owner))
+        }) {
+            return true;
+        }
+        self.tree
+            .node_info(id)
+            .is_some_and(|i| i.flags.contains(NodeFlags::DISABLED))
+    }
+
+    fn text(&self, run: &TextRun) -> Option<Problem> {
+        let seen = run.visible_bounds();
+        let text = run.text.trim();
+        if text.is_empty() || run.clip.width() <= 0.0 || seen.height() <= 0.5 {
+            return None;
+        }
+        // Scrolled out at the top or bottom.
+        if run.bounds.y0 >= run.clip.y1 || run.bounds.y1 <= run.clip.y0 {
+            return None;
+        }
+        // A field shows the part around the caret.
+        if self.role(run.owner).is_some_and(is_editor) || self.scrolls_sideways(run.owner) {
+            return None;
+        }
+        let says = format!("text {:?}", text.chars().take(80).collect::<String>());
+        let clip = run.clip.intersect(self.whole);
+        let cut = (run.bounds.x1 - clip.x1).max(clip.x0 - run.bounds.x0);
+        if cut > 1.0 {
+            let gone = seen.intersect(self.whole).width() <= 0.0;
+            let what = if gone {
+                "is cut off completely".into()
+            } else {
+                format!("is cut off by {cut:.0} px")
+            };
+            return Some(self.problem(
+                "cut_off",
+                run.owner,
+                None,
+                says,
+                run.bounds,
+                what,
+                "Give it more room, .wrap() it, or let it end in \"...\" with label(..).trimming(..).",
+            ));
+        }
+        let own = self.tree.bounds(run.owner)?;
+        let out = (run.bounds.x1 - own.x1).max(own.x0 - run.bounds.x0);
+        if out > 3.0 && own.width() > 0.0 {
+            return Some(self.problem(
+                "outside",
+                run.owner,
+                None,
+                says,
+                run.bounds,
+                format!("sticks out of its widget by {out:.0} px"),
+                "The widget is narrower than its text: look at why with `show`.",
+            ));
+        }
+        None
+    }
+
+    fn contrast(&self, run: &TextRun, pixels: &Pixels) -> Option<Problem> {
+        let seen = run.visible_bounds().intersect(self.whole);
+        if seen.width() < 4.0
+            || seen.height() < 6.0
+            || run.text.trim().is_empty()
+            || run.color.a < 255
+            || self.off(run.owner)
+        {
+            return None;
+        }
+        // Drawn on top by something else, such as a dialog.
+        let hit = self.tree.node_at(seen.center());
+        if !hit.is_some_and(|h| {
+            h == run.owner
+                || self.tree.is_descendant_of(h, run.owner)
+                || self.tree.is_descendant_of(run.owner, h)
+        }) {
+            return None;
+        }
+        if !self.tree.can_interact(run.owner) {
+            return None;
+        }
+        let ground = pixels.ground(seen)?;
+        let ratio = Theme::contrast(run.color, ground);
+        // Text that fills its box would be taken for the ground.
+        if ratio >= 3.0 || ratio < 1.05 {
+            return None;
+        }
+        let hex = |c: Color| format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b);
+        Some(self.problem(
+            "contrast",
+            run.owner,
+            None,
+            format!(
+                "text {:?}",
+                run.text.trim().chars().take(80).collect::<String>()
+            ),
+            run.bounds,
+            format!(
+                "is hard to read: {} on {}, contrast {ratio:.1} of at least 4.5",
+                hex(run.color),
+                hex(ground)
+            ),
+            "Use the theme's text colours, such as text(..).muted(), or a stronger colour.",
+        ))
+    }
+
+    fn control(&self, n: &SemanticNode) -> Option<Problem> {
+        let role = n.node.role();
+        if !interactive(role) || n.node.is_hidden() {
+            return None;
+        }
+        let kind = kind_of(role).to_owned();
+        let widget = if n.name().is_empty() {
+            kind
+        } else {
+            format!("{kind} {:?}", n.name())
+        };
+        let key = n.key.as_deref();
+        let new = |kind: &str, what: String, fix: &str| {
+            Some(self.problem(kind, n.owner, key, widget.clone(), n.bounds, what, fix))
+        };
+        if n.name().trim().is_empty() {
+            return new(
+                "unnamed",
+                "has no name for screen readers and tests".into(),
+                "Give it a label, or .accessible_label(\"..\").",
+            );
+        }
+        if n.bounds.width() < 0.5 || n.bounds.height() < 0.5 {
+            return new(
+                "empty",
+                "has no size, so nobody can see it".into(),
+                "Look at why with `show`.",
+            );
+        }
+        let seen = n.visible_bounds().intersect(self.whole);
+        let scrolled = self.above(n.owner).any(|(id, _)| self.scrolls(id))
+            || (key.is_some() && self.scrolls(n.owner));
+        if seen.width() <= 0.0 || seen.height() <= 0.0 {
+            if scrolled {
+                return None;
+            }
+            return new(
+                "unreachable",
+                "is outside the window, and nothing scrolls to it".into(),
+                "Put the content in scroll(..), or let it wrap with wrap_panel((..)).",
+            );
+        }
+        if n.node.is_disabled() || !self.tree.can_interact(n.owner) {
+            return None;
+        }
+        let at = seen.center();
+        let hit = self.tree.hit_test(at);
+        if !hit.is_some_and(|h| {
+            self.tree.is_descendant_of(h, n.owner) || self.tree.is_descendant_of(n.owner, h)
+        }) {
+            let by = hit.map_or("nothing that takes clicks".into(), id_text);
+            return new(
+                "covered",
+                format!("is covered by {by}"),
+                "Move one of them, or raise the control.",
+            );
+        }
+        let small = n.bounds.width().min(n.bounds.height());
+        if small < 16.0 && key.is_none() && seen == n.bounds {
+            return new(
+                "small",
+                format!(
+                    "is only {:.0} x {:.0} px, which is hard to hit",
+                    n.bounds.width(),
+                    n.bounds.height()
+                ),
+                "Make it at least 24 px each way.",
+            );
+        }
+        None
+    }
+}
+
+/// All problems on show, the worst kinds first. Colours are only looked at with a picture.
+pub fn all(tree: &UiTree, pixels: Option<&Pixels>) -> Vec<Problem> {
+    let look = Look {
+        tree,
+        nodes: tree.semantics(),
+        whole: Rect::from_origin_size(Point::ORIGIN, tree.viewport()),
+    };
+    let runs = tree.text_runs();
+    let mut out: Vec<Problem> = runs.iter().filter_map(|run| look.text(run)).collect();
+    out.extend(look.nodes.iter().filter_map(|n| look.control(n)));
+    for &(parent, child) in tree.overflowing() {
+        let (Some(p), Some(c)) = (tree.bounds(parent), tree.bounds(child)) else {
+            continue;
+        };
+        let x = (p.x0 - c.x0).max(c.x1 - p.x1).max(0.0);
+        let y = (p.y0 - c.y0).max(c.y1 - p.y1).max(0.0);
+        let mut ways = Vec::new();
+        if x > 0.5 {
+            ways.push(format!("{x:.0} px sideways"));
+        }
+        if y > 0.5 {
+            ways.push(format!("{y:.0} px down"));
+        }
+        out.push(
+            look.problem(
+                "overflow",
+                child,
+                None,
+                crate::engine::outline(tree, Some(child), true)
+                    .first()
+                    .map_or(String::new(), |i| i.line()),
+                c,
+                format!(
+                    "sticks out of {} by {}",
+                    id_text(parent),
+                    ways.join(" and ")
+                ),
+                "Put it in scroll(..), wrap it with wrap_panel((..)), or give a sibling .flex(1).",
+            ),
+        );
+    }
+    if let Some(pixels) = pixels {
+        out.extend(runs.iter().filter_map(|run| look.contrast(run, pixels)));
+    }
+    // A control out of reach takes its texts along.
+    let lost: Vec<String> = out
+        .iter()
+        .filter(|p| p.kind == "unreachable")
+        .map(|p| p.target.split('/').next().unwrap_or("").to_owned())
+        .collect();
+    out.retain(|p| {
+        p.kind != "cut_off" || !p.what.ends_with("completely") || !lost.contains(&p.target)
+    });
+    // The same text can be painted twice, and a widget can overflow with its text.
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|p| seen.insert((p.kind.clone(), p.target.clone(), p.widget.clone())));
+    out
+}

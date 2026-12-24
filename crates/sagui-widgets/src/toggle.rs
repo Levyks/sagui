@@ -22,6 +22,7 @@ pub struct ToggleSwitch {
 }
 
 /// Creates a two-way reactive `ToggleSwitch` bound to `on`.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn toggle_switch(text: impl IntoTextSource, on: impl Bind<bool>) -> ToggleSwitch {
     ToggleSwitch {
         modifiers: Default::default(),

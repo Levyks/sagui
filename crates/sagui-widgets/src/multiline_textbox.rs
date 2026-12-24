@@ -15,6 +15,7 @@ pub struct MultiLineTextBox {
 /// Creates a multi-line editable `MultiLineTextBox` with newline support, arrow navigation,
 /// mouse-wheel scrolling, word wrap, selection, undo/redo, and clipboard. Lines wrap unless
 /// [`word_wrap(false)`](MultiLineTextBox::word_wrap) says otherwise.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn multi_line_text_box(text: impl Bind<String>) -> MultiLineTextBox {
     MultiLineTextBox {
         modifiers: Default::default(),

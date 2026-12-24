@@ -1,0 +1,92 @@
+//! The side of the inspector.
+
+use crate::protocol::{Answer, Card, Op, Reply, Request, VERSION, cards_dir};
+use std::io::{BufRead, BufReader, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::time::Duration;
+
+/// A connection to one application.
+pub struct Client {
+    pub card: Card,
+    lines: BufReader<TcpStream>,
+    out: TcpStream,
+    next: u64,
+}
+
+/// Applications that can be inspected, the newest first. Cards of applications that
+/// ended without removing them are deleted.
+pub fn apps() -> Vec<Card> {
+    let mut cards = Vec::new();
+    for entry in std::fs::read_dir(cards_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let path = entry.path();
+        let card = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Card>(&text).ok());
+        let Some(card) = card else { continue };
+        let at = SocketAddr::from((Ipv4Addr::LOCALHOST, card.port));
+        if TcpStream::connect_timeout(&at, Duration::from_millis(300)).is_ok() {
+            cards.push(card);
+        } else {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    cards.sort_by_key(|c| std::cmp::Reverse((c.started, c.pid)));
+    cards
+}
+
+impl Client {
+    pub fn connect(card: &Card) -> Result<Self, String> {
+        let at = SocketAddr::from((Ipv4Addr::LOCALHOST, card.port));
+        let out = TcpStream::connect_timeout(&at, Duration::from_secs(2))
+            .map_err(|_| format!("{} is no longer running.", card.app))?;
+        let _ = out.set_nodelay(true);
+        let _ = out.set_read_timeout(Some(Duration::from_secs(25)));
+        let lines = BufReader::new(out.try_clone().map_err(|e| e.to_string())?);
+        let mut client = Self {
+            card: card.clone(),
+            lines,
+            out,
+            next: 0,
+        };
+        client.ask(
+            None,
+            Op::Hello {
+                token: card.token.clone(),
+                version: VERSION,
+            },
+        )?;
+        Ok(client)
+    }
+
+    /// Sends one request and waits for its answer. An error reply is an `Err`.
+    pub fn ask(&mut self, window: Option<usize>, op: Op) -> Result<Reply, String> {
+        self.next += 1;
+        let request = Request {
+            id: self.next,
+            window,
+            op,
+        };
+        let mut line = serde_json::to_string(&request).map_err(|e| e.to_string())?;
+        line.push('\n');
+        let gone = |_| format!("The connection to {} is gone.", self.card.app);
+        self.out.write_all(line.as_bytes()).map_err(gone)?;
+        loop {
+            let mut line = String::new();
+            let read = self.lines.read_line(&mut line);
+            if read.is_err() || line.is_empty() {
+                return Err(format!("The connection to {} is gone.", self.card.app));
+            }
+            let answer: Answer = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+            if answer.id == request.id {
+                return match answer.reply {
+                    Reply::Error { message } => Err(message),
+                    reply => Ok(reply),
+                };
+            }
+        }
+    }
+}

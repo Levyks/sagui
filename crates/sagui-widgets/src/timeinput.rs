@@ -35,6 +35,7 @@ pub struct TimeInput {
 /// wheel step it, Left and Right change segment, Backspace empties it, and A or
 /// P pick the half of the day. The value is `None` until the hour and the
 /// minute are both filled; a time left half filled shows an error.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn time_input(value: impl Bind<Option<SimpleTime>>) -> TimeInput {
     TimeInput {
         modifiers: Default::default(),

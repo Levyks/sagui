@@ -1,0 +1,126 @@
+//! Who may talk to an application, and what they get.
+#![cfg(all(feature = "engine", debug_assertions))]
+use sagui::core::tree::UiTree;
+use sagui::prelude::*;
+use sagui_inspect::client::{Client, apps};
+use sagui_inspect::protocol::{Action, Card, Op, Reply, VERSION, WindowInfo, cards_dir};
+use sagui_inspect::server::{Connector, Window};
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
+use std::sync::mpsc::channel;
+use std::time::Duration;
+
+/// Sends one line to a new connection and reads one. `None` if the application hangs up.
+fn raw(card: &Card, line: &str) -> Option<String> {
+    let mut stream = TcpStream::connect(("127.0.0.1", card.port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    stream.write_all(line.as_bytes()).unwrap();
+    stream.write_all(b"\n").unwrap();
+    let mut out = String::new();
+    match BufReader::new(stream).read_line(&mut out) {
+        Ok(n) if n > 0 => Some(out),
+        Ok(_) => None,
+        // Closed with our line unread.
+        Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => None,
+        Err(e) => panic!("still open without an answer: {e}"),
+    }
+}
+
+// One test, since an application has one card.
+#[test]
+fn only_an_inspector_with_the_token_is_served() {
+    let clicks = signal(0);
+    let mut tree = UiTree::new();
+    let root = tree.mount(|tree| {
+        col![
+            button("Save").on_click(move || clicks.update(|n| *n += 1)),
+            text(move || format!("Saved {} times", clicks.get())),
+        ]
+        .build(tree)
+    });
+    tree.set_root(root);
+    tree.layout(Size::new(400., 300.));
+    let (wake, woken) = channel();
+    let mut connector = Connector::start(move || {
+        let _ = wake.send(());
+    })
+    .unwrap();
+    let mine = || apps().into_iter().find(|c| c.pid == std::process::id());
+    let card = mine().expect("the application can be found");
+    assert_eq!(card.token.len(), 48);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let file = cards_dir().join(format!("{}.json", card.pid));
+        let mode = std::fs::metadata(file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "others can read the token");
+    }
+    let hello = |token: &str, version: u32| {
+        format!(r#"{{"id":1,"op":"hello","token":"{token}","version":{version}}}"#)
+    };
+    // Nothing without the token, not even an error.
+    assert_eq!(raw(&card, r#"{"id":1,"op":"tree"}"#), None);
+    assert_eq!(raw(&card, &hello("", VERSION)), None);
+    assert_eq!(raw(&card, &hello(&"0".repeat(48), VERSION)), None);
+    assert_eq!(raw(&card, "GET / HTTP/1.1"), None);
+    assert!(woken.try_recv().is_err(), "a stranger woke the application");
+    // Another version is told what to do.
+    let said = raw(&card, &hello(&card.token, VERSION + 1)).unwrap();
+    assert!(said.contains("Install the sagui-inspector"), "{said}");
+
+    let inspector = std::thread::spawn(move || {
+        let mut client = Client::connect(&card).unwrap();
+        let tree = client.ask(
+            None,
+            Op::Tree {
+                under: None,
+                full: false,
+            },
+        );
+        let act = client.ask(
+            None,
+            Op::Act {
+                target: Some("Save".into()),
+                action: Action::Click,
+            },
+        );
+        let changes = client.ask(None, Op::Changes);
+        let lost = client.ask(Some(7), Op::Problems);
+        let pick = client.ask(None, Op::Pick { on: true });
+        (tree, act, changes, lost, pick)
+    });
+    let mut picked = false;
+    while !inspector.is_finished() || connector.picking() {
+        if woken.recv_timeout(Duration::from_secs(10)).is_err() {
+            break;
+        }
+        let mut windows = [Window {
+            info: WindowInfo::default(),
+            tree: &mut tree,
+            picture: Box::new(|_, _| None),
+        }];
+        connector.answer(&mut windows);
+        picked |= connector.picking();
+    }
+    let (tree, act, changes, lost, pick) = inspector.join().unwrap();
+    assert!(
+        matches!(tree, Ok(Reply::Tree { ref items }) if items.iter().any(|i| i.name == "Save")),
+        "{tree:?}"
+    );
+    assert!(act.is_ok(), "{act:?}");
+    assert!(
+        matches!(changes, Ok(Reply::Changes { ref changes }) if changes.iter().any(|c| c.contains("Saved 1 times"))),
+        "{changes:?}"
+    );
+    assert!(lost.is_err(), "there is no window 7: {lost:?}");
+    assert!(pick.is_ok());
+    assert!(picked, "picking was on");
+    assert!(!connector.picking(), "picking ends with the inspector");
+
+    let file = cards_dir().join(format!("{}.json", std::process::id()));
+    drop(connector);
+    assert!(!file.exists(), "the card outlives the application");
+}

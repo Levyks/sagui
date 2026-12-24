@@ -1,0 +1,34 @@
+[package]
+name = "sagui-inspector"
+description = "Browser-style developer tools for sagui applications, for people and AI agents"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "sagui-inspect"
+path = "src/main.rs"
+
+[features]
+# To look into the inspector with another one.
+inspect = ["sagui/inspect"]
+
+[dependencies]
+sagui-inspect.workspace = true
+sagui = { path = "../sagui", version = "0.4.1", default-features = false, features = ["winit", "sw", "a11y", "icons", "locale-en"] }
+base64 = "0.23"
+serde = "1"
+serde_json = "1"
+png = "0.18"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console"] }
+sagui = { path = "../sagui", version = "0.4.1", default-features = false, features = ["d2d", "gdi"] }

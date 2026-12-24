@@ -13,6 +13,7 @@ pub struct ToolBar<T: ViewTuple> {
 }
 
 /// Creates a styled horizontal `ToolBar` strip for buttons, toggles, and separators.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn tool_bar<T: ViewTuple>(children: T) -> ToolBar<T> {
     ToolBar {
         modifiers: Default::default(),
@@ -163,6 +164,7 @@ impl Widget for ToolBarWidget {
 }
 
 /// Multi-band `ToolBarHost` stacking multiple `ToolBar` bands vertically (equivalent to MewUI's `ToolBarHost`).
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn tool_bar_host<T: ViewTuple>(bands: T) -> crate::stack::StackPanel<T> {
     crate::stack::vstack(bands).spacing(0.0)
 }

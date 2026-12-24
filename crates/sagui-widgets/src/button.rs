@@ -61,6 +61,7 @@ pub struct Button {
 
 /// Creates a focusable, clickable `Button` (activates via left-click, Enter, or Space).
 #[inline(never)]
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn button(source: impl IntoButton) -> Button {
     source.into_button()
 }
@@ -69,11 +70,13 @@ pub trait IntoButton {
     fn into_button(self) -> Button;
 }
 impl<T: IntoTextSource> IntoButton for T {
+    #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
     fn into_button(self) -> Button {
         plain(self)
     }
 }
 impl IntoButton for sagui_core::command::UiAction {
+    #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
     fn into_button(self) -> Button {
         let mut button = plain(move || self.label())
             .enabled(move || self.is_enabled())
@@ -86,6 +89,7 @@ impl IntoButton for sagui_core::command::UiAction {
         button
     }
 }
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 fn plain(text: impl IntoTextSource) -> Button {
     Button {
         variant: ButtonVariant::Secondary,
@@ -115,6 +119,7 @@ fn plain(text: impl IntoTextSource) -> Button {
 /// ```ignore
 /// icon_button(icons::TRASH, "Delete").quiet().on_click(remove)
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn icon_button(icon: Icon, name: impl IntoTextSource) -> Button {
     let mut button = plain(name);
     let name = button.text.clone();
@@ -127,6 +132,7 @@ pub fn icon_button(icon: Icon, name: impl IntoTextSource) -> Button {
 }
 
 /// Creates a button whose label follows a message in the tree's active locale.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn localized_button(message: Message) -> Button {
     Button {
         modifiers: Default::default(),

@@ -561,6 +561,7 @@ pub struct Select<T: 'static, K: 'static, V: 'static = Option<K>, R = NoRules> {
 ///     .search()
 ///     .selected(country);
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn select<T: 'static, K: Clone + Eq + Hash + 'static>(
     source: impl IntoSource<T> + 'static,
     key: impl Fn(&T) -> K + 'static,
@@ -606,6 +607,7 @@ pub fn select<T: 'static, K: Clone + Eq + Hash + 'static>(
 /// let size = signal(None::<&'static str>);
 /// let view = select_of(signal(vec!["Small", "Large"])).selected(size);
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn select_of<T: Choice>(source: impl IntoSource<T> + 'static) -> Select<T, T::Key> {
     let mut select = select(source, T::key).format_label(|item| item.label().into_owned());
     select.config.disabled = Some(Rc::new(T::disabled));

@@ -260,6 +260,7 @@ pub struct TextRun {
     pub text: String,
     pub bounds: Rect,
     pub clip: Rect,
+    pub color: crate::color::Color,
 }
 impl TextRun {
     pub fn visible_bounds(&self) -> Rect {
@@ -303,7 +304,7 @@ impl UiTree {
                         origin,
                         font_size,
                         font,
-                        ..
+                        color,
                     } => {
                         let size = self
                             .text_measurer
@@ -313,6 +314,7 @@ impl UiTree {
                             text: text.clone(),
                             bounds: Rect::from_origin_size(*origin, size),
                             clip: current,
+                            color: *color,
                         });
                     }
                     _ => {}

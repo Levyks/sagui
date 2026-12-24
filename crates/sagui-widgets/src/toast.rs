@@ -179,6 +179,7 @@ impl ToastRef {
 
 /// Wraps a root view and stacks the notifications of `toasts` over its bottom right
 /// corner. See [`toasts`].
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn toast_host<V: View>(toasts: Toasts, child: V) -> ToastHost<V> {
     ToastHost {
         modifiers: Default::default(),
@@ -358,6 +359,7 @@ impl Widget for Layer {
     fn paint(&self, _: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {}
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 fn card(tree: &mut UiTree, toasts: Toasts, entry: Entry) -> NodeId {
     let id = ToastId(entry.id);
     // The keyboard focus is on one of the buttons.

@@ -716,21 +716,40 @@ impl View for AnyView {
 }
 
 /// Changes accumulated by concrete builders. Empty builders do not allocate.
-#[derive(Default)]
-pub struct Modifiers(Vec<StyledView<()>>);
+#[cfg_attr(not(all(feature = "inspect", debug_assertions)), derive(Default))]
+pub struct Modifiers {
+    list: Vec<StyledView<()>>,
+    /// Where the builder was made, for the inspector.
+    #[cfg(all(feature = "inspect", debug_assertions))]
+    source: &'static std::panic::Location<'static>,
+}
+#[cfg(all(feature = "inspect", debug_assertions))]
+impl Default for Modifiers {
+    /// Constructors of views are `track_caller` too, so this is the line of the
+    /// application that called them.
+    #[track_caller]
+    fn default() -> Self {
+        Self {
+            list: Vec::new(),
+            source: std::panic::Location::caller(),
+        }
+    }
+}
 impl Modifiers {
     pub fn push(&mut self, modifier: StyledView<()>) {
-        self.0.push(modifier);
+        self.list.push(modifier);
     }
     pub fn apply(self, tree: &mut UiTree, id: NodeId) -> NodeId {
-        if !self.0.is_empty() {
-            for m in &self.0 {
+        #[cfg(all(feature = "inspect", debug_assertions))]
+        tree.note_source(id, self.source);
+        if !self.list.is_empty() {
+            for m in &self.list {
                 if let Some(reference) = &m.node_ref {
                     reference.bind(tree, id);
                 }
             }
             tree.modify_node_props(id, |props| {
-                for m in self.0 {
+                for m in self.list {
                     (m.apply)(props)
                 }
             });

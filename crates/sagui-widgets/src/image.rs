@@ -164,6 +164,7 @@ pub struct Image {
 }
 
 /// Creates a raster `Image` widget from a static or reactive RGBA `ImageData` source.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn image_view(data: impl IntoReactive<ImageData>) -> Image {
     Image {
         modifiers: Default::default(),

@@ -21,6 +21,7 @@ pub struct ProgressBar {
 }
 
 /// Creates a ProgressBar visualizing value out of max (defaults to 100).
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn progress_bar(value: impl IntoReactive<f64>) -> ProgressBar {
     ProgressBar {
         modifiers: Default::default(),

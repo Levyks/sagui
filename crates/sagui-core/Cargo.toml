@@ -24,6 +24,8 @@ locale-fr-fr = []
 locale-ja-jp = []
 locale-zh-cn = []
 a11y = ["dep:accesskit"]
+# What the inspector reads: details of nodes and, in debug builds, their source lines.
+inspect = ["a11y"]
 
 [dependencies]
 swash = { workspace = true, optional = true }

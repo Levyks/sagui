@@ -141,6 +141,7 @@ pub struct CodeBox {
 ///     code_box("fn main() {}").language(syntax::RUST),
 /// ));
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn code_box(text: impl IntoCode) -> CodeBox {
     let text = sealed::Sealed::code_text(text);
     let mut area = Area::new(text.text, 480.0, 220.0);

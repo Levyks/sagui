@@ -105,6 +105,7 @@ pub struct DockPanel<C> {
 }
 
 /// Creates a WPF/MewUI-style `DockPanel` (`last_child_fill` defaults to `true`).
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn dock_panel<C: DockTuple>(children: C) -> DockPanel<C> {
     DockPanel {
         modifiers: Default::default(),

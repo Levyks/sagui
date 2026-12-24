@@ -571,6 +571,7 @@ pub struct VirtualList<S: VirtualItems> {
 /// use sagui_widgets::{label, virtual_list};
 /// let view = virtual_list(100_000usize, |i| label(format!("Line {i}")));
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn virtual_list<S: VirtualItems, V: View + 'static>(
     items: S,
     view: impl Fn(S::Arg) -> V + 'static,
@@ -688,6 +689,7 @@ pub struct VirtualGrid<S: VirtualItems> {
 ///     label(move || photo.with(String::clone))
 /// });
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn virtual_grid<S: VirtualItems, V: View + 'static>(
     items: S,
     min_item_width: f64,

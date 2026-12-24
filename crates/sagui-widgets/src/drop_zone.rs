@@ -27,6 +27,7 @@ pub struct DropZone<C> {
 /// Values dragged inside the window are taken with
 /// [`ViewExt::on_drop`], which works on this view like on any other. See
 /// `docs/drag-and-drop.md` for what each platform reports.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn drop_zone<C: View>(child: C) -> DropZone<C> {
     DropZone {
         modifiers: Default::default(),

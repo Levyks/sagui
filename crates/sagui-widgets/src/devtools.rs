@@ -33,6 +33,7 @@ pub struct DevToolsOverlay<C> {
     content: C,
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn dev_tools_overlay<C: View>(
     visible: impl IntoReactive<bool>,
     content: C,

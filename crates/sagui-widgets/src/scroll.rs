@@ -552,6 +552,7 @@ pub enum ScrollBarVisibility {
 ///
 /// A control focused by keyboard or assistive technology is scrolled into view; one
 /// clicked is left where it is.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn scroll_viewer<C: View>(child: C) -> ScrollViewer<C> {
     ScrollViewer {
         modifiers: Default::default(),

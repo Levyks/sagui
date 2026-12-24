@@ -25,6 +25,7 @@ pub struct Shape {
     stroke: Option<(Brush, StrokeStyle)>,
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn shape_rect(width: f64, height: f64) -> Shape {
     Shape {
         modifiers: Default::default(),
@@ -36,6 +37,7 @@ pub fn shape_rect(width: f64, height: f64) -> Shape {
     }
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn shape_ellipse(width: f64, height: f64) -> Shape {
     Shape {
         modifiers: Default::default(),
@@ -47,6 +49,7 @@ pub fn shape_ellipse(width: f64, height: f64) -> Shape {
     }
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn shape_line(p0: Point, p1: Point) -> Shape {
     let w = p0.x.max(p1.x).max(1.0);
     let h = p0.y.max(p1.y).max(1.0);
@@ -60,6 +63,7 @@ pub fn shape_line(p0: Point, p1: Point) -> Shape {
     }
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn path_shape(path: PathGeometry) -> Shape {
     let b = path.bounds();
     Shape {

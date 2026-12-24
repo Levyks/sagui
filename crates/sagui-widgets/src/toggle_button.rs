@@ -20,6 +20,7 @@ pub struct ToggleButton {
 }
 
 /// Push button that latches between pressed (checked) and unpressed states.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn toggle_button(text: impl IntoTextSource, checked: impl Bind<bool>) -> ToggleButton {
     ToggleButton {
         modifiers: Default::default(),

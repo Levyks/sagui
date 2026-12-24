@@ -1,5 +1,9 @@
 # Release notes
 
+## After 0.5.0
+
+- `sagui-inspect`, an inspector like the developer tools of a browser: pick a widget in the running application, see the line of code that made it and why it has its size, and find text that is cut off, controls that are covered and other problems. It has a window (Ctrl+Shift+I), commands, and an MCP server for AI agents. Turn it on with the feature `inspect`; release builds contain none of it. See [Inspector](docs/inspector.md).
+
 ## 0.5.0
 
 A new look and new data controls, with breaking changes. Read [Migrating from 0.4](docs/migrating-to-0.5.md) before upgrading.

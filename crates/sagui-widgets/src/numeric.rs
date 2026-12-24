@@ -286,6 +286,7 @@ const WIDTH: f64 = 130.0;
 /// with [`clamp`](NumericUpDown::clamp)), an empty field becomes `None` for an
 /// `Option` and otherwise returns to the last value, and text that is not a
 /// number is discarded. The buttons, keys and wheel always stay in range.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn numeric_up_down<T: NumberValue>(value: impl Bind<T>) -> NumericUpDown<T> {
     NumericUpDown {
         modifiers: Default::default(),

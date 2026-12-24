@@ -15,6 +15,7 @@ pub struct Separator {
 }
 
 /// Horizontal 1px divider line.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn hseparator() -> Separator {
     Separator {
         modifiers: Default::default(),
@@ -25,6 +26,7 @@ pub fn hseparator() -> Separator {
 }
 
 /// Vertical 1px divider line.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn vseparator() -> Separator {
     Separator {
         modifiers: Default::default(),

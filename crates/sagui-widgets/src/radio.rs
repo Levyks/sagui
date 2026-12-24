@@ -83,6 +83,7 @@ pub struct RadioButton<T: PartialEq + Clone + 'static> {
 ///
 /// For a set of choices prefer [`radio_group`]: it is one Tab stop, arrow keys
 /// move the choice and it takes part in forms.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn radio_button<T: PartialEq + Clone + 'static>(
     text: impl IntoTextSource,
     value: T,
@@ -754,6 +755,7 @@ pub struct RadioGroup<T: 'static> {
 ///     .format_label(|p| p.to_string())
 ///     .field_label("Plan")
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn radio_group<T: Clone + PartialEq + Default + 'static, M>(
     options: impl IntoOptions<T, M>,
     selected: impl Bind<T>,

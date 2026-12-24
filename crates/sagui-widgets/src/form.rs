@@ -273,6 +273,7 @@ pub struct Form<C> {
     gap: Option<ReactiveProp<f64>>,
     padding: Option<ReactiveProp<Insets>>,
 }
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn form<C: ViewTuple>(children: C) -> Form<C> {
     Form {
         modifiers: Default::default(),
@@ -402,6 +403,7 @@ impl FormButton {
     }
 }
 /// Activate the surrounding form's submit guard.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn submit_button(label: impl IntoTextSource) -> FormButton {
     FormButton {
         modifiers: Default::default(),
@@ -410,6 +412,7 @@ pub fn submit_button(label: impl IntoTextSource) -> FormButton {
         busy: ReactiveProp::Static(false),
     }
 }
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn reset_button(label: impl IntoTextSource) -> FormButton {
     FormButton {
         reset: true,
@@ -442,6 +445,7 @@ pub struct FormField<V> {
     title: String,
     control: V,
 }
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn field<V: View>(title: impl Into<String>, control: V) -> FormField<V> {
     FormField {
         modifiers: Default::default(),
@@ -512,6 +516,7 @@ pub struct FormControl<T: 'static, V> {
 ///     .label("Rating")
 ///     .required_when(|n| *n == 0)
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn form_field<T: Clone + PartialEq + 'static, V: View>(
     value: impl Bind<T>,
     control: V,

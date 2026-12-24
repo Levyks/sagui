@@ -18,6 +18,7 @@ pub struct Skeleton {
 /// line of text high; give it the size of what it stands for with `.size(..)`.
 ///
 /// It says nothing to assistive technology.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn skeleton() -> Skeleton {
     Skeleton {
         modifiers: Default::default(),
@@ -26,6 +27,7 @@ pub fn skeleton() -> Skeleton {
 }
 
 /// A still block for each of `lines` lines of body text, the last one shorter.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn skeleton_text(lines: usize) -> Skeleton {
     Skeleton {
         modifiers: Default::default(),

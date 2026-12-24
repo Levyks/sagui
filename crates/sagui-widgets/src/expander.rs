@@ -18,6 +18,7 @@ pub struct Expander<C> {
 }
 
 /// Creates a collapsible `Expander` panel bound to a reactive `expanded` signal.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn expander<C: View>(
     header: impl IntoTextSource,
     expanded: RwSignal<bool>,

@@ -15,6 +15,7 @@ pub struct WindowDragArea<C> {
 ///
 /// Interactive child controls inside `child` (such as buttons, menus, tabs, or text inputs)
 /// still receive pointer events normally without triggering a window drag.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn window_drag_area<C: View>(child: C) -> WindowDragArea<C> {
     WindowDragArea {
         modifiers: Default::default(),

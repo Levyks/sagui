@@ -30,6 +30,7 @@ wgpu = ["dep:sagui-wgpu"]
 a11y = ["dep:accesskit", "dep:accesskit_winit", "sagui-core/a11y"]
 tray = ["dep:tray-icon", "dep:muda", "dep:sagui-widgets"]
 dialogs = ["dep:rfd"]
+inspect = ["dep:sagui-inspect", "sagui-core/inspect", "a11y"]
 
 [dependencies]
 sagui-core.workspace = true
@@ -45,6 +46,7 @@ web-time.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 arboard.workspace = true
+sagui-inspect = { workspace = true, optional = true, features = ["engine"] }
 tray-icon = { workspace = true, optional = true }
 muda = { workspace = true, optional = true }
 rfd = { workspace = true, optional = true }

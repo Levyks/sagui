@@ -1,0 +1,31 @@
+[package]
+name = "sagui-inspect"
+description = "Connects a running sagui application to its inspector"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["engine"]
+# The side of the application. The inspector itself only needs the protocol.
+engine = ["dep:sagui-core", "dep:getrandom", "dep:png"]
+
+[dependencies]
+sagui-core = { workspace = true, optional = true, features = ["inspect", "locale-en"] }
+base64 = "0.23"
+getrandom = { version = "0.4", optional = true }
+png = { version = "0.18", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+# Without a version: only for the tests here, and left out of the published crate.
+sagui = { path = "../sagui", default-features = false, features = ["headless", "inspect", "locale-en"] }

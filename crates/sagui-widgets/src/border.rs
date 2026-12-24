@@ -19,6 +19,7 @@ pub struct Border<C> {
 }
 
 /// Wraps a single child view with optional background, border stroke, corner radius, and padding.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn border<C: View>(child: C) -> Border<C> {
     Border {
         modifiers: Default::default(),
@@ -34,6 +35,7 @@ pub fn border<C: View>(child: C) -> Border<C> {
 
 /// A card: the theme's surface colour, a hairline, and the container radius and
 /// padding of `theme.container`. It casts no shadow.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn card<C: View>(child: C) -> Border<C> {
     Border {
         modifiers: Default::default(),

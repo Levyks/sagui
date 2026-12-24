@@ -34,6 +34,7 @@ pub struct Glyph {
     color: Option<Color>,
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn glyph(kind: GlyphKind) -> Glyph {
     Glyph {
         modifiers: Default::default(),
@@ -291,6 +292,7 @@ pub struct PromptIcon {
     size: Option<f64>,
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn prompt_icon(kind: PromptIconKind) -> PromptIcon {
     PromptIcon {
         modifiers: Default::default(),

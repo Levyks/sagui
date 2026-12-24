@@ -27,6 +27,7 @@ pub struct RepeatButton {
 }
 
 /// Creates a `RepeatButton` that fires once on press, then repeatedly every `interval` after `delay`.
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn repeat_button(text: impl IntoTextSource) -> RepeatButton {
     RepeatButton {
         modifiers: Default::default(),
@@ -312,6 +313,7 @@ pub struct ButtonGroup<C> {
     vertical: bool,
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn button_group<C: ViewTuple>(children: C) -> ButtonGroup<C> {
     ButtonGroup {
         modifiers: Default::default(),

@@ -27,6 +27,7 @@ pub struct EmptyState {
 ///     .description("Devices appear here once they report in.")
 ///     .action(button("Add device").primary())
 /// ```
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn empty_state(title: impl IntoTextSource) -> EmptyState {
     EmptyState {
         modifiers: Default::default(),

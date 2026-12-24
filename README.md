@@ -90,6 +90,7 @@ fn increments() {
 | `a11y` | `accesskit` accessibility trees + UIA (in default) |
 | `dialogs` | native file/message dialogs (in default) |
 | `devtools` | live diagnostics overlay (in default; compiles away entirely when off) |
+| `inspect` | lets [`sagui-inspect`](docs/inspector.md), a browser-style inspector for people and AI agents, connect to debug builds |
 | `tray` | system tray with native + rendered cascading menus |
 | `headless` | command recorder, virtual clock and semantic test driver |
 | `pixels` | headless testing with software pixels and PNG comparisons |

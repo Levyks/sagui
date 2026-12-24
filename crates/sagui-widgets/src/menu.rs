@@ -362,6 +362,7 @@ pub struct PopupMenu {
     alive: Rc<()>,
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn popup_menu(items: impl IntoReactive<Vec<MenuItem>>) -> PopupMenu {
     PopupMenu {
         modifiers: Default::default(),
@@ -375,6 +376,7 @@ pub fn popup_menu(items: impl IntoReactive<Vec<MenuItem>>) -> PopupMenu {
     }
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub(crate) fn localized_popup_menu(items: Vec<(Option<Message>, MenuItem)>) -> PopupMenu {
     let (localized_labels, items): (Vec<_>, Vec<_>) = items.into_iter().unzip();
     let mut menu = popup_menu(items);
@@ -1221,6 +1223,7 @@ pub struct MenuBar {
     menus: Vec<(TextSource, Vec<MenuItem>)>,
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn menu_bar(menus: Vec<(impl IntoTextSource, Vec<MenuItem>)>) -> MenuBar {
     MenuBar {
         modifiers: Default::default(),
@@ -1520,6 +1523,7 @@ pub struct ContextMenu<C> {
     items: Vec<MenuItem>,
 }
 
+#[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn context_menu<C: View>(child: C, items: Vec<MenuItem>) -> ContextMenu<C> {
     ContextMenu {
         modifiers: Default::default(),
