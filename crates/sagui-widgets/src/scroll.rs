@@ -801,6 +801,9 @@ impl ScrollViewerWidget {
 }
 
 impl Widget for ScrollViewerWidget {
+    fn keeps_focus_on_press(&self, pos: Point, bounds: Rect) -> bool {
+        self.on_scrollbar(bounds, pos, false)
+    }
     fn scrolls_when_short(&self) -> bool {
         true
     }

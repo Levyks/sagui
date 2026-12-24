@@ -381,6 +381,10 @@ impl SliderWidget {
 }
 
 impl Widget for SliderWidget {
+    fn wants_focus_on_press(&self) -> bool {
+        true
+    }
+
     fn prefers_fill_width(&self) -> bool {
         true
     }

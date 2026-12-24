@@ -1239,6 +1239,10 @@ impl MenuBarWidget {
 }
 
 impl Widget for MenuBarWidget {
+    fn keeps_focus_on_press(&self, _pos: Point, _bounds: Rect) -> bool {
+        true
+    }
+
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
     }

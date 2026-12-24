@@ -344,6 +344,10 @@ struct VirtualPane {
 }
 
 impl Widget for VirtualPane {
+    fn keeps_focus_on_press(&self, pos: Point, _bounds: Rect) -> bool {
+        self.rows.on_scrollbar(pos)
+    }
+
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
     }

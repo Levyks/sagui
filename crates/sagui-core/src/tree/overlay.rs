@@ -1107,6 +1107,15 @@ impl UiTree {
         })
     }
 
+    /// Whether `target` is in a popup, tooltips included, that does not take focus.
+    pub(super) fn in_popup_without_focus(&self, target: NodeId) -> bool {
+        self.overlays
+            .iter()
+            .rev()
+            .find(|o| self.is_descendant_of(target, o.node))
+            .is_some_and(|o| o.options.focus != PopupFocus::MoveInside)
+    }
+
     fn top_popup(&self) -> Option<usize> {
         self.overlays.iter().rposition(|o| !o.is_passive())
     }
@@ -1185,9 +1194,14 @@ impl UiTree {
         }
         while let Some(top) = self.top_popup() {
             let o = &self.overlays[top];
-            let inside = self
-                .focused
-                .is_some_and(|id| self.is_descendant_of(id, o.node));
+            // With nothing focused, a press in the popup still counts.
+            let inside = match self.focused {
+                Some(id) => self.is_descendant_of(id, o.node),
+                None => self
+                    .focus_start
+                    .as_ref()
+                    .is_some_and(|place| place.root == o.node),
+            };
             if o.options.modal
                 || o.options.dismiss == Dismiss::Manual
                 || (inside && o.options.focus == PopupFocus::KeepOwner)

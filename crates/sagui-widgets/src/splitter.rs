@@ -478,6 +478,10 @@ impl SplitterWidget {
 }
 
 impl Widget for SplitterWidget {
+    fn keeps_focus_on_press(&self, pos: Point, bounds: Rect) -> bool {
+        self.grab_rect(bounds).contains(pos)
+    }
+
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
     }

@@ -593,6 +593,26 @@ pub trait Widget: 'static {
         false
     }
 
+    /// Whether a press at `pos`, on this widget or inside it, leaves the focus on
+    /// what has it: true for the scroll bars, splitters, menu bars and tool bars of
+    /// the widgets here, which act on the focused view or only move things about.
+    ///
+    /// Text fields inside still take the focus, and so does anything while nothing
+    /// has it. A widget that returns [`Propagation::Stop`] for the press keeps the
+    /// focus too without this, unless something focusable was under the pointer.
+    /// Default: false.
+    fn keeps_focus_on_press(&self, _pos: Point, _bounds: Rect) -> bool {
+        false
+    }
+
+    /// Whether a press on this widget focuses it even next to a widget that
+    /// [keeps the focus](Self::keeps_focus_on_press): true for one that is no use
+    /// without the keyboard, such as a select in a tool bar. Text fields, which
+    /// report an [`ime_cursor_area`](Self::ime_cursor_area), need not. Default: false.
+    fn wants_focus_on_press(&self) -> bool {
+        false
+    }
+
     /// Optional OS cursor requested when this widget is hovered.
     fn cursor(&self) -> Option<CursorType> {
         None
@@ -882,9 +902,11 @@ pub struct UiTree {
     focus_scopes: Vec<(NodeId, Option<NodeId>)>,
     /// Where the focused node is, so that the place is known once it is gone.
     focus_place: Option<FocusPlace>,
-    /// Set while nothing has the focus because what had it is gone: Tab goes on
-    /// from here.
+    /// Set while nothing has the focus because what had it is gone, or a press
+    /// landed on nothing that takes it: Tab goes on from here.
     focus_start: Option<FocusPlace>,
+    /// Set by every request to move the focus, to see whether a press made one.
+    focus_asked: bool,
     /// What had the focus before it was covered, to give it back.
     covered_focus: Option<(NodeId, bool)>,
     /// Optional keyboard shortcut map + command router wired into `dispatch_event`.
@@ -1073,6 +1095,7 @@ impl UiTree {
             focus_scopes: Vec::new(),
             focus_place: None,
             focus_start: None,
+            focus_asked: false,
             covered_focus: None,
             action_bindings: Vec::new(),
             input_map: crate::command::InputMap::new(),
@@ -1734,6 +1757,18 @@ impl UiTree {
     }
 
     fn set_focus_inner(&mut self, target: Option<NodeId>, keyboard_visible: bool) {
+        self.set_focus_within(target, keyboard_visible, None);
+    }
+
+    /// [`set_focus_inner`](Self::set_focus_inner). With no `target`, `within` and its
+    /// owners still count as holding the focus, and are not told they were left.
+    fn set_focus_within(
+        &mut self,
+        target: Option<NodeId>,
+        keyboard_visible: bool,
+        within: Option<NodeId>,
+    ) {
+        self.focus_asked = true;
         let target = target.filter(|&id| self.takes_focus(id) && self.can_interact(id));
         // Wherever the focus goes, or is sent, the old place no longer counts.
         self.focus_start = None;
@@ -1753,7 +1788,9 @@ impl UiTree {
         }
 
         // Taken before any handler runs, which may move focus again.
-        let chain = target.map_or_else(SmallVec::new, |id| self.owners(id));
+        let chain = target
+            .or(within)
+            .map_or_else(SmallVec::new, |id| self.owners(id));
         let mut left = std::mem::replace(&mut self.focus_chain, chain);
         left.retain(|id| !self.focus_chain.contains(id));
 

@@ -324,6 +324,10 @@ impl SelectField {
 }
 
 impl Widget for SelectField {
+    fn wants_focus_on_press(&self) -> bool {
+        true
+    }
+
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
     }
