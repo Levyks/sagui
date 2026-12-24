@@ -174,14 +174,14 @@ fn actions(toasts: Toasts, search: RwSignal<bool>) -> impl View {
 
     let bar = section(
         "Tool bar",
-        tool_bar((
+        tool_bar_host((tool_bar((
             icon_button(icons::FILE_PLUS, "New file").quiet(),
             icon_button(icons::FOLDER_OPEN, "Open").quiet(),
             icon_button(icons::SAVE, "Save").quiet(),
             vseparator(),
             toggle_button("Wrap lines", signal(true)),
             button("Share").icon(icons::SHARE_2).quiet(),
-        )),
+        )),)),
     );
 
     page(
@@ -897,6 +897,10 @@ fn drawing() -> impl View {
             .gap(4)
         ),
         section(
+            "Selectable text",
+            text_block("Drag across this text to copy it.").selectable(true)
+        ),
+        section(
             "Markup",
             markup_text_block(vec![
                 Run::new("Runs can be "),
@@ -948,6 +952,12 @@ fn drawing() -> impl View {
                 shape_ellipse(40.0, 40.0).fill(Color::from_hex(0x3B82F6)),
                 shape_line(Point::new(0.0, 40.0), Point::new(80.0, 0.0))
                     .stroke(Color::from_hex(0x674ACD), StrokeStyle::default()),
+                path_shape(PathGeometry::new().move_to(Point::new(0.0, 40.0)).cubic_to(
+                    Point::new(10.0, -10.0),
+                    Point::new(30.0, 50.0),
+                    Point::new(40.0, 0.0),
+                ))
+                .stroke(Color::from_hex(0x674ACD), StrokeStyle::default()),
             ]
         ),
         section(
