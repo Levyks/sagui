@@ -13,10 +13,8 @@ pub fn view() -> impl View {
             .gap(10),
             col![skeleton().size(170.0, 18.0), skeleton_text(2)].gap(12),
         ))
-        .height(120.0),
+        .max_size(412.0, 400.0),
     ]
     .gap(16)
-    .stretch()
     .padding(24)
-    .width(460.0)
 }

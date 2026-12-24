@@ -5,7 +5,7 @@ pub fn view() -> impl View {
         tooltip(icon_button(icons::COPY, "Copy the link"), "Copy the link"),
         tooltip(button("Publish"), "Everyone with the link will see it").placement(ToolTipPlacement::Bottom),
         tooltip_view(button("Storage"), || {
-            col![text("18.2 of 50 GB used"), progress_bar(0.36).width(180.0)].gap(8)
+            col![text("18.2 of 50 GB used"), progress_bar(0.36).max(1.0).width(180.0)].gap(8)
         }),
     ]
     .gap(10)

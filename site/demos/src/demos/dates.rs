@@ -8,7 +8,7 @@ pub fn view() -> impl View {
     col![
         row![
             date_picker(day).label("Delivery").width(170.0),
-            col![text("At"), time_input(at).step_minutes(15).accessible_label("At")].gap(6),
+            time_input(at).label("At").step_minutes(15),
         ]
         .gap(16),
         col![

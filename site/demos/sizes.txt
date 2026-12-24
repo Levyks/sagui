@@ -28,7 +28,7 @@ badges 720 130
 toast 720 200
 tooltips 720 160
 progress 720 220
-loading 720 230
+loading 720 230 inter 290
 empty 720 250
 dialogs 720 320
 popups 720 210
