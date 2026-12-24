@@ -11,7 +11,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - `list` and `tree`: groups that close, check boxes, search, several selected rows, rows of different heights, connector lines, and drag to reorder with a keyboard equivalent.
 - `text_input(..).suggestions(..)`, `date_range_picker`, `time_input`, `range_slider`, `segmented`, `radio_group`, `badge`, `breadcrumbs`, `empty_state`, `skeleton`, `virtual_list`, `virtual_grid`, `form_field` and `command_palette`.
 - Drag and drop between views, and files dropped on a view with `drop_zone`.
-- `sagui-icons` (feature `icons`), an optional `chrono` conversion, and `sagui-webview`, which shows a web page inside a layout with the system's own engine.
+- `sagui-icons` (feature `icons`), an optional `chrono` conversion, and `sagui-webview`, which shows a web page inside a layout with the system's own engine on Windows, and in an `iframe` in the browser build. macOS is only compiled, never run. On Linux it offers to open the address in the system's browser.
 - The browser build can draw with the browser itself: feature `canvas`.
 
 **Look and behaviour**

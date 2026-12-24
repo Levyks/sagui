@@ -146,10 +146,12 @@ pub enum Message {
     NarrowColumn,
     /// Shown where an embedded page, or another system view, failed to load.
     PageFailed,
+    /// The button that shows an embedded page in the system's browser instead.
+    OpenInBrowser,
 }
 
 impl Message {
-    pub const ALL: [Self; 82] = [
+    pub const ALL: [Self; 83] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -232,6 +234,7 @@ impl Message {
         Self::WidenColumn,
         Self::NarrowColumn,
         Self::PageFailed,
+        Self::OpenInBrowser,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -240,6 +243,7 @@ impl Message {
         match self {
             Self::Undo => Some("Undo"),
             Self::PageFailed => Some("This page could not be shown"),
+            Self::OpenInBrowser => Some("Open in browser"),
             Self::Delete => Some("Delete"),
             Self::SelectAll => Some("Select all"),
             Self::NoItems => Some("No items"),
@@ -659,6 +663,7 @@ pub mod packs {
                 (LoadFailed, "Could not load"),
                 (Retry, "Retry"),
                 (PageFailed, "This page could not be shown"),
+                (OpenInBrowser, "Open in browser"),
                 (TypeToSearch, "Type to search"),
                 (Remove, "Remove {}"),
                 (Create, "Create “{}”"),
@@ -801,6 +806,7 @@ pub mod packs {
                 (LoadFailed, "Não foi possível carregar"),
                 (Retry, "Tentar novamente"),
                 (PageFailed, "Não foi possível mostrar esta página"),
+                (OpenInBrowser, "Abrir no navegador"),
                 (TypeToSearch, "Digite para pesquisar"),
                 (Remove, "Remover {}"),
                 (Create, "Criar “{}”"),
@@ -947,6 +953,7 @@ pub mod packs {
                 (LoadFailed, "No se pudo cargar"),
                 (Retry, "Reintentar"),
                 (PageFailed, "No se pudo mostrar esta página"),
+                (OpenInBrowser, "Abrir en el navegador"),
                 (TypeToSearch, "Escribe para buscar"),
                 (Remove, "Quitar {}"),
                 (Create, "Crear “{}”"),
@@ -1075,6 +1082,7 @@ pub mod packs {
                 (LoadFailed, "加载失败"),
                 (Retry, "重试"),
                 (PageFailed, "无法显示此页面"),
+                (OpenInBrowser, "在浏览器中打开"),
                 (TypeToSearch, "输入以搜索"),
                 (Remove, "移除 {}"),
                 (Create, "创建“{}”"),
@@ -1228,6 +1236,7 @@ pub mod packs {
                 (LoadFailed, "Laden fehlgeschlagen"),
                 (Retry, "Erneut versuchen"),
                 (PageFailed, "Diese Seite konnte nicht angezeigt werden"),
+                (OpenInBrowser, "Im Browser öffnen"),
                 (TypeToSearch, "Zum Suchen tippen"),
                 (Remove, "{} entfernen"),
                 (Create, "„{}“ erstellen"),
@@ -1372,6 +1381,7 @@ pub mod packs {
                 (LoadFailed, "Échec du chargement"),
                 (Retry, "Réessayer"),
                 (PageFailed, "Impossible d’afficher cette page"),
+                (OpenInBrowser, "Ouvrir dans le navigateur"),
                 (TypeToSearch, "Saisissez pour rechercher"),
                 (Remove, "Retirer {}"),
                 (Create, "Créer « {} »"),
@@ -1503,6 +1513,7 @@ pub mod packs {
                 (LoadFailed, "読み込めませんでした"),
                 (Retry, "再試行"),
                 (PageFailed, "このページを表示できませんでした"),
+                (OpenInBrowser, "ブラウザーで開く"),
                 (TypeToSearch, "入力して検索"),
                 (Remove, "{} を削除"),
                 (Create, "「{}」を作成"),

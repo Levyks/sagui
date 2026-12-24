@@ -321,6 +321,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
     /// Reads the current rows. Tracked, like a signal. Do not call back into the
     /// engine from `f`.
     pub fn with<R>(&self, f: impl FnOnce(Rows<'_, T, K>) -> R) -> R {
+        // A shell around `read`: there are many closures and every item type
+        // would repeat the rest for each of them.
+        let (mut f, mut result) = (Some(f), None);
+        self.read(&mut |rows| result = f.take().map(|f| f(rows)));
+        result.expect("a source reads its items once")
+    }
+
+    fn read(&self, f: &mut dyn FnMut(Rows<'_, T, K>)) {
         let _ = self.signals.view.get();
         let core = self.core.borrow();
         match &*self.backend {
