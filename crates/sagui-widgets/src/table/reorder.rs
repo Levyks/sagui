@@ -1,7 +1,7 @@
 //! `on_reorder` of a table: its rows, as [`crate::row_drag`] sees them.
 use super::column::Kind;
 use super::grid::{Inner, Plugin};
-use crate::engine::Engine;
+use crate::engine::Keyed;
 use crate::reorder::Reorder;
 use crate::row_drag::{RowDrag, Rows, group_of};
 use sagui_core::{
@@ -15,11 +15,9 @@ use std::{hash::Hash, rc::Rc};
 
 /// Makes the plugin. Only `on_reorder` names it, so other tables link no drag
 /// and drop.
-pub(crate) type Make<T, K> = Box<dyn FnOnce(&mut UiTree, Engine<T, K>, bool) -> Box<dyn Plugin>>;
+pub(crate) type Make<K> = Box<dyn FnOnce(&mut UiTree, Keyed<K>, bool) -> Box<dyn Plugin>>;
 
-pub(crate) fn plugin<T: 'static, K: Clone + Eq + Hash + 'static>(
-    report: Rc<dyn Fn(Reorder<K>)>,
-) -> Make<T, K> {
+pub(crate) fn plugin<K: Clone + Eq + Hash + 'static>(report: Rc<dyn Fn(Reorder<K>)>) -> Make<K> {
     Box::new(move |tree, engine, any_view| {
         tree.use_drag_and_drop();
         let mut drag = RowDrag::new(report);
@@ -32,8 +30,8 @@ pub(crate) fn plugin<T: 'static, K: Clone + Eq + Hash + 'static>(
     })
 }
 
-struct TableReorder<T: 'static, K: 'static> {
-    engine: Engine<T, K>,
+struct TableReorder<K: 'static> {
+    engine: Keyed<K>,
     any_view: bool,
     drag: RowDrag<K>,
 }
@@ -47,21 +45,21 @@ fn row_rect(table: &Inner, row: usize) -> Option<Rect> {
 }
 
 /// The table's rows for the length of one call.
-struct TableRows<'a, T: 'static, K: 'static> {
+struct TableRows<'a, K: 'static> {
     table: &'a mut Inner,
-    engine: &'a Engine<T, K>,
+    engine: &'a Keyed<K>,
     any_view: bool,
 }
 
-impl<T: 'static, K: Clone + Eq + Hash + 'static> Rows<K> for TableRows<'_, T, K> {
+impl<K: Clone + Eq + Hash + 'static> Rows<K> for TableRows<'_, K> {
     fn len(&self) -> usize {
-        self.engine.with(|rows| rows.len())
+        self.engine.len()
     }
     fn key(&self, row: usize) -> Option<K> {
-        self.engine.with(|rows| rows.key(row).cloned())
+        self.engine.key(row)
     }
     fn position(&self, key: &K) -> Option<usize> {
-        self.engine.with(|rows| rows.position(key))
+        self.engine.position(key)
     }
     fn selected(&self, row: usize) -> bool {
         self.table.model.selected(row)
@@ -163,7 +161,7 @@ macro_rules! rows {
     };
 }
 
-impl<T: 'static, K: Clone + Eq + Hash + 'static> Plugin for TableReorder<T, K> {
+impl<K: Clone + Eq + Hash + 'static> Plugin for TableReorder<K> {
     fn localize(&mut self, localization: &Localization) {
         self.drag.localize(localization);
     }

@@ -28,7 +28,7 @@ pub use column::Column;
 pub use edit::CellEditor;
 pub use state::{TableSelection, TableState, table_state};
 
-use crate::engine::{Engine, Grouping, IntoSource, Row, SelectedKeys, Selection};
+use crate::engine::{Engine, Grouping, IntoSource, Keyed, Row, SelectedKeys, Selection};
 use crate::scroll::{ScrollHandle, ScrollLink};
 use crate::{CheckState, MenuItem};
 use column::{Data, Kind, Spec};
@@ -75,7 +75,7 @@ pub struct Table<T: 'static, K: 'static> {
     cell_navigation: bool,
     configurable: Option<fn(usize) -> Box<dyn Plugin>>,
     copy: Option<fn(bool) -> Box<dyn Plugin>>,
-    reorder: Option<reorder::Make<T, K>>,
+    reorder: Option<reorder::Make<K>>,
     reorder_any_view: bool,
     copy_headers: bool,
     scroll: Option<ScrollHandle>,
@@ -508,7 +508,7 @@ fn assemble(
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
-        tree.mount(move |tree| {
+        let make = move |tree: &mut UiTree| {
             assert!(
                 !self.columns.is_empty(),
                 "table() needs at least one column"
@@ -549,22 +549,16 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
                 .search
                 .is_some()
                 .then(|| data.iter().filter_map(Data::searched).collect());
-            let mut model = model::Items::new(engine.clone(), picks, data);
-            model.label = self.label;
-            model.name_column = name_column;
-            model.on_activate = self.on_activate;
-            model.height = self.height;
-            model.detail = self.detail;
             let (row_menu, menu_plugin) = match self.row_menu {
                 Some((menu, plugin)) => (Some(menu), Some(plugin)),
                 None => (None, None),
             };
-            model.row_menu = row_menu;
-            localize(tree, &model.marks);
+            let marks = model::plain_marks();
+            localize(tree, &marks);
             let search = self
                 .search
                 .zip(searched)
-                .map(|(make, columns)| make(engine.clone(), columns, model.marks.clone()));
+                .map(|(make, columns)| make(engine.clone(), columns, marks.clone()));
             let parts = Parts {
                 modifiers: self.modifiers,
                 search,
@@ -581,11 +575,27 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
                 row_lines: self.row_lines,
                 row_height: self.row_height,
                 slots: self.slots,
-                marks: model.marks.clone(),
+                marks: marks.clone(),
             };
+            let cells = model::Typed {
+                engine: engine.clone(),
+                columns: data,
+                label: self.label,
+                name_column,
+                height: self.height,
+                detail: self.detail,
+                row_menu,
+                marks,
+            };
+            let model = model::Items::new(
+                Keyed::clone(&engine),
+                picks,
+                Box::new(cells),
+                self.on_activate,
+            );
             let any_view = self.reorder_any_view;
             let mut reorder = self.reorder.map(|make| {
-                let engine = engine.clone();
+                let engine = Keyed::clone(&engine);
                 let mut make = Some(make);
                 move |tree: &mut UiTree| {
                     let make = make.take().expect("plugins are built once");
@@ -599,6 +609,16 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
                 &|| engine.start(),
                 reorder.as_mut().map(|make| make as &mut MakeReorder<'_>),
             )
-        })
+        };
+        mount(tree, Box::new(make))
     }
+}
+
+/// Reads the source and builds the table.
+type Build<'a> = Box<dyn FnOnce(&mut UiTree) -> NodeId + 'a>;
+
+/// Out of line, so that mounting is compiled once.
+#[inline(never)]
+fn mount(tree: &mut UiTree, make: Build<'_>) -> NodeId {
+    tree.mount(move |tree| make(tree))
 }
