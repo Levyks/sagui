@@ -16,7 +16,7 @@ use std::sync::Arc;
 use wasm_bindgen::{Clamped, JsCast, JsValue, closure::Closure};
 use web_sys::{
     CanvasGradient, CanvasRenderingContext2d, CanvasWindingRule, ContextAttributes2d, FontFace,
-    FontFaceLoadStatus, HtmlCanvasElement,
+    FontFaceDescriptors, FontFaceLoadStatus, HtmlCanvasElement,
 };
 
 thread_local! {
@@ -40,8 +40,13 @@ pub(crate) fn load_font(bytes: &[u8]) {
     let Some(document) = web_sys::window().and_then(|w| w.document()) else {
         return;
     };
+    // Claiming every weight stops the browser from smearing a bold out of a single
+    // face, and lets a variable font give its real ones.
+    let weights = FontFaceDescriptors::new();
+    weights.set_weight("100 900");
     // The browser copies the bytes out of WebAssembly memory here.
-    let Ok(face) = FontFace::new_with_u8_array(css::APP_FONT, bytes) else {
+    let Ok(face) = FontFace::new_with_u8_array_and_descriptors(css::APP_FONT, bytes, &weights)
+    else {
         return;
     };
     let _ = document.fonts().add(&face);

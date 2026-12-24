@@ -138,7 +138,8 @@ pub struct CanvasTextMeasurer(());
 
 impl CanvasTextMeasurer {
     /// `family` replaces the system UI font, and `font_bytes` (TTF, OTF or WOFF)
-    /// replaces both. The bytes may load in the background: the renderer shows only
+    /// replaces both. The bytes serve every weight: a variable font varies, and a
+    /// single static face is drawn as it is, so semibold and bold look like it. The bytes may load in the background: the renderer shows only
     /// the window colour until they are ready. The choice is shared by the whole page.
     pub fn new(family: Option<&str>, font_bytes: Option<&[u8]>) -> Self {
         if let Some(bytes) = font_bytes {
