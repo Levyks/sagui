@@ -77,7 +77,7 @@ fn increments() {
 | :--- | :--- | :--- |
 | Windows | primary, fully supported | GDI/GDI+ (`gdi`), Direct2D (`d2d`), Software (`sw`), wgpu (`wgpu`), UIA accessibility, tray, native dialogs |
 | Linux / macOS | software backend via `winit` + `softbuffer` (`sw`) | core rendering/input/a11y pipeline is cross-platform; native-integration features (tray, OS dialogs) are Windows-first |
-| Web (`wasm32`) | supported through the software backend | full widget/reactivity/layout stack — see [docs/wasm.md](docs/wasm.md) |
+| Web (`wasm32`) | Canvas 2D (`canvas`) or Software (`sw`) | full widget/reactivity/layout stack, see [docs/wasm.md](docs/wasm.md) |
 | Headless | any platform, no window | `sagui-headless` harness for tests |
 
 ## Feature flags
@@ -86,6 +86,7 @@ fn increments() {
 | :--- | :--- |
 | `winit` | desktop windowing host (in default) |
 | `sw` / `gdi` / `d2d` / `wgpu` | renderer backends — pick what you ship (default: `sw`) |
+| `canvas` | browser builds only: the browser's own Canvas 2D draws shapes and text |
 | `a11y` | `accesskit` accessibility trees + UIA (in default) |
 | `dialogs` | native file/message dialogs (in default) |
 | `devtools` | live diagnostics overlay (in default; compiles away entirely when off) |

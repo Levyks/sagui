@@ -29,6 +29,7 @@ For an application on 0.4.1. Read the checklist, then search [the table](#compil
 | `Row<T>::with` with a type that is not `Default`, error E0277 | `row.try_with(f)`, which returns an `Option`; the item may be gone. Do not derive `Default` on your type, whatever rustc suggests. |
 | `Err("…".into())` in `.validate` or `ValidatedSignal::new`, error E0283 | drop `.into()`: `Err("…")` |
 | `Event`, `PendingAction`, `ExternalPopupRequest` exhaustive `match` | new variants; add a `_` arm. `ExternalPopupRequest::Open` lost `keep_depth`, `Trim` is gone |
+| `FontSpec { … }` literal | `FontSpec::new(family, weight)`; there is a new `italic` field |
 | `FontWeight` exhaustive `match` | new `Semibold` |
 | `grid_view`, `GridView`, `GridColumn`, `SortDirection` | [`table`](#grid_view-to-table) |
 | `ItemsSelectionMode`, `ItemsView`, `SelectionSet` | [signals you own](#shared-types) |
@@ -362,7 +363,10 @@ A custom `Locale` should translate the new messages too, among them the name of 
 - `remote(…)` sources with loading, empty and failed states.
 - `table(…).filter_text(query)` for a search box over a table, and `sagui::search::matches_words` for a filter of your own that matches the way the built-in searches do.
 - `dialog`, `toasts` with actions, `command_palette`: [popups](popups.md).
-- Drag and drop between views and from the file manager: [drag and drop](drag-and-drop.md).
+- Drag and drop between views and from the file manager, and tabs that move between strips with `tab_link`: [drag and drop](drag-and-drop.md).
+- `.italic()` on labels, text blocks and markup runs, and `.max_width(…)` and its relatives on every view.
+- In the browser, the `canvas` feature in place of `sw`: a smaller download that uses the visitor's fonts. See [WebAssembly](wasm.md).
+- `sagui-webview` for a web page inside a layout. Its crate documentation lists what each platform can do.
 - `time_input`, `date_range_picker`, typed `date_picker` (optional `chrono` feature): [forms](forms.md).
 - Icons (`icons` feature), `badge`, `breadcrumbs`, `empty_state`, `skeleton`: [icons](icons.md).
 - `text_handle()` for the selection, edits and undo of a text box from your own buttons: [forms](forms.md#selection-edits-and-scrolling-from-the-application).
