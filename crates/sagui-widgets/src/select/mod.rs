@@ -489,7 +489,7 @@ struct Search<T> {
 }
 
 fn matcher<T: 'static>(label: Label<T>) -> Matcher<T> {
-    Rc::new(move |item, text| crate::fold::fold(&label(item)).contains(&crate::fold::fold(text)))
+    Rc::new(move |item, text| crate::fold::matches_words(&label(item), text))
 }
 
 /// The state of a [`Select`] that has no rules yet, so
