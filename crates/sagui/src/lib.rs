@@ -155,6 +155,7 @@ pub mod prelude {
     };
     #[cfg(feature = "derive")]
     pub use sagui_derive::{Form, Store};
+    pub use sagui_widgets::NumberValue;
     pub use sagui_widgets::Row;
     pub use sagui_widgets::tabs::{TabStyle, keyed_tabs};
     pub use sagui_widgets::tooltip_view;
@@ -188,6 +189,7 @@ pub mod prelude {
     pub use sagui_widgets::{
         Form, FormButton, FormField, FormState, field, reset_button, submit_button,
     };
+    pub use sagui_widgets::{FormControl, ValidationReply, form_field};
     pub use sagui_widgets::{IconView, icon};
     pub use sagui_widgets::{IntoItemIcon, ItemIcon};
     pub use sagui_widgets::{IntoSource, Query, Remote, Reply, Sort, remote};

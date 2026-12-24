@@ -35,10 +35,22 @@ pub enum Message {
     Close,
     /// Names the button that lists the tabs or breadcrumbs that do not fit.
     MoreItems,
+    /// Shown after the label of a required input.
+    RequiredMarker,
+    /// Shown while an asynchronous validator is running.
+    Checking,
+    /// Shown when an asynchronous validator gave no answer.
+    CheckFailed,
+    /// Number below the minimum; `{value}` is the minimum.
+    NumberTooSmall,
+    /// Number above the maximum; `{value}` is the maximum.
+    NumberTooLarge,
+    /// Accessible name of the clear button.
+    ClearText,
 }
 
 impl Message {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 28] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -61,11 +73,17 @@ impl Message {
         Self::Retry,
         Self::Close,
         Self::MoreItems,
+        Self::RequiredMarker,
+        Self::Checking,
+        Self::CheckFailed,
+        Self::NumberTooSmall,
+        Self::NumberTooLarge,
+        Self::ClearText,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
     /// before them stay complete.
-    fn default_text(self) -> Option<&'static str> {
+    pub(crate) fn default_text(self) -> Option<&'static str> {
         match self {
             Self::Undo => Some("Undo"),
             Self::Delete => Some("Delete"),
@@ -77,6 +95,12 @@ impl Message {
             Self::Retry => Some("Retry"),
             Self::Close => Some("Close"),
             Self::MoreItems => Some("More"),
+            Self::RequiredMarker => Some("(required)"),
+            Self::Checking => Some("Checking…"),
+            Self::CheckFailed => Some("Could not check this value"),
+            Self::NumberTooSmall => Some("Must be at least {value}"),
+            Self::NumberTooLarge => Some("Must be at most {value}"),
+            Self::ClearText => Some("Clear"),
             _ => None,
         }
     }
@@ -151,6 +175,18 @@ impl LocaleFormats {
             DateOrder::MonthDayYear => format!("{month:02}{sep}{day:02}{sep}{year:04}"),
             DateOrder::DayMonthYear => format!("{day:02}{sep}{month:02}{sep}{year:04}"),
             DateOrder::YearMonthDay => format!("{year:04}{sep}{month:02}{sep}{day:02}"),
+        }
+    }
+
+    /// The thousands separator that goes with `decimal_separator`: a no-break space
+    /// in French, else a dot for a decimal comma and a comma for a decimal point.
+    pub fn group_separator(&self) -> char {
+        if self.language_tag.starts_with("fr") {
+            '\u{a0}'
+        } else if self.decimal_separator == ',' {
+            '.'
+        } else {
+            ','
         }
     }
 
@@ -335,6 +371,12 @@ pub mod packs {
                 (Loading, "Loading..."),
                 (LoadFailed, "Could not load"),
                 (Retry, "Retry"),
+                (RequiredMarker, "(required)"),
+                (Checking, "Checking…"),
+                (CheckFailed, "Could not check this value"),
+                (NumberTooSmall, "Must be at least {value}"),
+                (NumberTooLarge, "Must be at most {value}"),
+                (ClearText, "Clear"),
             ],
             None,
         )
@@ -399,6 +441,12 @@ pub mod packs {
                 (Loading, "Carregando..."),
                 (LoadFailed, "Não foi possível carregar"),
                 (Retry, "Tentar novamente"),
+                (RequiredMarker, "(obrigatório)"),
+                (Checking, "Verificando…"),
+                (CheckFailed, "Não foi possível verificar este valor"),
+                (NumberTooSmall, "Deve ser no mínimo {value}"),
+                (NumberTooLarge, "Deve ser no máximo {value}"),
+                (ClearText, "Limpar"),
             ],
             None,
         )
@@ -463,6 +511,12 @@ pub mod packs {
                 (Loading, "Cargando..."),
                 (LoadFailed, "No se pudo cargar"),
                 (Retry, "Reintentar"),
+                (RequiredMarker, "(obligatorio)"),
+                (Checking, "Comprobando…"),
+                (CheckFailed, "No se pudo comprobar este valor"),
+                (NumberTooSmall, "Debe ser como mínimo {value}"),
+                (NumberTooLarge, "Debe ser como máximo {value}"),
+                (ClearText, "Borrar"),
             ],
             None,
         )
@@ -516,6 +570,12 @@ pub mod packs {
                 (Loading, "正在加载..."),
                 (LoadFailed, "加载失败"),
                 (Retry, "重试"),
+                (RequiredMarker, "（必填）"),
+                (Checking, "正在检查…"),
+                (CheckFailed, "无法检查此值"),
+                (NumberTooSmall, "不能小于 {value}"),
+                (NumberTooLarge, "不能大于 {value}"),
+                (ClearText, "清除"),
             ],
             None,
         )
@@ -579,6 +639,12 @@ pub mod packs {
                 (Loading, "Wird geladen..."),
                 (LoadFailed, "Laden fehlgeschlagen"),
                 (Retry, "Erneut versuchen"),
+                (RequiredMarker, "(erforderlich)"),
+                (Checking, "Wird geprüft…"),
+                (CheckFailed, "Der Wert konnte nicht geprüft werden"),
+                (NumberTooSmall, "Muss mindestens {value} sein"),
+                (NumberTooLarge, "Darf höchstens {value} sein"),
+                (ClearText, "Löschen"),
             ],
             None,
         )
@@ -642,6 +708,12 @@ pub mod packs {
                 (Loading, "Chargement..."),
                 (LoadFailed, "Échec du chargement"),
                 (Retry, "Réessayer"),
+                (RequiredMarker, "(obligatoire)"),
+                (Checking, "Vérification…"),
+                (CheckFailed, "Impossible de vérifier cette valeur"),
+                (NumberTooSmall, "Doit être au moins {value}"),
+                (NumberTooLarge, "Doit être au plus {value}"),
+                (ClearText, "Effacer"),
             ],
             None,
         )
@@ -695,6 +767,12 @@ pub mod packs {
                 (Loading, "読み込み中..."),
                 (LoadFailed, "読み込めませんでした"),
                 (Retry, "再試行"),
+                (RequiredMarker, "（必須）"),
+                (Checking, "確認中…"),
+                (CheckFailed, "この値を確認できませんでした"),
+                (NumberTooSmall, "{value} 以上にしてください"),
+                (NumberTooLarge, "{value} 以下にしてください"),
+                (ClearText, "クリア"),
             ],
             None,
         )

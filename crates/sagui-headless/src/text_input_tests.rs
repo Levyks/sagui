@@ -681,6 +681,7 @@ fn numeric_field_can_be_typed_into() {
     let mut app = TestHarness::new(vstack((
         numeric_up_down(value)
             .range(5.0, 200.0)
+            .clamp(true)
             .decimals(1)
             .capture_id(&mut id),
         button("next"),
