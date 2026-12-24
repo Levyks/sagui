@@ -1,5 +1,6 @@
 use crate::label::{IntoTextSource, TextSource};
 use rustc_hash::FxHashSet;
+use sagui_core::animation::Transition;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
@@ -232,6 +233,7 @@ struct ButtonWidget {
     padding: Option<Insets>,
     corner_radius: Option<f64>,
     layout_changed: bool,
+    fade: Fade,
     /// Sizes of the last layout.
     content: Size,
     text_size: Size,
@@ -270,6 +272,7 @@ impl View for Button {
                 padding: None,
                 corner_radius: None,
                 layout_changed: false,
+                fade: Fade::default(),
                 content: Size::ZERO,
                 text_size: Size::ZERO,
                 lead: 0.0,
@@ -437,11 +440,14 @@ impl Widget for ButtonWidget {
         let radius = self
             .corner_radius
             .unwrap_or_else(|| f64::from(theme.button.radius));
-        let mut style = colors(&theme, self.source.variant, self.source.destructive, state);
-        style.radius = radius;
-        if let Some(custom) = &self.source.style {
-            style = custom(style, &theme, state);
-        }
+        let mut style = self.fade.style(cx, state, &|state| {
+            let mut style = colors(&theme, self.source.variant, self.source.destructive, state);
+            style.radius = radius;
+            match &self.source.style {
+                Some(custom) => custom(style, &theme, state),
+                None => style,
+            }
+        });
         if state.contains(NodeFlags::DISABLED) {
             disable(&theme, &mut style);
         }
@@ -736,6 +742,41 @@ pub(crate) fn disable(theme: &Theme, style: &mut ButtonStyle) {
         style.border = Some(theme.colors.hairline);
     } else if style.background.a != 0 {
         style.background = theme.colors.disabled_fill;
+    }
+}
+
+/// The hover and press looks of a button, which appear at once and fade away.
+#[derive(Default)]
+pub(crate) struct Fade {
+    hover: Transition,
+    press: Transition,
+}
+
+impl Fade {
+    /// `look` of `state`, with what is left of a hover or press that has ended.
+    pub(crate) fn style(
+        &self,
+        cx: &mut PaintCx<'_>,
+        state: NodeFlags,
+        look: &dyn Fn(NodeFlags) -> ButtonStyle,
+    ) -> ButtonStyle {
+        let mut style = look(state);
+        for (fade, flag) in [
+            (&self.hover, NodeFlags::HOVERED),
+            (&self.press, NodeFlags::PRESSED),
+        ] {
+            let on = state.contains(flag);
+            let left = fade.highlight(cx, on);
+            if on || left <= 0.0 || state.contains(NodeFlags::DISABLED) {
+                continue;
+            }
+            let lit = look(state | flag);
+            style.background = crate::chrome::mix(style.background, lit.background, left);
+            if let (Some(from), Some(to)) = (style.border, lit.border) {
+                style.border = Some(crate::chrome::mix(from, to, left));
+            }
+        }
+        style
     }
 }
 
