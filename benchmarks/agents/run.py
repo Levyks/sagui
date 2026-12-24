@@ -1,6 +1,7 @@
 """Prepares runs of the agent benchmark and scores them. See README.md.
 
   python run.py prepare <work> [--sagui REV]   freeze sagui, one project for each task
+  python run.py again <work> <name>            keep this round as <name>, start a new one
   python run.py score <work> [task ...]        hidden tests, pictures and build log
   python run.py check <work> [task ...]        the same for the reference solutions
 """
@@ -65,6 +66,25 @@ def prepare(work, rev):
     print("ready:", work / "runs")
 
 
+def again(work, name):
+    """The next round uses the same folders, so that its brief is the same to the letter."""
+    old = work / "rounds" / name
+    old.mkdir(parents=True)
+    for p in ("runs", "score", "score.json"):
+        if (work / p).exists():
+            shutil.move(work / p, old / p)
+    for task in TASKS:
+        run = work / "runs" / task
+        project(run, work, task)
+        shutil.copy(work / "warm/Cargo.lock", run)
+        shutil.copy(HERE / "cargo.py", run / "cargo.py")
+        # Holds nothing but sagui once the code of the last round is gone.
+        shutil.move(old / "runs" / task / "target", run / "target")
+        for p in (run / "target/debug").rglob("*"):
+            if p.exists() and re.match(r"(lib)?task\b|task-", p.name):
+                shutil.rmtree(p) if p.is_dir() else p.unlink()
+
+
 def grade(work, task, reference):
     kind = "check" if reference else "score"
     src = work / "runs" / task
@@ -118,6 +138,8 @@ def main():
     cmd, work = sys.argv[1], Path(sys.argv[2]).resolve()
     if cmd == "prepare":
         return prepare(work, sys.argv[4] if "--sagui" in sys.argv else "HEAD")
+    if cmd == "again":
+        return again(work, sys.argv[3])
     tasks = sys.argv[3:] or TASKS
     with cf.ThreadPoolExecutor(4) as pool:
         rows = list(pool.map(lambda t: grade(work, t, cmd == "check"), tasks))

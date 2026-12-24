@@ -15,7 +15,11 @@ fn long(ui: &mut TestApp) { expand(ui, "docs"); pick(ui, "release-notes-and-migr
     let mut ui = open(1000., 700.); ui.input("Find file").fill("slider"); ui.run_until_idle(); for t in ["project", "src", "widgets", "slider.rs"] { see(&ui, t) } no_see(&ui, "README.md");
     pick(&mut ui, "slider.rs"); see(&ui, "project/src/widgets/slider.rs"); ui.input("Find file").fill(""); ui.run_until_idle(); see(&ui, "README.md"); }
 #[test] fn divider_moves() {
+    // Either way: a page may well limit how narrow or wide a side can get.
     let mut ui = open(1000., 700.); let before = ui.input("Find file").bounds().x1;
-    let mut x = before; while x < before + 60. { ui.drag(sagui::prelude::Point::new(x, 500.), sagui::prelude::Point::new(x - 100., 500.)); x += 1.; if (ui.input("Find file").bounds().x1 - before).abs() > 50. { return } }
+    let mut x = before; while x < before + 60. {
+        for by in [-100., 100.] { ui.drag(sagui::prelude::Point::new(x, 500.), sagui::prelude::Point::new(x + by, 500.)); if (ui.input("Find file").bounds().x1 - before).abs() > 20. { return } }
+        x += 1.;
+    }
     let _ = Key::Tab; panic!("no divider found");
 }
