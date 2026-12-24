@@ -1,11 +1,12 @@
 //! A web page among sagui controls, inside a scroll area.
 //!
-//! `--gdi` or `--d2d` picks the renderer; `--top` keeps the window above others.
+//! `--gdi` or `--d2d` picks the renderer; `--top` keeps the window above others;
+//! `--two` adds a second page, `--bad` one that cannot be loaded.
 //! What the page reports is printed, one line each.
 
 use sagui::prelude::*;
 use sagui::winit::RenderBackend;
-use sagui_webview::web_view_html;
+use sagui_webview::{web_view, web_view_html};
 
 const PAGE: &str = r##"<!doctype html><meta charset="utf-8">
 <style>
@@ -28,8 +29,11 @@ const PAGE: &str = r##"<!doctype html><meta charset="utf-8">
  say('ready ' + innerWidth + 'x' + innerHeight + ' @' + devicePixelRatio);
 </script>"##;
 
+fn flag(name: &str) -> bool {
+    std::env::args().any(|a| a == name)
+}
+
 fn main() {
-    let flag = |name: &str| std::env::args().any(|a| a == name);
     let backend = if flag("--gdi") {
         RenderBackend::Gdi
     } else {
@@ -38,7 +42,7 @@ fn main() {
     println!("engine {:?}", sagui_webview::runtime_version());
     let app = App::new()
         .title("sagui web view proof")
-        .size(560, 520)
+        .size(600, 640)
         .always_on_top(flag("--top"));
     app.run_with_backend(backend, build);
 }
@@ -55,19 +59,40 @@ fn build() -> impl View {
     let open = signal(true);
     let dialog_open = signal(false);
     let name = signal(String::new());
+    let present = signal(true);
+    let notes = toasts();
+    let second = flag("--two").then(|| {
+        web_view_html("<body style='background:#d7f0ff'>second page <input></body>")
+            .frame_height(80.0)
+    });
     let fruits = [
         "Apple", "Banana", "Cherry", "Damson", "Elder", "Fig", "Grape", "Kiwi",
     ]
     .map(String::from)
     .to_vec();
-    col![
+    let root = col![
         row![
             button("Toolbar").on_click(|| say("sagui toolbar")),
             button("Dialog").on_click(move || dialog_open.set(true)),
             button("Fold").on_click(move || open.update(|o| *o = !*o)),
-            text(move || status.get()),
+            button("Toast").on_click(move || {
+                notes.show("A toast over the page").persistent();
+            }),
+            button("Remove").on_click(move || present.update(|p| *p = !*p)),
+            button("Window").on_click_with(|cx| {
+                let view = col![
+                    button("In the other window"),
+                    web_view_html(PAGE)
+                        .on_message(|m| say(format_args!("other: {m}")))
+                        .frame_height(200.0),
+                ]
+                .padding(8)
+                .gap(8);
+                cx.open_window("second window", Size::new(420.0, 300.0), view);
+            }),
         ]
         .gap(8),
+        text(move || status.get()),
         scroll_viewer(
             col![
                 text_box(name).placeholder("sagui field before"),
@@ -75,20 +100,28 @@ fn build() -> impl View {
                 custom_paint(200.0, 8.0, |cx, r| {
                     cx.fill_rect(r, Color::rgb(0, 0, 255))
                 }),
+                button("Tip").with_tooltip("A tooltip\nthat is long\nenough\nto reach\nthe page\nbelow it\nand more\nand more"),
                 expander(
                     "The page",
                     open,
-                    web_view_html(PAGE)
-                        .on_message(move |m| {
-                            say(format_args!("page: {m}"));
-                            status.set(m.to_string());
-                        })
-                        .on_error(|e| say(format_args!("error: {e}")))
-                        .frame_height(260.0),
+                    when(present, move || {
+                        web_view_html(PAGE)
+                            .on_message(move |m| {
+                                say(format_args!("page: {m}"));
+                                status.set(m.to_string());
+                            })
+                            .on_error(|e| say(format_args!("error: {e}")))
+                            .frame_height(260.0)
+                    }),
                 ),
+                second,
+                flag("--bad").then(|| {
+                    web_view("http://127.0.0.1:47999/")
+                        .on_error(|e| say(format_args!("error: {e}")))
+                        .frame_height(100.0)
+                }),
                 button("After the page")
-                    .on_click(|| say("sagui after"))
-                    .with_tooltip("A tooltip that may cover the page"),
+                    .on_click(|| say("sagui after")),
                 text("One"),
                 button("Lower one"),
                 custom_paint(200.0, 320.0, |_, _| {}),
@@ -105,5 +138,6 @@ fn build() -> impl View {
         .gap(8)),
     ]
     .gap(8)
-    .padding(8)
+    .padding(8);
+    toast_host(notes, root)
 }

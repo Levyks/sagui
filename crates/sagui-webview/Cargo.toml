@@ -15,6 +15,7 @@ workspace = true
 
 [dependencies]
 sagui-core.workspace = true
+sagui-widgets.workspace = true
 
 # `os-webview` is wry itself; its GTK crates are dependencies of Linux targets only.
 # The default `x11` feature is left for Linux.
