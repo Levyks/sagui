@@ -70,6 +70,9 @@ pub struct TextBlock {
     italic: bool,
     color: ReactiveProp<Option<Color>>,
     wrapping: ReactiveProp<TextWrapping>,
+    /// Set by [`wrapping`](TextBlock::wrapping), so that an application whose text blocks
+    /// never wrap links no line breaking.
+    breaker: Option<Breaker>,
     trimming: ReactiveProp<TextTrimming>,
     alignment: ReactiveProp<TextAlignment>,
     mnemonic: ReactiveProp<bool>,
@@ -92,6 +95,7 @@ pub fn text_block(text: impl IntoTextSource) -> TextBlock {
         italic: false,
         color: ReactiveProp::Static(None),
         wrapping: ReactiveProp::Static(TextWrapping::NoWrap),
+        breaker: None,
         trimming: ReactiveProp::Static(TextTrimming::None),
         alignment: ReactiveProp::Static(TextAlignment::Left),
         mnemonic: ReactiveProp::Static(false),
@@ -163,6 +167,7 @@ impl TextBlock {
 
     pub fn wrapping(mut self, wrapping: impl IntoReactive<TextWrapping>) -> Self {
         self.wrapping = wrapping.into_reactive();
+        self.breaker = Some(broken);
         self
     }
 
@@ -229,6 +234,9 @@ fn parse_mnemonic(input: &str) -> (String, Option<usize>) {
 /// at exactly its own desired width is not wrapped or trimmed by rounding errors.
 const FIT_TOLERANCE: f64 = 0.01;
 
+/// What breaks the paragraphs of a text block: [`broken`].
+type Breaker = fn(&str, bool, &dyn Fn(&str) -> bool) -> Vec<String>;
+
 /// Splits `text` into lines no wider than `max_width` according to `measure`, which returns
 /// the width of a string in the font it is painted with.
 pub(crate) fn wrap_lines(
@@ -236,16 +244,23 @@ pub(crate) fn wrap_lines(
     max_width: f64,
     wrapping: TextWrapping,
     measure: &dyn Fn(&str) -> f64,
+    breaker: Option<Breaker>,
 ) -> Vec<String> {
-    if wrapping == TextWrapping::NoWrap || !max_width.is_finite() {
+    let breaker = breaker.filter(|_| wrapping != TextWrapping::NoWrap && max_width.is_finite());
+    let Some(breaker) = breaker else {
         return text.lines().map(ToString::to_string).collect();
-    }
+    };
     let fits = |s: &str| measure(s) <= max_width + FIT_TOLERANCE;
-    let split = wrapping == TextWrapping::Wrap;
+    breaker(text, wrapping == TextWrapping::Wrap, &fits)
+}
+
+/// The lines of `text` where each is narrow enough for `fits`; `split` is as in
+/// [`line_break::wrap`].
+pub(crate) fn broken(text: &str, split: bool, fits: &dyn Fn(&str) -> bool) -> Vec<String> {
     let mut lines = Vec::new();
     for para in text.split('\n') {
         let joined = collapsed(para);
-        let ranges = line_break::wrap(&joined, split, &fits);
+        let ranges = line_break::wrap(&joined, split, fits);
         lines.extend(ranges.into_iter().map(|r| joined[r].to_string()));
     }
     lines
@@ -473,14 +488,20 @@ impl Widget for TextBlockWidget {
         let max_width = (constraints.max.width - self.padding.x_value()).max(0.0);
         let advance = |s: &str| cx.measure_text_styled(s, self.font_size, &self.font).width;
         let measure = |s: &str| inked_width(advance(s), &self.font, self.font_size);
-        self.cached_lines = wrap_lines(&self.display_text, max_width, self.wrapping, &measure)
-            .into_iter()
-            .map(|line| {
-                let text = trim_line(&line, max_width, self.trimming, &measure);
-                let width = measure(&text);
-                TextLine { text, width }
-            })
-            .collect();
+        self.cached_lines = wrap_lines(
+            &self.display_text,
+            max_width,
+            self.wrapping,
+            &measure,
+            self.source.breaker,
+        )
+        .into_iter()
+        .map(|line| {
+            let text = trim_line(&line, max_width, self.trimming, &measure);
+            let width = measure(&text);
+            TextLine { text, width }
+        })
+        .collect();
         self.mnemonic_span = self.mnemonic_idx.and_then(|idx| {
             let text = &self.cached_lines.first()?.text;
             let (start, ch) = text.char_indices().nth(idx)?;
@@ -960,12 +981,13 @@ impl Widget for MarkupTextBlockWidget {
 
 #[cfg(test)]
 mod wrap_tests {
-    use super::{TextWrapping, wrap_lines};
+    use super::{TextWrapping, broken, wrap_lines};
     use unicode_segmentation::UnicodeSegmentation;
 
     /// Every char is one wide.
     fn wrap(text: &str, width: usize, how: TextWrapping) -> Vec<String> {
-        wrap_lines(text, width as f64, how, &|s| s.chars().count() as f64)
+        let chars = |s: &str| s.chars().count() as f64;
+        wrap_lines(text, width as f64, how, &chars, Some(broken))
     }
 
     #[test]

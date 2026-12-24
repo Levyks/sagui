@@ -301,7 +301,7 @@ fn wrap_line(rows: &mut Vec<Row>, li: usize, line: &LineInfo, wrap: Option<f64>)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rich_text::{TextWrapping, wrap_lines};
+    use crate::rich_text::{TextWrapping, broken, wrap_lines};
     use crate::text_edit::TextBuffer;
     use crate::text_edit::tests::Random;
     use sagui_core::reactive::signal;
@@ -381,7 +381,7 @@ mod tests {
                     row.trim_end_matches(' ').to_string()
                 })
                 .collect();
-            let shown = wrap_lines(text, width, TextWrapping::Wrap, &block);
+            let shown = wrap_lines(text, width, TextWrapping::Wrap, &block, Some(broken));
             assert_eq!(rows, shown, "{text:?} {width}");
             // Nothing is added or lost.
             assert_eq!(lines.lines[0].chars.iter().collect::<String>(), text);
