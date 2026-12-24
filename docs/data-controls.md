@@ -77,6 +77,40 @@ Use `.cell_view` after a text column to keep the formatted text for sorting and 
 
 Only visible custom cells are mounted. A source revision or scrolling an item out of view can unmount its content. Keep drafts and persistent state in a model keyed by identity. Selection and scrolling reuse the model index. A source change, header sort or filter dependency change rebuilds it.
 
+## Text, empty lists and cell helpers
+
+Plain cells and headers that do not fit their column end in an ellipsis. Sorting, accessible names and `by_text` in tests keep the whole string, while `drawn_texts()` reports the shortened one that was painted. Custom cell content starts where plain text starts and is centred vertically in the row. A dropdown with nothing to list opens one disabled "No items" row, in the current language. A custom locale can change it with `Message::NoItems`.
+
+In edition 2024 a returned `impl View` borrows from every reference argument unless it says otherwise. A cell or row helper takes the item by reference and its view must not borrow it, so add `+ use<>`:
+
+```rust
+use sagui::prelude::*;
+
+struct Order {
+    id: u64,
+    customer: String,
+    late: bool,
+}
+
+fn status(order: &Order) -> &'static str {
+    if order.late { "Late" } else { "On time" }
+}
+
+// `+ use<>` says that the returned view borrows nothing from `order`.
+fn status_cell(order: &Order) -> impl View + use<> {
+    text(status(order)).bold()
+}
+
+fn orders(rows: Signal<Vec<Order>>) -> impl View {
+    table(rows, |order| order.id)
+        .column_text("Customer", |order| &order.customer)
+        .column("Status", |order| status(order).to_owned())
+        .cell_view(status_cell)
+}
+```
+
+Without it, passing the helper to `cell_view` does not compile, with a mismatched types error about opaque types. A closure written directly in `cell_view` needs nothing extra.
+
 ## Verification
 
 The [runnable example](../crates/sagui/examples/data_table.rs) exercises typed sorting, live filtering, insertion, removal and a detail pane. The [headless suite](../crates/sagui/tests/typed_data.rs) includes a 100,000-row model and checks that selection alone does not evaluate all the keys or rebuild realized cells.

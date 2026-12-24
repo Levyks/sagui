@@ -65,6 +65,35 @@ The form tracks text, password, number, multiline and checkbox values mounted du
 
 Controls constructed later by an independently mounted dynamic subtree should have their own form. The outer form cannot discover future controls from its initial build. The form registers supported editors, so a custom selector or date picker needs its own reset policy. See the example for keeping these values in the same saved snapshot.
 
+## A search field inside a form
+
+Enter in a text field submits the surrounding form. A field that only filters what is shown needs its own `on_submit` to consume Enter:
+
+```rust
+use sagui::prelude::*;
+
+fn add_member(people: Signal<Vec<(u64, String)>>, added: Signal<Option<u64>>) -> impl View {
+    let query = signal(String::new());
+    let picked = signal(None::<u64>);
+
+    form![
+        // Consumes Enter, so typing a query and pressing Enter does not add anyone.
+        text_input(query).label("Search").on_submit(|| ()),
+        list(people, |person| person.0)
+            .label(|person| &person.1)
+            .filter(move |person| {
+                query.with(|q| person.1.to_lowercase().contains(&q.to_lowercase()))
+            })
+            .selected(picked)
+            .height(160),
+        submit_button("Add"),
+    ]
+    .on_submit(move || added.set(picked.get()))
+}
+```
+
+The form still tracks the search text, so it counts towards `dirty()` and `reset()` clears it. Put the field outside `form!` if that is unwanted.
+
 ## Optional derives
 
 Enable the `derive` feature to generate field accessors or model validators. No derive is required for editable state or validation.

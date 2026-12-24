@@ -45,6 +45,24 @@ fn basket() -> impl View {
 - Use `for_each_keyed` with unique stable keys when retained row state matters. The row receives live index and item signals. Removing a key disposes that row. A later insertion with that key starts a new mount.
 - `NodeRef::resolve(&tree)` rejects stale references and references from a different tree. For application tests, prefer semantic locators over saved node handles.
 
+## Hiding and layering
+
+`show(condition, view)` builds `view` once. While the condition is false the subtree takes no space or gap in a row or column, is not painted, has no accessible nodes, cannot take focus and takes no clicks. Its state, such as typed text and scroll position, is still there when it is shown again.
+
+`stack![a, b]` puts its children on top of each other in the same area. It is as large as its largest child and arranges every child in that whole area. Later children are painted above earlier ones and receive the pointer first. The stack itself never takes a click. Together with `show`, a stack puts a message over a control without rebuilding it:
+
+```rust
+use sagui::prelude::*;
+
+fn products(names: Signal<Vec<String>>) -> impl View {
+    let empty = move || names.with(Vec::is_empty);
+    stack![
+        list(names, |name| name.clone()).format_label(String::clone),
+        show(empty, text("No products yet")),
+    ]
+}
+```
+
 ## Worker threads
 
 Signals, writes, memos and effects are local to their UI thread. Only send transferable data to a worker. Obtain a `UiDispatcher` through `App::on_dispatcher_ready` and create the receiving channel on that UI thread inside a mount or `ReactiveScope::run`.

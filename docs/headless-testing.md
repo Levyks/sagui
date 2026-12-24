@@ -53,6 +53,33 @@ Use `button`, `input`, `checkbox`, `tab`, `tree_item`, `row`, `cell`, `option`, 
 
 A click targets a point inside the visible bounds and checks hit testing. A covered, disabled or offscreen target fails. Call `scroll_into_view()` explicitly to reveal a descendant or a uniquely named item in an expanded virtual tree, typed table or list. Expand collapsed ancestors first. For accessibility-specific tests, `perform(action)` routes an AccessKit request directly.
 
+A row, cell or option often repeats the text of what is inside it. `by_text` counts them as one match and returns the most specific interactive one: the control inside a cell, else the cell, else the option or row. The same text in two rows or two columns is still two matches.
+
+A failed locator prints up to ten nearby or matching nodes with their path from the root, such as `Grid > Row "Ada" > GridCell "Ada"`. Print `ui.dump()` before the call to see the whole tree. `Role` is re-exported as `sagui::headless::Role`:
+
+```rust
+use sagui::{
+    headless::{Role, TestApp},
+    prelude::*,
+};
+
+#[test]
+fn pick_a_person() {
+    let selected = signal(None::<u32>);
+    let mut ui = TestApp::builder().mount(|| {
+        let people = signal(vec![(1u32, "Ada")]);
+        table(people, |person| person.0)
+            .column_text("Name", |person| person.1)
+            .selected(selected)
+    });
+
+    // The row, its cell and the painted name are one match.
+    ui.by_text("Ada").click();
+    assert_eq!(selected.get(), Some(1));
+    ui.by_role(Role::GridCell).name("Ada").expect_visible();
+}
+```
+
 ## Assertions and time
 
 Use `expect_checked()`, `expect_mixed()`, `expect_value("…")`, `expect_count(n)` and the other state assertions. To compare geometry, first save a rectangle with `let left = ui.button("Back").bounds();`, then call `ui.button("Next").expect_right_of(left)`. Use `expect_unclipped()` to compare a control with its clip. `expect_no_overflow()` checks the latest layout's escaping children. Intentional scroll clips and text truncation need their own assertions. `assert_accessible()` checks names on common controls, parent links, duplicate identities and invalid focus. It is a starting point for [accessibility testing](accessibility.md).
