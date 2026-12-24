@@ -766,3 +766,36 @@ fn pasted_text_searches() {
     ui.press_key(Key::Char('v'), Modifiers::CTRL);
     assert_eq!(options(&mut ui), ["São Tomé"]);
 }
+
+#[test]
+fn a_longer_search_only_looks_at_what_the_shorter_one_found() {
+    let rows = signal((0..1000).map(|n| format!("Item {n}")).collect::<Vec<_>>());
+    let calls = Rc::new(Cell::new(0));
+    let count = calls.clone();
+    let mut ui = TestApp::builder().size(320, 480).mount(|| {
+        col![
+            select(rows, |name| name.clone())
+                .format_label(move |name| {
+                    count.set(count.get() + 1);
+                    name.clone()
+                })
+                .field_label("Items")
+                .search()
+                .selected(signal(None))
+        ]
+    });
+    ui.select("Items").search("9");
+    calls.set(0);
+    ui.type_text("9");
+    assert!(calls.get() < 600, "{} labels read", calls.get());
+    assert_eq!(options(&mut ui)[0], "Item 99");
+
+    // A change of the items, and a shorter text, look at everything again.
+    rows.update(|r| r.insert(0, "Item 99 new".into()));
+    ui.pump_frame();
+    assert_eq!(options(&mut ui)[0], "Item 99 new");
+    ui.press_key(Key::Backspace, NONE);
+    ui.press_key(Key::Backspace, NONE);
+    ui.type_text("5");
+    assert_eq!(options(&mut ui)[0], "Item 5");
+}

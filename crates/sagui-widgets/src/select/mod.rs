@@ -467,6 +467,8 @@ fn create_command<T: 'static, K: Clone + Eq + Hash + 'static>(
 struct Search<T> {
     editor: fn(RwSignal<String>) -> Box<dyn search::Editor>,
     matcher: MakeMatcher<T>,
+    /// Whether a longer text only removes matches.
+    narrows: bool,
 }
 
 fn matcher<T: 'static>(label: Label<T>) -> Matcher<T> {
@@ -744,6 +746,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
             self.search = Some(Search {
                 editor: search::editor,
                 matcher: Box::new(matcher),
+                narrows: true,
             });
             self.config.mark = Some(crate::fold::find);
         }
@@ -756,6 +759,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
         self = self.search();
         if let Some(search) = &mut self.search {
             search.matcher = Box::new(move |_| Rc::new(f));
+            search.narrows = false;
         }
         self
     }
@@ -897,6 +901,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R: 'static> 
             let mut editor = None;
             if let Some(search) = self.search {
                 engine.set_matcher(Some((search.matcher)(self.config.label.clone())));
+                if search.narrows {
+                    engine.set_narrowing();
+                }
                 editor = Some((search.editor)(query));
             }
             engine.start();
