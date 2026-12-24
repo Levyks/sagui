@@ -23,7 +23,8 @@ pub fn tool_bar<T: ViewTuple>(children: T) -> ToolBar<T> {
 }
 
 impl<T: ViewTuple> ToolBar<T> {
-    pub fn spacing(mut self, spacing: f64) -> Self {
+    pub fn spacing(mut self, spacing: impl Into<f64>) -> Self {
+        let spacing = spacing.into();
         self.spacing = spacing;
         self
     }

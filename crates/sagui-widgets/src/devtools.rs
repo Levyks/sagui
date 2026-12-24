@@ -181,6 +181,7 @@ impl Widget for DevToolsHudWidget {
             ),
         ];
         let overflow_count = s.overflow_count;
+        let first = s.first_overflow;
         let overflow_color = if overflow_count > 0 {
             Color::from_hex(0xF87171)
         } else {
@@ -212,7 +213,10 @@ impl Widget for DevToolsHudWidget {
         // Overflow warnings are a sagui addition MewUI does not have: visible children
         // escaping non-clipping parents. Red when present, green when clean.
         cx.draw_text_styled(
-            format!("overflow: {}", overflow_count),
+            first.map_or_else(
+                || format!("overflow: {overflow_count}"),
+                |(id, x, y)| format!("{overflow_count} overflow {id:?} +{x:.1}×{y:.1}"),
+            ),
             Point::new(hud.x0 + 10.0, hud.y0 + 28.0 + 4.0 * 18.0),
             11.0,
             mono,

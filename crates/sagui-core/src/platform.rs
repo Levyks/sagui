@@ -335,36 +335,94 @@ impl UiDispatcher {
         });
     }
 
-    /// Spawns a repeating background timer that invokes `f` on the UI thread every `interval`.
-    /// Return `false` from `f` to stop the timer.
+    /// Post at most one outstanding timer callback. The mounting scope
+    /// cancels the worker on disposal. Returning false stops the timer.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn spawn_timer(
         &self,
         interval: web_time::Duration,
-        f: impl FnMut() -> bool + Send + 'static,
-    ) {
-        let disp = self.clone();
+        callback: impl FnMut() -> bool + Send + 'static,
+    ) -> TimerHandle {
+        use std::sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        };
+        assert!(!interval.is_zero(), "expected a non-zero timer interval");
+        let dispatcher = self.clone();
+        let alive = Arc::new(AtomicBool::new(true));
+        let running = alive.clone();
+        let (cancel, wait) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-            let f_cell = std::sync::Arc::new(std::sync::Mutex::new(Some(
-                Box::new(f) as Box<dyn FnMut() -> bool + Send>
-            )));
-            while alive.load(std::sync::atomic::Ordering::Relaxed) {
-                std::thread::sleep(interval);
-                let alive_c = alive.clone();
-                let f_c = f_cell.clone();
-                disp.post(move || {
-                    if let Ok(mut guard) = f_c.lock()
-                        && let Some(cb) = guard.as_mut()
-                        && !cb()
-                    {
-                        alive_c.store(false, std::sync::atomic::Ordering::Relaxed);
-                        *guard = None;
+            let callback = Arc::new(Mutex::new(callback));
+            while running.load(Ordering::Acquire)
+                && matches!(
+                    wait.recv_timeout(interval),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                )
+            {
+                let cb = callback.clone();
+                let active = running.clone();
+                let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                dispatcher.post(move || {
+                    if active.load(Ordering::Acquire) && !(cb.lock().unwrap())() {
+                        active.store(false, Ordering::Release);
                     }
+                    let _ = tx.send(());
                 });
+                // A closed event loop drops the queued closure and disconnects rx.
+                while running.load(Ordering::Acquire) {
+                    match rx.recv_timeout(web_time::Duration::from_millis(100)) {
+                        Ok(()) => break,
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                            running.store(false, Ordering::Release);
+                            return;
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    }
+                }
             }
+            running.store(false, Ordering::Release);
         });
+        let timer = TimerHandle { alive, cancel };
+        let scoped = timer.clone();
+        crate::reactive::on_cleanup(move || scoped.cancel());
+        timer
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+pub struct TimerHandle {
+    alive: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    cancel: std::sync::mpsc::Sender<()>,
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl TimerHandle {
+    pub fn cancel(&self) {
+        if self.alive.swap(false, std::sync::atomic::Ordering::AcqRel) {
+            let _ = self.cancel.send(());
+        }
+    }
+    pub fn is_running(&self) -> bool {
+        self.alive.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn disposing_owner_cancels_queued_timer_callback() {
+    use crate::reactive::ReactiveScope;
+    use std::time::Duration;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let dispatcher = UiDispatcher::new(move |task| tx.send(task).unwrap());
+    let mut owner = ReactiveScope::new();
+    let timer = owner.run(|| {
+        dispatcher.spawn_timer(Duration::from_millis(1), || panic!("disposed callback ran"))
+    });
+    let queued = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    drop(owner);
+    assert!(!timer.is_running());
+    queued();
 }
 
 /// Configuration for launching a `sagui` application window.

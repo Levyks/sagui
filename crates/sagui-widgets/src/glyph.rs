@@ -42,7 +42,8 @@ pub fn glyph(kind: GlyphKind) -> Glyph {
 }
 
 impl Glyph {
-    pub fn size(mut self, size: f64) -> Self {
+    pub fn size(mut self, size: impl Into<f64>) -> Self {
+        let size = size.into();
         self.size = size.max(8.0);
         self
     }
@@ -240,7 +241,8 @@ pub fn prompt_icon(kind: PromptIconKind) -> PromptIcon {
 }
 
 impl PromptIcon {
-    pub fn size(mut self, size: f64) -> Self {
+    pub fn size(mut self, size: impl Into<f64>) -> Self {
+        let size = size.into();
         self.size = size.max(16.0);
         self
     }

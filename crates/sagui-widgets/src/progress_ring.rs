@@ -27,7 +27,8 @@ pub fn progress_ring() -> ProgressRing {
 }
 
 impl ProgressRing {
-    pub fn size(mut self, diameter: f64) -> Self {
+    pub fn size(mut self, diameter: impl Into<f64>) -> Self {
+        let diameter = diameter.into();
         self.diameter = diameter.max(12.0);
         self
     }

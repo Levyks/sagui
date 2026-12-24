@@ -37,6 +37,7 @@ pub struct FramePerformanceStats {
     /// Arranged children escaping a non-clipping parent's bounds in the last laid-out frame.
     /// Zero means the tree's overflow is either absent or intentionally clipped.
     pub overflow_count: u32,
+    pub first_overflow: Option<(crate::id::NodeId, f64, f64)>,
     pub node_count: usize,
     pub primitives: RenderPrimitiveStats,
 }
@@ -61,6 +62,7 @@ impl FramePerformanceStats {
             last_present_ms: 0.0,
             layout_ran: false,
             overflow_count: 0,
+            first_overflow: None,
             node_count: 0,
             primitives: RenderPrimitiveStats::const_empty(),
         }
@@ -144,6 +146,7 @@ pub(crate) struct FrameDiagnostics {
     pending_paint_ms: f64,
     pending_layout_ran: bool,
     last_layout_overflow_count: u32,
+    first_overflow: Option<(crate::id::NodeId, f64, f64)>,
     pending_node_count: usize,
     pending_primitives: RenderPrimitiveStats,
     last_completion: Option<web_time::Instant>,
@@ -157,6 +160,7 @@ impl FrameDiagnostics {
             pending_paint_ms: 0.0,
             pending_layout_ran: false,
             last_layout_overflow_count: 0,
+            first_overflow: None,
             pending_node_count: 0,
             pending_primitives: RenderPrimitiveStats::default(),
             last_completion: None,
@@ -168,7 +172,12 @@ impl FrameDiagnostics {
         self.pending_layout_ran |= ran;
     }
 
-    pub(crate) fn record_overflow(&mut self, count: u32) {
+    pub(crate) fn record_overflow(
+        &mut self,
+        count: u32,
+        first: Option<(crate::id::NodeId, f64, f64)>,
+    ) {
+        self.first_overflow = first;
         self.last_layout_overflow_count = count;
     }
 
@@ -204,6 +213,7 @@ impl FrameDiagnostics {
         published.last_present_ms = host.present_ms;
         published.layout_ran = self.pending_layout_ran;
         published.overflow_count = self.last_layout_overflow_count;
+        published.first_overflow = self.first_overflow;
         published.node_count = self.pending_node_count;
         published.primitives = self.pending_primitives;
         if published.frame_times_ms.len() >= MAX_SAMPLES {

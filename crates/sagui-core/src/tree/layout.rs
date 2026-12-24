@@ -85,7 +85,17 @@ impl UiTree {
                     }
                 }
             }
-            self.diagnostics.record_overflow(self.overflow.len() as u32);
+            let first = self.overflow.first().map(|&(parent, child)| {
+                let p = self.nodes[parent].bounds;
+                let c = self.nodes[child].bounds;
+                (
+                    child,
+                    (p.x0 - c.x0).max(c.x1 - p.x1).max(0.),
+                    (p.y0 - c.y0).max(c.y1 - p.y1).max(0.),
+                )
+            });
+            self.diagnostics
+                .record_overflow(self.overflow.len() as u32, first);
         }
 
         let overlay_count = self.overlays.len();

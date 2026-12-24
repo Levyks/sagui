@@ -5,6 +5,7 @@ mod a11y;
 mod input;
 mod layout;
 mod paint;
+pub use paint::TextRun;
 pub mod props;
 
 #[cfg(feature = "a11y")]
@@ -1751,6 +1752,10 @@ impl UiTree {
 
     /// Advances all widget animations to `now`. Returns `true` if any animation is still active.
     pub fn tick_animations(&mut self, now: web_time::Duration) -> bool {
+        // Worker writes may start or hide an animation while the host is asleep.
+        if reactive::current_epoch() > self.last_reactive_epoch {
+            self.process_reactive_updates();
+        }
         let mut ids: SmallVec<[NodeId; 32]> = self
             .root
             .into_iter()

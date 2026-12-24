@@ -4,7 +4,7 @@
 //! `sagui` widget inspectable and drivable by automation tools (Inspect.exe, FlaUI, pywinauto)
 //! and screen readers.
 
-use super::{Cx, ExternalPopupRequest, NodeFlags, Overlay, PendingAction, UiTree, WindowCommand};
+use super::{Cx, NodeFlags, UiTree};
 use crate::id::NodeId;
 use accesskit::{
     Action, ActionRequest, Node as A11yNode, NodeId as A11yId, Rect as A11yRect, Role, TreeId,
@@ -294,70 +294,7 @@ impl UiTree {
         if let Some(node) = self.nodes.get_mut(id) {
             node.widget = Some(widget);
         }
-        if requested_layout {
-            // Dirty the node and its ancestors so `measure_node` doesn't return the
-            // cached size: widgets that rebuild text metrics in `measure` must re-run.
-            self.mark_layout_dirty(id);
-            self.mark_node_paint_dirty(id);
-        } else if requested_paint {
-            self.mark_node_paint_dirty(id);
-        }
-
-        for action in pending_actions {
-            match action {
-                PendingAction::Focus(target) => self.set_focus(target),
-                PendingAction::OpenPopup {
-                    origin,
-                    builder,
-                    keep_depth,
-                } => {
-                    if self.external_popups {
-                        self.external_popup_requests
-                            .push(ExternalPopupRequest::Open {
-                                keep_depth,
-                                origin,
-                                builder,
-                            });
-                    } else {
-                        self.trim_popups(keep_depth);
-                        let popup_id = builder(self);
-                        self.overlays.push(Overlay {
-                            node: popup_id,
-                            origin,
-                            owner: Some(id),
-                        });
-                        self.needs_layout = true;
-                        self.needs_paint = true;
-                    }
-                }
-                PendingAction::TrimPopups(depth) => {
-                    if self.external_popups {
-                        self.external_popup_requests
-                            .push(ExternalPopupRequest::Trim(depth));
-                    } else {
-                        self.trim_popups(depth);
-                    }
-                }
-                PendingAction::ClosePopups => {
-                    if self.external_popups {
-                        self.external_popup_requests
-                            .push(ExternalPopupRequest::CloseAll);
-                    } else {
-                        self.close_popups();
-                    }
-                }
-                PendingAction::Window(cmd) => {
-                    if cmd == WindowCommand::Close {
-                        self.close_requested = true;
-                    }
-                    self.window_commands.push(cmd);
-                }
-                PendingAction::OpenWindow(req) => {
-                    self.new_window_requests.push(req);
-                }
-            }
-        }
-
+        self.finish_dispatch(id, requested_layout, requested_paint, pending_actions);
         self.process_reactive_updates();
     }
 }

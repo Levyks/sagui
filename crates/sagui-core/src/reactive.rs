@@ -1019,6 +1019,39 @@ macro_rules! impl_static_reactive {
     };
 }
 
+macro_rules! numeric_dimensions {
+    ($($ty:ty),*)=>{$(
+        impl IntoReactive<f64> for $ty{
+            fn into_reactive(self)->ReactiveProp<f64>{ReactiveProp::Dynamic(std::rc::Rc::new(move||self.get() as f64))}
+        }
+        impl IntoReactive<crate::geometry::Insets> for $ty{
+            fn into_reactive(self)->ReactiveProp<crate::geometry::Insets>{ReactiveProp::Dynamic(std::rc::Rc::new(move||crate::geometry::Insets::uniform(self.get() as f64)))}
+        }
+    )*}
+}
+numeric_dimensions!(
+    RwSignal<i32>,
+    ReadSignal<i32>,
+    Memo<i32>,
+    RwSignal<f32>,
+    ReadSignal<f32>,
+    Memo<f32>
+);
+impl IntoReactive<f64> for f32 {
+    fn into_reactive(self) -> ReactiveProp<f64> {
+        ReactiveProp::Static(self as f64)
+    }
+}
+impl IntoReactive<crate::geometry::Insets> for (i32, i32) {
+    fn into_reactive(self) -> ReactiveProp<crate::geometry::Insets> {
+        ReactiveProp::Static((self.0 as f64, self.1 as f64).into())
+    }
+}
+impl IntoReactive<crate::geometry::Insets> for (i32, i32, i32, i32) {
+    fn into_reactive(self) -> ReactiveProp<crate::geometry::Insets> {
+        ReactiveProp::Static((self.0 as f64, self.1 as f64, self.2 as f64, self.3 as f64).into())
+    }
+}
 impl IntoReactive<f64> for i32 {
     fn into_reactive(self) -> ReactiveProp<f64> {
         ReactiveProp::Static(self as f64)

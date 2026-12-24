@@ -387,6 +387,17 @@ impl UiTree {
         if let Some(node) = self.nodes.get_mut(id) {
             node.widget = Some(widget);
         }
+        self.finish_dispatch(id, requested_layout, requested_paint, pending_actions);
+        prop
+    }
+
+    pub(super) fn finish_dispatch(
+        &mut self,
+        id: NodeId,
+        requested_layout: bool,
+        requested_paint: bool,
+        pending_actions: Vec<PendingAction>,
+    ) {
         if requested_layout {
             // Dirty the node and its ancestors so `measure_node` doesn't return the
             // cached size: widgets that rebuild text metrics in `measure` must re-run.
@@ -412,7 +423,7 @@ impl UiTree {
                             });
                     } else {
                         self.trim_popups(keep_depth);
-                        let popup_id = builder(self);
+                        let popup_id = self.mount(builder);
                         self.overlays.push(Overlay {
                             node: popup_id,
                             origin,
@@ -449,7 +460,6 @@ impl UiTree {
                 }
             }
         }
-        prop
     }
 
     pub(super) fn bubble_event(&mut self, start: NodeId, event: &Event) -> Propagation {

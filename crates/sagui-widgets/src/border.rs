@@ -1,6 +1,7 @@
 use sagui_core::color::Color;
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
 use sagui_core::id::NodeId;
+use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
@@ -8,7 +9,7 @@ use smallvec::smallvec;
 pub struct Border<C> {
     modifiers: sagui_core::tree::Modifiers,
     child: C,
-    padding: Insets,
+    padding: ReactiveProp<Insets>,
     background: Option<Color>,
     border_color: Option<Color>,
     border_width: f64,
@@ -21,7 +22,7 @@ pub fn border<C: View>(child: C) -> Border<C> {
     Border {
         modifiers: Default::default(),
         child,
-        padding: Insets::ZERO,
+        padding: Insets::ZERO.into_reactive(),
         background: None,
         border_color: None,
         border_width: 1.0,
@@ -35,7 +36,7 @@ pub fn card<C: View>(child: C) -> Border<C> {
     Border {
         modifiers: Default::default(),
         child,
-        padding: Insets::uniform(14.0),
+        padding: Insets::uniform(14.0).into_reactive(),
         background: None,
         border_color: None,
         border_width: 1.0,
@@ -45,8 +46,8 @@ pub fn card<C: View>(child: C) -> Border<C> {
 }
 
 impl<C> Border<C> {
-    pub fn padding(mut self, padding: impl Into<Insets>) -> Self {
-        self.padding = padding.into();
+    pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
+        self.padding = padding.into_reactive();
         self
     }
 
@@ -72,6 +73,7 @@ impl<C> Border<C> {
 }
 
 struct BorderWidget {
+    padding_prop: ReactiveProp<Insets>,
     padding: Insets,
     background: Option<Color>,
     border_color: Option<Color>,
@@ -94,7 +96,8 @@ impl<C: View> View for Border<C> {
 
             tree.insert_widget(
                 BorderWidget {
-                    padding: self.padding,
+                    padding_prop: self.padding,
+                    padding: Insets::ZERO,
                     background: self.background,
                     border_color: self.border_color,
                     border_width: self.border_width,
@@ -109,6 +112,9 @@ impl<C: View> View for Border<C> {
 }
 
 impl Widget for BorderWidget {
+    fn update_reactive(&mut self) -> (bool, rustc_hash::FxHashSet<sagui_core::id::SignalId>) {
+        reactive::track_reads(|| self.padding_prop.update(&mut self.padding))
+    }
     fn prefers_fill_width(&self) -> bool {
         self.themed_surface
     }

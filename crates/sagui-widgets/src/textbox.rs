@@ -55,7 +55,8 @@ impl TextBox {
         self
     }
 
-    pub fn font_size(mut self, size: f64) -> Self {
+    pub fn font_size(mut self, size: impl Into<f64>) -> Self {
+        let size = size.into();
         self.font_size = size;
         self
     }

@@ -147,3 +147,25 @@ fn reveal_offscreen_and_virtual_targets() {
     ui.tree_item("Node 0").scroll_into_view();
     ui.tree_item("Node 0").expect_visible();
 }
+
+#[test]
+fn positioned_text_respects_nested_clips_and_explains_overflow() {
+    let mut ui = TestHarness::new(scroll_viewer(vstack((
+        text_block("First").frame_height(450),
+        label("Offscreen"),
+    ))));
+    let runs = ui.text_runs();
+    assert!(runs[0].visible_bounds().area() > 0.);
+    assert!(runs[1].visible_bounds().area() == 0.);
+    ui.by_text("Offscreen").expect_hidden();
+    let mut custom = TestHarness::new(custom_paint(90., 80., |cx, _| {
+        cx.draw_text("Canvas label", Point::new(1., 5.), 14., Color::BLACK)
+    }));
+    custom.expect_text("Canvas label");
+    let app = TestHarness::new(vstack((button("Tall").height(320).test_id("oversize"),)));
+    let explanation = app.tree.overflow_report();
+    assert!(
+        explanation.contains("oversize") && explanation.contains("20.00 vertical"),
+        "{explanation}"
+    );
+}

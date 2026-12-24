@@ -41,7 +41,8 @@ pub enum ReactiveInvalidation {
 
 /// Safe, `'static`, zero-`unsafe` handle that captures a widget's [`NodeId`] when built.
 #[derive(Clone, Default)]
-pub struct NodeRef(Rc<RefCell<Option<(NodeId, std::rc::Weak<()>)>>>);
+pub struct NodeRef(Rc<RefCell<Option<RefTarget>>>);
+type RefTarget = (NodeId, std::rc::Weak<()>);
 
 impl NodeRef {
     pub fn new() -> Self {

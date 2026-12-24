@@ -50,6 +50,9 @@ macro_rules! named {
     };
 }
 impl TestHarness {
+    pub fn text_runs(&self) -> Vec<sagui_core::tree::TextRun> {
+        self.tree.text_runs()
+    }
     pub fn semantics(&self) -> Vec<SemanticNode> {
         self.tree.semantics()
     }
@@ -61,7 +64,7 @@ impl TestHarness {
             depths.insert(item.id, depth + 1);
             let _ = writeln!(
                 out,
-                "{}{:?} {:?} id={:?} bounds={:?} enabled={} checked={:?} selected={:?} focused={}",
+                "{}{:?} {:?} id={:?} bounds={:?} enabled={} checked={:?} selected={:?} focused={} owner={} key={:?} clip={:?}",
                 "  ".repeat(depth),
                 item.node.role(),
                 item.name(),
@@ -70,7 +73,10 @@ impl TestHarness {
                 !item.node.is_disabled(),
                 item.node.toggled(),
                 item.node.is_selected(),
-                self.focused() == Some(item.owner)
+                self.focused() == Some(item.owner) && (item.key.is_none() || item.current),
+                self.tree.node_path(item.owner),
+                item.key,
+                item.clip
             );
         }
         out
@@ -155,7 +161,7 @@ impl TestHarness {
             assert!(
                 self.semantics()
                     .iter()
-                    .any(|n| n.owner == id && visible(&n) && !n.node.is_disabled()),
+                    .any(|n| n.owner == id && visible(n) && !n.node.is_disabled()),
                 "inaccessible focus\n{}",
                 self.dump()
             );
@@ -216,12 +222,45 @@ impl<'a> Locator<'a> {
             );
             scope = candidates[0].id;
         }
-        nodes
+        let matches = nodes
             .iter()
             .filter(|n| {
                 self.filter.matches(n) && (scope == WINDOW_ROOT_ID || within(&nodes, n, scope))
             })
             .cloned()
+            .collect::<Vec<_>>();
+        if !matches.is_empty() {
+            return matches;
+        }
+        let Some(text) = &self.filter.text else {
+            return matches;
+        };
+        // Custom paint can have visible text even without a dedicated accessible
+        // node. Preserve the owner and the command clip for a routed click.
+        let root = nodes.iter().find(|n| n.id == scope).map(|n| n.owner);
+        self.ui
+            .text_runs()
+            .into_iter()
+            .filter(|r| {
+                r.text == *text && root.is_none_or(|id| self.ui.tree.is_descendant_of(r.owner, id))
+            })
+            .map(|run| {
+                let mut node = sagui_core::accesskit::Node::new(Role::Label);
+                node.set_value(run.text);
+                SemanticNode {
+                    id: sagui_core::tree::node_id_to_a11y(run.owner),
+                    parent: scope,
+                    owner: run.owner,
+                    key: None,
+                    current: false,
+                    test_id: None,
+                    bounds: run.bounds,
+                    clip: run.clip,
+                    check_bounds: None,
+                    disclosure_bounds: None,
+                    node,
+                }
+            })
             .collect()
     }
     #[track_caller]

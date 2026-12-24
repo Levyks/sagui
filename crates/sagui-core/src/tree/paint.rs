@@ -134,3 +134,85 @@ impl UiTree {
         }
     }
 }
+
+/// Text recorded by a single paint command, with its logical line box and
+/// effective clip. Occlusion is checked separately by pointer locators.
+#[derive(Clone, Debug)]
+pub struct TextRun {
+    pub owner: NodeId,
+    pub text: String,
+    pub bounds: Rect,
+    pub clip: Rect,
+}
+impl TextRun {
+    pub fn visible_bounds(&self) -> Rect {
+        self.bounds.intersect(self.clip)
+    }
+}
+
+impl UiTree {
+    /// Inspect retained text lazily. Normal application frames do no extra copying.
+    pub fn text_runs(&self) -> Vec<TextRun> {
+        let mut runs = Vec::new();
+        let viewport = Rect::from_origin_size(crate::geometry::Point::ORIGIN, self.viewport);
+        for root in self
+            .root
+            .into_iter()
+            .chain(self.overlays.iter().map(|o| o.node))
+        {
+            self.collect_runs(root, viewport, &mut runs);
+        }
+        runs
+    }
+    fn collect_runs(&self, id: NodeId, clip: Rect, out: &mut Vec<TextRun>) {
+        use crate::render::RenderCommand;
+        let Some(n) = self.nodes.get(id) else { return };
+        let Some(w) = &n.widget else { return };
+        if !n.props.cached_visible || w.is_collapsed() {
+            return;
+        }
+        let append = |list: &RenderList, out: &mut Vec<TextRun>| {
+            let mut clips = SmallVec::<[Rect; 4]>::new();
+            let mut current = clip;
+            for cmd in list.commands() {
+                match cmd {
+                    RenderCommand::PushClip(rect) => {
+                        clips.push(current);
+                        current = current.intersect(*rect);
+                    }
+                    RenderCommand::PopClip => current = clips.pop().unwrap_or(clip),
+                    RenderCommand::DrawText {
+                        text,
+                        origin,
+                        font_size,
+                        font,
+                        ..
+                    } => {
+                        let size = self
+                            .text_measurer
+                            .measure_text_styled(text, *font_size, font);
+                        out.push(TextRun {
+                            owner: id,
+                            text: text.clone(),
+                            bounds: Rect::from_origin_size(*origin, size),
+                            clip: current,
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        };
+        append(&n.cached_paint, out);
+        for (idx, &child) in n.children.iter().enumerate() {
+            if !w.is_child_visible(idx) {
+                continue;
+            }
+            let next = w
+                .child_clip(n.bounds, idx)
+                .map(|c| c.rect)
+                .or(n.props.cached_clip_to_bounds.then_some(n.bounds));
+            self.collect_runs(child, next.map_or(clip, |r| r.intersect(clip)), out);
+        }
+        append(&n.cached_overlay, out);
+    }
+}

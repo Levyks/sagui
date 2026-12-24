@@ -54,6 +54,8 @@ static_text_reactive!(TextWrapping, TextTrimming, TextAlignment);
 /// Multi-line capable text display with wrapping, ellipsis trimming, alignment, optional
 /// `_` mnemonic underlining (`AccessText`), and click-to-copy selection.
 pub struct TextBlock {
+    muted: ReactiveProp<bool>,
+    use_body_size: bool,
     modifiers: sagui_core::tree::Modifiers,
     text: TextSource,
     font_size: ReactiveProp<f64>,
@@ -71,6 +73,8 @@ pub struct TextBlock {
 
 pub fn text_block(text: impl IntoTextSource) -> TextBlock {
     TextBlock {
+        muted: false.into_reactive(),
+        use_body_size: true,
         modifiers: Default::default(),
         text: text.into_text_source(),
         font_size: ReactiveProp::Static(14.0),
@@ -93,6 +97,16 @@ pub fn access_text(text: impl IntoTextSource) -> TextBlock {
 }
 
 impl TextBlock {
+    pub fn muted(self) -> Self {
+        self.muted_when(true)
+    }
+    pub fn muted_when(mut self, muted: impl IntoReactive<bool>) -> Self {
+        self.muted = muted.into_reactive();
+        self
+    }
+    pub fn font_family(self, family: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+        self.family(FontFamily::named(family))
+    }
     pub fn wrap(self) -> Self {
         self.wrapping(TextWrapping::Wrap)
     }
@@ -109,6 +123,7 @@ impl TextBlock {
         self.monospace()
     }
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
+        self.use_body_size = false;
         self.font_size = size.into_reactive().map(|size| size.max(1.0));
         self
     }
@@ -333,6 +348,7 @@ struct TextLine {
 }
 
 struct TextBlockWidget {
+    muted: bool,
     source: TextBlock,
     raw_text: String,
     display_text: String,
@@ -366,6 +382,7 @@ impl View for TextBlock {
         let id = {
             tree.insert_widget(
                 TextBlockWidget {
+                    muted: false,
                     source: self,
                     raw_text: String::new(),
                     display_text: String::new(),
@@ -418,13 +435,14 @@ impl Widget for TextBlockWidget {
                 self.mnemonic = mnemonic;
             }
             self.layout_changed = text_or_mnemonic_changed
-                | self.source.font_size.update(&mut self.font_size)
+                | (!self.source.use_body_size && self.source.font_size.update(&mut self.font_size))
                 | self.source.font_family.update(&mut self.font.family)
                 | self.source.font_weight.update(&mut self.font.weight)
                 | self.source.wrapping.update(&mut self.wrapping)
                 | self.source.trimming.update(&mut self.trimming)
                 | self.source.alignment.update(&mut self.alignment);
             self.layout_changed
+                | self.source.muted.update(&mut self.muted)
                 | self.source.color.update(&mut self.color)
                 | self.source.underline.update(&mut self.underline)
                 | self.source.strikethrough.update(&mut self.strikethrough)
@@ -442,6 +460,9 @@ impl Widget for TextBlockWidget {
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
+        if self.source.use_body_size {
+            self.font_size = cx.theme().body_size as f64;
+        }
         let max_width = constraints.max.width;
         let measure = |s: &str| cx.measure_text_styled(s, self.font_size, &self.font).width;
         self.cached_lines = wrap_lines(&self.display_text, max_width, self.wrapping, &measure)
@@ -470,7 +491,11 @@ impl Widget for TextBlockWidget {
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = *cx.theme();
-        let col = self.color.unwrap_or(theme.text);
+        let col = self.color.unwrap_or(if self.muted {
+            theme.muted_text
+        } else {
+            theme.text
+        });
         let line_h = self.font_size * 1.38;
 
         if self.selected_all {
