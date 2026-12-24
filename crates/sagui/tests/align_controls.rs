@@ -190,3 +190,21 @@ fn a_column_of_a_given_width_in_a_wrap_panel() {
     });
     assert!(ui.drawn_texts().contains(&LONG));
 }
+
+#[test]
+fn selects_switches_and_sliders() {
+    let ui = app(Density::Comfortable, || {
+        row![
+            select(signal(vec!["Engineer"]), |s| *s)
+                .label(|s| s)
+                .field_label("Role")
+                .selected(signal(Some("Engineer"))),
+            toggle_switch("Sync", signal(true)).validation_error(Some(LONG.into())),
+            slider(signal(1.0), 0.0, 2.0).width(120.0),
+            button("Add"),
+        ]
+        .gap(12)
+        .align_controls()
+    });
+    level(&ui, &["Engineer", "Sync", "Add"]);
+}
