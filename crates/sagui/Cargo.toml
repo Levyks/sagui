@@ -87,7 +87,8 @@ required-features = ["winit"]
 
 [[example]]
 name = "gallery"
-required-features = ["winit"]
+required-features = ["winit", "icons"]
+test = true
 
 [[example]]
 name = "hello_world"
