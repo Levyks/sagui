@@ -64,7 +64,8 @@ toast_host(notes, app_view(notes))
     .inset(Insets::new(0.0, 0.0, 0.0, 56.0)) // above a footer of 56 DIP
 ```
 
-A new toast appears next to the edge the stack is at, and the keyboard and screen
+A new toast fades and slides in next to the edge the stack is at (not with reduced
+motion), the others move over to make room or to close up, and the keyboard and screen
 readers go through them from top to bottom.
 
 Toasts stay above dialogs and can be used while one is open, without taking the

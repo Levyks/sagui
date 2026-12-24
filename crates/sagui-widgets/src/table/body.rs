@@ -379,11 +379,15 @@ pub(crate) fn event(widget: &mut TableWidget, cx: &mut Cx<'_>, event: &Event) ->
                 }
                 Line::Row(row) if !in_detail => {
                     if !table.model.enabled(row) {
+                        widget.clicks.clear();
                         return Propagation::Stop;
                     }
-                    pointer_row(widget, cx, row, column, click_count, modifiers);
+                    let id = table.model.token(row).unwrap_or(row as u64);
+                    if let Some(click_count) = widget.clicks.press(id, pos, click_count) {
+                        pointer_row(widget, cx, row, column, click_count, modifiers);
+                    }
                 }
-                _ => {}
+                _ => widget.clicks.clear(),
             }
             Propagation::Stop
         }

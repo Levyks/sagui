@@ -78,10 +78,12 @@ pub trait Clipboard {
     fn get_text(&mut self) -> Option<String>;
     fn set_text(&mut self, text: &str);
 
-    /// Replaces the clipboard with a list of files, as a file manager does.
-    /// `false` where that could not be done or the platform has no such thing.
-    fn set_files(&mut self, _paths: &[std::path::PathBuf]) -> bool {
-        false
+    /// The clipboard itself, for what only some can do, such as files: the
+    /// caller asks for a type it knows, so that the code for it is linked only
+    /// where it is called.
+    #[doc(hidden)]
+    fn as_any(&mut self) -> Option<&mut dyn std::any::Any> {
+        None
     }
 
     fn get_data(&mut self) -> crate::event::DataObject {
@@ -450,6 +452,9 @@ fn disposing_owner_cancels_queued_timer_callback() {
 }
 
 /// Configuration for launching a `sagui` application window.
+/// See [`App::on_backend`](crate::app::App::on_backend).
+pub type BackendCallback = Box<dyn FnMut(&'static str, Option<&str>)>;
+
 pub struct AppConfig {
     pub benchmark: bool,
     pub console_shutdown: bool,
@@ -482,6 +487,8 @@ pub struct AppConfig {
     pub backdrop: crate::style::WindowBackdrop,
     /// Optional callback invoked when the user drops an OS file onto the window.
     pub on_file_drop: Option<Box<dyn FnMut(std::path::PathBuf)>>,
+    /// See [`App::on_backend`](crate::app::App::on_backend).
+    pub on_backend: Option<BackendCallback>,
     /// Optional callback invoked once the event loop's thread-safe `UiDispatcher` is ready.
     pub on_dispatcher_ready: Option<Box<dyn FnOnce(UiDispatcher)>>,
     /// Optional minimum window size constraint in logical DIPs.
@@ -522,6 +529,7 @@ impl Default for AppConfig {
             icon_rgba: None,
             backdrop: crate::style::WindowBackdrop::None,
             on_file_drop: None,
+            on_backend: None,
             on_dispatcher_ready: None,
             min_size: None,
             max_size: None,

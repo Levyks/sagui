@@ -44,6 +44,9 @@ fn main() {
             vstack((
                 label("label").tooltip("tip"),
                 button("drag").draggable(|| 1u32),
+                button("copy").on_click_with(|cx| {
+                    cx.clipboard_set_files(&["a".into()]);
+                }),
                 label("drop").on_drop(|_: u32, _| {}),
                 sagui::core::tree::native_view(Content).frame_height(20.0),
                 text_box(text)

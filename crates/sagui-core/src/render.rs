@@ -452,6 +452,29 @@ pub enum RenderCommand {
 }
 
 impl RenderCommand {
+    /// Makes the command `alpha` as opaque. Images are left as they are.
+    fn fade(&mut self, alpha: f64) {
+        let color = |c: &mut Color| c.a = (f64::from(c.a) * alpha.clamp(0.0, 1.0)).round() as u8;
+        let brush = |brush: &mut Brush| match brush {
+            Brush::Solid(c) => color(c),
+            Brush::LinearGradient(g) => g.stops.iter_mut().for_each(|s| color(&mut s.color)),
+            Brush::RadialGradient(g) => g.stops.iter_mut().for_each(|s| color(&mut s.color)),
+        };
+        match self {
+            Self::PushClip(_) | Self::PopClip | Self::DrawImage { .. } => {}
+            Self::FillRect { brush: b, .. }
+            | Self::StrokeRect { brush: b, .. }
+            | Self::FillRoundedRect { brush: b, .. }
+            | Self::StrokeRoundedRect { brush: b, .. }
+            | Self::FillPath { brush: b, .. }
+            | Self::StrokePath { brush: b, .. } => brush(b),
+            Self::DrawLine { color: c, .. }
+            | Self::FillCircle { color: c, .. }
+            | Self::StrokeCircle { color: c, .. }
+            | Self::DrawText { color: c, .. } => color(c),
+        }
+    }
+
     fn shift_down(&mut self, dy: f64) {
         let rect = |r: &mut Rect| {
             r.y0 += dy;
@@ -552,6 +575,12 @@ impl RenderList {
     }
 
     /// Moves every command from index `start` on down by `dy`.
+    fn fade(&mut self, start: usize, alpha: f64) {
+        for command in self.commands.iter_mut().skip(start) {
+            command.fade(alpha);
+        }
+    }
+
     fn shift_down(&mut self, start: usize, dy: f64) {
         for command in self.commands.iter_mut().skip(start) {
             command.shift_down(dy);
@@ -687,6 +716,19 @@ pub struct PaintCx<'a> {
     move_children: Option<MoveChild>,
 }
 
+fn move_and_fade_child(
+    out: &mut RenderList,
+    start: usize,
+    parent: &dyn Widget,
+    index: usize,
+) -> f64 {
+    let alpha = parent.child_paint_alpha(index);
+    if alpha < 1.0 {
+        out.fade(start, alpha);
+    }
+    move_child(out, start, parent, index)
+}
+
 /// Draws the child at `index`, whose commands start at `start`, as far down as
 /// its parent says, and returns that distance.
 pub(crate) type MoveChild = fn(&mut RenderList, usize, &dyn Widget, usize) -> f64;
@@ -726,6 +768,13 @@ impl<'a> PaintCx<'a> {
     /// Says that some children are to be drawn away from where they were laid
     /// out, so that [`Widget::child_paint_offset`](crate::tree::Widget) is asked
     /// for each of them. Holds until the widget is painted again.
+    /// Like [`move_children`](Self::move_children) for children that also fade:
+    /// each is drawn as strongly as [`Widget::child_paint_alpha`] says.
+    #[doc(hidden)]
+    pub fn move_and_fade_children(&mut self) {
+        self.move_children = Some(move_and_fade_child);
+    }
+
     pub fn move_children(&mut self) {
         // Handed over as a function, so that a program without such a widget
         // does not carry the code that moves drawing commands.

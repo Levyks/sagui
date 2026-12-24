@@ -575,8 +575,7 @@ fn data() -> impl View {
                 text(format!("{i}")).caption()
             )
             .padding(Insets::uniform(8.0))
-            // More room on the right: the scrollbar lies over the last column.
-            .margin(Insets::new(2.0, 2.0, 8.0, 2.0)))
+            .margin(2.0))
             .height(112.0)
             .accessible_label("Virtual grid")
         )

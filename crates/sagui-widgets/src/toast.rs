@@ -2,6 +2,7 @@
 
 use crate::chrome;
 use crate::rich_text::{TextWrapping, text_block};
+use sagui_core::animation::Transition;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
@@ -12,7 +13,7 @@ use sagui_core::render::PaintCx;
 use sagui_core::timer::{Debounced, debounce};
 use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::{SmallVec, smallvec};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -258,6 +259,7 @@ impl<V: View> View for ToastHost<V> {
                 wanted: Vec::new(),
                 mounted: Vec::new(),
                 waiting: SmallVec::new(),
+                motion: Vec::new(),
             },
             SmallVec::new(),
         );
@@ -302,6 +304,26 @@ struct Layer {
     mounted: Vec<((u64, u32), NodeId)>,
     /// The children that a modal popup leaves no room for.
     waiting: SmallVec<[usize; 4]>,
+    /// One per card on screen, by the id of its toast.
+    motion: Vec<(u64, CardMotion)>,
+}
+
+/// How one card is coming in, or moving over to make or take room.
+#[derive(Default)]
+struct CardMotion {
+    /// Its place among the children.
+    child: usize,
+    /// How far it stands from the edge of the stack.
+    place: f64,
+    /// Whether that is the top edge.
+    top: bool,
+    /// Counts the changes of `place`, each of which is moved through.
+    moves: u32,
+    enter: Transition,
+    travel: Transition,
+    /// What to draw it moved by and how strongly.
+    dy: Cell<f64>,
+    alpha: Cell<f64>,
 }
 
 impl Widget for Layer {
@@ -311,6 +333,16 @@ impl Widget for Layer {
 
     fn is_child_visible(&self, index: usize) -> bool {
         !self.waiting.contains(&index)
+    }
+
+    fn child_paint_offset(&self, index: usize) -> f64 {
+        let card = self.motion.iter().find(|(_, m)| m.child == index);
+        card.map_or(0.0, |(_, m)| m.dy.get())
+    }
+
+    fn child_paint_alpha(&self, index: usize) -> f64 {
+        let card = self.motion.iter().find(|(_, m)| m.child == index);
+        card.map_or(1.0, |(_, m)| m.alpha.get())
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
@@ -452,13 +484,19 @@ impl Widget for Layer {
                 }
             }
         }
+        let gone = |id: &u64| !self.mounted.iter().any(|(key, _)| key.0 == *id);
+        self.motion.retain(|(id, _)| !gone(id));
         // `child_at` follows the order of the children, not the edge used now.
         let newest_first = self.placement.at_top();
         let mut edge = if top { low } else { high };
         self.waiting.clear();
         for age in (0..count).rev() {
             let index = child_at(newest_first, age);
+            // The toast this child shows: they are in the order of the stack.
+            let toast = self.mounted[age].0.0;
             if !shown.contains(&age) {
+                // It comes in again when there is room.
+                self.motion.retain(|(id, _)| *id != toast);
                 self.waiting.push(index);
                 cx.arrange_child(children[index], Rect::ZERO);
                 continue;
@@ -466,11 +504,52 @@ impl Widget for Layer {
             let height = heights[index];
             let y = if top { edge } else { edge - height };
             cx.arrange_child(children[index], Rect::new(x, y, x + width, y + height));
+            let place = if top { y - low } else { high - y - height };
+            let at = match self.motion.iter().position(|(id, _)| *id == toast) {
+                Some(at) => at,
+                None => {
+                    let card = CardMotion {
+                        place,
+                        top,
+                        ..Default::default()
+                    };
+                    // Out of sight until it is painted.
+                    card.enter.jump(0, 0.0);
+                    self.motion.push((toast, card));
+                    cx.request_paint();
+                    self.motion.len() - 1
+                }
+            };
+            let card = &mut self.motion[at].1;
+            if card.child != index || card.top != top || (card.place - place).abs() > 0.5 {
+                card.moves = card.moves.wrapping_add(u32::from(card.top == top));
+                (card.child, card.place, card.top) = (index, place, top);
+                cx.request_paint();
+            }
             edge += if top { height + gap } else { -(height + gap) };
         }
     }
 
-    fn paint(&self, _: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {}
+    fn paint(&self, cx: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {
+        let theme = *cx.theme();
+        let slide = theme.motion.slide;
+        // How far off its place a card starts.
+        let from = f64::from(theme.metrics.control_height) * 0.5;
+        let mut moving = false;
+        for (_, card) in &self.motion {
+            let shown = card.enter.toward(cx, 1, 1.0, slide);
+            let place = card.travel.toward(cx, card.moves, card.place, slide);
+            // Away from the edge is down from the top, and up from the bottom.
+            let away = if card.top { 1.0 } else { -1.0 };
+            let dy = away * (place - card.place - (1.0 - shown) * from);
+            card.dy.set(dy);
+            card.alpha.set(shown);
+            moving |= card.enter.is_moving() || card.travel.is_moving();
+        }
+        if moving {
+            cx.move_and_fade_children();
+        }
+    }
 }
 
 fn card(tree: &mut UiTree, toasts: Toasts, entry: Entry) -> NodeId {
