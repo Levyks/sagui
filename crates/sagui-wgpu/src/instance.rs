@@ -4,12 +4,12 @@
 //! driver stays in the process to run code whenever a thread ends. So one API
 //! is asked at a time, the preferred first: on Windows, a machine with
 //! Direct3D 12 never loads the OpenGL or Vulkan drivers. `WGPU_BACKEND`
-//! replaces the order.
+//! replaces the order. OpenGL is not built on Windows.
 
 use wgpu::Backends;
 
 #[cfg(windows)]
-const ORDER: &[Backends] = &[Backends::DX12, Backends::VULKAN, Backends::GL];
+const ORDER: &[Backends] = &[Backends::DX12, Backends::VULKAN];
 #[cfg(target_vendor = "apple")]
 const ORDER: &[Backends] = &[Backends::METAL];
 /// The browser picks between WebGPU and WebGL itself.
@@ -33,10 +33,9 @@ fn new_instance(backends: Backends) -> wgpu::Instance {
 pub(crate) fn connect<T>(
     mut open: impl FnMut(&wgpu::Instance) -> Result<T, String>,
 ) -> Result<T, String> {
-    let chosen = Backends::from_env().map(|backends| [backends]);
-    let order = chosen.as_ref().map_or(ORDER, |one| one);
+    let built = wgpu::Instance::enabled_backend_features();
     let mut error = String::new();
-    for &backends in order {
+    for backends in order(Backends::from_env(), built)? {
         match cache::with(backends, &mut open) {
             Ok(value) => return Ok(value),
             Err(failed) => error = failed,
@@ -95,5 +94,34 @@ mod cache {
         open: &mut impl FnMut(&wgpu::Instance) -> Result<T, String>,
     ) -> Result<T, String> {
         open(&super::new_instance(backends))
+    }
+}
+
+/// The APIs to ask, in turn: what `WGPU_BACKEND` asked for, else [`ORDER`].
+fn order(asked: Option<Backends>, built: Backends) -> Result<Vec<Backends>, String> {
+    match asked {
+        None => Ok(ORDER.to_vec()),
+        Some(asked) if cfg!(windows) && asked == Backends::GL && !built.contains(asked) => {
+            Err("WGPU_BACKEND asks for OpenGL, which sagui does not build on Windows".to_owned())
+        }
+        Some(asked) => Ok(vec![asked]),
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::{Backends, order};
+
+    #[test]
+    fn opengl_alone_is_refused_by_name_on_windows() {
+        let built = wgpu::Instance::enabled_backend_features();
+        assert!(!built.contains(Backends::GL), "OpenGL is built in");
+        let refused = order(Some(Backends::GL), built).unwrap_err();
+        assert!(
+            refused.contains("WGPU_BACKEND") && refused.contains("OpenGL"),
+            "{refused}"
+        );
+        let both = Backends::GL | Backends::DX12;
+        assert_eq!(order(Some(both), built), Ok(vec![both]));
     }
 }

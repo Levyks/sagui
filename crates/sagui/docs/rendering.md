@@ -30,11 +30,11 @@ A widget's event handler can read the same name with `Cx::backend_name`.
 
 ## The graphics API under wgpu
 
-`wgpu` is asked for one API at a time, since asking about an API loads its drivers: on Windows DirectX 12, then Vulkan, then OpenGL; on Linux Vulkan, then OpenGL; on macOS Metal. `WGPU_BACKEND` replaces the order. The instance is made once and kept until the process ends.
+`wgpu` is asked for one API at a time, since asking about an API loads its drivers: on Windows DirectX 12, then Vulkan; on Linux Vulkan, then OpenGL; on macOS Metal. `WGPU_BACKEND` replaces the order. The instance is made once and kept until the process ends.
 
-OpenGL drivers can fail on their own. AMD's on Windows (seen with `atio6axx.dll`) can fault when the process exits or hang when a thread ends, in a program using only `wgpu`. It is loaded only when `WGPU_BACKEND` asks for OpenGL, or when neither DirectX 12 nor Vulkan has an adapter.
+OpenGL is not built on Windows: AMD's OpenGL driver (seen with `atio6axx.dll`) can fault when the process exits or hang when a thread ends, in a program using only `wgpu`. Where `WGPU_BACKEND` asks for OpenGL alone there, `wgpu` says so and fails, and an application which chose `wgpu` goes on to the other renderers. Linux keeps OpenGL.
 
-When `wgpu` fails on Windows and the software renderer takes over, it shows after DirectX 12. After Vulkan or OpenGL the window can go on showing the last `wgpu` frame.
+When `wgpu` fails on Windows and the software renderer takes over, it shows after DirectX 12. After Vulkan the window can go on showing the last `wgpu` frame.
 
 ## Submit a frame
 
