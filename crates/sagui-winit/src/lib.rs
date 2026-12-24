@@ -247,6 +247,7 @@ pub(crate) struct WinitAppHandler {
     backdrop: WindowBackdrop,
     on_file_drop: Option<Box<dyn FnMut(PathBuf)>>,
     on_dispatcher_ready: Option<Box<dyn FnOnce(UiDispatcher)>>,
+    dispatcher: UiDispatcher,
     min_size: Option<Size>,
     max_size: Option<Size>,
     startup_location: sagui_core::platform::WindowStartupLocation,
@@ -421,6 +422,18 @@ impl WinitAppHandler {
                 }
             }
         });
+        // Set before the root is built, so views can ask for it while mounting.
+        let dispatcher = {
+            let proxy = proxy.clone();
+            let shutdown = proxy.clone();
+            UiDispatcher::new(move |task| {
+                let _ = proxy.send_event(TrayUserEvent::Dispatch(task));
+            })
+            .with_shutdown(move || {
+                let _ = shutdown.send_event(TrayUserEvent::Shutdown);
+            })
+        };
+        tree.set_dispatcher(dispatcher.clone());
         tree.set_text_measurer(
             backend_chain[0]
                 .create_text_measurer(config.font_family.as_deref(), config.font_bytes.clone()),
@@ -450,6 +463,7 @@ impl WinitAppHandler {
             backdrop: config.backdrop,
             on_file_drop: config.on_file_drop,
             on_dispatcher_ready: config.on_dispatcher_ready,
+            dispatcher,
             min_size: config.min_size,
             max_size: config.max_size,
             startup_location: config.startup_location,
@@ -1061,17 +1075,9 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         #[cfg(not(all(feature = "tray", not(target_arch = "wasm32"))))]
         let _ = &self.pending_tray;
 
-        // Invoke `on_dispatcher_ready` once with a thread-safe UiDispatcher backed by EventLoopProxy.
+        // Hand the tree's dispatcher to the application once the loop runs.
         if let Some(cb) = self.on_dispatcher_ready.take() {
-            let proxy = self.proxy.clone();
-            let shutdown_proxy = self.proxy.clone();
-            let dispatcher = UiDispatcher::new(move |task| {
-                let _ = proxy.send_event(TrayUserEvent::Dispatch(task));
-            })
-            .with_shutdown(move || {
-                let _ = shutdown_proxy.send_event(TrayUserEvent::Shutdown);
-            });
-            cb(dispatcher);
+            cb(self.dispatcher.clone());
         }
 
         // Windowless mode: keep the event loop alive without creating a main window.

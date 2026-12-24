@@ -6,13 +6,17 @@ pub struct TestBuilder {
     tree: UiTree,
     viewport: Size,
     clock: VirtualClock,
+    tasks: TaskQueue,
     #[cfg(feature = "pixels")]
     renderer: Option<sagui_sw::SoftwareRenderer>,
 }
 impl TestBuilder {
     pub(super) fn new(mut tree: UiTree) -> Self {
         tree.set_redact_secrets(true);
+        let tasks = TaskQueue::default();
+        tree.set_dispatcher(tasks.dispatcher());
         Self {
+            tasks,
             tree,
             viewport: Size::new(400., 300.),
             clock: VirtualClock::new(),
@@ -85,6 +89,7 @@ impl TestBuilder {
             render_list: RenderList::new(),
             renderer: RecordingRenderer::new(),
             touch: TouchGesture::new(),
+            tasks: self.tasks,
             #[cfg(feature = "pixels")]
             pixels: self.renderer,
         };
@@ -104,11 +109,15 @@ impl TestHarness {
             .take_new_window_requests()
             .into_iter()
             .map(|request| {
-                let builder = TestBuilder::new(self.tree.new_child_tree())
+                let mut builder = TestBuilder::new(self.tree.new_child_tree())
                     .size(request.size.width, request.size.height)
                     .scale(self.tree.dpi_scale())
                     .theme(self.tree.theme())
                     .clock(self.clock.clone());
+                // Child windows post to the opener's queue, as they share one
+                // event loop on a real host.
+                builder.tree.set_dispatcher(self.tasks.dispatcher());
+                builder.tasks = self.tasks.clone();
                 builder.mount(|| RootFactory(request.builder))
             })
             .collect()
@@ -149,10 +158,12 @@ impl TestHarness {
     pub fn run_until_idle_for(&mut self, budget: Duration) {
         let start = self.clock.now();
         loop {
+            self.drain_tasks();
             self.pump_frame();
             let active = self.tree.tick_animations(self.clock.now());
             self.pump_frame();
-            if !active && !self.is_flinging() && !self.tree.needs_redraw() {
+            if !active && !self.is_flinging() && !self.tree.needs_redraw() && self.tasks.is_empty()
+            {
                 return;
             }
             let remaining = budget.saturating_sub(self.clock.now() - start);

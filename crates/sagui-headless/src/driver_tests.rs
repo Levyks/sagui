@@ -169,3 +169,21 @@ fn positioned_text_respects_nested_clips_and_explains_overflow() {
         "{explanation}"
     );
 }
+
+#[test]
+fn a_mounted_view_gets_the_hosts_dispatcher() {
+    use sagui_core::{host::ui_dispatcher, reactive::signal};
+    assert!(ui_dispatcher().is_none(), "outside a mount");
+    let text = signal("waiting".to_owned());
+    let mut app = TestApp::builder().mount(|| {
+        let ui = ui_dispatcher().expect("headless sets a dispatcher");
+        let sender = ui.latest_channel(move |value| text.set(value));
+        std::thread::spawn(move || sender.send("from a thread".to_owned()).unwrap())
+            .join()
+            .unwrap();
+        label(move || text.get())
+    });
+    assert!(app.drawn_texts().contains(&"waiting"));
+    app.run_tasks();
+    assert!(app.drawn_texts().contains(&"from a thread"));
+}

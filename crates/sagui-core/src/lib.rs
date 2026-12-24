@@ -14,6 +14,7 @@ pub mod command;
 pub mod diagnostics;
 pub mod event;
 pub mod geometry;
+pub mod host;
 pub mod id;
 pub mod layout;
 pub mod localization;

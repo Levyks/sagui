@@ -121,6 +121,7 @@ pub mod prelude {
     };
     pub use sagui_core::field;
     pub use sagui_core::geometry::{Affine, Insets, Point, Rect, Size};
+    pub use sagui_core::host::ui_dispatcher;
     pub use sagui_core::id::NodeId;
     pub use sagui_core::platform::{
         DispatcherMergeKey, DispatcherPriority, PlatformHost, TrayClickDisambiguator,
