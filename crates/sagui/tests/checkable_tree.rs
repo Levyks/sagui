@@ -910,9 +910,12 @@ fn a_matching_lazy_branch_can_be_opened_while_filtering() {
     assert_eq!(expanded.get(), HashSet::new());
 }
 
+/// Positions across and down.
+type Marks = Vec<(f64, f64)>;
+
 /// Where each connector stops, as `(right end, height)`, and the left edge of
 /// each check box.
-fn connectors(ui: &sagui::headless::TestHarness) -> (Vec<(f64, f64)>, Vec<(f64, f64)>) {
+fn connectors(ui: &sagui::headless::TestHarness) -> (Marks, Marks) {
     use sagui_core::render::{PathOp, RenderCommand};
     let theme = Theme::indigo();
     let (mut ends, mut boxes) = (Vec::new(), Vec::new());
