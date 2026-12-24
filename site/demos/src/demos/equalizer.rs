@@ -77,7 +77,7 @@ fn knob(name: &'static str, value: Binding<f64>, min: f64, max: f64, show: fn(f6
     let read = value.clone();
     col![
         row![text(name), spacer(), text(move || show(read.get())).muted()],
-        slider(value, min, max).step((max - min) / 200.0).accessible_label(name).width(2000.0),
+        slider(value, min, max).step((max - min) / 200.0).accessible_label(name).fill_width(),
     ]
     .gap(6)
     .stretch()

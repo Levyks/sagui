@@ -6,7 +6,7 @@ const accents = [['Indigo', '#674acd'], ['Blue', '#0b62c4'], ['Teal', '#0f766e']
 <div class="lab" data-lab>
   <form>
     <fieldset><legend>Preset</legend>
-      <label><input type="radio" name="preset" value="indigo" checked />Indigo</label>
+      <label><input type="radio" name="preset" value="sagui" checked />Sagui</label>
       <label><input type="radio" name="preset" value="windows" />Windows</label>
     </fieldset>
     <fieldset class="accents"><legend>Accent</legend>
@@ -18,7 +18,7 @@ const accents = [['Indigo', '#674acd'], ['Blue', '#0b62c4'], ['Teal', '#0f766e']
     <label class="radius"><span>Corner radius <output>preset</output></span><input type="range" name="radius" min="0" max="16" value="7" /></label>
   </form>
   <div class="view" data-demo tabindex="-1"><Live id="look" label="A settings page in the chosen theme" height={372} /></div>
-  <pre aria-live="polite"><code>Theme::indigo()</code></pre>
+  <pre aria-live="polite"><code>Theme::sagui()</code></pre>
 </div>
 <style>
   .lab { display: grid; grid-template-columns: 250px minmax(0, 1fr); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
@@ -56,7 +56,7 @@ const accents = [['Indigo', '#674acd'], ['Blue', '#0b62c4'], ['Teal', '#0f766e']
       if (+picked('accent').value) calls.push(`.accent(Accent::${picked('accent').dataset.name})`);
       if (rounded) calls.push(`.radius(${radius}.0)`);
       if (+picked('density').value) calls.push(`.density(Density::${picked('density').dataset.name})`);
-      lab.querySelector('code')!.textContent = [`Theme::${windows ? 'windows' : 'indigo'}()`, ...calls].join('\n    ');
+      lab.querySelector('code')!.textContent = [`Theme::${windows ? 'windows' : 'sagui'}()`, ...calls].join('\n    ');
     });
   }
 </script>

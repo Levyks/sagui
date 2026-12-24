@@ -5,7 +5,7 @@
 mod demos;
 
 use sagui::prelude::*;
-use std::{cell::RefCell, sync::Arc};
+use std::cell::RefCell;
 
 pub use demos::DEMOS;
 
@@ -14,7 +14,7 @@ pub type Demo = (&'static str, fn() -> AnyView);
 
 /// The theme a page asks for.
 pub fn theme(windows: bool, dark: bool, accent: u32, radius: f64, density: u32) -> Theme {
-    let base = if windows { Theme::windows() } else { Theme::indigo() };
+    let base = if windows { Theme::windows() } else { Theme::sagui() };
     let base = if dark { base.dark() } else { base.light() };
     let base = match accent {
         1 => base.accent(Accent::Blue),
@@ -42,9 +42,9 @@ thread_local! {
     static PAGE: RefCell<Option<Page>> = const { RefCell::new(None) };
 }
 
-/// Runs one demo in the element with the id `sagui-root`.
+/// Runs one demo in the element with this id.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-fn run(name: &str, font: Vec<u8>, dark: bool) -> bool {
+fn run(name: &str, id: &str, dark: bool) -> bool {
     let Some((_, build)) = DEMOS.iter().find(|(id, _)| *id == name) else {
         return false;
     };
@@ -54,7 +54,8 @@ fn run(name: &str, font: Vec<u8>, dark: bool) -> bool {
         .title(name)
         .size(640.0, 360.0)
         .theme(theme)
-        .font_bytes(Arc::<[u8]>::from(font))
+        .mount_id(id)
+        .font_family("Inter Variable")
         .on_dispatcher_ready(|dispatcher| {
             PAGE.with(|page| {
                 if let Some(page) = page.borrow_mut().as_mut() {
@@ -71,9 +72,9 @@ mod web {
     use wasm_bindgen::prelude::*;
 
     #[wasm_bindgen]
-    pub fn start(name: &str, font: Vec<u8>, dark: bool) -> bool {
+    pub fn start(name: &str, id: &str, dark: bool) -> bool {
         console_error_panic_hook::set_once();
-        super::run(name, font, dark)
+        super::run(name, id, dark)
     }
 
     #[wasm_bindgen]

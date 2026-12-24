@@ -1,7 +1,7 @@
 counter 420 140
 field_notes 1180 640
 equalizer 1180 560
-workspace 1180 640 mono
+workspace 1180 640
 button 720 80
 menu_buttons 720 210
 toggle_buttons 720 116
@@ -13,7 +13,7 @@ password 720 156
 multiline 720 210
 number 720 170
 select_box 720 330
-choices 720 200 inter 350
+choices 720 200 350
 segments 720 130
 sliders 720 210
 dates 720 430
@@ -28,7 +28,7 @@ badges 720 130
 toast 720 200
 tooltips 720 160
 progress 720 220
-loading 720 230 inter 290
+loading 720 230 290
 empty 720 250
 dialogs 720 320
 popups 720 210
@@ -43,6 +43,6 @@ wrapping 720 190
 adaptive 720 270
 drawing 720 250
 icon_set 720 90
-code 720 270 mono
+code 720 270
 board 720 300
 look 720 372

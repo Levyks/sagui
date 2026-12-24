@@ -11,5 +11,5 @@ const ORDER: &str = r#"{
 }"#;
 
 pub fn view() -> impl View {
-    syntax_viewer(ORDER.to_owned()).language(SyntaxLanguage::Json).line_numbers(true)
+    code_box(|| ORDER.to_owned()).language(syntax::JSON)
 }

@@ -6,16 +6,13 @@ const root = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 type Look = { windows: boolean; dark: boolean; accent: number; radius: number; density: number };
 type Bindings = {
   default(input: { module_or_path: WebAssembly.Module }): Promise<unknown>;
-  start(name: string, font: Uint8Array, dark: boolean): boolean;
+  start(name: string, id: string, dark: boolean): boolean;
   set_theme(windows: boolean, dark: boolean, accent: number, radius: number, density: number): void;
 };
 
 let module: Promise<WebAssembly.Module> | undefined;
-const fonts = new Map<string, Promise<Uint8Array>>();
-const font = (name: string) => {
-  if (!fonts.has(name)) fonts.set(name, fetch(`${root}live/${name}.ttf`).then(async (r) => new Uint8Array(await r.arrayBuffer())));
-  return fonts.get(name)!;
-};
+// Loaded first, so that no demo starts with another font and then changes.
+const font = Promise.all([400, 600].map((weight) => document.fonts.load(`${weight} 14px "Inter Variable"`)));
 
 const isDark = () => document.documentElement.dataset.theme === 'dark';
 let tabbed = false;
@@ -23,29 +20,27 @@ addEventListener('keydown', (e) => (tabbed = e.key === 'Tab'), true);
 addEventListener('pointerdown', () => (tabbed = false), true);
 const running = new Map<HTMLElement, { js: Bindings; look: Look }>();
 let instances = 0;
-let turn: Promise<unknown> = Promise.resolve();
 
 async function start(host: HTMLElement) {
   module ??= WebAssembly.compileStreaming(fetch(`${root}live/demos_bg.wasm`));
-  const [compiled, letters] = await Promise.all([module, font(host.dataset.font!)]);
+  const [compiled] = await Promise.all([module, font]);
   // A query makes the bindings a fresh module, which is a fresh instance.
   // It is absolute because Vite rewrites the others.
-  const url = new URL(`${root}live/demos.js?instance=${++instances}`, location.href).href;
+  const instance = ++instances;
+  const url = new URL(`${root}live/demos.js?instance=${instance}`, location.href).href;
   const js: Bindings = await import(/* @vite-ignore */ url);
   await js.default({ module_or_path: compiled });
   const look: Look = { windows: false, dark: isDark(), accent: 0, radius: -1, density: 0 };
 
-  // sagui puts its canvas in `#sagui-root`, so demos take turns with that name.
   const mounted = new Promise<HTMLCanvasElement>((done) => {
     new MutationObserver((_, watch) => {
       const canvas = host.querySelector('canvas');
       if (canvas) (watch.disconnect(), done(canvas));
     }).observe(host, { childList: true });
   });
-  host.id = 'sagui-root';
-  if (!js.start(host.dataset.live!, letters, look.dark)) throw new Error(`no demo called ${host.dataset.live}`);
+  host.id = `live-${instance}`;
+  if (!js.start(host.dataset.live!, host.id, look.dark)) throw new Error(`no demo called ${host.dataset.live}`);
   const canvas = await mounted;
-  host.removeAttribute('id');
 
   canvas.setAttribute('aria-label', host.dataset.label ?? 'Live demo');
   running.set(host, { js, look });
@@ -56,8 +51,6 @@ async function start(host: HTMLElement) {
 
 /** Leaves the page its wheel, its shortcuts and a way out by keyboard. */
 function share(host: HTMLElement, canvas: HTMLCanvasElement) {
-  // winit focuses the canvas on a press, which would scroll the page to it.
-  canvas.focus = () => HTMLElement.prototype.focus.call(canvas, { preventScroll: true });
   const inUse = () => document.activeElement === canvas;
   // The wheel scrolls the page until the demo has been clicked.
   host.addEventListener('wheel', (e) => inUse() || e.stopImmediatePropagation(), { capture: true, passive: true });
@@ -99,7 +92,7 @@ const seen = new IntersectionObserver(
       seen.unobserve(target);
       const host = target as HTMLElement;
       host.dataset.state = 'loading';
-      turn = turn.then(() => start(host)).catch((error) => {
+      start(host).catch((error) => {
         console.error(error);
         host.dataset.state = 'failed';
       });

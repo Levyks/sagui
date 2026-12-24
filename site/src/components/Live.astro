@@ -4,7 +4,7 @@ interface Props { id: string; label: string; height?: number }
 const { id, label, height } = Astro.props;
 const d = demo(id);
 ---
-<div class="live" data-live={id} data-font={d.font} data-label={label} style={`--height:${height ?? d.height}px;--phone:${height ?? d.phone}px;--still:${d.width}px`}>
+<div class="live" data-live={id} data-label={label} style={`--height:${height ?? d.height}px;--phone:${height ?? d.phone}px;--still:${d.width}px`}>
   <img class="still light" src={url(`stills/${id}-light.png`)} alt="" width={d.width} height={d.height} loading="lazy" />
   <img class="still dark" src={url(`stills/${id}-dark.png`)} alt="" width={d.width} height={d.height} loading="lazy" />
   <p class="failed">This demo needs WebAssembly, which did not start here.</p>

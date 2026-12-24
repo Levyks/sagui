@@ -18,6 +18,6 @@ pub fn view() -> impl View {
     ]
     .gap(14)
     .on_submit(move || done.set(format!("Booked for {}, {} people.", name.get(), people.get())))
-    .margin(Insets::uniform(24.0))
+    .padding(24)
     .width(420.0)
 }

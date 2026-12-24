@@ -12,6 +12,7 @@ export const guides = [
     ['data-controls', 'Lists, tables and selects', 'Typed, keyed, virtual and remote data.'],
     ['tree', 'Trees', 'Checks, filters and lazy branches.'],
     ['popups', 'Popups and dialogs', 'Menus, pickers, dialogs, command palette.'],
+    ['navigation-and-feedback', 'Navigation and feedback', 'Panes, toasts, badges and empty places.'],
     ['drag-and-drop', 'Drag and drop', 'Between views, and files from outside.'],
     ['icons', 'Icons', 'The optional set, and your own.'],
     ['localization', 'Localization', 'Languages, dates and numbers.'],

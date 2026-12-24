@@ -19,6 +19,7 @@ fn increments() {
     ui.expect_no_overflow();
 }`;
 const backends = [
+  ['canvas', 'Browser', 'Drawn by the page itself, with its fonts. This site uses it.'],
   ['sw', 'Windows, Linux, macOS, browser', 'Drawn on the CPU. The default, and the reference for snapshots.'],
   ['gdi', 'Windows', 'GDI+ shapes and ClearType text.'],
   ['d2d', 'Windows', 'Direct2D and DirectWrite.'],

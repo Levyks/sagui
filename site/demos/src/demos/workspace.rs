@@ -101,8 +101,8 @@ pub fn view() -> impl View {
         show(
             move || tabs.with(|t| !t.is_empty()),
             keyed_tabs(tabs, current, |path| *path, |path| name(path).to_owned(), move |path| {
-                syntax_viewer(text_of(path).to_owned())
-                    .language(if path.ends_with(".rs") { SyntaxLanguage::Rust } else { SyntaxLanguage::Plain })
+                code_box(move || text_of(path).to_owned())
+                    .language(if path.ends_with(".rs") { syntax::RUST } else { syntax::PLAIN })
                     .line_numbers(numbers)
             })
             .closable(true)
