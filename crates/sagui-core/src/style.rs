@@ -7,6 +7,7 @@ pub use theme::*;
 
 /// Font weight for text rendering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum FontWeight {
     #[default]
     Normal,
@@ -92,6 +93,7 @@ pub enum Alignment {
 
 /// Optional OS window backdrop material (Windows 11 DWM Mica / Acrylic / Tabbed).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum WindowBackdrop {
     #[default]
     None,

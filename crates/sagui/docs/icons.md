@@ -77,5 +77,5 @@ python scripts/generate-icons.py path/to/lucide-static
 
 The icons come from [Lucide](https://lucide.dev), under the ISC license. Some
 derive from Feather, under the MIT license. Both notices are in
-[`crates/sagui-icons/LICENSE-LUCIDE`](../crates/sagui-icons/LICENSE-LUCIDE).
+[`crates/sagui-icons/LICENSE-LUCIDE`](../../sagui-icons/LICENSE-LUCIDE).
 Ship that notice with any program that uses the icons.

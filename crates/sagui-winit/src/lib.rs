@@ -1,24 +1,49 @@
 //! Cross-platform desktop and WebAssembly platform host for `sagui` via `winit`.
 // A build without a renderer for its target, such as `canvas` alone on a desktop,
 // still compiles, so that tests run there. Most of the host is then never reached.
-#![cfg_attr(
-    not(any(
-        feature = "sw",
-        all(feature = "gdi", windows),
-        all(feature = "d2d", windows),
-        feature = "wgpu",
-        all(feature = "canvas", target_arch = "wasm32"),
-    )),
-    allow(unused, unreachable_code)
-)]
+#![cfg_attr(not(has_renderer), allow(unused, unreachable_code))]
+
+#[cfg(not(any(
+    feature = "native",
+    feature = "sw",
+    feature = "gdi",
+    feature = "d2d",
+    feature = "canvas",
+    feature = "wgpu",
+)))]
+compile_error!(
+    "sagui's windows need a renderer: enable the `native` feature, on by default, for the best \
+     ones of the target, or name one of `sw`, `gdi`, `d2d`, `canvas` and `wgpu`"
+);
 
 pub mod backend;
-#[cfg(all(feature = "sw", target_arch = "wasm32"))]
+#[cfg(test)]
+mod chain_tests;
+/// The renderer crates of this build, each from its own feature or from `native`.
+mod renderers {
+    #[cfg(all(has_canvas, feature = "canvas"))]
+    pub(crate) use sagui_canvas as canvas;
+    #[cfg(all(has_d2d, feature = "d2d"))]
+    pub(crate) use sagui_d2d as d2d;
+    #[cfg(all(has_gdi, feature = "gdi"))]
+    pub(crate) use sagui_gdi as gdi;
+    #[cfg(all(has_canvas, not(feature = "canvas")))]
+    pub(crate) use sagui_native::canvas;
+    #[cfg(all(has_d2d, not(feature = "d2d")))]
+    pub(crate) use sagui_native::d2d;
+    #[cfg(all(has_gdi, not(feature = "gdi")))]
+    pub(crate) use sagui_native::gdi;
+    #[cfg(all(has_sw, not(feature = "sw")))]
+    pub(crate) use sagui_native::sw;
+    #[cfg(feature = "sw")]
+    pub(crate) use sagui_sw as sw;
+}
+#[cfg(all(has_sw, target_arch = "wasm32"))]
 mod canvas;
 #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
 pub mod dialogs;
 mod files;
-#[cfg(all(test, windows, feature = "sw"))]
+#[cfg(all(test, windows, has_sw))]
 mod hidden_windows;
 mod input;
 #[cfg(not(target_arch = "wasm32"))]
@@ -148,9 +173,9 @@ impl PlatformHost for WinitPlatformHost {
                 let chain = RenderBackend::fallback_chain();
                 assert!(
                     !chain.is_empty(),
-                    "sagui has no renderer for this target in this build: enable one of the \
-                     features sw, gdi, d2d or wgpu (gdi and d2d are for Windows, canvas is \
-                     for the browser only)"
+                    "sagui has no renderer for this target in this build: enable the `native` \
+                     feature, which picks the best ones (`canvas` alone draws in the browser \
+                     only, `gdi` and `d2d` on Windows only)"
                 );
                 chain
             }
@@ -1005,6 +1030,7 @@ impl WinitAppHandler {
             return;
         }
         for req in requests {
+            // handles every ExternalPopupRequest
             match req {
                 ExternalPopupRequest::CloseAll => {
                     self.tray_popups.clear();
@@ -1046,6 +1072,7 @@ impl WinitAppHandler {
                     };
                     self.spawn_popup_window(event_loop, builder, anchor, open_left, false, false);
                 }
+                _ => debug_assert!(false, "a new ExternalPopupRequest is not handled here"),
             }
         }
     }
@@ -1068,6 +1095,7 @@ impl WinitAppHandler {
         fn convert_tray_items(items: Vec<sagui_core::platform::TrayMenuItem>) -> Vec<MenuItem> {
             items
                 .into_iter()
+                // handles every TrayMenuItem
                 .map(|item| match item {
                     sagui_core::platform::TrayMenuItem::Separator => MenuItem::separator(),
                     sagui_core::platform::TrayMenuItem::Action {
@@ -1089,6 +1117,10 @@ impl WinitAppHandler {
                         enabled,
                         items,
                     } => MenuItem::submenu(label, convert_tray_items(items)).enabled(enabled),
+                    _ => {
+                        debug_assert!(false, "a new TrayMenuItem is not handled here");
+                        MenuItem::separator()
+                    }
                 })
                 .collect()
         }
@@ -1937,6 +1969,7 @@ fn drain_window_commands(
     let mut close = tree.close_requested();
     tree.cancel_close_request();
     for command in tree.take_window_commands() {
+        // handles every WindowCommand
         match command {
             WindowCommand::Close => close = true,
             WindowCommand::Minimize => {
@@ -1958,6 +1991,7 @@ fn drain_window_commands(
                     let _ = w.drag_window();
                 }
             }
+            _ => debug_assert!(false, "a new WindowCommand is not handled here"),
         }
     }
     close
@@ -1965,6 +1999,7 @@ fn drain_window_commands(
 
 fn map_cursor_type(c: sagui_core::tree::CursorType) -> CursorIcon {
     use sagui_core::tree::CursorType;
+    // handles every CursorType
     match c {
         CursorType::Default => CursorIcon::Default,
         CursorType::Pointer => CursorIcon::Pointer,
@@ -1980,6 +2015,10 @@ fn map_cursor_type(c: sagui_core::tree::CursorType) -> CursorIcon {
         CursorType::ResizeNWSE => CursorIcon::NwseResize,
         CursorType::Grab => CursorIcon::Grab,
         CursorType::Grabbing => CursorIcon::Grabbing,
+        _ => {
+            debug_assert!(false, "a new CursorType is not handled here");
+            CursorIcon::Default
+        }
     }
 }
 
@@ -2032,21 +2071,12 @@ mod theme_tests {
     }
 }
 
-#[cfg(all(
-    test,
-    not(any(
-        feature = "sw",
-        all(feature = "gdi", windows),
-        all(feature = "d2d", windows),
-        feature = "wgpu",
-        all(feature = "canvas", target_arch = "wasm32"),
-    ))
-))]
+#[cfg(all(test, not(has_renderer)))]
 mod no_renderer {
     use super::*;
 
     #[test]
-    #[should_panic(expected = "sw, gdi, d2d or wgpu")]
+    #[should_panic(expected = "enable the `native`")]
     fn starting_a_window_says_which_features_bring_a_renderer() {
         WinitPlatformHost::new().run(AppConfig::default(), None);
     }

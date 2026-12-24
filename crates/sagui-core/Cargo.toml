@@ -36,3 +36,6 @@ slotmap.workspace = true
 smallvec.workspace = true
 web-time.workspace = true
 accesskit = { workspace = true, optional = true }
+
+[dev-dependencies]
+unicode-segmentation.workspace = true

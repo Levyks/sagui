@@ -1082,7 +1082,9 @@ impl Widget for TabControlWidget {
         }
         match *event {
             Event::PointerWheel { pos, delta_y, .. }
-                if self.strip.contains(pos) && delta_y != 0. =>
+                if self.strip.contains(pos)
+                    && delta_y != 0.
+                    && event.scroll_delta(1.0).is_some() =>
             {
                 let range = if delta_y < 0. {
                     self.cached_selected + 1..self.headers.len()

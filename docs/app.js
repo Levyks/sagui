@@ -1,4 +1,4 @@
-import init, { start, start_with_font, select_view, set_dark_theme } from "./pkg/sagui_wasm_demo.js";
+import init, { start, start_with_font, renderer, select_view, set_dark_theme } from "./pkg/sagui_wasm_demo.js";
 import { CATALOG } from "./catalog-data.js";
 
 const RUST_KEYWORDS = new Set([
@@ -184,7 +184,7 @@ docsThemeBtn.addEventListener("click", () => {
 });
 
 document.getElementById("qs-cargo").innerHTML = highlightRust(`[dependencies]
-sagui = "0.4.1"  # software renderer
+sagui = "0.5"  # the best renderer of each platform
 # Minimal Windows configuration:
 # sagui = { version = "0.4.1", default-features = false, features = ["winit", "gdi", "locale-en"] }`);
 
@@ -208,21 +208,19 @@ fn main() {
 async function bootWasm() {
   try {
     await init();
-    try {
+    // Canvas 2D draws with the system's fonts; the software build needs one.
+    if (renderer() === "sw") {
       const res = await fetch("./font.ttf");
-      if (res.ok) {
-        const buf = new Uint8Array(await res.arrayBuffer());
-        start_with_font(buf);
-      } else {
-        start();
-      }
-    } catch {
+      if (!res.ok) throw new Error("the software build needs font.ttf");
+      start_with_font(new Uint8Array(await res.arrayBuffer()));
+    } else {
       start();
     }
     wasmReady = true;
     select_view(currentComp.variants[currentVariantIdx].slot);
     set_dark_theme(canvasDark);
-    wasmStatusEl.textContent = "wasm32 • sagui-sw (tiny-skia + swash) • interactive";
+    const drawnBy = renderer() === "sw" ? "sagui-sw (tiny-skia + swash)" : "sagui-canvas (Canvas 2D)";
+    wasmStatusEl.textContent = `wasm32 • ${drawnBy} • interactive`;
   } catch (err) {
     wasmStatusEl.textContent = `wasm failed: ${err}`;
     console.error(err);

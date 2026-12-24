@@ -3,7 +3,7 @@
 
 use crate::{
     collapse::Closed,
-    engine::{Engine, Move, hide},
+    engine::{Keyed, Move, hide},
     list::{Ghost, ListPane, PaneFold},
 };
 use rustc_hash::FxHashSet;
@@ -80,8 +80,8 @@ struct Folding {
     first_kept: usize,
 }
 
-pub(crate) fn install<T: 'static, K: Clone + Eq + Hash + 'static>(
-    engine: Engine<T, K>,
+pub(crate) fn install<K: Clone + Eq + Hash + 'static>(
+    engine: Keyed<K>,
     query: Option<RwSignal<String>>,
 ) -> Box<dyn PaneFold> {
     let closed: Rc<RefCell<Closed>> = Rc::default();

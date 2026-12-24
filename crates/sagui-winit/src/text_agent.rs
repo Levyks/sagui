@@ -141,6 +141,17 @@ fn visible_part(canvas: &HtmlCanvasElement) -> Option<Rect> {
     Some(Rect::new(x, y, x + number("width")?, y + number("height")?))
 }
 
+/// The size of what shows as if the page were not zoomed.
+fn window_size(window: &web_sys::Window) -> (f64, f64) {
+    let size = || {
+        let view = js_sys::Reflect::get(window, &"visualViewport".into()).ok()?;
+        let number = |name: &str| js_sys::Reflect::get(&view, &name.into()).ok()?.as_f64();
+        let scale = number("scale")?;
+        Some((number("width")? * scale, number("height")? * scale))
+    };
+    size().unwrap_or_default()
+}
+
 fn focused(element: &Element) -> bool {
     element.matches(":focus").unwrap_or(false)
 }
@@ -573,8 +584,16 @@ impl TextAgent {
             && let Ok(view) = view.dyn_into::<web_sys::EventTarget>()
         {
             let holder = shared.clone();
+            let at_start = window_size(&window);
+            let last = Cell::new(at_start);
+            let own = window.clone();
             agent.listen(&view, "resize", false, move |_| {
-                if holder.field().is_some() {
+                // A pinch resizes what shows too, and the reader chose where to
+                // look: only a keyboard, or the window, calls for the caret.
+                let now = window_size(&own);
+                let before = last.replace(now);
+                let moved = (now.0 - before.0).abs() > 2.0 || (now.1 - before.1).abs() > 2.0;
+                if moved && holder.field().is_some() {
                     holder.resized.set(true);
                     (holder.wake)();
                 }

@@ -137,6 +137,7 @@ impl Clipboard for MemoryClipboard {
 
 /// Recursive menu entry for a system tray icon (works in both `TrayMenuMode::Native` and `TrayMenuMode::Rendered`).
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum TrayMenuItem {
     Action {
         label: String,

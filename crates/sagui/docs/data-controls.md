@@ -247,7 +247,7 @@ fn people(value: Signal<Option<String>>) -> impl View {
 }
 ```
 
-With an async runtime, spawn on its handle instead. The reply is `Send`, and [this example](../crates/sagui/examples/select_async.rs) does it with tokio:
+With an async runtime, spawn on its handle instead. The reply is `Send`, and [this example](../examples/select_async.rs) does it with tokio:
 
 ```rust,ignore
 let runtime = tokio::runtime::Handle::current();
@@ -271,7 +271,7 @@ ui.select("Country").expect_value("Brazil");
 ui.select("Tags").remove("design").expect_values(&["docs"]);
 ```
 
-The [runnable example](../crates/sagui/examples/select.rs) has all four shapes and tests a slow source that fails.
+The [runnable example](../examples/select.rs) has all four shapes and tests a slow source that fails.
 
 ## Suggestions under a text input
 
@@ -394,7 +394,7 @@ fn name_row(name: &str) -> impl View + use<> {
 
 ## Verification
 
-The [runnable example](../crates/sagui/examples/data_table.rs) exercises typed sorting, live filtering, insertion, removal and a detail pane. The [headless suite](../crates/sagui/tests/typed_data.rs) includes a 100,000-row model and checks that selection alone does not evaluate all the keys or rebuild realized cells. [The table suite](../crates/sagui/tests/table.rs) drives every table behaviour.
+The [runnable example](../examples/data_table.rs) exercises typed sorting, live filtering, insertion, removal and a detail pane. The [headless suite](../tests/typed_data.rs) includes a 100,000-row model and checks that selection alone does not evaluate all the keys or rebuild realized cells. [The table suite](../tests/table.rs) drives every table behaviour.
 
 ```powershell
 cargo run -p sagui --example data_table

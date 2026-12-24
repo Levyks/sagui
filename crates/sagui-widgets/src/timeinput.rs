@@ -520,7 +520,9 @@ impl Widget for TimeWidget {
                 Propagation::Stop
             }
             Event::PointerWheel { delta_y, .. }
-                if state.contains(NodeFlags::FOCUSED) && delta_y.abs() > 0.01 =>
+                if state.contains(NodeFlags::FOCUSED)
+                    && delta_y.abs() > 0.01
+                    && event.scroll_delta(1.0).is_some() =>
             {
                 self.step(*delta_y > 0.0);
                 self.publish(cx);

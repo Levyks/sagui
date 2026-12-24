@@ -61,7 +61,7 @@ Enable the `android` feature of sagui next to `winit` and a desktop renderer. Ea
 
 ## Look into the running application
 
-The [inspector](inspector.md#android) shows the widgets of the application on the device, why they have their size, and what is wrong with them. It also uses the application for tests and AI agents.
+The [inspector](../crates/sagui/docs/inspector.md#android) shows the widgets of the application on the device, why they have their size, and what is wrong with them. It also uses the application for tests and AI agents.
 
 ## Limits
 

@@ -376,6 +376,9 @@ async function run(page, phone) {
     await check('and takes the text', true,
         () => page.eval('document.getElementById("second").dataset.values.startsWith(\'name="two"\')'));
     await check('which the first does not', 'か', () => value('name'));
+
+    // Firefox's driver here has no touches to make.
+    if (phone && chrome) await zoom(page, {check, wait, origin, active, value});
 }
 
 // The page around the application keeps its wheel, its finger and its shortcuts.
@@ -442,6 +445,34 @@ async function share(page, phone, {press, check, wait, origin, active, value}) {
         await page.key('Control+a');
         await check('an unused shortcut is left to the browser', [false, true],
             () => page.eval('window.keys.filter(e => e.isTrusted && e.key !== "Control").map(e => e.defaultPrevented)'));
+        // One the application does use stays with it, from the canvas and from a field.
+        for (const [where, at, count] of [['the canvas', BUTTON, 1], ['a field', NAME, 2]]) {
+            await press(at);
+            await page.eval('window.keys.length = 0');
+            await page.key('Control+k');
+            await check(`a shortcut the application uses, pressed on ${where}`, [count, [true]], async () => [
+                await value('found'),
+                await page.eval('window.keys.filter(e => e.isTrusted && e.key === "k").map(e => e.defaultPrevented)')]);
+        }
+
+        // Ctrl and the wheel, which is also a pinch on a touchpad, zooms the page.
+        await top();
+        await page.eval(`(() => { window.wheels = [];
+            addEventListener('wheel', e => window.wheels.push(e), true); })()`);
+        await page.hold('Control');
+        for (const at of [BLANK, NOTES]) await gesture(at, 120);
+        await wait(200);
+        await page.release('Control');
+        await check('a zoom the application has no use for is left to the browser', [false, false],
+            () => page.eval('window.wheels.filter(e => e.isTrusted).map(e => e.defaultPrevented)'));
+
+        // Firefox does zoom: take the steps back.
+        await page.hold('Control');
+        for (const at of [BLANK, NOTES]) await gesture(at, -120);
+        await wait(300);
+        await page.release('Control');
+        await check('and the reader can take it back', 500, () => page.eval('innerWidth'));
+        await top();
     }
 
     // A field below what shows of the page is brought up as it takes the keyboard,
@@ -459,4 +490,102 @@ async function share(page, phone, {press, check, wait, origin, active, value}) {
     await page.resize(500, 900);
     await top();
     await wait(300);
+}
+
+// Two fingers zoom the page, over the application too.
+async function zoom(page, {check, wait, origin, active, value}) {
+    const view = () => page.eval('(v => [v.scale, v.offsetLeft, v.offsetTop])(visualViewport)');
+    const scale = async () => (await view())[0];
+    // Touches are given where they are seen: from the corner of what shows.
+    const seen = async ([x, y]) => {
+        const [left, top] = await origin();
+        const [, dx, dy] = await view();
+        return [left + x - dx, top + y - dy];
+    };
+    const touch = async (type, points) => {
+        await page.cdp('Input.dispatchTouchEvent', {type, touchPoints: points.map(([x, y], id) => ({x, y, id}))});
+        await wait(30);
+    };
+    // Two fingers around `at`, going from `from` apart to `to` apart.
+    const pinch = async (at, from, to) => {
+        const [x, y] = await seen(at);
+        const apart = d => [[x - d / 2, y], [x + d / 2, y]];
+        await touch('touchStart', apart(from));
+        for (let i = 1; i <= 12; i++) await touch('touchMove', apart(from + (to - from) * i / 12));
+        await touch('touchEnd', []);
+        await wait(600);
+    };
+    const drag = async (at, dx, dy) => {
+        const [x, y] = await seen(at);
+        await touch('touchStart', [[x, y]]);
+        for (let i = 1; i <= 12; i++) await touch('touchMove', [[x + dx * i / 12, y + dy * i / 12]]);
+        await touch('touchEnd', []);
+        await wait(900);
+    };
+    // A page which the application fills: nothing around it scrolls.
+    // The first application again, with an empty name.
+    await page.eval(`(document.getElementById('second').remove(), scrollTo(0, 0),
+        window.saguiFields = values => { document.getElementById('values').textContent = values; })`);
+    await wait(300);
+    const [left, top] = await origin();
+    await page.tap(left + NAME[0], top + NAME[1]);
+    await page.key('Control+a');
+    await page.key('Backspace');
+    await page.eval(`(() => {
+        for (const e of document.body.children) if (e.id !== 'sagui-root' && e.tagName !== 'SCRIPT') e.style.display = 'none';
+        scrollTo(0, 0);
+    })()`);
+    await wait(500);
+    const reset = () => pinch(BLANK, 300, 20);
+
+    await pinch(BLANK, 100, 160);
+    await check('two fingers zoom the page', true, async () => await scale() > 1.2);
+    const before = await view();
+    await drag(BLANK, -40, -40);
+    await check('one finger then pans where the application has no use for it', true,
+        async () => { const now = await view(); return now[1] > before[1] || now[2] > before[2]; });
+
+    await reset();
+    await page.eval('document.activeElement.blur()');
+    await pinch(NAME, 100, 160);
+    const zoomed = await view();
+    const [x, y] = await seen(NAME);
+    await page.tap(x, y);
+    await wait(500);
+    await check('a tap on a zoomed field gives it the keyboard', 'TEXTAREA', active);
+    await check('and the hidden field is at its caret', true, async () => {
+        const [, above] = await origin();
+        const box = await page.eval('document.activeElement.getBoundingClientRect().y');
+        return Math.abs(box - above - NAME[1]) < 20;
+    });
+    await page.type('zoom');
+    await check('typing on a zoomed page', 'zoom', () => value('name'));
+    await check('leaves the reader where they were', zoomed, view);
+
+    await page.eval(`(window.blurs = 0, document.querySelector('canvas').addEventListener('blur', () => window.blurs++))`);
+    await pinch(BLANK, 100, 130);
+    await check('zooming keeps the keyboard', ['TEXTAREA', 0],
+        async () => [await active(), await page.eval('window.blurs')]);
+
+    await reset();
+    await check('and two fingers zoom out again', true, async () => await scale() < 1.05);
+
+    // A gesture the application has begun stays with it: scrolling the notes
+    // back up, where they were left at their end.
+    await reset();
+    const [nx, ny] = await seen(NOTES);
+    await touch('touchStart', [[nx, ny]]);
+    for (let i = 1; i <= 6; i++) await touch('touchMove', [[nx, ny + 8 * i]]);
+    await touch('touchStart', [[nx, ny + 48], [nx + 100, ny + 48]]);
+    for (let i = 1; i <= 8; i++) await touch('touchMove', [[nx - 10 * i, ny + 48], [nx + 100 + 10 * i, ny + 48]]);
+    await touch('touchEnd', []);
+    await wait(600);
+    await check('a second finger does not zoom while the first scrolls', true, async () => await scale() < 1.05);
+
+    // How an application that needs two fingers keeps them.
+    await reset();
+    await page.eval(`document.head.insertAdjacentHTML('beforeend',
+        '<style>#sagui-root canvas { touch-action: pan-x pan-y !important; }</style>')`);
+    await pinch(BLANK, 100, 160);
+    await check('a page can turn zoom off over the canvas', true, async () => await scale() < 1.05);
 }

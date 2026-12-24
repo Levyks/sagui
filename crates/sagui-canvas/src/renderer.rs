@@ -237,6 +237,7 @@ impl CanvasRenderer {
     }
 
     fn gradient(&self, brush: &Brush) -> Option<CanvasGradient> {
+        // handles every Brush
         let (gradient, stops): (CanvasGradient, &[GradientStop]) = match brush {
             Brush::Solid(_) => return None,
             Brush::LinearGradient(g) => (
@@ -253,6 +254,10 @@ impl CanvasRenderer {
                         .ok()?,
                     &g.stops,
                 )
+            }
+            _ => {
+                debug_assert!(false, "a new Brush is not handled here");
+                return None;
             }
         };
         if stops.is_empty() {
@@ -415,6 +420,7 @@ impl CanvasRenderer {
     }
 
     fn draw(&mut self, command: &RenderCommand) {
+        // handles every RenderCommand
         match command {
             RenderCommand::PushClip(rect) => self.push_clip(*rect),
             RenderCommand::PopClip => self.restore(),
@@ -485,6 +491,7 @@ impl CanvasRenderer {
                 font,
                 color,
             } => self.draw_text(text, origin.x, origin.y, *font_size, font, *color),
+            _ => debug_assert!(false, "a new RenderCommand is not handled here"),
         }
     }
 }

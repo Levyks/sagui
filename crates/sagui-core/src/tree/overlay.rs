@@ -3,7 +3,7 @@
 //!
 //! Open popups form a tree. A popup opened by a widget inside another popup is its
 //! child; opening one closes its siblings (and their children), never its ancestors,
-//! and closing one closes its children. See `docs/popups.md`.
+//! and closing one closes its children. See `crates/sagui/docs/popups.md`.
 
 use super::{Cx, NodeFlags, PendingAction, UiTree, View};
 use crate::event::{Key, Modifiers};
@@ -113,6 +113,7 @@ pub enum Dismiss {
 
 /// Why a popup closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CloseReason {
     Escape,
     OutsidePress,
@@ -422,6 +423,7 @@ impl<'a> Cx<'a> {
 
 /// Request for the host, emitted when `UiTree::set_external_popups(true)` is enabled
 /// and each popup is its own window.
+#[non_exhaustive]
 pub enum ExternalPopupRequest {
     /// Open a window for this popup beside the one whose tree sent the request.
     Open {

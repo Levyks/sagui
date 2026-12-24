@@ -88,6 +88,7 @@ pub trait NativeContent: 'static {
 
 /// What a slot shows in place of its view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NativeStatus {
     Loading,
     Ready,

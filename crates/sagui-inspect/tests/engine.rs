@@ -132,6 +132,29 @@ fn acting_goes_through_the_input_of_the_application() {
     assert_eq!(clicks.get(), 1);
 }
 
+/// Not in the tree, the details or the changes, and it cannot be found by guessing it.
+#[test]
+fn a_password_is_never_told() {
+    let word = signal(String::from("hunter2"));
+    let mut ui = app(600., 400., move || {
+        col![password_box(word).label("Password"), text("Below")]
+    });
+    let before = outline(&ui.tree, None, true);
+    let told = |what: String| assert!(!what.contains("hunter"), "{what}");
+    told(format!("{before:?}"));
+    told(format!("{:?}", details(&ui.tree, "Password").unwrap()));
+    assert!(find(&ui.tree, "hunter2").is_err());
+    let fill = Action::Fill {
+        text: "hunter3".into(),
+    };
+    act(&mut ui.tree, Some("Password"), &fill).unwrap();
+    settle(&mut ui.tree);
+    assert_eq!(word.get(), "hunter3");
+    let after = outline(&ui.tree, None, true);
+    told(format!("{:?}", differences(&before, &after)));
+    told(format!("{:?}", problems::all(&ui.tree, None)));
+}
+
 #[test]
 fn a_covered_button_is_not_pressed() {
     let clicks = signal(0);
