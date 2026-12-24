@@ -172,6 +172,20 @@ pub enum Event {
     /// updates. Only the owning widget receives it. Hosts should never send it.
     PendingChange,
     TextInput(String),
+    /// An on-screen keyboard or an input method edited the focused field's text,
+    /// which it knows from [`Widget::text_input_state`](crate::tree::Widget::text_input_state).
+    /// One user edit: typing rules, undo and change callbacks apply as to typed text.
+    /// All offsets are bytes. With an empty `range` and `text`, only the selection
+    /// or the composition changed.
+    ReplaceText {
+        /// What `text` replaces.
+        range: std::ops::Range<usize>,
+        text: String,
+        /// Anchor and caret afterwards.
+        selection: (usize, usize),
+        /// What is still being composed, to be underlined.
+        composing: Option<std::ops::Range<usize>>,
+    },
     Ime(ImeEvent),
     FocusGained,
     FocusLost,

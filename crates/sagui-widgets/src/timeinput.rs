@@ -463,6 +463,11 @@ impl Widget for TimeWidget {
         )
     }
 
+    // Digits are typed here, so a phone has to show its keyboard.
+    fn ime_cursor_area(&self, bounds: Rect) -> Option<Rect> {
+        Some(bounds)
+    }
+
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         chrome::field(cx, bounds, state, self.invalid.get());
         let theme = cx.theme();

@@ -128,6 +128,7 @@ impl UiTree {
     /// Routes an input event through hit-testing, focus/hover/press tracking, and bubbling.
     pub fn dispatch_event(&mut self, event: &Event) {
         self.prepare_dispatch();
+        self.event_used = false;
         self.pointer_rested =
             matches!(*event, Event::PointerMove { pos, .. } if pos == self.pointer);
         if let Event::PointerMove { pos, .. }
@@ -239,7 +240,7 @@ impl UiTree {
             }
             Event::PointerWheel { pos, .. } | Event::PointerPan { pos, .. } => {
                 if let Some(target) = self.passive_hit(pos) {
-                    self.bubble_event(target, event);
+                    self.event_used = self.bubble_event(target, event) == Propagation::Stop;
                 }
             }
             Event::KeyDown { key, modifiers } => {
@@ -247,7 +248,10 @@ impl UiTree {
                 self.route_key(event, key, modifiers);
                 self.in_key_event = false;
             }
-            Event::KeyUp { .. } | Event::TextInput(_) | Event::Ime(_) => {
+            Event::KeyUp { .. }
+            | Event::TextInput(_)
+            | Event::Ime(_)
+            | Event::ReplaceText { .. } => {
                 let start = self.menu_owner().or(self.focused).or(self.root);
                 if let Some(start) = start {
                     self.bubble_event(start, event);
@@ -310,12 +314,14 @@ impl UiTree {
             && widget.preview_key(key, modifiers)
         {
             self.hide_tooltip();
+            self.event_used = true;
             return;
         }
         if key == Key::Escape {
             let closed = self.popups.is_some_and(|layer| (layer.escape)(self));
             self.hide_tooltip();
             if closed {
+                self.event_used = true;
                 return;
             }
         }
@@ -323,6 +329,7 @@ impl UiTree {
         if let crate::command::InputMapMatch::Matched(cmd_id) = self.input_map.feed(chord)
             && self.command_router.execute(&cmd_id)
         {
+            self.event_used = true;
             return;
         }
         let menu = self.menu_owner();
@@ -348,6 +355,7 @@ impl UiTree {
                     .min_by_key(|(id, _)| Some(*id) != self.focused)
                 && action.invoke()
             {
+                self.event_used = true;
                 return;
             }
             // A widget focused inside the popup has already seen the key.
@@ -356,6 +364,7 @@ impl UiTree {
                 handled = self.bubble_event(start, event) == Propagation::Stop;
             }
         }
+        self.event_used = handled || key == Key::Tab;
         if !handled && key == Key::Tab {
             self.tab_focus(modifiers.contains(Modifiers::SHIFT));
         }
@@ -410,6 +419,13 @@ impl UiTree {
             }
         }
         self.needs_paint = true;
+    }
+
+    /// Whether the last wheel step or key press that was dispatched did something:
+    /// scrolled, or reached a widget or shortcut that took it. A host that shares
+    /// the input, as a page in a browser does, keeps the rest for itself.
+    pub fn event_used(&self) -> bool {
+        self.event_used
     }
 
     /// Pans the content under `target` (the node hit when the pan began) by a finger movement
