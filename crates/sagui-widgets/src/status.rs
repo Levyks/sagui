@@ -197,6 +197,11 @@ impl StatusArea {
             .map_or(Size::ZERO, |text| cx.measure_text(text, size));
     }
 
+    /// Room the state needs without rows.
+    pub fn height(&self) -> f64 {
+        self.view.height
+    }
+
     /// The text painted for a state without a view of its own.
     fn painted(&self) -> Option<&str> {
         match &self.current {

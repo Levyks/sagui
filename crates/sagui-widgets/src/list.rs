@@ -5,6 +5,7 @@
 //! can show the same pane.
 
 use crate::{
+    CheckState,
     engine::{Engine, IntoSource, Move, Row, Selection, Selector, Status, TypeAhead, step},
     menu::{MenuItem, popup_menu},
     rich_text::{TextTrimming, trim_line},
@@ -18,7 +19,7 @@ use sagui_core::{
     geometry::{BoxConstraints, Point, Rect, RoundedRect, Size},
     id::{NodeId, SignalId},
     localization::Localization,
-    reactive::{self, Bind, Binding, signal},
+    reactive::{self, Bind, Binding, RwSignal, signal},
     render::PaintCx,
     style::{FontSpec, Theme},
     tree::{AnyView, ChildClip, Cx, NodeFlags, TreeLayoutCx, UiTree, View, ViewExt, Widget},
@@ -26,9 +27,15 @@ use sagui_core::{
 use std::{cell::Cell, hash::Hash, ops::Range, rc::Rc};
 
 type Label<T> = Rc<dyn Fn(&T) -> String>;
-type ItemView<T> = Rc<dyn Fn(Row<T>) -> AnyView>;
+/// Builds a row's own view. The key is for state that follows it.
+pub(crate) type ItemView<T, K> = Rc<dyn Fn(Row<T>, &K) -> AnyView>;
 type Predicate<T> = Rc<dyn Fn(&T) -> bool>;
 type Menu<T> = Rc<dyn Fn(&mut Cx<'_>, &T, Point)>;
+/// The second line of a row.
+pub(crate) type Description<T> = Rc<dyn Fn(&T) -> Option<String>>;
+/// Finds search text in a label.
+pub(crate) type Mark = fn(&str, &str) -> Option<Range<usize>>;
+type RowView<T> = Rc<dyn Fn(Row<T>) -> AnyView>;
 type Height<T> = Rc<dyn Fn(&T) -> f64>;
 type Activate<K> = Rc<dyn Fn(&K)>;
 type Group<T> = Rc<dyn Fn(&T) -> String>;
@@ -47,6 +54,8 @@ pub(crate) struct Synced {
     /// The rows, their content or the loading state changed.
     pub data: bool,
     pub removed: FxHashSet<u64>,
+    /// The search text changed.
+    pub requery: bool,
 }
 
 /// The items of a [`ListPane`], by their position on screen.
@@ -90,17 +99,62 @@ pub(crate) trait ListModel: RowViews {
     /// The rows in and near sight: ask for what is missing.
     fn near(&mut self, _rows: Range<usize>) {}
     fn retry(&self) -> Retry;
+    /// Whether some rows have a second line.
+    fn has_descriptions(&self) -> bool {
+        false
+    }
+    /// The second, muted line of a text row.
+    fn description(&self, _row: usize) -> Option<String> {
+        None
+    }
+    /// The part of a row's text that the search matched.
+    fn mark(&self, _text: &str) -> Option<Range<usize>> {
+        None
+    }
+    /// Whether this row is a line of text the pane paints.
+    fn is_text(&self, _row: usize) -> bool {
+        !self.has_views()
+    }
+    /// Whether rows leave room for a check box.
+    fn checks(&self) -> bool {
+        false
+    }
+    /// The check box of a row, if it has one.
+    fn check(&self, _row: usize) -> Option<CheckState> {
+        None
+    }
+    /// The row a dropdown highlights first, when it is not the first one.
+    fn home(&self) -> Option<usize> {
+        None
+    }
 }
 
 /// A pane inside a dropdown: the keyboard stays with the opener, whose popup
 /// hands it the arrows, and the highlight is not the selection.
-#[derive(Clone, Copy)]
 pub(crate) struct Picker {
     /// Rows shown before it scrolls.
     pub max_rows: usize,
+    /// Set while there is search text, when Home and End belong to its caret.
+    pub editing: Rc<Cell<bool>>,
+    /// Space chooses, as no text field wants it.
+    pub space: bool,
+    /// Characters typed on the opener, to jump to an item: a counter and the
+    /// character. Zero means none yet.
+    pub typed: Option<RwSignal<(u32, char)>>,
 }
 
-#[derive(Clone, Copy, Default)]
+impl Picker {
+    pub fn new(max_rows: usize) -> Self {
+        Self {
+            max_rows,
+            editing: Rc::default(),
+            space: false,
+            typed: None,
+        }
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct PaneStyle {
     pub picker: Option<Picker>,
     /// Hairlines between rows.
@@ -111,6 +165,9 @@ struct Fitted {
     full: String,
     width: f64,
     shown: String,
+    /// The matched part of `shown`, where it starts and how wide it is.
+    mark: Option<(Range<usize>, f64, f64)>,
+    description: Option<String>,
 }
 
 /// The non-generic list widget.
@@ -131,6 +188,11 @@ pub(crate) struct ListPane {
     probe: Size,
     status: StatusArea,
     row_height: f64,
+    /// Height the rows of a dropdown ask for, as of the last layout.
+    wanted: Option<f64>,
+    /// Sequence number of the last typed character handled.
+    typed_seen: u32,
+    opened: bool,
 }
 
 impl ListPane {
@@ -156,8 +218,16 @@ impl ListPane {
             fitted: FxHashMap::default(),
             probe: Size::ZERO,
             row_height: 1.,
+            wanted: None,
+            typed_seen: 0,
+            opened: false,
         };
         tree.insert_widget(pane, Default::default())
+    }
+
+    /// Width taken by a check box and the space after it.
+    fn check_room(theme: &Theme) -> f64 {
+        f64::from(theme.check.size + theme.check.gap)
     }
 
     fn frame_padding(theme: &Theme) -> f64 {
@@ -175,17 +245,31 @@ impl ListPane {
         self.rows.header =
             f64::from(theme.typography.label.line_height + 2. * theme.metrics.gap_label);
         self.rows.padding = f64::from(theme.row.padding_x);
+        self.rows.lead = if self.model.checks() {
+            Self::check_room(theme)
+        } else {
+            0.
+        };
         self.rows.min_extent = row_height;
         self.rows.margin = f64::from(theme.metrics.gap_label);
         let len = self.model.len();
-        let heights = self.model.has_heights();
+        let described = self.model.has_descriptions();
+        let heights = described || self.model.has_heights();
         self.rows.measured = self.model.has_views() && !heights;
         if !heights && !self.rows.measured {
             self.rows.set_uniform(len, row_height);
         } else if self.sized != Some((self.version, row_height)) {
             let model = &self.model;
+            let second = f64::from(theme.typography.caption.line_height);
             self.rows.set_sizes(len, row_height, |row| {
-                if heights { model.height(row) } else { None }
+                if described {
+                    let extra = model.description(row).map_or(0., |_| second);
+                    Some(row_height + extra)
+                } else if heights {
+                    model.height(row)
+                } else {
+                    None
+                }
             });
             self.sized = Some((self.version, row_height));
         }
@@ -200,24 +284,38 @@ impl ListPane {
             self.probe = probe;
             self.fitted.clear();
         }
-        if self.model.has_views() {
-            return;
-        }
         let mut previous = std::mem::take(&mut self.fitted);
+        let lead = self.rows.lead;
+        let weight = theme.typography.label.weight;
         for row in self.rows.realized.clone() {
-            let Some(full) = self.model.label(row) else {
+            let Some(full) = self.model.label(row).filter(|_| self.model.is_text(row)) else {
                 continue;
             };
-            let width = (self.rows.item_rect(row).width() - 2. * padding).max(0.);
+            let width = (self.rows.item_rect(row).width() - 2. * padding - lead).max(0.);
             let id = self.model.id(row);
-            let fitted = match previous.remove(&id) {
+            let mut fitted = match previous.remove(&id) {
                 Some(fitted) if fitted.width == width && fitted.full == full => fitted,
                 _ => {
                     let measure = |s: &str| cx.measure_text(s, size).width;
                     let shown = trim_line(&full, width, TextTrimming::CharacterEllipsis, &measure);
-                    Fitted { full, width, shown }
+                    Fitted {
+                        full,
+                        width,
+                        shown,
+                        mark: None,
+                        description: None,
+                    }
                 }
             };
+            fitted.description = self.model.description(row);
+            fitted.mark = self.model.mark(&fitted.shown).map(|range| {
+                let before = cx.measure_text(&fitted.shown[..range.start], size).width;
+                let strong = FontSpec::new(Default::default(), weight);
+                let marked = cx
+                    .measure_text_styled(&fitted.shown[range.clone()], size, &strong)
+                    .width;
+                (range, before, marked)
+            });
             self.fitted.insert(id, fitted);
         }
     }
@@ -240,6 +338,23 @@ impl ListPane {
         self.rows.reveal(row);
     }
 
+    /// The row a dropdown highlights when nothing else does.
+    fn first_row(&mut self) -> Option<usize> {
+        self.model.home().or_else(|| self.step_to(Move::Home))
+    }
+
+    fn jump(&mut self, typed: char) {
+        let model = &self.model;
+        let found = self
+            .type_ahead
+            .push(typed, model.cursor(), model.len(), |row| {
+                model.label(row).filter(|_| model.enabled(row))
+            });
+        if let Some(row) = found {
+            self.go(row, Modifiers::empty());
+        }
+    }
+
     fn step_to(&mut self, by: Move) -> Option<usize> {
         let model = &self.model;
         step(model.cursor(), by, self.rows.page(), model.len(), |row| {
@@ -250,6 +365,10 @@ impl ListPane {
     /// Returns whether the key was taken.
     fn key(&mut self, cx: &mut Cx<'_>, key: Key, modifiers: Modifiers) -> bool {
         let picker = self.style.picker.is_some();
+        // Alt chords open and close the dropdown.
+        if picker && modifiers.contains(Modifiers::ALT) {
+            return false;
+        }
         let by = match key {
             Key::Up => Some(Move::Up),
             Key::Down => Some(Move::Down),
@@ -259,6 +378,13 @@ impl ListPane {
             Key::End => Some(Move::End),
             _ => None,
         };
+        // With search text, Home and End move its caret.
+        if let Some(Picker { editing, .. }) = &self.style.picker
+            && editing.get()
+            && matches!(key, Key::Home | Key::End)
+        {
+            return false;
+        }
         if let Some(by) = by {
             if let Some(row) = self.step_to(by) {
                 self.go(row, modifiers);
@@ -268,7 +394,13 @@ impl ListPane {
         let cursor = self.model.cursor().filter(|&row| self.model.enabled(row));
         match key {
             Key::Enter => {
-                if let Some(row) = cursor {
+                // A dropdown cannot Tab to its retry button: Enter is it.
+                if picker
+                    && self.model.len() == 0
+                    && matches!(self.model.status(), Status::Failed(_))
+                {
+                    (self.model.retry())();
+                } else if let Some(row) = cursor {
                     if picker || !self.model.selected(row) {
                         let toggle = picker && self.model.multiple();
                         self.model.choose(row, toggle, false);
@@ -277,10 +409,13 @@ impl ListPane {
                 }
                 true
             }
-            // A dropdown leaves Space and letters to the field that owns it.
-            Key::Space if !picker => {
+            // A dropdown with a search field leaves Space and letters to it.
+            Key::Space if self.style.picker.as_ref().is_none_or(|p| p.space) => {
                 if let Some(row) = cursor {
                     self.model.choose(row, self.model.multiple(), false);
+                    if picker {
+                        self.activate(cx, row);
+                    }
                 }
                 true
             }
@@ -347,13 +482,27 @@ impl Widget for ListPane {
                 self.hover = self.hover.filter(|&row| row < self.model.len());
             }
             // A dropdown highlights a row for Enter to take, and opens at it.
+            // Rows arriving later do not move the view.
             if synced.data && self.style.picker.is_some() {
                 if self.model.cursor().is_none()
-                    && let Some(row) = self.step_to(Move::Home)
+                    && let Some(row) = self.first_row()
                 {
                     self.model.set_cursor(row);
+                    if synced.requery {
+                        self.rows.reveal(row);
+                    }
                 }
-                self.reveal_cursor();
+                if !self.opened && self.model.len() > 0 {
+                    self.opened = true;
+                    self.reveal_cursor();
+                }
+            }
+            if let Some(typed) = self.style.picker.as_ref().and_then(|p| p.typed) {
+                let (count, typed) = typed.get();
+                if count != self.typed_seen {
+                    self.typed_seen = count;
+                    reactive::untracked(|| self.jump(typed));
+                }
             }
             // A formatter may read other signals. Reading one row makes a change
             // to them lay out again, so the text is shortened again.
@@ -372,16 +521,17 @@ impl Widget for ListPane {
         constraints: BoxConstraints,
     ) -> Size {
         let theme = *cx.theme();
-        let height = match self.style.picker {
+        let height = match &self.style.picker {
             Some(picker) => {
+                let max_rows = picker.max_rows;
                 self.configure(&theme);
-                let rows = if self.model.len() == 0 {
-                    self.row_height
-                } else {
-                    self.rows
-                        .content()
-                        .min(picker.max_rows as f64 * self.row_height)
-                };
+                let rows = self.wanted.unwrap_or_else(|| {
+                    if self.model.len() == 0 {
+                        self.row_height
+                    } else {
+                        self.rows.content().min(max_rows as f64 * self.row_height)
+                    }
+                });
                 rows + 2. * Self::frame_padding(&theme)
             }
             None => 200.,
@@ -407,6 +557,20 @@ impl Widget for ListPane {
         let mut ids = self.rows.layout(cx, viewport, model);
         self.status.place(cx, &self.rows, &mut ids);
         cx.realize(ids);
+        if let Some(picker) = &self.style.picker {
+            // Views, a footer or a failure are only measured here: ask for the
+            // height they turned out to need.
+            let most = picker.max_rows as f64 * self.row_height;
+            let wanted = if self.model.len() == 0 {
+                self.status.height().max(self.row_height)
+            } else {
+                self.rows.content().min(most)
+            };
+            if (wanted - viewport.height()).abs() > 0.5 && self.wanted != Some(wanted) {
+                self.wanted = Some(wanted);
+                cx.request_second_pass();
+            }
+        }
         self.fit_text(cx);
         // Painted text follows the items even when nothing moved.
         cx.request_paint();
@@ -435,12 +599,21 @@ impl Widget for ListPane {
         self.rows.scroll_to_rect(viewport, target)
     }
 
+    fn paint_bounds(&self, bounds: Rect) -> Rect {
+        if self.style.picker.is_some() {
+            bounds.inflate(crate::chrome::SHADOW, crate::chrome::SHADOW)
+        } else {
+            bounds
+        }
+    }
+
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
         let (colors, typography) = (theme.colors, theme.typography);
         let picker = self.style.picker.is_some();
-        // A dropdown is already a surface.
-        if !picker {
+        if picker {
+            crate::chrome::floating(cx, bounds);
+        } else {
             let frame = RoundedRect::from_rect(bounds, f64::from(theme.container.radius));
             cx.fill_rounded_rect(frame, colors.surface);
             let edge = if state.contains(NodeFlags::FOCUS_VISIBLE) {
@@ -460,8 +633,22 @@ impl Widget for ListPane {
                 let rect = self.rows.item_rect(row);
                 let selected = self.model.selected(row);
                 let enabled = self.model.enabled(row);
+                let check = self.model.check(row);
                 let highlighted = self.hover == Some(row) || picker && cursor == Some(row);
-                crate::chrome::row(cx, rect, focused, selected, highlighted && enabled);
+                crate::chrome::row(
+                    cx,
+                    rect,
+                    focused,
+                    selected && check.is_none(),
+                    highlighted && enabled,
+                );
+                if let Some(check) = check {
+                    let center = Point::new(
+                        rect.x0 + padding + f64::from(theme.check.size) * 0.5,
+                        rect.center().y,
+                    );
+                    crate::chrome::check_box(cx, center, check, !enabled, false);
+                }
                 if ring && cursor == Some(row) {
                     let width = f64::from(theme.button.focus_width);
                     cx.stroke_rounded_rect(
@@ -480,35 +667,73 @@ impl Widget for ListPane {
                         colors.hairline,
                     );
                 }
-                if self.model.has_views() {
+                if !self.model.is_text(row) {
                     continue;
                 }
+                let x = rect.x0 + padding + self.rows.lead;
                 let Some(full) = self.model.label(row) else {
                     // A row still on its way.
                     let bar = Rect::new(
-                        rect.x0 + padding,
+                        x,
                         rect.center().y - size * 0.25,
-                        rect.x0 + padding + rect.width() * 0.4,
+                        x + rect.width() * 0.4,
                         rect.center().y + size * 0.25,
                     );
                     cx.fill_rounded_rect(RoundedRect::from_rect(bar, size * 0.25), colors.hover);
                     continue;
                 };
-                let text = match self.fitted.get(&self.model.id(row)) {
-                    Some(fitted) if fitted.full == full => fitted.shown.clone(),
-                    _ => full,
-                };
+                let fitted = self
+                    .fitted
+                    .get(&self.model.id(row))
+                    .filter(|fitted| fitted.full == full);
                 let color = if enabled && !state.contains(NodeFlags::DISABLED) {
                     colors.text
                 } else {
                     colors.disabled_text
                 };
-                cx.draw_text(
-                    text,
-                    Point::new(rect.x0 + padding, rect.center().y - self.probe.height * 0.5),
-                    size,
-                    color,
-                );
+                let second = fitted.and_then(|f| f.description.as_ref());
+                let extra = second.map_or(0., |_| f64::from(typography.caption.line_height));
+                let y = rect.center().y - (self.probe.height + extra) * 0.5;
+                match fitted {
+                    Some(Fitted {
+                        shown,
+                        mark: Some((range, before, marked)),
+                        ..
+                    }) => {
+                        let strong = FontSpec::new(Default::default(), typography.label.weight);
+                        cx.draw_text(
+                            shown[..range.start].to_owned(),
+                            Point::new(x, y),
+                            size,
+                            color,
+                        );
+                        cx.draw_text_styled(
+                            shown[range.clone()].to_owned(),
+                            Point::new(x + before, y),
+                            size,
+                            strong,
+                            color,
+                        );
+                        cx.draw_text(
+                            shown[range.end..].to_owned(),
+                            Point::new(x + before + marked, y),
+                            size,
+                            color,
+                        );
+                    }
+                    _ => {
+                        let text = fitted.map_or(full, |fitted| fitted.shown.clone());
+                        cx.draw_text(text, Point::new(x, y), size, color);
+                    }
+                }
+                if let Some(second) = second {
+                    cx.draw_text(
+                        second.clone(),
+                        Point::new(x, y + self.probe.height),
+                        f64::from(typography.caption.size),
+                        colors.muted,
+                    );
+                }
             }
         });
         self.status.paint(cx, &self.rows);
@@ -612,16 +837,8 @@ impl Widget for ListPane {
                 let Some(typed) = text.chars().next().filter(|c| !c.is_whitespace()) else {
                     return Propagation::Continue;
                 };
-                let model = &self.model;
-                let found = self
-                    .type_ahead
-                    .push(typed, model.cursor(), model.len(), |row| {
-                        model.label(row).filter(|_| model.enabled(row))
-                    });
-                if let Some(row) = found {
-                    self.go(row, Modifiers::empty());
-                    cx.request_layout();
-                }
+                self.jump(typed);
+                cx.request_layout();
             }
             _ => return Propagation::Continue,
         }
@@ -749,7 +966,7 @@ pub(crate) struct ListData<T: 'static, K: 'static> {
     /// Follows the last chosen row next to a multiple selection.
     pub(crate) last: Option<Binding<Option<K>>>,
     pub(crate) label: Option<Label<T>>,
-    pub(crate) view: Option<ItemView<T>>,
+    pub(crate) view: Option<ItemView<T, K>>,
     pub(crate) heights: Option<Height<T>>,
     pub(crate) disabled: Option<Predicate<T>>,
     pub(crate) on_activate: Option<Activate<K>>,
@@ -758,6 +975,17 @@ pub(crate) struct ListData<T: 'static, K: 'static> {
     /// The single selection the cursor last followed.
     pub(crate) followed: Option<K>,
     pub(crate) revision: u64,
+    /// One key, though the selection holds a list.
+    pub(crate) single: bool,
+    /// Keys without an item stay selected.
+    pub(crate) keep_missing: bool,
+    /// Rows show a check box.
+    pub(crate) checks: bool,
+    pub(crate) description: Option<Description<T>>,
+    /// The search text, tracked.
+    pub(crate) query: Option<RwSignal<String>>,
+    pub(crate) asked: String,
+    pub(crate) mark: Option<Mark>,
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> ListData<T, K> {
@@ -776,6 +1004,13 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> ListData<T, K> {
             cursor: None,
             followed: None,
             revision: 0,
+            single: false,
+            keep_missing: false,
+            checks: false,
+            description: None,
+            query: None,
+            asked: String::new(),
+            mark: None,
         }
     }
 
@@ -803,9 +1038,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> RowViews for ListData<T, K> {
         let disabled = self.disabled.clone();
         let handle = Cell::new(None);
         let node = cx.mount_child(|| {
-            let item = engine.row(key);
+            let item = engine.row(key.clone());
             handle.set(Some(item));
-            let view = make(item);
+            let view = make(item, &key);
             match disabled {
                 Some(off) => view
                     .disabled_when(move || item.try_with(|item| off(item)).unwrap_or(false))
@@ -835,15 +1070,30 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> ListModel for ListData<T, K> {
             let changed = self.engine.take_changes();
             synced.data = true;
             synced.removed = changed.removed.iter().map(key_id).collect();
-            self.engine.prune(&self.selector);
+            if !self.keep_missing {
+                self.engine.prune(&self.selector);
+            }
             if let Some(cursor) = &self.cursor
                 && !self.engine.with(|rows| rows.contains(cursor))
             {
                 self.cursor = None;
             }
         }
-        if let Selection::Single(value) = &self.selector.selection {
-            let now = value.with(Clone::clone);
+        if let Some(query) = self.query {
+            let query = query.get();
+            if query != self.asked {
+                self.asked = query;
+                self.cursor = None;
+                synced.requery = true;
+                synced.data = true;
+            }
+        }
+        let single = match &self.selector.selection {
+            Selection::Single(value) => Some(value.with(Clone::clone)),
+            Selection::Ordered(value) if self.single => Some(value.with(|v| v.first().cloned())),
+            _ => None,
+        };
+        if let Some(now) = single {
             if now != self.followed {
                 self.cursor = now.clone().or(self.cursor.take());
                 self.followed = now;
@@ -868,7 +1118,10 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> ListModel for ListData<T, K> {
     }
 
     fn groups(&self) -> Vec<(usize, Rc<str>)> {
-        self.engine.with(|rows| rows.groups().to_vec())
+        self.engine.with(|rows| {
+            let named = rows.groups().iter().filter(|(_, name)| !name.is_empty());
+            named.cloned().collect()
+        })
     }
 
     fn label(&self, row: usize) -> Option<String> {
@@ -878,7 +1131,10 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> ListModel for ListData<T, K> {
     }
 
     fn enabled(&self, row: usize) -> bool {
+        // A full selection takes nothing more.
+        let full = !self.single && self.selector.max != usize::MAX;
         self.engine.with(|rows| rows.is_enabled(row))
+            && !(full && !self.selected(row) && self.selector.len() >= self.selector.max)
     }
 
     fn selected(&self, row: usize) -> bool {
@@ -887,7 +1143,34 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> ListModel for ListData<T, K> {
     }
 
     fn multiple(&self) -> bool {
-        self.selector.is_multiple()
+        !self.single && self.selector.is_multiple()
+    }
+
+    fn checks(&self) -> bool {
+        self.checks
+    }
+
+    fn check(&self, row: usize) -> Option<CheckState> {
+        self.checks.then(|| {
+            if self.selected(row) {
+                CheckState::Checked
+            } else {
+                CheckState::Unchecked
+            }
+        })
+    }
+
+    fn has_descriptions(&self) -> bool {
+        self.description.is_some()
+    }
+
+    fn description(&self, row: usize) -> Option<String> {
+        let describe = self.description.as_ref()?;
+        self.item(row, |item| describe(item)).flatten()
+    }
+
+    fn mark(&self, text: &str) -> Option<Range<usize>> {
+        self.mark.and_then(|mark| mark(text, &self.asked))
     }
 
     fn cursor(&self) -> Option<usize> {
@@ -902,9 +1185,11 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> ListModel for ListData<T, K> {
     }
 
     fn choose(&mut self, row: usize, toggle: bool, range: bool) {
+        let single = self.single;
         let selector = &mut self.selector;
-        self.engine
-            .with(|rows| selector.choose(&rows, row, toggle, range));
+        self.engine.with(|rows| {
+            selector.choose(&rows, row, toggle && !single, range && !single);
+        });
         if let Some(last) = &self.last
             && let Some(key) = self.key(row).filter(|_| self.enabled(row))
         {
@@ -958,7 +1243,7 @@ pub struct List<T: 'static, K: 'static> {
     modifiers: sagui_core::tree::Modifiers,
     engine: Box<dyn FnOnce() -> Engine<T, K>>,
     label: Option<Label<T>>,
-    view: Option<ItemView<T>>,
+    view: Option<RowView<T>>,
     heights: Option<Height<T>>,
     selected: Option<Binding<Option<K>>>,
     many: Option<Binding<Vec<K>>>,
@@ -1163,7 +1448,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
             let mut data = ListData::new(engine, selection);
             data.last = last;
             data.label = self.label;
-            data.view = self.view;
+            data.view = self
+                .view
+                .map(|view| Rc::new(move |row, _: &K| view(row)) as ItemView<T, K>);
             data.heights = self.heights;
             data.disabled = self.disabled;
             data.on_activate = self.on_activate;
@@ -1197,7 +1484,7 @@ mod tests {
             data.label = Some(Rc::new(|n: &u32| n.to_string()));
             data.on_activate = Some(Rc::new(move |n: &u32| log.borrow_mut().push(*n)));
             let style = PaneStyle {
-                picker: Some(Picker { max_rows: 8 }),
+                picker: Some(Picker::new(8)),
                 separators: false,
             };
             ListPane::insert(tree, Box::new(data), style, StatusViews::default(), None)
@@ -1258,7 +1545,7 @@ mod tests {
             engine.start();
             let data = ListData::new(engine, Some(Selection::Ordered(many.bind())));
             let style = PaneStyle {
-                picker: Some(Picker { max_rows: 8 }),
+                picker: Some(Picker::new(8)),
                 separators: false,
             };
             ListPane::insert(tree, Box::new(data), style, StatusViews::default(), None)

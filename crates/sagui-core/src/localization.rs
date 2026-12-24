@@ -33,10 +33,16 @@ pub enum Message {
     Retry,
     /// Shown when a remote search needs more text.
     TypeToSearch,
+    /// The button that removes a selection.
+    Clear,
+    /// The button that removes one chosen item; `{}` is its name.
+    Remove,
+    /// The row that makes a new item; `{}` is the typed text.
+    Create,
 }
 
 impl Message {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 24] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -58,6 +64,9 @@ impl Message {
         Self::LoadFailed,
         Self::Retry,
         Self::TypeToSearch,
+        Self::Clear,
+        Self::Remove,
+        Self::Create,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -73,6 +82,9 @@ impl Message {
             Self::LoadFailed => Some("Could not load"),
             Self::Retry => Some("Retry"),
             Self::TypeToSearch => Some("Type to search"),
+            Self::Clear => Some("Clear"),
+            Self::Remove => Some("Remove {}"),
+            Self::Create => Some("Create “{}”"),
             _ => None,
         }
     }
@@ -330,6 +342,9 @@ pub mod packs {
                 (LoadFailed, "Could not load"),
                 (Retry, "Retry"),
                 (TypeToSearch, "Type to search"),
+                (Clear, "Clear"),
+                (Remove, "Remove {}"),
+                (Create, "Create “{}”"),
             ],
             None,
         )
@@ -393,6 +408,9 @@ pub mod packs {
                 (LoadFailed, "Não foi possível carregar"),
                 (Retry, "Tentar novamente"),
                 (TypeToSearch, "Digite para pesquisar"),
+                (Clear, "Limpar"),
+                (Remove, "Remover {}"),
+                (Create, "Criar “{}”"),
             ],
             None,
         )
@@ -456,6 +474,9 @@ pub mod packs {
                 (LoadFailed, "No se pudo cargar"),
                 (Retry, "Reintentar"),
                 (TypeToSearch, "Escribe para buscar"),
+                (Clear, "Borrar"),
+                (Remove, "Quitar {}"),
+                (Create, "Crear “{}”"),
             ],
             None,
         )
@@ -508,6 +529,9 @@ pub mod packs {
                 (LoadFailed, "加载失败"),
                 (Retry, "重试"),
                 (TypeToSearch, "输入以搜索"),
+                (Clear, "清除"),
+                (Remove, "移除 {}"),
+                (Create, "创建“{}”"),
             ],
             None,
         )
@@ -570,6 +594,9 @@ pub mod packs {
                 (LoadFailed, "Laden fehlgeschlagen"),
                 (Retry, "Erneut versuchen"),
                 (TypeToSearch, "Zum Suchen tippen"),
+                (Clear, "Leeren"),
+                (Remove, "{} entfernen"),
+                (Create, "„{}“ erstellen"),
             ],
             None,
         )
@@ -632,6 +659,9 @@ pub mod packs {
                 (LoadFailed, "Échec du chargement"),
                 (Retry, "Réessayer"),
                 (TypeToSearch, "Saisissez pour rechercher"),
+                (Clear, "Effacer"),
+                (Remove, "Retirer {}"),
+                (Create, "Créer « {} »"),
             ],
             None,
         )
@@ -684,6 +714,9 @@ pub mod packs {
                 (LoadFailed, "読み込めませんでした"),
                 (Retry, "再試行"),
                 (TypeToSearch, "入力して検索"),
+                (Clear, "クリア"),
+                (Remove, "{} を削除"),
+                (Create, "「{}」を作成"),
             ],
             None,
         )
