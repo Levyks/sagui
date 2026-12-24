@@ -14,8 +14,22 @@ workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = ["sw"]
+# The renderer to build with: the software one, or the browser's Canvas 2D.
+sw = ["sagui/sw"]
+canvas = ["sagui/canvas"]
+
+[[example]]
+name = "web_counter"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "web_shapes"
+crate-type = ["cdylib"]
+
 [dependencies]
-sagui = { path = "../sagui", default-features = false, features = ["winit", "sw", "locale-en"] }
+sagui = { path = "../sagui", default-features = false, features = ["winit", "locale-en"] }
 sagui-core.workspace = true
 rustc-hash.workspace = true
 smallvec.workspace = true
