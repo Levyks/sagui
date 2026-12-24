@@ -1,6 +1,6 @@
 //! Showcase example demonstrating `sagui`'s full MewUI-parity feature set:
 //! structural reactivity (`show`, `either`, `dyn_view`, `for_each`), `Memo`, a derived `Theme`,
-//! `UniformGrid`, `Canvas`, `Calendar`, `SyntaxViewer`, `MarkupTextBlock`, `Shape` + gradients,
+//! `UniformGrid`, `Canvas`, `Calendar`, `CodeBox`, `MarkupTextBlock`, `Shape` + gradients,
 //! `BusyIndicator`, and `DevToolsOverlay`.
 
 use sagui::prelude::*;
@@ -108,14 +108,14 @@ fn main() {
                                 tab_item(
                                     "Code & Calendar",
                                     hstack((
-                                        syntax_viewer(
+                                        code_box(
                                             "// Fine-grained reactive UI in Rust\n\
                                              fn main() {\n\
                                                  let count = RwSignal::new(0);\n\
                                                  let doubled = Memo::new(move || count.get() * 2);\n\
                                              }\n",
                                         )
-                                        .language(SyntaxLanguage::Rust)
+                                        .language(syntax::RUST)
                                         .size(460.0, 240.0),
                                         calendar(date),
                                     ))

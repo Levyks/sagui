@@ -1,0 +1,419 @@
+//! [`CodeBox`]: snippets, JSON, XML and other code, with highlighting and line numbers.
+
+use crate::syntax::{Language, LineState, PLAIN, Token, TokenKind, token_color};
+use crate::text_area::{Area, CodeLayer, area_methods};
+use crate::text_lines::Span;
+use sagui_core::color::Color;
+use sagui_core::geometry::{Point, Rect, RoundedRect};
+use sagui_core::id::NodeId;
+use sagui_core::reactive::{
+    Binding, IntoReactive, Memo, ReactiveProp, ReadSignal, RwSignal, SignalSlice, ValidatedSignal,
+};
+use sagui_core::render::PaintCx;
+use sagui_core::style::{FontFamily, FontSpec, FontWeight, Theme};
+use sagui_core::tree::{UiTree, View};
+
+/// What a [`code_box`] is made from: its text, and whether it can be written.
+#[doc(hidden)]
+pub struct CodeText {
+    text: Binding<String>,
+    shown: bool,
+}
+
+impl CodeText {
+    fn editable(text: impl sagui_core::reactive::Bind<String>) -> Self {
+        Self {
+            text: text.bind(),
+            shown: false,
+        }
+    }
+
+    fn shown(get: impl Fn() -> String + 'static) -> Self {
+        Self {
+            text: Binding::new(get, |_| {}),
+            shown: true,
+        }
+    }
+}
+
+mod sealed {
+    pub trait Sealed {
+        fn code_text(self) -> super::CodeText;
+    }
+}
+
+/// What [`code_box`] takes.
+///
+/// Editable, written back to where it came from: `RwSignal<String>`, `Binding<String>`, a
+/// field of a store and `ValidatedSignal<String>`.
+///
+/// Shown and always read-only: `&str`, `String`, a closure that returns a `String`,
+/// `Memo<String>` and `ReadSignal<String>`.
+///
+/// For another type that implements `Bind<String>`, pass `x.bind()`.
+#[diagnostic::on_unimplemented(
+    message = "`code_box` cannot show or edit `{Self}`",
+    label = "not a text for `code_box`",
+    note = "editable: `RwSignal<String>`, `Binding<String>`, a store field, `ValidatedSignal<String>`",
+    note = "shown read-only: `&str`, `String`, a closure returning `String`, `Memo<String>`, `ReadSignal<String>`",
+    note = "for another type that implements `Bind<String>`, pass `x.bind()`"
+)]
+pub trait IntoCode: sealed::Sealed {}
+
+macro_rules! into_code {
+    ($([$($generics:tt)*] $ty:ty => $how:expr;)*) => {$(
+        impl<$($generics)*> sealed::Sealed for $ty {
+            fn code_text(self) -> CodeText {
+                let convert: fn(Self) -> CodeText = $how;
+                convert(self)
+            }
+        }
+        impl<$($generics)*> IntoCode for $ty {}
+    )*};
+}
+
+/// Shown text is laid out as the viewer of a file would: no empty line after the last
+/// line break, and Windows line breaks are line breaks.
+fn tidy(mut text: String) -> String {
+    if text.contains('\r') {
+        text = text.replace("\r\n", "\n");
+    }
+    if text.ends_with('\n') {
+        text.pop();
+    }
+    text
+}
+
+/// A text computed from signals: computed again only when one of them changes.
+fn computed(get: impl Fn() -> String + 'static) -> CodeText {
+    let text = Memo::new(move || tidy(get()));
+    CodeText::shown(move || text.get())
+}
+
+into_code! {
+    [] RwSignal<String> => CodeText::editable;
+    [] Binding<String> => CodeText::editable;
+    [S: 'static] SignalSlice<S, String> => CodeText::editable;
+    [] ValidatedSignal<String> => CodeText::editable;
+    [] &ValidatedSignal<String> => CodeText::editable;
+    [] &str => |text| {
+        let text = tidy(text.to_owned());
+        CodeText::shown(move || text.clone())
+    };
+    [] String => |text| {
+        let text = tidy(text);
+        CodeText::shown(move || text.clone())
+    };
+    [] Memo<String> => |text| computed(move || text.get());
+    [] ReadSignal<String> => |text| computed(move || text.get());
+    [F: Fn() -> String + 'static] F => |get| computed(get);
+}
+
+pub struct CodeBox {
+    modifiers: sagui_core::tree::Modifiers,
+    options: crate::form::InputOptions<String>,
+    area: Area,
+    code: Code,
+}
+
+/// Creates a box for code: monospace, with line numbers, highlighting by
+/// [`language`](CodeBox::language), and lines that keep their length unless
+/// [`word_wrap`](CodeBox::word_wrap) says otherwise. It edits and selects like
+/// [`multi_line_text_box`](crate::multi_line_text_box).
+///
+/// What you pass decides whether it can be edited, see [`IntoCode`]:
+///
+/// - a `RwSignal<String>` (or another writable handle) is **edited**;
+/// - a `&str`, a `String`, a closure or a `Memo` is **shown, read-only**. So
+///   `code_box(move || text.get())` cannot be typed in; `code_box(text)` can.
+///
+/// ```
+/// use sagui_core::reactive::signal;
+/// use sagui_widgets::{code_box, syntax, vstack};
+/// let source = signal(String::from("{\"on\": true}"));
+/// let view = vstack((
+///     code_box(source).language(syntax::JSON),
+///     code_box("fn main() {}").language(syntax::RUST),
+/// ));
+/// ```
+pub fn code_box(text: impl IntoCode) -> CodeBox {
+    let text = sealed::Sealed::code_text(text);
+    let mut area = Area::new(text.text, 480.0, 220.0);
+    area.shown = text.shown;
+    CodeBox {
+        modifiers: Default::default(),
+        options: Default::default(),
+        area,
+        code: Code {
+            language_prop: ReactiveProp::Static(PLAIN),
+            language: PLAIN,
+            numbers_prop: ReactiveProp::Static(true),
+            numbers: false,
+            marks_prop: None,
+            marks: None,
+        },
+    }
+}
+
+impl CodeBox {
+    crate::form::field_methods!(String);
+    crate::form::string_methods!();
+    area_methods!();
+
+    /// The language that is highlighted, such as [`syntax::JSON`](crate::syntax::JSON)
+    /// or one of the application's. The default is [`PLAIN`].
+    pub fn language(mut self, language: impl IntoReactive<Language>) -> Self {
+        self.code.language_prop = language.into_reactive();
+        self
+    }
+
+    /// Shown by default.
+    pub fn line_numbers(mut self, show: impl IntoReactive<bool>) -> Self {
+        self.code.numbers_prop = show.into_reactive();
+        self
+    }
+
+    /// Also colours `{{name}}` template variables, in any language.
+    pub fn highlight_placeholders(mut self, enabled: impl IntoReactive<bool>) -> Self {
+        self.code.marks_prop = Some((enabled.into_reactive(), mark_placeholders));
+        self
+    }
+
+    /// The columns between two tab stops, counted in spaces. The default is 4.
+    pub fn tab_width(mut self, columns: usize) -> Self {
+        self.area.tab_width = columns.max(1);
+        self
+    }
+
+    /// Called for user edits, including accessibility writes. Application writes
+    /// and transient input method composition are excluded.
+    pub fn on_change(self, mut handler: impl FnMut(String) + 'static) -> Self {
+        self.on_change_with(move |value, _| handler(value))
+    }
+
+    /// Like [`on_change`](Self::on_change), with the context.
+    pub fn on_change_with(
+        mut self,
+        handler: impl FnMut(String, &mut sagui_core::tree::Cx<'_>) + 'static,
+    ) -> Self {
+        self.options.change = Some(Box::new(handler));
+        self
+    }
+}
+
+impl CodeBox {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+}
+
+impl View for CodeBox {
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = self
+            .area
+            .build(tree, self.options, Some(Box::new(self.code)));
+        modifiers.apply(tree, id)
+    }
+}
+
+/// Adds tokens on top of those of the language.
+type Overlay = fn(&str, &mut Vec<Token>);
+
+struct Code {
+    language_prop: ReactiveProp<Language>,
+    language: Language,
+    numbers_prop: ReactiveProp<bool>,
+    numbers: bool,
+    marks_prop: Option<(ReactiveProp<bool>, Overlay)>,
+    marks: Option<Overlay>,
+}
+
+impl CodeLayer for Code {
+    fn update(&mut self) -> (bool, bool) {
+        let mut relines = self.language_prop.update(&mut self.language);
+        if let Some((prop, overlay)) = &self.marks_prop {
+            let next = prop.eval().then_some(*overlay);
+            relines |= next.is_some() != self.marks.is_some();
+            self.marks = next;
+        }
+        let numbers = self.numbers_prop.update(&mut self.numbers);
+        (relines, relines || numbers)
+    }
+
+    fn highlight(&self, line: &str, state: &mut LineState) -> Vec<Span> {
+        let mut tokens = Vec::new();
+        *state = self.language.highlight(line, *state, &mut tokens);
+        if let Some(overlay) = self.marks {
+            overlay(line, &mut tokens);
+        }
+        spans(line, tokens)
+    }
+
+    fn color(&self, kind: TokenKind, theme: &Theme) -> Color {
+        token_color(kind, theme)
+    }
+
+    fn line_numbers(&self) -> bool {
+        self.numbers
+    }
+
+    fn paint_gutter(&self, cx: &mut PaintCx<'_>, bounds: Rect, width: f64) {
+        let theme = *cx.theme();
+        // Only rounded-rect and rect fills, which every backend draws exactly: a rounded
+        // rect that overshoots the gutter, then the overshoot painted back.
+        let inner = bounds.inset(-1.0);
+        let radius = (f64::from(theme.input.radius) - 1.0).max(0.0);
+        let right = (bounds.x0 + width).min(inner.x1);
+        if right <= inner.x0 {
+            return;
+        }
+        let over = (right + radius).min(inner.x1);
+        let rounded = Rect::new(inner.x0, inner.y0, over, inner.y1);
+        cx.fill_rounded_rect(RoundedRect::from_rect(rounded, radius), theme.colors.hover);
+        if over > right {
+            let back = Rect::new(right, inner.y0, over, inner.y1);
+            cx.fill_rect(back, theme.colors.surface);
+        }
+    }
+
+    fn paint_number(&self, cx: &mut PaintCx<'_>, line: usize, at: Point, size: f64) {
+        let color = cx.theme().colors.muted;
+        cx.draw_text_styled(
+            format!("{:>3}", line + 1),
+            at,
+            size,
+            FontSpec::new(FontFamily::Monospace, FontWeight::Normal),
+            color,
+        );
+    }
+}
+
+/// `position` moved back into `line` and to a char boundary.
+fn boundary(line: &str, position: usize) -> usize {
+    let mut position = position.min(line.len());
+    while !line.is_char_boundary(position) {
+        position -= 1;
+    }
+    position
+}
+
+/// Turns what a language reported into runs of chars that cover the line once and in
+/// order, whatever it reported.
+fn spans(line: &str, mut tokens: Vec<Token>) -> Vec<Span> {
+    tokens.sort_by_key(|t| t.start);
+    let mut out: Vec<Span> = Vec::with_capacity(tokens.len());
+    // The byte and the char up to which the line is covered.
+    let (mut byte, mut chars) = (0, 0);
+    let end = Token::new(line.len()..line.len(), TokenKind::Plain);
+    for token in tokens.into_iter().chain([end]) {
+        let from = boundary(line, token.start).max(byte);
+        let to = boundary(line, token.end);
+        for (to, kind) in [(from, TokenKind::Plain), (to, token.kind)] {
+            if to <= byte {
+                continue;
+            }
+            let next = chars + line[byte..to].chars().count();
+            match out.last_mut() {
+                Some(last) if last.kind == kind => last.end = next,
+                _ => out.push(Span {
+                    start: chars,
+                    end: next,
+                    kind,
+                }),
+            }
+            (byte, chars) = (to, next);
+        }
+    }
+    out
+}
+
+/// `{{...}}` closed on the same line, over whatever the language made of it.
+fn mark_placeholders(line: &str, tokens: &mut Vec<Token>) {
+    let mut from = 0;
+    while let Some(open) = line[from..].find("{{").map(|at| from + at) {
+        let Some(end) = line[open + 2..].find("}}").map(|at| open + at + 4) else {
+            break;
+        };
+        // What is left of the tokens on both sides of it.
+        let mut cut = Vec::with_capacity(tokens.len() + 2);
+        for token in tokens.drain(..) {
+            if token.start < open {
+                cut.push(Token::new(token.start..token.end.min(open), token.kind));
+            }
+            if token.end > end {
+                cut.push(Token::new(token.start.max(end)..token.end, token.kind));
+            }
+        }
+        cut.push(Token::new(open..end, TokenKind::Placeholder));
+        *tokens = cut;
+        from = end;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::text_edit::tests::Random;
+
+    #[test]
+    fn whatever_a_language_reports_becomes_runs_that_cover_the_line_once() {
+        const LINE: &str = "a é漢😀 {{x}} b";
+        let mut random = Random(3);
+        for _ in 0..5_000 {
+            let tokens: Vec<Token> = (0..random.below(8))
+                .map(|_| {
+                    let pick = |random: &mut Random| {
+                        if random.below(20) == 0 {
+                            usize::MAX
+                        } else {
+                            random.below(LINE.len() + 4)
+                        }
+                    };
+                    let kind = [TokenKind::Keyword, TokenKind::Number][random.below(2)];
+                    Token::new(pick(&mut random)..pick(&mut random), kind)
+                })
+                .collect();
+            let mut marked = tokens.clone();
+            mark_placeholders(LINE, &mut marked);
+            for tokens in [tokens, marked] {
+                let mut at = 0;
+                for span in spans(LINE, tokens) {
+                    assert_eq!(span.start, at);
+                    assert!(span.end > at);
+                    at = span.end;
+                }
+                assert_eq!(at, LINE.chars().count());
+            }
+        }
+    }
+
+    #[test]
+    fn a_token_that_starts_first_wins_and_bytes_become_chars() {
+        let got = spans(
+            "é漢ab",
+            vec![
+                Token::new(3..6, TokenKind::Number),
+                Token::new(0..4, TokenKind::Keyword),
+            ],
+        );
+        let span = |start, end, kind| Span { start, end, kind };
+        assert_eq!(
+            got,
+            [
+                span(0, 1, TokenKind::Keyword),
+                span(1, 2, TokenKind::Number),
+                span(2, 3, TokenKind::Number),
+                span(3, 4, TokenKind::Plain),
+            ]
+            .into_iter()
+            .fold(Vec::<Span>::new(), |mut all, s| {
+                match all.last_mut() {
+                    Some(last) if last.kind == s.kind => last.end = s.end,
+                    _ => all.push(s),
+                }
+                all
+            })
+        );
+    }
+}

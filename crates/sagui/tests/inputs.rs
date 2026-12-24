@@ -751,13 +751,11 @@ fn prose_wraps_and_code_does_not() {
             multi_line_text_box(signal(long.clone()))
                 .rows(1, 20)
                 .accessible_label("Prose"),
-            multi_line_text_box(signal(long.clone()))
+            code_box(signal(long.clone()))
                 .rows(1, 20)
-                .line_numbers(true)
                 .accessible_label("Code"),
-            multi_line_text_box(signal(long.clone()))
+            code_box(signal(long.clone()))
                 .rows(1, 20)
-                .line_numbers(true)
                 .word_wrap(true)
                 .accessible_label("Wrapped code"),
         ]

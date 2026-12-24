@@ -616,7 +616,8 @@ impl TextBuffer {
         if let Some(next) = next {
             // Like in a browser, text set by the application starts a new history: undo must
             // not bring back the contents of another document.
-            self.splice(0, self.cached_text.len(), &next);
+            let (from, to, new) = difference(&self.cached_text, &next);
+            self.splice(from, to, new);
             self.forget_history();
             self.clamp_indices();
         }

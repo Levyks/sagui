@@ -922,8 +922,8 @@ fn drawing() -> impl View {
         ),
         section(
             "Code",
-            syntax_viewer("let count = signal(0);\ncount.update(|n| *n += 1);")
-                .language(SyntaxLanguage::Rust)
+            code_box("let count = signal(0);\ncount.update(|n| *n += 1);")
+                .language(syntax::RUST)
                 .size(360.0, 72.0)
         ),
         section(

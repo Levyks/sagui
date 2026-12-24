@@ -14,8 +14,8 @@ use std::rc::Rc;
 
 /// Reads and changes the selection of a text box, edits it, and scrolls it. Create one
 /// with [`text_handle`] and attach it with `.text_handle(h)` to a
-/// [`multi_line_text_box`](crate::multi_line_text_box) or a
-/// [`text_box`](crate::text_box).
+/// [`multi_line_text_box`](crate::multi_line_text_box), a
+/// [`code_box`](crate::code_box) or a [`text_box`](crate::text_box).
 ///
 /// Positions are **byte** offsets in the bound `String`. Offsets past the end or inside a
 /// character are moved back to the nearest boundary; nothing here panics on them.

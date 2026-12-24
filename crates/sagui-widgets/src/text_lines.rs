@@ -2,12 +2,23 @@
 //! visual rows. An edit rebuilds the lines it touched, plus the following ones for as long
 //! as the tokenizer state differs.
 
-use crate::syntax::{self, SyntaxLanguage, Token, XmlState};
+use crate::syntax::{LineState, TokenKind};
 use crate::text_edit::Damage;
 use rustc_hash::FxHashMap;
 use sagui_core::geometry::Size;
 use sagui_core::style::FontSpec;
 use unicode_segmentation::UnicodeSegmentation;
+
+/// A run of chars `start..end` of a line, in one colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Span {
+    pub start: usize,
+    pub end: usize,
+    pub kind: TokenKind,
+}
+
+/// The runs of one line, and where the next one starts.
+pub(crate) type Highlight<'a> = &'a dyn Fn(&str, &mut LineState) -> Vec<Span>;
 
 /// One logical (`'\n'`-separated) line.
 #[derive(Debug, PartialEq)]
@@ -21,8 +32,8 @@ pub(crate) struct LineInfo {
     pub xs: Vec<f64>,
     /// Empty for ASCII. Otherwise maps each char offset to whether a line can break here.
     boundaries: Vec<bool>,
-    pub tokens: Vec<Token>,
-    state: XmlState,
+    pub tokens: Vec<Span>,
+    state: LineState,
 }
 
 impl LineInfo {
@@ -57,7 +68,8 @@ pub(crate) struct Shaper<'a> {
     pub widths: &'a mut FxHashMap<char, f64>,
     /// Columns (spaces) between two tab stops.
     pub tab_width: usize,
-    pub language: Option<SyntaxLanguage>,
+    /// `None` for plain text.
+    pub highlight: Option<Highlight<'a>>,
 }
 
 impl Shaper<'_> {
@@ -107,7 +119,7 @@ impl Shaper<'_> {
     }
 
     /// The line `part`; `state` moves on to where the next line starts.
-    fn line(&mut self, part: &str, start: usize, byte: usize, state: &mut XmlState) -> LineInfo {
+    fn line(&mut self, part: &str, start: usize, byte: usize, state: &mut LineState) -> LineInfo {
         let chars: Vec<char> = part.chars().collect();
         let xs = self.offsets(part, chars.len());
         let boundaries = if part.is_ascii() {
@@ -123,10 +135,7 @@ impl Shaper<'_> {
             result
         };
         let entry = *state;
-        let tokens = match self.language {
-            Some(lang) => syntax::tokenize_line(lang, state, &chars),
-            None => Vec::new(),
-        };
+        let tokens = self.highlight.map_or_else(Vec::new, |f| f(part, state));
         LineInfo {
             start,
             byte,
@@ -157,7 +166,7 @@ impl Lines {
     /// Builds everything from `text`. Rows follow at the next [`wrap`](Self::wrap).
     pub fn rebuild(&mut self, shaper: &mut Shaper<'_>, text: &str) {
         self.lines.clear();
-        let (mut start, mut byte, mut state) = (0, 0, XmlState::default());
+        let (mut start, mut byte, mut state) = (0, 0, LineState::default());
         for part in text.split('\n') {
             let line = shaper.line(part, start, byte, &mut state);
             start += line.len() + 1;
@@ -217,8 +226,9 @@ impl Lines {
                 break;
             }
             line.state = state;
-            if let Some(lang) = shaper.language {
-                line.tokens = syntax::tokenize_line(lang, &mut state, &line.chars);
+            if let Some(highlight) = shaper.highlight {
+                let text: String = line.chars.iter().collect();
+                line.tokens = highlight(&text, &mut state);
             }
         }
         self.bytes = text.len();
@@ -333,6 +343,25 @@ mod tests {
         Size::new(width, 16.0)
     }
 
+    /// `/*` to `*/` is a comment, over lines too.
+    fn highlight(line: &str, state: &mut LineState) -> Vec<Span> {
+        let inside = state.0 == 1;
+        match (line.rfind("/*"), line.rfind("*/")) {
+            (Some(open), close) if close.is_none_or(|c| c < open) => state.0 = 1,
+            (_, Some(_)) => state.0 = 0,
+            _ => {}
+        }
+        vec![Span {
+            start: 0,
+            end: line.chars().count(),
+            kind: if inside {
+                TokenKind::Comment
+            } else {
+                TokenKind::Plain
+            },
+        }]
+    }
+
     fn shaper(widths: &mut FxHashMap<char, f64>, mono: bool, lang: bool) -> Shaper<'_> {
         Shaper {
             measure: &measure,
@@ -340,7 +369,7 @@ mod tests {
             advance: mono.then_some(7.0),
             widths,
             tab_width: 4,
-            language: lang.then_some(SyntaxLanguage::Xml),
+            highlight: lang.then_some(&highlight),
         }
     }
 
@@ -355,8 +384,8 @@ mod tests {
             "e\u{301}",
             "\n",
             "\n\n",
-            "<!--",
-            "-->",
+            "/*",
+            "*/",
             "<a b=\"",
             "\"",
             ">",
@@ -367,7 +396,7 @@ mod tests {
             let (mono, lang) = (seed % 2 == 0, seed % 3 != 0);
             let wrap = (seed % 4 != 0).then_some(80.0);
             let mut widths = FxHashMap::default();
-            let mut buf = TextBuffer::new(signal(String::from("<a>\n\t<!-- b\n-->\n漢</a>")));
+            let mut buf = TextBuffer::new(signal(String::from("<a>\n\t/* b\n*/\n漢</a>")));
             buf.update_reactive();
             buf.take_damage();
             let mut lines = Lines::default();

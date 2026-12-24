@@ -43,9 +43,9 @@ fn main() {
 
             vstack((
                 label("Template (editable, Ctrl+Z/Y, Shift+wheel scrolls sideways)"),
-                multi_line_text_box(template)
-                    .language(SyntaxLanguage::Xml)
-                    .line_numbers(true)
+                code_box(template)
+                    .language(syntax::XML)
+                    .highlight_placeholders(true)
                     .word_wrap(move || wrap.get())
                     .font_size(13.0)
                     .size(780.0, 260.0),
@@ -59,10 +59,10 @@ fn main() {
                 ))
                 .spacing(10.0),
                 label("Rendered (read-only: select, Ctrl+A, Ctrl+C, right-click Copy)"),
-                multi_line_text_box(rendered)
-                    .language(SyntaxLanguage::Xml)
+                code_box(rendered)
+                    .language(syntax::XML)
+                    .highlight_placeholders(true)
                     .read_only(true)
-                    .line_numbers(true)
                     .word_wrap(move || wrap.get())
                     .font_size(13.0)
                     .size(780.0, 220.0),
