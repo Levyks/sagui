@@ -450,7 +450,7 @@ impl Widget for CalendarPopupWidget {
                 if let Some(day) = self.day_at(bounds, pos) {
                     self.date
                         .set(SimpleDate::new(self.view_year, self.view_month, day));
-                    cx.close_popups();
+                    cx.close_popup();
                     return Propagation::Stop;
                 }
                 Propagation::Stop

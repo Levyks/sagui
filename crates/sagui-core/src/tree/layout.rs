@@ -113,7 +113,15 @@ impl UiTree {
             let y = if origin.y + desired.height <= viewport.height - 4.0 {
                 origin.y.max(0.0)
             } else {
-                let flipped = origin.y - 38.0 - desired.height;
+                // Flip around what the popup is anchored to: the opener when it
+                // drops below it, else the origin (a context menu). One beside
+                // its opener (a submenu) only slides up.
+                let opener = self.overlays[i].owner.and_then(|id| self.bounds(id));
+                let flipped = match opener {
+                    Some(a) if origin.y >= a.y1 - 0.5 => a.y0 - (origin.y - a.y1),
+                    Some(a) if origin.x >= a.x1 - 4.0 => f64::NEG_INFINITY,
+                    _ => origin.y,
+                } - desired.height;
                 if flipped >= 4.0 {
                     flipped
                 } else {

@@ -158,11 +158,9 @@ impl Widget for ToolTipWidget {
                 }
             }
             Event::PointerLeave => {
+                // The tree dismisses the bubble.
                 self.hover_since = None;
-                if self.showing {
-                    self.showing = false;
-                    cx.close_popups();
-                }
+                self.showing = false;
             }
             _ => {}
         }

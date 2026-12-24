@@ -84,6 +84,7 @@ pub struct Cx<'a> {
     pending_actions: &'a mut Vec<PendingAction>,
     clipboard: &'a mut dyn Clipboard,
     text_measurer: &'a dyn TextMeasurer,
+    popup_depth: usize,
 }
 
 impl<'a> Cx<'a> {
@@ -104,6 +105,7 @@ impl<'a> Cx<'a> {
             pending_actions,
             clipboard,
             text_measurer,
+            popup_depth: 0,
         }
     }
 
@@ -168,7 +170,11 @@ impl<'a> Cx<'a> {
         self.pending_actions.push(PendingAction::Focus(None));
     }
 
-    /// Opens a floating popup overlay at `origin` (replaces any currently open popup).
+    /// Opens a floating popup overlay at `origin`.
+    ///
+    /// It replaces the open popups, except the one the calling widget lives in and those
+    /// below it, which stay open. A popup that opens near the bottom of the window is
+    /// placed above the calling widget, or above `origin` when `origin` is inside it.
     pub fn open_popup<V: View + 'static>(&mut self, origin: Point, view: V) {
         self.pending_actions.push(PendingAction::OpenPopup {
             origin,
@@ -178,6 +184,7 @@ impl<'a> Cx<'a> {
     }
 
     /// Opens a nested child popup overlay at `origin`, keeping parent overlays `0..keep_depth` open.
+    /// The popup the calling widget lives in also stays open, whatever `keep_depth` says.
     pub fn open_child_popup<V: View + 'static>(
         &mut self,
         keep_depth: usize,
@@ -197,9 +204,23 @@ impl<'a> Cx<'a> {
             .push(PendingAction::TrimPopups(keep_depth));
     }
 
-    /// Closes all currently open popup overlays.
+    /// Closes all currently open popup overlays, including any that contain this widget.
     pub fn close_popups(&mut self) {
         self.pending_actions.push(PendingAction::ClosePopups);
+    }
+
+    /// Closes the popup this widget lives in, along with popups opened from it. Popups
+    /// below it stay open. Does nothing for a widget that is not in a popup.
+    pub fn close_popup(&mut self) {
+        if let Some(below) = self.popup_depth.checked_sub(1) {
+            self.trim_popups(below);
+        }
+    }
+
+    /// How many popups are open up to and including the one this widget lives in, which
+    /// is the `keep_depth` that keeps it open. `0` for a widget in the window itself.
+    pub fn popup_depth(&self) -> usize {
+        self.popup_depth
     }
 
     pub fn clipboard_get(&mut self) -> Option<String> {
@@ -646,6 +667,8 @@ struct Overlay {
     node: NodeId,
     origin: Point,
     owner: Option<NodeId>,
+    /// Takes no input, focus or keys (a tooltip).
+    passive: bool,
 }
 
 /// Arena-backed widget tree that owns all nodes, bounds, focus, overlays, signal subscriptions, and input state.
@@ -911,17 +934,66 @@ impl UiTree {
     }
 
     /// Opens a popup overlay owned by `owner` (auto-dismissed if `owner` hides, disables, or detaches).
+    /// The popup `owner` lives in and those below it stay open; the others are replaced.
     pub fn open_popup_for<V: View>(&mut self, owner: Option<NodeId>, origin: Point, view: V) {
-        self.trim_popups(0);
         let node = view.build(self);
+        self.push_overlay(node, origin, owner, 0);
+    }
+
+    /// Closes the popup opened for `owner`, and those opened after it. Other popups stay.
+    pub fn close_popup_for(&mut self, owner: NodeId) {
+        if let Some(index) = self.overlays.iter().position(|o| o.owner == Some(owner)) {
+            self.trim_popups(index);
+        }
+    }
+
+    fn push_overlay(
+        &mut self,
+        node: NodeId,
+        origin: Point,
+        owner: Option<NodeId>,
+        keep_depth: usize,
+    ) {
+        // A surface that takes no input, such as a tooltip, sits on top without
+        // closing anything. Opening anything else dismisses it.
+        let passive = self.nodes[node]
+            .widget
+            .as_ref()
+            .is_some_and(|w| !w.blocks_outside_press() && !w.hit_test_visible());
+        self.trim_popups(self.popup_count());
+        if !passive {
+            let opener = owner.map_or(0, |id| self.popup_depth_of(id));
+            self.trim_popups(keep_depth.max(opener));
+        }
         self.overlays.push(Overlay {
             node,
             origin,
             owner,
+            passive,
         });
         self.needs_layout = true;
         self.needs_paint = true;
         self.needs_a11y = true;
+    }
+
+    /// Open popups, not counting a tooltip. A tooltip is always the last overlay.
+    fn popup_count(&self) -> usize {
+        self.overlays
+            .iter()
+            .position(|o| o.passive)
+            .unwrap_or(self.overlays.len())
+    }
+
+    /// Depth of the popup holding `id`: its index plus one, or 0 outside popups.
+    fn popup_depth_of(&self, id: NodeId) -> usize {
+        let mut root = id;
+        while let Some(parent) = self.nodes.get(root).and_then(|n| n.parent) {
+            root = parent;
+        }
+        self.overlays
+            .iter()
+            .position(|o| o.node == root)
+            .map_or(0, |index| index + 1)
     }
 
     /// Marks `id` and all of its ancestors layout-dirty so incremental layout re-measures the dirty path
