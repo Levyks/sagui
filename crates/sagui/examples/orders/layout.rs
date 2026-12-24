@@ -5,21 +5,11 @@ use sagui::prelude::*;
 use sagui::widgets::Sort;
 use std::path::PathBuf;
 
-#[derive(Clone, Copy, Default, PartialEq)]
-pub enum Appearance {
-    #[default]
-    System,
-    Light,
-    Dark,
-}
-
-impl Appearance {
-    pub const ALL: [(Appearance, &str); 3] = [
-        (Self::System, "System"),
-        (Self::Light, "Light"),
-        (Self::Dark, "Dark"),
-    ];
-}
+pub const APPEARANCES: [(ThemeMode, &str); 3] = [
+    (ThemeMode::System, "System"),
+    (ThemeMode::Light, "Light"),
+    (ThemeMode::Dark, "Dark"),
+];
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Spacing {
@@ -39,7 +29,7 @@ impl Spacing {
 
 #[derive(Clone, Copy)]
 pub struct Prefs {
-    pub appearance: RwSignal<Appearance>,
+    pub appearance: RwSignal<ThemeMode>,
     pub spacing: RwSignal<Spacing>,
 }
 
@@ -49,13 +39,8 @@ impl Prefs {
             .iter()
             .find(|s| s.0 == self.spacing.get())
             .map_or(Density::Comfortable, |s| s.2);
-        let theme = Theme::indigo().density(density);
-        // An application cannot ask sagui what the system looks like while it
-        // runs, so "System" is light here.
-        match self.appearance.get() {
-            Appearance::Dark => theme.dark(),
-            Appearance::System | Appearance::Light => theme.light(),
-        }
+        // Light or dark is `App::theme_mode`'s business.
+        Theme::indigo().density(density)
     }
 }
 
@@ -87,8 +72,8 @@ impl Store {
             self.get(key)
                 .and_then(|saved| names.iter().position(|n| *n == saved))
         };
-        let appearance = find("appearance", &Appearance::ALL.map(|a| a.1))
-            .map_or(Appearance::default(), |i| Appearance::ALL[i].0);
+        let appearance = find("appearance", &APPEARANCES.map(|a| a.1))
+            .map_or(ThemeMode::System, |i| APPEARANCES[i].0);
         let spacing = find("spacing", &Spacing::ALL.map(|s| s.1))
             .map_or(Spacing::default(), |i| Spacing::ALL[i].0);
         Prefs {
@@ -150,9 +135,7 @@ impl Store {
                 .iter()
                 .map(|(column, width)| format!("{column}:{width}"))
                 .collect();
-            let appearance = Appearance::ALL
-                .iter()
-                .find(|a| a.0 == prefs.appearance.get());
+            let appearance = APPEARANCES.iter().find(|a| a.0 == prefs.appearance.get());
             let spacing = Spacing::ALL.iter().find(|s| s.0 == prefs.spacing.get());
             let text = format!(
                 "appearance={}\nspacing={}\nsort={}\norder={}\nhidden={}\nwidths={}\n",

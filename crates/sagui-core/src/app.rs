@@ -3,6 +3,7 @@
 use crate::color::Color;
 use crate::geometry::Size;
 use crate::platform::{AppConfig, PlatformHost, TrayIconConfig, UiDispatcher};
+use crate::reactive::IntoReactive;
 use crate::reactive::RwSignal;
 use crate::style::{IntoThemeSource, ThemeMode, WindowBackdrop};
 use crate::tree::View;
@@ -73,20 +74,32 @@ impl App {
     /// - A pair follows the system and uses each theme exactly as configured:
     ///   `App::theme((light, dark))`. The title bar follows the system here, so
     ///   the second theme should be a dark one.
-    /// - A signal, memo or closure owns the theme: neither the system nor
-    ///   `theme_mode` changes it.
+    /// - A signal, memo or closure owns the theme: the system does not change
+    ///   it, unless [`theme_mode`](Self::theme_mode) is given too.
     ///
-    /// [`theme_mode`](Self::theme_mode) overrides the first three. The native
-    /// title bar follows the `dark` flag of the theme in use.
+    /// The native title bar follows the `dark` flag of the theme in use.
     pub fn theme(mut self, theme: impl IntoThemeSource) -> Self {
         self.config.theme = theme.into_theme_source();
         self
     }
 
-    /// Forces light or dark, even on a theme whose mode was chosen. With a pair
-    /// it picks that theme. Defaults to [`ThemeMode::System`], no override.
-    pub fn theme_mode(mut self, mode: ThemeMode) -> Self {
-        self.config.theme_mode = mode;
+    /// Light, dark or the system's, as a value or a signal that the app can
+    /// change while it runs.
+    ///
+    /// `Light` and `Dark` override the theme, even one whose mode was chosen,
+    /// and pick from a pair. `System` follows the operating system, also while
+    /// running, except for a theme whose mode was chosen with `.dark()` or
+    /// `.light()`. Not calling this is the same as `System`, but for one case: a
+    /// signal, memo or closure given to [`theme`](Self::theme) is then used as
+    /// is. Where the system does not say what it looks like, `System` leaves
+    /// the theme as it was made.
+    ///
+    /// ```ignore
+    /// let mode = signal(ThemeMode::System);
+    /// App::new().theme_mode(mode)
+    /// ```
+    pub fn theme_mode(mut self, mode: impl IntoReactive<ThemeMode>) -> Self {
+        self.config.theme_mode = Some(mode.into_reactive());
         self
     }
 

@@ -33,6 +33,7 @@ struct Settings {
     focus: PopupFocus,
     dismiss: Dismiss,
     modal: bool,
+    press_through: bool,
     on_close: Option<CloseHandler>,
     on_key: Option<KeyHandler>,
 }
@@ -65,6 +66,9 @@ impl Settings {
         }
         if self.modal {
             options = options.modal();
+        }
+        if self.press_through {
+            options = options.press_through();
         }
         if let Some(handler) = self.on_close.clone() {
             options = options.on_close(move |reason| handler(reason));
@@ -108,6 +112,7 @@ pub fn popup<A: View, C: View + 'static>(
             focus: PopupFocus::KeepOwner,
             dismiss: Dismiss::Light,
             modal: false,
+            press_through: false,
             on_close: None,
             on_key: None,
         },
@@ -163,6 +168,13 @@ impl<A, C> Popup<A, C> {
     /// Block everything behind the popup while it is open.
     pub fn modal(mut self) -> Self {
         self.settings.modal = true;
+        self
+    }
+
+    /// The outside press that closes the popup also reaches what is under it.
+    /// See `PopupOptions::press_through`.
+    pub fn press_through(mut self) -> Self {
+        self.settings.press_through = true;
         self
     }
 

@@ -31,9 +31,9 @@ use crate::geometry::{BoxConstraints, Point, Rect, Size};
 use crate::id::{NodeId, SignalId};
 use crate::localization::Localization;
 use crate::platform::{Clipboard, MemoryClipboard, UiDispatcher};
-use crate::reactive::{self, IntoReactive, ReactiveProp, ReactiveScope, ReadSignal};
+use crate::reactive::{self, IntoReactive, ReactiveProp, ReactiveScope, ReadSignal, RwSignal};
 use crate::render::{ApproximateTextMeasurer, PaintCx, RenderList, TextMeasurer};
-use crate::style::Theme;
+use crate::style::{Theme, ThemeMode, ThemeSource};
 use crate::timer::Timers;
 use bitflags::bitflags;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -822,6 +822,8 @@ pub struct UiTree {
     nodes: SlotMap<NodeId, Node>,
     root: Option<NodeId>,
     overlays: Vec<Overlay>,
+    /// See [`keep_above_popups`](Self::keep_above_popups).
+    raised: SmallVec<[NodeId; 1]>,
     external_popups: bool,
     /// Set by the first popup asked for.
     popups: Option<&'static PopupLayer>,
@@ -874,6 +876,15 @@ pub struct UiTree {
     dpi_scale: f64,
     theme: Theme,
     theme_source: Option<ReactiveProp<Theme>>,
+    /// What `theme_source` is made from: see `compose_theme`.
+    theme_base: ThemeSource,
+    theme_mode: Option<ReactiveProp<ThemeMode>>,
+    /// What `theme_source` last gave.
+    source_theme: Theme,
+    /// The system's appearance, `None` where the host was not told, and the
+    /// scope that owns it. Secondary trees share the signal.
+    system_dark: RwSignal<Option<bool>>,
+    system_scope: Option<std::rc::Rc<ReactiveScope>>,
     localization: Option<Localization>,
     localization_signal: Option<ReadSignal<Localization>>,
     last_reactive_epoch: u64,
@@ -922,6 +933,8 @@ impl UiTree {
         tree.dispatcher = self.dispatcher.clone();
         tree.reduced_motion = self.reduced_motion;
         tree.today = self.today.clone();
+        tree.system_dark = self.system_dark;
+        tree.system_scope = self.system_scope.clone();
         tree
     }
 
@@ -997,6 +1010,8 @@ impl UiTree {
     }
 
     fn new_with_locale(localization: Option<Localization>) -> Self {
+        let mut system_scope = ReactiveScope::new();
+        let system_dark = system_scope.signal(None);
         Self {
             nodes: SlotMap::with_key(),
             backend_name: None,
@@ -1009,6 +1024,7 @@ impl UiTree {
             moving_layout: Vec::new(),
             root: None,
             overlays: Vec::new(),
+            raised: SmallVec::new(),
             external_popups: false,
             popups: None,
             external_popup_requests: Vec::new(),
@@ -1043,6 +1059,11 @@ impl UiTree {
             dpi_scale: 1.0,
             theme: Theme::indigo(),
             theme_source: None,
+            theme_base: ThemeSource::Fixed(Theme::indigo()),
+            theme_mode: None,
+            source_theme: Theme::indigo(),
+            system_dark,
+            system_scope: Some(std::rc::Rc::new(system_scope)),
             localization,
             localization_signal: None,
             last_reactive_epoch: reactive::current_epoch(),
@@ -1069,6 +1090,9 @@ impl UiTree {
         self.theme
     }
 
+    /// Shows `theme`. A signal bound with `bind_theme` puts its own back on the
+    /// next update, and a fixed theme or pair on its next change, such as the
+    /// system switching between light and dark.
     pub fn set_theme(&mut self, theme: Theme) {
         if self.theme != theme {
             self.theme = theme;
@@ -1080,8 +1104,89 @@ impl UiTree {
     /// Binds the tree's active `Theme` to a signal, memo or closure.
     pub fn bind_theme(&mut self, source: impl IntoReactive<Theme>) {
         let source = source.into_reactive();
+        self.theme_base = ThemeSource::Live(source.clone());
+        if self.theme_mode.is_some() {
+            self.compose_theme();
+        } else {
+            self.apply_theme_source(source);
+        }
+    }
+
+    /// Takes what [`App::theme`](crate::app::App::theme) takes. A theme that did
+    /// not choose light or dark, and a pair, follow
+    /// [`set_system_dark`](Self::set_system_dark) from then on.
+    pub fn set_theme_source(&mut self, source: ThemeSource) {
+        self.theme_base = source;
+        self.compose_theme();
+    }
+
+    /// Forces light or dark, or follows the system, as a value or a signal. See
+    /// [`App::theme_mode`](crate::app::App::theme_mode).
+    pub fn set_theme_mode(&mut self, mode: impl IntoReactive<ThemeMode>) {
+        self.theme_mode = Some(mode.into_reactive());
+        self.compose_theme();
+    }
+
+    /// Tells the tree what the system looks like. Hosts call it at start and on
+    /// every change; `None` means the system does not say. Views read it through
+    /// [`system_dark`](crate::host::system_dark).
+    pub fn set_system_dark(&mut self, dark: Option<bool>) {
+        self.system_dark.set_if_changed(dark);
+        // At once, for a host that draws right after.
+        self.follow_theme_source();
+    }
+
+    /// Whether a change of the system's appearance changes the theme, which is
+    /// when a window leaves its title bar to the system.
+    pub fn follows_system_theme(&self) -> bool {
+        let mode = self.theme_mode.as_ref().map(ReactiveProp::eval);
+        mode.unwrap_or_default() == ThemeMode::System
+            && match &self.theme_base {
+                ThemeSource::Fixed(theme) => !theme.pinned(),
+                ThemeSource::Pair(..) => true,
+                ThemeSource::Live(source) => mode.is_some() && !source.eval().pinned(),
+            }
+    }
+
+    fn follow_theme_source(&mut self) {
+        if let Some(source) = &self.theme_source {
+            let next = source.eval();
+            // A live theme owns the tree. A fixed one is applied when it
+            // changes, so that `set_theme` holds until then.
+            let owns = matches!(self.theme_base, ThemeSource::Live(_));
+            let changed = next != std::mem::replace(&mut self.source_theme, next);
+            if (owns || changed) && next != self.theme {
+                self.theme = next;
+                self.invalidate_all_layout();
+                self.invalidate_all_paint();
+            }
+        }
+    }
+
+    fn compose_theme(&mut self) {
+        let (base, mode, system) = (
+            self.theme_base.clone(),
+            self.theme_mode.clone(),
+            self.system_dark,
+        );
+        let compose = move || {
+            let chosen = mode.as_ref().map(ReactiveProp::eval);
+            match &base {
+                // A live theme owns itself unless a mode was given as well.
+                ThemeSource::Live(source) => match chosen {
+                    None => source.eval(),
+                    Some(chosen) => ThemeSource::Fixed(source.eval()).resolve(chosen, system.get()),
+                },
+                other => other.resolve(chosen.unwrap_or_default(), system.get()),
+            }
+        };
+        self.apply_theme_source(ReactiveProp::Dynamic(std::rc::Rc::new(compose)));
+    }
+
+    fn apply_theme_source(&mut self, source: ReactiveProp<Theme>) {
         self.invalidate_all_layout();
         self.theme = source.eval();
+        self.source_theme = self.theme;
         self.theme_source = Some(source);
         self.invalidate_all_paint();
     }
@@ -1240,6 +1345,7 @@ impl UiTree {
             dispatcher: self.dispatcher.clone(),
             timers: self.timers.clone(),
             today: self.today.clone(),
+            system_dark: Some(self.system_dark),
         });
         let mut scope = ReactiveScope::new();
         let node = scope.run(|| build(self));
@@ -1801,14 +1907,7 @@ impl UiTree {
         if let Some(signal) = self.localization_signal {
             self.apply_localization(signal.get_untracked());
         }
-        if let Some(source) = &self.theme_source {
-            let next = source.eval();
-            if next != self.theme {
-                self.theme = next;
-                self.invalidate_all_layout();
-                self.invalidate_all_paint();
-            }
-        }
+        self.follow_theme_source();
         let (epoch, dirty) = reactive::dirty_signals_since(self.last_reactive_epoch);
         self.last_reactive_epoch = epoch;
         if dirty.is_empty() {

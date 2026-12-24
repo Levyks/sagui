@@ -12,7 +12,7 @@ mod layout;
 mod orders;
 mod pages;
 mod state;
-#[cfg(all(test, feature = "headless"))]
+#[cfg(all(test, feature = "headless", feature = "pixels"))]
 mod tests;
 
 use data::{Db, Server};
@@ -26,16 +26,15 @@ use std::time::Duration;
 fn main() {
     let store = Store::open(std::env::temp_dir().join("sagui-orders.txt"));
     let server = Server::new(Db::seeded(SimpleDate::today()), Duration::from_millis(600));
-    // The theme follows the Settings page, so it is a memo made with the
-    // other signals, outside the view.
+    // Signals that exist before the window does, for the theme and its mode.
     let mut scope = ReactiveScope::new();
     let prefs = scope.run(|| store.prefs());
-    let theme = scope.run(|| Memo::new(move || prefs.theme()));
     App::new()
         .title("Orders")
         .size(1180, 760)
         .min_size(400.0, 480.0)
-        .theme(theme)
+        .theme(move || prefs.theme())
+        .theme_mode(prefs.appearance)
         .run(move || app(server, &store, prefs));
 }
 
@@ -44,12 +43,13 @@ fn app(server: Server, store: &Store, prefs: layout::Prefs) -> impl View + use<>
     let state = State::new(server, prefs);
     store.restore(state.table);
     store.keep(prefs, state.table);
-    // The pane does not collapse by itself yet (`PaneDisplayMode::Auto` does
-    // nothing), so a narrow window gets a collapsed one.
-    let pages = breakpoints(move || shell(state).collapsed(true)).at(700.0, move || shell(state));
     toast_host(
         state.notes,
-        stack![pages, editor::dialogs(state), commands::palette(state)],
+        stack![
+            shell(state),
+            editor::dialogs(state),
+            commands::palette(state)
+        ],
     )
 }
 
@@ -63,4 +63,5 @@ fn shell(state: State) -> NavigationView {
         ],
     )
     .pane_width(200.0)
+    .display_mode(PaneDisplayMode::Auto)
 }

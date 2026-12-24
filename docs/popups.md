@@ -108,7 +108,12 @@ A custom widget at the root of a popup can do the same by returning
 `Dismiss::Light` (default) closes on Escape and on a press outside. `Dismiss::Escape`
 closes on Escape only. `Dismiss::Manual` closes on neither, and Escape reaches the
 popup as a key. Escape always acts on the topmost popup alone. A press outside closes
-from the top down to the popup that was pressed, and is used up doing so.
+from the top down to the popup that was pressed, and is used up doing so: the next
+click is the one that reaches what was pressed. That suits menus and selects, where a
+press outside usually means "never mind". `press_through()` closes the popup and
+delivers the same press to what is under it. The suggestion list of a text field does
+this, so typing a value and clicking Save is one click. A modal popup underneath keeps
+the press either way.
 
 `on_close` receives a `CloseReason`: `Escape`, `OutsidePress`, `OwnerGone`, `Chosen`
 (`Cx::choose_popup`, or `Cx::choose_popup_of` for a whole chain such as a menu and its

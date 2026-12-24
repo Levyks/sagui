@@ -14,17 +14,20 @@ struct Run {
 fn run(width: u32, height: u32, store: Store) -> Run {
     let server = Server::held(Db::seeded(TODAY));
     let handle = server.clone();
-    let mut theme = None;
+    let mut prefs = None;
     let ui = TestApp::builder()
         .size(width, height)
         .today(TODAY.year, TODAY.month, TODAY.day)
         .pixels()
         .mount(|| {
-            let prefs = store.prefs();
-            theme = Some(Memo::new(move || prefs.theme()));
-            crate::app(handle, &store, prefs)
-        })
-        .bind_theme(theme.expect("mounted"));
+            let made = store.prefs();
+            prefs = Some(made);
+            crate::app(handle, &store, made)
+        });
+    let prefs = prefs.expect("mounted");
+    let ui = ui
+        .bind_theme(move || prefs.theme())
+        .theme_mode(prefs.appearance);
     Run { ui, server }
 }
 
@@ -138,8 +141,6 @@ fn create_validate_edit_and_delete() {
     r.settle();
     r.ui.select("Customer").choose("Acme Studio");
     r.ui.input("Product").fill("Desk lamp");
-    // The first click outside open suggestions only closes them.
-    r.ui.press_key(Key::Tab, Modifiers::empty());
     r.ui.input("Unit price").fill("12.50");
     r.shot("orders-form");
     r.ui.button("Create order").click();
@@ -185,8 +186,6 @@ fn a_failed_save_keeps_the_form() {
     r.ui.button("Edit").click();
     r.settle();
     r.ui.input("Product").fill("Desk lamp");
-    // Leaves the suggestions, which would otherwise take the click.
-    r.ui.press_key(Key::Tab, Modifiers::empty());
     r.ui.button("Save changes").click();
     r.server.fail(0);
     r.ui.run_tasks();
@@ -225,6 +224,10 @@ fn the_narrow_layout_opens_details_in_a_dialog() {
     let mut r = run(420, 760, Store::default());
     r.settle();
     r.shot("orders-420");
+    r.ui.button("Toggle navigation").click();
+    r.ui.advance_time(std::time::Duration::from_millis(400));
+    r.shot("orders-420-pane");
+    r.ui.press_key(Key::Escape, Modifiers::empty());
     r.ui.expect_no_overflow();
     r.ui.button("#1136").click();
     r.settle();
@@ -346,6 +349,10 @@ fn other_window_sizes_and_dark() {
     let mut r = run(900, 600, Store::default());
     r.settle();
     r.shot("orders-900");
+    r.ui.button("Toggle navigation").click();
+    r.ui.advance_time(std::time::Duration::from_millis(400));
+    r.shot("orders-900-pane");
+    r.ui.press_key(Key::Escape, Modifiers::empty());
     r.ui.button("#1136").click();
     r.settle();
     r.shot("orders-900-details");
@@ -367,4 +374,18 @@ fn other_window_sizes_and_dark() {
     r.ui.press_key(Key::Char('k'), Modifiers::CTRL);
     r.settle();
     r.shot("orders-900-palette-dark");
+}
+
+#[test]
+fn the_system_appearance_is_followed_live_unless_one_is_chosen() {
+    let mut r = started();
+    r.ui.set_system_dark(true);
+    assert!(r.ui.theme().dark);
+    r.ui.by_text("Settings").click();
+    r.ui.by_text("Light").click();
+    assert!(!r.ui.theme().dark);
+    r.ui.by_text("System").click();
+    assert!(r.ui.theme().dark);
+    r.ui.set_system_dark(false);
+    assert!(!r.ui.theme().dark);
 }

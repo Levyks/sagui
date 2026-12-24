@@ -462,6 +462,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
                 bounds: Rect::ZERO,
                 header: Rect::ZERO,
                 body: Rect::ZERO,
+                bar_room: 0.,
                 strip: Rect::ZERO,
                 marks,
                 footer: Rect::ZERO,

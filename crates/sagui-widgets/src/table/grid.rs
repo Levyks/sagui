@@ -224,6 +224,9 @@ pub(crate) struct Core {
     pub bounds: Rect,
     pub header: Rect,
     pub body: Rect,
+    /// Height under the body that the horizontal scrollbar takes while there is
+    /// one.
+    pub bar_room: f64,
     /// Under the rows, for a later page that failed.
     pub strip: Rect,
     pub marks: Rc<std::cell::Cell<Marks>>,
@@ -301,12 +304,13 @@ impl Core {
     }
 
     pub fn height_of_content(&self) -> f64 {
-        let bar = if self.columns.max_scroll() > 0.5 {
-            Scrollbar::HIT_WIDTH
-        } else {
-            0.
-        };
-        self.lines.total() + bar
+        self.lines.total()
+    }
+
+    /// The body with the horizontal scrollbar's strip, which is its track.
+    pub fn with_bar(&self) -> Rect {
+        let body = self.body;
+        Rect::new(body.x0, body.y0, body.x1, body.y1 + self.bar_room)
     }
 
     pub fn max_offset(&self) -> Point {
@@ -328,8 +332,7 @@ impl Core {
 
     pub fn ensure_line(&mut self, line: usize) {
         let (top, height) = (self.lines.top(line), self.lines.height(line));
-        let bar = self.height_of_content() - self.lines.total();
-        let visible = self.body.height() - bar;
+        let visible = self.body.height();
         self.scroll.y = self
             .scroll
             .y
@@ -477,6 +480,17 @@ impl Core {
     }
 
     pub fn solve_columns(&mut self) {
+        self.body.y1 += std::mem::take(&mut self.bar_room);
+        self.fit_columns();
+        if self.columns.max_scroll() > 0.5 {
+            // The rows end where the scrollbar begins.
+            self.bar_room = Scrollbar::HIT_WIDTH.min(self.body.height().max(0.));
+            self.body.y1 -= self.bar_room;
+            self.fit_columns();
+        }
+    }
+
+    fn fit_columns(&mut self) {
         // Keeps the text of the last column clear of the scrollbar.
         let bar = if self.height_of_content() > self.body.height() {
             self.look.pad
@@ -790,6 +804,7 @@ impl Inner {
         core.bounds = bounds;
         core.header = Rect::new(inner.x0 + inset, inner.y0, inner.x1 - inset, top);
         core.body = Rect::new(inner.x0 + inset, top, inner.x1 - inset, strip);
+        core.bar_room = 0.;
         core.strip = Rect::new(inner.x0 + inset, strip, inner.x1 - inset, footer);
         core.footer = Rect::new(inner.x0 + inset, footer, inner.x1 - inset, inner.y1);
     }
@@ -1362,6 +1377,7 @@ impl TableWidget {
     fn scrollbars(&mut self, cx: &mut Cx<'_>, event: &Event) -> bool {
         let inner = &mut self.inner;
         let body = inner.core.body;
+        let with_bar = inner.core.with_bar();
         for vertical in [true, false] {
             let (scroll, content) = if vertical {
                 (inner.core.scroll.y, inner.core.height_of_content())
@@ -1376,7 +1392,8 @@ impl TableWidget {
             } else {
                 &mut inner.hbar
             };
-            match bar.handle_event(event, body, scroll, content) {
+            let track = if vertical { body } else { with_bar };
+            match bar.handle_event(event, track, scroll, content) {
                 ScrollbarOutcome::Consumed(next) => {
                     if matches!(event, Event::PointerDown { .. }) {
                         cx.keep_pointer();
@@ -1465,7 +1482,7 @@ impl Widget for TableWidget {
             .vbar
             .hit_track(body, p, inner.core.scroll.y, inner.core.height_of_content())
             || inner.hbar.hit_track(
-                body,
+                inner.core.with_bar(),
                 p,
                 inner.core.scroll.x,
                 body.width() + inner.core.columns.max_scroll(),
@@ -1480,7 +1497,7 @@ impl Widget for TableWidget {
                 .vbar
                 .hit_thumb(body, p, inner.core.scroll.y, inner.core.height_of_content())
             || inner.hbar.hit_thumb(
-                body,
+                inner.core.with_bar(),
                 p,
                 inner.core.scroll.x,
                 body.width() + inner.core.columns.max_scroll(),
