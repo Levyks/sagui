@@ -2,8 +2,10 @@
 //! nothing.
 #![cfg(feature = "headless")]
 
+use sagui::core::geometry::BoxConstraints;
 use sagui::core::render::{RenderCommand, RenderList};
-use sagui::core::tree::UiTree;
+use sagui::core::tree::{ChildClip, NodeFlags, TreeLayoutCx, UiTree, Widget};
+use sagui::core::{id::NodeId, render::PaintCx};
 use sagui::headless::TestApp;
 use sagui::prelude::*;
 use std::time::Duration;
@@ -323,4 +325,253 @@ fn both_halves_of_a_split_button_fade_away() {
         };
         fades(&mut ui, Point::new(x, bounds.center().y));
     }
+}
+
+/// A tall block that counts how often it is measured.
+struct Tall(std::rc::Rc<std::cell::Cell<usize>>);
+
+impl Widget for Tall {
+    fn measure(
+        &mut self,
+        _cx: &mut TreeLayoutCx<'_>,
+        _children: &[NodeId],
+        constraints: BoxConstraints,
+    ) -> Size {
+        self.0.set(self.0.get() + 1);
+        constraints.constrain(Size::new(100.0, 80.0))
+    }
+
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
+        cx.fill_rect(bounds, Color::rgb(1, 2, 3));
+    }
+}
+
+impl View for Tall {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        tree.insert_widget(self, Default::default())
+    }
+}
+
+struct Opening {
+    ui: TestApp,
+    open: RwSignal<bool>,
+    measured: std::rc::Rc<std::cell::Cell<usize>>,
+}
+
+fn opening(reduced: bool) -> Opening {
+    let open = signal(false);
+    let measured = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = measured.clone();
+    let ui = TestApp::builder()
+        .size(400, 300)
+        .reduced_motion(reduced)
+        .mount(move || vstack((expander("More", open, Tall(count)), button("Below"))));
+    Opening { ui, open, measured }
+}
+
+/// The top of the button under the expander.
+fn below(ui: &mut TestApp) -> f64 {
+    ui.button("Below").bounds().y0
+}
+
+#[test]
+fn an_expander_opens_and_closes_by_moving_what_is_under_it() {
+    let Opening {
+        mut ui,
+        open,
+        measured,
+    } = opening(false);
+    let closed = below(&mut ui);
+    assert!(!ui.is_animating(), "first appearance");
+
+    open.set(true);
+    ui.pump_frame();
+    assert_eq!(below(&mut ui), closed, "starts where it was");
+    ui.advance_time(ms(60));
+    let mid = below(&mut ui);
+    assert!(mid > closed + 10.0, "{closed} {mid}");
+    // The content is at full size, and cut off where the expander ends.
+    let block = |ui: &TestApp| {
+        let mut clip = None;
+        for c in ui.commands() {
+            match c {
+                RenderCommand::PushClip(r) => clip = Some(*r),
+                RenderCommand::FillRect { rect, brush }
+                    if brush.primary_color() == Color::rgb(1, 2, 3) =>
+                {
+                    return Some((*rect, clip.expect("no clip")));
+                }
+                _ => {}
+            }
+        }
+        None
+    };
+    let (rect, clip) = block(&ui).expect("no content");
+    assert_eq!(rect.height(), 80.0);
+    assert!(clip.y1 < rect.y1, "{clip:?} {rect:?}");
+    ui.advance_time(ms(200));
+    let full = below(&mut ui);
+    assert!(full > mid && !ui.is_animating(), "{mid} {full}");
+    assert_eq!(measured.get(), 1, "measured again on a later frame");
+
+    open.set(false);
+    ui.pump_frame();
+    assert_eq!(below(&mut ui), full);
+    ui.advance_time(ms(60));
+    let closing = below(&mut ui);
+    assert!(closing < full && closing > closed, "{closing}");
+    assert!(block(&ui).is_some(), "what closes is still drawn");
+    // Turned round in the middle, it carries on from there.
+    open.set(true);
+    ui.pump_frame();
+    assert_eq!(below(&mut ui), closing);
+    open.set(false);
+    ui.pump_frame();
+    ui.advance_time(ms(200));
+    assert_eq!(below(&mut ui), closed);
+    assert!(block(&ui).is_none() && !ui.is_animating());
+    assert_eq!(measured.get(), 1);
+}
+
+#[test]
+fn closing_content_is_out_of_reach_at_once() {
+    let open = signal(true);
+    let mut ui = TestApp::builder()
+        .size(400, 300)
+        .reduced_motion(false)
+        .mount(move || vstack((expander("More", open, button("Inside")), button("Below"))));
+    let inside = ui.button("Inside").bounds().center();
+    open.set(false);
+    ui.pump_frame();
+    assert!(ui.is_animating());
+    let labels: Vec<_> = ui
+        .accessibility_tree()
+        .nodes
+        .iter()
+        .filter_map(|(_, n)| n.label().map(str::to_owned))
+        .collect();
+    assert!(!labels.iter().any(|l| l == "Inside"), "{labels:?}");
+    ui.press_key(Key::Tab, Modifiers::empty());
+    ui.press_key(Key::Tab, Modifiers::empty());
+    let rest = fill_at(&ui, inside);
+    ui.move_to(inside);
+    assert_eq!(fill_at(&ui, inside), rest, "it still answers the pointer");
+}
+
+#[test]
+fn an_expander_jumps_with_reduced_motion_and_under_held_keys() {
+    let Opening { mut ui, open, .. } = opening(true);
+    let closed = below(&mut ui);
+    open.set(true);
+    ui.pump_frame();
+    assert!(below(&mut ui) > closed + 80.0 && !ui.is_animating());
+
+    let Opening { mut ui, open, .. } = opening(false);
+    let closed = below(&mut ui);
+    ui.press_key(Key::Tab, Modifiers::empty());
+    ui.press_key(Key::Enter, Modifiers::empty());
+    assert!(open.get() && ui.is_animating());
+    ui.press_key(Key::Enter, Modifiers::empty());
+    assert!(!open.get());
+    assert_eq!(below(&mut ui), closed, "a second press jumps");
+    ui.advance_time(ms(8));
+    assert!(!ui.is_animating());
+}
+
+#[test]
+fn the_navigation_pane_slides_open_and_shut() {
+    let mut ui = moving(Theme::indigo(), || {
+        navigation_view(signal(0), vec![nav_item("Home", button("Page"))])
+    });
+    let page = |ui: &mut TestApp| ui.button("Page").bounds();
+    let wide = page(&mut ui);
+    let toggle = Point::new(20.0, 20.0);
+    ui.click_at(toggle);
+    assert_eq!(page(&mut ui).x0, wide.x0, "starts where it was");
+    let width = page(&mut ui).width();
+    assert!(width > wide.width(), "laid out once, at the final width");
+    ui.advance_time(ms(60));
+    let mid = page(&mut ui);
+    assert!(mid.x0 < wide.x0 && mid.width() == width, "{mid:?}");
+    ui.advance_time(ms(200));
+    let narrow = page(&mut ui).x0;
+    assert!(narrow < mid.x0 && !ui.is_animating(), "{narrow} {mid:?}");
+    ui.click_at(toggle);
+    ui.advance_time(ms(200));
+    assert_eq!(page(&mut ui), wide);
+}
+
+/// Three rows of 30 DIPs as child views, the second of them opening.
+struct Rows(std::rc::Rc<RowReveal>);
+
+impl Widget for Rows {
+    fn measure(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        children: &[NodeId],
+        constraints: BoxConstraints,
+    ) -> Size {
+        for &child in children {
+            cx.measure_child(child, BoxConstraints::loose(Size::new(200.0, 30.0)));
+        }
+        constraints.constrain(Size::new(200.0, 90.0))
+    }
+
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        for (i, &child) in children.iter().enumerate() {
+            let y = bounds.y0 + 30.0 * i as f64;
+            cx.arrange_child(child, Rect::new(bounds.x0, y, bounds.x0 + 200.0, y + 30.0));
+        }
+    }
+
+    fn child_clip(&self, bounds: Rect, index: usize) -> Option<ChildClip> {
+        let reveal = self.0.painted()?;
+        (index >= reveal.first).then(|| {
+            let top = bounds.y0 + 30.0 * reveal.first as f64;
+            ChildClip::rect(Rect::new(bounds.x0, top, bounds.x1, bounds.y1))
+        })
+    }
+
+    fn child_paint_offset(&self, index: usize) -> f64 {
+        self.0.painted().map_or(0.0, |reveal| reveal.offset(index))
+    }
+
+    fn paint(&self, cx: &mut PaintCx<'_>, _bounds: Rect, _state: NodeFlags) {
+        self.0.frame(cx);
+    }
+}
+
+struct RowsView(std::rc::Rc<RowReveal>);
+
+impl View for RowsView {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        let rows = ["One", "Two", "Three"].map(|name| button(name).build(tree));
+        tree.insert_widget(Rows(self.0), rows.into_iter().collect())
+    }
+}
+
+#[test]
+fn rows_are_drawn_on_their_way_and_answer_where_they_will_be() {
+    let reveal = std::rc::Rc::new(RowReveal::default());
+    reveal.open(1, 1, 30.0, 90.0);
+    let shared = reveal.clone();
+    let mut ui = moving(Theme::indigo(), move || RowsView(shared));
+    let drawn = |ui: &TestApp, name: &str| {
+        ui.commands()
+            .iter()
+            .find_map(|c| match c {
+                RenderCommand::DrawText { text, origin, .. } if text == name => Some(origin.y),
+                _ => None,
+            })
+            .expect("not drawn")
+    };
+    let start = [drawn(&ui, "Two"), drawn(&ui, "Three")];
+    assert_eq!(ui.button("Three").bounds().y0, 60.0, "laid out as it ends");
+    ui.advance_time(ms(60));
+    let mid = drawn(&ui, "Three");
+    assert!(mid > start[1] && ui.is_animating());
+    ui.advance_time(ms(200));
+    assert_eq!(drawn(&ui, "Two"), start[0] + 30.0);
+    assert_eq!(drawn(&ui, "Three"), start[1] + 30.0);
+    assert!(!ui.is_animating() && !reveal.is_running());
 }
