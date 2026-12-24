@@ -129,8 +129,23 @@ impl ItemIcon {
     }
 }
 
+/// The locale's names of the keys that shortcuts write in English.
+pub(crate) fn key_names(localization: &Localization) -> Vec<(&'static str, String)> {
+    [
+        ("Ctrl", Message::KeyCtrl),
+        ("Shift", Message::KeyShift),
+        ("Del", Message::KeyDelete),
+        ("Ins", Message::KeyInsert),
+        ("Esc", Message::KeyEscape),
+        ("PgUp", Message::KeyPageUp),
+        ("PgDn", Message::KeyPageDown),
+    ]
+    .map(|(name, key)| (name, localization.message(key).to_string()))
+    .into()
+}
+
 /// `shortcut` with the key names of the locale, such as `Strg+Umschalt+S`.
-fn localized_keys(shortcut: &str, names: &[(&'static str, String)]) -> String {
+pub(crate) fn localized_keys(shortcut: &str, names: &[(&'static str, String)]) -> String {
     shortcut
         .split('+')
         .map(|key| {
@@ -142,7 +157,7 @@ fn localized_keys(shortcut: &str, names: &[(&'static str, String)]) -> String {
 }
 
 /// A key chord as it is written beside a menu item, for example `Ctrl+Shift+S`.
-fn chord_text(chord: sagui_core::command::KeyChord) -> String {
+pub(crate) fn chord_text(chord: sagui_core::command::KeyChord) -> String {
     let mut out = String::new();
     for (flag, name) in [
         (Modifiers::CTRL, "Ctrl+"),
@@ -799,17 +814,7 @@ impl Widget for PopupMenuWidget {
     }
 
     fn localization_changed(&mut self, localization: &Localization) {
-        self.key_names = [
-            ("Ctrl", Message::KeyCtrl),
-            ("Shift", Message::KeyShift),
-            ("Del", Message::KeyDelete),
-            ("Ins", Message::KeyInsert),
-            ("Esc", Message::KeyEscape),
-            ("PgUp", Message::KeyPageUp),
-            ("PgDn", Message::KeyPageDown),
-        ]
-        .map(|(name, key)| (name, localization.message(key).to_string()))
-        .into();
+        self.key_names = key_names(localization);
         for (item, &key) in self.items.iter_mut().zip(&self.localized_labels) {
             if let (Some(key), MenuItem::Action { label, .. } | MenuItem::Submenu { label, .. }) =
                 (key, item)

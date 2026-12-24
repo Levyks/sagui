@@ -778,6 +778,23 @@ impl Fade {
         }
         style
     }
+
+    /// The fill of a part drawn inside a field: nothing at rest, then the hover
+    /// and press colours of a quiet button.
+    pub(crate) fn fill(&self, cx: &mut PaintCx<'_>, state: NodeFlags, radius: f64) -> ButtonStyle {
+        let c = cx.theme().colors;
+        self.style(cx, state, &|state| ButtonStyle {
+            background: match () {
+                () if state.contains(NodeFlags::DISABLED) => Color::rgba(0, 0, 0, 0),
+                () if state.contains(NodeFlags::PRESSED) => c.pressed,
+                () if state.contains(NodeFlags::HOVERED) => c.hover,
+                () => Color::rgba(0, 0, 0, 0),
+            },
+            foreground: c.text,
+            border: None,
+            radius,
+        })
+    }
 }
 
 pub(crate) fn paint_surface(cx: &mut PaintCx<'_>, bounds: Rect, style: &ButtonStyle) {
