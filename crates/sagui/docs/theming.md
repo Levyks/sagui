@@ -58,6 +58,8 @@ App::new().theme(move || {
 | A theme | Follows the system | That mode |
 | A theme made with `.dark()` or `.light()` | Stays as chosen | That mode |
 | `(light, dark)` | The one the system asks for | That one of the two |
+
+On Linux winit does not report the setting, so "the system" is always light there.
 | Signal, memo or closure | Its value | Its value |
 
 Only `.dark()` and `.light()` choose a mode. The native title bar follows the

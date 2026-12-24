@@ -76,16 +76,17 @@ it was dropped. A file nothing takes also reaches the root widget as
 | --- | --- | --- |
 | Windows | Yes | The one under the pointer, also while hovering |
 | macOS | Yes | Unreliable, see below |
-| Linux, X11 | Yes | Unreliable, see below |
+| Linux, X11 | Yes | The one under the pointer, also while hovering |
 | Linux, Wayland | No | winit 0.30 has no file drop there |
 | Web | No | winit 0.30 has no file drop there |
 
 winit 0.30 reports no pointer position with a file drop, and no pointer movement
 arrives while another application drags over the window. On Windows sagui asks the
-system for the pointer (every 30 ms while files hover, and at the drop). On macOS and
-X11 it can only use where the pointer was last seen in the window, which is usually
-where it left it or the top left corner. There, a window with one drop zone should
-make that zone cover the whole window.
+system for the pointer (every 30 ms while files hover, and at the drop), and on X11 the
+server. On macOS it can only use where the pointer was last seen in the window, which is
+usually where it left it or the top left corner. There, a window with one drop zone
+should make that zone cover the whole window. X11 has been tried with a test program as
+the source, not with a file manager.
 
 ## Reordering
 

@@ -86,11 +86,23 @@ Software and wgpu take a character that the chosen face lacks from a short list 
 | --- | --- | --- | --- |
 | Han, full-width forms | Microsoft YaHei, Microsoft JhengHei, Yu Gothic, Malgun Gothic | PingFang, Hiragino, Apple SD Gothic Neo | Noto Sans CJK |
 | Hangul | Malgun Gothic | Apple SD Gothic Neo | Noto Sans CJK |
-| Emoji and symbols | Segoe UI Symbol, then Segoe UI Emoji | Apple Symbols | Noto Sans Symbols 2, Noto Emoji |
+| Emoji and symbols | Segoe UI Symbol, then Segoe UI Emoji | Apple Symbols | Noto Sans Symbols 2 or Symbols, Noto Emoji |
 | Thai | Leelawadee UI | Thonburi | Noto Sans Thai |
-| Other letters | Segoe UI | San Francisco | DejaVu Sans |
+| Other letters | Segoe UI | San Francisco | DejaVu Sans, Noto Sans |
 
-The macOS and Linux lists have never been run. A file that is missing or cannot be read is skipped.
+The macOS list has never been run. A file that is missing or cannot be read is skipped. On Linux emoji need the one-colour Noto Emoji: the colour font most desktops ship, Noto Color Emoji, holds only pictures, which are not drawn, so emoji show as boxes there.
+
+## Linux
+
+The interface font is DejaVu Sans, else Noto Sans, else Liberation Sans, else what `fc-match` names; monospace and bold likewise. The desktop's chosen font is not asked for first.
+
+What was tried: Debian 13 in WSL2, **not a real Linux desktop**. On X11 (a virtual server without a window manager): drawing and fonts at scales 1 and 2, CJK and Thai, menus, popups, dialogs, tooltips, the wheel, dragging tabs, keyboard layouts, dead keys and compose, the clipboard between two programs, files dropped on a window (from a test program), cursor shapes, resizing, a second window, the file dialog through the desktop portal, wgpu on a software Vulkan driver, and no processor use at rest. On Wayland (WSLg): windows open and draw, nothing else.
+
+Not tried: a custom title bar's moving and maximizing, an input method, a screen reader, any real compositor or window manager. Known to be missing:
+
+- The system's light or dark setting is not followed; set the theme yourself.
+- The tray needs GTK running beside the window's event loop, which sagui does not do yet: an application with a tray icon stops at start.
+- Text copied from an application is gone once it quits, unless the desktop runs a clipboard manager.
 
 The locale's language tag picks the Han forms: `ja` takes the Japanese face first, `zh-TW`, `zh-HK` and `zh-Hant` the Traditional Chinese one, `ko` the Korean one, and everything else the Simplified Chinese one. A language change at runtime measures and draws the text again. Kana use a Japanese face once one has been read.
 
