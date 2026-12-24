@@ -46,6 +46,18 @@ type Predicate<T> = Rc<dyn Fn(&T) -> bool>;
 /// Gets the item and the search text in lower case.
 type Matcher<T> = Rc<dyn Fn(&T, &str) -> bool>;
 type GroupOf<T> = Rc<dyn Fn(&T) -> String>;
+type SortItems<T> = fn(&mut Sorted, &[T], &[Sorter<T>], bool) -> bool;
+
+/// Headings for rows that keep their order.
+type Headings = fn(usize, &dyn Fn(usize) -> Option<String>) -> Vec<(usize, Rc<str>)>;
+
+/// Grouping, and the functions that do it. They come from `set_group`, so that
+/// an application without groups links neither.
+struct Grouping<T> {
+    label: GroupOf<T>,
+    local: fn(Vec<u32>, &dyn Fn(usize) -> String) -> order::Grouped,
+    remote: Headings,
+}
 
 enum Backend<T: 'static> {
     Local(Local<T>),
@@ -103,8 +115,11 @@ struct Core<T: 'static, K> {
     /// decides the matches has changed.
     matched: Option<(String, Vec<u32>)>,
     disabled: Option<Predicate<T>>,
-    group: Option<GroupOf<T>>,
+    group: Option<Grouping<T>>,
     sorters: Rc<Vec<Sorter<T>>>,
+    /// The sort, installed by the first `set_sort` with a column in it: an
+    /// application that sorts nothing links none of it.
+    sort_items: Option<SortItems<T>>,
     /// A remote source with a known total, where pages land at their offset.
     sparse: bool,
 }
@@ -227,6 +242,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
             disabled: None,
             group: None,
             sorters: Rc::default(),
+            sort_items: None,
             sparse: false,
         }));
         let signals = connect(core.clone());
@@ -386,6 +402,11 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
     /// Puts rows with the same label together. Remote rows keep their order and
     /// get a heading wherever the label changes.
     pub fn set_group(&self, group: Option<GroupOf<T>>) {
+        let group = group.map(|label| Grouping {
+            label,
+            local: order::group,
+            remote: order::headings,
+        });
         self.refilter(|core| core.group = group);
     }
 
@@ -408,6 +429,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
         let query = sorters.iter().map(|s| s.sort.clone()).collect();
         {
             let mut core = self.core.borrow_mut();
+            if !sorters.is_empty() {
+                core.sort_items = Some(order::sort_items);
+            }
             core.sorters = Rc::new(sorters);
             core.view.sorters_revision += 1;
         }
@@ -570,12 +594,13 @@ impl<T: 'static, K: Clone + Eq + Hash> Model for Core<T, K> {
         let view = &mut self.view;
         match &*self.backend {
             Backend::Local(local) if !self.sorters.is_empty() => {
+                let sort_items = self.sort_items.expect("set with the sorters");
                 let sorters = self.sorters.clone();
                 // New keys alone do not force a sort: the values decide.
                 let force = view.sorted_revision != view.sorters_revision;
                 view.sorted_revision = view.sorters_revision;
                 let moved =
-                    local.with(|items| view.sorted.sort(&(items, sorters.as_slice()), force));
+                    local.with(|items| sort_items(&mut view.sorted, items, &sorters, force));
                 if moved {
                     self.matched = None;
                 }
@@ -612,14 +637,16 @@ impl<T: 'static, K: Clone + Eq + Hash> Model for Core<T, K> {
                 };
                 self.matched = narrows.then(|| (view.text.clone(), rows.clone()));
                 match &self.group {
-                    Some(label) => order::group(rows, &|slot| label(&items[slot])),
+                    Some(group) => (group.local)(rows, &|slot| (group.label)(&items[slot])),
                     None => (rows, Vec::new()),
                 }
             }),
             Backend::Remote(_) => {
-                let groups = self.group.as_ref().map_or_else(Vec::new, |label| {
+                let groups = self.group.as_ref().map_or_else(Vec::new, |group| {
                     let items = &self.rows;
-                    order::headings(items.len(), &|row| items[row].as_ref().map(|i| label(i)))
+                    (group.remote)(items.len(), &|row| {
+                        items[row].as_ref().map(|i| (group.label)(i))
+                    })
                 });
                 (view.sorted.rows.clone(), groups)
             }

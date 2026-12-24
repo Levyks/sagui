@@ -129,6 +129,16 @@ fn compare<T>(
     a.cmp(&b)
 }
 
+/// [`Sorted::sort`] for one item type.
+pub(crate) fn sort_items<T>(
+    sorted: &mut Sorted,
+    items: &[T],
+    sorters: &[Sorter<T>],
+    force: bool,
+) -> bool {
+    sorted.sort(&(items, sorters), force)
+}
+
 /// The sorted permutation of all slots, with the values it was made from.
 #[derive(Default)]
 pub(crate) struct Sorted {
@@ -228,11 +238,11 @@ impl Visible {
     }
 }
 
+/// Rows in screen order, and the first row and label of each group.
+pub(crate) type Grouped = (Vec<u32>, Vec<(usize, Rc<str>)>);
+
 /// Puts the rows of a group together, groups in order of first appearance.
-pub(crate) fn group(
-    rows: Vec<u32>,
-    label: &dyn Fn(usize) -> String,
-) -> (Vec<u32>, Vec<(usize, Rc<str>)>) {
+pub(crate) fn group(rows: Vec<u32>, label: &dyn Fn(usize) -> String) -> Grouped {
     let mut index = rustc_hash::FxHashMap::<String, usize>::default();
     let mut members: Vec<(Rc<str>, Vec<u32>)> = Vec::new();
     for slot in rows {
