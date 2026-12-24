@@ -32,7 +32,7 @@ pub struct MultiLineTextBox {
     rows: Option<(usize, usize)>,
     max_length: Option<usize>,
     show_count: bool,
-    word_wrap: ReactiveProp<bool>,
+    word_wrap: Option<ReactiveProp<bool>>,
     line_numbers: ReactiveProp<bool>,
     language: ReactiveProp<Option<SyntaxLanguage>>,
     read_only: ReactiveProp<bool>,
@@ -51,7 +51,7 @@ pub fn multi_line_text_box(text: impl Bind<String>) -> MultiLineTextBox {
         rows: None,
         max_length: None,
         show_count: false,
-        word_wrap: false.into_reactive(),
+        word_wrap: None,
         line_numbers: false.into_reactive(),
         language: ReactiveProp::Static(None),
         read_only: false.into_reactive(),
@@ -104,7 +104,7 @@ impl MultiLineTextBox {
     /// Wraps long logical lines into visual rows at the available width (breaking at
     /// whitespace, falling back to a char break). Disables horizontal scrolling.
     pub fn word_wrap(mut self, enabled: impl IntoReactive<bool>) -> Self {
-        self.word_wrap = enabled.into_reactive();
+        self.word_wrap = Some(enabled.into_reactive());
         self
     }
 
@@ -176,12 +176,16 @@ struct MultiLineTextBoxWidget {
     digit_width: f64,
     gutter_space: f64,
     invalid: Rc<Cell<bool>>,
-    word_wrap_prop: ReactiveProp<bool>,
+    word_wrap_prop: Option<ReactiveProp<bool>>,
     word_wrap: bool,
     line_numbers_prop: ReactiveProp<bool>,
     line_numbers: bool,
     language_prop: ReactiveProp<Option<SyntaxLanguage>>,
     language: Option<SyntaxLanguage>,
+    /// A language or line numbers: the text is code, set in the code style.
+    code: bool,
+    /// Line height over text size of the code style.
+    code_leading: f64,
     read_only_prop: ReactiveProp<bool>,
     read_only: bool,
     scroll_x: f64,
@@ -256,6 +260,8 @@ impl View for MultiLineTextBox {
                     line_numbers: false,
                     language_prop: self.language,
                     language: None,
+                    code: false,
+                    code_leading: 1.0,
                     read_only_prop: self.read_only,
                     read_only: false,
                     scroll_x: 0.0,
@@ -285,7 +291,7 @@ impl View for MultiLineTextBox {
 
 impl MultiLineTextBoxWidget {
     fn font(&self) -> FontSpec {
-        if self.language.is_some() {
+        if self.code {
             FontSpec::new(FontFamily::Monospace, FontWeight::Normal)
         } else {
             FontSpec::default()
@@ -390,12 +396,16 @@ impl MultiLineTextBoxWidget {
             return;
         }
         let font = self.font();
-        let mono = self.language.is_some();
+        let mono = self.code;
         if mono != self.char_widths_mono {
             self.char_widths.clear();
             self.char_widths_mono = mono;
         }
-        self.line_height = (measure("Ag", &font).height * 1.1).max(self.font_size * 1.3);
+        self.line_height = if mono {
+            self.font_size * self.code_leading
+        } else {
+            (measure("Ag", &font).height * 1.1).max(self.font_size * 1.3)
+        };
         let advance = if mono {
             measure("0000000000", &font).width / 10.0
         } else {
@@ -940,10 +950,21 @@ impl Widget for MultiLineTextBoxWidget {
             let next_ph = self.placeholder_source.eval();
             let ph_changed = next_ph != self.placeholder;
             self.placeholder = next_ph;
-            let wrap_changed = self.word_wrap_prop.update(&mut self.word_wrap);
             let ln_changed = self.line_numbers_prop.update(&mut self.line_numbers);
             let lang_changed = self.language_prop.update(&mut self.language);
             let ro_changed = self.read_only_prop.update(&mut self.read_only);
+            // Prose wraps unless told otherwise; code keeps its lines.
+            let code = self.language.is_some() || self.line_numbers;
+            let code_changed = std::mem::replace(&mut self.code, code) != code;
+            if code_changed {
+                self.lines_key = None;
+                self.char_widths.clear();
+            }
+            let wrap = self
+                .word_wrap_prop
+                .as_ref()
+                .map_or(!code, ReactiveProp::eval);
+            let wrap_changed = std::mem::replace(&mut self.word_wrap, wrap) != wrap;
             ph_changed || wrap_changed || ln_changed || lang_changed || ro_changed
         });
         if self.word_wrap {
@@ -963,14 +984,19 @@ impl Widget for MultiLineTextBoxWidget {
         let theme = cx.theme();
         let input = theme.input;
         let gap = f64::from(theme.metrics.gap_label);
-        let caption = f64::from(theme.typography.caption.size);
-        let font_size = self
-            .source_font_size
-            .unwrap_or_else(|| theme.typography.body.size.into());
+        let code = theme.typography.code;
+        let style = if self.code {
+            code
+        } else {
+            theme.typography.body
+        };
+        let font_size = self.source_font_size.unwrap_or_else(|| style.size.into());
+        self.code_leading = f64::from(code.line_height / code.size);
         let (x, y) = (f64::from(input.padding_x), gap * 2.0);
         self.padding = Insets::new(x, y, x, y);
-        self.gutter_space = x + gap;
-        self.digit_width = cx.measure_text("0", caption).width;
+        self.gutter_space = x * 2.0;
+        let mono = FontSpec::new(FontFamily::Monospace, FontWeight::Normal);
+        self.digit_width = cx.measure_text_styled("0000000000", font_size, &mono).width / 10.0;
         if self.measured_scale != cx.dpi_scale() || self.font_size != font_size {
             self.measured_scale = cx.dpi_scale();
             self.font_size = font_size;
@@ -1007,8 +1033,6 @@ impl Widget for MultiLineTextBoxWidget {
         let theme = *cx.theme();
         let focused = state.contains(NodeFlags::FOCUSED);
         let radius = f64::from(theme.input.radius);
-        let gap = f64::from(theme.metrics.gap_label);
-        let caption = f64::from(theme.typography.caption.size);
         let ink = if state.contains(NodeFlags::DISABLED) {
             theme.colors.disabled_text
         } else {
@@ -1016,13 +1040,14 @@ impl Widget for MultiLineTextBoxWidget {
         };
         let gutter_w = self.gutter_w();
         let font = self.font();
-        crate::chrome::field_with(cx, bounds, state, self.invalid.get(), |cx| {
+        let invalid = self.invalid.get();
+        crate::chrome::field_with(cx, bounds, state, invalid, self.read_only, |cx| {
             if self.line_numbers {
                 paint_gutter(
                     cx,
                     bounds,
                     radius,
-                    bounds.x0 + gutter_w + gap,
+                    bounds.x0 + gutter_w,
                     theme.colors.hover,
                     theme.colors.surface,
                 );
@@ -1056,8 +1081,8 @@ impl Widget for MultiLineTextBoxWidget {
                     }
                     cx.draw_text_styled(
                         format!("{:>3}", row.line + 1),
-                        Point::new(bounds.x0 + gap, y),
-                        caption,
+                        Point::new(bounds.x0 + self.padding.x0 * 0.5, y),
+                        self.font_size,
                         font.clone(),
                         theme.colors.muted,
                     );

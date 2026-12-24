@@ -16,7 +16,7 @@ fn submit_validates_in_order_skips_hidden_and_resets() {
         if s.contains('@') {
             Ok(())
         } else {
-            Err("Missing at sign".into())
+            Err("Missing at sign")
         }
     });
     let accepts = signal(0);
