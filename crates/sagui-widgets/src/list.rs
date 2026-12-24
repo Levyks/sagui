@@ -9,6 +9,7 @@ use crate::{
     menu::{MenuItem, popup_menu},
     rich_text::{TextTrimming, trim_line},
     scroll::{RowKey, ScrollHandle},
+    status::{Retry, StatusArea, StatusViews},
     virtual_rows::{Built, RowViews, VirtualRows},
 };
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -16,19 +17,18 @@ use sagui_core::{
     event::{Event, Key, Modifiers, MouseButton, Propagation},
     geometry::{BoxConstraints, Point, Rect, RoundedRect, Size},
     id::{NodeId, SignalId},
-    localization::{Localization, Message},
+    localization::Localization,
     reactive::{self, Bind, Binding, signal},
     render::PaintCx,
     style::{FontSpec, Theme},
     tree::{AnyView, ChildClip, Cx, NodeFlags, TreeLayoutCx, UiTree, View, ViewExt, Widget},
 };
-use std::{cell::Cell, collections::HashSet, hash::Hash, ops::Range, rc::Rc};
+use std::{cell::Cell, hash::Hash, ops::Range, rc::Rc};
 
 type Label<T> = Rc<dyn Fn(&T) -> String>;
 type ItemView<T> = Rc<dyn Fn(Row<T>) -> AnyView>;
 type Predicate<T> = Rc<dyn Fn(&T) -> bool>;
 type Menu<T> = Rc<dyn Fn(&mut Cx<'_>, &T, Point)>;
-type Retry = Rc<dyn Fn()>;
 type Height<T> = Rc<dyn Fn(&T) -> f64>;
 type Activate<K> = Rc<dyn Fn(&K)>;
 type Group<T> = Rc<dyn Fn(&T) -> String>;
@@ -92,14 +92,6 @@ pub(crate) trait ListModel: RowViews {
     fn retry(&self) -> Retry;
 }
 
-/// Custom looks for the states without rows. `None` uses the localized default.
-#[derive(Default)]
-pub(crate) struct StatusViews {
-    pub empty: Option<Rc<dyn Fn() -> AnyView>>,
-    pub loading: Option<Rc<dyn Fn() -> AnyView>>,
-    pub failed: Option<Rc<dyn Fn(String, Retry) -> AnyView>>,
-}
-
 /// A pane inside a dropdown: the keyboard stays with the opener, whose popup
 /// hands it the arrows, and the highlight is not the selection.
 #[derive(Clone, Copy)]
@@ -115,13 +107,6 @@ pub(crate) struct PaneStyle {
     pub separators: bool,
 }
 
-#[derive(Clone, PartialEq)]
-enum Shown {
-    Empty,
-    Loading,
-    Failed(String),
-}
-
 struct Fitted {
     full: String,
     width: f64,
@@ -133,7 +118,6 @@ pub(crate) struct ListPane {
     model: Box<dyn ListModel>,
     rows: VirtualRows,
     style: PaneStyle,
-    views: StatusViews,
     groups: Vec<(usize, Rc<str>)>,
     /// What the row sizes were computed for, to redo them only on change.
     sized: Option<(u64, f64)>,
@@ -145,14 +129,8 @@ pub(crate) struct ListPane {
     fitted: FxHashMap<u64, Fitted>,
     /// Size of a sample string. It changes with the text service and scale.
     probe: Size,
-    /// Width of the painted status text.
-    status_width: f64,
-    status: Option<(Shown, Option<NodeId>)>,
-    /// Position of the status view among the children.
-    status_child: usize,
+    status: StatusArea,
     row_height: f64,
-    /// `NoItems`, `Loading`, `LoadFailed`.
-    texts: [String; 3],
 }
 
 impl ListPane {
@@ -164,17 +142,11 @@ impl ListPane {
         views: StatusViews,
         handle: Option<ScrollHandle>,
     ) -> NodeId {
-        let texts = [Message::NoItems, Message::Loading, Message::LoadFailed].map(|m| {
-            match tree.language_tag() {
-                Some(_) => tree.localization().message(m).to_owned(),
-                None => String::new(),
-            }
-        });
         let pane = ListPane {
             model,
             rows: VirtualRows::new(false, handle),
             style,
-            views,
+            status: StatusArea::new(views, tree),
             groups: Vec::new(),
             sized: None,
             version: 1,
@@ -183,11 +155,7 @@ impl ListPane {
             type_ahead: TypeAhead::new(),
             fitted: FxHashMap::default(),
             probe: Size::ZERO,
-            status_width: 0.,
-            status: None,
-            status_child: usize::MAX,
             row_height: 1.,
-            texts,
         };
         tree.insert_widget(pane, Default::default())
     }
@@ -220,82 +188,6 @@ impl ListPane {
                 if heights { model.height(row) } else { None }
             });
             self.sized = Some((self.version, row_height));
-        }
-    }
-
-    fn wanted_status(&self) -> Option<Shown> {
-        let status = self.model.status();
-        if self.model.len() == 0 {
-            Some(match status {
-                Status::Loading | Status::LoadingMore => Shown::Loading,
-                Status::Failed(message) => Shown::Failed(message),
-                Status::Idle | Status::Ready => Shown::Empty,
-            })
-        } else {
-            match status {
-                Status::LoadingMore => Some(Shown::Loading),
-                Status::Failed(message) => Some(Shown::Failed(message)),
-                _ => None,
-            }
-        }
-    }
-
-    fn failed_text(&self, message: &str) -> String {
-        if message.is_empty() {
-            self.texts[2].clone()
-        } else {
-            message.to_owned()
-        }
-    }
-
-    /// Mounts the view of the current state, if it has one.
-    fn update_status(&mut self, cx: &mut TreeLayoutCx<'_>) {
-        let wanted = self.wanted_status();
-        if self.status.as_ref().map(|(shown, _)| shown) == wanted.as_ref() {
-            return;
-        }
-        let Some(shown) = wanted else {
-            self.status = None;
-            return;
-        };
-        let gap = f64::from(cx.theme().metrics.gap_label);
-        let view = match &shown {
-            Shown::Empty => self
-                .views
-                .empty
-                .as_ref()
-                .map(|make| cx.mount_child(&**make)),
-            Shown::Loading => self
-                .views
-                .loading
-                .as_ref()
-                .map(|make| cx.mount_child(&**make)),
-            Shown::Failed(message) => {
-                let message = self.failed_text(message);
-                let retry = self.model.retry();
-                Some(match &self.views.failed {
-                    Some(make) => cx.mount_child(|| make(message, retry)),
-                    None => cx.mount_child(|| default_failed(message, retry, gap)),
-                })
-            }
-        };
-        self.status = Some((shown, view));
-    }
-
-    /// The text painted for a state without a view of its own.
-    fn status_text(&self) -> Option<&str> {
-        match &self.status {
-            Some((Shown::Empty, None)) => Some(&self.texts[0]),
-            Some((Shown::Loading, None)) => Some(&self.texts[1]),
-            _ => None,
-        }
-    }
-
-    fn status_text_rect(&self) -> Rect {
-        if self.model.len() > 0 {
-            self.rows.footer_rect()
-        } else {
-            self.rows.viewport
         }
     }
 
@@ -421,16 +313,6 @@ impl ListPane {
     }
 }
 
-fn default_failed(message: String, retry: Retry, gap: f64) -> AnyView {
-    crate::vstack((
-        crate::label(message),
-        crate::localized_button(Message::Retry).on_click(move || retry()),
-    ))
-    .gap(gap)
-    .align(sagui_core::style::Alignment::Center)
-    .boxed()
-}
-
 impl Widget for ListPane {
     fn initial_flags(&self) -> NodeFlags {
         // A dropdown must not take the focus from the field that opened it.
@@ -450,15 +332,7 @@ impl Widget for ListPane {
     }
 
     fn localization_changed(&mut self, localization: &Localization) {
-        for (text, message) in
-            self.texts
-                .iter_mut()
-                .zip([Message::NoItems, Message::Loading, Message::LoadFailed])
-        {
-            *text = localization.message(message).to_owned();
-        }
-        // A failed view holds a localized text.
-        self.status = None;
+        self.status.localize(localization);
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
@@ -520,60 +394,27 @@ impl Widget for ListPane {
         let padding = Self::frame_padding(&theme);
         let viewport = bounds.inset(-padding);
         self.configure(&theme);
-        self.update_status(cx);
-        let status = self.status.as_ref().and_then(|(shown, view)| {
-            let footer = self.model.len() > 0;
-            view.map(|id| (id, footer, shown.clone()))
-        });
-        let mut size = Size::ZERO;
-        self.rows.footer = 0.;
-        if let Some((id, footer, _)) = &status {
-            let width = if *footer { viewport.width() } else { 0. };
-            size = cx.measure_child(
-                *id,
-                BoxConstraints::new(
-                    Size::new(width, 0.),
-                    Size::new(viewport.width(), viewport.height().max(0.)),
-                ),
-            );
-            if *footer {
-                self.rows.footer = size.height;
-            }
-        } else if self.model.len() > 0 && self.status.is_some() {
-            self.rows.footer = self.row_height;
-        }
+        let model = &self.model;
+        self.status.prepare(
+            cx,
+            &mut self.rows,
+            viewport,
+            model.status(),
+            model.len(),
+            || model.retry(),
+        );
         let model: &mut dyn ListModel = &mut *self.model;
         let mut ids = self.rows.layout(cx, viewport, model);
-        self.status_child = usize::MAX;
-        if let Some((id, footer, _)) = status {
-            let rect = if footer {
-                self.rows.footer_rect()
-            } else {
-                Rect::from_origin_size(
-                    Point::new(
-                        viewport.center().x - size.width * 0.5,
-                        viewport.center().y - size.height * 0.5,
-                    ),
-                    size,
-                )
-            };
-            cx.arrange_child(id, rect);
-            self.status_child = ids.len();
-            ids.push(id);
-        }
+        self.status.place(cx, &self.rows, &mut ids);
         cx.realize(ids);
         self.fit_text(cx);
-        let body = f64::from(theme.typography.body.size);
-        self.status_width = self
-            .status_text()
-            .map_or(0., |text| cx.measure_text(text, body).width);
         // Painted text follows the items even when nothing moved.
         cx.request_paint();
         self.model.near(self.rows.realized.clone());
     }
 
     fn child_clip(&self, _: Rect, child: usize) -> Option<ChildClip> {
-        Some(ChildClip::rect(if child == self.status_child {
+        Some(ChildClip::rect(if child == self.status.child {
             self.rows.viewport
         } else {
             self.rows.clip()
@@ -670,20 +511,7 @@ impl Widget for ListPane {
                 );
             }
         });
-        if let Some(text) = self.status_text() {
-            let rect = self.status_text_rect();
-            cx.with_clip(self.rows.viewport, |cx| {
-                cx.draw_text(
-                    text.to_owned(),
-                    Point::new(
-                        rect.center().x - self.status_width * 0.5,
-                        rect.center().y - self.probe.height * 0.5,
-                    ),
-                    size,
-                    colors.muted,
-                );
-            });
-        }
+        self.status.paint(cx, &self.rows);
     }
 
     fn paint_overlay(&self, cx: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {
@@ -834,12 +662,7 @@ impl Widget for ListPane {
         use sagui_core::accesskit::{Action, Node, Role};
         use sagui_core::tree::SemanticChild;
         let mut nodes = Vec::new();
-        if let Some(text) = self.status_text() {
-            let mut node = Node::new(Role::Status);
-            node.set_label(text.to_owned());
-            node.set_disabled();
-            nodes.push(SemanticChild::new("status", self.rows.viewport, node));
-        }
+        nodes.extend(self.status.semantics(&self.rows));
         let cursor = self.model.cursor();
         let total = self.model.total();
         let clip = self.rows.clip();
@@ -1138,7 +961,7 @@ pub struct List<T: 'static, K: 'static> {
     view: Option<ItemView<T>>,
     heights: Option<Height<T>>,
     selected: Option<Binding<Option<K>>>,
-    many: Option<Selection<K>>,
+    many: Option<Binding<Vec<K>>>,
     disabled: Option<Predicate<T>>,
     filter: Option<Predicate<T>>,
     group: Option<Group<T>>,
@@ -1234,11 +1057,6 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
         self
     }
 
-    /// Same as [`selected`](Self::selected).
-    pub fn selection(self, value: impl Bind<Option<K>>) -> Self {
-        self.selected(value)
-    }
-
     /// The chosen key. Removing the item from a local source clears it; a
     /// filter does not.
     pub fn selected(mut self, value: impl Bind<Option<K>>) -> Self {
@@ -1249,13 +1067,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// Several chosen keys, in the order they were chosen. With
     /// [`selected`](Self::selected) too, that one follows the last chosen row.
     pub fn selected_many(mut self, value: impl Bind<Vec<K>>) -> Self {
-        self.many = Some(Selection::Ordered(value.bind()));
-        self
-    }
-
-    /// Like [`selected_many`](Self::selected_many) for a set.
-    pub fn multi_selection(mut self, value: impl Bind<HashSet<K>>) -> Self {
-        self.many = Some(Selection::Set(value.bind()));
+        self.many = Some(value.bind());
         self
     }
 
@@ -1345,7 +1157,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
             engine.set_group(self.group);
             engine.start();
             let (selection, last) = match (self.many, self.selected) {
-                (Some(many), last) => (Some(many), last),
+                (Some(many), last) => (Some(Selection::Ordered(many)), last),
                 (None, single) => (single.map(Selection::Single), None),
             };
             let mut data = ListData::new(engine, selection);

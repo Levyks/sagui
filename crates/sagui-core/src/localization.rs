@@ -31,10 +31,12 @@ pub enum Message {
     LoadFailed,
     /// The button that loads again.
     Retry,
+    /// Shown when a remote search needs more text.
+    TypeToSearch,
 }
 
 impl Message {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -55,6 +57,7 @@ impl Message {
         Self::Loading,
         Self::LoadFailed,
         Self::Retry,
+        Self::TypeToSearch,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -69,6 +72,7 @@ impl Message {
             Self::Loading => Some("Loading..."),
             Self::LoadFailed => Some("Could not load"),
             Self::Retry => Some("Retry"),
+            Self::TypeToSearch => Some("Type to search"),
             _ => None,
         }
     }
@@ -325,6 +329,7 @@ pub mod packs {
                 (Loading, "Loading..."),
                 (LoadFailed, "Could not load"),
                 (Retry, "Retry"),
+                (TypeToSearch, "Type to search"),
             ],
             None,
         )
@@ -387,6 +392,7 @@ pub mod packs {
                 (Loading, "Carregando..."),
                 (LoadFailed, "Não foi possível carregar"),
                 (Retry, "Tentar novamente"),
+                (TypeToSearch, "Digite para pesquisar"),
             ],
             None,
         )
@@ -449,6 +455,7 @@ pub mod packs {
                 (Loading, "Cargando..."),
                 (LoadFailed, "No se pudo cargar"),
                 (Retry, "Reintentar"),
+                (TypeToSearch, "Escribe para buscar"),
             ],
             None,
         )
@@ -500,6 +507,7 @@ pub mod packs {
                 (Loading, "正在加载..."),
                 (LoadFailed, "加载失败"),
                 (Retry, "重试"),
+                (TypeToSearch, "输入以搜索"),
             ],
             None,
         )
@@ -561,6 +569,7 @@ pub mod packs {
                 (Loading, "Wird geladen..."),
                 (LoadFailed, "Laden fehlgeschlagen"),
                 (Retry, "Erneut versuchen"),
+                (TypeToSearch, "Zum Suchen tippen"),
             ],
             None,
         )
@@ -622,6 +631,7 @@ pub mod packs {
                 (Loading, "Chargement..."),
                 (LoadFailed, "Échec du chargement"),
                 (Retry, "Réessayer"),
+                (TypeToSearch, "Saisissez pour rechercher"),
             ],
             None,
         )
@@ -673,6 +683,7 @@ pub mod packs {
                 (Loading, "読み込み中..."),
                 (LoadFailed, "読み込めませんでした"),
                 (Retry, "再試行"),
+                (TypeToSearch, "入力して検索"),
             ],
             None,
         )

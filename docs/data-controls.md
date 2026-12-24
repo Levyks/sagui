@@ -7,7 +7,7 @@ Use one model for a list, table and dropdown. The source is a writable signal co
 | `grid_view(columns, rows, selected_index)` | `table(rows, key).column_text(…).selected(selected_key)` |
 | `list_box(selected_index, labels)` | `list(rows, key).label(…).selected(selected_key)` |
 | `combo_box(selected_index, labels)` | `select(rows, key).label(…).selected(selected_key)` |
-| `SelectionSet` of indices | `signal(HashSet::<K>::new())` with `.multi_selection(…)` |
+| `SelectionSet` of indices | `signal(Vec::<K>::new())` with `.selected_many(…)` on `list` and `select`, or a `HashSet` with `.multi_selection(…)` on `table` |
 | `tree_view(selected_id, roots)` | [Typed trees and checkboxes](tree.md) |
 
 The legacy constructors remain available for applications with index-based selection and for editable combo boxes.
@@ -53,7 +53,7 @@ fn inventory(products: Signal<Vec<Product>>) -> impl View {
 - Choose immutable unique keys, such as a database ID. Duplicate keys panic with both source positions, even for filtered items. Display names may repeat.
 - A filter or a sort changes display order only. A filtered-out key remains selected, so clearing the filter restores its highlight. Removing a key from the source clears its selection. Reloading the source in a single update keeps matching keys.
 - Click a header to cycle through ascending, descending and original order. The default comparator orders numeric values before text and compares text case-insensitively. Use `.sort_by` after a column to compare actual model values. Drag a header divider to resize a column.
-- Use a `HashSet` signal with `.multi_selection` for Ctrl toggles and Shift ranges. Ranges follow the visible order. If you also bind `.selected`, it tracks the last addressed key.
+- On a table, use a `HashSet` signal with `.multi_selection` for Ctrl toggles and Shift ranges. Ranges follow the visible order. If you also bind `.selected`, it tracks the last addressed key.
 - Use `.label` and `.column_text` for borrowed strings. Use `.format_label` and `.column` for computed strings. A table's first column supplies its row name by default. Override the name with `.label`.
 
 ## Interactive cells
@@ -113,7 +113,7 @@ fn devices(rows: Signal<Vec<Device>>, picked: Signal<Vec<u64>>) -> impl View {
 ```
 
 - Keep `.label` next to `.item`: it is the row's accessible name and what typing searches.
-- `.selected` takes one key. `.selected_many` takes a `Vec` in the order chosen, and `.multi_selection` a `HashSet`.
+- `.selected` takes one key. `.selected_many` takes a `Vec` in the order chosen.
 - Up, Down, Page Up, Page Down, Home and End move the selection. Shift extends it, Ctrl moves without choosing, Space toggles, Ctrl+A selects all. Enter or a double click calls `.on_activate`. The menu key or Shift+F10 opens `.row_menu`.
 - Rows take the theme's row height, or the height of their view. `.row_height` sets it per item and is called for every item when the data changes.
 - `.group_by` headings stay at the top while their group scrolls.

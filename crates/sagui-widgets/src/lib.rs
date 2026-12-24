@@ -238,6 +238,7 @@ pub mod image;
 pub mod items;
 pub mod label;
 mod list;
+mod status;
 pub use list::{List, list};
 mod virtual_list;
 mod virtual_rows;
