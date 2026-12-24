@@ -287,7 +287,7 @@ pub(crate) enum ScrollAxis {
 }
 
 /// Reusable scrollbar state + hit-testing + painting shared by `ScrollViewer`,
-/// `List`, `Tree`, `Table`, `SyntaxViewer`, and `MultiLineTextBox`.
+/// `List`, `Tree`, `Table`, and the multi-line text boxes.
 ///
 /// The bar hugs the right edge (vertical) or bottom edge (horizontal) of the
 /// `track_bounds` passed to each call; the track length along the axis is also the
@@ -898,7 +898,10 @@ impl Widget for ScrollViewerWidget {
         let avail_h = if self.v_vis != ScrollBarVisibility::Disabled {
             f64::INFINITY
         } else {
-            self.fixed_height.unwrap_or(constraints.max.height)
+            match self.fixed_height {
+                Some(fh) => fh.min(constraints.max.height),
+                None => constraints.max.height,
+            }
         };
         let child_constraints = BoxConstraints::loose(Size::new(avail_w, avail_h));
         let old_content_size = self.content_size;

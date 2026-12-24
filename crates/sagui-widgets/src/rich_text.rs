@@ -777,6 +777,8 @@ struct MarkupTextBlockWidget {
     font_size: f64,
     layout_changed: bool,
     run_rects: Vec<(usize, Rect)>,
+    /// How far down each run is drawn to reach the shared baseline.
+    drops: Vec<f64>,
 }
 
 impl MarkupTextBlock {
@@ -803,6 +805,7 @@ impl View for MarkupTextBlock {
                     font_size: 0.0,
                     layout_changed: false,
                     run_rects: Vec::new(),
+                    drops: Vec::new(),
                 },
                 SmallVec::new(),
             )
@@ -846,6 +849,18 @@ impl Widget for MarkupTextBlockWidget {
         let mut used_w = 0.0_f64;
         self.run_rects.clear();
 
+        // Runs share the lowest baseline among their fonts.
+        let baselines: Vec<Option<f64>> = self
+            .runs
+            .iter()
+            .map(|run| cx.text_baseline(self.font_size, &run.font))
+            .collect();
+        let shared = baselines.iter().flatten().copied().fold(0.0, f64::max);
+        self.drops = baselines
+            .iter()
+            .map(|own| own.map_or(0.0, |own| shared - own))
+            .collect();
+
         for (idx, run) in self.runs.iter().enumerate() {
             let sz = cx.measure_text_styled(&run.text, self.font_size, &run.font);
             let lean = overhang(&run.font, self.font_size);
@@ -888,7 +903,14 @@ impl Widget for MarkupTextBlockWidget {
                     theme.colors.text
                 }
             });
-            cx.draw_text_styled(run.text.clone(), pos, self.font_size, run.font.clone(), col);
+            let drop = self.drops.get(idx).copied().unwrap_or(0.0);
+            cx.draw_text_styled(
+                run.text.clone(),
+                Point::new(pos.x, pos.y + drop),
+                self.font_size,
+                run.font.clone(),
+                col,
+            );
             if run.underline {
                 let uy = pos.y + self.font_size + 1.5;
                 cx.draw_line(

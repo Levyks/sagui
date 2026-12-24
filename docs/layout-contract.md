@@ -48,6 +48,12 @@ own additions where MewUI is silent (notably overflow diagnostics).
    `constraints.max` — a deliberate deviation from strict MewUI clamping, because
    scrolling and overflow diagnostics both depend on honest desired sizes.
 
+   Measuring and arranging use the same resolved size. A fixed or maximum size
+   wins over a minimum the parent asks for (a window, a flex share, a popup as wide
+   as its anchor), a `min_size` wins over both, and nothing is larger than the room
+   it is offered: a 412 DIP card in a 300 DIP column is laid out, and wraps its
+   text, at 300. Content that cannot shrink to that room is reported as overflow.
+
 5. **Overflow is visible in development, not silent.** The DevTools HUD shows an
    `overflow: N` line (red when nonzero): a count of visible arranged children whose
    bounds escape their parent's bounds in containers that don't clip them. Clipped

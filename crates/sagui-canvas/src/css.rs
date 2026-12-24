@@ -5,9 +5,6 @@ use sagui_core::geometry::{Point, Rect};
 use sagui_core::render::{PathOp, RenderCommand};
 use sagui_core::style::{FontFamily, FontWeight};
 
-/// The family name under which the application's own font bytes are registered.
-pub const APP_FONT: &str = "sagui-app";
-
 const SANS: &str = "system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif";
 const MONO: &str = "ui-monospace,Consolas,Menlo,\"DejaVu Sans Mono\",monospace";
 
@@ -17,11 +14,11 @@ fn quoted(name: &str) -> String {
 
 /// The family list that `FontFamily::System` stands for: the application's font
 /// bytes, else its chosen family, always backed by the system UI font.
-pub fn system_families(family: Option<&str>, has_bytes: bool) -> String {
-    match (has_bytes, family) {
-        (true, _) => format!("{},{SANS}", quoted(APP_FONT)),
-        (false, Some(name)) => format!("{},{SANS}", quoted(name)),
-        (false, None) => SANS.to_owned(),
+/// `app_font` is the family the application's bytes are registered under.
+pub fn system_families(family: Option<&str>, app_font: Option<&str>) -> String {
+    match app_font.or(family) {
+        Some(name) => format!("{},{SANS}", quoted(name)),
+        None => SANS.to_owned(),
     }
 }
 
@@ -133,9 +130,9 @@ mod tests {
 
     #[test]
     fn font_bytes_win_over_a_family_and_system_fonts_back_both() {
-        assert_eq!(system_families(None, false), SANS);
-        assert!(system_families(Some("Inter"), false).starts_with("\"Inter\",system-ui"));
-        assert!(system_families(Some("Inter"), true).starts_with("\"sagui-app\",system-ui"));
+        assert_eq!(system_families(None, None), SANS);
+        assert!(system_families(Some("Inter"), None).starts_with("\"Inter\",system-ui"));
+        assert!(system_families(Some("Inter"), Some("mine")).starts_with("\"mine\",system-ui"));
     }
 
     #[test]

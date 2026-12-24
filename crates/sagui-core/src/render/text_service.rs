@@ -325,6 +325,13 @@ impl TextMeasurer for SwashTextMeasurer {
     fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
         Self::measure_with(self.resolve(font), text, font_size)
     }
+
+    fn baseline(&self, font_size: f64, font: &FontSpec) -> Option<f64> {
+        let data = self.resolve(font)?;
+        Some(f64::from(
+            data.as_ref().metrics(&[]).scale(font_size as f32).ascent,
+        ))
+    }
 }
 
 /// Returns 7 row bitmasks (bits 4..0 = left..right) for printable ASCII `0x20..=0x7E`.

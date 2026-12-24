@@ -3,7 +3,23 @@
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 pub(crate) fn char_to_byte(s: &str, char_idx: usize) -> usize {
-    s.char_indices().nth(char_idx).map_or(s.len(), |(b, _)| b)
+    // Counting starts of chars a block at a time is many times faster than decoding them,
+    // which shows in a long document.
+    let is_start = |b: u8| (b as i8) >= -0x40;
+    let mut left = char_idx;
+    for (block, bytes) in s.as_bytes().chunks(64).enumerate() {
+        let starts = bytes.iter().filter(|&&b| is_start(b)).count();
+        if left < starts {
+            let at = bytes
+                .iter()
+                .enumerate()
+                .filter(|&(_, &b)| is_start(b))
+                .nth(left);
+            return block * 64 + at.map_or(0, |(i, _)| i);
+        }
+        left -= starts;
+    }
+    s.len()
 }
 
 fn char_count(s: &str) -> usize {

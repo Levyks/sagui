@@ -75,6 +75,16 @@ impl GdiTextMeasurer {
     }
 }
 
+impl GdiTextMeasurer {
+    fn family<'a>(&'a self, font: &'a FontSpec) -> &'a str {
+        match &font.family {
+            FontFamily::System => &self.default_family,
+            FontFamily::Monospace => "Consolas",
+            FontFamily::Named(n) => n.as_ref(),
+        }
+    }
+}
+
 impl TextMeasurer for GdiTextMeasurer {
     fn set_dpi_scale(&mut self, dpi_scale: f64) {
         if let Some(m) = &self.inner {
@@ -104,13 +114,14 @@ impl TextMeasurer for GdiTextMeasurer {
                 font_size * 1.25,
             );
         };
-        let family = match &font.family {
-            FontFamily::System => self.default_family.as_str(),
-            FontFamily::Monospace => "Consolas",
-            FontFamily::Named(n) => n.as_ref(),
-        };
-        let sz = m.measure_text_styled(text, font_size as f32, family, gdi_style(font));
+        let sz = m.measure_text_styled(text, font_size as f32, self.family(font), gdi_style(font));
         Size::new(sz.width as f64, sz.height as f64)
+    }
+
+    fn baseline(&self, font_size: f64, font: &FontSpec) -> Option<f64> {
+        let m = self.inner.as_ref()?;
+        m.baseline(font_size as f32, self.family(font), gdi_style(font))
+            .map(f64::from)
     }
 }
 

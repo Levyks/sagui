@@ -119,7 +119,7 @@ button("Flat").style(|style, _theme, _flags| ButtonStyle {
 `metrics` and the per-widget groups are filled together by the presets,
 `.radius` and `.density`. Editing one by hand does not change the other.
 
-The colours of highlighted code in `syntax_viewer` are not tokens. It has one
+The colours of highlighted code in `code_box` are not theme tokens. It has one
 fixed palette for light themes and one for dark themes.
 
 ## Text

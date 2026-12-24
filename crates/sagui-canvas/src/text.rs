@@ -65,7 +65,7 @@ fn with_text<R>(f: impl FnOnce(&mut Text) -> Option<R>) -> Option<R> {
         if text.is_none() {
             *text = Some(Text {
                 context: context_of(&new_canvas()?)?,
-                system: css::system_families(None, false),
+                system: css::system_families(None, None),
                 faces: Vec::new(),
                 generation: generation(),
             });
@@ -148,13 +148,12 @@ pub struct CanvasTextMeasurer(());
 
 impl CanvasTextMeasurer {
     /// `family` replaces the system UI font, and `font_bytes` (TTF, OTF or WOFF)
-    /// replaces both. The bytes may load in the background: the renderer shows only
+    /// replaces both. The bytes serve every weight: a variable font varies, and a
+    /// single static face is drawn as it is, so semibold and bold look like it. The bytes may load in the background: the renderer shows only
     /// the window colour until they are ready. The choice is shared by the whole page.
     pub fn new(family: Option<&str>, font_bytes: Option<&[u8]>) -> Self {
-        if let Some(bytes) = font_bytes {
-            crate::renderer::load_font(bytes);
-        }
-        let system = css::system_families(family, font_bytes.is_some());
+        let app_font = font_bytes.map(crate::renderer::load_font);
+        let system = css::system_families(family, app_font.as_deref());
         with_text(|text| {
             if text.system != system {
                 text.system = system;
@@ -173,5 +172,14 @@ impl TextMeasurer for CanvasTextMeasurer {
 
     fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
         measure(text, font_size, font)
+    }
+
+    fn baseline(&self, font_size: f64, font: &FontSpec) -> Option<f64> {
+        let FontSpec {
+            family,
+            weight,
+            italic,
+        } = font;
+        with_face(family, *weight, *italic, font_size, |_, face| face.ascent)
     }
 }

@@ -13,9 +13,9 @@ use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
     CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateRectRgn, DIB_RGB_COLORS, DT_LEFT,
     DT_NOCLIP, DT_NOPREFIX, DT_SINGLELINE, DT_TOP, DeleteDC, DeleteObject, DrawTextW, FF_SWISS,
-    FW_BOLD, FW_SEMIBOLD, GdiFlush, GetDC, GetTextExtentPoint32W, GetTextFaceW, HBITMAP, HDC,
-    HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, RGBQUAD, ReleaseDC, SRCCOPY, SelectClipRgn, SelectObject,
-    SetBkMode, SetTextColor, TRANSPARENT,
+    FW_BOLD, FW_SEMIBOLD, GdiFlush, GetDC, GetTextExtentPoint32W, GetTextFaceW, GetTextMetricsW,
+    HBITMAP, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, RGBQUAD, ReleaseDC, SRCCOPY, SelectClipRgn,
+    SelectObject, SetBkMode, SetTextColor, TEXTMETRICW, TRANSPARENT,
 };
 use windows_sys::Win32::Graphics::GdiPlus::{
     CombineModeReplace, CompositingModeSourceCopy, CompositingModeSourceOver, FillModeAlternate,
@@ -905,6 +905,28 @@ impl GdiTextMeasurer {
             SelectObject(self.mem_dc, old);
         }
         SizeF::new(sz.cx as f32 / scale, sz.cy as f32 / scale)
+    }
+
+    /// The ascent of the font [`measure_text_styled`](Self::measure_text_styled)
+    /// selects: from the top of a line to its baseline.
+    pub fn baseline(&self, font_size: f32, family: &str, weight: u16) -> Option<f32> {
+        let scale = self.dpi_scale.get();
+        let px = (font_size * scale).round().max(1.0) as i32;
+        let font = {
+            let mut cache = self.font_cache.borrow_mut();
+            bound_font_cache(&mut cache);
+            *cache
+                .entry((family.to_owned(), px, weight))
+                .or_insert_with(|| resolve_gdi_font(self.mem_dc, family, px, weight))
+        };
+        let mut metrics = unsafe { std::mem::zeroed::<TEXTMETRICW>() };
+        let found = unsafe {
+            let old = SelectObject(self.mem_dc, font);
+            let found = GetTextMetricsW(self.mem_dc, &mut metrics);
+            SelectObject(self.mem_dc, old);
+            found
+        };
+        (found != 0).then(|| metrics.tmAscent as f32 / scale)
     }
 }
 
