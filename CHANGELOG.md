@@ -11,7 +11,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - `list` and `tree`: groups that close, check boxes, search, several selected rows, rows of different heights, connector lines, and drag to reorder with a keyboard equivalent.
 - `text_input(..).suggestions(..)`, `date_range_picker`, `time_input`, `range_slider`, `segmented`, `radio_group`, `badge`, `breadcrumbs`, `empty_state`, `skeleton`, `virtual_list`, `virtual_grid`, `form_field` and `command_palette`.
 - Drag and drop between views, and files dropped on a view with `drop_zone`.
-- `code_box` for code, JSON and XML, with highlighting, line numbers and a read-only form. Languages are values such as `syntax::JSON`, and you can define your own.
+- `code_box` for code, JSON and XML, with highlighting, line numbers and a read-only form. Languages are values such as `syntax::JSON`, and you can define your own. Enter keeps the indentation, Tab and Shift+Tab indent, and Escape then Tab leaves the box.
 - `text_handle` reads and sets the selection of a text box, inserts, replaces, scrolls and undoes. Undo stores changes instead of copies, and typing in long texts is many times faster.
 - Tabs move between strips connected with `tab_link` and `.linked`, by dragging or with Ctrl+Alt+PageUp and PageDown.
 - Italic text: `.italic()` on labels, text blocks and markup runs, in every renderer.
