@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 42/126 tasks. 0.4.1: 16/16, 0.5.0: 26/110 |
+| Progress | 44/126 tasks. 0.4.1: 16/16, 0.5.0: 28/110 |
 | Next action | In parallel worktrees `.claude/worktrees/w-*`: controls (V01 V02 V08 I10-I12), inputs (V03 I01-I03 I05 I06 I13 I14), surfaces (V04 V06 V07 V09 V11 M06), table (T01-T18), tree (L01-L04), list (L05-L07). Then select (O), dates (I07-I09), drag and drop (M01-M04), V12, M05, M07-M09, E |
-| Last verified task | D05 |
+| Last verified task | L07 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -45,6 +45,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24 / 0.5.0 | N02 N03 N04 N06 N07 N08 N09 | style/theme.rs, style/source_tests.rs, docs/theming.md. The contrast sweep covers both presets, both modes, 10 named and 200+ custom accents, and was seen failing with a broken derivation. Full gallery repaint unchanged: 12.7/6.5/10.8 µs before, 12.5/6.7/10.5 µs after. | N05: widgets still hold literal sizes. Following the Windows accent colour (optional in N04) not done. |
 | 2026-12-24 / 0.5.0 | V10 | crates/sagui-icons, 165 Lucide icons, 10 KB of data, optional feature. All 165 byte patterns searched in release binaries: only the icons used are present. Checked by eye at 100, 125, 150 and 200% (software). | GDI, Direct2D and wgpu pictures: E01. sagui-icons joins the publish order after sagui-core. |
 | 2026-12-24 / 0.5.0 | C08 D01 D02 D03 D04 D05 | crates/sagui-widgets/src/engine with 26 tests, driver_tests, hidden_windows. 100,000 rows, release: one changed item in a sorted view 8.6 ms (0.4 table 374 ms), re-sort 14 ms (217 ms), filter 2 ms (6 ms), select ~0. Two bugs found by its own tests and fixed. | Rough size of the engine is 100 KB before the old table code goes. Watch it as widgets move over. |
+| 2026-12-24 / 0.5.0 | L05 L07 | virtual_rows.rs, list.rs, virtual_list.rs, tests/list.rs (17 tests). 100,000 custom rows build only what is in sight and an idle list does no work. Pictures checked in both modes. | L06: tables and trees. V05: table and tree rows. C09: table and tree. |
 
 ## Decisions already made
 
@@ -327,9 +328,9 @@ table(orders, |o| o.id)
 - [ ] **L02** Let the application supply check states, including mixed, when it controls the rules.
 - [ ] **L03** Add `.on_activate(key)`, and an option for a click on the label to toggle the check.
 - [ ] **L04** Choose what happens to the scroll position when the source is replaced: keep it for live updates or go to the top for a new search. Add multiple selection.
-- [ ] **L05** Give `list` rows of different heights, sticky groups and separators.
+- [x] **L05** Give `list` rows of different heights, sticky groups and separators.
 - [ ] **L06** Use the shared remote loading, empty and error states from D02 in lists and trees.
-- [ ] **L07** Offer the virtual scrolling engine publicly, for vertical, horizontal and grid layouts of any view. Today `for_each` builds every item, however many there are.
+- [x] **L07** Offer the virtual scrolling engine publicly, for vertical, horizontal and grid layouts of any view. Today `for_each` builds every item, however many there are.
 
 ### Drag, drop and commands
 
