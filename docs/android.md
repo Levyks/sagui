@@ -44,7 +44,7 @@ pub fn run() {
 
 `android_main!` names the function that Android calls, once per process. `App::run` returns at once there, so do nothing after it that must wait for the window. On the desktop the macro does nothing, and `main` calls `run`.
 
-Enable the `android` feature of sagui next to `winit` and a desktop renderer. Each is ignored on the other's systems. Use `Density::Touch` in the theme for finger-sized controls, and [`responsive`](theming.md) for narrow windows.
+Enable the `android` feature of sagui next to `winit` and a desktop renderer. Each is ignored on the other's systems. Use `Density::Touch` in the theme for finger-sized controls, and [`responsive`](../crates/sagui/docs/theming.md) for narrow windows.
 
 ## What the host does
 

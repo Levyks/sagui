@@ -126,10 +126,15 @@ impl Fonts for SystemFonts {
             (None, true) => "monospace",
             (None, false) => self.family.as_deref().unwrap_or("sans-serif"),
         };
+        // handles every FontWeight
         let weight = match font.weight {
             FontWeight::Normal => 400,
             FontWeight::Semibold => 600,
             FontWeight::Bold => 700,
+            _ => {
+                debug_assert!(false, "a new FontWeight is not handled here");
+                400
+            }
         };
         java(|env, class| {
             let family = env.new_string(family)?;
