@@ -754,8 +754,10 @@ impl Widget for TabControlWidget {
             .min(constraints.max.width * 0.4);
         let mut total = widths.sum::<f64>() + look.space * self.headers.len() as f64;
         // A strip that takes tabs stays a place to drop one when it has none.
-        if self.headers.is_empty() && self.reorder.as_ref().is_some_and(|r| r.keeps_room()) {
+        let mut rows = self.headers.len();
+        if rows == 0 && self.reorder.as_ref().is_some_and(|r| r.keeps_room()) {
             total = look.side;
+            rows = 1;
         }
         let horizontal = !self.vertical();
         let space = if horizontal {
@@ -779,7 +781,7 @@ impl Widget for TabControlWidget {
                 page.height + look.strip,
             )
         } else {
-            let tall = self.headers.len() as f64 * (look.row + look.space) + look.space * 2.0;
+            let tall = rows as f64 * (look.row + look.space) + look.space * 2.0;
             Size::new(page.width + side, page.height.max(tall))
         })
     }

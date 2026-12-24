@@ -42,7 +42,7 @@ fn strip(
     link: &TabLink<String, u32>,
     setup: Setup,
     reorders: Rc<RefCell<usize>>,
-) -> impl View + use<> {
+) -> sagui::widgets::TabControl {
     let (id, names, selected) = group;
     let tabs = tab_control(selected, move || {
         names
@@ -576,6 +576,24 @@ fn strips_that_are_built_again_still_take_focus_and_selection() {
     let tree = ui.accessibility_tree();
     let focused = tree.nodes.iter().find(|(id, _)| *id == tree.focus);
     assert_eq!(focused.and_then(|(_, n)| n.label()), Some("One"));
+}
+
+#[test]
+fn an_empty_side_strip_keeps_a_row_to_drop_on() {
+    let groups = [group(10, &["One", "Two"]), group(20, &[])];
+    let moves = Moves::default();
+    let link = link_to(&groups, moves.clone(), false);
+    let reorders = Rc::new(RefCell::new(0));
+    let make = |g| {
+        strip(g, &link, Setup::default(), reorders.clone())
+            .placement(TabPlacement::Left)
+            .width(300.0)
+    };
+    let view = row![make(groups[0]), make(groups[1])];
+    let mut ui = TestHarness::new(view).with_size(600.0, 300.0);
+    let from = ui.by_role(Role::Tab).name("One").center();
+    ui.drag(from, Point::new(350.0, from.y));
+    assert_eq!(*moves.borrow(), [went("One", 10, 20, None)]);
 }
 
 /// A group splits when a tab is dropped on the right edge of a page.
