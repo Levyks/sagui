@@ -1,8 +1,12 @@
 //! Shared portable font resolution and logical advances for software and wgpu.
 //! Draws one mapped glyph per Unicode scalar, without complex-script shaping.
+//! A character that the chosen face lacks is taken from a system file.
 use super::{FontFamily, FontSpec, FontWeight, Size, TextMeasurer};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use swash::FontRef;
+
+mod fallback;
 
 /// Lightweight handle to raw TTF/OTF font bytes (parsed lazily on demand by `swash`).
 #[derive(Clone)]
@@ -23,8 +27,9 @@ struct ItalicFace {
 pub const ITALIC_SKEW_DEGREES: f32 = 12.0;
 
 impl FontData {
-    /// Return glyph IDs and logical advances with identical mapping for
-    /// measuring, software glyphs and GPU quads, without building a glyph Vec.
+    /// Glyph IDs and logical advances of `text` in this face alone, without
+    /// building a glyph Vec. [`SwashTextMeasurer::glyphs`] also takes the
+    /// characters this face lacks from other files.
     pub fn glyphs<'a>(&'a self, text: &'a str, size: f64) -> impl Iterator<Item = (u16, f64)> + 'a {
         let font = self.as_ref();
         let cmap = font.charmap();
@@ -279,6 +284,34 @@ fn load_monospace_bold_system_font() -> Option<FontData> {
     None
 }
 
+/// One character of a run: the face that draws it and how.
+#[derive(Clone, Copy)]
+pub struct Glyph<'a> {
+    pub face: &'a FontData,
+    pub id: u16,
+    /// Logical advance. Thickening and slanting do not change it.
+    pub advance: f64,
+    /// Italic is asked of an upright face, so slant the outline.
+    pub slant: bool,
+    /// Bold is asked of a face with no bold: 1 for Semibold, 2 for Bold.
+    pub thicken: u8,
+}
+
+impl Glyph<'_> {
+    /// How much to embolden the outline drawn `px` pixels high.
+    pub fn strength(&self, px: f32) -> f32 {
+        px * [0.0, 1.0 / 48.0, 1.0 / 32.0][usize::from(self.thicken.min(2))]
+    }
+
+    /// The size to key a glyph cache with, which also tells apart the ways the
+    /// same glyph is drawn.
+    pub fn cache_size(&self, px: f32) -> u16 {
+        // Sizes stop at 512, which leaves the top bits free.
+        let size = px.round().clamp(1.0, 512.0) as u16;
+        size | (u16::from(self.slant) << 15) | (u16::from(self.thicken) << 13)
+    }
+}
+
 /// `TextMeasurer` backed by `swash` (lazy per-glyph metrics, no eager whole-font expansion).
 #[derive(Clone)]
 pub struct SwashTextMeasurer {
@@ -292,6 +325,11 @@ pub struct SwashTextMeasurer {
     bold: std::sync::Arc<std::sync::OnceLock<Option<FontData>>>,
     /// Lazily loaded system semibold font; `Some(None)` = draw bold instead.
     semibold: std::sync::Arc<std::sync::OnceLock<Option<FontData>>>,
+    /// Which Han forms the language wants. Shared by the clones, so that the
+    /// renderer draws what its measurer measured.
+    language: Arc<AtomicU8>,
+    /// Whether to look in other files. A pinned face is the only one.
+    fallback: bool,
 }
 
 impl SwashTextMeasurer {
@@ -302,12 +340,15 @@ impl SwashTextMeasurer {
             mono_bold: Default::default(),
             bold: Default::default(),
             semibold: Default::default(),
+            language: Arc::new(AtomicU8::new(fallback::OTHER)),
+            fallback: true,
         }
     }
 
     /// Use only the supplied face for every text style, including in CI.
     pub fn pinned(font: FontData) -> Self {
-        let service = Self::new(Some(font.clone()));
+        let mut service = Self::new(Some(font.clone()));
+        service.fallback = false;
         let _ = service.bold.set(Some(font.clone()));
         let _ = service.semibold.set(Some(font.clone()));
         let _ = service.mono.set(Some(font.clone()));
@@ -344,17 +385,81 @@ impl SwashTextMeasurer {
         })
     }
 
-    fn measure_with(font: Option<&FontData>, text: &str, font_size: f64) -> Size {
-        let Some(font_data) = font else {
+    /// The glyphs of `text` in `face`, as [`resolve`](Self::resolve) gave it for
+    /// `spec`. Measuring and drawing both go through here, so both take a
+    /// missing character from the same file. Joiners, variation selectors and
+    /// other characters that are never shown yield nothing.
+    pub fn glyphs<'a>(
+        &'a self,
+        spec: &'a FontSpec,
+        face: &'a FontData,
+        text: &'a str,
+        size: f64,
+    ) -> impl Iterator<Item = Glyph<'a>> {
+        let font = face.as_ref();
+        let cmap = font.charmap();
+        let metrics = font.glyph_metrics(&[]).scale(size as f32);
+        let slant = spec.italic && !face.is_italic();
+        let weight = match spec.weight {
+            FontWeight::Normal => 0,
+            FontWeight::Semibold => 1,
+            FontWeight::Bold => 2,
+        };
+        // A monospace family with no bold file, as Menlo is here.
+        let thicken = if weight > 0
+            && self.fallback
+            && spec.family == FontFamily::Monospace
+            && font.attributes().weight().0 < 600
+        {
+            weight
+        } else {
+            0
+        };
+        let language = self.language.load(Ordering::Relaxed);
+        text.chars()
+            .filter(|&ch| ch < '\u{AD}' || !fallback::is_ignorable(ch))
+            .map(move |ch| {
+                let id = cmap.map(ch);
+                if id == 0
+                    && self.fallback
+                    && !ch.is_control()
+                    && let Some(found) = fallback::find(ch, language)
+                {
+                    let other = found.face.as_ref();
+                    let advance = other
+                        .glyph_metrics(&[])
+                        .scale(size as f32)
+                        .advance_width(found.glyph);
+                    return Glyph {
+                        face: found.face,
+                        id: found.glyph,
+                        advance: f64::from(advance),
+                        slant: spec.italic,
+                        thicken: if found.pictorial { 0 } else { weight },
+                    };
+                }
+                Glyph {
+                    face,
+                    id,
+                    advance: f64::from(metrics.advance_width(id)),
+                    slant,
+                    thicken,
+                }
+            })
+    }
+
+    fn measure_with(&self, spec: &FontSpec, text: &str, font_size: f64) -> Size {
+        let Some(font_data) = self.resolve(spec) else {
             let char_count = text.chars().count() as f64;
             return Size::new(char_count * char_advance(font_size), font_size * 1.25);
         };
 
         let px = font_size as f32;
         let metrics = font_data.as_ref().metrics(&[]).scale(px);
-        let width = font_data
-            .glyphs(text, font_size)
-            .map(|(_, advance)| advance)
+        // The line keeps the chosen face's height, whatever it borrows.
+        let width = self
+            .glyphs(spec, font_data, text, font_size)
+            .map(|glyph| glyph.advance)
             .sum();
         let line_height = (metrics.ascent + metrics.descent + metrics.leading).max(px * 1.2);
         Size::new(width, line_height as f64)
@@ -362,12 +467,17 @@ impl SwashTextMeasurer {
 }
 
 impl TextMeasurer for SwashTextMeasurer {
+    fn set_language_tag(&mut self, language_tag: Option<&str>) {
+        let language = fallback::language(language_tag);
+        self.language.store(language, Ordering::Relaxed);
+    }
+
     fn measure_text(&self, text: &str, font_size: f64) -> Size {
-        Self::measure_with(self.font.as_ref(), text, font_size)
+        self.measure_with(&FontSpec::default(), text, font_size)
     }
 
     fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
-        Self::measure_with(self.resolve(font), text, font_size)
+        self.measure_with(font, text, font_size)
     }
 
     fn baseline(&self, font_size: f64, font: &FontSpec) -> Option<f64> {
@@ -507,8 +617,9 @@ fn long_and_localized_runs_match_their_logical_advances() {
             let expected = service
                 .resolve(&spec)
                 .map(|font| {
-                    font.glyphs(&text, 13.5)
-                        .map(|(_, advance)| advance)
+                    service
+                        .glyphs(&spec, font, &text, 13.5)
+                        .map(|glyph| glyph.advance)
                         .sum::<f64>()
                 })
                 .unwrap_or_else(|| char_advance(13.5) * text.chars().count() as f64);

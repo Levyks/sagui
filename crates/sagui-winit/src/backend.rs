@@ -306,12 +306,19 @@ impl WindowRenderer {
     }
 
     pub(crate) fn set_language_tag(&mut self, language_tag: Option<&str>) {
-        #[cfg(all(feature = "d2d", windows))]
         match self {
+            #[cfg(all(feature = "d2d", windows))]
             Self::Direct2D { renderer } => {
                 renderer.set_language_tag(language_tag.unwrap_or("en-US"));
             }
-            #[cfg(any(feature = "sw", feature = "gdi", feature = "wgpu"))]
+            #[cfg(feature = "sw")]
+            Self::Software { renderer, .. } => renderer.set_language_tag(language_tag),
+            #[cfg(feature = "wgpu")]
+            Self::Wgpu {
+                renderer: Some(renderer),
+                ..
+            } => renderer.set_language_tag(language_tag),
+            #[allow(unreachable_patterns)]
             _ => {}
         }
         let _ = language_tag;
