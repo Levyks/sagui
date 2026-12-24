@@ -99,6 +99,18 @@ impl Configure {
 }
 
 impl Plugin for Configure {
+    #[cfg(feature = "a11y")]
+    fn semantics(&self, table: &Inner, nodes: &mut Vec<sagui_core::tree::SemanticChild>) {
+        use crate::reorder::actions::{LEFT, RIGHT, offer};
+        for child in nodes {
+            let column = child.key.strip_prefix("h:").and_then(|c| c.parse().ok());
+            if column.is_some_and(|column| Self::movable(table, column)) {
+                offer(&mut child.node, LEFT, &table.core.words.move_left);
+                offer(&mut child.node, RIGHT, &table.core.words.move_right);
+            }
+        }
+    }
+
     fn sync(&mut self, table: &mut Inner) {
         let state = table.core.state;
         let hidden = state.hidden();

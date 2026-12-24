@@ -1,5 +1,5 @@
 use sagui_core::color::Color;
-use sagui_core::event::{Event, MouseButton, Propagation};
+use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{FxHashSet, RwSignal, signal, track_reads};
@@ -663,6 +663,46 @@ impl<C: View> View for ScrollViewer<C> {
 }
 
 impl ScrollViewerWidget {
+    /// Moves to `next`, as the user's doing. `false` if that is where it is.
+    fn scroll_by_user(&mut self, cx: &mut Cx<'_>, next: Point) -> bool {
+        let next = self.clamped(next);
+        if (next.x - self.offset.x).abs() < 0.01 && (next.y - self.offset.y).abs() < 0.01 {
+            return false;
+        }
+        self.offset = next;
+        self.link
+            .user_scrolled(self.snapped(self.offset), self.end());
+        cx.request_paint();
+        cx.request_layout();
+        true
+    }
+
+    fn scroll_by_key(&mut self, cx: &mut Cx<'_>, key: Key) -> bool {
+        let step = self.scroll_step;
+        let max = self.max_offset();
+        // A page keeps a line of what was there.
+        let page = (self.viewport_size.height - step).max(step);
+        let Point { x, y } = self.offset;
+        // Home, End and the pages go along the only way there is.
+        let across = max.y <= 0.0;
+        let next = match key {
+            Key::Up => Point::new(x, y - step),
+            Key::Down => Point::new(x, y + step),
+            Key::Left => Point::new(x - step, y),
+            Key::Right => Point::new(x + step, y),
+            Key::PageUp if across => Point::new(x - self.viewport_size.width + step, y),
+            Key::PageDown if across => Point::new(x + self.viewport_size.width - step, y),
+            Key::PageUp => Point::new(x, y - page),
+            Key::PageDown => Point::new(x, y + page),
+            Key::Home if across => Point::new(0.0, y),
+            Key::End if across => Point::new(max.x, y),
+            Key::Home => Point::new(x, 0.0),
+            Key::End => Point::new(x, max.y),
+            _ => return false,
+        };
+        self.scroll_by_user(cx, next)
+    }
+
     fn max_offset(&self) -> Point {
         let max = |vis, content: f64, viewport: f64| {
             if vis == ScrollBarVisibility::Disabled {
@@ -782,15 +822,60 @@ impl Widget for ScrollViewerWidget {
         Some(sagui_core::tree::ChildClip::rect(bounds))
     }
 
+    fn focus_to_scroll(&self) -> bool {
+        let max = self.max_offset();
+        max.x > 0.5 || max.y > 0.5
+    }
+
     #[cfg(feature = "a11y")]
     fn accessibility(
         &self,
         _bounds: Rect,
         _state: NodeFlags,
     ) -> Option<sagui_core::accesskit::Node> {
-        Some(sagui_core::accesskit::Node::new(
-            sagui_core::accesskit::Role::ScrollView,
-        ))
+        use sagui_core::accesskit::{Action, Node, Role};
+        let mut node = Node::new(Role::ScrollView);
+        let (at, max) = (self.offset, self.max_offset());
+        if max.x > 0.5 {
+            node.set_scroll_x(at.x);
+            node.set_scroll_x_min(0.0);
+            node.set_scroll_x_max(max.x);
+        }
+        if max.y > 0.5 {
+            node.set_scroll_y(at.y);
+            node.set_scroll_y_min(0.0);
+            node.set_scroll_y_max(max.y);
+        }
+        for (action, can) in [
+            (Action::ScrollUp, at.y > 0.5),
+            (Action::ScrollDown, at.y < max.y - 0.5),
+            (Action::ScrollLeft, at.x > 0.5),
+            (Action::ScrollRight, at.x < max.x - 0.5),
+        ] {
+            if can {
+                node.add_action(action);
+            }
+        }
+        Some(node)
+    }
+
+    #[cfg(feature = "a11y")]
+    fn on_accessibility_action(
+        &mut self,
+        cx: &mut Cx<'_>,
+        req: &sagui_core::accesskit::ActionRequest,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) {
+        use sagui_core::accesskit::Action;
+        let key = match req.action {
+            Action::ScrollUp => Key::PageUp,
+            Action::ScrollDown => Key::PageDown,
+            Action::ScrollLeft => Key::Left,
+            Action::ScrollRight => Key::Right,
+            _ => return,
+        };
+        self.scroll_by_key(cx, key);
     }
 
     fn measure(
@@ -880,7 +965,14 @@ impl Widget for ScrollViewerWidget {
         }
     }
 
-    fn paint_overlay(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
+    fn paint_overlay(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
+        if state.contains(NodeFlags::FOCUS_VISIBLE) {
+            // Inside its own edge: around it may be clipped away.
+            let theme = cx.theme();
+            let width = f64::from(theme.button.focus_width);
+            let radius = theme.floating.row_radius;
+            crate::chrome::focus_ring(cx, bounds.inset(-width), radius);
+        }
         let [v, h] = self.tracks(bounds);
         if let Some((track, content)) = v {
             self.scrollbar.paint(cx, track, self.offset.y, content);
@@ -899,8 +991,16 @@ impl Widget for ScrollViewerWidget {
         cx: &mut Cx<'_>,
         event: &Event,
         bounds: Rect,
-        _state: NodeFlags,
+        state: NodeFlags,
     ) -> Propagation {
+        // Keys that nothing inside had a use for.
+        if let Event::KeyDown { key, modifiers } = *event
+            && modifiers.is_empty()
+            && !state.contains(NodeFlags::DISABLED)
+            && self.scroll_by_key(cx, key)
+        {
+            return Propagation::Stop;
+        }
         // Near an edge of a drag: move toward it, leaving the bars out of the viewport.
         let viewport = Rect::from_origin_size(bounds.origin(), self.viewport_size);
         if let Some(next) = event.drag_scroll(viewport, self.offset, self.max_offset()) {

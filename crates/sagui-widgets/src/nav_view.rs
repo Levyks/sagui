@@ -768,6 +768,7 @@ impl Widget for NavigationViewWidget {
         pane.set_label(self.toggle_name.clone());
         pane.set_expanded(!self.collapsed);
         pane.add_action(Action::Click);
+        pane.add_action(Action::Focus);
         let rect = self.toggle_rect(bounds);
         let mut pane = sagui_core::tree::SemanticChild::new(TOGGLE_KEY, rect, pane);
         pane.current = self.active.is_none();
@@ -780,6 +781,7 @@ impl Widget for NavigationViewWidget {
             node.set_selected(i == self.cached_selected);
             if self.enabled[i] {
                 node.add_action(Action::Click);
+                node.add_action(Action::Focus);
             } else {
                 node.set_disabled();
             }
@@ -799,12 +801,19 @@ impl Widget for NavigationViewWidget {
         key: &str,
         action: sagui_core::accesskit::Action,
     ) {
-        if action != sagui_core::accesskit::Action::Click {
+        use sagui_core::accesskit::Action;
+        let item = self.items.iter().position(|item| item.key == key);
+        if action == Action::Focus {
+            self.active = item;
+            cx.request_paint();
+            return;
+        }
+        if action != Action::Click {
             return;
         }
         if key == TOGGLE_KEY {
             self.toggle(cx);
-        } else if let Some(i) = self.items.iter().position(|item| item.key == key) {
+        } else if let Some(i) = item {
             self.select(cx, i);
         }
     }

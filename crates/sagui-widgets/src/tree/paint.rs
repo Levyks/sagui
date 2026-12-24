@@ -408,6 +408,9 @@ impl TreeWidget {
                         CheckState::Unchecked => Toggled::False,
                     });
                 }
+                if let Some(reorder) = &self.reorder {
+                    reorder.offer(self, &mut node);
+                }
                 let mut child = SemanticChild::new(e.identity.to_string(), parts.row, node);
                 child.current = r.current;
                 child.parent = parent;

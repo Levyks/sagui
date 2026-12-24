@@ -152,6 +152,11 @@ pub(crate) struct RowDrag<K> {
 }
 
 impl<K: Clone + Eq + Hash + 'static> RowDrag<K> {
+    #[cfg(feature = "a11y")]
+    pub(crate) fn offer(&self, node: &mut sagui_core::accesskit::Node, levels: bool) {
+        self.words.offer(node, levels);
+    }
+
     pub fn new(report: Rc<dyn Fn(Reorder<K>)>) -> Self {
         Self {
             owner: Rc::new(()),
