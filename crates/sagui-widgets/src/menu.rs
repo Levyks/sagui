@@ -13,7 +13,7 @@ use sagui_core::style::Theme;
 use sagui_core::timer::{Debounced, debounce};
 use sagui_core::tree::{Cx, NodeFlags, PopupHandle, Side, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::{SmallVec, smallvec};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
@@ -1218,6 +1218,8 @@ struct MenuBarWidget {
     hovered: Option<usize>,
     /// The menu the keyboard is on.
     active: usize,
+    /// The menu last opened, and whether it still is.
+    shown: Option<(PopupHandle, Rc<Cell<bool>>)>,
 }
 
 impl MenuBar {
@@ -1237,6 +1239,7 @@ impl View for MenuBar {
                     signature: Vec::new(),
                     hovered: None,
                     active: 0,
+                    shown: None,
                 },
                 SmallVec::new(),
             )
@@ -1246,11 +1249,21 @@ impl View for MenuBar {
 }
 
 impl MenuBarWidget {
-    fn open(&self, cx: &mut Cx<'_>, index: usize) {
+    fn open(&mut self, cx: &mut Cx<'_>, index: usize) {
+        if let Some((menu, _)) = self.shown.take() {
+            cx.close_popup_of(menu);
+        }
         if let Some(&rect) = self.item_rects.get(index) {
-            cx.popup(popup_menu(self.menus[index].1.clone()))
+            let open = Rc::new(Cell::new(true));
+            let closed = open.clone();
+            // Depth 0: Left is the bar's, it has no menu to go back to.
+            let view = popup_menu(self.menus[index].1.clone()).overlay_depth(0);
+            let menu = cx
+                .popup(view)
                 .anchor(rect)
+                .on_close(move |_| closed.set(false))
                 .open();
+            self.shown = Some((menu, open));
         }
     }
 }
@@ -1406,9 +1419,16 @@ impl Widget for MenuBarWidget {
                 if count == 0 {
                     return Propagation::Continue;
                 }
+                // With a menu open, moving along the bar opens the next one.
+                let open = self.shown.as_ref().is_some_and(|(_, open)| open.get());
                 match key {
-                    Key::Left => self.active = (self.active + count - 1) % count,
-                    Key::Right => self.active = (self.active + 1) % count,
+                    Key::Left | Key::Right => {
+                        let step = if key == Key::Left { count - 1 } else { 1 };
+                        self.active = (self.active + step) % count;
+                        if open {
+                            self.open(cx, self.active);
+                        }
+                    }
                     Key::Home => self.active = 0,
                     Key::End => self.active = count - 1,
                     Key::Enter | Key::Space | Key::Down => self.open(cx, self.active),

@@ -264,3 +264,55 @@ fn keys_go_to_an_open_menu_and_not_to_the_field() {
     assert_eq!(value.get(), "abc");
     assert_eq!(ui.focused(), field);
 }
+
+#[test]
+fn left_and_right_move_between_menus_while_a_field_is_focused() {
+    let value = signal(String::new());
+    let picked = signal(Vec::new());
+    let menu = move |title: &'static str, item: &'static str| {
+        let run = move |_: &mut Cx<'_>| picked.update(|p| p.push(item));
+        (title, vec![MenuItem::action(item, run)])
+    };
+    let mut ui = app(move || {
+        col![
+            text_input(value).label("Email"),
+            menu_bar(vec![menu("File", "Open"), menu("Edit", "Cut")]),
+        ]
+    });
+    ui.input("Email").click();
+    ui.type_text("ab");
+    let field = ui.focused();
+    press_text(&mut ui, "File");
+    for (key, shown, hidden) in [(Key::Right, "Cut", "Open"), (Key::Left, "Open", "Cut")] {
+        ui.press_key(key, Modifiers::empty());
+        let texts = ui.drawn_texts();
+        assert!(
+            texts.contains(&shown) && !texts.contains(&hidden),
+            "{texts:?}"
+        );
+    }
+    ui.press_key(Key::Right, Modifiers::empty());
+    ui.press_key(Key::Down, Modifiers::empty());
+    ui.press_key(Key::Enter, Modifiers::empty());
+    assert_eq!(picked.get(), ["Cut"]);
+    assert_eq!((value.get().as_str(), ui.focused()), ("ab", field));
+}
+
+#[test]
+fn keys_stay_with_the_menu_bar_from_inside_a_submenu() {
+    let value = signal(String::new());
+    let mut ui = app(move || {
+        let more = MenuItem::submenu("More", vec![MenuItem::action("Deep", |_| {})]);
+        col![
+            text_input(value).label("Email"),
+            menu_bar(vec![("File", vec![more])]),
+        ]
+    });
+    ui.input("Email").click();
+    press_text(&mut ui, "File");
+    ui.press_key(Key::Down, Modifiers::empty());
+    ui.press_key(Key::Right, Modifiers::empty());
+    assert!(ui.drawn_texts().contains(&"Deep"));
+    ui.type_text("q");
+    assert_eq!(value.get(), "");
+}

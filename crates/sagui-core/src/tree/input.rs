@@ -356,9 +356,12 @@ impl UiTree {
     /// opened it left the focus elsewhere, where the keys must not end up.
     fn menu_owner(&self) -> Option<NodeId> {
         let focused = self.focused?;
-        let owner = self.popup_owner_without_focus()?;
-        (self.focus_keeper(owner).is_some() && !self.is_descendant_of(focused, owner))
-            .then_some(owner)
+        let mut owner = self.popup_owner_without_focus()?;
+        // Past the menus of submenus, to what opened the first of them.
+        while self.focus_keeper(owner).is_none() {
+            owner = self.opener_of_popup_around(owner)?;
+        }
+        (!self.is_descendant_of(focused, owner)).then_some(owner)
     }
 
     /// Moves the hover to `hit`, telling every node that lost it.
