@@ -1009,6 +1009,23 @@ fn connectors_reach_the_check_box_of_a_leaf_and_stop_before_a_chevron() {
     assert!(leaf > branch);
 }
 
+#[test]
+fn expanded_branches_stay_open_when_the_source_is_replaced() {
+    let source = signal(items());
+    let mut ui = TestApp::builder().size(400, 400).mount(|| model(source));
+    ui.tree_item("Zeus NG").expand();
+    ui.tree_item("Configuration").expand();
+    // New values under the same keys, as a reload gives.
+    source.set(vec![Item(
+        1,
+        "Zeus NG 2",
+        vec![Item(2, "Setup", vec![Item(3, "Write parameters", vec![])])],
+    )]);
+    ui.pump_frame();
+    ui.tree_item("Setup").expect_visible();
+    ui.tree_item("Write parameters").expect_visible();
+}
+
 fn ms(ms: u64) -> std::time::Duration {
     std::time::Duration::from_millis(ms)
 }

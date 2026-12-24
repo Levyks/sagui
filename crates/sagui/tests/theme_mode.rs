@@ -71,9 +71,7 @@ fn a_live_theme_follows_the_mode_once_theme_mode_is_given() {
 
 #[test]
 fn a_live_theme_without_theme_mode_keeps_what_it_says() {
-    let mut ui = TestApp::builder()
-        .mount(probe)
-        .bind_theme(move || Theme::indigo());
+    let mut ui = TestApp::builder().mount(probe).bind_theme(Theme::indigo);
     ui.set_system_dark(true);
     assert!(!dark(&ui));
     ui.expect_text("system dark");

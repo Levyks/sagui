@@ -21,7 +21,7 @@ mod tests;
 
 pub(crate) use diff::Changed;
 pub(crate) use navigation::{Move, TypeAhead, step};
-pub(crate) use order::{SortBy, SortValue, Sorter};
+pub(crate) use order::{Headings, SortBy, SortValue, Sorter, hide};
 pub use remote::{Query, Remote, Reply, Sort, remote};
 pub(crate) use remote::{Status, request};
 pub use row::Row;
@@ -47,16 +47,18 @@ type Predicate<T> = Rc<dyn Fn(&T) -> bool>;
 type Matcher<T> = Rc<dyn Fn(&T, &str) -> bool>;
 type GroupOf<T> = Rc<dyn Fn(&T) -> String>;
 type SortItems<T> = fn(&mut Sorted, &[T], &[Sorter<T>], bool) -> bool;
-
-/// Headings for rows that keep their order.
-type Headings = fn(usize, &dyn Fn(usize) -> Option<String>) -> Vec<(usize, Rc<str>)>;
+/// [`order::headings`], for rows that keep their order.
+type HeadingsOf = fn(usize, &dyn Fn(usize) -> Option<String>) -> Headings;
+/// Leaves rows of the sorted ones out, given the groups. The last argument says
+/// which rows are not loaded yet.
+type Fold = Rc<dyn Fn(Vec<u32>, Headings, &dyn Fn(u32) -> bool) -> (Vec<u32>, Headings)>;
 
 /// Grouping, and the functions that do it. They come from `set_group`, so that
 /// an application without groups links neither.
 struct Grouping<T> {
     label: GroupOf<T>,
     local: fn(Vec<u32>, &dyn Fn(usize) -> String) -> order::Grouped,
-    remote: Headings,
+    remote: HeadingsOf,
 }
 
 enum Backend<T: 'static> {
@@ -116,6 +118,8 @@ struct Core<T: 'static, K> {
     matched: Option<(String, Vec<u32>)>,
     disabled: Option<Predicate<T>>,
     group: Option<Grouping<T>>,
+    /// Closed groups, see [`Engine::set_fold`].
+    fold: Option<Fold>,
     sorters: Rc<Vec<Sorter<T>>>,
     /// The sort, installed by the first `set_sort` with a column in it: an
     /// application that sorts nothing links none of it.
@@ -241,6 +245,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
             matched: None,
             disabled: None,
             group: None,
+            fold: None,
             sorters: Rc::default(),
             sort_items: None,
             sparse: false,
@@ -410,6 +415,12 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
         self.refilter(|core| core.group = group);
     }
 
+    /// Leaves rows of closed groups out, keeping their headings. Call again
+    /// when what is closed changes.
+    pub fn set_fold(&self, fold: Option<Fold>) {
+        self.refilter(|core| core.fold = fold);
+    }
+
     /// The search text: filters local items, or asks a remote source again.
     pub fn set_text(&self, text: &str) {
         match &*self.backend {
@@ -482,9 +493,23 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Engine<T, K> {
 
     /// Asks for whatever is missing to show these rows.
     pub fn ensure_range(&self, range: std::ops::Range<usize>) {
-        if let Backend::Remote(driver) = &*self.backend {
-            driver.control().ensure_range(range);
-        }
+        let Backend::Remote(driver) = &*self.backend else {
+            return;
+        };
+        let core = self.core.borrow();
+        let range = if core.fold.is_some() {
+            // The source counts the rows that are left out too.
+            let slot = |row: usize| core.view.visible.rows.get(row).map(|&slot| slot as usize);
+            let (Some(start), Some(end)) = (slot(range.start), slot(range.end.wrapping_sub(1)))
+            else {
+                return;
+            };
+            start..end + 1
+        } else {
+            range
+        };
+        drop(core);
+        driver.control().ensure_range(range);
     }
 
     pub fn retry(&self) {
@@ -650,6 +675,17 @@ impl<T: 'static, K: Clone + Eq + Hash> Model for Core<T, K> {
                 });
                 (view.sorted.rows.clone(), groups)
             }
+        };
+        let (rows, groups) = match &self.fold {
+            Some(fold) if !groups.is_empty() => {
+                // A remote row still to come is in no group yet.
+                let unloaded = |slot: u32| {
+                    matches!(&*self.backend, Backend::Remote(_))
+                        && self.rows.get(slot as usize).is_none_or(Option::is_none)
+                };
+                fold(rows, groups, &unloaded)
+            }
+            _ => (rows, groups),
         };
         self.changed.moved |= view.show(rows, groups, len);
     }

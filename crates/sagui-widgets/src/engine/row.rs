@@ -51,8 +51,13 @@ impl<T> Row<T> {
         result
     }
 
-    /// Reads the item, tracked. Gives the default value once the source no
-    /// longer has it, which can happen for a moment before the view is removed.
+    /// Reads the item, tracked. The item may be gone: the source can drop it a
+    /// moment before the view is removed, and then this gives the default value.
+    ///
+    /// That is why the result must implement `Default`. For a type that has no
+    /// sensible default, such as one of the application's enums, use
+    /// [`try_with`](Self::try_with), which returns an `Option`, instead of
+    /// deriving `Default` for it.
     pub fn with<R: Default>(self, f: impl FnOnce(&T) -> R) -> R {
         self.try_with(f).unwrap_or_default()
     }
