@@ -421,7 +421,7 @@ impl ListPane {
     }
 }
 
-fn default_failed(message: String, retry: Retry, gap: f64) -> AnyView {
+pub(crate) fn default_failed(message: String, retry: Retry, gap: f64) -> AnyView {
     crate::vstack((
         crate::label(message),
         crate::localized_button(Message::Retry).on_click(move || retry()),
@@ -883,6 +883,11 @@ impl Widget for ListPane {
             nodes.push(child);
         }
         nodes
+    }
+
+    #[cfg(feature = "a11y")]
+    fn semantic_parent(&self, child: NodeId) -> Option<String> {
+        self.rows.id_of(child).map(|id| format!("row:{id}"))
     }
 
     #[cfg(feature = "a11y")]

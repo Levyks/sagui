@@ -548,6 +548,14 @@ pub trait Widget: 'static {
         Vec::new()
     }
 
+    /// The key of the [semantic child](Self::semantic_children) that a real
+    /// child belongs to, such as the grid cell around a mounted view. The
+    /// child's semantics are nested under it.
+    #[cfg(feature = "a11y")]
+    fn semantic_parent(&self, _child: NodeId) -> Option<String> {
+        None
+    }
+
     #[cfg(feature = "a11y")]
     fn on_child_action(&mut self, _cx: &mut Cx<'_>, _key: &str, _action: accesskit::Action) {}
 
