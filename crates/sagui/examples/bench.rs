@@ -101,7 +101,15 @@ fn main() {
     tree.layout(Size::new(LOGICAL_W, LOGICAL_H));
     let mut list = RenderList::new();
     tree.paint(&mut list);
+    #[cfg_attr(
+        not(any(feature = "sw", feature = "gdi", feature = "wgpu")),
+        allow(unused)
+    )]
     let clear = tree.theme().colors.window;
+    #[cfg_attr(
+        not(any(feature = "sw", feature = "gdi", feature = "wgpu")),
+        allow(unused)
+    )]
     let dirty_btn = Rect::new(220.0, 12.0, 340.0, 48.0);
 
     let stats = list.stats();

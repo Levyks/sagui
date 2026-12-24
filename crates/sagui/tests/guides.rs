@@ -1,7 +1,7 @@
 //! The examples in `docs/`, copied so that they are compiled and run.
 #![cfg(feature = "headless")]
 
-/// docs/data-controls.md
+/// crates/sagui/docs/data-controls.md
 mod cells {
     use sagui::prelude::*;
 
@@ -63,7 +63,7 @@ mod cells {
     }
 }
 
-/// docs/forms.md
+/// crates/sagui/docs/forms.md
 mod search {
     use sagui::prelude::*;
 
@@ -101,7 +101,7 @@ mod search {
     }
 }
 
-/// docs/reactivity.md
+/// crates/sagui/docs/reactivity.md
 mod layers {
     use sagui::prelude::*;
 
@@ -124,7 +124,7 @@ mod layers {
     }
 }
 
-/// docs/headless-testing.md
+/// crates/sagui/docs/headless-testing.md
 mod locate {
     use sagui::{
         headless::{Role, TestApp},
@@ -148,7 +148,7 @@ mod locate {
     }
 }
 
-/// docs/popups.md
+/// crates/sagui/docs/popups.md
 mod popups {
     use sagui::prelude::*;
 
@@ -219,7 +219,7 @@ mod popups {
     }
 }
 
-/// docs/data-controls.md
+/// crates/sagui/docs/data-controls.md
 mod lists {
     use sagui::prelude::*;
 
@@ -265,7 +265,7 @@ mod lists {
     }
 }
 
-/// docs/data-controls.md
+/// crates/sagui/docs/data-controls.md
 mod virtual_lists {
     use sagui::prelude::*;
 
@@ -292,7 +292,7 @@ mod virtual_lists {
     }
 }
 
-/// docs/data-controls.md
+/// crates/sagui/docs/data-controls.md
 mod selects {
     mod address {
         use sagui::prelude::*;
@@ -408,7 +408,7 @@ mod selects {
     }
 }
 
-/// docs/data-controls.md
+/// crates/sagui/docs/data-controls.md
 mod suggestions {
     use sagui::prelude::*;
 
@@ -423,7 +423,7 @@ mod suggestions {
     }
 }
 
-/// docs/forms.md
+/// crates/sagui/docs/forms.md
 mod own_language {
     use sagui::prelude::syntax::{CLike, Language, LineState, Quote, Token, TokenKind};
     use sagui::prelude::*;
@@ -472,7 +472,7 @@ mod own_language {
     }
 }
 
-/// docs/forms.md
+/// crates/sagui/docs/forms.md
 mod handle {
     use sagui::prelude::*;
 
@@ -511,7 +511,7 @@ mod handle {
     }
 }
 
-/// docs/layout-contract.md and docs/getting-started.md
+/// crates/sagui/docs/layout-contract.md and crates/sagui/docs/getting-started.md
 mod centred_page {
     use sagui::headless::TestApp;
     use sagui::prelude::*;

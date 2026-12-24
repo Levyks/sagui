@@ -6,6 +6,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+# The one at the root of the repository. Cargo copies it into the package.
+readme = "../../README.md"
 homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
@@ -17,7 +19,7 @@ workspace = true
 derive = ["dep:sagui-derive"]
 icons = ["dep:sagui-icons"]
 pixels = ["headless","sw","sagui-headless/pixels"]
-default = ["winit", "sw", "a11y", "dialogs", "locale-en", "devtools"]
+default = ["winit", "native", "a11y", "dialogs", "locale-en", "devtools"]
 locale-en = ["sagui-widgets/locale-en"]
 locale-pt-br = ["sagui-widgets/locale-pt-br"]
 locale-de-de = ["sagui-widgets/locale-de-de"]
@@ -26,6 +28,8 @@ locale-fr-fr = ["sagui-widgets/locale-fr-fr"]
 locale-ja-jp = ["sagui-widgets/locale-ja-jp"]
 locale-zh-cn = ["sagui-widgets/locale-zh-cn"]
 winit = ["dep:sagui-winit"]
+# The best renderers for the target; see crates/sagui/docs/rendering.md.
+native = ["sagui-winit?/native"]
 wgpu = ["dep:sagui-wgpu", "sagui-winit?/wgpu"]
 sw = ["dep:sagui-sw", "sagui-winit?/sw"]
 canvas = ["sagui-winit?/canvas"]
@@ -50,6 +54,13 @@ sagui-sw = { workspace = true, optional = true }
 sagui-gdi = { workspace = true, optional = true }
 sagui-d2d = { workspace = true, optional = true }
 sagui-headless = { workspace = true, optional = true }
+
+# docs.rs shows the Windows documentation first: it has the most of the API.
+[package.metadata.docs.rs]
+all-features = true
+default-target = "x86_64-pc-windows-msvc"
+targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"]
+rustdoc-args = ["--cfg", "docsrs"]
 
 # Desktop examples also need a renderer for the target (sw, gdi, d2d or wgpu).
 [[example]]

@@ -58,6 +58,18 @@ pub fn run_catalog(font_bytes: Option<Vec<u8>>, initial_slot: usize) {
     app.run(move || catalog::build_catalog_switcher(active_slot));
 }
 
+/// The renderer of this build. The software one needs a font to start with.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn renderer() -> String {
+    // With both built in, the host draws with the canvas.
+    if cfg!(feature = "canvas") {
+        "canvas".into()
+    } else {
+        "sw".into()
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn start() {

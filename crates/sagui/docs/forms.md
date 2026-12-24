@@ -1,6 +1,6 @@
 # Forms and writable bindings
 
-[The team member example](../crates/sagui/examples/form.rs) combines typed field projections, an enabled action, validation, Enter submission and an unsaved-changes close guard. Run it with `cargo run -p sagui --example form`.
+[The team member example](../examples/form.rs) combines typed field projections, an enabled action, validation, Enter submission and an unsaved-changes close guard. Run it with `cargo run -p sagui --example form`.
 
 ## Edit an existing model
 

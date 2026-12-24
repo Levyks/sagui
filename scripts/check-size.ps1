@@ -33,7 +33,7 @@ $rows = foreach ($name in $names) {
     [pscustomobject]@{
         Example     = $name
         Bytes       = $size
-        'vs 0.4.0'  = '{0:+#;-#;0}' -f ($size - $entry.baseline)
+        'vs 0.4.0'  = if ($entry.baseline) { '{0:+#;-#;0}' -f ($size - $entry.baseline) } else { '-' }
         Limit       = $entry.limit
         'vs limit'  = '{0:+#;-#;0}' -f ($size - $entry.limit)
         Status      = if ($size -gt $entry.limit) { 'OVER' } else { 'ok' }

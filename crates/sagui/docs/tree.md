@@ -1,6 +1,6 @@
 # Checkable trees
 
-Run `cargo run -p sagui --example permissions` for a complete application, with search, icons and counts ([source](../crates/sagui/examples/permissions.rs)).
+Run `cargo run -p sagui --example permissions` for a complete application, with search, icons and counts ([source](../examples/permissions.rs)).
 
 ```rust
 use sagui::prelude::*;
@@ -119,4 +119,4 @@ cargo test --manifest-path tests/consumer/Cargo.toml --no-default-features --fea
 
 One Windows x64 debug run with 100,000 items and eight visible rows took 168 ms to mount, 30 ms for 1,000 selection updates, 2.5 ms for 100 wheel events, 100 ms to check the root and 0.11 ms to collapse it. Peak process working set was about 25 MiB. These are measurements of this fixture, not release targets. Selection and scrolling reuse the index. A source revision rebuilds it. Cascading through a whole subtree still requires processing the check state.
 
-The test-only font is Inter Regular from the cosmic-text 0.15.0 fixture, distributed with [its SIL Open Font License](../tests/consumer/fonts/Inter-LICENSE). Use `SoftwareRenderer::pinned` to keep all styles on that face. Set `SAGUI_UPDATE_SNAPSHOTS=1` only for a deliberate baseline update and inspect the results before committing.
+The test-only font is Inter Regular from the cosmic-text 0.15.0 fixture, distributed with [its SIL Open Font License](../../../tests/consumer/fonts/Inter-LICENSE). Use `SoftwareRenderer::pinned` to keep all styles on that face. Set `SAGUI_UPDATE_SNAPSHOTS=1` only for a deliberate baseline update and inspect the results before committing.

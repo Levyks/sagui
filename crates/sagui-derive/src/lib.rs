@@ -1,6 +1,8 @@
 //! Optional helpers for typed projections and model validation.
 // MSVC emits the names of the generated import library and exports file.
 #![allow(linker_messages)]
+mod guide;
+
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
 use syn::{Data, DeriveInput, Fields, FieldsNamed, Path, parse_macro_input, parse_quote};
@@ -15,6 +17,16 @@ fn fields(input: &DeriveInput) -> syn::Result<&FieldsNamed> {
         &input.ident,
         "sagui derives need a struct with named fields",
     ))
+}
+
+/// For the documentation of `sagui` itself: a module for each guide of a folder.
+#[doc(hidden)]
+#[proc_macro]
+pub fn __guides(input: TokenStream) -> TokenStream {
+    let folder = parse_macro_input!(input as syn::LitStr);
+    guide::modules(&folder.value())
+        .unwrap_or_else(|e| syn::Error::new(folder.span(), e).into_compile_error())
+        .into()
 }
 
 /// Generate an adjacent `NameStore` handle with a writable projection for each named field.

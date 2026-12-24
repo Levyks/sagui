@@ -2,6 +2,14 @@
 
 Sagui is a retained Rust GUI framework for desktop and WebAssembly. Compose views with Rust functions, share local state through copyable signals and test the same controls without opening a window.
 
+## Start
+
+```sh
+cargo add sagui
+```
+
+Put this in `src/main.rs` and `cargo run`: there is nothing else to choose.
+
 ```rust
 use sagui::prelude::*;
 
@@ -23,13 +31,28 @@ fn main() {
 
 The root factory runs once per mount. Signal reads in bindings determine which nodes update. Keyed collections and conditional factories can mount or remove individual subtrees.
 
+In a clone of the repository, the examples and the tests run like this:
+
 ```powershell
 cargo run -p sagui --example counter
 cargo run -p sagui --example permissions -- --pt
 cargo test -p sagui --features headless --test checkable_tree
 ```
 
-For a new project, depend on `sagui = "0.4.1"` and copy the counter into `src/main.rs`. For an existing 0.3 application, start with the [migration guide](docs/migration-0.4.md) and [release notes](CHANGELOG.md).
+For an existing 0.3 application, start with the [migration guide](https://github.com/Levyks/sagui/blob/main/docs/migration-0.4.md) and [release notes](https://github.com/Levyks/sagui/blob/main/CHANGELOG.md).
+
+## Platform support
+
+| Platform | Status | What a default build draws with | Also selectable |
+| :--- | :--- | :--- | :--- |
+| Windows | primary, fully supported; UIA accessibility, tray, native dialogs | Direct2D, and GDI if it cannot | software (`sw`), wgpu (`wgpu`) |
+| Linux / macOS | core rendering, input and accessibility; native integration (tray, OS dialogs) is Windows-first | software (`winit` + `softbuffer`) | wgpu (`wgpu`) |
+| Web (`wasm32`) | full widget, reactivity and layout stack, see [docs/wasm.md](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/wasm.md) | Canvas 2D | software (`sw`) |
+| Headless | any platform, no window | none: `sagui-headless` records commands | software pixels (`pixels`) |
+
+- Smallest Windows build: `default-features = false, features = ["winit", "gdi", "locale-en"]`.
+- Without a GPU: `gdi` on Windows, `sw` anywhere.
+- Browser: the same `cargo add sagui`, built for `wasm32-unknown-unknown`.
 
 ## Test by role and name
 
@@ -52,40 +75,35 @@ fn increments() {
 
 | Guide | Contents |
 | :--- | :--- |
-| [Getting started](docs/getting-started.md) | ten-minute tutorial: signals, memos, effects, keyed collections, layout rules |
-| [Migration to 0.5](docs/migrating-to-0.5.md) | upgrading from 0.4: compile errors by old name and silent changes |
-| [Migration to 0.4](docs/migration-0.4.md) | breaking changes, typed styles, shared actions and worker communication |
-| [Forms](docs/forms.md) | validation, reset, live field projections and optional derives |
-| [Theming](docs/theming.md) | presets, accent, density, system light/dark, tokens and text presets |
-| [Data controls](docs/data-controls.md) | typed tables, lists, selection and virtualization |
-| [Navigation and feedback](docs/navigation-and-feedback.md) | navigation, toasts, badges, empty states, segmented and date ranges |
-| [Checkable trees](docs/tree.md) | mixed states, cascading, lazy loading and custom rows |
-| [Binary size](docs/binary-size.md) | release settings, what each further page costs, what `panic = "abort"` changes |
-| [Rendering](docs/rendering.md) | backend contracts, damage, supported operations and text limits |
-| [Layout & overflow contract](docs/layout-contract.md) | the five rules that prevent clipping/overflow surprises — read this once |
-| [Reactivity matrix](docs/reactivity.md) | binding API reference and invalidation contracts |
-| [Headless testing](docs/headless-testing.md) | deterministic windowless UI tests with `TestHarness` + `VirtualClock` |
-| [WebAssembly](docs/wasm.md) | build and run sagui in the browser |
-| [Accessibility](docs/accessibility.md) | UIA/screen-reader integration — what works, what doesn't yet |
-| [Localization](docs/localization.md) | live locale switching, custom catalogs, formatting rules |
-| [Benchmarks](docs/benchmarks.md) | full tables + measurement methodology |
-| Interactive component catalog | [Build and serve the live WASM demo](docs/wasm.md) |
-
-## Platform support
-
-| Platform | Status | Backends |
-| :--- | :--- | :--- |
-| Windows | primary, fully supported | GDI/GDI+ (`gdi`), Direct2D (`d2d`), Software (`sw`), wgpu (`wgpu`), UIA accessibility, tray, native dialogs |
-| Linux / macOS | software backend via `winit` + `softbuffer` (`sw`) | core rendering/input/a11y pipeline is cross-platform; native-integration features (tray, OS dialogs) are Windows-first |
-| Web (`wasm32`) | Canvas 2D (`canvas`) or Software (`sw`) | full widget/reactivity/layout stack, see [docs/wasm.md](docs/wasm.md) |
-| Headless | any platform, no window | `sagui-headless` harness for tests |
+| [Getting started](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/getting-started.md) | ten-minute tutorial: signals, memos, effects, keyed collections, layout rules |
+| [Migration to 0.5](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/migrating-to-0.5.md) | upgrading from 0.4: compile errors by old name and silent changes |
+| [Migration to 0.4](https://github.com/Levyks/sagui/blob/main/docs/migration-0.4.md) | breaking changes, typed styles, shared actions and worker communication |
+| [Forms](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/forms.md) | validation, reset, live field projections and optional derives |
+| [Theming](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/theming.md) | presets, accent, density, system light/dark, tokens and text presets |
+| [Data controls](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/data-controls.md) | typed tables, lists, selection and virtualization |
+| [Popups and dialogs](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/popups.md) | anchored popups, dialogs, how they close and where focus goes |
+| [Drag and drop](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/drag-and-drop.md) | reordering, drop zones and files from the system |
+| [Icons](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/icons.md) | the Lucide set and your own icons |
+| [Navigation and feedback](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/navigation-and-feedback.md) | navigation, toasts, badges, empty states, segmented and date ranges |
+| [Checkable trees](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/tree.md) | mixed states, cascading, lazy loading and custom rows |
+| [Binary size](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/binary-size.md) | release settings, what each further page costs, what `panic = "abort"` changes |
+| [Rendering](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/rendering.md) | backend contracts, damage, supported operations and text limits |
+| [Layout & overflow contract](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/layout-contract.md) | the five rules that prevent clipping/overflow surprises — read this once |
+| [Reactivity matrix](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/reactivity.md) | binding API reference and invalidation contracts |
+| [Headless testing](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/headless-testing.md) | deterministic windowless UI tests with `TestHarness` + `VirtualClock` |
+| [WebAssembly](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/wasm.md) | build and run sagui in the browser |
+| [Accessibility](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/accessibility.md) | UIA/screen-reader integration — what works, what doesn't yet |
+| [Localization](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/localization.md) | live locale switching, custom catalogs, formatting rules |
+| [Benchmarks](https://github.com/Levyks/sagui/blob/main/docs/benchmarks.md) | full tables + measurement methodology |
+| Interactive component catalog | [Build and serve the live WASM demo](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/wasm.md) |
 
 ## Feature flags
 
 | Feature | Effect |
 | :--- | :--- |
 | `winit` | desktop windowing host (in default) |
-| `sw` / `gdi` / `d2d` / `wgpu` | renderer backends — pick what you ship (default: `sw`) |
+| `native` | the best renderers for the target (in default): Direct2D and GDI on Windows, Canvas 2D in the browser, software elsewhere |
+| `sw` / `gdi` / `d2d` / `wgpu` | one renderer each, in addition to `native` or instead of it |
 | `canvas` | browser builds only: the browser's own Canvas 2D draws shapes and text |
 | `a11y` | `accesskit` accessibility trees + UIA (in default) |
 | `dialogs` | native file/message dialogs (in default) |
@@ -100,17 +118,17 @@ fn increments() {
 Minimal footprint builds disable everything optional:
 
 ```toml
-sagui = { version = "0.4.1", default-features = false, features = ["winit", "gdi"] }
+sagui = { version = "0.5", default-features = false, features = ["winit", "gdi"] }
 ```
 
-Automatic desktop backend selection tries the compiled backends in order of Direct2D, GDI, wgpu and software. The default build includes only software.
+Without default features, `winit` needs `native` or a renderer named. Automatic backend selection tries the compiled ones in order of Canvas (in the browser), Direct2D, GDI, wgpu and software.
 
 ## Design and performance
 
 - Build static content once and update bindings selectively. `show` retains state while hidden. `when` and `switch` dispose the old branch.
 - Use `col!`, `row!`, `grid!` and ordinary Rust functions. Combine `spacer()`, weighted flex, and vertically scrolling content.
 - Share one action across controls, menus and shortcuts. Use `Binding<T>` for writable values, including projections of a non-cloneable record.
-- The [paired Windows measurements](docs/benchmarks.md) include binary size, startup, memory and both full and incremental frame cost. The [renderer notes](docs/rendering.md) describe limitations including complex-script text and unsupported interactive transforms.
+- The [paired Windows measurements](https://github.com/Levyks/sagui/blob/main/docs/benchmarks.md) include binary size, startup, memory and both full and incremental frame cost. The [renderer notes](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/rendering.md) describe limitations including complex-script text and unsupported interactive transforms.
 
 ## Workspace crates
 
@@ -119,6 +137,7 @@ Automatic desktop backend selection tries the compiled backends in order of Dire
 | `sagui` | Facade crate + `prelude` + examples |
 | `sagui-derive` | Optional field projection and form derives |
 | `sagui-d2d` | Windows Direct2D and DirectWrite |
+| `sagui-native` | Implementation detail of the `native` feature: the renderers of each target |
 | `sagui-wasm-demo` | Browser component catalog |
 | `sagui-core` | Reactive signals, `UiTree`, layout, retained paint cache, dirty regions, animations, `accesskit` |
 | `sagui-widgets` | The desktop control set and layout panels |
@@ -152,7 +171,7 @@ App::new().localization_signal(locale).run(move || {
 ```
 
 Custom catalogs, per-message overrides, and the full formatting rules are in
-[docs/localization.md](docs/localization.md); `examples/localization.rs` is a
+[docs/localization.md](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/localization.md); `examples/localization.rs` is a
 runnable tour.
 
 ## Examples
@@ -185,4 +204,4 @@ Sagui takes inspiration from [MewUI](https://github.com/aprillz/MewUI), particul
 
 ## License
 
-MIT — see [LICENSE](LICENSE) for details.
+MIT — see [LICENSE](https://github.com/Levyks/sagui/blob/main/LICENSE) for details.
