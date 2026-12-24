@@ -28,6 +28,9 @@ pub struct Popup<A, C> {
 }
 
 /// Creates a declarative `Popup` anchored to `anchor` that opens/closes reactively via `is_open`.
+///
+/// Dismissing it any other way (Escape, an outside click, another popup replacing it)
+/// sets `is_open` to false. Opening it closes other popups, except those containing it.
 pub fn popup<A: View, C: View + 'static>(
     is_open: RwSignal<bool>,
     anchor: A,
@@ -52,6 +55,24 @@ impl<A, C> Popup<A, C> {
     pub fn offset(mut self, dx: f64, dy: f64) -> Self {
         self.offset = Point::new(dx, dy);
         self
+    }
+}
+
+/// Popup content that sets `is_open` back to false when its overlay is removed,
+/// whatever removed it.
+struct Dismissible<C>(C, RwSignal<bool>);
+
+impl<C: View> View for Dismissible<C> {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        let Self(content, is_open) = self;
+        tree.mount(|tree| {
+            reactive::on_cleanup(move || {
+                if is_open.is_alive() {
+                    is_open.set_if_changed(false);
+                }
+            });
+            content.build(tree)
+        })
     }
 }
 
@@ -119,13 +140,11 @@ impl<C: View + 'static> Widget for PopupWidget<C> {
                     self.last_bounds.y0 + self.offset.y,
                 ),
             };
-            let view = (self.content_builder)();
+            let view = Dismissible((self.content_builder)(), self.is_open);
             tree.open_popup_for(Some(self_id), origin, view);
             true
         } else {
-            if tree.has_open_popups() {
-                tree.close_popups();
-            }
+            tree.close_popup_for(self_id);
             false
         }
     }

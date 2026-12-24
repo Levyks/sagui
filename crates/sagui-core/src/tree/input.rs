@@ -1,6 +1,6 @@
 //! Hit-testing, event routing, bubbling, and pending action execution for `UiTree`.
 
-use super::{Cx, ExternalPopupRequest, NodeFlags, Overlay, PendingAction, UiTree, WindowCommand};
+use super::{Cx, ExternalPopupRequest, NodeFlags, PendingAction, UiTree, WindowCommand};
 use crate::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use crate::geometry::Point;
 use crate::id::NodeId;
@@ -108,19 +108,11 @@ impl UiTree {
                 }
             }
             Event::PointerDown { pos, button, .. } => {
-                // Clicking outside open popups dismisses them first.
-                if !self.overlays.is_empty() && self.hit_test_overlays(pos).is_none() {
-                    let blocking = self.overlays.iter().any(|o| {
-                        self.nodes[o.node]
-                            .widget
-                            .as_ref()
-                            .is_some_and(|w| w.blocks_outside_press())
-                    });
-                    self.close_popups();
-                    if blocking {
-                        self.cancel_pointer_capture();
-                        return;
-                    }
+                // Clicking outside open popups dismisses them first, from the top
+                // down to the one under the pointer.
+                if self.dismiss_popups_outside(pos) {
+                    self.cancel_pointer_capture();
+                    return;
                 }
                 let hit = self.hit_test(pos);
                 if button == MouseButton::Left {
@@ -188,7 +180,7 @@ impl UiTree {
             }
             Event::KeyDown { key, modifiers } => {
                 if key == Key::Escape && !self.overlays.is_empty() {
-                    self.close_popups();
+                    self.trim_popups(self.popup_count().saturating_sub(1));
                     self.process_reactive_updates();
                     return;
                 }
@@ -200,7 +192,8 @@ impl UiTree {
                     self.process_reactive_updates();
                     return;
                 }
-                if let Some(overlay) = self.overlays.last()
+                let popups = self.popup_count();
+                if let Some(overlay) = self.overlays[..popups].last()
                     && self.bubble_event(overlay.node, event) == Propagation::Stop
                 {
                     self.process_reactive_updates();
@@ -209,7 +202,7 @@ impl UiTree {
                 let chord = crate::command::KeyChord::new(key, modifiers);
                 // Explicit command bindings win. Otherwise choose the first
                 // eligible owner in this focus scope, preferring the focused one.
-                if self.overlays.is_empty()
+                if self.popup_count() == 0
                     && let Some((_, action)) = self
                         .action_bindings
                         .iter()
@@ -266,6 +259,30 @@ impl UiTree {
         self.process_reactive_updates();
     }
 
+    /// Closes the popups a press at `pos` is outside of. Returns whether the press
+    /// was used up doing so.
+    fn dismiss_popups_outside(&mut self, pos: Point) -> bool {
+        let count = self.popup_count();
+        let keep = (0..count)
+            .rev()
+            .find(|&i| self.hit_test_node(self.overlays[i].node, pos).is_some())
+            .map_or(0, |i| i + 1);
+        let mut blocking = self.overlays[keep..count].iter().any(|o| {
+            self.nodes[o.node]
+                .widget
+                .as_ref()
+                .is_some_and(|w| w.blocks_outside_press())
+        });
+        // A popup opened by the clicked popup itself (a submenu) lets the press
+        // through to its parent.
+        if blocking && keep > 0 {
+            blocking = self.overlays[keep].owner != Some(self.overlays[keep - 1].node);
+        }
+        // Also dismisses a tooltip.
+        self.trim_popups(keep);
+        blocking
+    }
+
     /// Moves the hover to `hit`, telling every node that lost it.
     fn set_hovered(&mut self, hit: Option<NodeId>) {
         if hit == self.hovered {
@@ -292,6 +309,14 @@ impl UiTree {
         for id in old_path {
             if !new_path.contains(&id) {
                 self.dispatch_direct(id, &Event::PointerLeave);
+                // A tooltip ends when the pointer leaves the widget showing it.
+                if self
+                    .overlays
+                    .last()
+                    .is_some_and(|o| o.passive && o.owner == Some(id))
+                {
+                    self.trim_popups(self.overlays.len() - 1);
+                }
             }
         }
         self.needs_paint = true;
@@ -364,6 +389,7 @@ impl UiTree {
             (widget, node.bounds, node.flags)
         };
 
+        let popup_depth = self.popup_depth_of(id);
         let mut pending_actions = Vec::new();
         let mut requested_paint = false;
         let mut requested_layout = false;
@@ -380,6 +406,7 @@ impl UiTree {
                 pending_actions: &mut pending_actions,
                 clipboard: self.clipboard.as_mut(),
                 text_measurer: self.text_measurer.as_ref(),
+                popup_depth,
             };
             widget.event(&mut cx, event, bounds, flags)
         };
@@ -422,15 +449,8 @@ impl UiTree {
                                 builder,
                             });
                     } else {
-                        self.trim_popups(keep_depth);
-                        let popup_id = self.mount(builder);
-                        self.overlays.push(Overlay {
-                            node: popup_id,
-                            origin,
-                            owner: Some(id),
-                        });
-                        self.needs_layout = true;
-                        self.needs_paint = true;
+                        let node = self.mount(builder);
+                        self.push_overlay(node, origin, Some(id), keep_depth);
                     }
                 }
                 PendingAction::TrimPopups(depth) => {

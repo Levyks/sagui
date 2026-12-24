@@ -519,7 +519,7 @@ impl<T, K: Clone + Eq + Hash> Panel<T, K> {
         self.selected.set_if_changed(Some(key));
         self.ensure_visible(visual);
         if self.picker {
-            cx.close_popups();
+            cx.close_popup();
         }
         cx.request_layout();
     }

@@ -270,6 +270,7 @@ impl UiTree {
             (widget, node.bounds, node.flags)
         };
 
+        let popup_depth = self.popup_depth_of(id);
         let mut pending_actions = Vec::new();
         let mut requested_paint = false;
         let mut requested_layout = false;
@@ -286,6 +287,7 @@ impl UiTree {
                 pending_actions: &mut pending_actions,
                 clipboard: self.clipboard.as_mut(),
                 text_measurer: self.text_measurer.as_ref(),
+                popup_depth,
             };
             if let Some(key) = target.key {
                 widget.on_child_action(&mut cx, &key, req.action);
