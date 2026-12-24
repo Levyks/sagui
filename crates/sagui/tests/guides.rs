@@ -193,3 +193,76 @@ mod popups {
         ]);
     }
 }
+
+/// docs/data-controls.md
+mod lists {
+    use sagui::prelude::*;
+
+    struct Device {
+        id: u64,
+        name: String,
+        site: String,
+        retired: bool,
+    }
+
+    fn devices(rows: Signal<Vec<Device>>, picked: Signal<Vec<u64>>) -> impl View {
+        list(rows, |d| d.id)
+            .label(|d| &d.name)
+            .item(|row| {
+                col![
+                    label(move || row.with(|d| d.name.clone())),
+                    label(move || row.with(|d| d.site.clone())),
+                ]
+            })
+            .group_by(|d| d.site.clone())
+            .separators()
+            .disabled_if(|d| d.retired)
+            .selected_many(picked)
+            .on_activate(|id| println!("open {id}"))
+            .row_menu(|d| {
+                let name = d.name.clone();
+                vec![MenuItem::action("Print name", move |_| println!("{name}"))]
+            })
+    }
+
+    #[test]
+    fn the_list_example_mounts() {
+        let rows = signal(vec![Device {
+            id: 1,
+            name: "Meter".into(),
+            site: "North".into(),
+            retired: false,
+        }]);
+        let picked = signal(Vec::new());
+        sagui::headless::TestApp::builder()
+            .mount(|| devices(rows, picked))
+            .expect_text("Meter");
+    }
+}
+
+/// docs/data-controls.md
+mod virtual_lists {
+    use sagui::prelude::*;
+
+    fn lines() -> impl View {
+        virtual_list(100_000usize, |i| label(format!("Line {i}")))
+    }
+
+    fn photos(names: Signal<Vec<(u64, String)>>) -> impl View {
+        virtual_grid(names, 120.0, 80.0, |photo| {
+            label(move || photo.with(|p| p.1.clone()))
+        })
+        .key(|p| p.0)
+    }
+
+    #[test]
+    fn the_virtual_examples_mount() {
+        sagui::headless::TestApp::builder()
+            .mount(lines)
+            .expect_text("Line 0");
+        let names = signal(vec![(1, "a.png".to_owned())]);
+        sagui::headless::TestApp::builder()
+            .mount(|| photos(names))
+            .expect_text("a.png");
+    }
+}

@@ -96,9 +96,6 @@ pub struct Table<T: 'static, K: 'static> {
     picker: bool,
 }
 
-/// A single-column, headerless table with shared keyboard and selection behavior.
-pub type List<T, K> = Table<T, K>;
-
 /// Build a keyed table. The model stays in its original order.
 pub fn table<T, K: Clone + Eq + Hash + 'static>(
     items: RwSignal<Vec<T>>,
@@ -119,16 +116,6 @@ pub fn table<T, K: Clone + Eq + Hash + 'static>(
         headers: true,
         picker: false,
     }
-}
-
-/// Build a keyed list. Use `.label()` for borrowed strings or `.format_label()` for owned strings.
-pub fn list<T, K: Clone + Eq + Hash + 'static>(
-    items: RwSignal<Vec<T>>,
-    key: impl Fn(&T) -> K + 'static,
-) -> List<T, K> {
-    let mut view = table(items, key);
-    view.headers = false;
-    view
 }
 
 impl<T, K: Clone + Eq + Hash> Table<T, K> {
