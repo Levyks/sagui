@@ -1,0 +1,15 @@
+[package]
+name = "bench-minimal"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Not part of the sagui workspace.
+[workspace]
+
+[dependencies]
+sagui = { path = "../../crates/sagui", default-features = false, features = ["winit", "gdi", "locale-en"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

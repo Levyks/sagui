@@ -257,3 +257,78 @@ fn a_one_line_box_filters_and_masks_what_the_handle_puts_in() {
     assert_eq!(raw.get_untracked(), "");
     app.press_key(Key::Tab, NONE);
 }
+
+/// Each kind of box, disabled by itself or by what holds it.
+fn disabled(
+    kind: usize,
+    by_parent: bool,
+    text: RwSignal<String>,
+    handle: TextHandle,
+    on: RwSignal<bool>,
+) -> TestHarness {
+    let enabled = move || on.get();
+    match (kind, by_parent) {
+        (0, false) => TestHarness::new(
+            multi_line_text_box(text)
+                .text_handle(handle)
+                .enabled(enabled),
+        ),
+        (0, true) => TestHarness::new(
+            vstack((multi_line_text_box(text).text_handle(handle),)).enabled(enabled),
+        ),
+        (1, false) => TestHarness::new(code_box(text).text_handle(handle).enabled(enabled)),
+        (1, true) => {
+            TestHarness::new(vstack((code_box(text).text_handle(handle),)).enabled(enabled))
+        }
+        (_, false) => TestHarness::new(text_box(text).text_handle(handle).enabled(enabled)),
+        (_, true) => {
+            TestHarness::new(vstack((text_box(text).text_handle(handle),)).enabled(enabled))
+        }
+    }
+}
+
+#[test]
+fn a_disabled_box_selects_and_does_not_edit() {
+    for kind in 0..3 {
+        for by_parent in [false, true] {
+            let case = format!("kind {kind}, by parent {by_parent}");
+            let (text, handle) = (RwSignal::new("fixed".to_owned()), text_handle());
+            let on = RwSignal::new(false);
+            // Asked before the box is there, and after.
+            handle.insert("early");
+            let mut app = disabled(kind, by_parent, text, handle, on);
+            app.pump_frame();
+            handle.select(1..3);
+            handle.insert("x");
+            handle.replace(0..1, "y");
+            handle.replace_all("z");
+            app.pump_frame();
+            assert_eq!(text.get_untracked(), "fixed", "{case}");
+            assert_eq!(handle.selection(), 1..3, "{case}");
+
+            on.set(true);
+            app.pump_frame();
+            app.pump_frame();
+            assert_eq!(
+                text.get_untracked(),
+                "fixed",
+                "refused, not waiting: {case}"
+            );
+            handle.insert("x");
+            app.pump_frame();
+            assert_eq!(text.get_untracked(), "fxed", "{case}");
+            assert!(handle.can_undo(), "{case}");
+
+            on.set(false);
+            app.pump_frame();
+            assert!(!handle.can_undo(), "{case}");
+            handle.undo();
+            app.pump_frame();
+            assert_eq!(text.get_untracked(), "fxed", "{case}");
+
+            on.set(true);
+            app.pump_frame();
+            assert!(handle.can_undo(), "{case}");
+        }
+    }
+}
