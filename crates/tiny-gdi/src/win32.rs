@@ -13,9 +13,10 @@ use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
     CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateRectRgn, DIB_RGB_COLORS, DT_LEFT,
     DT_NOCLIP, DT_NOPREFIX, DT_SINGLELINE, DT_TOP, DeleteDC, DeleteObject, DrawTextW, FF_SWISS,
-    FW_BOLD, FW_SEMIBOLD, GdiFlush, GetDC, GetTextExtentPoint32W, GetTextFaceW, GetTextMetricsW,
-    HBITMAP, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, RGBQUAD, ReleaseDC, SRCCOPY, SelectClipRgn,
-    SelectObject, SetBkMode, SetTextColor, TEXTMETRICW, TRANSPARENT,
+    FW_BOLD, FW_SEMIBOLD, GGI_MARK_NONEXISTING_GLYPHS, GdiFlush, GetDC, GetGlyphIndicesW,
+    GetTextExtentPoint32W, GetTextFaceW, GetTextMetricsW, HBITMAP, HDC, HFONT, HGDIOBJ,
+    OUT_DEFAULT_PRECIS, RGBQUAD, ReleaseDC, SRCCOPY, SelectClipRgn, SelectObject, SetBkMode,
+    SetTextColor, TEXTMETRICW, TRANSPARENT,
 };
 use windows_sys::Win32::Graphics::GdiPlus::{
     CombineModeReplace, CompositingModeSourceCopy, CompositingModeSourceOver, FillModeAlternate,
@@ -81,6 +82,56 @@ fn resolve_gdi_font(dc: HDC, family: &str, pixel_height: i32, weight: u16) -> HF
     }
     unsafe { DeleteObject(font) };
     create_gdi_font(family, pixel_height, FW_BOLD as u16 | (weight & ITALIC))
+}
+
+/// Whether `font` itself lacks a character of `text`, which GDI then takes from
+/// a linked font. Surrogate pairs are not asked about: emoji have no weight.
+fn lacks_glyphs(dc: HDC, font: HFONT, text: &[u16]) -> bool {
+    let beyond: Vec<u16> = text
+        .iter()
+        .copied()
+        .filter(|&c| c >= 0x80 && !(0xD800..=0xDFFF).contains(&c))
+        .collect();
+    if beyond.is_empty() {
+        return false;
+    }
+    let mut glyphs = vec![0u16; beyond.len()];
+    unsafe {
+        let old = SelectObject(dc, font);
+        GetGlyphIndicesW(
+            dc,
+            beyond.as_ptr(),
+            beyond.len() as i32,
+            glyphs.as_mut_ptr(),
+            GGI_MARK_NONEXISTING_GLYPHS,
+        );
+        SelectObject(dc, old);
+    }
+    glyphs.contains(&0xFFFF)
+}
+
+/// The font to measure and to draw `text` with. "Segoe UI Semibold" links its
+/// missing characters, such as Japanese, to regular faces, so text which has
+/// any is set in Bold, whose links are bold.
+fn font_for(
+    dc: HDC,
+    cache: &mut HashMap<(String, i32, u16), HFONT>,
+    family: &str,
+    px: i32,
+    weight: u16,
+    text: &[u16],
+) -> HFONT {
+    bound_font_cache(cache);
+    let mut get = |weight| {
+        *cache
+            .entry((family.to_owned(), px, weight))
+            .or_insert_with(|| resolve_gdi_font(dc, family, px, weight))
+    };
+    let font = get(weight);
+    if i32::from(weight & !ITALIC) == FW_SEMIBOLD as i32 && lacks_glyphs(dc, font, text) {
+        return get(FW_BOLD as u16 | (weight & ITALIC));
+    }
+    font
 }
 
 fn create_gdi_font(family: &str, pixel_height: i32, weight: u16) -> HFONT {
@@ -642,16 +693,6 @@ impl GdiCanvas {
         }
     }
 
-    fn get_font(&mut self, family: &str, px_height: i32, weight: u16) -> HFONT {
-        bound_font_cache(&mut self.font_cache);
-        let key = (family.to_owned(), px_height.max(1), weight);
-        let dc = self.mem_dc;
-        *self
-            .font_cache
-            .entry(key)
-            .or_insert_with(|| resolve_gdi_font(dc, family, px_height.max(1), weight))
-    }
-
     /// Draws crisp native ClearType text via Win32 `DrawTextW` using the default `"Segoe UI"` font.
     pub fn draw_text(&mut self, text: &str, x: f32, y: f32, font_size: f32, color: Rgba) {
         self.draw_text_styled(text, x, y, font_size, "Segoe UI", 400, color);
@@ -676,8 +717,15 @@ impl GdiCanvas {
             return;
         }
         let px_size = (font_size * self.dpi_scale).round() as i32;
-        let font = self.get_font(family, px_size, weight);
         let wide = encode_utf16(text);
+        let font = font_for(
+            self.mem_dc,
+            &mut self.font_cache,
+            family,
+            px_size.max(1),
+            weight,
+            &wide,
+        );
         let px_x = (x * self.dpi_scale).round() as i32;
         let px_y = (y * self.dpi_scale).round() as i32;
         // A leaning letter can start a little left of the origin and end past
@@ -890,14 +938,15 @@ impl GdiTextMeasurer {
         // pixel size, so measuring at any other size drifts from what is painted).
         let scale = self.dpi_scale.get();
         let px = (font_size * scale).round().max(1.0) as i32;
-        let font = {
-            let mut cache = self.font_cache.borrow_mut();
-            bound_font_cache(&mut cache);
-            *cache
-                .entry((family.to_owned(), px, weight))
-                .or_insert_with(|| resolve_gdi_font(self.mem_dc, family, px, weight))
-        };
         let wide = encode_utf16(text);
+        let font = font_for(
+            self.mem_dc,
+            &mut self.font_cache.borrow_mut(),
+            family,
+            px,
+            weight,
+            &wide,
+        );
         let mut sz = SIZE { cx: 0, cy: 0 };
         unsafe {
             let old = SelectObject(self.mem_dc, font);

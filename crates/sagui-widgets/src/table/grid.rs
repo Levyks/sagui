@@ -17,7 +17,7 @@ use sagui_core::{
     localization::{Localization, Message},
     reactive::{self, RwSignal},
     render::PaintCx,
-    style::Theme,
+    style::{FontFamily, FontSpec, FontWeight, Theme},
     tree::{AnyView, ChildClip, Cx, NodeFlags, Side, TreeLayoutCx, Widget},
 };
 use std::rc::Rc;
@@ -163,6 +163,9 @@ pub(crate) struct Shown {
     pub bottom: f64,
     pub cells: Vec<(usize, Rc<Fitted>)>,
 }
+
+/// The weight of titles, group names and totals.
+pub(crate) const SEMIBOLD: FontSpec = FontSpec::new(FontFamily::System, FontWeight::Semibold);
 
 pub(crate) const DETAIL: usize = usize::MAX;
 
@@ -848,6 +851,7 @@ impl Inner {
         full: String,
         avail: f64,
         size: f64,
+        font: &FontSpec,
         wrap: bool,
     ) -> Rc<Fitted> {
         if let Some(fitted) = previous
@@ -856,7 +860,7 @@ impl Inner {
         {
             return fitted;
         }
-        let measure = |s: &str| cx.measure_text(s, size).width;
+        let measure = |s: &str| cx.measure_text_styled(s, size, font).width;
         let mut lines = Vec::new();
         let mut cut = false;
         if wrap {
@@ -904,7 +908,8 @@ impl Inner {
     /// The width a column's header and first rows need.
     fn content_width(&self, cx: &mut TreeLayoutCx<'_>, column: usize) -> f64 {
         let look = self.core.look;
-        let title = cx.measure_text(&self.core.titles[column], look.heading);
+        // Titles are drawn in semibold, which can be much wider.
+        let title = cx.measure_text_styled(&self.core.titles[column], look.heading, &SEMIBOLD);
         // Room for the sort chevron.
         let mut width = title.width + look.icon;
         let first = self.frame.first().map_or(0, |s| s.row.unwrap_or(0));
@@ -1026,6 +1031,7 @@ impl Inner {
                             text,
                             avail,
                             look.font,
+                            &FontSpec::default(),
                             spec.wrap,
                         );
                         if spec.wrap {
@@ -1206,6 +1212,7 @@ impl Inner {
                     self.core.titles[column].clone(),
                     avail,
                     look.heading,
+                    &SEMIBOLD,
                     false,
                 );
                 Rc::into_inner(fitted).expect("not shared yet")
@@ -1216,16 +1223,14 @@ impl Inner {
     /// Measures the texts painted outside the cells.
     fn measure_extras(&mut self, cx: &mut TreeLayoutCx<'_>) {
         let core = &mut self.core;
-        let font = sagui_core::style::FontSpec::new(
-            Default::default(),
-            sagui_core::style::FontWeight::Semibold,
-        );
         let totals = core.footers.iter_mut();
         for (text, width) in totals
             .chain(core.group_footers.iter_mut().flatten())
             .flatten()
         {
-            *width = cx.measure_text_styled(text, core.look.font, &font).width;
+            *width = cx
+                .measure_text_styled(text, core.look.font, &SEMIBOLD)
+                .width;
         }
         let message = self.slot_text().map(|(_, text)| text);
         self.core.slot_width =

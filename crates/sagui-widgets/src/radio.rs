@@ -413,7 +413,7 @@ macro_rules! choice_methods {
             mut self,
             check: impl Fn(&T, crate::form::ValidationReply) + 'static,
         ) -> Self {
-            self.choices.options.check = Some(Box::new(check));
+            self.choices.options.check_later(check);
             self
         }
         pub fn validation_error(

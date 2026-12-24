@@ -27,13 +27,15 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Dates, times and numbers follow the app's locale.
 - The software and wgpu renderers draw Chinese, Japanese, Korean, Thai, symbols and single-colour emoji with system fonts, loaded when first needed. They showed empty boxes before. Arabic and Hebrew still need GDI, Direct2D or the browser canvas.
 - Bold monospace text is bold in the software and wgpu renderers.
+- Semibold Chinese, Japanese and Korean text looks semibold in GDI. Table headings stay inside their column.
+- An application with only the `winit` and `canvas` features also compiles for desktop targets, so its tests and rust-analyzer work.
 - Moving over the rows of a table, tree or list redraws two rows instead of the window, and in the software renderer a small redraw no longer costs more than a full one. `Cx::request_paint_in` does the same for your own widgets. Full redraws can differ from 0.4 by one-pixel rows or columns at clip edges.
 - `on_change` is called while a slider is dragged. It was not before.
 - Check boxes, switches and radio buttons with a label are as tall as buttons and inputs, so they line up and are easier to hit. Row highlights stop before the scroll bar.
 - Pressing empty space or plain text takes the focus from a field, as in a browser. Tab goes on from there.
 - Outside a form, "required" shows only after the field was visited or changed.
 - Left and Right move between the open menus of a menu bar. Right no longer activates an ordinary item.
-- Closing the selected tab selects the one that took its place, not the first.
+- Closing the selected tab selects the one that took its place, not the first. A middle click closes a closable tab.
 - Fixed and maximum sizes win over the minimum of a parent, and text is measured at the width it gets, so it no longer loses its last line.
 
 **Breaking**
