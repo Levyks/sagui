@@ -31,7 +31,7 @@ use std::{cell::Cell, collections::HashMap, rc::Rc};
 const UNBOUNDED: Size = Size::new(300., 240.);
 
 /// Sizes taken from the theme at the last layout, for paint and input.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct Geo {
     pub row: f64,
     pub icon: f64,
@@ -119,6 +119,9 @@ impl Fitted {
     }
 }
 
+/// What shortened labels depend on, besides the rows themselves.
+type Placed = (std::ops::Range<usize>, f64, f64, Geo);
+
 struct Mounted {
     row: RowData,
     content: Option<NodeId>,
@@ -162,6 +165,8 @@ pub(super) struct TreeWidget {
     pub(super) bar: VScrollbar,
     link: ScrollLink,
     mounted: HashMap<usize, Mounted>,
+    /// Set while the shortened labels are up to date.
+    placed: Option<Placed>,
     /// Shortened labels of the realized rows.
     pub(super) fitted: HashMap<usize, Fitted>,
     /// The row under the pointer, and whether it is on the check box.
@@ -206,6 +211,7 @@ pub(super) fn insert(
             height: 0.,
             bar: VScrollbar::default(),
             mounted: HashMap::new(),
+            placed: None,
             fitted: HashMap::new(),
             hovered: None,
             geo: Geo::default(),
@@ -286,6 +292,7 @@ impl TreeWidget {
                 .as_ref()
                 .is_none_or(|s| s.expanded != expanded || s.reflow != reflow);
         if relaid {
+            self.placed = None;
             self.reflow_rows();
         }
         let custom = self.options.custom_marks;
@@ -670,9 +677,17 @@ impl TreeWidget {
 
     /// Mounts the views of the rows in sight and fits their labels.
     fn place(&mut self, cx: &mut TreeLayoutCx<'_>, bounds: Rect) {
-        let mut fitted = std::mem::take(&mut self.fitted);
         let theme = *cx.theme();
         let views = self.options.has_row || self.options.has_trailing;
+        // Without views of its own a row only has its label to shorten, which a
+        // new selection or a scroll within the same rows leaves as it is.
+        let size = f64::from(theme.typography.body.size);
+        let placed = (self.range(), bounds.width(), size, self.geo);
+        if !views && self.placed.as_ref() == Some(&placed) {
+            return;
+        }
+        self.placed = Some(placed);
+        let mut fitted = std::mem::take(&mut self.fitted);
         let mut realized = HashMap::new();
         let mut ids = Vec::new();
         for pos in self.range() {
@@ -719,7 +734,6 @@ impl TreeWidget {
             if !self.options.has_row {
                 let e = &self.model.entries[i];
                 let font = self.font(&theme, e.depth);
-                let size = f64::from(theme.typography.body.size);
                 let width = label.width();
                 let fit = fitted.remove(&i).filter(|f| {
                     f.width == width
