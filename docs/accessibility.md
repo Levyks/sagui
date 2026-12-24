@@ -1,70 +1,76 @@
-# Accessibility
+# Accessibility and semantic controls
 
-Sagui exposes its widget tree to assistive technology through **Windows UI
-Automation (UIA)**, implemented via [accesskit](https://accesskit.dev) and
-`accesskit-winit`. Enable it with the `a11y` feature (on by default):
+Sagui describes controls in **logical coordinates**. The desktop host translates this information into AccessKit updates in physical coordinates. Headless tests inspect the same descriptions, including virtual items such as tabs and tree rows. A test can therefore reveal missing control names and stale state before the application runs on a desktop.
 
-```toml
-sagui = { version = "0.3.4", features = ["a11y"] }
+## Choose the features you need
+
+- The default desktop build includes `a11y`, which connects the winit host to AccessKit. On Windows the operating system exposes these controls through UI Automation.
+- The facade's `headless` feature includes semantic descriptions and queries without requiring a native window or the OS adapter. For a test-only application, use `default-features = false` and enable `headless` and `locale-en`.
+- For downstream custom widget code, import `sagui::widget_prelude::*`. AccessKit data types are available under `sagui::core::accesskit` when semantic support is enabled.
+
+## Give controls useful names
+
+```rust
+use sagui::prelude::*;
+
+fn notification_settings() -> impl View {
+    let email = signal(String::new());
+    let enabled = signal(false);
+
+    col![
+        text("Notifications").heading(),
+        text_input(email)
+            .label("Email")
+            .hint("Used for notifications")
+            .required()
+            .test_id("notification-email"),
+        checkbox("Send notifications", enabled),
+        button("Save")
+            .primary()
+            .enabled(move || enabled.get() && email.with(|s| s.contains('@'))),
+    ]
+    .gap(12)
+    .padding(16)
+}
 ```
 
-## What works today
+Use a visible `.label(...)` for editable controls. It can be a reactive string. A placeholder disappears during editing, so the name must stand on its own. A required field exposes its required state. A visible error becomes the control description and marks the field invalid. Password values are omitted from semantic inspection and hidden from headless captures by default.
 
-- **Screen-reader tree** — every widget publishes an accesskit node with its
-  role (button, checkbox, edit, list, …), name, and state (checked, expanded,
-  selected, value). Narrator, NVDA, and JAWS can enumerate the UI.
-- **State synchronization** — because sagui is reactive, the UIA tree is
-  rebuilt from the same committed widget tree that paints each frame. When a
-  signal updates a checkbox, the screen reader sees the new checked state on
-  the next frame — no separate accessibility bookkeeping to keep in sync.
-- **Assistive actions** — a screen reader can move focus into the UI through
-  UIA (`Action::Focus` is wired end-to-end through `accesskit-winit` into the
-  framework's focus manager).
-- **Keyboard navigation** — `Tab`/`Shift+Tab` moves focus through focusable
-  controls; activation keys (Space/Enter and widget-specific keys) work on the
-  focused control. Focus is a first-class tree concept — `set_focus`,
-  `focused()` — not bolted on.
-- **Zero-cost when disabled** — the entire integration is behind the `a11y`
-  feature. Minimal builds that strip it pay nothing.
+Use `field("Start date", date_picker(date))` for a separate label and control. For an icon-only button provide `.accessible_label("Refresh")`. Keep `.test_id(...)` stable across languages and separate from the spoken name. A bare layout panel can remain transparent in the semantic tree.
 
-## Current limitations (honest list)
+## Exercise the keyboard and assistive actions
 
-This is a young integration — useful, but not yet a finished accessibility
-story:
+With `headless` enabled, add this test to the same module.
 
-- **Windows-only.** `sagui-sw`/`wgpu`/`gdi` on other platforms, and the
-  WebAssembly build, currently expose no accessibility tree. AccessKit has
-  macOS/Unix adapters; wiring them is future work.
-- **No live-region announcements yet.** Reactive changes update the UIA tree,
-  but there is no API for raising announcement events ("5 items added").
-- **Not all widget-specific actions are mapped.** Complex widgets expose role
-  and state, but assistive activation beyond focus (e.g. expand/collapse
-  through UIA) is only partially wired.
-- **No high-contrast detection.** Windows high-contrast mode does not yet
-  switch the theme automatically.
-- **Narrator/NVDA validation is manual.** There is no automated screen-reader
-  test suite; the headless harness tests focus logic, not UIA output.
+```rust
+#[test]
+fn notification_controls_are_reachable() {
+    use sagui::{core::accesskit::Action, headless::TestApp};
 
-If your application depends on any of these, treat them as open items rather
-than shipped features — and contributions are welcome.
+    let mut ui = TestApp::builder().size(400, 300).scale(1.25)
+        .mount(notification_settings);
 
-## Writing accessible apps
+    ui.button("Save").expect_disabled();
+    ui.press_key(Key::Tab, Modifiers::empty());
+    ui.input("Email").expect_focused();
+    ui.type_text("ada@example.com");
+    ui.checkbox("Send notifications").perform(Action::Click);
+    ui.checkbox("Send notifications").expect_checked();
+    ui.button("Save").expect_enabled();
+    ui.assert_accessible();
+}
+```
 
-Even with a perfect integration, an inaccessible widget *hierarchy* makes an
-inaccessible app. Sagui's side of the contract:
+`.perform(Action::Click)` sends an accessibility request. Use `.click()` in another test to exercise hit testing, pointer capture and occlusion. The [headless guide](headless-testing.md) covers both paths. `assert_accessible()` checks structural invariants, including duplicate semantic identities, parent links, missing names on common controls and inaccessible focus. It does not simulate screen-reader speech.
 
-- **Text-bearing widgets expose their text as the UIA name automatically.**
-  Icon-only buttons do not — if you build one, include text content or it will
-  be unnamed in the tree.
-- **Interactive widgets are focusable by default**; purely decorative ones are
-  not. Prefer real widgets over hand-painted canvas content: a `canvas` is a
-  single opaque node to a screen reader.
-- **Prefer `label()` over `text()`** — labels participate in layout and
-  accessibility semantics consistently.
+## Implement a custom widget
 
-## Testing focus logic
+1. Implement `Widget::accessibility(bounds, flags)` to return a node with its role, label, current state and supported actions. Only advertise operations that you implement. Return `None` for a transparent layout container.
+2. Handle the supported requests in `Widget::on_accessibility_action`. Use the same update logic as pointer and keyboard input. Respect disabled, hidden and read-only states.
+3. For composite widgets, implement `semantic_children` and `on_child_action`. Give each `SemanticChild` a stable key within its owner and an accurate logical rectangle. Use parent keys for hierarchy. The adapter scales the bounds.
+4. For virtualized widgets that can expose offscreen results, supply `find_virtual_items` and `reveal_virtual_item`. The test API can then request `.scroll_into_view()`. Collapsed descendants must be expanded before they can be addressed.
+5. Check keyboard behavior, focus restoration, names and assistive activation using [the tree example](tree.md) and [the AccessKit adapter](../crates/sagui-core/src/tree/a11y.rs) as references.
 
-The [headless harness](headless-testing.md) can assert focus movement and
-keyboard interaction without a screen reader — `Tab` traversal, activation,
-and widget state — which catches most keyboard-accessibility regressions in
-CI.
+## Coverage limits
+
+Platform adapters depend on the host, OS and installed assistive technology. The WASM canvas demo does not create an accessible DOM mirror of these controls. Native dialogs and tray surfaces have their own accessibility behavior. Automatic high-contrast theme switching and application live-region announcements are outside the current API. Validate screen-reader announcements, keyboard order, contrast and scaling on the actual target platform.

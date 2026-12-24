@@ -1,18 +1,14 @@
 # Localization (i18n)
 
-Sagui's localization covers everything **built-in widgets** say and how they
-format values — dialog button text, password-show tooltips, calendar month and
-weekday names, date order, decimal separators. Your own strings are yours to
-manage (through signals, like any other state); the framework's side is what
-this page documents.
+Sagui catalogs provide built-in messages, calendar names, date order and decimal separators. Supply your application's own translations for field names, validation messages and custom controls.
 
 ## Locale packs
 
-US English (`locale-en`) is the default. Additional built-in packs are opt-in
-Cargo features — each one adds only its own tables to the binary:
+US English (`locale-en`) is the default. Each additional pack has a separate Cargo feature.
 
 | Feature | Constructor | Locale |
 | :--- | :--- | :--- |
+| `locale-en` | `packs::english()` | US English |
 | `locale-pt-br` | `packs::brazilian_portuguese()` | Brazilian Portuguese |
 | `locale-es-es` | `packs::spanish()` | Spanish (Spain) |
 | `locale-zh-cn` | `packs::simplified_chinese()` | Simplified Chinese |
@@ -20,75 +16,80 @@ Cargo features — each one adds only its own tables to the binary:
 | `locale-fr-fr` | `packs::french()` | French |
 | `locale-ja-jp` | `packs::japanese()` | Japanese |
 
-## Live switching — the important part
+## Switching languages in a mounted view
 
-The locale can be a **signal**. Because every widget reads it reactively,
-switching languages re-renders every widget, menu, and *already-open* dialog
-in place — no restart, no rebuild, no re-creation of the window:
+Enable `locale-pt-br` alongside the default features. Import catalogs from `sagui::localization::packs`. The app supplies a translated field name using the same signal that controls the built-in date and number formats.
 
 ```rust
-let locale = RwSignal::new(packs::english());
+use sagui::localization::packs;
+use sagui::prelude::*;
 
-App::new()
-    .localization_signal(locale)   // reactive — updates propagate instantly
-    .run(move || {
-        vstack((
-            hstack((
-                button("English")
-                    .on_click(move || locale.set(packs::english())),
-                button("Português")
-                    .on_click(move || locale.set(packs::brazilian_portuguese())),
-            )),
-            date_picker(RwSignal::new(SimpleDate::new(2026, 12, 31))),
-        ))
-    });
+fn main() {
+    let locale = signal(packs::english());
+
+    App::new()
+        .title("Locale")
+        .size(420, 260)
+        .localization_signal(locale)
+        .run(move || {
+            col![
+                row![
+                    button("English").on_click(move || locale.set(packs::english())),
+                    button("Português").on_click(move || {
+                        locale.set(packs::brazilian_portuguese())
+                    }),
+                ].gap(8),
+                number_input(signal(1.25))
+                    .decimals(2)
+                    .label(move || {
+                        if locale.with(|l| l.formats().language_tag == "pt-BR") {
+                            "Valor".to_owned()
+                        } else {
+                            "Amount".to_owned()
+                        }
+                    }),
+                date_picker(signal(SimpleDate::new(2026, 12, 31))),
+            ].gap(12).padding(20)
+        });
+}
 ```
 
-Flip the signal and the date picker's month names, weekday headers, and date
-format all change on the next frame. See `examples/localization.rs` for the
-full tour. (A non-reactive static locale is also possible — `App::new()
-.localization(...)` — for apps that pick a language once at startup.)
+For an application with more than these two languages, use an application catalog keyed by language tag. The same change updates both the displayed numeric label and the accessible name used by `ui.input("Valor")`.
+
+The date changes from `12/31/2026` to `31/12/2026` and the value from `1.25` to `1,25`. Sagui updates the mounted controls in place. Native OS dialogs and tray menu snapshots have separate lifetimes. For a static locale, configure `App::new().localization(packs::brazilian_portuguese())`. Run the [localization example](../crates/sagui/examples/localization.rs) with `cargo run -p sagui --features locale-pt-br --example localization`.
 
 ## What a pack controls
 
-`LocaleFormats` is the formatting half of a locale:
+Each catalog includes formatting rules and messages.
 
 - **Date order** (`DateOrder` — MDY / DMY / YMD): `12/31/2026` in US English
   vs `31/12/2026` in Brazilian Portuguese vs `2026-12-31` in ISO-style locales
-- **Decimal separator**: `1.25` vs `1,25` — used by `NumericUpDown` and number
+- **Decimal separator**: `1.25` vs `1,25` — used by `number_input` and number
   formatting (`format_decimal`)
 - **Month and weekday names**, full and abbreviated, including the calendar's
   first-day-of-week column mapping (`month_name`, `weekday_label`,
   `format_month_year`, `format_date`)
-- **Built-in messages** (`Message` enum): every fixed string the framework
-  shows — dialog buttons, password visibility toggles, empty-list text
+- **Built-in messages** (`Message` enum): catalog entries for dialog buttons, password visibility toggles, and editing commands
 
 ## Custom catalogs and overrides
 
-Two levels of customization:
-
-**Override individual messages** on any pack — for terminology, branding, or
-a dialect difference:
+Override individual messages on an existing catalog for product-specific terminology.
 
 ```rust
+use sagui::localization::{Message, packs};
 let locale = packs::brazilian_portuguese()
     .with_override(Message::PasswordShow, "Mostrar senha");
 ```
 
-**Build a full catalog** for a language without a built-in pack:
-`Localization::new` takes a `LocaleFormats` plus an entry for every key in
+To build a custom catalog, pass `Localization::new` a `LocaleFormats` plus an entry for every key in
 `Message::ALL`, optionally falling back to another catalog for gaps. Because
 missing messages are a typed error (`MissingMessage`), an incomplete catalog
 fails loudly at construction instead of silently mixing languages at runtime.
 The exception is keys added since 0.3.3 (`Undo`, `Delete`, `SelectAll`): they
 default to English, so catalogs written for earlier versions keep working.
 
-## What is deliberately out of scope
+## Limits and testing
 
-- **Your application strings.** Use your own signals/resources; the framework
-  doesn't impose a translation-file format on you.
-- **Plural rules / gender agreement.** The built-in message set has no
-  pluralized strings, so the system doesn't need CLDR plural machinery. If a
-  future widget needs it, this design will need revisiting.
-- **RTL layout.** No right-to-left mirroring yet — Arabic/Hebrew locales are
-  not currently supported.
+Use reactive text sources for translated application strings. To supply a localized required-field error, use `.validate(...)` with your own translated message. The default `.required()` message is English. Sagui does not supply application plural rules, gender agreement or automatic right-to-left layout.
+
+For a single-locale test, configure `TestApp::builder().locale(packs::brazilian_portuguese()).mount(view)` with the `headless` and `locale-pt-br` features. For live changes, pass a view and the locale signal to `TestHarness::with_localization_signal`, set the signal, then call `pump_frame()`. Prefer a stable `.test_id("amount")` for cross-language tests and assert the translated label separately.
