@@ -1,0 +1,62 @@
+//! One field of each kind, to try typing in the browser: hardware keyboards,
+//! input methods and phone keyboards. `scripts/ime-smoke.mjs` drives it, and
+//! `web_fields.html` next to this file shows it to a person.
+
+#![allow(linker_messages)]
+
+use sagui::prelude::*;
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+extern "C" {
+    /// The page's own function, told every time a value changes.
+    #[wasm_bindgen(js_name = saguiFields)]
+    fn report(values: &str);
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn fields() -> impl View {
+    let name = signal(String::new());
+    let other = signal(String::new());
+    let password = signal(String::new());
+    let amount = signal(0.0_f64);
+    let notes = signal(String::new());
+    let presses = signal(0);
+    col![
+        text_box(name).placeholder("Name").width(300.0),
+        text_box(other).placeholder("Other").width(300.0),
+        password_box(password),
+        numeric_up_down(amount).range(0.0, 1000.0),
+        multi_line_text_box(notes),
+        button("A button").on_click(move || presses.update(|n| *n += 1)),
+        // An empty label whose text is rebuilt on every change, to tell the page.
+        text(move || {
+            let values = format!(
+                "name={:?}\nother={:?}\npassword={:?}\namount={}\nnotes={:?}\npresses={}",
+                name.get(),
+                other.get(),
+                password.get(),
+                amount.get(),
+                notes.get(),
+                presses.get()
+            );
+            #[cfg(target_arch = "wasm32")]
+            report(&values);
+            #[cfg(not(target_arch = "wasm32"))]
+            drop(values);
+            String::new()
+        }),
+    ]
+    .gap(12)
+    .padding(16)
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn start(mount: Option<String>) {
+    let mut app = App::new().title("Fields").size(340.0, 420.0);
+    if let Some(id) = mount {
+        app = app.mount_id(id);
+    }
+    app.run(fields);
+}

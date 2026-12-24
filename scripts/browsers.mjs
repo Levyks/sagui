@@ -7,20 +7,21 @@ import {resolve} from 'node:path';
 
 const tools = resolve('target/web-tools');
 
-export async function open(browser, {deviceScaleFactor = 1, width = 1400, height = 960, preload} = {}) {
+export async function open(browser, {deviceScaleFactor = 1, width = 1400, height = 960, preload, touch = false} = {}) {
     return browser === 'firefox'
         ? firefox({deviceScaleFactor, width, height, preload})
-        : chrome({deviceScaleFactor, width, height, preload});
+        : chrome({deviceScaleFactor, width, height, preload, touch});
 }
 
-async function chrome({deviceScaleFactor, width, height, preload}) {
+async function chrome({deviceScaleFactor, width, height, preload, touch}) {
     const {chromium} = createRequire(resolve(tools, 'package.json'))('playwright-core');
     const browser = await chromium.launch({
         channel: 'chrome', headless: true,
         // Headless Chrome rasterizes on the CPU unless asked for the GPU.
         args: process.env.SMOKE_GPU ? ['--enable-gpu', '--use-angle=d3d11', '--ignore-gpu-blocklist'] : [],
     });
-    const page = await browser.newPage({deviceScaleFactor, viewport: {width, height}, reducedMotion: 'reduce'});
+    const page = await browser.newPage({deviceScaleFactor, viewport: {width, height}, reducedMotion: 'reduce',
+        hasTouch: touch, isMobile: touch});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', m => { if (!m.text().includes('willReadFrequently') && m.type() === 'error' || m.type() === 'warning') console.log('console:', m.text()); });
@@ -43,6 +44,9 @@ async function chrome({deviceScaleFactor, width, height, preload}) {
         wheel: async (x, y, dy) => { await page.mouse.move(x, y); await page.mouse.wheel(0, dy); },
         type: text => page.keyboard.type(text),
         insert,
+        tap: (x, y) => page.touchscreen.tap(x, y),
+        // What an input method or an on-screen keyboard does, as the browser sees it.
+        cdp: (method, params) => cdp.send(method, params),
         key: chord => page.keyboard.press(chord),
         close: () => browser.close(),
     };
@@ -125,6 +129,8 @@ async function firefox({deviceScaleFactor, width, height, preload}) {
             {type: 'scroll', x: Math.round(x), y: Math.round(y), deltaX: 0, deltaY: dy}]}),
         type,
         insert: type,
+        tap: (x, y) => act({type: 'pointer', id: 'finger', parameters: {pointerType: 'touch'},
+            actions: [move(x, y), {type: 'pointerDown', button: 0}, {type: 'pointerUp', button: 0}]}),
         key: chord => press(chord.split('+').map(k => KEYS[k] || k)),
         close: async () => {
             await send('browser.close').catch(() => {});
