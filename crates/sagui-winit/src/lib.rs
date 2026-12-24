@@ -27,7 +27,21 @@ mod input;
     all(feature = "d2d", windows),
     feature = "wgpu"
 ))]
+mod motion;
+#[cfg(any(
+    feature = "sw",
+    all(feature = "gdi", windows),
+    all(feature = "d2d", windows),
+    feature = "wgpu"
+))]
 mod secondary;
+#[cfg(any(
+    feature = "sw",
+    all(feature = "gdi", windows),
+    all(feature = "d2d", windows),
+    feature = "wgpu"
+))]
+mod today;
 #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
 pub mod tray;
 #[cfg(all(
@@ -237,6 +251,8 @@ struct TrayPopupWindow {
     feature = "wgpu"
 ))]
 pub(crate) struct WinitAppHandler {
+    /// The app's choice, over the system setting.
+    reduced_motion: Option<bool>,
     #[cfg(test)]
     hidden: bool,
     /// The app's theme while it follows the OS light/dark setting.
@@ -298,7 +314,6 @@ pub(crate) struct WinitAppHandler {
     clicks: ClickTracker,
     ime_area: Option<Rect>,
     touch: TouchGesture,
-    files: files::FileDrag,
     pub(crate) modifiers: Modifiers,
 }
 
@@ -446,6 +461,12 @@ impl WinitAppHandler {
             })
         };
         tree.set_dispatcher(dispatcher.clone());
+        tree.set_reduced_motion(
+            config
+                .reduced_motion
+                .unwrap_or_else(motion::system_reduced_motion),
+        );
+        tree.set_today_source(today::local_today);
         tree.set_text_measurer(
             backend_chain[0]
                 .create_text_measurer(config.font_family.as_deref(), config.font_bytes.clone()),
@@ -469,6 +490,7 @@ impl WinitAppHandler {
             #[cfg(test)]
             hidden: false,
             os_theme,
+            reduced_motion: config.reduced_motion,
             title_dark: false,
             backend_chain,
             resolved_backend: None,
@@ -529,7 +551,6 @@ impl WinitAppHandler {
             clicks: ClickTracker::default(),
             ime_area: None,
             touch: TouchGesture::new(),
-            files: Default::default(),
             modifiers: Modifiers::empty(),
         }
     }
@@ -607,6 +628,9 @@ impl WinitAppHandler {
         }
         for secondary in &mut self.secondary_windows {
             secondary.tree.set_theme(self.tree.theme());
+            secondary
+                .tree
+                .set_reduced_motion(self.tree.reduced_motion());
             secondary.tree.process_reactive_updates();
             if secondary.schedule.ready() && secondary.tree.needs_redraw() {
                 secondary.window.request_redraw();
@@ -615,6 +639,7 @@ impl WinitAppHandler {
         self.sync_title_bars();
         for popup in &mut self.tray_popups {
             popup.tree.set_theme(self.tree.theme());
+            popup.tree.set_reduced_motion(self.tree.reduced_motion());
             popup.tree.process_reactive_updates();
             if popup.schedule.ready() && popup.tree.needs_redraw() {
                 popup.window.request_redraw();
@@ -705,7 +730,8 @@ impl WinitAppHandler {
             self.schedule.failed(&error, &mut self.tree);
             return;
         }
-        self.schedule.presented(animating);
+        self.schedule
+            .presented(animating || self.tree.is_animating());
         self.tree.take_dirty_region();
         let render_us = phase_start.elapsed().as_secs_f64() * 1e6;
 
@@ -821,7 +847,9 @@ impl WinitAppHandler {
             popup.schedule.failed(&error, &mut popup.tree);
             return;
         }
-        popup.schedule.presented(animating);
+        popup
+            .schedule
+            .presented(animating || popup.tree.is_animating());
         popup.tree.take_dirty_region();
         popup.tree.finish_frame(Default::default());
     }
@@ -1284,12 +1312,12 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         let mut next: Option<Instant> = None;
         let mut sooner = |at: Instant| next = Some(next.map_or(at, |old| old.min(at)));
         if let Some(window) = &self.window
-            && let Some(wait) = self.files.flush(&mut self.tree, window, self.cursor_pos)
+            && let Some(wait) = files::flush(&mut self.tree, window, self.cursor_pos)
         {
             sooner(now + wait);
         }
         for sec in &mut self.secondary_windows {
-            if let Some(wait) = sec.files.flush(&mut sec.tree, &sec.window, sec.cursor_pos) {
+            if let Some(wait) = files::flush(&mut sec.tree, &sec.window, sec.cursor_pos) {
                 sooner(now + wait);
             }
         }
@@ -1449,6 +1477,11 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         window_id: WindowId,
         event: WindowEvent,
     ) {
+        // The setting is changed in another window, so coming back is when to look.
+        if matches!(event, WindowEvent::Focused(true)) && self.reduced_motion.is_none() {
+            self.tree
+                .set_reduced_motion(motion::system_reduced_motion());
+        }
         if let WindowEvent::ModifiersChanged(mods) = &event {
             self.modifiers = map_modifiers(mods.state());
         }
@@ -1800,9 +1833,9 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 }
             }
             // One event per file: `about_to_wait` delivers them together.
-            WindowEvent::HoveredFile(path) => self.files.hover(path),
+            WindowEvent::HoveredFile(path) => self.tree.file_hovered(path),
             WindowEvent::HoveredFileCancelled => {
-                self.files.cancel(&mut self.tree);
+                self.tree.files_cancelled();
                 if let Some(w) = &self.window {
                     w.request_redraw();
                 }
@@ -1811,7 +1844,12 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 if let Some(cb) = &mut self.on_file_drop {
                     cb(path.clone());
                 }
-                self.files.drop_file(path);
+                self.tree.file_dropped(path);
+                if self.tree.needs_redraw()
+                    && let Some(w) = &self.window
+                {
+                    w.request_redraw();
+                }
             }
             WindowEvent::RedrawRequested => {
                 self.redraw();

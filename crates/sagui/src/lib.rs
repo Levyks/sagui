@@ -107,7 +107,8 @@ pub mod prelude {
     pub use crate::form;
     pub use crate::{column as col, dock, grid, row, stack};
     pub use sagui_core::animation::{
-        AnimatedValue, DiscreteKeyframeTrack, Easing, Keyframe, KeyframeTrack, Lerp,
+        AnimatedValue, DiscreteKeyframeTrack, Easing, FrameClock, Keyframe, KeyframeTrack, Lerp,
+        RevealFrame, RowReveal, Transition,
     };
     pub use sagui_core::app::App;
     pub use sagui_core::channel::{SendError, UiSender};
@@ -144,7 +145,8 @@ pub mod prelude {
     pub use sagui_core::style::{
         Accent, Alignment, ButtonTokens, CheckTokens, Colors, ContainerTokens, Density, Dock,
         FloatingTokens, FontFamily, FontSpec, FontWeight, InputTokens, IntoThemeSource, Metrics,
-        RowTokens, TextStyle, Theme, ThemeMode, ThemeSource, Typography, WindowBackdrop,
+        MotionTokens, RowTokens, TextStyle, Theme, ThemeMode, ThemeSource, Typography,
+        WindowBackdrop,
     };
     pub use sagui_core::timer::{Debounced, debounce};
     pub use sagui_core::tree::DragSource;
@@ -158,7 +160,9 @@ pub mod prelude {
     #[cfg(feature = "derive")]
     pub use sagui_derive::{Form, Store};
     pub use sagui_widgets::NumberValue;
+    pub use sagui_widgets::Reorder;
     pub use sagui_widgets::Row;
+    pub use sagui_widgets::SelectedKeys;
     pub use sagui_widgets::tabs::{TabStyle, keyed_tabs};
     pub use sagui_widgets::tooltip_view;
     pub use sagui_widgets::{Breadcrumbs, Crumb, breadcrumbs, crumb};
@@ -234,6 +238,9 @@ pub mod prelude {
     ))]
     pub use crate::AppRunExt as _;
     pub use sagui_widgets::ScrollBehavior;
+    pub use sagui_widgets::{DateRangePicker, date_range_picker};
+    pub use sagui_widgets::{DateValue, SimpleTime};
+    pub use sagui_widgets::{TimeInput, time_input};
     #[cfg(feature = "winit")]
     pub use sagui_winit::RenderBackend;
     #[cfg(all(feature = "winit", feature = "dialogs", not(target_arch = "wasm32")))]

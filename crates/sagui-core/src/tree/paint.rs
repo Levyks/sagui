@@ -35,12 +35,12 @@ impl UiTree {
             .and_then(|s| s.preview);
         for node_id in overlay_nodes {
             if preview == Some(node_id) {
-                self.paint_drop_marks(list, &theme);
+                self.paint_dnd(list, &theme);
             }
             self.paint_node_cached(node_id, list, dpi_scale, &theme, &diagnostics);
         }
         if preview.is_none() {
-            self.paint_drop_marks(list, &theme);
+            self.paint_dnd(list, &theme);
         }
         self.needs_paint = deferred_snapshot_write;
         self.frozen_reactive_epoch = None;
@@ -65,6 +65,12 @@ impl UiTree {
         }
     }
 
+    fn paint_dnd(&mut self, list: &mut RenderList, theme: &Theme) {
+        if let Some(driver) = self.dnd {
+            (driver.paint)(self, list, theme);
+        }
+    }
+
     fn paint_node_cached(
         &mut self,
         id: NodeId,
@@ -86,7 +92,9 @@ impl UiTree {
             }
             None => theme,
         };
-        let (children, child_clips, visible_mask, paint_deps, mut ink) = {
+        let (now, motion) = (self.now, !self.reduced_motion);
+        let mut moving = false;
+        let (children, child_clips, offsets, visible_mask, paint_deps, mut ink) = {
             let node = self.nodes.get_mut(id)?;
             if !node.props.cached_visible {
                 self.hide_subtree(id);
@@ -98,12 +106,15 @@ impl UiTree {
                     node.cached_overlay.clear();
                     if let Some(widget) = &node.widget {
                         let mut pcx = PaintCx::with_theme(&mut node.cached_paint, dpi_scale, theme)
-                            .with_diagnostics(diagnostics);
+                            .with_diagnostics(diagnostics)
+                            .with_clock(now, motion);
                         widget.paint(&mut pcx, node.bounds, node.flags);
                         let mut ocx =
                             PaintCx::with_theme(&mut node.cached_overlay, dpi_scale, theme)
-                                .with_diagnostics(diagnostics);
+                                .with_diagnostics(diagnostics)
+                                .with_clock(now, motion);
                         widget.paint_overlay(&mut ocx, node.bounds, node.flags);
+                        moving = pcx.is_moving() || ocx.is_moving();
                     }
                 });
                 node.flags.remove(NodeFlags::NEEDS_PAINT);
@@ -130,7 +141,18 @@ impl UiTree {
                 })
                 .collect();
             let visible_mask: SmallVec<[bool; 8]> = (0..node.children.len())
-                .map(|i| node.widget.as_ref().is_none_or(|w| w.is_child_visible(i)))
+                .map(|i| {
+                    node.widget
+                        .as_ref()
+                        .is_none_or(|w| w.is_child_visible(i) || w.paints_hidden_child(i))
+                })
+                .collect();
+            let offsets: SmallVec<[f64; 8]> = (0..node.children.len())
+                .map(|i| {
+                    node.widget
+                        .as_ref()
+                        .map_or(0.0, |w| w.child_paint_offset(i))
+                })
                 .collect();
             let own = if node.cached_paint.is_empty() && node.cached_overlay.is_empty() {
                 None
@@ -140,12 +162,16 @@ impl UiTree {
             (
                 node.children.clone(),
                 child_clips,
+                offsets,
                 visible_mask,
                 paint_deps,
                 own,
             )
         };
 
+        if moving && !self.moving.contains(&id) {
+            self.moving.push(id);
+        }
         let repainted = paint_deps.is_some();
         if let Some(deps) = paint_deps {
             self.replace_signal_dependencies(id, ReactivePhase::Paint, deps);
@@ -168,7 +194,12 @@ impl UiTree {
                 }
                 open_clip = want;
             }
-            if let Some(r) = self.paint_node_cached(child, out, dpi_scale, theme, diagnostics) {
+            let (start, offset) = (out.len(), offsets[idx]);
+            let painted = self.paint_node_cached(child, out, dpi_scale, theme, diagnostics);
+            if offset != 0.0 {
+                out.shift_down(start, offset);
+            }
+            if let Some(r) = painted.map(|r| r + crate::geometry::Vec2::new(0.0, offset)) {
                 let clipped = want.map_or(r, |clip| clip.intersect(r));
                 if clipped.area() > 0. {
                     ink = Some(ink.map_or(clipped, |acc| acc.union(clipped)));

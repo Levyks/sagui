@@ -770,3 +770,272 @@ fn prose_wraps_and_code_does_not() {
     assert!(height("Prose") > height("Code") * 2.0);
     assert!(height("Wrapped code") > height("Code") * 2.0);
 }
+
+mod suggestions {
+    use sagui::{
+        core::{
+            accesskit::{Action, ActionData, ActionRequest, Role, TreeId},
+            event::{Key, Modifiers},
+        },
+        headless::TestApp,
+        prelude::*,
+        widgets::{Query, Reply, remote},
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    const NONE: Modifiers = Modifiers::empty();
+
+    fn options(ui: &mut TestApp) -> Vec<String> {
+        ui.semantics()
+            .into_iter()
+            .filter(|node| node.node.role() == Role::ListBoxOption)
+            .map(|node| node.name().to_owned())
+            .collect()
+    }
+
+    fn app(text: RwSignal<String>, sent: Rc<RefCell<Vec<String>>>) -> TestApp {
+        let log = sent.clone();
+        let changes = sent;
+        TestApp::builder().size(320, 480).mount(move || {
+            col![
+                text_input(text)
+                    .label("City")
+                    .suggestions(signal(vec!["Porto", "Recife", "São Paulo", "Santos"]))
+                    .on_change(move |value| changes.borrow_mut().push(value))
+                    .on_submit(move || log.borrow_mut().push("submit".into())),
+                text_input(signal(String::new())).label("Next"),
+            ]
+        })
+    }
+
+    #[test]
+    fn typing_offers_matches_and_the_text_stays_free() {
+        let text = signal(String::new());
+        let sent: Rc<RefCell<Vec<String>>> = Rc::default();
+        let mut ui = app(text, sent.clone());
+        ui.press_key(Key::Tab, NONE);
+        assert!(!ui.has_open_popups());
+        ui.type_text("sa");
+        assert_eq!(options(&mut ui), ["São Paulo", "Santos"]);
+        // Nothing is highlighted: Enter belongs to the input.
+        ui.press_key(Key::Enter, NONE);
+        assert_eq!(text.get(), "sa");
+        assert!(!ui.has_open_popups());
+        assert_eq!(sent.borrow().last().unwrap(), "submit");
+        ui.type_text("x");
+        assert!(!ui.has_open_popups(), "nothing matches");
+        assert_eq!(text.get(), "sax");
+    }
+
+    #[test]
+    fn arrows_enter_the_list_and_enter_takes_a_suggestion() {
+        let text = signal(String::new());
+        let sent: Rc<RefCell<Vec<String>>> = Rc::default();
+        let mut ui = app(text, sent.clone());
+        ui.press_key(Key::Tab, NONE);
+        ui.type_text("s");
+        ui.press_key(Key::Down, NONE);
+        ui.press_key(Key::Down, NONE);
+        ui.press_key(Key::Enter, NONE);
+        assert_eq!(text.get(), "Santos");
+        assert!(!ui.has_open_popups());
+        assert_eq!(sent.borrow().last().unwrap(), "Santos", "the user's change");
+        // The same one can be taken again.
+        ui.press_key(Key::Backspace, NONE);
+        ui.press_key(Key::Down, NONE);
+        ui.press_key(Key::Enter, NONE);
+        assert_eq!(text.get(), "Santos");
+        assert!(!sent.borrow().contains(&"submit".to_owned()));
+    }
+
+    #[test]
+    fn escape_and_tab_leave_the_text_alone() {
+        let text = signal(String::new());
+        let mut ui = app(text, Rc::default());
+        ui.press_key(Key::Tab, NONE);
+        ui.type_text("p");
+        ui.press_key(Key::Escape, NONE);
+        assert!(!ui.has_open_popups());
+        assert_eq!(text.get(), "p");
+        ui.press_key(Key::Down, NONE);
+        assert!(ui.has_open_popups(), "Down brings it back");
+        ui.press_key(Key::Down, NONE);
+        ui.press_key(Key::Tab, NONE);
+        assert!(!ui.has_open_popups());
+        assert_eq!(text.get(), "p", "Tab takes nothing");
+        let next = ui.by_role(Role::TextInput).name("Next").resolve().owner;
+        assert_eq!(ui.focused(), Some(next));
+    }
+
+    #[test]
+    fn a_click_takes_a_suggestion_and_the_focus_stays() {
+        let text = signal(String::new());
+        let mut ui = app(text, Rc::default());
+        ui.press_key(Key::Tab, NONE);
+        ui.type_text("rec");
+        ui.by_role(Role::ListBoxOption).name("Recife").click();
+        assert_eq!(text.get(), "Recife");
+        assert!(!ui.has_open_popups());
+        ui.type_text("!");
+        assert_eq!(text.get(), "Recife!");
+    }
+
+    #[test]
+    fn a_remote_source_suggests() {
+        type Requests = Rc<RefCell<Vec<(Query, Reply<String>)>>>;
+        let requests: Requests = Rc::default();
+        let log = requests.clone();
+        let text = signal(String::new());
+        let mut ui = TestApp::builder().size(320, 480).mount(|| {
+            let source =
+                remote(move |query, reply| log.borrow_mut().push((query, reply))).min_chars(2);
+            col![text_input(text).label("City").suggestions(source)]
+        });
+        ui.press_key(Key::Tab, NONE);
+        ui.type_text("a");
+        ui.advance_time(std::time::Duration::from_secs(1));
+        assert!(requests.borrow().is_empty());
+        ui.type_text("b");
+        ui.advance_time(std::time::Duration::from_secs(1));
+        let (query, reply) = requests.borrow_mut().pop().expect("a request");
+        assert_eq!(query.text, "ab");
+        reply.page(vec!["Abadia".into()], false);
+        ui.run_tasks();
+        ui.press_key(Key::Down, NONE);
+        ui.press_key(Key::Enter, NONE);
+        assert_eq!(text.get(), "Abadia");
+    }
+
+    type Asked = Rc<RefCell<Vec<(Query, Reply<String>)>>>;
+
+    fn wait(ui: &mut TestApp) {
+        ui.advance_time(std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_remote_source_is_not_asked_until_the_user_wants_it() {
+        let asked: Asked = Rc::default();
+        let log = asked.clone();
+        let text = signal(String::new());
+        let mut ui = TestApp::builder().size(320, 480).mount(|| {
+            let source = remote(move |query, reply| log.borrow_mut().push((query, reply)));
+            col![text_input(text).label("City").suggestions(source)]
+        });
+        let texts = || -> Vec<String> { asked.borrow().iter().map(|a| a.0.text.clone()).collect() };
+        wait(&mut ui);
+        ui.press_key(Key::Tab, NONE);
+        wait(&mut ui);
+        assert!(texts().is_empty(), "mount and focus ask nothing");
+
+        // Typed and taken back before the pause: still nothing.
+        ui.type_text("a");
+        ui.press_key(Key::Backspace, NONE);
+        wait(&mut ui);
+        assert!(texts().is_empty(), "empty text asks nothing");
+
+        ui.type_text("a");
+        ui.type_text("b");
+        wait(&mut ui);
+        assert_eq!(texts(), ["ab"], "one request once typing pauses");
+        let reply = asked.borrow_mut().pop().unwrap().1;
+        reply.page(vec!["Abadia".into()], false);
+        ui.run_tasks();
+        assert_eq!(options(&mut ui), ["Abadia"]);
+
+        // Closing and opening again shows what was loaded.
+        ui.press_key(Key::Escape, NONE);
+        ui.press_key(Key::Down, NONE);
+        wait(&mut ui);
+        assert_eq!(options(&mut ui), ["Abadia"]);
+        assert!(texts().is_empty());
+
+        // Emptied, the list closes without a request; Down asks for everything.
+        ui.press_key(Key::Backspace, NONE);
+        ui.press_key(Key::Backspace, NONE);
+        wait(&mut ui);
+        assert!(texts().is_empty());
+        assert!(!ui.has_open_popups());
+        ui.press_key(Key::Down, NONE);
+        assert!(ui.has_open_popups());
+        assert_eq!(texts(), [""], "at once");
+    }
+
+    fn set_value(ui: &mut TestApp, name: &str, value: &str) {
+        let target = ui.by_role(Role::TextInput).name(name).resolve().id;
+        ui.perform_accessibility_action(ActionRequest {
+            action: Action::SetValue,
+            target_tree: TreeId::ROOT,
+            target_node: target,
+            data: Some(ActionData::Value(value.into())),
+        });
+        ui.pump_frame();
+    }
+
+    #[test]
+    fn assistive_technology_sets_the_text_without_opening_the_list() {
+        let text = signal(String::new());
+        let sent: Rc<RefCell<Vec<String>>> = Rc::default();
+        let mut ui = app(text, sent.clone());
+        set_value(&mut ui, "City", "San");
+        assert_eq!(text.get(), "San");
+        assert_eq!(sent.borrow().last().unwrap(), "San");
+        assert!(!ui.has_open_popups());
+        // An open list would be about other text: it closes.
+        ui.press_key(Key::Tab, NONE);
+        ui.press_key(Key::Down, NONE);
+        assert!(ui.has_open_popups());
+        set_value(&mut ui, "City", "Rec");
+        assert_eq!(text.get(), "Rec");
+        assert!(!ui.has_open_popups());
+    }
+
+    #[test]
+    fn a_disabled_or_read_only_input_offers_nothing() {
+        let disabled = signal(false);
+        let read_only = signal(false);
+        let text = signal("Po".to_owned());
+        let asked: Asked = Rc::default();
+        let log = asked.clone();
+        let mut ui = TestApp::builder().size(320, 480).mount(|| {
+            let source = remote(move |query, reply| log.borrow_mut().push((query, reply)));
+            col![
+                text_input(text)
+                    .label("City")
+                    .suggestions(signal(vec!["Porto"]))
+                    .disabled(disabled)
+                    .read_only(read_only),
+                text_input(signal(String::new()))
+                    .label("Server")
+                    .suggestions(source)
+                    .disabled(true),
+                text_input(signal(String::new()))
+                    .label("Fixed")
+                    .suggestions(signal(vec!["Porto"]))
+                    .read_only(true),
+            ]
+        });
+        // The disabled one cannot be reached, so its source is never asked.
+        wait(&mut ui);
+        assert!(asked.borrow().is_empty());
+        ui.by_role(Role::TextInput).name("Fixed").click();
+        ui.press_key(Key::Down, NONE);
+        assert!(!ui.has_open_popups());
+
+        // Turned read only or disabled with the list open: nothing is taken.
+        for turn in [read_only, disabled] {
+            ui.by_role(Role::TextInput).name("City").click();
+            ui.press_key(Key::Down, NONE);
+            assert!(ui.has_open_popups());
+            turn.set(true);
+            ui.pump_frame();
+            if ui.has_open_popups() {
+                ui.press_key(Key::Down, NONE);
+                ui.press_key(Key::Enter, NONE);
+            }
+            assert_eq!(text.get(), "Po");
+            ui.press_key(Key::Escape, NONE);
+            turn.set(false);
+            ui.pump_frame();
+        }
+    }
+}

@@ -8,6 +8,8 @@ fn fold_char(c: char) -> impl Iterator<Item = char> {
         Some(match c {
             '\u{300}'..='\u{36f}' => return None,
             'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => 'a',
+            // The sigma that ends a word, as lower casing a whole text writes it.
+            'ς' => 'σ',
             'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => 'c',
             'ď' | 'đ' => 'd',
             'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => 'e',

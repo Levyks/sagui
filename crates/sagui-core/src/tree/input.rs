@@ -166,13 +166,13 @@ impl UiTree {
                         }
                         self.mark_node_paint_dirty(target);
                         self.pressed = Some(target);
-                        if let Some(focusable) = self.nearest_focusable(target) {
+                        if let Some(focusable) = self.press_focus(target) {
                             self.set_focus(Some(focusable));
                         }
                     }
                     self.needs_paint = true;
                 } else if button == MouseButton::Right
-                    && let Some(focusable) = hit.and_then(|id| self.nearest_focusable(id))
+                    && let Some(focusable) = hit.and_then(|id| self.press_focus(id))
                 {
                     // Keyboard shortcuts must act on what the context menu acts on.
                     self.set_focus(Some(focusable));
@@ -181,8 +181,11 @@ impl UiTree {
                 if let Some(target) = hit {
                     self.bubble_event(target, event);
                 }
-                if button == MouseButton::Left && !self.keep_pointer {
-                    self.arm_at(pos);
+                if button == MouseButton::Left
+                    && !self.keep_pointer
+                    && let Some(driver) = self.dnd
+                {
+                    (driver.press)(self, pos);
                 }
             }
             Event::PointerUp { pos, button, .. } => {
@@ -246,19 +249,28 @@ impl UiTree {
             | Event::DragEnd { .. }
             | Event::DragScroll { .. }
             | Event::LongPress { .. } => {}
-            Event::DragLeave => self.end_files(),
+            Event::DragLeave => {
+                if let Some(driver) = self.dnd {
+                    (driver.end_files)(self);
+                }
+            }
             Event::FilesHovered { pos, .. } => {
-                self.route_files(pos, event);
+                if let Some(driver) = self.dnd {
+                    (driver.route_files)(self, pos, event);
+                }
             }
             Event::FilesDropped { pos, ref paths } => {
-                if !self.route_files(pos, event)
-                    && let Some(root) = self.root
-                {
+                let taken = self
+                    .dnd
+                    .is_some_and(|driver| (driver.route_files)(self, pos, event));
+                if !taken && let Some(root) = self.root {
                     for path in paths.iter() {
                         self.dispatch_direct(root, &Event::FileDropped(path.clone()));
                     }
                 }
-                self.end_files();
+                if let Some(driver) = self.dnd {
+                    (driver.end_files)(self);
+                }
             }
             Event::FileDropped(_) => {
                 if let Some(root) = self.root {
@@ -395,6 +407,21 @@ impl UiTree {
         path
     }
 
+    /// Where a press on `target` moves the focus to, if anywhere.
+    ///
+    /// Inside a [`PopupFocus::KeepOwner`](super::PopupFocus) popup it stays on the
+    /// opener, so that pressing a button in a dropdown does not take the focus from
+    /// its field. A widget that takes text (it reports an IME caret) still gets it,
+    /// and so does anything once the focus is inside the popup.
+    fn press_focus(&self, target: NodeId) -> Option<NodeId> {
+        let focusable = self.nearest_focusable(target)?;
+        if self.popup_keeps_focus_from(target) {
+            let node = self.nodes.get(focusable)?;
+            node.widget.as_ref()?.ime_cursor_area(node.bounds)?;
+        }
+        Some(focusable)
+    }
+
     fn nearest_focusable(&self, start: NodeId) -> Option<NodeId> {
         let mut cur = Some(start);
         while let Some(id) = cur {
@@ -428,6 +455,17 @@ impl UiTree {
         }
         self.finish_dispatch(id, requested_layout, requested_paint, pending_actions);
         prop
+    }
+
+    pub(super) fn dispatch_focus_left(&mut self, id: NodeId) {
+        let Some(mut widget) = self.nodes.get_mut(id).and_then(|n| n.widget.take()) else {
+            return;
+        };
+        let ((), layout, paint, actions) = self.call_with_cx(id, |cx| widget.focus_left(cx));
+        if let Some(node) = self.nodes.get_mut(id) {
+            node.widget = Some(widget);
+        }
+        self.finish_dispatch(id, layout, paint, actions);
     }
 
     pub(super) fn finish_dispatch(

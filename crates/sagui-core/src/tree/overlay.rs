@@ -85,6 +85,8 @@ pub enum PopupFocus {
     /// Focus stays on the opener. A key goes to the popup first (its `on_key`
     /// handler, then its root widget) and, if the popup does not take it, to the
     /// focused widget. A text field can keep typing while the popup handles arrows.
+    /// A press inside the popup does not move focus either, except onto a text
+    /// field, which needs it to be typed into.
     #[default]
     KeepOwner,
     /// Focus moves to the first focusable widget inside and returns to where it was
@@ -1039,6 +1041,21 @@ impl UiTree {
         }
         self.close_overlays(&outside, CloseReason::OutsidePress);
         blocking || behind_modal
+    }
+
+    /// Whether `target` is in a popup that leaves the focus outside of itself.
+    pub(super) fn popup_keeps_focus_from(&self, target: NodeId) -> bool {
+        let popup = self
+            .overlays
+            .iter()
+            .rev()
+            .find(|o| !o.is_passive() && self.is_descendant_of(target, o.node));
+        popup.is_some_and(|popup| {
+            popup.options.focus == PopupFocus::KeepOwner
+                && !self
+                    .focused
+                    .is_some_and(|id| self.is_descendant_of(id, popup.node))
+        })
     }
 
     fn top_popup(&self) -> Option<usize> {

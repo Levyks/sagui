@@ -448,6 +448,71 @@ pub enum RenderCommand {
     },
 }
 
+impl RenderCommand {
+    fn shift_down(&mut self, dy: f64) {
+        let rect = |r: &mut Rect| {
+            r.y0 += dy;
+            r.y1 += dy;
+        };
+        let brush = |brush: &mut Brush| match brush {
+            Brush::Solid(_) => {}
+            Brush::LinearGradient(g) => {
+                g.start.y += dy;
+                g.end.y += dy;
+            }
+            Brush::RadialGradient(g) => g.center.y += dy,
+        };
+        let path = |path: &mut PathGeometry| {
+            for op in &mut path.ops {
+                match op {
+                    PathOp::MoveTo(a) | PathOp::LineTo(a) => a.y += dy,
+                    PathOp::QuadTo(a, b) => {
+                        a.y += dy;
+                        b.y += dy;
+                    }
+                    PathOp::CubicTo(a, b, c) => {
+                        a.y += dy;
+                        b.y += dy;
+                        c.y += dy;
+                    }
+                    PathOp::Close => {}
+                }
+            }
+        };
+        match self {
+            Self::PopClip => {}
+            Self::PushClip(r) | Self::DrawImage { rect: r, .. } => rect(r),
+            Self::FillRect { rect: r, brush: b }
+            | Self::StrokeRect {
+                rect: r, brush: b, ..
+            } => {
+                rect(r);
+                brush(b);
+            }
+            Self::FillRoundedRect { rect: r, brush: b }
+            | Self::StrokeRoundedRect {
+                rect: r, brush: b, ..
+            } => {
+                *r = *r + crate::geometry::Vec2::new(0.0, dy);
+                brush(b);
+            }
+            Self::DrawLine { p0, p1, .. } => {
+                p0.y += dy;
+                p1.y += dy;
+            }
+            Self::FillCircle { center, .. } | Self::StrokeCircle { center, .. } => center.y += dy,
+            Self::FillPath { path: p, brush: b }
+            | Self::StrokePath {
+                path: p, brush: b, ..
+            } => {
+                path(p);
+                brush(b);
+            }
+            Self::DrawText { origin, .. } => origin.y += dy,
+        }
+    }
+}
+
 /// Recorded command stream for a frame or cached visual subtree.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct RenderList {
@@ -481,6 +546,13 @@ impl RenderList {
 
     pub fn extend_from(&mut self, other: &RenderList) {
         self.commands.extend_from_slice(&other.commands);
+    }
+
+    /// Moves every command from index `start` on down by `dy`.
+    pub(crate) fn shift_down(&mut self, start: usize, dy: f64) {
+        for command in self.commands.iter_mut().skip(start) {
+            command.shift_down(dy);
+        }
     }
 
     /// Computes [`RenderPrimitiveStats`] for diagnostics & DevTools overlays.
@@ -595,6 +667,9 @@ pub struct PaintCx<'a> {
     dpi_scale: f64,
     theme: &'a Theme,
     diagnostics: &'a crate::diagnostics::FramePerformanceStats,
+    /// The tree's time, or `None` where nothing moves.
+    clock: Option<web_time::Duration>,
+    moving: bool,
 }
 
 impl<'a> PaintCx<'a> {
@@ -604,7 +679,38 @@ impl<'a> PaintCx<'a> {
             dpi_scale,
             theme: &DEFAULT_THEME,
             diagnostics: &EMPTY_STATS,
+            clock: None,
+            moving: false,
         }
+    }
+
+    /// The tree's time and whether it lets things move.
+    pub(crate) fn with_clock(mut self, now: web_time::Duration, motion: bool) -> Self {
+        self.clock = motion.then_some(now);
+        self
+    }
+
+    /// Whether this paint asked for another frame.
+    pub(crate) fn is_moving(&self) -> bool {
+        self.moving
+    }
+
+    /// The time on the tree's clock. Zero with reduced motion.
+    pub fn now(&self) -> web_time::Duration {
+        self.clock.unwrap_or_default()
+    }
+
+    /// How far a movement that started at `since` and lasts `duration` has got,
+    /// from 0 to 1. Below 1 the widget is painted again on the next frame. It is
+    /// always 1 with reduced motion. See [`Transition`](crate::animation::Transition).
+    pub fn progress(&mut self, since: web_time::Duration, duration: web_time::Duration) -> f64 {
+        let Some(now) = self.clock else { return 1.0 };
+        let elapsed = now.saturating_sub(since);
+        if elapsed >= duration {
+            return 1.0;
+        }
+        self.moving = true;
+        elapsed.as_secs_f64() / duration.as_secs_f64()
     }
 
     pub fn with_theme(list: &'a mut RenderList, dpi_scale: f64, theme: &'a Theme) -> Self {
@@ -613,6 +719,8 @@ impl<'a> PaintCx<'a> {
             dpi_scale,
             theme,
             diagnostics: &EMPTY_STATS,
+            clock: None,
+            moving: false,
         }
     }
 

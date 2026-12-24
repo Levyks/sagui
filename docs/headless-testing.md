@@ -42,6 +42,8 @@ fn save_a_contact() {
 
 The [isolated consumer](../tests/consumer/tests/guide.rs) runs this example. The builder establishes the size, scale, locale, theme, clipboard, virtual clock and text service before the first mount. Set any subset. The default viewport is 400 × 300 logical units at scale 1. Recording uses approximate text metrics by default. For raster comparisons use the same renderer for measurement and drawing.
 
+Calendars and date fields mark today, which by default is the system date in UTC. Fix it with `.today(2026, 12, 24)` on the builder so that a test reads the same on any day.
+
 ## Find the control a user sees
 
 Use `button`, `input`, `checkbox`, `tab`, `tree_item`, `row`, `cell`, `option`, `dialog` or `menu_item` with an exact accessible name. Use `by_role(role).name("…")` for other roles. A locator resolves the current tree at each operation. A single-target operation fails on zero or multiple matches and includes a tree dump.
@@ -84,7 +86,7 @@ fn pick_a_person() {
 
 Use `expect_checked()`, `expect_mixed()`, `expect_value("…")`, `expect_count(n)` and the other state assertions. To compare geometry, first save a rectangle with `let left = ui.button("Back").bounds();`, then call `ui.button("Next").expect_right_of(left)`. Use `expect_unclipped()` to compare a control with its clip. `expect_no_overflow()` checks the latest layout's escaping children. Intentional scroll clips and text truncation need their own assertions. `assert_accessible()` checks names on common controls, parent links, duplicate identities and invalid focus. It is a starting point for [accessibility testing](accessibility.md).
 
-Input helpers pump updates. Call `pump_frame()` for direct model writes. `run_until_idle()` advances up to two seconds of virtual animation time and reports the active owners on timeout. Use `run_until_idle_for(budget)` to choose another limit. Sample continuous animations with `advance_time(duration)`. Virtual time does not advance OS timers, background workers or external executors. `take_windows()` mounts pending secondary window requests as independent harnesses. For raw routing tests, use `dispatch`, `click_at`, `touch`, `drag`, `press_key`, `take_window_commands` and `accessibility_tree`.
+Input helpers pump updates. Call `pump_frame()` for direct model writes. `run_until_idle()` advances up to two seconds of virtual animation time and reports the active owners on timeout. Use `run_until_idle_for(budget)` to choose another limit. Sample continuous animations with `advance_time(duration)`. Tests run with reduced motion, so every frame shows where a transition ends; `TestApp::builder().reduced_motion(false)` lets `advance_time` step through it. Virtual time does not advance OS timers, background workers or external executors. `take_windows()` mounts pending secondary window requests as independent harnesses. For raw routing tests, use `dispatch`, `click_at`, `touch`, `drag`, `press_key`, `take_window_commands` and `accessibility_tree`.
 
 ## Pixel snapshots
 

@@ -420,6 +420,10 @@ impl<K: PartialEq + 'static, V: View + 'static> Widget for TransitionContentWidg
             return false;
         }
         self.needs_rebuild = false;
+        if tree.reduced_motion() {
+            self.progress.snap(1.0);
+            self.pending_animate = false;
+        }
         if let Some(ref key) = self.cached_key {
             let child_id = tree.mount(|tree| (self.builder)(key).build(tree));
             tree.replace_children(self_id, smallvec![child_id]);

@@ -4,6 +4,7 @@
 use crate::form::InputOptions;
 use crate::label::{IntoTextSource, TextSource};
 use rustc_hash::FxHashSet;
+use sagui_core::animation::Transition;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
@@ -29,7 +30,7 @@ fn radio_mark(
     center: Point,
     selected: bool,
     disabled: bool,
-    hovered: bool,
+    hover: f64,
     focused: bool,
     invalid: bool,
 ) {
@@ -50,10 +51,11 @@ fn radio_mark(
     } else {
         let (fill, edge) = match () {
             () if disabled => (c.disabled_fill, c.field),
-            () if invalid && hovered => (c.hover, c.danger),
-            () if invalid => (c.surface, c.danger),
-            () if hovered => (c.hover, c.text),
-            () => (c.surface, c.control),
+            () if invalid => (crate::chrome::mix(c.surface, c.hover, hover), c.danger),
+            () => (
+                crate::chrome::mix(c.surface, c.hover, hover),
+                crate::chrome::mix(c.control, c.text, hover),
+            ),
         };
         cx.fill_circle(center, radius, fill);
         cx.stroke_circle(center, radius - 0.5, edge, 1.0);
@@ -113,6 +115,7 @@ struct RadioButtonWidget<T: PartialEq + Clone + 'static> {
     layout_changed: bool,
     text_size: Size,
     scale: f64,
+    hover: Transition,
 }
 
 impl<T: PartialEq + Clone + 'static> RadioButton<T> {
@@ -136,6 +139,7 @@ impl<T: PartialEq + Clone + 'static> View for RadioButton<T> {
                 layout_changed: false,
                 text_size: Size::ZERO,
                 scale: 1.0,
+                hover: Default::default(),
             },
             SmallVec::new(),
         );
@@ -212,12 +216,13 @@ impl<T: PartialEq + Clone + 'static> Widget for RadioButtonWidget<T> {
         let theme = *cx.theme();
         let d = f64::from(theme.check.size);
         let disabled = state.contains(NodeFlags::DISABLED);
+        let hover = self.hover.highlight(cx, state.contains(NodeFlags::HOVERED));
         radio_mark(
             cx,
             crate::chrome::mark_center(bounds, d, d, self.scale),
             self.is_selected,
             disabled,
-            state.contains(NodeFlags::HOVERED),
+            hover,
             state.contains(NodeFlags::FOCUS_VISIBLE),
             false,
         );
@@ -794,6 +799,8 @@ struct RadioLook {
     items: Vec<Rect>,
     text_sizes: Vec<Size>,
     scale: f64,
+    /// One per option.
+    hover: Vec<Transition>,
 }
 
 impl Look for RadioLook {
@@ -818,6 +825,8 @@ impl Look for RadioLook {
             .map(|label| cx.measure_text(label, font))
             .collect();
         self.items.clear();
+        self.hover
+            .resize_with(self.text_sizes.len(), Default::default);
         let (mut x, mut y) = (0.0, 0.0);
         let mut size = Size::ZERO;
         for text in &self.text_sizes {
@@ -858,12 +867,14 @@ impl Look for RadioLook {
         for (i, text_size) in self.text_sizes.iter().enumerate().take(state.len()) {
             let item = self.item_rect(bounds, i);
             let disabled = flags.contains(NodeFlags::DISABLED) || state.disabled[i];
+            let over = state.hovered == Some(i);
+            let hover = self.hover.get(i).map_or(0.0, |t| t.highlight(cx, over));
             radio_mark(
                 cx,
                 crate::chrome::mark_center(item, d, d, self.scale),
                 state.selected == Some(i),
                 disabled,
-                state.hovered == Some(i),
+                hover,
                 focused == Some(i),
                 state.invalid.get(),
             );

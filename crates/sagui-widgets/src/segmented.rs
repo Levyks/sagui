@@ -61,6 +61,8 @@ impl<T: Clone + PartialEq + Default + 'static> View for Segmented<T> {
 
 #[derive(Default)]
 struct SegmentLook {
+    /// Both sides of the raised piece, from the left of the control.
+    thumb: [sagui_core::animation::Transition; 2],
     /// Natural width of each segment.
     widths: Vec<f64>,
     /// Each text at its normal and at its chosen weight.
@@ -180,25 +182,33 @@ impl Look for SegmentLook {
         cx.fill_rounded_rect(frame, look.track);
         cx.stroke_rounded_rect(frame, c.hairline, 1.0);
         let inner = (radius - self.inset as f32).max(0.0);
+        if let Some(chosen) = state.selected.filter(|&i| i < self.widths.len()) {
+            let target = self.item_rect(bounds, chosen);
+            let [x0, x1] = [(0, target.x0), (1, target.x1)].map(|(side, at)| {
+                let slide = theme.motion.slide;
+                let at = at - bounds.x0;
+                bounds.x0 + self.thumb[side].toward(cx, chosen as u32, at, slide)
+            });
+            let area = Rect::new(x0, target.y0, x1, target.y1);
+            let piece = crate::chrome::rounded(area, inner);
+            cx.fill_rounded_rect(piece, look.piece);
+            cx.stroke_rounded_rect(piece, look.piece_edge, 1.0);
+            // The Windows look marks a choice with a short accent line.
+            if theme.row.accent_bar > 0.0 && !(disabled || state.disabled[chosen]) {
+                let height = f64::from(theme.button.focus_width);
+                let x = area.center().x - icon * 0.5;
+                let line = Rect::new(x, area.y1 - height, x + icon, area.y1);
+                cx.fill_rounded_rect(
+                    crate::chrome::rounded(line, (height * 0.5) as f32),
+                    c.accent,
+                );
+            }
+        }
         for (i, sizes) in self.text_sizes.iter().enumerate().take(state.len()) {
             let area = self.item_rect(bounds, i);
             let selected = state.selected == Some(i);
             let off = disabled || state.disabled[i];
-            if selected {
-                let piece = crate::chrome::rounded(area, inner);
-                cx.fill_rounded_rect(piece, look.piece);
-                cx.stroke_rounded_rect(piece, look.piece_edge, 1.0);
-                // The Windows look marks a choice with a short accent line.
-                if theme.row.accent_bar > 0.0 && !off {
-                    let height = f64::from(theme.button.focus_width);
-                    let x = area.center().x - icon * 0.5;
-                    let line = Rect::new(x, area.y1 - height, x + icon, area.y1);
-                    cx.fill_rounded_rect(
-                        crate::chrome::rounded(line, (height * 0.5) as f32),
-                        c.accent,
-                    );
-                }
-            } else if state.hovered == Some(i) && !off {
+            if !selected && state.hovered == Some(i) && !off {
                 cx.fill_rounded_rect(crate::chrome::rounded(area, inner), look.hover);
             }
             let ink = if off { c.disabled_text } else { c.text };

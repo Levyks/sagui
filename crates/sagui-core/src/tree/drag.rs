@@ -1,7 +1,8 @@
 //! Drag and drop inside a window, the target of hovering files, and long presses.
 //!
-//! An app that never drags links none of the gesture: a [`Session`] is only built by
-//! `draggable` (through the function pointer it stores) and [`Cx::start_drag`].
+//! An app that never drags links none of this: the tree only reaches it through a
+//! [`Driver`], installed by the drag and drop modifiers, [`Cx::start_drag`] and
+//! [`UiTree::use_drag_and_drop`].
 
 use super::overlay::modal_floor;
 use super::{
@@ -18,6 +19,7 @@ use crate::style::{FontFamily, FontSpec, Theme};
 use smallvec::{SmallVec, smallvec};
 use std::any::TypeId;
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use web_time::Duration;
 
@@ -37,9 +39,41 @@ pub(super) type LateStart = Box<dyn FnOnce(&mut UiTree, NodeId)>;
 pub(crate) type Outline = fn(&UiTree, NodeId, &mut PaintCx<'_>) -> Option<Rect>;
 type Start = Box<dyn FnOnce(&mut UiTree) -> Option<DragSource>>;
 
+/// The entry points of the tree into drag and drop.
+pub(crate) struct Driver {
+    pub(super) press: fn(&mut UiTree, Point),
+    pub(super) long_press: fn(&mut UiTree, Duration) -> Option<Duration>,
+    pub(super) route_files: fn(&mut UiTree, Point, &Event) -> bool,
+    pub(super) end_files: fn(&mut UiTree),
+    pub(super) file: fn(&mut UiTree, Option<PathBuf>, bool),
+    pub(super) deliver_files: fn(&mut UiTree, Point) -> bool,
+    pub(super) paint: fn(&mut UiTree, &mut RenderList, &Theme),
+}
+
+pub(super) static DRIVER: Driver = Driver {
+    press: UiTree::arm_at,
+    long_press: UiTree::fire_long_press,
+    route_files: UiTree::route_files,
+    end_files: UiTree::end_files,
+    file: UiTree::note_file,
+    deliver_files: UiTree::deliver_noted_files,
+    paint: UiTree::paint_drop_marks,
+};
+
+/// Files a host has reported and not yet seen delivered.
+#[derive(Default)]
+pub(super) struct Files {
+    hovering: Vec<PathBuf>,
+    dropped: Vec<PathBuf>,
+    /// Where the hover was last reported, `None` if it has not been.
+    at: Option<Point>,
+}
+
 /// What a node's drag and drop modifiers asked for.
 #[derive(Default)]
 pub(crate) struct DragProps {
+    /// Set by every modifier; the tree picks it up.
+    pub(crate) driver: Option<&'static Driver>,
     pub(crate) payload: Option<Rc<dyn Fn() -> DragData>>,
     pub(crate) arm: Option<fn(&mut UiTree, NodeId, Point)>,
     pub(crate) effects: Option<DragDropEffects>,
@@ -118,6 +152,7 @@ impl Cx<'_> {
     pub fn start_drag(&mut self, source: DragSource) {
         self.pending_actions
             .push(PendingAction::StartDrag(Box::new(move |tree, id| {
+                tree.use_drag_and_drop();
                 let origin = tree.pointer;
                 tree.arm(id, origin, false, Box::new(move |_| Some(source)));
             })));
@@ -629,8 +664,88 @@ impl UiTree {
         false
     }
 
+    /// Turns on what the tree does for drag and drop without a modifier asking: long
+    /// presses reach widgets as [`Event::LongPress`], and file drags are routed to the
+    /// widget under them. A widget of your own that handles these calls it when it is
+    /// built. Every `draggable`, `on_drop` and `drop_zone` does the same.
+    pub fn use_drag_and_drop(&mut self) {
+        self.dnd = Some(&DRIVER);
+    }
+
+    /// A host reports one of the files being dragged over its window. Call
+    /// [`deliver_files`](Self::deliver_files) after the events of the same turn.
+    pub fn file_hovered(&mut self, path: PathBuf) {
+        if let Some(driver) = self.dnd {
+            (driver.file)(self, Some(path), false);
+        }
+    }
+
+    /// A host reports one dropped file. Without any drop target it goes to the root
+    /// as [`Event::FileDropped`] at once.
+    pub fn file_dropped(&mut self, path: PathBuf) {
+        match self.dnd {
+            Some(driver) => (driver.file)(self, Some(path), true),
+            None => self.dispatch_event(&Event::FileDropped(path)),
+        }
+    }
+
+    /// The files left the window without being dropped.
+    pub fn files_cancelled(&mut self) {
+        if let Some(driver) = self.dnd {
+            (driver.file)(self, None, false);
+        }
+    }
+
+    /// Whether [`deliver_files`](Self::deliver_files) has anything to do, so that a
+    /// host only asks where the pointer is when it matters.
+    pub fn files_waiting(&self) -> bool {
+        self.files.is_some()
+    }
+
+    /// Sends the files reported so far, together, with the pointer at `pos`. Returns
+    /// whether files still hover, so that a host that can follow the pointer calls
+    /// again soon.
+    pub fn deliver_files(&mut self, pos: Point) -> bool {
+        match self.dnd {
+            Some(driver) => (driver.deliver_files)(self, pos),
+            None => false,
+        }
+    }
+
+    fn note_file(&mut self, path: Option<PathBuf>, dropped: bool) {
+        let Some(path) = path else {
+            self.files = None;
+            self.dispatch_event(&Event::DragLeave);
+            return;
+        };
+        let files = self.files.get_or_insert_default();
+        if dropped {
+            files.dropped.push(path);
+        } else {
+            files.hovering.push(path);
+            files.at = None;
+        }
+    }
+
+    fn deliver_noted_files(&mut self, pos: Point) -> bool {
+        let Some(mut files) = self.files.take() else {
+            return false;
+        };
+        if !files.dropped.is_empty() {
+            let paths = std::mem::take(&mut files.dropped).into();
+            self.dispatch_event(&Event::FilesDropped { pos, paths });
+            return false;
+        }
+        if files.at.replace(pos) != Some(pos) {
+            let paths = files.hovering.as_slice().into();
+            self.dispatch_event(&Event::FilesHovered { pos, paths });
+        }
+        self.files = Some(files);
+        true
+    }
+
     /// Arms the innermost `draggable` view under a press.
-    pub(super) fn arm_at(&mut self, pos: Point) {
+    fn arm_at(&mut self, pos: Point) {
         if self.drag.is_some() {
             return;
         }
@@ -647,7 +762,7 @@ impl UiTree {
 
     /// A finger went down at `pos`: send [`Event::LongPress`] if it stays.
     pub(crate) fn arm_long_press(&mut self, pos: Point) {
-        self.long_press = Some((pos, None));
+        self.long_press = self.dnd.map(|_| (pos, None));
     }
 
     pub(crate) fn disarm_long_press(&mut self) {
@@ -655,7 +770,7 @@ impl UiTree {
     }
 
     /// Returns when to be called again.
-    pub(super) fn tick_long_press(&mut self, now: Duration) -> Option<Duration> {
+    fn fire_long_press(&mut self, now: Duration) -> Option<Duration> {
         let (pos, deadline) = self.long_press?;
         let at = deadline.unwrap_or(now + LONG_PRESS);
         if now < at {
@@ -727,7 +842,7 @@ impl UiTree {
     }
 
     /// Finds the target of hovering or dropped files. Returns whether one took them.
-    pub(super) fn route_files(&mut self, pos: Point, event: &Event) -> bool {
+    fn route_files(&mut self, pos: Point, event: &Event) -> bool {
         let target = self.hit_test(pos).and_then(|hit| {
             self.ancestor_path(hit).into_iter().find(|&id| {
                 self.can_interact(id) && self.dispatch_direct(id, event) == Propagation::Stop
@@ -746,7 +861,7 @@ impl UiTree {
         target.is_some()
     }
 
-    pub(super) fn end_files(&mut self) {
+    fn end_files(&mut self) {
         if let Some(old) = self.file_target.take() {
             self.leave_target(old, true);
         }
@@ -808,7 +923,7 @@ impl UiTree {
     }
 
     /// What is drawn over the tree while something is dragged over it.
-    pub(super) fn paint_drop_marks(&mut self, list: &mut RenderList, theme: &Theme) {
+    fn paint_drop_marks(&mut self, list: &mut RenderList, theme: &Theme) {
         if let Some(old) = self.drop_ink.take() {
             self.add_dirty_rect(old);
         }

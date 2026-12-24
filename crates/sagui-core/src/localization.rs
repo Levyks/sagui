@@ -53,6 +53,48 @@ pub enum Message {
     NumberTooLarge,
     /// Accessible name of the clear button.
     ClearText,
+    /// Names the button that opens the calendar of a date field.
+    OpenCalendar,
+    /// Names the calendar's button to the month before.
+    PreviousMonth,
+    /// Names the calendar's button to the month after.
+    NextMonth,
+    /// Names the calendar's button to earlier years.
+    PreviousYear,
+    /// Names the calendar's button to later years.
+    NextYear,
+    /// Typed text that is not a date.
+    InvalidDate,
+    /// Date before the minimum; `{value}` is the minimum.
+    DateTooEarly,
+    /// Date after the maximum; `{value}` is the maximum.
+    DateTooLate,
+    /// A date the application disabled.
+    DateUnavailable,
+    /// A time that is only partly filled.
+    InvalidTime,
+    /// Names the hour segment of a time field.
+    Hour,
+    /// Names the minute segment.
+    Minute,
+    /// Names the second segment.
+    Second,
+    /// Names the AM/PM segment.
+    DayPeriod,
+    /// Names the hue slider of the colour picker.
+    Hue,
+    /// Names the saturation of the colour area.
+    Saturation,
+    /// Names the brightness of the colour area.
+    Brightness,
+    /// Names the opacity slider.
+    Opacity,
+    /// Names the hexadecimal colour input.
+    HexColor,
+    /// Typed text that is not a hexadecimal colour.
+    InvalidColor,
+    /// Names the preset colours.
+    ColorSwatches,
     /// Accessible name of the lower handle of a range slider.
     RangeMinimum,
     /// Accessible name of the upper handle of a range slider.
@@ -73,10 +115,14 @@ pub enum Message {
     KeyPageDown,
     /// Names the button that folds and unfolds a navigation pane.
     ToggleNavigation,
+    /// Said after one item is moved; `{name}`, `{position}` and `{total}`.
+    ReorderMoved,
+    /// Said after several items are moved; `{count}`, `{position}` and `{total}`.
+    ReorderMovedMany,
 }
 
 impl Message {
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 64] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -108,6 +154,27 @@ impl Message {
         Self::NumberTooSmall,
         Self::NumberTooLarge,
         Self::ClearText,
+        Self::OpenCalendar,
+        Self::PreviousMonth,
+        Self::NextMonth,
+        Self::PreviousYear,
+        Self::NextYear,
+        Self::InvalidDate,
+        Self::DateTooEarly,
+        Self::DateTooLate,
+        Self::DateUnavailable,
+        Self::InvalidTime,
+        Self::Hour,
+        Self::Minute,
+        Self::Second,
+        Self::DayPeriod,
+        Self::Hue,
+        Self::Saturation,
+        Self::Brightness,
+        Self::Opacity,
+        Self::HexColor,
+        Self::InvalidColor,
+        Self::ColorSwatches,
         Self::RangeMinimum,
         Self::RangeMaximum,
         Self::KeyCtrl,
@@ -118,6 +185,8 @@ impl Message {
         Self::KeyPageUp,
         Self::KeyPageDown,
         Self::ToggleNavigation,
+        Self::ReorderMoved,
+        Self::ReorderMovedMany,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -143,6 +212,27 @@ impl Message {
             Self::NumberTooSmall => Some("Must be at least {value}"),
             Self::NumberTooLarge => Some("Must be at most {value}"),
             Self::ClearText => Some("Clear"),
+            Self::OpenCalendar => Some("Open calendar"),
+            Self::PreviousMonth => Some("Previous month"),
+            Self::NextMonth => Some("Next month"),
+            Self::PreviousYear => Some("Previous years"),
+            Self::NextYear => Some("Next years"),
+            Self::InvalidDate => Some("Enter a valid date"),
+            Self::DateTooEarly => Some("Choose a date on or after {value}"),
+            Self::DateTooLate => Some("Choose a date on or before {value}"),
+            Self::DateUnavailable => Some("This date is not available"),
+            Self::InvalidTime => Some("Enter a complete time"),
+            Self::Hour => Some("Hour"),
+            Self::Minute => Some("Minute"),
+            Self::Second => Some("Second"),
+            Self::DayPeriod => Some("AM or PM"),
+            Self::Hue => Some("Hue"),
+            Self::Saturation => Some("Saturation"),
+            Self::Brightness => Some("Brightness"),
+            Self::Opacity => Some("Opacity"),
+            Self::HexColor => Some("Hex color"),
+            Self::InvalidColor => Some("Enter a color such as #2563EB"),
+            Self::ColorSwatches => Some("Preset colors"),
             Self::RangeMinimum => Some("Minimum"),
             Self::RangeMaximum => Some("Maximum"),
             Self::KeyCtrl => Some("Ctrl"),
@@ -153,6 +243,8 @@ impl Message {
             Self::KeyPageUp => Some("PgUp"),
             Self::KeyPageDown => Some("PgDn"),
             Self::ToggleNavigation => Some("Toggle navigation"),
+            Self::ReorderMoved => Some("Moved {name} to position {position} of {total}"),
+            Self::ReorderMovedMany => Some("Moved {count} items to position {position} of {total}"),
             _ => None,
         }
     }
@@ -191,6 +283,15 @@ pub struct LocaleFormats {
     /// Header template with `{month}` and `{year}` placeholders.
     pub month_year: String,
     pub decimal_separator: char,
+    /// Full day names in Sunday-first order, used to name calendar days.
+    pub weekday_names: [String; 7],
+    /// A day written out, with `{weekday}`, `{day}`, `{month}` and `{year}`
+    /// placeholders.
+    pub long_date: String,
+    /// Whether times are written with a 12 hour clock.
+    pub hour12: bool,
+    /// What a 12 hour clock shows before and after noon.
+    pub day_periods: [String; 2],
 }
 
 impl LocaleFormats {
@@ -228,6 +329,33 @@ impl LocaleFormats {
             DateOrder::DayMonthYear => format!("{day:02}{sep}{month:02}{sep}{year:04}"),
             DateOrder::YearMonthDay => format!("{year:04}{sep}{month:02}{sep}{day:02}"),
         }
+    }
+
+    /// A day written out in full; `sunday_based` is its day of the week.
+    pub fn format_long_date(&self, year: i32, month: u8, day: u8, sunday_based: usize) -> String {
+        self.long_date
+            .replace("{weekday}", &self.weekday_names[sunday_based % 7])
+            .replace("{day}", &day.to_string())
+            .replace("{month}", self.month_name(month, false))
+            .replace("{year}", &year.to_string())
+    }
+
+    /// A time of day from a 24 hour `hour`, on the clock of the locale.
+    pub fn format_time(&self, hour: u8, minute: u8, second: Option<u8>) -> String {
+        let shown = if self.hour12 {
+            (hour + 11) % 12 + 1
+        } else {
+            hour
+        };
+        let mut text = format!("{shown:02}:{minute:02}");
+        if let Some(second) = second {
+            text += &format!(":{second:02}");
+        }
+        if self.hour12 {
+            text.push(' ');
+            text += &self.day_periods[usize::from(hour >= 12)];
+        }
+        text
     }
 
     /// The thousands separator that goes with `decimal_separator`: a no-break space
@@ -399,6 +527,19 @@ pub mod packs {
                 date_separator: '/',
                 month_year: "{month} {year}".into(),
                 decimal_separator: '.',
+                weekday_names: [
+                    "Sunday",
+                    "Monday",
+                    "Tuesday",
+                    "Wednesday",
+                    "Thursday",
+                    "Friday",
+                    "Saturday",
+                ]
+                .map(str::to_owned),
+                long_date: "{weekday}, {day} {month} {year}".into(),
+                hour12: true,
+                day_periods: ["AM", "PM"].map(str::to_owned),
             },
             [
                 (Cut, "Cut"),
@@ -413,6 +554,14 @@ pub mod packs {
                 (RangeMinimum, "Minimum"),
                 (RangeMaximum, "Maximum"),
                 (ToggleNavigation, "Toggle navigation"),
+                (
+                    ReorderMoved,
+                    "Moved {name} to position {position} of {total}",
+                ),
+                (
+                    ReorderMovedMany,
+                    "Moved {count} items to position {position} of {total}",
+                ),
                 (PasswordShow, "Show"),
                 (PasswordHide, "Hide"),
                 (FileHome, "Home"),
@@ -435,6 +584,27 @@ pub mod packs {
                 (NumberTooSmall, "Must be at least {value}"),
                 (NumberTooLarge, "Must be at most {value}"),
                 (ClearText, "Clear"),
+                (OpenCalendar, "Open calendar"),
+                (PreviousMonth, "Previous month"),
+                (NextMonth, "Next month"),
+                (PreviousYear, "Previous years"),
+                (NextYear, "Next years"),
+                (InvalidDate, "Enter a valid date"),
+                (DateTooEarly, "Choose a date on or after {value}"),
+                (DateTooLate, "Choose a date on or before {value}"),
+                (DateUnavailable, "This date is not available"),
+                (InvalidTime, "Enter a complete time"),
+                (Hour, "Hour"),
+                (Minute, "Minute"),
+                (Second, "Second"),
+                (DayPeriod, "AM or PM"),
+                (Hue, "Hue"),
+                (Saturation, "Saturation"),
+                (Brightness, "Brightness"),
+                (Opacity, "Opacity"),
+                (HexColor, "Hex color"),
+                (InvalidColor, "Enter a color such as #2563EB"),
+                (ColorSwatches, "Preset colors"),
             ],
             None,
         )
@@ -475,6 +645,19 @@ pub mod packs {
                 date_separator: '/',
                 month_year: "{month} de {year}".into(),
                 decimal_separator: ',',
+                weekday_names: [
+                    "domingo",
+                    "segunda-feira",
+                    "terça-feira",
+                    "quarta-feira",
+                    "quinta-feira",
+                    "sexta-feira",
+                    "sábado",
+                ]
+                .map(str::to_owned),
+                long_date: "{weekday}, {day} de {month} de {year}".into(),
+                hour12: false,
+                day_periods: ["AM", "PM"].map(str::to_owned),
             },
             [
                 (Cut, "Recortar"),
@@ -489,6 +672,14 @@ pub mod packs {
                 (RangeMinimum, "Mínimo"),
                 (RangeMaximum, "Máximo"),
                 (ToggleNavigation, "Alternar navegação"),
+                (
+                    ReorderMoved,
+                    "{name} movido para a posição {position} de {total}",
+                ),
+                (
+                    ReorderMovedMany,
+                    "{count} itens movidos para a posição {position} de {total}",
+                ),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Início"),
@@ -511,6 +702,27 @@ pub mod packs {
                 (NumberTooSmall, "Deve ser no mínimo {value}"),
                 (NumberTooLarge, "Deve ser no máximo {value}"),
                 (ClearText, "Limpar"),
+                (OpenCalendar, "Abrir calendário"),
+                (PreviousMonth, "Mês anterior"),
+                (NextMonth, "Próximo mês"),
+                (PreviousYear, "Anos anteriores"),
+                (NextYear, "Próximos anos"),
+                (InvalidDate, "Informe uma data válida"),
+                (DateTooEarly, "Escolha uma data a partir de {value}"),
+                (DateTooLate, "Escolha uma data até {value}"),
+                (DateUnavailable, "Esta data não está disponível"),
+                (InvalidTime, "Informe o horário completo"),
+                (Hour, "Hora"),
+                (Minute, "Minuto"),
+                (Second, "Segundo"),
+                (DayPeriod, "AM ou PM"),
+                (Hue, "Matiz"),
+                (Saturation, "Saturação"),
+                (Brightness, "Brilho"),
+                (Opacity, "Opacidade"),
+                (HexColor, "Cor hexadecimal"),
+                (InvalidColor, "Informe uma cor como #2563EB"),
+                (ColorSwatches, "Cores predefinidas"),
             ],
             None,
         )
@@ -551,6 +763,19 @@ pub mod packs {
                 date_separator: '/',
                 month_year: "{month} de {year}".into(),
                 decimal_separator: ',',
+                weekday_names: [
+                    "domingo",
+                    "lunes",
+                    "martes",
+                    "miércoles",
+                    "jueves",
+                    "viernes",
+                    "sábado",
+                ]
+                .map(str::to_owned),
+                long_date: "{weekday}, {day} de {month} de {year}".into(),
+                hour12: false,
+                day_periods: ["a. m.", "p. m."].map(str::to_owned),
             },
             [
                 (Cut, "Cortar"),
@@ -569,6 +794,14 @@ pub mod packs {
                 (RangeMinimum, "Mínimo"),
                 (RangeMaximum, "Máximo"),
                 (ToggleNavigation, "Mostrar u ocultar navegación"),
+                (
+                    ReorderMoved,
+                    "{name} se ha movido a la posición {position} de {total}",
+                ),
+                (
+                    ReorderMovedMany,
+                    "{count} elementos movidos a la posición {position} de {total}",
+                ),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Inicio"),
@@ -591,6 +824,27 @@ pub mod packs {
                 (NumberTooSmall, "Debe ser como mínimo {value}"),
                 (NumberTooLarge, "Debe ser como máximo {value}"),
                 (ClearText, "Borrar"),
+                (OpenCalendar, "Abrir calendario"),
+                (PreviousMonth, "Mes anterior"),
+                (NextMonth, "Mes siguiente"),
+                (PreviousYear, "Años anteriores"),
+                (NextYear, "Años siguientes"),
+                (InvalidDate, "Introduce una fecha válida"),
+                (DateTooEarly, "Elija una fecha a partir del {value}"),
+                (DateTooLate, "Elija una fecha hasta el {value}"),
+                (DateUnavailable, "Esta fecha no está disponible"),
+                (InvalidTime, "Introduce la hora completa"),
+                (Hour, "Hora"),
+                (Minute, "Minuto"),
+                (Second, "Segundo"),
+                (DayPeriod, "AM o PM"),
+                (Hue, "Tono"),
+                (Saturation, "Saturación"),
+                (Brightness, "Brillo"),
+                (Opacity, "Opacidad"),
+                (HexColor, "Color hexadecimal"),
+                (InvalidColor, "Introduce un color como #2563EB"),
+                (ColorSwatches, "Colores predefinidos"),
             ],
             None,
         )
@@ -620,6 +874,19 @@ pub mod packs {
                 date_separator: '/',
                 month_year: "{year}年{month}".into(),
                 decimal_separator: '.',
+                weekday_names: [
+                    "星期日",
+                    "星期一",
+                    "星期二",
+                    "星期三",
+                    "星期四",
+                    "星期五",
+                    "星期六",
+                ]
+                .map(str::to_owned),
+                long_date: "{year}年{month}{day}日 {weekday}".into(),
+                hour12: false,
+                day_periods: ["上午", "下午"].map(str::to_owned),
             },
             [
                 (Cut, "剪切"),
@@ -634,6 +901,14 @@ pub mod packs {
                 (RangeMinimum, "最小值"),
                 (RangeMaximum, "最大值"),
                 (ToggleNavigation, "切换导航"),
+                (
+                    ReorderMoved,
+                    "已将 {name} 移到第 {position} 位，共 {total} 项",
+                ),
+                (
+                    ReorderMovedMany,
+                    "已将 {count} 项移到第 {position} 位，共 {total} 项",
+                ),
                 (PasswordShow, "显示"),
                 (PasswordHide, "隐藏"),
                 (FileHome, "主目录"),
@@ -656,6 +931,27 @@ pub mod packs {
                 (NumberTooSmall, "不能小于 {value}"),
                 (NumberTooLarge, "不能大于 {value}"),
                 (ClearText, "清除"),
+                (OpenCalendar, "打开日历"),
+                (PreviousMonth, "上个月"),
+                (NextMonth, "下个月"),
+                (PreviousYear, "前几年"),
+                (NextYear, "后几年"),
+                (InvalidDate, "请输入有效日期"),
+                (DateTooEarly, "请选择 {value} 或之后的日期"),
+                (DateTooLate, "请选择 {value} 或之前的日期"),
+                (DateUnavailable, "该日期不可用"),
+                (InvalidTime, "请输入完整时间"),
+                (Hour, "时"),
+                (Minute, "分"),
+                (Second, "秒"),
+                (DayPeriod, "上午或下午"),
+                (Hue, "色相"),
+                (Saturation, "饱和度"),
+                (Brightness, "亮度"),
+                (Opacity, "不透明度"),
+                (HexColor, "十六进制颜色"),
+                (InvalidColor, "请输入颜色，例如 #2563EB"),
+                (ColorSwatches, "预设颜色"),
             ],
             None,
         )
@@ -695,6 +991,19 @@ pub mod packs {
                 date_separator: '.',
                 month_year: "{month} {year}".into(),
                 decimal_separator: ',',
+                weekday_names: [
+                    "Sonntag",
+                    "Montag",
+                    "Dienstag",
+                    "Mittwoch",
+                    "Donnerstag",
+                    "Freitag",
+                    "Samstag",
+                ]
+                .map(str::to_owned),
+                long_date: "{weekday}, {day}. {month} {year}".into(),
+                hour12: false,
+                day_periods: ["AM", "PM"].map(str::to_owned),
             },
             [
                 (Cut, "Ausschneiden"),
@@ -715,6 +1024,14 @@ pub mod packs {
                 (RangeMinimum, "Minimum"),
                 (RangeMaximum, "Maximum"),
                 (ToggleNavigation, "Navigation ein- oder ausblenden"),
+                (
+                    ReorderMoved,
+                    "{name} an Position {position} von {total} verschoben",
+                ),
+                (
+                    ReorderMovedMany,
+                    "{count} Elemente an Position {position} von {total} verschoben",
+                ),
                 (PasswordShow, "Anzeigen"),
                 (PasswordHide, "Ausblenden"),
                 (FileHome, "Persönlicher Ordner"),
@@ -737,6 +1054,27 @@ pub mod packs {
                 (NumberTooSmall, "Muss mindestens {value} sein"),
                 (NumberTooLarge, "Darf höchstens {value} sein"),
                 (ClearText, "Löschen"),
+                (OpenCalendar, "Kalender öffnen"),
+                (PreviousMonth, "Vorheriger Monat"),
+                (NextMonth, "Nächster Monat"),
+                (PreviousYear, "Frühere Jahre"),
+                (NextYear, "Spätere Jahre"),
+                (InvalidDate, "Gültiges Datum eingeben"),
+                (DateTooEarly, "Wählen Sie ein Datum ab dem {value}"),
+                (DateTooLate, "Wählen Sie ein Datum bis zum {value}"),
+                (DateUnavailable, "Dieses Datum ist nicht verfügbar"),
+                (InvalidTime, "Vollständige Uhrzeit eingeben"),
+                (Hour, "Stunde"),
+                (Minute, "Minute"),
+                (Second, "Sekunde"),
+                (DayPeriod, "AM oder PM"),
+                (Hue, "Farbton"),
+                (Saturation, "Sättigung"),
+                (Brightness, "Helligkeit"),
+                (Opacity, "Deckkraft"),
+                (HexColor, "Hex-Farbe"),
+                (InvalidColor, "Farbe wie #2563EB eingeben"),
+                (ColorSwatches, "Vorgegebene Farben"),
             ],
             None,
         )
@@ -776,6 +1114,13 @@ pub mod packs {
                 date_separator: '/',
                 month_year: "{month} {year}".into(),
                 decimal_separator: ',',
+                weekday_names: [
+                    "dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi",
+                ]
+                .map(str::to_owned),
+                long_date: "{weekday} {day} {month} {year}".into(),
+                hour12: false,
+                day_periods: ["AM", "PM"].map(str::to_owned),
             },
             [
                 (Cut, "Couper"),
@@ -796,6 +1141,14 @@ pub mod packs {
                 (RangeMinimum, "Minimum"),
                 (RangeMaximum, "Maximum"),
                 (ToggleNavigation, "Afficher ou masquer la navigation"),
+                (
+                    ReorderMoved,
+                    "{name} déplacé à la position {position} sur {total}",
+                ),
+                (
+                    ReorderMovedMany,
+                    "{count} éléments déplacés à la position {position} sur {total}",
+                ),
                 (PasswordShow, "Afficher"),
                 (PasswordHide, "Masquer"),
                 (FileHome, "Dossier personnel"),
@@ -818,6 +1171,27 @@ pub mod packs {
                 (NumberTooSmall, "Doit être au moins {value}"),
                 (NumberTooLarge, "Doit être au plus {value}"),
                 (ClearText, "Effacer"),
+                (OpenCalendar, "Ouvrir le calendrier"),
+                (PreviousMonth, "Mois précédent"),
+                (NextMonth, "Mois suivant"),
+                (PreviousYear, "Années précédentes"),
+                (NextYear, "Années suivantes"),
+                (InvalidDate, "Saisissez une date valide"),
+                (DateTooEarly, "Choisissez une date à partir du {value}"),
+                (DateTooLate, "Choisissez une date jusqu’au {value}"),
+                (DateUnavailable, "Cette date n’est pas disponible"),
+                (InvalidTime, "Saisissez l’heure complète"),
+                (Hour, "Heure"),
+                (Minute, "Minute"),
+                (Second, "Seconde"),
+                (DayPeriod, "AM ou PM"),
+                (Hue, "Teinte"),
+                (Saturation, "Saturation"),
+                (Brightness, "Luminosité"),
+                (Opacity, "Opacité"),
+                (HexColor, "Couleur hexadécimale"),
+                (InvalidColor, "Saisissez une couleur comme #2563EB"),
+                (ColorSwatches, "Couleurs prédéfinies"),
             ],
             None,
         )
@@ -847,6 +1221,19 @@ pub mod packs {
                 date_separator: '/',
                 month_year: "{year}年{month}".into(),
                 decimal_separator: '.',
+                weekday_names: [
+                    "日曜日",
+                    "月曜日",
+                    "火曜日",
+                    "水曜日",
+                    "木曜日",
+                    "金曜日",
+                    "土曜日",
+                ]
+                .map(str::to_owned),
+                long_date: "{year}年{month}{day}日 {weekday}".into(),
+                hour12: false,
+                day_periods: ["午前", "午後"].map(str::to_owned),
             },
             [
                 (Cut, "切り取り"),
@@ -861,6 +1248,14 @@ pub mod packs {
                 (RangeMinimum, "最小値"),
                 (RangeMaximum, "最大値"),
                 (ToggleNavigation, "ナビゲーションの切り替え"),
+                (
+                    ReorderMoved,
+                    "{name} を {total} 件中 {position} 番目に移動しました",
+                ),
+                (
+                    ReorderMovedMany,
+                    "{count} 件を {total} 件中 {position} 番目に移動しました",
+                ),
                 (PasswordShow, "表示"),
                 (PasswordHide, "非表示"),
                 (FileHome, "ホーム"),
@@ -883,6 +1278,27 @@ pub mod packs {
                 (NumberTooSmall, "{value} 以上にしてください"),
                 (NumberTooLarge, "{value} 以下にしてください"),
                 (ClearText, "クリア"),
+                (OpenCalendar, "カレンダーを開く"),
+                (PreviousMonth, "前の月"),
+                (NextMonth, "次の月"),
+                (PreviousYear, "前の年"),
+                (NextYear, "次の年"),
+                (InvalidDate, "正しい日付を入力してください"),
+                (DateTooEarly, "{value} 以降の日付を選択してください"),
+                (DateTooLate, "{value} 以前の日付を選択してください"),
+                (DateUnavailable, "この日付は選択できません"),
+                (InvalidTime, "時刻をすべて入力してください"),
+                (Hour, "時"),
+                (Minute, "分"),
+                (Second, "秒"),
+                (DayPeriod, "午前または午後"),
+                (Hue, "色相"),
+                (Saturation, "彩度"),
+                (Brightness, "明度"),
+                (Opacity, "不透明度"),
+                (HexColor, "16進カラー"),
+                (InvalidColor, "#2563EB のように入力してください"),
+                (ColorSwatches, "プリセットの色"),
             ],
             None,
         )

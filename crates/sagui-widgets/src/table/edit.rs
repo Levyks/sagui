@@ -23,8 +23,11 @@ type Done = Box<dyn FnOnce()>;
 ///
 /// Enter commits. Tab and Shift+Tab commit and move to the next or previous
 /// editable cell. Escape cancels. A press elsewhere in the table commits. An
-/// input that uses Enter itself, such as a check box, commits with Tab or a
-/// press elsewhere.
+/// input that uses Enter itself, such as a check box or a select, commits with
+/// Tab or a press elsewhere.
+///
+/// A list or calendar that the input opens is part of the edit: its keys are its
+/// own, and Escape closes it first. Enter in a date picker's field commits.
 ///
 /// ```
 /// use sagui_core::reactive::{signal, RwSignal};

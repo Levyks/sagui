@@ -7,10 +7,10 @@ Use one model for a list, table and dropdown. The source is a writable signal co
 | `grid_view(columns, rows, selected_index)` | `table(rows, key).columns([…]).selected(selected_key)` |
 | `list_box(selected_index, labels)` | `list(rows, key).label(…).selected(selected_key)` |
 | `combo_box(selected_index, labels)` | `select(rows, key).label(…).selected(selected_key)` |
-| `SelectionSet` of indices | `signal(Vec::<K>::new())` with `.selected_many(…)` on `list` and `select`, or a `HashSet` with `.multi_selection(…)` on `table` |
+| `SelectionSet` of indices | `signal(Vec::<K>::new())` or `signal(HashSet::<K>::new())` with `.selected_many(…)` on `list`, `table` and `tree`; `select` takes the `Vec` |
 | `tree_view(selected_id, roots)` | [Typed trees and checkboxes](tree.md) |
 
-Use `select` instead of `combo_box` in new code: it searches, shows several choices and can create items. The legacy constructors remain for applications with index-based selection.
+Use `select` instead of `combo_box` in new code: it searches, shows several choices and can create items. The legacy constructors remain for applications with index-based selection.  See [moving from the index controls](migrating-to-0.5.md) for every method of the old controls.
 
 ## One source, three presentations
 
@@ -103,7 +103,7 @@ fn orders(rows: Signal<Vec<Order>>, open: Signal<Option<u64>>) -> impl View {
 }
 ```
 
-**Columns.** `text` borrows from the item, `computed` takes a `String`, `number` aligns to the end, sorts by value and groups thousands the way the language does (use `.format` for years and ids), `view` builds any view and `check` is the selection box. A view cell has nothing to sort, copy or find by text until you give it `.sort_key`, `.sort_by` or `.as_text`. Titles can be signals. Give a column an `.id` when its title can change, because saved widths, order and sort use it.
+**Columns.** `text` borrows from the item, `computed` takes a `String`, `number` aligns to the end, sorts by value and groups thousands the way the language does (use `.format` for years and ids), `date` takes a `SimpleDate` or `Option<SimpleDate>`, writes it in the short form of the language and sorts by the calendar (`.format_date` writes it your way), `view` builds any view and `check` is the selection box. A view cell has nothing to sort, copy or find by text until you give it `.sort_key`, `.sort_by` or `.as_text`. Titles can be signals. Give a column an `.id` when its title can change, because saved widths, order and sort use it.
 
 **Sizes.** Columns share the width (`.flex`), or take `.width`, or `.auto_width()` from the header and the rows on screen, within `.min_width` and `.max_width`. When they do not fit, the table scrolls sideways; `.pin(Side::Left)` and `.pin(Side::Right)` keep a column in place. Drag a divider to resize and double click it to fit the content.
 
@@ -154,7 +154,7 @@ fn address(countries: Signal<Vec<Country>>, chosen: Signal<Option<u32>>) -> impl
 - `.search()` types in the field itself and ignores case and accents. `.search_by` replaces the rule for local items.
 - `.clearable()` adds a button and the Delete key. `.disabled_if` lists items that cannot be chosen.
 - `.allow_custom(|text| Some(key))` offers "Create “text”". Add the item to your source in `.on_change`.
-- `.empty` and `.loading` replace the dropdown's default states. They must not hold buttons.
+- `.empty`, `.loading` and `.failed(|message, retry| ..)` replace the dropdown's default states.
 - `.option(|row, state| ..)` draws the rows and `.value_view(|row| ..)` the closed field. Keep `.label` next to them: it is what typing, search and screen readers use.
 
 ### Keys
@@ -223,7 +223,11 @@ fn priority(value: Signal<Option<Priority>>) -> impl View {
 
 ### Remote items
 
-A `remote` source gets the search text in `Query::text` and answers through a `Reply`, from any thread. It waits `.debounce` after typing, asks nothing below `.min_chars`, ignores late answers and loads the next page as the end comes near. A dropped reply is a failure, shown with a Retry button (Enter presses it). Keys must be unique across pages.
+A `remote` source gets the search text in `Query::text` and answers through a `Reply`, from any thread. It waits `.debounce` after typing, asks nothing below `.min_chars`, ignores late answers and loads the next page as the end comes near. A dropped reply is a failure, shown with a Retry button (Enter presses it). A key that comes again on a later page updates the row it already has.
+
+A `select` asks for nothing until it is first opened or typed in, so a form full of them sends no requests by being shown (`list`, `table` and `tree` load at once: their rows are on screen). Until then a chosen key shows `.missing_label`, or "…". For a short list whose labels should show from the start, `remote(..).preload()` asks at once.
+
+Reopening shows what was loaded, without a request and with the same pages; a search is dropped when the list closes, so opening after one asks for the unfiltered list again. Nothing expires by itself: to reload, read a signal in the loader and change it. A failed load stays, with its Retry button, until retried.
 
 ```rust
 use sagui::{
@@ -251,7 +255,7 @@ fn people(value: Signal<Option<String>>) -> impl View {
 }
 ```
 
-With an async runtime, spawn on its handle instead. The reply is `Send`:
+With an async runtime, spawn on its handle instead. The reply is `Send`, and [this example](../crates/sagui/examples/select_async.rs) does it with tokio:
 
 ```rust,ignore
 let runtime = tokio::runtime::Handle::current();
@@ -276,6 +280,21 @@ ui.select("Tags").remove("design").expect_values(&["docs"]);
 ```
 
 The [runnable example](../crates/sagui/examples/select.rs) has all four shapes and tests a slow source that fails.
+
+## Suggestions under a text input
+
+`.suggestions(source)` on `text_input` lists matching items while the user types. The text stays free: the value is the text, not a key. The source is what `select_of` takes, so strings or a `Choice`, local or `remote`.
+
+```rust
+use sagui::prelude::*;
+
+fn address(city: Signal<String>) -> impl View {
+    let cities = signal(vec!["Porto", "Recife", "Santos"]);
+    text_input(city).label("City").suggestions(cities)
+}
+```
+
+Arrow keys enter the list and Enter or a click takes the suggestion, which counts as the user's change and can be undone. With nothing highlighted, Enter submits as usual. Escape closes the list and keeps the text; Tab moves on without taking anything. Down opens a closed list. A remote source is asked once something is typed and typing pauses; empty text asks nothing unless Down opens the list.
 
 ## Interactive cells
 
