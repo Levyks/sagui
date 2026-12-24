@@ -196,6 +196,66 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::hug_width(()));
             self
         }
+        pub fn draggable<Payload: 'static>(
+            mut self,
+            payload: impl Fn() -> Payload + 'static,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::draggable((), payload));
+            self
+        }
+        pub fn drag_effects(mut self, effects: sagui_core::event::DragDropEffects) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::drag_effects((), effects));
+            self
+        }
+        pub fn drag_preview<Preview: sagui_core::tree::View + 'static>(
+            mut self,
+            view: impl Fn() -> Preview + 'static,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::drag_preview((), view));
+            self
+        }
+        pub fn on_drag_end(
+            mut self,
+            f: impl FnMut(Option<sagui_core::event::DragDropEffects>) + 'static,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::on_drag_end((), f));
+            self
+        }
+        pub fn on_drop<Payload: 'static>(
+            mut self,
+            f: impl FnMut(Payload, sagui_core::event::DropInfo) + 'static,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::on_drop((), f));
+            self
+        }
+        pub fn accept_drop<Payload: 'static>(
+            mut self,
+            f: impl Fn(&Payload) -> bool + 'static,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::accept_drop((), f));
+            self
+        }
+        pub fn drop_effects(mut self, effects: sagui_core::event::DragDropEffects) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::drop_effects((), effects));
+            self
+        }
+        pub fn on_drag_over(mut self, f: impl FnMut(bool) + 'static) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::on_drag_over((), f));
+            self
+        }
+        pub fn drop_highlight(mut self, highlight: bool) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::drop_highlight((), highlight));
+            self
+        }
     };
 }
 mod adornment;
@@ -222,6 +282,8 @@ pub mod decorators;
 pub mod devtools;
 pub mod dialog;
 pub mod dock;
+pub mod drag;
+pub mod drop_zone;
 pub mod dynamic;
 // Not yet used by the widgets: select, table and list move onto it next.
 mod edit_command;
@@ -309,6 +371,8 @@ pub use devtools::{DevToolsOverlay, dev_tools_overlay};
 pub use dialog::{Dialog, dialog};
 pub use dialog::{DialogButtons, dialog_buttons};
 pub use dock::{DockExt, DockItem, DockPanel, dock_panel};
+pub use drag::{DropEdge, drop_edge, paint_drop_mark};
+pub use drop_zone::{DropZone, drop_zone};
 pub use dynamic::{
     AdornerLayer, BusyIndicator, ContentTransitionKind, DynView, Either, ItemsControl,
     ItemsPresenterMode, Show, TransitionContent, adorner_layer, busy_indicator, dyn_view, either,

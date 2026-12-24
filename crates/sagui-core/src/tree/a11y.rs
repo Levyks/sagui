@@ -109,6 +109,28 @@ impl UiTree {
         for overlay in &self.overlays[floor.unwrap_or(0)..] {
             self.collect_semantics(overlay.node, WINDOW_ROOT_ID, viewport, true, &mut nodes);
         }
+        // A live region is said when it appears, so each message gets the other id.
+        if let Some((count, text)) = &self.announcement
+            && let Some(root) = self.root
+        {
+            let mut node = A11yNode::new(Role::Status);
+            node.set_live(accesskit::Live::Polite);
+            node.set_label(text.clone());
+            let id = virtual_id(root, if count % 2 == 0 { "say-a" } else { "say-b" });
+            nodes.push(SemanticNode {
+                id,
+                parent: WINDOW_ROOT_ID,
+                owner: root,
+                key: Some("announcement".into()),
+                current: false,
+                test_id: None,
+                bounds: viewport,
+                clip: viewport,
+                check_bounds: None,
+                disclosure_bounds: None,
+                node,
+            });
+        }
         nodes
     }
 
