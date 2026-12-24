@@ -272,6 +272,7 @@ impl CodeLayer for Code {
         self.keys.focused_by_tab();
     }
 
+    #[cfg(feature = "a11y")]
     fn touched(&mut self) {
         self.keys.touched();
     }

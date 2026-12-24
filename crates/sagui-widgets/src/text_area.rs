@@ -45,6 +45,7 @@ pub(crate) trait CodeLayer {
     fn preview_key(&mut self, key: Key, modifiers: Modifiers, editable: bool) -> bool;
     fn focused_by_tab(&mut self);
     /// The text was changed by something that sends no event.
+    #[cfg(feature = "a11y")]
     fn touched(&mut self);
     /// What showing code does with an event: `None` leaves it to the text editor.
     fn event(
