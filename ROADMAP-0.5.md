@@ -15,7 +15,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 127/135 tasks. 0.4.1: 16/16, 0.5.0: 111/119 |
+| Progress | 127/136 tasks. 0.4.1: 16/16, 0.5.0: 111/120 |
 | Next action | E01 approval by the author, then E04, E05 and E08 |
 | Last verified task | M17 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
@@ -375,6 +375,7 @@ table(orders, |o| o.id)
 - [x] **M15** Italic text (added by the author), in every renderer and text measurer, the browser included.
 - [x] **M16** Move a tab from one tab strip to another (added by the author), for split groups, by dragging and with a keyboard equivalent.
 - [x] **M17** Split a `code_box` out of `MultiLineTextBox` (hard requirement of the author, 2026-12-24). The text box becomes a plain field without languages or line numbers; `code_box` has highlighting, line numbers and `.read_only(true)`, and replaces `SyntaxViewer`. Both share one engine, and a plain text box does not link the highlighter. Languages are values (`.language(syntax::JSON)`), can change at runtime and can be defined by the app; `SyntaxLanguage` goes away and a language nobody names is not in the binary. `{{placeholder}}` colouring is opt-in. A full code editor stays out of 0.5.0.
+- [ ] **M18** Draw Chinese, Japanese, Korean, Thai and emoji in the software and wgpu renderers. They show empty boxes today, also for the zh-CN and ja-JP texts sagui ships, because only one font is loaded. Load a system font for missing characters on first need, at no cost to other text. Arabic and complex shaping stay out and are documented. Found on 2026-12-24.
 
 ### Verification and release
 
