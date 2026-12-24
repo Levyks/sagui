@@ -146,6 +146,7 @@ pub struct PopupOptions {
     dismiss: Dismiss,
     modal: bool,
     fill_window: bool,
+    press_through: bool,
     on_close: Option<CloseHandler>,
     on_key: Option<KeyHandler>,
 }
@@ -163,6 +164,7 @@ impl Default for PopupOptions {
             dismiss: Dismiss::Light,
             modal: false,
             fill_window: false,
+            press_through: false,
             on_close: None,
             on_key: None,
         }
@@ -215,6 +217,14 @@ macro_rules! option_setters {
         /// accessibility until it closes.
         pub fn modal(mut self) -> Self {
             self.options_mut().modal = true;
+            self
+        }
+        /// The outside press that closes the popup also reaches what is under it,
+        /// so that one click does both. For lists of suggestions and other popups
+        /// that help with what is around them. Default: the press is used up,
+        /// which a menu or a select wants. A modal popup underneath still keeps it.
+        pub fn press_through(mut self) -> Self {
+            self.options_mut().press_through = true;
             self
         }
         /// Cover the whole window and ignore the anchor's position, for content that
@@ -969,10 +979,11 @@ impl UiTree {
             if o.options.dismiss == Dismiss::Light {
                 outside.push(o.handle);
                 lowest = Some(i);
-                blocking |= self.nodes[o.node]
-                    .widget
-                    .as_ref()
-                    .is_some_and(|w| w.blocks_outside_press());
+                blocking |= !o.options.press_through
+                    && self.nodes[o.node]
+                        .widget
+                        .as_ref()
+                        .is_some_and(|w| w.blocks_outside_press());
             }
             if o.options.modal {
                 behind_modal = true;

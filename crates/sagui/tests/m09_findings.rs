@@ -1,11 +1,4 @@
-//! Failing tests for what writing the `orders` example ran into. Each is ignored
-//! until it is decided and fixed: `cargo test -p sagui --features headless
-//! --test m09_findings -- --ignored`.
-//!
-//! One more has no test because it does not compile:
-//! `number_input(signal(1u32)).range(1, 999)` fails with "the trait
-//! `IntoReactive<u32>` is not implemented", and the same for u8, u16 and u64,
-//! which `number_input` edits.
+//! What writing the `orders` example ran into.
 #![cfg(feature = "headless")]
 
 use sagui::headless::TestApp;
@@ -13,7 +6,6 @@ use sagui::prelude::*;
 use sagui::widgets::{nav_item, navigation_view, toast_host};
 
 #[test]
-#[ignore = "M09: the first click after typing a suggestion only closes the list"]
 fn one_click_saves_while_suggestions_are_open() {
     let name = signal(String::new());
     let saved = signal(0);
@@ -29,6 +21,32 @@ fn one_click_saves_while_suggestions_are_open() {
     ui.input("City").fill("Porto");
     ui.button("Save").click();
     assert_eq!(saved.get(), 1);
+}
+
+#[test]
+fn a_popup_lets_the_outside_press_through_only_when_asked() {
+    for through in [false, true] {
+        let open = signal(false);
+        let pressed = signal(0);
+        let mut ui = TestApp::builder().size(600, 500).mount(|| {
+            let popup = popup(open, button("Open"), || text("Inside"));
+            let popup = if through {
+                popup.press_through()
+            } else {
+                popup
+            };
+            col![
+                popup,
+                button("Other").on_click(move || pressed.update(|n| *n += 1)),
+            ]
+            .gap(120)
+        });
+        open.set(true);
+        ui.pump_frame();
+        ui.button("Other").click();
+        assert!(!open.get(), "the press closes it either way");
+        assert_eq!(pressed.get(), usize::from(through));
+    }
 }
 
 #[test]

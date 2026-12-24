@@ -141,8 +141,6 @@ fn create_validate_edit_and_delete() {
     r.settle();
     r.ui.select("Customer").choose("Acme Studio");
     r.ui.input("Product").fill("Desk lamp");
-    // The first click outside open suggestions only closes them.
-    r.ui.press_key(Key::Tab, Modifiers::empty());
     r.ui.input("Unit price").fill("12.50");
     r.shot("orders-form");
     r.ui.button("Create order").click();
@@ -188,8 +186,6 @@ fn a_failed_save_keeps_the_form() {
     r.ui.button("Edit").click();
     r.settle();
     r.ui.input("Product").fill("Desk lamp");
-    // Leaves the suggestions, which would otherwise take the click.
-    r.ui.press_key(Key::Tab, Modifiers::empty());
     r.ui.button("Save changes").click();
     r.server.fail(0);
     r.ui.run_tasks();

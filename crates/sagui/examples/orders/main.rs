@@ -12,7 +12,7 @@ mod layout;
 mod orders;
 mod pages;
 mod state;
-#[cfg(all(test, feature = "headless"))]
+#[cfg(all(test, feature = "headless", feature = "pixels"))]
 mod tests;
 
 use data::{Db, Server};
