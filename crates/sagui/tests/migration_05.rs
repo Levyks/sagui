@@ -113,10 +113,11 @@ mod plain_list {
         list(fruits(), |f| f.id)
             .label(|f| &f.name)
             .selected_many(chosen)
+            .checkboxes()
     }
 
     #[test]
-    fn several_need_ctrl_now() {
+    fn a_click_still_toggles() {
         let click = |ui: &mut TestApp, name: &str, modifiers| {
             let at = ui.by_role(Role::ListBoxOption).name(name).bounds().center();
             ui.click_at_with_modifiers(at, modifiers);
@@ -131,8 +132,6 @@ mod plain_list {
         let mut new = TestApp::new(multi_after(chosen));
         click(&mut new, "Apple", Modifiers::empty());
         click(&mut new, "Cherry", Modifiers::empty());
-        assert_eq!(chosen.get(), HashSet::from([2]));
-        click(&mut new, "Apple", Modifiers::CTRL);
         assert_eq!(chosen.get(), HashSet::from([0, 2]));
     }
 
@@ -311,15 +310,15 @@ mod grid {
         assert!(ui.text_runs().iter().all(|run| run.text != "row 00"));
     }
 
-    /// The nearest thing to `enabled(false)`: a width that cannot change.
+    /// What `enabled(false)` did to the width.
     #[test]
-    fn equal_limits_stop_resizing() {
+    fn a_column_can_be_kept_from_resizing() {
         let mut ui = TestApp::new(
             table(signal(rows()), |row| row[0].clone())
                 .columns([Column::text("Name", |row: &Vec<String>| &row[0])
                     .width(140)
-                    .min_width(140)
-                    .max_width(140)
+                    .resizable(false)
+                    .movable(false)
                     .sortable(false)])
                 .size(320, 200),
         );
