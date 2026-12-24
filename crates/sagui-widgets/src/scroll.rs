@@ -549,6 +549,9 @@ pub enum ScrollBarVisibility {
 }
 
 /// Scrollable viewport that clips its child and handles mouse-wheel + scrollbar dragging.
+///
+/// A control focused by keyboard or assistive technology is scrolled into view; one
+/// clicked is left where it is.
 pub fn scroll_viewer<C: View>(child: C) -> ScrollViewer<C> {
     ScrollViewer {
         modifiers: Default::default(),
@@ -895,7 +898,10 @@ impl Widget for ScrollViewerWidget {
         let avail_h = if self.v_vis != ScrollBarVisibility::Disabled {
             f64::INFINITY
         } else {
-            self.fixed_height.unwrap_or(constraints.max.height)
+            match self.fixed_height {
+                Some(fh) => fh.min(constraints.max.height),
+                None => constraints.max.height,
+            }
         };
         let child_constraints = BoxConstraints::loose(Size::new(avail_w, avail_h));
         let old_content_size = self.content_size;

@@ -49,6 +49,14 @@ impl GdiCanvas {
         _color: Rgba,
     ) {
     }
+    pub fn fill_shape(&mut self, _shape: &crate::Shape<'_>, _paint: &crate::Paint<'_>) {}
+    pub fn stroke_shape(
+        &mut self,
+        _shape: &crate::Shape<'_>,
+        _paint: &crate::Paint<'_>,
+        _stroke: &crate::Stroke<'_>,
+    ) {
+    }
     pub fn flush(&mut self) {}
     pub fn present_to_hwnd(
         &mut self,

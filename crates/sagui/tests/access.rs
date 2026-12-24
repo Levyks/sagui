@@ -2179,6 +2179,7 @@ const NOT_DRIVEN: &[(&str, &str)] = &[
     ("select_of", "select with its parts filled in"),
     ("table_state", "state, not a view"),
     ("scroll_handle", "state, not a view"),
+    ("search", "text matching functions, not a view"),
     ("remote", "a data source"),
     ("nav_factory_item", "nav_item built late"),
     ("tab_factory_item", "tab_item built late"),

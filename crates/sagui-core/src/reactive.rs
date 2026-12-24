@@ -843,6 +843,21 @@ impl<S: 'static, F: 'static> SignalSlice<S, F> {
     pub fn update(self, f: impl FnOnce(&mut F)) {
         self.source.update(|root| f((self.get_mut)(root)));
     }
+
+    /// [`set`](Self::set) for bindings: one copy of the write for the struct,
+    /// not one for each of its fields.
+    fn set_field(self, value: F) {
+        let mut value = Some(value);
+        write_dyn(self.source, &mut |root| {
+            if let Some(value) = value.take() {
+                *(self.get_mut)(root) = value;
+            }
+        });
+    }
+}
+
+fn write_dyn<S: 'static>(source: RwSignal<S>, f: &mut dyn FnMut(&mut S)) {
+    source.update(f);
 }
 
 /// Words an error for the locale in use.

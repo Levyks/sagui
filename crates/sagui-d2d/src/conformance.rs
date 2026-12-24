@@ -184,8 +184,8 @@ fn probe(backend: &str, scale: f64, rgba: &[u8], step: usize) {
     );
 }
 
-#[test]
-fn shared_frames_survive_hover_move_removal_and_dpi_change() {
+/// Initializes COM for this thread, until the value is dropped.
+pub(super) fn com() -> impl Drop {
     struct Apartment;
     impl Drop for Apartment {
         fn drop(&mut self) {
@@ -195,7 +195,12 @@ fn shared_frames_survive_hover_move_removal_and_dpi_change() {
     unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
     }
-    let _com = Apartment;
+    Apartment
+}
+
+#[test]
+fn shared_frames_survive_hover_move_removal_and_dpi_change() {
+    let _com = com();
     let mut d2d = D2dRenderer::new(0, W, H).unwrap();
     let mut gdi = GdiRenderer::new();
     let mut sw = SoftwareRenderer::default();

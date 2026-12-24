@@ -3,7 +3,7 @@
 //! key types.
 
 use super::{CheckBehavior, CheckState, items::Emit};
-use crate::fold::fold;
+use crate::fold::{fold, has_words};
 use sagui_core::render::Icon;
 use std::collections::HashMap;
 
@@ -165,7 +165,7 @@ impl Model {
         entry.enabled = enabled;
         entry.checkable = item.checkable;
         entry.matched =
-            item.accepted && (self.text.is_empty() || fold(&item.label).contains(&self.text));
+            item.accepted && (self.text.is_empty() || has_words(&fold(&item.label), &self.text));
         entry.label = item.label;
         entry.icon = item.icon;
         entry.lazy = item.lazy && !matches!(item.load, LoadState::Ready);

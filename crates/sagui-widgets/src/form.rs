@@ -240,7 +240,7 @@ impl FormState {
             }
         }
         if let Some(id) = first {
-            cx.focus(id);
+            cx.focus_and_reveal(id);
             return false;
         }
         if pending {

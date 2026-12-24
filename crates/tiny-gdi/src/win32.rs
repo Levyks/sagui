@@ -1,5 +1,7 @@
 //! Native Win32 GDI + GDI+ implementation for `tiny-gdi`.
 
+mod shape;
+
 use crate::{GdiError, RectF, Rgba, SizeF};
 use std::cell::RefCell;
 use std::collections::HashMap;
