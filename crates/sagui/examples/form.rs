@@ -1,5 +1,19 @@
 //! Run with cargo run -p sagui --example form.
+use sagui::core::render::Icon;
 use sagui::prelude::*;
+
+// Two icons on the 24 unit grid, in tenths. `sagui::icons` has a full set
+// behind the `icons` feature.
+const USER: Icon = Icon::from_data(&[
+    16, 190, 210, 17, 190, 190, 35, 190, 168, 172, 150, 150, 150, 33, 90, 150, 19, 68, 150, 50,
+    168, 50, 190, 17, 50, 210, 16, 160, 70, 35, 160, 92, 142, 110, 120, 110, 19, 98, 110, 80, 92,
+    80, 70, 35, 80, 48, 98, 30, 120, 30, 19, 142, 30, 160, 48, 160, 70, 4,
+]);
+const MAIL: Icon = Icon::from_data(&[
+    16, 220, 70, 1, 130, 127, 3, 124, 131, 116, 131, 110, 127, 17, 20, 70, 32, 40, 40, 33, 200, 40,
+    19, 211, 40, 220, 49, 220, 60, 17, 220, 180, 35, 220, 191, 211, 200, 200, 200, 33, 40, 200, 19,
+    29, 200, 20, 191, 20, 180, 17, 20, 60, 35, 20, 49, 29, 40, 40, 40, 4,
+]);
 
 #[cfg(feature = "sw")]
 mod support;
@@ -16,12 +30,12 @@ fn main() {
     let status = signal("Complete the required fields to add a member.".to_owned());
     let unsaved = signal(false);
     #[cfg(feature = "sw")]
-    if support::capture_if_requested(460., 530., || build(status, unsaved)) {
+    if support::capture_if_requested(460., 520., || build(status, unsaved)) {
         return;
     }
     App::new()
         .title("Team settings")
-        .size(460, 530)
+        .size(460, 520)
         .on_closing(move || {
             if unsaved.get() {
                 status.set("Submit or discard your changes before closing.".to_owned());
@@ -54,49 +68,58 @@ fn build(status: Signal<String>, unsaved: Signal<bool>) -> impl View {
         date.set(old_date);
         status.set("Changes discarded.".into());
     });
-    form![
-        text("New team member").title(),
+    let fields = col![
+        // The description under the title also reports what happened.
+        col![
+            text("New team member").title(),
+            text(status).description().wrap()
+        ]
+        .gap(2),
         text_input(field!(member.name))
             .label("Name")
             .required()
+            .icon(USER)
             .placeholder("Full name"),
         text_input(field!(member.email))
             .label("Email")
             .required()
+            .icon(MAIL)
             .placeholder("name@example.com")
             .validate(|s| match s.split_once('@') {
                 Some((name, domain)) if !name.is_empty() && domain.contains('.') => Ok(()),
                 _ => Err("Enter a work email address."),
             }),
-        field(
-            "Role",
-            select(signal(vec!["Engineer", "Designer", "Manager"]), |s| *s)
-                .label(|s| s)
-                .selected(role)
-        ),
+        select(signal(vec!["Engineer", "Designer", "Manager"]), |s| *s)
+            .label(|s| s)
+            .field_label("Role")
+            .selected(role),
         row![
             number_input(field!(member.team_size))
                 .range(1, 50)
                 .label("Team size")
                 .flex(1),
-            field("Start date", date_picker(date)).flex(1),
+            date_picker(date).label("Start date").flex(1),
         ]
         .gap(12),
         checkbox(
             "Subscribe to the team newsletter",
             field!(member.newsletter)
         ),
+    ]
+    .gap(16)
+    .padding(20);
+    form![
+        scroll_viewer(fields).flex(1),
+        hseparator().line_margin(0.0),
         row![spacer(), button(discard), submit_button("Submit")]
             .gap(8)
-            .fill_width(),
-        text(status).caption().wrap(),
+            .padding(Insets::new(20.0, 12.0, 20.0, 12.0)),
     ]
-    .gap(12)
+    .gap(0)
     .on_submit(move || {
         saved.set(snapshot());
         status.set(format!("Added {} to the team.", field!(member.name).get()));
     })
-    .margin(20)
 }
 
 #[cfg(all(test, feature = "headless"))]
@@ -104,7 +127,7 @@ fn build(status: Signal<String>, unsaved: Signal<bool>) -> impl View {
 fn guarded_submit_and_discard() {
     let unsaved = signal(false);
     let mut ui = sagui::headless::TestApp::builder()
-        .size(460, 530)
+        .size(460, 520)
         .mount(|| build(signal(String::new()), unsaved));
     ui.button("Submit").click();
     ui.input("Name").expect_focused();
