@@ -1,3 +1,4 @@
+use crate::rich_text::{inked_width, overhang};
 use crate::text_role::{TextRole, Tone, text_color};
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
@@ -109,6 +110,7 @@ pub struct Label {
     font_size: Option<ReactiveProp<f64>>,
     font_family: ReactiveProp<FontFamily>,
     font_weight: Option<ReactiveProp<FontWeight>>,
+    italic: bool,
     color: ReactiveProp<Option<Color>>,
     muted: ReactiveProp<bool>,
     trimming: ReactiveProp<crate::rich_text::TextTrimming>,
@@ -133,6 +135,7 @@ pub fn label(text: impl IntoTextSource) -> Label {
         font_size: None,
         font_family: ReactiveProp::Static(FontFamily::System),
         font_weight: None,
+        italic: false,
         color: ReactiveProp::Static(None),
         muted: ReactiveProp::Static(false),
         trimming: ReactiveProp::Static(crate::rich_text::TextTrimming::None),
@@ -154,6 +157,12 @@ impl Label {
 
     pub fn font_weight(mut self, weight: impl IntoReactive<FontWeight>) -> Self {
         self.font_weight = Some(weight.into_reactive());
+        self
+    }
+
+    /// Slanted text, in the family's italic face if it has one.
+    pub fn italic(mut self) -> Self {
+        self.italic = true;
         self
     }
 
@@ -219,13 +228,17 @@ impl Label {
 impl View for Label {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
+        let font = FontSpec {
+            italic: self.italic,
+            ..Default::default()
+        };
         let id = {
             tree.insert_widget(
                 LabelWidget {
                     source: self,
                     cached_text: String::new(),
                     font_size: 0.0,
-                    font: FontSpec::default(),
+                    font,
                     line_height: 0.0,
                     color: None,
                     muted: false,
@@ -311,6 +324,7 @@ impl Widget for LabelWidget {
             self.font.weight = style.weight;
         }
         self.text_size = cx.measure_text_styled(&self.cached_text, self.font_size, &self.font);
+        self.text_size.width = inked_width(self.text_size.width, &self.font, self.font_size);
         // Plain labels keep the font's own height, so they line up as before.
         self.line_height = self.text_size.height;
         if self.source.role != TextRole::Body && self.source.font_size.is_none() {
@@ -332,11 +346,18 @@ impl Widget for LabelWidget {
         {
             self.trimmed = None;
         } else if self.trimmed.as_ref().is_none_or(|(w, _)| *w != width) {
-            let measure = |s: &str| cx.measure_text_styled(s, self.font_size, &self.font).width;
+            let measure = |s: &str| {
+                let advance = cx.measure_text_styled(s, self.font_size, &self.font).width;
+                inked_width(advance, &self.font, self.font_size)
+            };
             let text =
                 crate::rich_text::trim_line(&self.cached_text, width, self.trimming, &measure);
             self.trimmed = Some((width, text));
         }
+    }
+
+    fn paint_bounds(&self, bounds: Rect) -> Rect {
+        bounds.inflate(4.0 + overhang(&self.font, self.font_size), 4.0)
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
@@ -360,7 +381,9 @@ impl Widget for LabelWidget {
         if self.text_size.width > bounds.width() + 0.5
             || self.text_size.height > bounds.height() + 0.5
         {
-            cx.with_clip(bounds, paint_text);
+            let mut clip = bounds;
+            clip.x0 -= overhang(&self.font, self.font_size);
+            cx.with_clip(clip, paint_text);
         } else {
             paint_text(cx);
         }

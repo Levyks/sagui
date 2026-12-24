@@ -465,3 +465,29 @@ mod kept {
         assert_eq!(value.get(), Some(2));
     }
 }
+
+fn viewer(source: Signal<String>) -> impl View {
+    // Read-only, because what a closure returns cannot be written back. The default
+    // language is now none, so name Rust.
+    code_box(move || source.get()).language(syntax::RUST)
+}
+
+fn editor(source: Signal<String>) -> impl View {
+    // Line numbers are on unless you turn them off.
+    code_box(source).language(syntax::JSON)
+}
+
+fn read_only(source: Signal<String>) -> impl View {
+    code_box(source)
+        .language(syntax::XML)
+        .line_numbers(false)
+        .highlight_placeholders(true)
+        .read_only(true)
+}
+
+#[test]
+fn code_boxes_show_their_source() {
+    let source = signal(String::from("fn"));
+    let mut ui = TestApp::new(vstack((viewer(source), editor(source), read_only(source))));
+    ui.by_role(Role::MultilineTextInput).expect_count(3);
+}

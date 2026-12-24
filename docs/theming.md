@@ -119,7 +119,7 @@ button("Flat").style(|style, _theme, _flags| ButtonStyle {
 `metrics` and the per-widget groups are filled together by the presets,
 `.radius` and `.density`. Editing one by hand does not change the other.
 
-The colours of highlighted code in `syntax_viewer` are not tokens. It has one
+The colours of highlighted code in `code_box` are not theme tokens. It has one
 fixed palette for light themes and one for dark themes.
 
 ## Text
@@ -129,6 +129,24 @@ fixed palette for light themes and one for dark themes.
 `.danger()`, `.warning()` and `.success()`. They follow the theme when it
 changes. `.font_size`, `.font_weight` and `.color` override them.
 `text_block` and `markup_text_block` also take `.padding`.
+
+`.italic()` slants a `label`, a `text_block` or one `Run` of a
+`markup_text_block`. It combines with `.bold()` and `.monospace()`, and in a
+`FontSpec` it is `FontSpec::new(family, weight).italic()`. No theme style is
+italic.
+
+```rust,ignore
+label("Draft").italic();
+markup_text_block(vec![
+    Run::new("Saved as "),
+    Run::new("report.pdf").italic(),
+]);
+```
+
+The slant of the last letter reaches past the text's advance, so these widgets
+are a little wider than the advance: 0.2 of the font size. A custom widget that
+draws italic text with `draw_text_styled` should leave that room itself and
+include it in `paint_bounds`, on both sides, since a `j` also reaches back.
 
 ## Motion
 

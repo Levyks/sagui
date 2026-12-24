@@ -269,3 +269,48 @@ fn shared_frames_survive_hover_move_removal_and_dpi_change() {
         }
     }
 }
+
+#[test]
+fn italic_text_is_its_own_face_in_every_renderer_in_either_order() {
+    let _com = com();
+    let mut d2d = D2dRenderer::new(0, W, H).unwrap();
+    let mut gdi = GdiRenderer::new();
+    let mut sw = SoftwareRenderer::default();
+    let mut gpu = WgpuRenderer::new_headless(W, H).unwrap();
+    let text = |italic: bool| {
+        let font = sagui_core::style::FontSpec::default();
+        let mut list = RenderList::new();
+        list.push(Cmd::DrawText {
+            text: "fjord Hill".to_owned(),
+            origin: Point::new(20., 20.),
+            font_size: 28.,
+            font: if italic { font.italic() } else { font },
+            color: Color::WHITE,
+        });
+        Frame {
+            width: W,
+            height: H,
+            scale: 1.,
+            damage: None,
+            clear: BLACK,
+            list: Box::leak(Box::new(list)),
+        }
+    };
+    let (normal, italic) = (text(false), text(true));
+    macro_rules! check {
+        ($name:literal,$renderer:ident,$pixels:expr) => {{
+            let mut draw = |frame| {
+                $renderer.render(frame).unwrap();
+                $pixels
+            };
+            let (a, b) = (draw(normal), draw(italic));
+            assert!(a != b, "{} draws italic like normal", $name);
+            assert!(draw(normal) == a, "{} kept the italic face", $name);
+            assert!(draw(italic) == b, "{} kept the upright face", $name);
+        }};
+    }
+    check!("sw", sw, sw.pixmap().data().to_vec());
+    check!("gdi", gdi, gdi.pixels_bgra().to_vec());
+    check!("d2d", d2d, d2d.capture_bgra());
+    check!("wgpu", gpu, gpu.readback().unwrap());
+}

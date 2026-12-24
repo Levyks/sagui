@@ -39,8 +39,13 @@ For an application on 0.4.1. Read the checklist, then search [the table](#compil
 | `MenuItem::Action { … }` pattern | add `..`; new `danger`, and `icon` is an `ItemIcon` |
 | `number_input(…).on_change` | the closure takes the value's own type |
 | `PaneDisplayMode::Top` | removed, it did nothing; use `Auto` or `Left` |
+| `multi_line_text_box(…).language(…)`, `.line_numbers(…)` | [`code_box`](#code) |
 | `sagui_widgets::metrics` | `theme.metrics`, `theme.typography` |
 | `segmented_control`, `SegmentedControl` | [`segmented`](#segmented) |
+| `syntax_viewer`, `SyntaxViewer` | [`code_box`](#code) |
+| `SyntaxLanguage` | the constants of [`syntax`](#code), such as `syntax::JSON` |
+| `Token::len`, `Token::end()`, char positions | `Token` has `start` and `end`, in bytes within the line |
+| `tokenize(language, text)` | `Language::highlight(line, state, &mut tokens)`, one line at a time |
 | `Select::selection` | `.selected` |
 | `Table::column(title, f)` | `.columns([Column::computed(title, f)])` |
 | `Table::column_text(title, f)` | `.columns([Column::text(title, f)])` |
@@ -227,6 +232,58 @@ fn view_switch(period: Signal<usize>) -> impl View {
 
 The value is any `Clone + PartialEq + Default` type, not only a position. Without `.label(…)` the segments show no text.
 
+## Code
+
+`multi_line_text_box` is now a plain text field. Code, edited or only shown, is a `code_box`.
+
+```text
+syntax_viewer(source)
+```
+
+```rust
+fn viewer(source: Signal<String>) -> impl View {
+    // Read-only, because what a closure returns cannot be written back. The default
+    // language is now none, so name Rust.
+    code_box(move || source.get()).language(syntax::RUST)
+}
+```
+
+```text
+multi_line_text_box(source)
+    .language(SyntaxLanguage::Json)
+    .line_numbers(true)
+```
+
+```rust
+fn editor(source: Signal<String>) -> impl View {
+    // Line numbers are on unless you turn them off.
+    code_box(source).language(syntax::JSON)
+}
+```
+
+```text
+multi_line_text_box(source)
+    .language(SyntaxLanguage::Xml)
+    .read_only(true)
+```
+
+```rust
+fn read_only(source: Signal<String>) -> impl View {
+    code_box(source)
+        .language(syntax::XML)
+        .line_numbers(false)
+        .highlight_placeholders(true)
+        .read_only(true)
+}
+```
+
+What differs:
+
+- The default language is `syntax::PLAIN`. `syntax_viewer` defaulted to Rust.
+- `{{name}}` is coloured only with `.highlight_placeholders(true)`.
+- `.size(…)` and `.font_size(…)` take numbers. For a size that changes, use `.frame_width(…)` and `.frame_height(…)`.
+- A language is a value, and an application can write [its own](forms.md#your-own-language).
+
 ## Number input and validation
 
 ```text
@@ -279,6 +336,7 @@ A rule may return any error that converts into `ValidationError`: a `&str`, a `S
 | Removed focus | Tab started again from the top | nothing is focused, and Tab goes on from where the control was |
 | Scrolling | | a `scroll_viewer` with nothing focusable inside is a Tab stop; arrows, Page keys, Home and End scroll it |
 | Closable tabs | | Delete closes the selected one |
+| Removing the selected tab | the first tab was selected | the tab that took its place is selected, or the last if it was at the end; a selection you set in the same update wins |
 | Popups | | Tab goes from the anchor into a popup that has something to focus; past its end the popup closes |
 | Tooltips on focus | pointer only | also shown when the control gets focus from the keyboard; Escape hides it |
 | Animation | | hover, switches, expanders and tree branches move. `App::reduced_motion(true)` stops it; Windows, macOS and the web follow the system. |
@@ -290,7 +348,7 @@ In tests:
 - A tooltip needs `advance_time(Duration::from_millis(500))` before it is visible.
 - Headless tests run with reduced motion; `TestApp::builder().reduced_motion(false)` to step through a transition.
 
-A custom `Locale` should translate the new messages too, among them the name of a splitter and the actions that move and resize (`SplitterName`, `MoveUp`, `MoveDown`, `MoveIntoAbove`, `MoveOut`, `MoveLeft`, `MoveRight`, `WidenColumn`, `NarrowColumn`).
+A custom `Locale` should translate the new messages too, among them the name of a splitter and the actions that move and resize (`SplitterName`, `MoveUp`, `MoveDown`, `MoveIntoAbove`, `MoveOut`, `MoveLeft`, `MoveRight`, `MoveToNextTabs`, `MoveToPreviousTabs`, `WidenColumn`, `NarrowColumn`).
 
 ## Worth adopting
 
@@ -305,6 +363,7 @@ A custom `Locale` should translate the new messages too, among them the name of 
 - Drag and drop between views and from the file manager: [drag and drop](drag-and-drop.md).
 - `time_input`, `date_range_picker`, typed `date_picker` (optional `chrono` feature): [forms](forms.md).
 - Icons (`icons` feature), `badge`, `breadcrumbs`, `empty_state`, `skeleton`: [icons](icons.md).
+- `text_handle()` for the selection, edits and undo of a text box from your own buttons: [forms](forms.md#selection-edits-and-scrolling-from-the-application).
 - `ui_dispatcher` and `debounce` for work off the UI thread and typing delays.
 
 # The removed controls

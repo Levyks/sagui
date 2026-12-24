@@ -831,6 +831,8 @@ fn start_check<T: Clone + PartialEq + 'static>(
 }
 
 impl<T: Clone + PartialEq + 'static> InputOptions<T> {
+    // Kept out of the builders that call it, which are repeated for each value type.
+    #[inline(never)]
     pub(crate) fn insert<W: Widget>(
         self,
         tree: &mut UiTree,
@@ -1153,6 +1155,10 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
     fn set_sensitive_redaction(&mut self, enabled: bool) {
         self.inner.set_sensitive_redaction(enabled);
     }
+    fn wants_focus_on_press(&self) -> bool {
+        self.inner.wants_focus_on_press()
+    }
+
     fn debug_name(&self) -> &'static str {
         self.inner.debug_name()
     }

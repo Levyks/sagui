@@ -16,6 +16,7 @@ const CACHED_WIDTHS: usize = 4096;
 pub(crate) struct Face {
     family: FontFamily,
     weight: FontWeight,
+    italic: bool,
     size: f64,
     /// The CSS `font` shorthand that draws this face.
     pub css: Rc<str>,
@@ -78,6 +79,7 @@ fn with_text<R>(f: impl FnOnce(&mut Text) -> Option<R>) -> Option<R> {
 pub(crate) fn with_face<R>(
     family: &FontFamily,
     weight: FontWeight,
+    italic: bool,
     size: f64,
     f: impl FnOnce(&CanvasRenderingContext2d, &mut Face) -> R,
 ) -> Option<R> {
@@ -86,14 +88,16 @@ pub(crate) fn with_face<R>(
             text.generation = generation();
             text.faces.clear();
         }
-        let found = text
-            .faces
-            .iter()
-            .position(|face| face.size == size && face.weight == weight && &face.family == family);
+        let found = text.faces.iter().position(|face| {
+            face.size == size
+                && face.weight == weight
+                && face.italic == italic
+                && &face.family == family
+        });
         let index = match found {
             Some(index) => index,
             None => {
-                let css = css::font(&text.system, family, weight, size);
+                let css = css::font(&text.system, family, weight, italic, size);
                 text.context.set_font(&css);
                 let metrics = text.context.measure_text("Mg").ok()?;
                 let ascent = metrics.font_bounding_box_ascent();
@@ -101,6 +105,7 @@ pub(crate) fn with_face<R>(
                 text.faces.push(Face {
                     family: family.clone(),
                     weight,
+                    italic,
                     size,
                     css: css.into(),
                     ascent,
@@ -115,7 +120,12 @@ pub(crate) fn with_face<R>(
 }
 
 fn measure(text: &str, size: f64, font: &FontSpec) -> Size {
-    with_face(&font.family, font.weight, size, |context, face| {
+    let FontSpec {
+        family,
+        weight,
+        italic,
+    } = font;
+    with_face(family, *weight, *italic, size, |context, face| {
         let width = match face.widths.get(text) {
             Some(&width) => width,
             None => {
@@ -165,6 +175,11 @@ impl TextMeasurer for CanvasTextMeasurer {
     }
 
     fn baseline(&self, font_size: f64, font: &FontSpec) -> Option<f64> {
-        with_face(&font.family, font.weight, font_size, |_, face| face.ascent)
+        let FontSpec {
+            family,
+            weight,
+            italic,
+        } = font;
+        with_face(family, *weight, *italic, font_size, |_, face| face.ascent)
     }
 }

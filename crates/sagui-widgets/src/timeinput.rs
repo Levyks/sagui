@@ -391,6 +391,10 @@ impl TimeWidget {
 }
 
 impl Widget for TimeWidget {
+    fn wants_focus_on_press(&self) -> bool {
+        true
+    }
+
     fn debug_name(&self) -> &'static str {
         "TimeInputWidget"
     }

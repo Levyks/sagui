@@ -78,7 +78,7 @@ Text, password and number fields take views at both ends: `.start(view)`, `.end(
 - `.accept(|c| c.is_ascii_digit())` drops other characters, typed or pasted.
 - `.mask("000.000.000-00")` on a text input shows the literals and binds only what was typed. `0` is a digit, `A` a letter and `*` either. Validate the raw value to reject incomplete input.
 
-A multiline editor takes `.max_length(n)`, `.show_count()` and `.rows(min, max)`, which makes it grow with its text and scroll beyond `max` rows. It wraps long lines, unless it has a `.language(..)` or line numbers; `.word_wrap(..)` decides either way.
+A multiline editor takes `.max_length(n)`, `.show_count()` and `.rows(min, max)`, which makes it grow with its text and scroll beyond `max` rows. It wraps long lines; `.word_wrap(false)` keeps them and scrolls sideways. It is a plain text field: for code, see [below](#code).
 
 The Show button of a password input is a tab stop; the clear button is not. A read-only field has a quieter outline and no clear or step buttons.
 
@@ -88,6 +88,102 @@ text_input(cpf)
     .label("CPF")
     .mask("000.000.000-00")
     .validate(|raw| if raw.len() == 11 { Ok(()) } else { Err("Incomplete") })
+```
+
+## Code
+
+`code_box` edits or shows code: monospace, line numbers (`.line_numbers(false)` hides them), lines that keep their length, and highlighting by `.language(..)`, which also takes a signal. The languages that come with sagui are `syntax::PLAIN` (the default), `JSON`, `XML`, `RUST` and `CSHARP`. Only the ones an application names are part of its binary. `.highlight_placeholders(true)` also colours `{{name}}`, and `.tab_width(n)` sets the columns between tab stops.
+
+What you pass decides whether the box can be edited:
+
+| Passed | |
+| --- | --- |
+| `RwSignal<String>`, `Binding<String>`, a store field, `ValidatedSignal<String>` | edited |
+| `&str`, `String`, a closure returning `String`, `Memo<String>`, `ReadSignal<String>` | shown, read-only |
+
+So `code_box(text)` can be typed in and `code_box(move || text.get())` cannot. A shown box still selects, copies and scrolls. A closure runs again only when a signal it reads changes.
+
+```rust
+let body = signal(String::from("{\n  \"on\": true\n}"));
+col![
+    code_box(body).language(syntax::JSON),
+    code_box("cargo add sagui").line_numbers(false),
+]
+```
+
+## Your own language
+
+A `Language` is a name and a function that highlights one line. It gets the state the line starts in and returns the state the next one starts in, so a comment or a string can go over several lines: `LineState` holds one number, 0 at the top of the document. Positions are byte offsets in the line. What a function reports is checked, so a wrong range or two that overlap never break the box.
+
+For a language with keywords, comments and quoted strings, describe it with `CLike` and skip the function.
+
+```rust
+use sagui::prelude::syntax::{CLike, Language, LineState, Quote, Token, TokenKind};
+
+/// `# comments`, `[section]` headers and `key = value`.
+fn ini(line: &str, state: LineState, out: &mut Vec<Token>) -> LineState {
+    let text = line.trim_start();
+    let start = line.len() - text.len();
+    if text.starts_with('#') {
+        out.push(Token::new(start..line.len(), TokenKind::Comment));
+    } else if text.starts_with('[') {
+        out.push(Token::new(start..line.len(), TokenKind::TypeName));
+    } else if let Some(equals) = line.find('=') {
+        out.push(Token::new(start..equals, TokenKind::AttrName));
+        out.push(Token::new(equals + 1..line.len(), TokenKind::StringLit));
+    }
+    state
+}
+
+const INI: Language = Language::new("ini", ini);
+
+static SQL_RULES: CLike = CLike {
+    keywords: &["from", "select", "where"],
+    line_comment: Some("--"),
+    block_comment: Some(("/*", "*/")),
+    quotes: &[Quote::new("'", "'").doubled()],
+    ..CLike::EMPTY
+};
+
+const SQL: Language = Language::c_like("sql", &SQL_RULES);
+
+fn settings(text: Signal<String>) -> impl View {
+    code_box(text).language(INI)
+}
+
+fn query() -> impl View {
+    code_box("select name from users -- all of them").language(SQL)
+}
+```
+
+## Selection, edits and scrolling from the application
+
+A `TextHandle`, made with `text_handle()` and attached with `.text_handle(h)`, works with `text_box`, `multi_line_text_box` and `code_box`. It reads the selection (`h.selection()`, byte offsets) and whether there is something to undo or redo, and it selects, inserts, replaces, undoes, redoes, scrolls to a line and reveals a position. What it edits is one undo step and calls `on_change`, as if the user had done it; writing the signal instead clears the undo history. No request takes the focus, so a toolbar button keeps it.
+
+`replace_all` keeps the caret and the scroll position, so formatting a document does not jump to its end. `replace` keeps a selection outside the replaced range on the same text. Only `insert` is cut to `max_length`, like a paste. On a read-only box the edits, `undo` and `redo` do nothing.
+
+```rust
+/// Puts each field of a flat object on its own line.
+fn format_json(source: &str) -> String {
+    source.replace(',', ",\n")
+}
+
+fn json_editor(json: Signal<String>) -> impl View {
+    let editor = text_handle();
+    col![
+        row![
+            button("Format JSON")
+                .on_click(move || editor.replace_all(format_json(&json.get()))),
+            button("Undo")
+                .enabled(move || editor.can_undo())
+                .on_click(move || editor.undo()),
+            button("Redo")
+                .enabled(move || editor.can_redo())
+                .on_click(move || editor.redo()),
+        ],
+        code_box(json).language(syntax::JSON).text_handle(editor),
+    ]
+}
 ```
 
 ## Input height
