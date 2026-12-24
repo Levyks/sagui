@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 131/138 tasks. 0.4.1: 16/16, 0.5.0: 115/122 |
-| Next action | author tries a file drop and a phone |
-| Last verified task | M20 |
+| Progress | 132/138 tasks. 0.4.1: 16/16, 0.5.0: 116/122 |
+| Next action | typing on a phone, then E04, E05 and E08 |
+| Last verified task | M03 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -69,6 +69,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24, b4c0abf | E01 | permissions, form and gallery against the mockups in light and dark at 100% and 125%; approved by the author on 2026-12-24, on condition that the theme is not named after a colour (now Theme::sagui) | radio groups to the same row height, highlight clear of the scroll bar in select and list popups |
 | 2026-12-24, b75c1ae | M13 M18 | 11 alternating runs: GDI full frames equal to 0.4.1 (median difference -0.74 to +0.21 ms), Direct2D at parity, row hover 4 to 7 times cheaper; Japanese and Chinese forms drawn in software beside GDI | semibold CJK text in GDI is measured too narrow, being fixed; macOS and Linux font lists never run |
 | 2026-12-24, f408f3b | M20 | 20 new tests; Tab, typing and Escape tried in a real window; full check, size limits and unused features green | indentation on Enter and the middle click not tried with a real keyboard in the browser |
+| 2026-12-24, 09a5e1c | M03 | tried by the author in a real window on Windows: outline while hovering, one file and two files at once with their names | macOS and X11 report no pointer position, never run |
 
 ## Decisions already made
 
@@ -360,7 +361,7 @@ table(orders, |o| o.id)
 
 - [x] **M01** Make drag and drop work between widgets. The core defines and routes the events, but nothing sends them. Add drag sources, drop targets, a preview, allowed effects, Escape to cancel, and scrolling near the edges.
 - [x] **M02** Use it to reorder lists, tables, trees and tabs. A tree can refuse a drop. Every reorder has a keyboard equivalent.
-- [ ] **M03** Give file drops a position and a target widget, several files at once, and a hover state. Add a `drop_zone`.
+- [x] **M03** Give file drops a position and a target widget, several files at once, and a hover state. Add a `drop_zone`.
 - [x] **M04** Investigate dragging to and from other applications. Ship it only if it works on all supported systems. Otherwise document the limit.
 - [x] **M05** Add a command palette built from existing `Action` values and the select's search.
 - [x] **M06** Add breadcrumbs, a skeleton placeholder and an empty-state view.
