@@ -44,12 +44,18 @@ enum Content {
     View(BuildView),
 }
 
+/// Shows the card of a tooltip. Held by each [`Tooltip`], so that an application
+/// that never makes one does not carry the card and the popup placement.
+type OpenCard =
+    fn(&mut UiTree, Option<NodeId>, NodeId, Content, TooltipPlacement, Point) -> PopupHandle;
+
 /// What a node shows while the pointer rests on it. It takes no input.
 #[derive(Clone)]
 pub struct Tooltip {
     content: Content,
     placement: TooltipPlacement,
     delay: Duration,
+    open: OpenCard,
 }
 
 impl Tooltip {
@@ -58,6 +64,7 @@ impl Tooltip {
             content,
             placement: TooltipPlacement::default(),
             delay: DELAY,
+            open: open_card,
         }
     }
 
@@ -114,11 +121,10 @@ impl UiTree {
 
     fn has_tooltip(&self, id: NodeId) -> bool {
         let props = &self.nodes[id].props;
-        props.tooltip_text.as_ref().is_some_and(|t| !t.is_empty())
-            || props
-                .tooltip
-                .as_ref()
-                .is_some_and(|t| matches!(t.content, Content::View(_)))
+        props.tooltip.as_ref().is_some_and(|tooltip| {
+            matches!(tooltip.content, Content::View(_))
+                || props.tooltip_text.as_ref().is_some_and(|t| !t.is_empty())
+        })
     }
 
     /// Follows the pointer: `None` once it has left the window.
@@ -212,17 +218,11 @@ impl UiTree {
             return;
         };
         let props = &self.nodes[target].props;
-        let settings = props.tooltip.clone();
-        let text = props.tooltip_source();
-        let (content, placement) = match settings {
-            Some(tooltip) => (tooltip.content.clone(), tooltip.placement),
-            None => (
-                Content::Text(String::new().into_reactive()),
-                Default::default(),
-            ),
+        let Some(tooltip) = props.tooltip.clone() else {
+            return;
         };
         // The text set last wins over the one a `Tooltip` was made with.
-        let content = match (content, text) {
+        let content = match (tooltip.content.clone(), props.tooltip_source()) {
             (Content::Text(_), Some(text)) => Content::Text(text),
             (content, _) => content,
         };
@@ -231,25 +231,8 @@ impl UiTree {
         while let Some(id) = owner.filter(|&id| !self.can_interact(id)) {
             owner = self.nodes[id].parent;
         }
-        let gap = f64::from(self.theme.metrics.gap_label) * 1.5;
-        let options = PopupOptions::new().focus(PopupFocus::None).gap(gap);
         let pointer = self.tooltips.pointer;
-        let bubble = Bubble(content);
-        let popup = match placement {
-            TooltipPlacement::FollowCursor => {
-                let at = Point::new(pointer.x + BESIDE_POINTER.0, pointer.y + BESIDE_POINTER.1);
-                self.show_popup(owner, at, options.gap(0.0), bubble)
-            }
-            side => {
-                let side = match side {
-                    TooltipPlacement::Top => Side::Top,
-                    TooltipPlacement::Left => Side::Left,
-                    TooltipPlacement::Right => Side::Right,
-                    _ => Side::Bottom,
-                };
-                self.show_popup(owner, target, options.side(side), bubble)
-            }
-        };
+        let popup = (tooltip.open)(self, owner, target, content, tooltip.placement, pointer);
         self.tooltips.popup = Some(popup);
     }
 
@@ -276,6 +259,30 @@ impl UiTree {
             id = parent;
         }
     }
+}
+
+fn open_card(
+    tree: &mut UiTree,
+    owner: Option<NodeId>,
+    target: NodeId,
+    content: Content,
+    placement: TooltipPlacement,
+    pointer: Point,
+) -> PopupHandle {
+    let gap = f64::from(tree.theme.metrics.gap_label) * 1.5;
+    let options = PopupOptions::new().focus(PopupFocus::None).gap(gap);
+    let bubble = Bubble(content);
+    let side = match placement {
+        TooltipPlacement::FollowCursor => {
+            let at = Point::new(pointer.x + BESIDE_POINTER.0, pointer.y + BESIDE_POINTER.1);
+            return tree.show_popup(owner, at, options.gap(0.0), bubble);
+        }
+        TooltipPlacement::Top => Side::Top,
+        TooltipPlacement::Left => Side::Left,
+        TooltipPlacement::Right => Side::Right,
+        TooltipPlacement::Bottom => Side::Bottom,
+    };
+    tree.show_popup(owner, target, options.side(side), bubble)
 }
 
 struct Bubble(Content);

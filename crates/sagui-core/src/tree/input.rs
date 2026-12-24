@@ -100,7 +100,6 @@ impl UiTree {
         // nothing opts out, unless the node carries a cursor or tooltip of its own.
         let passes_through = node.widget.as_ref().is_some_and(|w| !w.hit_test_visible())
             && node.props.cursor.is_none()
-            && node.props.tooltip_text.is_none()
             && node.props.tooltip.is_none();
         if passes_through || !node.bounds.contains(point) {
             return None;

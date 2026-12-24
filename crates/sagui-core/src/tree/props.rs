@@ -129,8 +129,8 @@ pub struct NodeProps {
     pub max_height: Option<f64>,
     pub cursor: Option<CursorType>,
     pub tooltip_text: Option<String>,
-    /// Placement, delay and view content of the tooltip, set by
-    /// [`UiTree::set_tooltip`](super::UiTree::set_tooltip).
+    /// Set by `ViewExt::with_tooltip` or `UiTree::set_tooltip`; without it nothing
+    /// is shown. Holds the placement, delay and view content.
     pub tooltip: Option<std::rc::Rc<super::Tooltip>>,
     pub cached_clip_to_bounds: bool,
 }
@@ -470,7 +470,11 @@ pub trait ViewExt: View + Sized {
         let source = value.into_reactive().map(Some);
         StyledView {
             inner: self,
-            apply: Box::new(move |props| props.bindings.tooltip_text = Some(source)),
+            apply: Box::new(move |props| {
+                props.bindings.tooltip_text = Some(source);
+                let tooltip = super::Tooltip::text(String::new());
+                props.tooltip = Some(std::rc::Rc::new(tooltip));
+            }),
             node_ref: None,
         }
     }
