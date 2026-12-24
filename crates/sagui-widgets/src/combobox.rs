@@ -195,7 +195,7 @@ impl ComboBoxWidget {
     }
 
     fn paint_chevron(&self, cx: &mut PaintCx<'_>, bounds: Rect) {
-        let color = cx.theme().muted_text;
+        let color = cx.theme().colors.muted;
         crate::icons::draw_chevron_down(
             cx,
             Point::new(bounds.x1 - 14.0, bounds.y0 + bounds.height() * 0.5),
@@ -374,7 +374,7 @@ impl Widget for ComboBoxWidget {
         let h = cx.measure_text("Ag", CONTROL_FONT_SIZE).height + 2.0 * CONTROL_PADDING_Y;
         constraints.constrain(Size::new(
             self.width.min(constraints.max.width),
-            h.max(cx.theme().control_height as f64),
+            h.max(f64::from(cx.theme().input.height)),
         ))
     }
 
@@ -386,13 +386,13 @@ impl Widget for ComboBoxWidget {
             return;
         }
         let rr = RoundedRect::from_rect(bounds, 5.0);
-        cx.fill_rounded_rect(rr, theme.surface_bg);
+        cx.fill_rounded_rect(rr, theme.colors.surface);
         let (border_color, border_w) = if state.contains(NodeFlags::FOCUSED) {
-            (theme.accent, 2.0)
+            (theme.colors.accent, 2.0)
         } else if state.contains(NodeFlags::HOVERED) {
-            (theme.muted_text, 1.25)
+            (theme.colors.muted, 1.25)
         } else {
-            (theme.border, 1.0)
+            (theme.colors.field, 1.0)
         };
         cx.stroke_rounded_rect(rr, border_color, border_w);
 
@@ -410,7 +410,7 @@ impl Widget for ComboBoxWidget {
                 display_text,
                 Point::new(bounds.x0 + 10.0, bounds.y0 + 7.0),
                 14.0,
-                theme.text,
+                theme.colors.text,
             );
         });
         self.paint_chevron(cx, bounds);

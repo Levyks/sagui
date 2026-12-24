@@ -79,29 +79,27 @@ pub(crate) fn check(
         4.,
     );
     let fill = if disabled {
-        t.border
-    } else if hovered {
-        t.accent_hover
+        t.colors.field
     } else {
-        t.accent
+        t.colors.accent
     };
     if state == Unchecked {
-        cx.fill_rounded_rect(rr, t.surface_bg);
+        cx.fill_rounded_rect(rr, t.colors.surface);
         cx.stroke_rounded_rect(
             rr,
             if hovered && !disabled {
-                t.accent
+                t.colors.accent
             } else {
-                t.border
+                t.colors.control
             },
             1.5,
         );
     } else {
         cx.fill_rounded_rect(rr, fill);
         let ink = if disabled {
-            t.muted_text
+            t.colors.muted
         } else {
-            t.accent_text
+            t.colors.on_accent
         };
         if state == Mixed {
             cx.draw_line(p(-4., 0.), p(4., 0.), ink, 2.);

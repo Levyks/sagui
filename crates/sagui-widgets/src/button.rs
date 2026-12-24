@@ -29,7 +29,7 @@ pub struct ButtonStyle {
     pub border: Option<sagui_core::color::Color>,
     pub radius: f64,
 }
-type ButtonPainter = Box<dyn Fn(&sagui_core::style::Theme, NodeFlags) -> ButtonStyle>;
+type ButtonPainter = Box<dyn Fn(ButtonStyle, &sagui_core::style::Theme, NodeFlags) -> ButtonStyle>;
 
 pub struct Button {
     variant: ButtonVariant,
@@ -131,9 +131,13 @@ impl Button {
         self.destructive = true;
         self
     }
+    /// Adjusts the look. `f` receives the style the theme and variant give in
+    /// the current state and returns the one to paint, so
+    /// `.style(|s, _, _| ButtonStyle { radius: 0.0, ..s })` changes one value.
+    /// Disabled buttons still get the disabled colours on top.
     pub fn style(
         mut self,
-        f: impl Fn(&sagui_core::style::Theme, NodeFlags) -> ButtonStyle + 'static,
+        f: impl Fn(ButtonStyle, &sagui_core::style::Theme, NodeFlags) -> ButtonStyle + 'static,
     ) -> Self {
         self.style = Some(Box::new(f));
         self
@@ -280,7 +284,8 @@ impl Widget for ButtonWidget {
         // so the control can never ink outside them.
         constraints.constrain(Size::new(
             self.text_size.width + self.padding.x_value(),
-            (self.text_size.height + self.padding.y_value()).max(cx.theme().control_height as f64),
+            (self.text_size.height + self.padding.y_value())
+                .max(f64::from(cx.theme().button.height)),
         ))
     }
 
@@ -298,50 +303,50 @@ impl Widget for ButtonWidget {
     }
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         use sagui_core::{color::Color, style::Theme};
-        let theme = *cx.theme();
+        let theme = cx.theme();
         let down = state.contains(NodeFlags::PRESSED);
         let hover = state.contains(NodeFlags::HOVERED);
         let mut style = ButtonStyle {
             background: Color::TRANSPARENT,
-            foreground: theme.text,
+            foreground: theme.colors.text,
             border: None,
             radius: if self.source.theme_radius {
-                theme.radius as f64
+                f64::from(theme.button.radius)
             } else {
                 self.corner_radius
             },
         };
         let accent = if self.source.destructive {
-            theme.danger
+            theme.colors.danger
         } else {
-            theme.accent_ink
+            theme.colors.accent_ink
         };
         match self.source.variant {
             ButtonVariant::Primary => {
                 style.background = if self.source.destructive {
-                    theme.danger
+                    theme.colors.danger
                 } else if down {
-                    theme.accent_pressed
+                    theme.colors.primary_pressed
                 } else if hover {
-                    theme.accent_hover
+                    theme.colors.primary_hover
                 } else {
-                    theme.accent
+                    theme.colors.primary
                 };
                 style.foreground = if self.source.destructive {
-                    Theme::foreground_on(theme.danger)
+                    Theme::foreground_on(theme.colors.danger)
                 } else {
-                    theme.accent_text
+                    theme.colors.on_primary
                 };
             }
             ButtonVariant::Secondary | ButtonVariant::Quiet => {
                 if self.source.variant == ButtonVariant::Secondary {
-                    style.border = Some(theme.border);
-                    style.background = theme.surface_bg;
+                    style.border = Some(theme.colors.field);
+                    style.background = theme.colors.surface;
                 }
                 if down {
-                    style.background = theme.border;
+                    style.background = theme.colors.field;
                 } else if hover {
-                    style.background = theme.surface_alt_bg;
+                    style.background = theme.colors.hover;
                 }
                 if self.source.destructive {
                     style.foreground = accent;
@@ -350,13 +355,13 @@ impl Widget for ButtonWidget {
             ButtonVariant::Link => style.foreground = accent,
         }
         if let Some(custom) = &self.source.style {
-            style = custom(&theme, state);
+            style = custom(style, theme, state);
         }
         if state.contains(NodeFlags::DISABLED) {
-            style.foreground = theme.muted_text;
+            style.foreground = theme.colors.muted;
             style.border = None;
             if style.background.a != 0 {
-                style.background = theme.disabled_bg;
+                style.background = theme.colors.disabled_fill;
             }
         }
         let rounded = RoundedRect::from_rect(bounds, style.radius);
@@ -369,7 +374,7 @@ impl Widget for ButtonWidget {
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
             let focus_rect =
                 RoundedRect::from_rect(bounds.inflate(2.0, 2.0), self.corner_radius + 2.0);
-            cx.stroke_rounded_rect(focus_rect, theme.focus_ring, 2.0);
+            cx.stroke_rounded_rect(focus_rect, theme.colors.focus_ring, 2.0);
         }
 
         if self.custom_content {

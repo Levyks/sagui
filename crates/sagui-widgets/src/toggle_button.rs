@@ -106,11 +106,15 @@ impl Widget for ToggleButtonWidget {
         let theme = *cx.theme();
         let rr = RoundedRect::from_rect(bounds, 6.0);
         let (bg, fg, border) = if self.cached_checked {
-            (theme.accent, theme.accent_text, theme.accent)
+            (
+                theme.colors.accent,
+                theme.colors.on_accent,
+                theme.colors.accent,
+            )
         } else if state.contains(NodeFlags::HOVERED) {
-            (theme.surface_alt_bg, theme.text, theme.border)
+            (theme.colors.hover, theme.colors.text, theme.colors.field)
         } else {
-            (theme.surface_bg, theme.text, theme.border)
+            (theme.colors.surface, theme.colors.text, theme.colors.field)
         };
         cx.fill_rounded_rect(rr, bg);
         cx.stroke_rounded_rect(rr, border, 1.0);

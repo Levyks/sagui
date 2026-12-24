@@ -14,7 +14,6 @@ use sagui_core::geometry::Insets;
 use sagui_core::id::NodeId;
 use sagui_core::localization::Message;
 use sagui_core::reactive::RwSignal;
-use sagui_core::style::FontWeight;
 use sagui_core::tree::{Cx, UiTree, View, ViewTuple};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,13 +75,7 @@ pub fn message_box_view(
     let body = vstack((
         hstack((
             prompt_icon(icon).size(32.0),
-            vstack((
-                label(title.clone())
-                    .font_weight(FontWeight::Semibold)
-                    .font_size(15.0),
-                label(message),
-            ))
-            .spacing(4.0),
+            vstack((label(title.clone()).heading(), label(message))).spacing(4.0),
         ))
         .spacing(12.0),
         show(has_cb, checkbox(cb_label, cb_sig)),
@@ -165,9 +158,7 @@ where
 
         card(
             vstack((
-                label(title)
-                    .font_weight(FontWeight::Semibold)
-                    .font_size(15.0),
+                label(title).heading(),
                 text_box(current_path)
                     .width(440.0)
                     .localized_placeholder(Message::FilePath),

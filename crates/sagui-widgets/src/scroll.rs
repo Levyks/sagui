@@ -512,9 +512,9 @@ impl Scrollbar {
             ),
         };
         let color = if self.dragging {
-            cx.theme().accent
+            cx.theme().colors.accent
         } else {
-            cx.theme().scrollbar_thumb
+            cx.theme().colors.scrollbar
         };
         cx.fill_rounded_rect(RoundedRect::from_rect(thumb_rect, bar_w * 0.5), color);
     }

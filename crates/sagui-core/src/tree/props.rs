@@ -107,7 +107,8 @@ fn dimension(value: impl IntoReactive<f64>) -> ReactiveProp<Option<f64>> {
 
 /// Universal layout, visibility, state, and interaction properties attached to every `UiTree` node.
 pub struct NodeProps {
-    pub scoped_theme: Option<crate::style::Theme>,
+    /// Theme of this subtree, set by `theme_scope`. Boxed to keep nodes small.
+    pub scoped_theme: Option<Box<crate::style::Theme>>,
     pub flex: f64,
     pub fill_width: Option<bool>,
     pub test_id: Option<String>,
@@ -161,11 +162,20 @@ impl Default for NodeProps {
 }
 
 impl NodeProps {
-    /// Returns whether layout and paint changed, along with the current read dependencies.
-    pub(super) fn eval_reactive(&mut self) -> (bool, bool, FxHashSet<SignalId>) {
-        let ((layout_changed, paint_changed), deps) = reactive::track_reads(|| {
+    /// Returns whether layout, paint and the scoped theme changed, along with
+    /// the current read dependencies.
+    pub(super) fn eval_reactive(&mut self) -> (bool, bool, bool, FxHashSet<SignalId>) {
+        let ((layout_changed, paint_changed, theme_changed), deps) = reactive::track_reads(|| {
             let binding = &self.bindings;
-            let layout_changed = update_bound(&binding.theme, &mut self.scoped_theme)
+            let theme_changed = binding.theme.as_ref().is_some_and(|source| {
+                let next = source.eval();
+                let changed = next.as_ref() != self.scoped_theme.as_deref();
+                if changed {
+                    self.scoped_theme = next.map(Box::new);
+                }
+                changed
+            });
+            let layout_changed = theme_changed
                 | update_bound(&binding.flex, &mut self.flex)
                 | update_bound(&self.visible_prop, &mut self.cached_visible)
                 | update_bound(&binding.margin, &mut self.margin)
@@ -181,9 +191,9 @@ impl NodeProps {
                 | update_bound(&binding.cursor, &mut self.cursor)
                 | update_bound(&binding.tooltip_text, &mut self.tooltip_text)
                 | update_bound(&binding.clip_to_bounds, &mut self.cached_clip_to_bounds);
-            (layout_changed, paint_changed)
+            (layout_changed, paint_changed, theme_changed)
         });
-        (layout_changed, paint_changed, deps)
+        (layout_changed, paint_changed, theme_changed, deps)
     }
 
     pub fn has_layout_overrides(&self) -> bool {

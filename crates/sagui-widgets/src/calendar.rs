@@ -109,8 +109,8 @@ impl Widget for CalendarWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = *cx.theme();
         let rr = RoundedRect::from_rect(bounds, 8.0);
-        cx.fill_rounded_rect(rr, theme.surface_bg);
-        cx.stroke_rounded_rect(rr, theme.border, 1.0);
+        cx.fill_rounded_rect(rr, theme.colors.surface);
+        cx.stroke_rounded_rect(rr, theme.colors.hairline, 1.0);
 
         let bold = FontSpec::new(FontFamily::System, FontWeight::Bold);
         // Header bar (< Title >)
@@ -118,13 +118,13 @@ impl Widget for CalendarWidget {
             "<",
             Point::new(bounds.x0 + 14.0, bounds.y0 + 10.0),
             14.0,
-            theme.text,
+            theme.colors.text,
         );
         cx.draw_text(
             ">",
             Point::new(bounds.x1 - 24.0, bounds.y0 + 10.0),
             14.0,
-            theme.text,
+            theme.colors.text,
         );
 
         let formats = self.locale.formats();
@@ -141,7 +141,7 @@ impl Widget for CalendarWidget {
             Point::new(bounds.x0 + 84.0, bounds.y0 + 10.0),
             14.0,
             bold,
-            theme.text,
+            theme.colors.text,
         );
 
         match self.mode {
@@ -152,7 +152,7 @@ impl Widget for CalendarWidget {
                         formats.weekday_label(i),
                         Point::new(bounds.x0 + 12.0 + i as f64 * cell_w, bounds.y0 + 38.0),
                         11.5,
-                        theme.muted_text,
+                        theme.colors.muted,
                     );
                 }
                 let dim = SimpleDate::days_in_month(self.view_year, self.view_month);
@@ -172,16 +172,19 @@ impl Widget for CalendarWidget {
                         && self.cached.month == self.view_month
                         && self.cached.day == day;
                     if is_sel {
-                        cx.fill_rounded_rect(RoundedRect::from_rect(cell, 5.0), theme.accent);
+                        cx.fill_rounded_rect(
+                            RoundedRect::from_rect(cell, 5.0),
+                            theme.colors.accent,
+                        );
                     }
                     cx.draw_text(
                         format!("{day}"),
                         Point::new(cell.x0 + 8.0, cell.y0 + 4.0),
                         12.5,
                         if is_sel {
-                            theme.accent_text
+                            theme.colors.on_accent
                         } else {
-                            theme.text
+                            theme.colors.text
                         },
                     );
                 }
@@ -202,21 +205,21 @@ impl Widget for CalendarWidget {
                     let is_sel =
                         self.cached.year == self.view_year && self.cached.month as usize == i + 1;
                     if is_sel {
-                        cx.fill_rounded_rect(RoundedRect::from_rect(cell, 6.0), theme.accent);
-                    } else {
                         cx.fill_rounded_rect(
                             RoundedRect::from_rect(cell, 6.0),
-                            theme.surface_alt_bg,
+                            theme.colors.accent,
                         );
+                    } else {
+                        cx.fill_rounded_rect(RoundedRect::from_rect(cell, 6.0), theme.colors.hover);
                     }
                     cx.draw_text(
                         name.as_str(),
                         Point::new(cell.x0 + 14.0, cell.y0 + 15.0),
                         13.0,
                         if is_sel {
-                            theme.accent_text
+                            theme.colors.on_accent
                         } else {
-                            theme.text
+                            theme.colors.text
                         },
                     );
                 }
@@ -238,21 +241,21 @@ impl Widget for CalendarWidget {
                     );
                     let is_sel = self.cached.year == yr;
                     if is_sel {
-                        cx.fill_rounded_rect(RoundedRect::from_rect(cell, 6.0), theme.accent);
-                    } else {
                         cx.fill_rounded_rect(
                             RoundedRect::from_rect(cell, 6.0),
-                            theme.surface_alt_bg,
+                            theme.colors.accent,
                         );
+                    } else {
+                        cx.fill_rounded_rect(RoundedRect::from_rect(cell, 6.0), theme.colors.hover);
                     }
                     cx.draw_text(
                         format!("{yr}"),
                         Point::new(cell.x0 + 10.0, cell.y0 + 15.0),
                         13.0,
                         if is_sel {
-                            theme.accent_text
+                            theme.colors.on_accent
                         } else {
-                            theme.text
+                            theme.colors.text
                         },
                     );
                 }

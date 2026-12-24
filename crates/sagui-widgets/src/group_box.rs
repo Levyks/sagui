@@ -123,7 +123,11 @@ impl Widget for GroupBoxWidget {
         let theme = *cx.theme();
         let top_y = bounds.y0 + self.title_size.height * 0.5;
         let frame = Rect::new(bounds.x0, top_y, bounds.x1, bounds.y1);
-        cx.stroke_rounded_rect(RoundedRect::from_rect(frame, 6.0), theme.border, 1.0);
+        cx.stroke_rounded_rect(
+            RoundedRect::from_rect(frame, 6.0),
+            theme.colors.hairline,
+            1.0,
+        );
 
         let badge = Rect::new(
             bounds.x0 + 10.0,
@@ -131,12 +135,12 @@ impl Widget for GroupBoxWidget {
             bounds.x0 + 18.0 + self.title_size.width,
             bounds.y0 + self.title_size.height,
         );
-        cx.fill_rect(badge, theme.window_bg);
+        cx.fill_rect(badge, theme.colors.window);
         cx.draw_text(
             self.title.clone(),
             Point::new(bounds.x0 + 14.0, bounds.y0),
             12.5,
-            theme.muted_text,
+            theme.colors.muted,
         );
     }
 

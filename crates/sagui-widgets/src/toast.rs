@@ -128,21 +128,21 @@ impl Widget for ToastHostWidget {
             RoundedRect::from_rect(shadow, 8.0),
             Color::rgba(0, 0, 0, 50),
         );
-        cx.fill_rounded_rect(RoundedRect::from_rect(rect, 8.0), theme.surface_bg);
-        cx.stroke_rounded_rect(RoundedRect::from_rect(rect, 8.0), theme.accent, 1.5);
+        cx.fill_rounded_rect(RoundedRect::from_rect(rect, 8.0), theme.colors.surface);
+        cx.stroke_rounded_rect(RoundedRect::from_rect(rect, 8.0), theme.colors.accent, 1.5);
 
         let ty = rect.y0 + (rect.height() - self.msg_size.height) * 0.5;
         cx.draw_text(
             msg.clone(),
             Point::new(rect.x0 + 14.0, ty),
             13.5,
-            theme.text,
+            theme.colors.text,
         );
         crate::icons::draw_close_x(
             cx,
             Point::new(rect.x1 - 18.0, rect.y0 + rect.height() * 0.5),
             4.5,
-            theme.muted_text,
+            theme.colors.muted,
         );
     }
 

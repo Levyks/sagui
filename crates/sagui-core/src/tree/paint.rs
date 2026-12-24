@@ -20,14 +20,15 @@ impl UiTree {
         };
         list.clear();
         let dpi_scale = self.dpi_scale;
+        // One copy per frame; every node borrows it.
         let theme = self.theme;
         let diagnostics = self.diagnostics.published().clone();
         if let Some(root) = self.root {
-            self.paint_node_cached(root, list, dpi_scale, theme, &diagnostics);
+            self.paint_node_cached(root, list, dpi_scale, &theme, &diagnostics);
         }
         let overlay_nodes: SmallVec<[NodeId; 4]> = self.overlays.iter().map(|o| o.node).collect();
         for node_id in overlay_nodes {
-            self.paint_node_cached(node_id, list, dpi_scale, theme, &diagnostics);
+            self.paint_node_cached(node_id, list, dpi_scale, &theme, &diagnostics);
         }
         if let Some(old) = self.tooltip_ink.take() {
             self.add_dirty_rect(old);
@@ -41,7 +42,8 @@ impl UiTree {
             && let Some(text) = self.hovered_tooltip().map(str::to_owned)
             && let Some(anchor) = self.hovered.and_then(|id| self.bounds(id))
         {
-            let measured = self.text_measurer.measure_text(&text, 13.);
+            let font_size = f64::from(theme.typography.label.size);
+            let measured = self.text_measurer.measure_text(&text, font_size);
             let w = (measured.width + 16.).min(self.viewport.width);
             let h = (measured.height + 10.).min(self.viewport.height);
             let x = anchor.x0.clamp(0., (self.viewport.width - w).max(0.));
@@ -51,17 +53,17 @@ impl UiTree {
                 (anchor.y0 - h - 5.).max(0.)
             };
             let rect = Rect::new(x, y, x + w, y + h);
-            let mut cx = PaintCx::with_theme(list, dpi_scale, theme);
+            let mut cx = PaintCx::with_theme(list, dpi_scale, &theme);
             cx.fill_rounded_rect(
-                crate::geometry::RoundedRect::from_rect(rect, 5.),
-                theme.text,
+                crate::geometry::RoundedRect::from_rect(rect, f64::from(theme.floating.row_radius)),
+                theme.colors.text,
             );
             cx.with_clip(rect, |cx| {
                 cx.draw_text(
                     text,
                     crate::geometry::Point::new(x + 8., y + 5.),
-                    13.,
-                    theme.window_bg,
+                    font_size,
+                    theme.colors.window,
                 )
             });
             self.tooltip_ink = Some(rect.inflate(1., 1.));
@@ -95,14 +97,22 @@ impl UiTree {
         id: NodeId,
         out: &mut RenderList,
         dpi_scale: f64,
-        theme: Theme,
+        theme: &Theme,
         diagnostics: &crate::diagnostics::FramePerformanceStats,
     ) -> Option<Rect> {
-        let theme = self
+        // Copied out only at the root of a `theme_scope`.
+        let scoped;
+        let theme = match self
             .nodes
             .get(id)
-            .and_then(|n| n.props.scoped_theme)
-            .unwrap_or(theme);
+            .and_then(|n| n.props.scoped_theme.as_deref())
+        {
+            Some(own) => {
+                scoped = *own;
+                &scoped
+            }
+            None => theme,
+        };
         let (children, child_clips, visible_mask, paint_deps, mut ink) = {
             let node = self.nodes.get_mut(id)?;
             if !node.props.cached_visible {

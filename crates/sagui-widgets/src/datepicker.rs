@@ -178,12 +178,12 @@ impl Widget for DatePickerWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
         let rr = RoundedRect::from_rect(bounds, 6.0);
-        cx.fill_rounded_rect(rr, theme.surface_bg);
+        cx.fill_rounded_rect(rr, theme.colors.surface);
         let border =
             if state.contains(NodeFlags::FOCUS_VISIBLE) || state.contains(NodeFlags::HOVERED) {
-                theme.accent
+                theme.colors.accent
             } else {
-                theme.border
+                theme.colors.field
             };
         cx.stroke_rounded_rect(rr, border, 1.0);
 
@@ -191,12 +191,12 @@ impl Widget for DatePickerWidget {
             self.cached.format_localized(self.locale.formats()),
             Point::new(bounds.x0 + 10.0, bounds.y0 + (bounds.height() - 16.0) * 0.5),
             13.5,
-            theme.text,
+            theme.colors.text,
         );
         crate::icons::draw_chevron_down(
             cx,
             Point::new(bounds.x1 - 14.0, bounds.y0 + bounds.height() * 0.5),
-            theme.muted_text,
+            theme.colors.muted,
         );
     }
 
@@ -342,22 +342,27 @@ impl Widget for CalendarPopupWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = *cx.theme();
         let rr = RoundedRect::from_rect(bounds, 8.0);
-        cx.fill_rounded_rect(rr, theme.surface_bg);
-        cx.stroke_rounded_rect(rr, theme.border, 1.0);
+        cx.fill_rounded_rect(rr, theme.colors.surface);
+        cx.stroke_rounded_rect(rr, theme.colors.hairline, 1.0);
 
         let x0 = bounds.x0 + Self::PAD;
         let y0 = bounds.y0 + Self::PAD;
 
         // Month navigation header: <  Month YYYY  >
-        cx.draw_text("<", Point::new(x0 + 6.0, y0 + 5.0), 13.0, theme.text);
+        cx.draw_text("<", Point::new(x0 + 6.0, y0 + 5.0), 13.0, theme.colors.text);
         let formats = self.locale.formats();
         let title = formats.format_month_year(self.view_year, self.view_month, false);
-        cx.draw_text(title, Point::new(x0 + 44.0, y0 + 5.0), 13.5, theme.text);
+        cx.draw_text(
+            title,
+            Point::new(x0 + 44.0, y0 + 5.0),
+            13.5,
+            theme.colors.text,
+        );
         cx.draw_text(
             ">",
             Point::new(bounds.x1 - Self::PAD - 16.0, y0 + 5.0),
             13.0,
-            theme.text,
+            theme.colors.text,
         );
 
         // Weekday labels
@@ -367,7 +372,7 @@ impl Widget for CalendarPopupWidget {
                 formats.weekday_label(i),
                 Point::new(x0 + i as f64 * Self::CELL + 5.0, wd_y + 2.0),
                 11.5,
-                theme.muted_text,
+                theme.colors.muted,
             );
         }
 
@@ -394,18 +399,21 @@ impl Widget for CalendarPopupWidget {
             let is_hov = self.hovered_day == Some(day);
 
             if is_sel {
-                cx.fill_rounded_rect(RoundedRect::from_rect(cell.inset(-2.0), 5.0), theme.accent);
+                cx.fill_rounded_rect(
+                    RoundedRect::from_rect(cell.inset(-2.0), 5.0),
+                    theme.colors.accent,
+                );
             } else if is_hov {
                 cx.fill_rounded_rect(
                     RoundedRect::from_rect(cell.inset(-2.0), 5.0),
-                    theme.surface_alt_bg,
+                    theme.colors.hover,
                 );
             }
 
             let color = if is_sel {
-                theme.accent_text
+                theme.colors.on_accent
             } else {
-                theme.text
+                theme.colors.text
             };
             cx.draw_text(
                 format!("{day:2}"),

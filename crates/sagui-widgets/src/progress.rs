@@ -143,7 +143,7 @@ impl Widget for ProgressBarWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = *cx.theme();
         let radius = bounds.height() * 0.5;
-        cx.fill_rounded_rect(RoundedRect::from_rect(bounds, radius), theme.track);
+        cx.fill_rounded_rect(RoundedRect::from_rect(bounds, radius), theme.colors.track);
 
         if self.cached_indeterminate {
             let bar_w = (bounds.width() * 0.34).max(24.0);
@@ -160,7 +160,7 @@ impl Widget for ProgressBarWidget {
             if vis_x1 - vis_x0 > 1.0 {
                 let seg = Rect::new(vis_x0, bounds.y0, vis_x1, bounds.y1);
                 let seg_r = radius.min((vis_x1 - vis_x0) * 0.5);
-                cx.fill_rounded_rect(RoundedRect::from_rect(seg, seg_r), theme.accent);
+                cx.fill_rounded_rect(RoundedRect::from_rect(seg, seg_r), theme.colors.accent);
             }
             return;
         }
@@ -172,7 +172,7 @@ impl Widget for ProgressBarWidget {
                 Point::new(bounds.x0, bounds.y0),
                 Size::new(fill_w, bounds.height()),
             );
-            cx.fill_rounded_rect(RoundedRect::from_rect(fill, radius), theme.accent);
+            cx.fill_rounded_rect(RoundedRect::from_rect(fill, radius), theme.colors.accent);
         }
     }
 

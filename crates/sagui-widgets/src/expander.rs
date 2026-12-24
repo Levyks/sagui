@@ -153,11 +153,11 @@ impl Widget for ExpanderWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
         let rr = RoundedRect::from_rect(bounds, 6.0);
-        cx.fill_rounded_rect(rr, theme.surface_bg);
+        cx.fill_rounded_rect(rr, theme.colors.surface);
         let border_color = if state.contains(NodeFlags::FOCUS_VISIBLE) {
-            theme.focus_ring
+            theme.colors.focus_ring
         } else {
-            theme.border
+            theme.colors.hairline
         };
         cx.stroke_rounded_rect(rr, border_color, 1.0);
 
@@ -168,10 +168,7 @@ impl Widget for ExpanderWidget {
             (bounds.y0 + self.header_height).min(bounds.y1),
         );
         if self.hovered_header {
-            cx.fill_rounded_rect(
-                RoundedRect::from_rect(header_rect, 5.0),
-                theme.surface_alt_bg,
-            );
+            cx.fill_rounded_rect(RoundedRect::from_rect(header_rect, 5.0), theme.colors.hover);
         }
         if self.cached_expanded {
             cx.fill_rect(
@@ -181,7 +178,7 @@ impl Widget for ExpanderWidget {
                     bounds.x1 - 1.0,
                     bounds.y0 + self.header_height,
                 ),
-                theme.border,
+                theme.colors.hairline,
             );
         }
 
@@ -189,13 +186,13 @@ impl Widget for ExpanderWidget {
             cx,
             Point::new(bounds.x0 + 15., bounds.y0 + self.header_height * 0.5),
             self.cached_expanded,
-            theme.muted_text,
+            theme.colors.muted,
         );
         cx.draw_text(
             self.header.clone(),
             Point::new(bounds.x0 + 28.0, bounds.y0 + 8.0),
             14.0,
-            theme.text,
+            theme.colors.text,
         );
     }
 

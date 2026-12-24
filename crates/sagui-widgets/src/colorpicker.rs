@@ -157,12 +157,12 @@ impl Widget for ColorPickerWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
         let rr = RoundedRect::from_rect(bounds, 6.0);
-        cx.fill_rounded_rect(rr, theme.surface_bg);
+        cx.fill_rounded_rect(rr, theme.colors.surface);
         let border =
             if state.contains(NodeFlags::FOCUS_VISIBLE) || state.contains(NodeFlags::HOVERED) {
-                theme.accent
+                theme.colors.accent
             } else {
-                theme.border
+                theme.colors.field
             };
         cx.stroke_rounded_rect(rr, border, 1.0);
 
@@ -171,13 +171,17 @@ impl Widget for ColorPickerWidget {
             Size::new(20.0, 20.0),
         );
         cx.fill_rounded_rect(RoundedRect::from_rect(swatch, 4.0), self.cached);
-        cx.stroke_rounded_rect(RoundedRect::from_rect(swatch, 4.0), theme.border, 1.0);
+        cx.stroke_rounded_rect(
+            RoundedRect::from_rect(swatch, 4.0),
+            theme.colors.hairline,
+            1.0,
+        );
 
         cx.draw_text(
             format_hex(self.cached),
             Point::new(bounds.x0 + 34.0, bounds.y0 + (bounds.height() - 16.0) * 0.5),
             13.0,
-            theme.text,
+            theme.colors.text,
         );
     }
 
@@ -325,8 +329,8 @@ impl Widget for ColorPopupWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = *cx.theme();
         let rr = RoundedRect::from_rect(bounds, 8.0);
-        cx.fill_rounded_rect(rr, theme.surface_bg);
-        cx.stroke_rounded_rect(rr, theme.border, 1.0);
+        cx.fill_rounded_rect(rr, theme.colors.surface);
+        cx.stroke_rounded_rect(rr, theme.colors.hairline, 1.0);
 
         // 16x16 Saturation-Value grid (smooth visual, zero shader dependency)
         let sv = Self::sv_rect(bounds);
@@ -343,7 +347,7 @@ impl Widget for ColorPopupWidget {
                 cx.fill_rect(r, hsv_to_rgb(self.hue, s, v));
             }
         }
-        cx.stroke_rect(sv, theme.border, 1.0);
+        cx.stroke_rect(sv, theme.colors.hairline, 1.0);
 
         // Crosshair indicator
         let cx_x = sv.x0 + self.sat * sv.width();
@@ -369,7 +373,7 @@ impl Widget for ColorPopupWidget {
             );
             cx.fill_rect(seg, hsv_to_rgb(h, 1.0, 1.0));
         }
-        cx.stroke_rect(hue_r, theme.border, 1.0);
+        cx.stroke_rect(hue_r, theme.colors.hairline, 1.0);
         let hx = hue_r.x0 + (self.hue / 360.0).clamp(0.0, 1.0) * hue_r.width();
         cx.fill_rect(
             Rect::new(hx - 2.0, hue_r.y0 - 1.0, hx + 2.0, hue_r.y1 + 1.0),
@@ -390,7 +394,7 @@ impl Widget for ColorPopupWidget {
                 Size::new(sw, Self::SWATCH_H),
             );
             cx.fill_rounded_rect(RoundedRect::from_rect(sr, 4.0), c);
-            cx.stroke_rounded_rect(RoundedRect::from_rect(sr, 4.0), theme.border, 1.0);
+            cx.stroke_rounded_rect(RoundedRect::from_rect(sr, 4.0), theme.colors.hairline, 1.0);
         }
     }
 

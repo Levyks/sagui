@@ -319,19 +319,19 @@ impl Widget for NumericUpDownWidget {
         self.editor.measure(|s| cx.measure_text(s, font_size));
         Size::new(
             self.width.min(constraints.max.width),
-            (self.editor.line_height + 8.).max(cx.theme().control_height as f64),
+            (self.editor.line_height + 8.).max(f64::from(cx.theme().input.height)),
         )
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
         let rr = RoundedRect::from_rect(bounds, 6.0);
-        cx.fill_rounded_rect(rr, theme.surface_bg);
+        cx.fill_rounded_rect(rr, theme.colors.surface);
         let border =
             if state.contains(NodeFlags::FOCUS_VISIBLE) || state.contains(NodeFlags::FOCUSED) {
-                theme.accent
+                theme.colors.accent
             } else {
-                theme.border
+                theme.colors.field
             };
         cx.stroke_rounded_rect(rr, border, 1.0);
 
@@ -344,24 +344,24 @@ impl Widget for NumericUpDownWidget {
         let dn_rect = Rect::new(div_x, mid_y, bounds.x1 - 1.0, bounds.y1 - 1.0);
 
         if self.hover_btn == Some(true) {
-            cx.fill_rect(up_rect, theme.surface_alt_bg);
+            cx.fill_rect(up_rect, theme.colors.hover);
         } else if self.hover_btn == Some(false) {
-            cx.fill_rect(dn_rect, theme.surface_alt_bg);
+            cx.fill_rect(dn_rect, theme.colors.hover);
         }
 
         cx.fill_rect(
             Rect::new(div_x, bounds.y0 + 1.0, div_x + 1.0, bounds.y1 - 1.0),
-            theme.border,
+            theme.colors.hairline,
         );
         cx.fill_rect(
             Rect::new(div_x, mid_y, bounds.x1 - 1.0, mid_y + 1.0),
-            theme.border,
+            theme.colors.hairline,
         );
 
         let ink = if state.contains(NodeFlags::DISABLED) {
-            theme.muted_text
+            theme.colors.muted
         } else {
-            theme.text
+            theme.colors.text
         };
         for (rect, plus) in [(up_rect, true), (dn_rect, false)] {
             let c = rect.center();

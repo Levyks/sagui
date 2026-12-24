@@ -1,3 +1,4 @@
+use crate::text_role::{TextRole, Tone, text_color};
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
@@ -103,9 +104,11 @@ signal_text_sources!(RwSignal, ReadSignal, Memo);
 pub struct Label {
     modifiers: sagui_core::tree::Modifiers,
     source: TextSource,
-    font_size: ReactiveProp<f64>,
+    role: TextRole,
+    tone: Tone,
+    font_size: Option<ReactiveProp<f64>>,
     font_family: ReactiveProp<FontFamily>,
-    font_weight: ReactiveProp<FontWeight>,
+    font_weight: Option<ReactiveProp<FontWeight>>,
     color: ReactiveProp<Option<Color>>,
     muted: ReactiveProp<bool>,
     trimming: ReactiveProp<crate::rich_text::TextTrimming>,
@@ -116,9 +119,11 @@ pub fn label(text: impl IntoTextSource) -> Label {
     Label {
         modifiers: Default::default(),
         source: text.into_text_source(),
-        font_size: ReactiveProp::Static(14.0),
+        role: TextRole::Body,
+        tone: Tone::Plain,
+        font_size: None,
         font_family: ReactiveProp::Static(FontFamily::System),
-        font_weight: ReactiveProp::Static(FontWeight::Normal),
+        font_weight: None,
         color: ReactiveProp::Static(None),
         muted: ReactiveProp::Static(false),
         trimming: ReactiveProp::Static(crate::rich_text::TextTrimming::None),
@@ -126,8 +131,10 @@ pub fn label(text: impl IntoTextSource) -> Label {
 }
 
 impl Label {
+    text_presets!();
+
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
-        self.font_size = size.into_reactive().map(|size| size.max(0.0));
+        self.font_size = Some(size.into_reactive().map(|size| size.max(0.0)));
         self
     }
 
@@ -136,7 +143,7 @@ impl Label {
     }
 
     pub fn font_weight(mut self, weight: impl IntoReactive<FontWeight>) -> Self {
-        self.font_weight = weight.into_reactive();
+        self.font_weight = Some(weight.into_reactive());
         self
     }
 
@@ -179,8 +186,11 @@ impl Label {
 struct LabelWidget {
     source: Label,
     cached_text: String,
+    /// Explicit values where set, otherwise what the theme gave at layout.
     font_size: f64,
     font: FontSpec,
+    /// Height of the label's box; presets use the theme's line height.
+    line_height: f64,
     color: Option<Color>,
     muted: bool,
     layout_changed: bool,
@@ -206,6 +216,7 @@ impl View for Label {
                     cached_text: String::new(),
                     font_size: 14.0,
                     font: FontSpec::default(),
+                    line_height: 0.0,
                     color: None,
                     muted: false,
                     layout_changed: false,
@@ -249,9 +260,15 @@ impl Widget for LabelWidget {
                 }
             };
             self.layout_changed = text_changed
-                | source.font_size.update(&mut self.font_size)
+                | source
+                    .font_size
+                    .as_ref()
+                    .is_some_and(|size| size.update(&mut self.font_size))
                 | source.font_family.update(&mut self.font.family)
-                | source.font_weight.update(&mut self.font.weight)
+                | source
+                    .font_weight
+                    .as_ref()
+                    .is_some_and(|weight| weight.update(&mut self.font.weight))
                 | source.trimming.update(&mut self.trimming);
             self.layout_changed
                 | source.color.update(&mut self.color)
@@ -267,12 +284,24 @@ impl Widget for LabelWidget {
     ) -> Size {
         // Measure with the exact font (family + weight) used to paint, so bold or
         // monospace labels don't overlap their siblings.
+        let style = self.source.role.style(cx.theme());
+        if self.source.font_size.is_none() {
+            self.font_size = f64::from(style.size);
+        }
+        if self.source.font_weight.is_none() {
+            self.font.weight = style.weight;
+        }
         self.text_size = cx.measure_text_styled(&self.cached_text, self.font_size, &self.font);
+        // Plain labels keep the font's own height, so they line up as before.
+        self.line_height = self.text_size.height;
+        if self.source.role != TextRole::Body && self.source.font_size.is_none() {
+            self.line_height = self.line_height.max(f64::from(style.line_height));
+        }
         self.trimmed = None;
         // MewUI contract: never report a desired size larger than the offered
         // constraints; painting clips overflow so the label never inks outside its
         // arranged bounds.
-        constraints.constrain(self.text_size)
+        constraints.constrain(Size::new(self.text_size.width, self.line_height))
     }
 
     /// When arranged narrower than the natural width and trimming is enabled, ellipsizes
@@ -292,20 +321,16 @@ impl Widget for LabelWidget {
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
-        let color = self.color.unwrap_or_else(|| {
-            if self.muted {
-                cx.theme().muted_text
-            } else {
-                cx.theme().text
-            }
-        });
+        let color = text_color(cx.theme(), self.color, self.source.tone, self.muted);
+        // Centre the text in a taller line box.
+        let y = bounds.y0 + (self.line_height - self.text_size.height) * 0.5;
         let paint_text = |cx: &mut PaintCx<'_>| {
             cx.draw_text_styled(
                 match &self.trimmed {
                     Some((_, text)) => text.clone(),
                     None => self.cached_text.clone(),
                 },
-                Point::new(bounds.x0, bounds.y0),
+                Point::new(bounds.x0, y),
                 self.font_size,
                 self.font.clone(),
                 color,

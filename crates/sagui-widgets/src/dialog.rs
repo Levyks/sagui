@@ -4,13 +4,11 @@ use crate::label::{IntoTextSource, TextSource, label};
 use crate::scroll::scroll_viewer;
 use crate::stack::vstack;
 use rustc_hash::FxHashSet;
-use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, Bind, Binding, RwSignal, signal};
 use sagui_core::render::PaintCx;
-use sagui_core::style::FontWeight;
 use sagui_core::tree::{
     Cx, Dismiss, NodeFlags, PopupFocus, PopupHandle, PopupOptions, TreeLayoutCx, UiTree, View,
     Widget,
@@ -19,8 +17,6 @@ use smallvec::{SmallVec, smallvec};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-// TODO(theme.scrim)
-const SCRIM: Color = Color::rgba(0, 0, 0, 110);
 /// Space kept between the dialog and the window edge.
 const EDGE: f64 = 12.0;
 
@@ -221,13 +217,11 @@ impl<V: View> View for Content<V> {
             let body = (self.content)().build(tree);
             BUILDING.set(outer);
             let offered = OFFERED.replace(outer_offer);
-            let heading = self
-                .title
-                .clone()
-                .map(|t| label(t).font_weight(FontWeight::Semibold).font_size(15.0));
+            let heading = self.title.clone().map(|t| label(t).heading());
+            let metrics = tree.theme().metrics;
             let column = vstack((heading, Built(body)))
-                .spacing(14.0)
-                .padding(Insets::uniform(18.0));
+                .spacing(f64::from(metrics.gap_section))
+                .padding(Insets::uniform(metrics.window_padding.into()));
             let scroll = scroll_viewer(column).build(tree);
             let surface = tree.insert_widget(
                 Surface {
@@ -284,7 +278,7 @@ impl Widget for Backdrop {
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _: NodeFlags) {
-        cx.fill_rect(bounds, SCRIM);
+        cx.fill_rect(bounds, cx.theme().colors.scrim);
     }
 
     fn event(&mut self, cx: &mut Cx<'_>, event: &Event, _: Rect, _: NodeFlags) -> Propagation {
@@ -339,9 +333,9 @@ impl Widget for Surface {
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _: NodeFlags) {
         let theme = *cx.theme();
-        let shape = RoundedRect::from_rect(bounds, 8.0);
-        cx.fill_rounded_rect(shape, theme.surface_bg);
-        cx.stroke_rounded_rect(shape, theme.border, 1.0);
+        let shape = RoundedRect::from_rect(bounds, f64::from(theme.floating.radius));
+        cx.fill_rounded_rect(shape, theme.colors.surface_raised);
+        cx.stroke_rounded_rect(shape, theme.colors.hairline, 1.0);
     }
 
     #[cfg(feature = "a11y")]

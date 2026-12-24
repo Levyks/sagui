@@ -502,11 +502,11 @@ impl Widget for ListBoxWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
         let rr = RoundedRect::from_rect(bounds, 6.0);
-        cx.fill_rounded_rect(rr, theme.surface_bg);
+        cx.fill_rounded_rect(rr, theme.colors.surface);
         let border_color = if state.contains(NodeFlags::FOCUS_VISIBLE) {
-            theme.focus_ring
+            theme.colors.focus_ring
         } else {
-            theme.border
+            theme.colors.hairline
         };
         cx.stroke_rounded_rect(rr, border_color, 1.0);
 
@@ -535,7 +535,7 @@ impl Widget for ListBoxWidget {
                         custom(cx, idx, text.as_str(), row_rect, is_sel, is_hov);
                     } else {
                         crate::data::paint_row(cx, row_rect, state, is_sel, is_hov);
-                        let text_color = theme.text;
+                        let text_color = theme.colors.text;
                         cx.draw_text(
                             text.clone(),
                             Point::new(row_rect.x0 + 10.0, row_rect.y0 + (row_height - 16.0) * 0.5),

@@ -31,7 +31,7 @@ pub fn border<C: View>(child: C) -> Border<C> {
     }
 }
 
-/// Shorthand for a themed card container (uses `theme.surface_bg` + `theme.border` + 8px radius).
+/// Shorthand for a themed card container (uses `theme.colors.surface` + `theme.colors.hairline` + 8px radius).
 pub fn card<C: View>(child: C) -> Border<C> {
     Border {
         modifiers: Default::default(),
@@ -182,10 +182,10 @@ impl Widget for BorderWidget {
         let theme = *cx.theme();
         let bg = self
             .background
-            .or_else(|| self.themed_surface.then_some(theme.surface_bg));
+            .or_else(|| self.themed_surface.then_some(theme.colors.surface));
         let bc = self
             .border_color
-            .or_else(|| self.themed_surface.then_some(theme.border));
+            .or_else(|| self.themed_surface.then_some(theme.colors.hairline));
         let rr = RoundedRect::from_rect(bounds, self.corner_radius);
         if let Some(bg) = bg {
             if self.corner_radius > 0.0 {

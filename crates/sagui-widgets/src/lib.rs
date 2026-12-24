@@ -1,5 +1,8 @@
 //! Built-in desktop controls and layout panels for `sagui`.
 
+#[macro_use]
+mod text_role;
+
 // All concrete builders expose the same modifiers. A single property pass
 // at build time preserves their inherent methods regardless of modifier order.
 macro_rules! common_size {

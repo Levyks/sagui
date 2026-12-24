@@ -778,7 +778,7 @@ impl MultiLineTextBoxWidget {
                             ox + line.xs[b - line.start],
                             y + 1.0,
                         ),
-                        theme.text,
+                        theme.colors.text,
                     );
                 }
             }
@@ -817,14 +817,14 @@ impl MultiLineTextBoxWidget {
                         Point::new(ox + line.xs[a], y),
                         self.font_size,
                         font.clone(),
-                        theme.text,
+                        theme.colors.text,
                     );
                 }
             }
         }
 
         if focused && !self.read_only && !self.rows.is_empty() {
-            cx.fill_rect(self.caret_rect(bounds), theme.text);
+            cx.fill_rect(self.caret_rect(bounds), theme.colors.text);
         }
     }
 }
@@ -928,13 +928,13 @@ impl Widget for MultiLineTextBoxWidget {
         let theme = *cx.theme();
         let focused = state.contains(NodeFlags::FOCUSED);
         let rr = RoundedRect::from_rect(bounds, 6.0);
-        cx.fill_rounded_rect(rr, theme.surface_bg);
+        cx.fill_rounded_rect(rr, theme.colors.surface);
         let (border_color, border_w) = if focused {
-            (theme.accent, 2.0)
+            (theme.colors.accent, 2.0)
         } else if state.contains(NodeFlags::HOVERED) {
-            (theme.muted_text, 1.25)
+            (theme.colors.muted, 1.25)
         } else {
-            (theme.border, 1.0)
+            (theme.colors.field, 1.0)
         };
 
         let gutter_w = self.gutter_w();
@@ -945,8 +945,8 @@ impl Widget for MultiLineTextBoxWidget {
                 bounds,
                 6.0,
                 bounds.x0 + gutter_w + 4.0,
-                theme.surface_alt_bg,
-                theme.surface_bg,
+                theme.colors.hover,
+                theme.colors.surface,
             );
         }
         // Border on top of the gutter so the rounded outline stays intact.
@@ -982,7 +982,7 @@ impl Widget for MultiLineTextBoxWidget {
                         Point::new(bounds.x0 + 4.0, y),
                         self.font_size * 0.85,
                         font.clone(),
-                        theme.muted_text,
+                        theme.colors.muted,
                     );
                 }
             });
@@ -995,10 +995,10 @@ impl Widget for MultiLineTextBoxWidget {
                     Point::new(self.text_left(bounds), bounds.y0 + self.padding.y0),
                     self.font_size,
                     font.clone(),
-                    theme.muted_text,
+                    theme.colors.muted,
                 );
                 if focused && !self.read_only {
-                    cx.fill_rect(self.caret_rect(bounds), theme.text);
+                    cx.fill_rect(self.caret_rect(bounds), theme.colors.text);
                 }
             } else {
                 self.paint_rows(cx, bounds, text_clip, focused, &font);

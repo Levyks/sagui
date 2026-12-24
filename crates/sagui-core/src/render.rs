@@ -579,6 +579,8 @@ impl TextMeasurer for ApproximateTextMeasurer {
 
 /// Shared empty diagnostics snapshot used when a `PaintCx` is built outside a tree
 /// paint pass (tests, custom tooling).
+static DEFAULT_THEME: Theme = Theme::indigo();
+
 static EMPTY_STATS: crate::diagnostics::FramePerformanceStats =
     crate::diagnostics::FramePerformanceStats::const_empty();
 
@@ -586,7 +588,7 @@ static EMPTY_STATS: crate::diagnostics::FramePerformanceStats =
 pub struct PaintCx<'a> {
     list: &'a mut RenderList,
     dpi_scale: f64,
-    theme: Theme,
+    theme: &'a Theme,
     diagnostics: &'a crate::diagnostics::FramePerformanceStats,
 }
 
@@ -595,12 +597,12 @@ impl<'a> PaintCx<'a> {
         Self {
             list,
             dpi_scale,
-            theme: Theme::LIGHT,
+            theme: &DEFAULT_THEME,
             diagnostics: &EMPTY_STATS,
         }
     }
 
-    pub fn with_theme(list: &'a mut RenderList, dpi_scale: f64, theme: Theme) -> Self {
+    pub fn with_theme(list: &'a mut RenderList, dpi_scale: f64, theme: &'a Theme) -> Self {
         Self {
             list,
             dpi_scale,
@@ -626,8 +628,8 @@ impl<'a> PaintCx<'a> {
     }
 
     #[inline]
-    pub fn theme(&self) -> &Theme {
-        &self.theme
+    pub fn theme(&self) -> &'a Theme {
+        self.theme
     }
 
     #[inline]

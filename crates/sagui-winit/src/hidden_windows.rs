@@ -7,7 +7,7 @@ use sagui_core::{
     geometry::BoxConstraints,
     id::NodeId,
     render::PaintCx,
-    style::Theme,
+    style::{IntoThemeSource, Theme, ThemeMode},
     tree::{Cx, NodeFlags, TreeLayoutCx, View, Widget},
 };
 use winit::{
@@ -64,7 +64,7 @@ impl Widget for Probe {
         c.constrain(Size::new(128., 56.))
     }
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _: NodeFlags) {
-        cx.fill_rect(bounds, cx.theme().surface_bg);
+        cx.fill_rect(bounds, cx.theme().colors.surface);
     }
     fn event(&mut self, cx: &mut Cx<'_>, event: &Event, _: Rect, _: NodeFlags) -> Propagation {
         match (self, event) {
@@ -128,10 +128,7 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
         }
         // Without an `App::theme` signal the tree starts on the OS theme,
         // whatever it held before the first window existed.
-        app.tree.set_theme(Theme {
-            window_bg: sagui_core::color::Color::from_hex(0x123456),
-            ..Theme::LIGHT
-        });
+        app.tree.set_theme(marked());
         app.resumed(el);
         let main = app.window.as_ref().expect("main window");
         let os = main.theme().expect("Windows reports a theme");
@@ -270,10 +267,13 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
             assert_eq!(app.tree.language_tag(), Some("pt-BR"));
             assert_eq!(app.secondary_windows[0].tree.language_tag(), Some("pt-BR"));
         }
-        app.tree.set_theme(Theme::DARK);
+        app.tree.set_theme(Theme::indigo().dark());
         app.request_reactive_redraws();
         app.window_event(el, child, WindowEvent::RedrawRequested);
-        assert_eq!(app.secondary_windows[0].tree.theme(), Theme::DARK);
+        assert_eq!(
+            app.secondary_windows[0].tree.theme(),
+            Theme::indigo().dark()
+        );
         // An OS change reaches every window, whichever one reports it.
         for os in [winit::window::Theme::Light, winit::window::Theme::Dark] {
             app.window_event(el, child, WindowEvent::ThemeChanged(os));
@@ -389,15 +389,11 @@ fn hidden_native_window_lifecycle() {
     assert!(fixture.completed);
     drop(fixture);
 
-    let custom = Theme {
-        window_bg: sagui_core::color::Color::from_hex(0x123456),
-        ..Theme::LIGHT
-    };
-    let theme = sagui_core::reactive::signal(custom);
+    let theme = sagui_core::reactive::signal(marked());
     let mut bound = BoundThemeCase {
         app: WinitAppHandler::new(
             AppConfig {
-                theme: Some(theme),
+                theme: theme.into_theme_source(),
                 ..AppConfig::default()
             },
             Some(Box::new(|tree| Probe::Secondary.build(tree))),
@@ -411,6 +407,32 @@ fn hidden_native_window_lifecycle() {
     event_loop.run_app_on_demand(&mut bound).unwrap();
     assert!(bound.completed);
     drop(bound);
+
+    // A forced mode, or a theme whose mode was chosen, ignores the OS, on the
+    // trees and on the title bar.
+    for config in [
+        AppConfig {
+            theme_mode: ThemeMode::Dark,
+            ..AppConfig::default()
+        },
+        AppConfig {
+            theme: Theme::indigo().dark().into_theme_source(),
+            ..AppConfig::default()
+        },
+    ] {
+        let mut forced = ForcedModeCase {
+            app: WinitAppHandler::new(
+                config,
+                Some(Box::new(|tree| Probe::Secondary.build(tree))),
+                vec![RenderBackend::Software],
+                event_loop.create_proxy(),
+            ),
+            completed: false,
+        };
+        forced.app.hidden = true;
+        event_loop.run_app_on_demand(&mut forced).unwrap();
+        assert!(forced.completed);
+    }
 
     // The tray exit callback uses this exact dispatcher route, with no OS
     // tray icon or interactive dialog needed to test shutdown.
@@ -449,9 +471,14 @@ fn hidden_native_window_lifecycle() {
 
 fn builtin(os: winit::window::Theme) -> Theme {
     match os {
-        winit::window::Theme::Dark => Theme::DARK,
-        winit::window::Theme::Light => Theme::LIGHT,
+        winit::window::Theme::Dark => Theme::indigo().dark(),
+        winit::window::Theme::Light => Theme::indigo(),
     }
+}
+
+/// A theme no built-in preset produces.
+fn marked() -> Theme {
+    Theme::indigo().configure(|t| t.colors.window = sagui_core::color::Color::from_hex(0x123456))
 }
 
 /// An app that supplied `App::theme(signal)`.
@@ -498,6 +525,40 @@ impl ApplicationHandler<TrayUserEvent> for BoundThemeCase {
                 app.window_event(el, id, WindowEvent::ThemeChanged(os));
                 check(app, self.theme.get_untracked());
             }
+        }
+        // The title bar follows the theme's `dark` flag, not the OS.
+        use winit::window::Theme as Native;
+        let window = app.window.as_ref().unwrap();
+        assert_eq!(window.theme(), Some(Native::Light));
+        assert!(!app.title_dark && !app.secondary_windows[0].title_dark);
+        self.theme.set(marked().dark());
+        app.request_reactive_redraws();
+        check(app, marked().dark());
+        assert!(app.title_dark && app.secondary_windows[0].title_dark);
+        self.completed = true;
+        el.exit();
+    }
+    fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
+}
+
+struct ForcedModeCase {
+    app: WinitAppHandler,
+    completed: bool,
+}
+
+impl ApplicationHandler<TrayUserEvent> for ForcedModeCase {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        let app = &mut self.app;
+        if app.initialized {
+            return;
+        }
+        app.resumed(el);
+        let window = app.window.as_ref().unwrap();
+        assert_eq!(window.theme(), Some(winit::window::Theme::Dark));
+        let id = window.id();
+        for os in [winit::window::Theme::Light, winit::window::Theme::Dark] {
+            app.window_event(el, id, WindowEvent::ThemeChanged(os));
+            assert_eq!(app.tree.theme(), Theme::indigo().dark());
         }
         self.completed = true;
         el.exit();

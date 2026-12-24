@@ -285,9 +285,9 @@ pub(crate) fn paint_row(
         cx.fill_rounded_rect(
             RoundedRect::from_rect(rect, 4.),
             if focused {
-                t.selection
+                t.colors.selection
             } else {
-                t.selection_inactive
+                t.colors.selection_inactive
             },
         );
         let inset = (rect.height() / 4.).min(6.);
@@ -296,10 +296,14 @@ pub(crate) fn paint_row(
                 Rect::new(rect.x0 + 1., rect.y0 + inset, rect.x0 + 4., rect.y1 - inset),
                 1.5,
             ),
-            if focused { t.accent } else { t.muted_text },
+            if focused {
+                t.colors.accent
+            } else {
+                t.colors.muted
+            },
         );
     } else if hovered {
-        cx.fill_rounded_rect(RoundedRect::from_rect(rect, 4.), t.surface_alt_bg);
+        cx.fill_rounded_rect(RoundedRect::from_rect(rect, 4.), t.colors.hover);
     }
 }
 
@@ -793,20 +797,20 @@ impl<T, K: Clone + Eq + Hash> Widget for Panel<T, K> {
     fn paint(&self, cx: &mut PaintCx<'_>, b: Rect, state: NodeFlags) {
         let t = *cx.theme();
         let frame = RoundedRect::from_rect(b, 6.);
-        cx.fill_rounded_rect(frame, t.surface_bg);
+        cx.fill_rounded_rect(frame, t.colors.surface);
         cx.stroke_rounded_rect(
             frame,
             if state.contains(NodeFlags::FOCUS_VISIBLE) {
-                t.focus_ring
+                t.colors.focus_ring
             } else {
-                t.border
+                t.colors.hairline
             },
             1.,
         );
         if self.headers {
             let header = self.header(b);
             cx.with_clip(header, |cx| {
-                cx.fill_rect(header, t.surface_alt_bg);
+                cx.fill_rect(header, t.colors.hover);
                 for (i, cell) in self.cell_rects(header).enumerate() {
                     cx.with_clip(cell, |cx| {
                         let sorted = self.sort.get().filter(|(j, _)| *j == i);
@@ -821,7 +825,7 @@ impl<T, K: Clone + Eq + Hash> Widget for Panel<T, K> {
                                     ),
                                     Point::new(cell.x0 + CELL_START, cell.y0 + 6.),
                                     TEXT_SIZE,
-                                    t.text,
+                                    t.colors.text,
                                 );
                             },
                         );
@@ -837,7 +841,7 @@ impl<T, K: Clone + Eq + Hash> Widget for Panel<T, K> {
                                 cx.draw_line(
                                     Point::new(x + dx, y + 2. * sign),
                                     Point::new(x, y - 2. * sign),
-                                    t.accent,
+                                    t.colors.accent,
                                     1.5,
                                 );
                             }
@@ -845,12 +849,12 @@ impl<T, K: Clone + Eq + Hash> Widget for Panel<T, K> {
                     });
                     cx.fill_rect(
                         Rect::new(cell.x1 - 1., cell.y0 + 5., cell.x1, cell.y1 - 5.),
-                        t.border,
+                        t.colors.hairline,
                     );
                 }
                 cx.fill_rect(
                     Rect::new(header.x0, header.y1 - 1., header.x1, header.y1),
-                    t.border,
+                    t.colors.hairline,
                 );
             });
         }
@@ -883,7 +887,7 @@ impl<T, K: Clone + Eq + Hash> Widget for Panel<T, K> {
                                             cell.center().y - self.text_probe.height * 0.5,
                                         ),
                                         TEXT_SIZE,
-                                        t.text,
+                                        t.colors.text,
                                     );
                                 });
                             }
@@ -902,7 +906,7 @@ impl<T, K: Clone + Eq + Hash> Widget for Panel<T, K> {
                         row.center().y - self.text_probe.height * 0.5,
                     ),
                     TEXT_SIZE,
-                    t.muted_text,
+                    t.colors.muted,
                 );
             }
         });
@@ -1230,27 +1234,27 @@ impl<T, K: Clone + Eq + Hash> Widget for Picker<T, K> {
             (cx.measure_text("Ag", crate::metrics::CONTROL_FONT_SIZE)
                 .height
                 + 2. * crate::metrics::CONTROL_PADDING_Y)
-                .max(cx.theme().control_height as f64),
+                .max(f64::from(cx.theme().input.height)),
         ))
     }
     fn paint(&self, cx: &mut PaintCx<'_>, b: Rect, state: NodeFlags) {
         let t = *cx.theme();
         let rounded = RoundedRect::from_rect(b, 5.);
-        cx.fill_rounded_rect(rounded, t.surface_bg);
+        cx.fill_rounded_rect(rounded, t.colors.surface);
         cx.stroke_rounded_rect(
             rounded,
             if state.contains(NodeFlags::FOCUSED) {
-                t.focus_ring
+                t.colors.focus_ring
             } else {
-                t.border
+                t.colors.field
             },
             1.,
         );
         let text = self.shown.as_ref().unwrap_or(&self.placeholder);
         let color = if self.shown.is_some() && !state.contains(NodeFlags::DISABLED) {
-            t.text
+            t.colors.text
         } else {
-            t.muted_text
+            t.colors.muted
         };
         cx.with_clip(Rect::new(b.x0, b.y0, (b.x1 - 24.).max(b.x0), b.y1), |cx| {
             cx.draw_text(
@@ -1260,7 +1264,7 @@ impl<T, K: Clone + Eq + Hash> Widget for Picker<T, K> {
                 color,
             );
         });
-        crate::icons::draw_chevron_down(cx, Point::new(b.x1 - 14., b.center().y), t.muted_text);
+        crate::icons::draw_chevron_down(cx, Point::new(b.x1 - 14., b.center().y), t.colors.muted);
     }
     fn event(&mut self, cx: &mut Cx<'_>, e: &Event, _: Rect, state: NodeFlags) -> Propagation {
         match *e {

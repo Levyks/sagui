@@ -95,26 +95,26 @@ impl Widget for DropDownButtonWidget {
         let theme = *cx.theme();
         let rr = RoundedRect::from_rect(bounds, 6.0);
         let bg = if state.contains(NodeFlags::PRESSED) {
-            theme.border
+            theme.colors.field
         } else if state.contains(NodeFlags::HOVERED) {
-            theme.surface_alt_bg
+            theme.colors.hover
         } else {
-            theme.surface_bg
+            theme.colors.surface
         };
         cx.fill_rounded_rect(rr, bg);
-        cx.stroke_rounded_rect(rr, theme.border, 1.0);
+        cx.stroke_rounded_rect(rr, theme.colors.field, 1.0);
 
         let ty = bounds.y0 + (bounds.height() - self.text_size.height) * 0.5;
         cx.draw_text(
             self.label.clone(),
             Point::new(bounds.x0 + 12.0, ty),
             14.0,
-            theme.text,
+            theme.colors.text,
         );
         crate::icons::draw_chevron_down(
             cx,
             Point::new(bounds.x1 - 14.0, bounds.y0 + bounds.height() * 0.5),
-            theme.muted_text,
+            theme.colors.muted,
         );
     }
 
@@ -267,18 +267,18 @@ impl Widget for SplitButtonWidget {
         let theme = *cx.theme();
         let rr = RoundedRect::from_rect(bounds, 6.0);
         let bg = if state.contains(NodeFlags::HOVERED) {
-            theme.surface_alt_bg
+            theme.colors.hover
         } else {
-            theme.surface_bg
+            theme.colors.surface
         };
         cx.fill_rounded_rect(rr, bg);
-        cx.stroke_rounded_rect(rr, theme.border, 1.0);
+        cx.stroke_rounded_rect(rr, theme.colors.field, 1.0);
 
         let div_x = Self::divider_x(bounds);
         cx.draw_line(
             Point::new(div_x, bounds.y0 + 4.0),
             Point::new(div_x, bounds.y1 - 4.0),
-            theme.border,
+            theme.colors.field,
             1.0,
         );
 
@@ -287,12 +287,12 @@ impl Widget for SplitButtonWidget {
             self.label.clone(),
             Point::new(bounds.x0 + 12.0, ty),
             14.0,
-            theme.text,
+            theme.colors.text,
         );
         let arrow_col = if self.hover_arrow {
-            theme.accent
+            theme.colors.accent
         } else {
-            theme.muted_text
+            theme.colors.muted
         };
         crate::icons::draw_chevron_down(
             cx,

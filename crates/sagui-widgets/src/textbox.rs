@@ -187,7 +187,7 @@ impl Widget for TextBoxWidget {
         self.editor.measure(|s| cx.measure_text(s, font_size));
         let w = self.width.min(constraints.max.width);
         let h = (self.editor.line_height + self.editor.padding.y_value())
-            .max(cx.theme().control_height as f64);
+            .max(f64::from(cx.theme().input.height));
         Size::new(w, h)
     }
 
@@ -209,7 +209,7 @@ impl Widget for TextBoxWidget {
         self.editor.paint(cx, box_rect, state, &self.placeholder);
         if self.clear_button_width() > 0.0 {
             let c = Point::new(box_rect.x1 - 14.0, box_rect.center().y);
-            crate::icons::draw_close_x(cx, c, 4.0, cx.theme().muted_text);
+            crate::icons::draw_close_x(cx, c, 4.0, cx.theme().colors.muted);
         }
     }
 

@@ -191,7 +191,7 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
     // 10: Label — Muted
     sw.push(stage(
         "Label — Muted",
-        label("Secondary helper text rendered with theme.muted_text.").muted(),
+        label("Secondary helper text rendered with theme.colors.muted.").muted(),
     ));
 
     // 11: TextBox
@@ -465,28 +465,33 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
             let theme = *cx.theme();
             cx.fill_rounded_rect(
                 sagui_core::geometry::RoundedRect::from_rect(bounds, 8.0),
-                theme.surface_bg,
+                theme.colors.surface,
             );
             cx.stroke_rounded_rect(
                 sagui_core::geometry::RoundedRect::from_rect(bounds, 8.0),
-                theme.border,
+                theme.colors.hairline,
                 1.0,
             );
             cx.draw_line(
                 Point::new(bounds.x0 + 20.0, bounds.y1 - 24.0),
                 Point::new(bounds.x1 - 20.0, bounds.y0 + 24.0),
-                theme.accent,
+                theme.colors.accent,
                 3.0,
             );
             cx.fill_circle(
                 Point::new(bounds.x0 + 90.0, bounds.y0 + 70.0),
                 32.0,
-                Color::rgba(theme.accent.r, theme.accent.g, theme.accent.b, 140),
+                Color::rgba(
+                    theme.colors.accent.r,
+                    theme.colors.accent.g,
+                    theme.colors.accent.b,
+                    140,
+                ),
             );
             cx.stroke_circle(
                 Point::new(bounds.x0 + 210.0, bounds.y0 + 70.0),
                 36.0,
-                theme.accent,
+                theme.colors.accent,
                 3.0,
             );
             cx.fill_circle(

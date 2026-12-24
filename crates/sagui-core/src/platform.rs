@@ -2,7 +2,7 @@ use crate::color::Color;
 use crate::geometry::Size;
 use crate::id::NodeId;
 use crate::reactive::RwSignal;
-use crate::style::Theme;
+use crate::style::{Theme, ThemeMode, ThemeSource};
 use crate::tree::UiTree;
 use std::rc::Rc;
 use std::time::Duration;
@@ -452,7 +452,10 @@ pub struct AppConfig {
     pub decorations: bool,
     pub resizable: bool,
     pub background: Option<Color>,
-    pub theme: Option<RwSignal<Theme>>,
+    /// The theme of every window.
+    pub theme: ThemeSource,
+    /// Forces light or dark on a `theme` that is not live.
+    pub theme_mode: ThemeMode,
     pub localization: Option<crate::localization::Localization>,
     pub localization_signal: Option<crate::reactive::ReadSignal<crate::localization::Localization>>,
     pub maximized_signal: Option<RwSignal<bool>>,
@@ -494,7 +497,8 @@ impl Default for AppConfig {
             decorations: true,
             resizable: true,
             background: None,
-            theme: None,
+            theme: ThemeSource::Fixed(Theme::indigo()),
+            theme_mode: ThemeMode::System,
             localization: None,
             localization_signal: None,
             maximized_signal: None,

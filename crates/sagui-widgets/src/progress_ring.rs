@@ -110,7 +110,7 @@ impl Widget for ProgressRingWidget {
         if !self.cached_active {
             return;
         }
-        let accent = cx.theme().accent;
+        let accent = cx.theme().colors.accent;
         let center = Point::new(
             bounds.x0 + bounds.width() * 0.5,
             bounds.y0 + bounds.height() * 0.5,

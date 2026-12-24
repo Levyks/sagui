@@ -564,11 +564,11 @@ impl Widget for GridViewWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
         let rr = RoundedRect::from_rect(bounds, 6.0);
-        cx.fill_rounded_rect(rr, theme.surface_bg);
+        cx.fill_rounded_rect(rr, theme.colors.surface);
         let border_color = if state.contains(NodeFlags::FOCUS_VISIBLE) {
-            theme.focus_ring
+            theme.colors.focus_ring
         } else {
-            theme.border
+            theme.colors.hairline
         };
         cx.stroke_rounded_rect(rr, border_color, 1.0);
 
@@ -585,7 +585,7 @@ impl Widget for GridViewWidget {
             (bounds.y0 + self.header_height).min(inner.y1),
         );
         cx.with_clip(header_rect, |cx| {
-            cx.fill_rect(header_rect, theme.surface_alt_bg);
+            cx.fill_rect(header_rect, theme.colors.hover);
             let mut x = bounds.x0;
             for (i, col) in self.columns.iter().enumerate() {
                 let cell_clip = Rect::new(x, header_rect.y0, x + col.width, header_rect.y1);
@@ -599,13 +599,13 @@ impl Widget for GridViewWidget {
                         format!("{}{}", col.title.eval(), indicator),
                         Point::new(x + 8.0, header_rect.y0 + 7.0),
                         13.0,
-                        theme.text,
+                        theme.colors.text,
                     );
                 });
                 x += col.width;
                 cx.fill_rect(
                     Rect::new(x - 1.0, header_rect.y0 + 4.0, x, header_rect.y1 - 4.0),
-                    theme.border,
+                    theme.colors.hairline,
                 );
             }
             cx.fill_rect(
@@ -615,7 +615,7 @@ impl Widget for GridViewWidget {
                     header_rect.x1,
                     header_rect.y1,
                 ),
-                theme.border,
+                theme.colors.hairline,
             );
         });
 
@@ -654,7 +654,7 @@ impl Widget for GridViewWidget {
                 } else if display_idx % 2 == 1 {
                     cx.fill_rect(row_rect, sagui_core::color::Color::rgba(128, 128, 128, 12));
                 }
-                let text_color = theme.text;
+                let text_color = theme.colors.text;
                 let row = &self.cached_rows[data_idx];
                 let mut x = bounds.x0;
                 for (col_idx, col) in self.columns.iter().enumerate() {

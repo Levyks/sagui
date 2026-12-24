@@ -1,5 +1,5 @@
 //! Showcase example demonstrating `sagui`'s full MewUI-parity feature set:
-//! structural reactivity (`show`, `either`, `dyn_view`, `for_each`), `Memo`, `ThemeSeed`,
+//! structural reactivity (`show`, `either`, `dyn_view`, `for_each`), `Memo`, a derived `Theme`,
 //! `UniformGrid`, `Canvas`, `Calendar`, `SyntaxViewer`, `MarkupTextBlock`, `Shape` + gradients,
 //! `BusyIndicator`, and `DevToolsOverlay`.
 
@@ -7,12 +7,8 @@ use sagui::prelude::*;
 use std::time::Duration;
 
 fn main() {
-    let accent = RwSignal::new(BuiltInAccent::Terracotta);
+    let accent = RwSignal::new(Accent::Orange);
     let dark = RwSignal::new(true);
-    let theme = RwSignal::new(Theme::from_seed(
-        ThemeVariant::Dark,
-        ThemeSeed::from_accent(BuiltInAccent::Terracotta),
-    ));
 
     let show_banner = RwSignal::new(true);
     let busy = RwSignal::new(false);
@@ -29,17 +25,11 @@ fn main() {
         .size(900.0, 620.0)
         .min_size(640.0, 420.0)
         .startup_location(WindowStartupLocation::CenterScreen)
-        .theme(theme)
+        .theme(move || {
+            let theme = Theme::indigo().accent(accent.get());
+            if dark.get() { theme.dark() } else { theme }
+        })
         .run(move || {
-            let sync_theme = move |is_dark: bool, acc: BuiltInAccent| {
-                let v = if is_dark {
-                    ThemeVariant::Dark
-                } else {
-                    ThemeVariant::Light
-                };
-                theme.set(Theme::from_seed(v, ThemeSeed::from_accent(acc)));
-            };
-
             let grad = Brush::linear(
                 Point::new(0.0, 0.0),
                 Point::new(260.0, 0.0),
@@ -56,20 +46,16 @@ fn main() {
                     vstack((
                         wrap_panel((
                             label("sagui Parity Showcase").bold().font_size(18.0),
-                            button("Toggle Theme").on_click(move || {
-                                let next = !dark.get();
-                                dark.set(next);
-                                sync_theme(next, accent.get());
-                            }),
+                            button("Toggle Theme").on_click(move || dark.update(|d| *d = !*d)),
                             button("Cycle Accent").on_click(move || {
-                                let next = match accent.get() {
-                                    BuiltInAccent::Terracotta => BuiltInAccent::Blue,
-                                    BuiltInAccent::Blue => BuiltInAccent::Green,
-                                    BuiltInAccent::Green => BuiltInAccent::Purple,
-                                    _ => BuiltInAccent::Terracotta,
-                                };
-                                accent.set(next);
-                                sync_theme(dark.get(), next);
+                                accent.update(|a| {
+                                    *a = match *a {
+                                        Accent::Orange => Accent::Blue,
+                                        Accent::Blue => Accent::Green,
+                                        Accent::Green => Accent::Purple,
+                                        _ => Accent::Orange,
+                                    };
+                                });
                             }),
                             checkbox("Banner", show_banner),
                             checkbox("Busy", busy),

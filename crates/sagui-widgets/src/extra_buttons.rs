@@ -162,27 +162,27 @@ impl Widget for RepeatButtonWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
         let bg = if state.contains(NodeFlags::DISABLED) {
-            theme.surface_alt_bg
+            theme.colors.disabled_fill
         } else if state.contains(NodeFlags::PRESSED) || self.held {
-            theme.accent_pressed
+            theme.colors.primary_pressed
         } else if state.contains(NodeFlags::HOVERED) {
-            theme.accent_hover
+            theme.colors.primary_hover
         } else {
-            theme.accent
+            theme.colors.primary
         };
         let rr = RoundedRect::from_rect(bounds, 6.0);
         cx.fill_rounded_rect(rr, bg);
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
             cx.stroke_rounded_rect(
                 RoundedRect::from_rect(bounds.inflate(2.0, 2.0), 8.0),
-                theme.focus_ring,
+                theme.colors.focus_ring,
                 2.0,
             );
         }
         let text_col = if state.contains(NodeFlags::DISABLED) {
-            theme.muted_text
+            theme.colors.muted
         } else {
-            theme.accent_text
+            theme.colors.on_primary
         };
         cx.draw_text(
             self.cached_text.clone(),
@@ -371,7 +371,7 @@ impl Widget for ButtonGroupWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = *cx.theme();
         let rr = RoundedRect::from_rect(bounds, 7.0);
-        cx.fill_rounded_rect(rr, theme.surface_alt_bg);
-        cx.stroke_rounded_rect(rr, theme.border, 1.0);
+        cx.fill_rounded_rect(rr, theme.colors.hover);
+        cx.stroke_rounded_rect(rr, theme.colors.field, 1.0);
     }
 }

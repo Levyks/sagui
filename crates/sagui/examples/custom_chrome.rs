@@ -3,7 +3,7 @@
 use sagui::prelude::*;
 
 fn main() {
-    let theme = RwSignal::new(Theme::DARK);
+    let theme = RwSignal::new(Theme::indigo().dark());
     let is_maximized = RwSignal::new(false);
     let search = RwSignal::new(String::new());
 
@@ -65,11 +65,7 @@ fn main() {
                 label("• Drag any window edge or corner to resize").font_size(13.5),
                 button("Toggle Light / Dark").on_click(move || {
                     theme.update(|t| {
-                        *t = if *t == Theme::LIGHT {
-                            Theme::DARK
-                        } else {
-                            Theme::LIGHT
-                        };
+                        *t = if t.dark { t.light() } else { t.dark() };
                     });
                 }),
             ))

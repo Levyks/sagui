@@ -171,16 +171,16 @@ impl Widget for CheckBoxWidget {
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
             cx.stroke_rounded_rect(
                 RoundedRect::from_rect(box_rect.inflate(2.0, 2.0), 6.0),
-                theme.focus_ring,
+                theme.colors.focus_ring,
                 1.75,
             );
         }
 
         let text_y = bounds.y0 + (bounds.height() - self.text_size.height) * 0.5;
         let text_color = if state.contains(NodeFlags::DISABLED) {
-            theme.muted_text
+            theme.colors.muted
         } else {
-            theme.text
+            theme.colors.text
         };
         let text_x = bounds.x0 + box_size + 8.0;
         let paint_text = |cx: &mut PaintCx<'_>| {

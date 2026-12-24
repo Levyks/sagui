@@ -93,7 +93,7 @@ impl Widget for GlyphWidget {
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
-        let color = self.color.unwrap_or_else(|| cx.theme().text);
+        let color = self.color.unwrap_or_else(|| cx.theme().colors.text);
         let c = bounds.center();
         let s = (bounds.width().min(bounds.height()) * 0.35).max(3.0);
         let stroke = (self.size * 0.11).clamp(1.25, 2.5);

@@ -141,8 +141,8 @@ fn mixed_state_is_exposed_and_disabled_actions_are_ignored() {
 
 #[test]
 fn dark_tracks_do_not_disappear_inside_cards() {
-    let t = Theme::DARK;
-    assert_ne!(t.surface_bg, t.track);
+    let t = Theme::indigo().dark();
+    assert_ne!(t.colors.surface, t.colors.track);
     for value in [0., 0.5, 1.] {
         let controls = || {
             vstack((
@@ -152,7 +152,7 @@ fn dark_tracks_do_not_disappear_inside_cards() {
         };
         let ui =
             TestHarness::new(vstack((controls(), card(controls())))).bind_theme(RwSignal::new(t));
-        assert_eq!(ui.commands().iter().filter(|c|matches!(c,RenderCommand::FillRoundedRect{brush:Brush::Solid(color),..} if color==&t.track)).count(),4);
+        assert_eq!(ui.commands().iter().filter(|c|matches!(c,RenderCommand::FillRoundedRect{brush:Brush::Solid(color),..} if color==&t.colors.track)).count(),4);
     }
 }
 
@@ -168,7 +168,7 @@ fn changing_extent_repaints_scroll_thumb_without_resizing_viewport() {
                 RenderCommand::FillRoundedRect {
                     rect,
                     brush: Brush::Solid(color),
-                } if *color == Theme::LIGHT.scrollbar_thumb => Some(rect.rect().height()),
+                } if *color == Theme::indigo().colors.scrollbar => Some(rect.rect().height()),
                 _ => None,
             })
             .unwrap()
@@ -207,7 +207,7 @@ fn tabs_follow_their_placement_and_skip_disabled_entries() {
                 RenderCommand::FillRect {
                     rect,
                     brush: Brush::Solid(color),
-                } if *color == Theme::LIGHT.divider => Some(*rect),
+                } if *color == Theme::indigo().colors.hairline => Some(*rect),
                 _ => None,
             })
             .unwrap();

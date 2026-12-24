@@ -320,7 +320,7 @@ fn border_insets_child_by_padding_and_stroke() {
     let app = TestHarness::new(
         border(label("Inside").capture_id(&mut inner_id))
             .padding(Insets::uniform(10.0))
-            .border_color(Theme::LIGHT.border)
+            .border_color(Theme::indigo().colors.hairline)
             .border_width(2.0),
     )
     .with_size(200.0, 100.0);
@@ -804,7 +804,7 @@ fn tray_click_disambiguator_suppresses_single_click_on_double_click() {
 
 #[test]
 fn reactive_theme_switching_updates_paint_colors() {
-    let theme = RwSignal::new(Theme::LIGHT);
+    let theme = RwSignal::new(Theme::indigo());
     let mut app = TestHarness::new(card(label("Themed"))).bind_theme(theme);
 
     let has_color = |cmds: &[RenderCommand], target: Color| {
@@ -814,10 +814,13 @@ fn reactive_theme_switching_updates_paint_colors() {
         })
     };
 
-    assert!(has_color(app.commands(), Theme::LIGHT.text));
-    theme.set(Theme::DARK);
+    assert!(has_color(app.commands(), Theme::indigo().colors.text));
+    theme.set(Theme::indigo().dark());
     app.pump_frame();
-    assert!(has_color(app.commands(), Theme::DARK.text));
+    assert!(has_color(
+        app.commands(),
+        Theme::indigo().dark().colors.text
+    ));
 }
 
 #[test]
@@ -2583,17 +2586,10 @@ fn rich_text_syntax_viewer_calendar_and_shapes() {
 }
 
 #[test]
-fn theme_seed_keyframe_and_devtools() {
+fn keyframe_and_devtools() {
     use sagui_core::animation::{DiscreteKeyframeTrack, Easing, Keyframe, KeyframeTrack};
     use sagui_core::diagnostics::FramePerformanceStats;
-    use sagui_core::style::{BuiltInAccent, ThemeSeed, ThemeVariant};
     use sagui_widgets::dev_tools_overlay;
-
-    let theme = Theme::from_seed(
-        ThemeVariant::Dark,
-        ThemeSeed::from_accent(BuiltInAccent::Terracotta),
-    );
-    assert_eq!(theme.accent, BuiltInAccent::Terracotta.color());
 
     let track = KeyframeTrack::new(vec![
         Keyframe::new(0.0, 0.0_f64, Easing::Linear),

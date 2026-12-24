@@ -114,11 +114,11 @@ impl Widget for ToolBarWidget {
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = *cx.theme();
-        cx.fill_rect(bounds, theme.surface_bg);
+        cx.fill_rect(bounds, theme.colors.surface);
         cx.draw_line(
             Point::new(bounds.x0, bounds.y1 - 0.5),
             Point::new(bounds.x1, bounds.y1 - 0.5),
-            theme.border,
+            theme.colors.hairline,
             1.0,
         );
         let total_w: f64 = self.child_sizes.iter().map(|s| s.width).sum::<f64>()
@@ -129,7 +129,7 @@ impl Widget for ToolBarWidget {
                 ">>",
                 Point::new(bounds.x1 - 20.0, bounds.y0 + (bounds.height() - 14.0) * 0.5),
                 12.0,
-                theme.muted_text,
+                theme.colors.muted,
             );
         }
     }
