@@ -749,7 +749,12 @@ fn a_file_dialog_fits_360_dips_on_its_own_and_in_a_dialog() {
     let edges = |mut ui: TestApp| {
         let path = ui.by_role(Role::TextInput).bounds().x1;
         let lists = ui.semantics();
-        let files = lists.iter().rfind(|n| n.node.role() == Role::ListBox).unwrap().bounds.x1;
+        let files = lists
+            .iter()
+            .rfind(|n| n.node.role() == Role::ListBox)
+            .unwrap()
+            .bounds
+            .x1;
         assert_eq!(files, path);
     };
     edges(
