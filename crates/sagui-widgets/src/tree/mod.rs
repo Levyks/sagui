@@ -355,8 +355,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Tree<T, K> {
         self.filter = Some(Box::new(keep));
         self
     }
-    /// Like [`filter`](Self::filter), matching labels that contain `text`,
-    /// ignoring case and accents. A new text scrolls to the top. Empty text
+    /// Like [`filter`](Self::filter), matching labels that have every word of
+    /// `text`, in any order, ignoring case and accents. A new text scrolls to the top. Empty text
     /// shows everything. With a remote source the text is sent to the loader
     /// instead.
     pub fn filter_text(mut self, text: impl IntoReactive<String>) -> Self {
