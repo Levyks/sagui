@@ -48,7 +48,8 @@ fn main() {
                 sagui::core::tree::native_view(Content).frame_height(20.0),
                 text_box(text)
                     .suggestions(signal(vec!["a", "b"]))
-                    .text_handle(handle),
+                    .text_handle(handle)
+                    .validate_async(|_, reply| reply.ok()),
                 multi_line_text_box(text).text_handle(handle),
                 vstack((
                     code_box(text).language(syntax::JSON),
