@@ -313,9 +313,16 @@ const EDGE_SPEED: (f64, f64) = (80.0, 900.0);
 impl Event {
     /// `(x, y)` in DIPs by which a wheel or pan event moves the content of a scrollable
     /// whose wheel step is `wheel_step`. Scroll offsets change by the opposite amount.
-    /// `None` for every other event.
+    /// `None` for every other event, and in the browser build for a wheel with Ctrl
+    /// held, which zooms the page (as does a pinch on a touchpad) unless a widget
+    /// reads the event itself and takes it.
     pub fn scroll_delta(&self, wheel_step: f64) -> Option<(f64, f64)> {
         match *self {
+            Event::PointerWheel { modifiers, .. }
+                if cfg!(target_arch = "wasm32") && modifiers.contains(Modifiers::CTRL) =>
+            {
+                None
+            }
             Event::PointerWheel {
                 delta_x, delta_y, ..
             } => Some((delta_x * wheel_step, delta_y * wheel_step)),
