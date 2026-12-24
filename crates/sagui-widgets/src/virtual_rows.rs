@@ -260,7 +260,7 @@ impl VirtualRows {
         }
     }
 
-    fn max_scroll(&self) -> f64 {
+    pub fn max_scroll(&self) -> f64 {
         (self.content() - self.view_length()).max(0.)
     }
 
@@ -675,6 +675,9 @@ impl VirtualRows {
             .handle_event(event, self.viewport, self.scroll, self.content())
         {
             ScrollbarOutcome::Consumed(next) => {
+                if matches!(event, Event::PointerDown { .. }) {
+                    cx.keep_pointer();
+                }
                 if let Some(next) = next
                     && self.scroll_to(next)
                 {

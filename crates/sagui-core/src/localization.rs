@@ -125,10 +125,16 @@ pub enum Message {
     ReorderMoved,
     /// Said after several items are moved; `{count}`, `{position}` and `{total}`.
     ReorderMovedMany,
+    /// Said after one item without a text is moved; `{position}` and `{total}`.
+    ReorderMovedUnnamed,
+    /// Said after one item is moved into another; `{name}` and `{target}`.
+    ReorderMovedInto,
+    /// Said after several are; `{count}` and `{target}`.
+    ReorderMovedManyInto,
 }
 
 impl Message {
-    pub const ALL: [Self; 67] = [
+    pub const ALL: [Self; 70] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -196,6 +202,9 @@ impl Message {
         Self::NoCommands,
         Self::ReorderMoved,
         Self::ReorderMovedMany,
+        Self::ReorderMovedUnnamed,
+        Self::ReorderMovedInto,
+        Self::ReorderMovedManyInto,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -257,6 +266,9 @@ impl Message {
             Self::NoCommands => Some("No matching commands"),
             Self::ReorderMoved => Some("Moved {name} to position {position} of {total}"),
             Self::ReorderMovedMany => Some("Moved {count} items to position {position} of {total}"),
+            Self::ReorderMovedUnnamed => Some("Moved the item to position {position} of {total}"),
+            Self::ReorderMovedInto => Some("Moved {name} into {target}"),
+            Self::ReorderMovedManyInto => Some("Moved {count} items into {target}"),
             _ => None,
         }
     }
@@ -577,6 +589,12 @@ pub mod packs {
                     ReorderMovedMany,
                     "Moved {count} items to position {position} of {total}",
                 ),
+                (
+                    ReorderMovedUnnamed,
+                    "Moved the item to position {position} of {total}",
+                ),
+                (ReorderMovedInto, "Moved {name} into {target}"),
+                (ReorderMovedManyInto, "Moved {count} items into {target}"),
                 (PasswordShow, "Show"),
                 (PasswordHide, "Hide"),
                 (FileHome, "Home"),
@@ -697,6 +715,15 @@ pub mod packs {
                 (
                     ReorderMovedMany,
                     "{count} itens movidos para a posição {position} de {total}",
+                ),
+                (
+                    ReorderMovedUnnamed,
+                    "Item movido para a posição {position} de {total}",
+                ),
+                (ReorderMovedInto, "{name} movido para dentro de {target}"),
+                (
+                    ReorderMovedManyInto,
+                    "{count} itens movidos para dentro de {target}",
                 ),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
@@ -823,6 +850,15 @@ pub mod packs {
                     ReorderMovedMany,
                     "{count} elementos movidos a la posición {position} de {total}",
                 ),
+                (
+                    ReorderMovedUnnamed,
+                    "El elemento se ha movido a la posición {position} de {total}",
+                ),
+                (ReorderMovedInto, "{name} se ha movido dentro de {target}"),
+                (
+                    ReorderMovedManyInto,
+                    "{count} elementos movidos dentro de {target}",
+                ),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Inicio"),
@@ -933,6 +969,12 @@ pub mod packs {
                     ReorderMovedMany,
                     "已将 {count} 项移到第 {position} 位，共 {total} 项",
                 ),
+                (
+                    ReorderMovedUnnamed,
+                    "已将该项移到第 {position} 位，共 {total} 项",
+                ),
+                (ReorderMovedInto, "已将 {name} 移入 {target}"),
+                (ReorderMovedManyInto, "已将 {count} 项移入 {target}"),
                 (PasswordShow, "显示"),
                 (PasswordHide, "隐藏"),
                 (FileHome, "主目录"),
@@ -1059,6 +1101,15 @@ pub mod packs {
                     ReorderMovedMany,
                     "{count} Elemente an Position {position} von {total} verschoben",
                 ),
+                (
+                    ReorderMovedUnnamed,
+                    "Element an Position {position} von {total} verschoben",
+                ),
+                (ReorderMovedInto, "{name} in {target} verschoben"),
+                (
+                    ReorderMovedManyInto,
+                    "{count} Elemente in {target} verschoben",
+                ),
                 (PasswordShow, "Anzeigen"),
                 (PasswordHide, "Ausblenden"),
                 (FileHome, "Persönlicher Ordner"),
@@ -1179,6 +1230,15 @@ pub mod packs {
                     ReorderMovedMany,
                     "{count} éléments déplacés à la position {position} sur {total}",
                 ),
+                (
+                    ReorderMovedUnnamed,
+                    "Élément déplacé à la position {position} sur {total}",
+                ),
+                (ReorderMovedInto, "{name} déplacé dans {target}"),
+                (
+                    ReorderMovedManyInto,
+                    "{count} éléments déplacés dans {target}",
+                ),
                 (PasswordShow, "Afficher"),
                 (PasswordHide, "Masquer"),
                 (FileHome, "Dossier personnel"),
@@ -1288,6 +1348,15 @@ pub mod packs {
                 (
                     ReorderMovedMany,
                     "{count} 件を {total} 件中 {position} 番目に移動しました",
+                ),
+                (
+                    ReorderMovedUnnamed,
+                    "項目を {total} 件中 {position} 番目に移動しました",
+                ),
+                (ReorderMovedInto, "{name} を {target} の中に移動しました"),
+                (
+                    ReorderMovedManyInto,
+                    "{count} 件を {target} の中に移動しました",
                 ),
                 (PasswordShow, "表示"),
                 (PasswordHide, "非表示"),

@@ -520,6 +520,7 @@ pub(crate) trait Plugin {
     fn has_pending(&self) -> bool {
         false
     }
+    fn localize(&mut self, _localization: &Localization) {}
     fn pending(&mut self, _table: &mut Inner, _cx: &mut Cx<'_>) {}
 }
 
@@ -1358,6 +1359,9 @@ impl TableWidget {
             };
             match bar.handle_event(event, body, scroll, content) {
                 ScrollbarOutcome::Consumed(next) => {
+                    if matches!(event, Event::PointerDown { .. }) {
+                        cx.keep_pointer();
+                    }
                     if let Some(next) = next {
                         let mut to = inner.core.scroll;
                         if vertical {
@@ -1423,6 +1427,9 @@ impl Widget for TableWidget {
         self.inner.core.words = Words::read(localization);
         self.inner.core.marks.set(Marks::of(localization));
         self.inner.fitted.clear();
+        for plugin in &mut self.plugins {
+            plugin.localize(localization);
+        }
     }
 
     fn child_clip(&self, _: Rect, index: usize) -> Option<ChildClip> {

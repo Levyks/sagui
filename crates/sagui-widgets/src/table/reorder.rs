@@ -1,0 +1,196 @@
+//! `on_reorder` of a table: its rows, as [`crate::row_drag`] sees them.
+use super::column::Kind;
+use super::grid::{Inner, Plugin};
+use crate::engine::Engine;
+use crate::reorder::Reorder;
+use crate::row_drag::{RowDrag, Rows};
+use sagui_core::{
+    event::{Event, Propagation},
+    geometry::{Point, Rect},
+    localization::Localization,
+    render::PaintCx,
+    tree::{Cx, NodeFlags, UiTree},
+};
+use std::{hash::Hash, rc::Rc};
+
+/// Makes the plugin. Only `on_reorder` names it, so other tables link no drag
+/// and drop.
+pub(crate) type Make<T, K> = Box<dyn FnOnce(&mut UiTree, Engine<T, K>, bool) -> Box<dyn Plugin>>;
+
+pub(crate) fn plugin<T: 'static, K: Clone + Eq + Hash + 'static>(
+    report: Rc<dyn Fn(Reorder<K>)>,
+) -> Make<T, K> {
+    Box::new(move |tree, engine, any_view| {
+        tree.use_drag_and_drop();
+        let mut drag = RowDrag::new(report);
+        drag.localize(tree.localization());
+        Box::new(TableReorder {
+            engine,
+            any_view,
+            drag,
+        })
+    })
+}
+
+struct TableReorder<T: 'static, K: 'static> {
+    engine: Engine<T, K>,
+    any_view: bool,
+    drag: RowDrag<K>,
+}
+
+fn row_rect(table: &Inner, row: usize) -> Option<Rect> {
+    let core = &table.core;
+    let line = core.line_of_row(row)?;
+    let top = core.line_top(line);
+    let bottom = top + core.lines.height(line);
+    Some(Rect::new(core.body.x0, top, core.body.x1, bottom))
+}
+
+/// The table's rows for the length of one call.
+struct TableRows<'a, T: 'static, K: 'static> {
+    table: &'a mut Inner,
+    engine: &'a Engine<T, K>,
+    any_view: bool,
+}
+
+impl<T: 'static, K: Clone + Eq + Hash + 'static> Rows<K> for TableRows<'_, T, K> {
+    fn len(&self) -> usize {
+        self.engine.with(|rows| rows.len())
+    }
+    fn key(&self, row: usize) -> Option<K> {
+        self.engine.with(|rows| rows.key(row).cloned())
+    }
+    fn position(&self, key: &K) -> Option<usize> {
+        self.engine.with(|rows| rows.position(key))
+    }
+    fn selected(&self, row: usize) -> bool {
+        self.table.model.selected(row)
+    }
+    fn multiple(&self) -> bool {
+        self.table.model.multiple()
+    }
+    fn name(&self, row: usize) -> String {
+        self.table.model.name(row).unwrap_or_default()
+    }
+    fn revision(&self) -> u64 {
+        self.engine.revision()
+    }
+    fn movable(&self) -> bool {
+        self.any_view || self.engine.in_source_order()
+    }
+    fn grip(&self, pos: Point) -> Option<usize> {
+        let core = &self.table.core;
+        let body = core.body;
+        let on_bar = self
+            .table
+            .vbar
+            .hit_track(body, pos, core.scroll.y, core.height_of_content())
+            || self.table.hbar.hit_track(
+                body,
+                pos,
+                core.scroll.x,
+                body.width() + core.columns.max_scroll(),
+            );
+        // A press on a box or an arrow is for that.
+        let on_control = core
+            .column_at(pos)
+            .is_some_and(|column| core.specs[column].kind != Kind::Data);
+        if on_bar || on_control {
+            return None;
+        }
+        match core.line(core.line_at(pos)?) {
+            super::grid::Line::Row(row) if self.table.model.enabled(row) => Some(row),
+            _ => None,
+        }
+    }
+    fn body(&self) -> Rect {
+        self.table.core.body
+    }
+    fn rect(&self, row: usize) -> Option<Rect> {
+        row_rect(self.table, row)
+    }
+    fn row_at(&self, pos: Point) -> Option<usize> {
+        let core = &self.table.core;
+        let last = self.len().checked_sub(1)?;
+        match core.line_at(pos) {
+            Some(line) => match core.line(line) {
+                super::grid::Line::Row(row) => Some(row),
+                _ => None,
+            },
+            None => (pos.y >= self.rect(last)?.y1).then_some(last),
+        }
+    }
+    fn offset(&self) -> Point {
+        self.table.core.scroll
+    }
+    fn max_offset(&self) -> Point {
+        self.table.core.max_offset()
+    }
+    fn scroll_to(&mut self, offset: Point) -> bool {
+        self.table.scroll_by_user(offset)
+    }
+    fn cursor(&self) -> Option<usize> {
+        // Not while the keyboard is up in the header.
+        match self.table.core.header_cursor {
+            Some(_) => None,
+            None => self.table.cursor_row(),
+        }
+    }
+    fn set_cursor(&mut self, row: usize) {
+        self.table.set_cursor_row(row);
+    }
+    fn choose(&mut self, row: usize) {
+        self.table.model.choose(row, false, false);
+    }
+    fn reveal(&mut self, row: usize) {
+        if let Some(line) = self.table.core.line_of_row(row) {
+            self.table.core.ensure_line(line);
+        }
+    }
+}
+
+/// Splits the plugin so that the rows can borrow the table next to the gesture.
+macro_rules! rows {
+    ($plugin:ident, $table:expr) => {
+        TableRows {
+            table: $table,
+            engine: &$plugin.engine,
+            any_view: $plugin.any_view,
+        }
+    };
+}
+
+impl<T: 'static, K: Clone + Eq + Hash + 'static> Plugin for TableReorder<T, K> {
+    fn localize(&mut self, localization: &Localization) {
+        self.drag.localize(localization);
+    }
+
+    fn sync(&mut self, table: &mut Inner) {
+        self.drag.refreshed(&rows!(self, table));
+    }
+
+    fn event(
+        &mut self,
+        table: &mut Inner,
+        cx: &mut Cx<'_>,
+        event: &Event,
+        state: NodeFlags,
+    ) -> Option<Propagation> {
+        let mut rows = rows!(self, table);
+        self.drag.event(&mut rows, cx, event, state)
+    }
+
+    fn paint(&self, table: &Inner, cx: &mut PaintCx<'_>) {
+        self.drag
+            .paint(table.core.body, |row| row_rect(table, row), cx);
+    }
+
+    fn has_pending(&self) -> bool {
+        self.drag.unsettled()
+    }
+
+    fn pending(&mut self, table: &mut Inner, cx: &mut Cx<'_>) {
+        let mut rows = rows!(self, table);
+        self.drag.settle(&mut rows, cx);
+    }
+}
