@@ -263,6 +263,13 @@ impl WinitAppHandler {
                     });
                 }
             }
+            // Keys already held when the window takes the focus, such as the Tab
+            // that just left a native view, are not presses made here.
+            WindowEvent::KeyboardInput {
+                is_synthetic: true,
+                ref event,
+                ..
+            } if event.state == ElementState::Pressed => {}
             WindowEvent::KeyboardInput { event, .. } => {
                 if let Some(sec) = self.secondary_windows.get_mut(idx) {
                     if let Some(key) = map_key(&event.logical_key) {
