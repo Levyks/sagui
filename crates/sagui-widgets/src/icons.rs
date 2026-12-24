@@ -48,6 +48,19 @@ pub(crate) fn draw_close_x(cx: &mut PaintCx<'_>, center: Point, half_size: f64, 
     );
 }
 
+/// [`disclosure`] part of the way from closed (0) to open (1).
+pub(crate) fn disclosure_turning(cx: &mut PaintCx<'_>, c: Point, open: f64, color: Color) {
+    let at = |from: (f64, f64), to: (f64, f64)| {
+        Point::new(
+            c.x + from.0 + (to.0 - from.0) * open,
+            c.y + from.1 + (to.1 - from.1) * open,
+        )
+    };
+    let tip = at((2.0, 0.0), (0.0, 2.2));
+    cx.draw_line(at((-2.0, -4.0), (4.0, -2.0)), tip, color, 1.6);
+    cx.draw_line(tip, at((-2.0, 4.0), (-4.0, -2.0)), color, 1.6);
+}
+
 pub(crate) fn disclosure(cx: &mut PaintCx<'_>, c: Point, expanded: bool, color: Color) {
     if expanded {
         draw_chevron_down(cx, c, color);
