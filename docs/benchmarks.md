@@ -94,7 +94,7 @@ after an edit are slower too. Dev builds are too noisy to call.
 
 ### Sizes
 
-Programs are larger. [Binary size](binary-size.md) has the sizes of the examples
+Programs are larger. [Binary size](../crates/sagui/docs/binary-size.md) has the sizes of the examples
 in both versions, the reasons and what you can do about it.
 
 ### Reproduce on Windows
