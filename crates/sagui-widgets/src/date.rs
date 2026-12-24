@@ -1,0 +1,284 @@
+//! [`SimpleDate`] and [`SimpleTime`]: the calendar values of the date and time
+//! fields, without a date crate.
+
+use sagui_core::localization::{DateOrder, LocaleFormats};
+use sagui_core::reactive::IntoReactive;
+
+/// Lightweight Gregorian calendar date (zero external date-crate dependencies).
+/// Dates compare in calendar order.
+///
+/// An application that uses one converts at the edge. With `chrono`:
+///
+/// ```ignore
+/// fn to_sagui(d: chrono::NaiveDate) -> SimpleDate {
+///     SimpleDate::new(d.year(), d.month() as u8, d.day() as u8)
+/// }
+/// fn to_chrono(d: SimpleDate) -> Option<chrono::NaiveDate> {
+///     chrono::NaiveDate::from_ymd_opt(d.year, d.month.into(), d.day.into())
+/// }
+/// ```
+///
+/// With `time`:
+///
+/// ```ignore
+/// let date = SimpleDate::new(d.year(), d.month() as u8, d.day());
+/// let back = time::Date::from_calendar_date(date.year, date.month.try_into()?, date.day)?;
+/// ```
+///
+/// A date and a time together are two fields side by side:
+///
+/// ```ignore
+/// hstack((date_picker(day).label("Date"), time_input(at).label("Time")))
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SimpleDate {
+    pub year: i32,
+    pub month: u8,
+    pub day: u8,
+}
+
+impl IntoReactive<SimpleDate> for SimpleDate {
+    fn into_reactive(self) -> sagui_core::reactive::ReactiveProp<SimpleDate> {
+        sagui_core::reactive::ReactiveProp::Static(self)
+    }
+}
+
+impl SimpleDate {
+    pub const fn new(year: i32, month: u8, day: u8) -> Self {
+        Self { year, month, day }
+    }
+
+    /// Today, from the source of the tree that is mounting the current view (see
+    /// [`today_source`](sagui_core::host::today_source)). Outside a mount it is
+    /// the system date in UTC.
+    pub fn today() -> Self {
+        let (year, month, day) = sagui_core::host::today_source()();
+        Self::new(year, month, day)
+    }
+
+    pub fn is_leap_year(year: i32) -> bool {
+        (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+    }
+
+    pub fn days_in_month(year: i32, month: u8) -> u8 {
+        match month {
+            2 if Self::is_leap_year(year) => 29,
+            2 => 28,
+            4 | 6 | 9 | 11 => 30,
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            _ => 30,
+        }
+    }
+
+    /// Whether the month and the day exist.
+    pub fn is_valid(self) -> bool {
+        (1..=12).contains(&self.month)
+            && self.day >= 1
+            && self.day <= Self::days_in_month(self.year, self.month)
+    }
+
+    /// Day of week (`0` = Sunday .. `6` = Saturday) via Tomohiko Sakamoto's algorithm.
+    pub fn weekday(year: i32, month: u8, day: u8) -> usize {
+        const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+        let y = i64::from(year) - i64::from(month < 3);
+        let m = (month.clamp(1, 12) - 1) as usize;
+        (y + y.div_euclid(4) - y.div_euclid(100)
+            + y.div_euclid(400)
+            + i64::from(T[m])
+            + i64::from(day))
+        .rem_euclid(7) as usize
+    }
+
+    /// Days since 1 January 1970.
+    fn number(self) -> i64 {
+        let month = i64::from(self.month);
+        let year = i64::from(self.year) - i64::from(month <= 2);
+        let era = year.div_euclid(400);
+        let year_of_era = year.rem_euclid(400);
+        let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + i64::from(self.day) - 1;
+        let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+        era * 146_097 + day_of_era - 719_468
+    }
+
+    fn from_number(number: i64) -> Self {
+        let z = number + 719_468;
+        let era = z.div_euclid(146_097);
+        let day_of_era = z.rem_euclid(146_097);
+        let year_of_era =
+            (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+        let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+        let from_march = (5 * day_of_year + 2) / 153;
+        let day = day_of_year - (153 * from_march + 2) / 5 + 1;
+        let month = (from_march + 2) % 12 + 1;
+        let year = year_of_era + era * 400 + i64::from(month <= 2);
+        Self::new(year as i32, month as u8, day as u8)
+    }
+
+    /// The date `days` later, or earlier when negative.
+    pub fn add_days(self, days: i64) -> Self {
+        Self::from_number(self.number() + days)
+    }
+
+    /// The same day `months` later or earlier. A day the month does not have
+    /// becomes its last one: 31 January plus one month is the end of February.
+    pub fn add_months(self, months: i32) -> Self {
+        let total = self.year * 12 + i32::from(self.month) - 1 + months;
+        let (year, month) = (total.div_euclid(12), total.rem_euclid(12) as u8 + 1);
+        Self::new(year, month, self.day.min(Self::days_in_month(year, month)))
+    }
+
+    /// How many days after `earlier` this date is; negative if it is before.
+    pub fn days_since(self, earlier: Self) -> i64 {
+        self.number() - earlier.number()
+    }
+
+    /// Returns the English month name when the English pack is enabled.
+    #[cfg(feature = "locale-en")]
+    pub fn month_name(month: u8) -> &'static str {
+        sagui_core::localization::packs::ENGLISH_MONTHS
+            .get(month.wrapping_sub(1) as usize)
+            .copied()
+            .unwrap_or("")
+    }
+
+    pub fn format_localized(self, formats: &LocaleFormats) -> String {
+        formats.format_date(self.year, self.month, self.day)
+    }
+
+    /// Written out in full, such as "Thursday, 24 December 2026".
+    #[cfg(feature = "a11y")]
+    pub(crate) fn format_long(self, formats: &LocaleFormats) -> String {
+        let weekday = Self::weekday(self.year, self.month, self.day);
+        formats.format_long_date(self.year, self.month, self.day, weekday)
+    }
+
+    pub(crate) fn first_day_column(year: i32, month: u8, formats: &LocaleFormats) -> usize {
+        formats.weekday_column(Self::weekday(year, month, 1))
+    }
+
+    pub fn format_iso(self) -> String {
+        format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
+    }
+
+    /// Reads a date typed in the order of the locale, or as `2026-12-24`. The
+    /// year has four digits. Eight digits alone are read in the locale's order.
+    pub(crate) fn parse(text: &str, formats: &LocaleFormats) -> Option<Self> {
+        let text = text.trim();
+        let separator = |c: char| c == formats.date_separator || matches!(c, '/' | '-' | '.' | ' ');
+        if !text.chars().all(|c| c.is_ascii_digit() || separator(c)) {
+            return None;
+        }
+        let parts: smallvec::SmallVec<[&str; 3]> =
+            text.split(separator).filter(|p| !p.is_empty()).collect();
+        let order = formats.date_order;
+        let parts: [&str; 3] = match parts[..] {
+            [a, b, c] => [a, b, c],
+            [all] if all.len() == 8 => match order {
+                DateOrder::YearMonthDay => [&all[..4], &all[4..6], &all[6..]],
+                _ => [&all[..2], &all[2..4], &all[4..]],
+            },
+            _ => return None,
+        };
+        let [a, b, c] = parts;
+        let (year, month, day) = match order {
+            _ if a.len() == 4 => (a, b, c),
+            DateOrder::YearMonthDay => (a, b, c),
+            DateOrder::DayMonthYear => (c, b, a),
+            DateOrder::MonthDayYear => (c, a, b),
+        };
+        if year.len() != 4 || month.len() > 2 || day.len() > 2 {
+            return None;
+        }
+        let date = Self::new(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?);
+        (date.year > 0 && date.is_valid()).then_some(date)
+    }
+}
+
+/// A time of day on the 24 hour clock. Times compare in the order of the day.
+/// How it is shown, with 12 or 24 hours, follows the locale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct SimpleTime {
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+}
+
+impl SimpleTime {
+    /// `hour` from 0 to 23 and `minute` from 0 to 59; larger values are limited.
+    pub const fn new(hour: u8, minute: u8) -> Self {
+        Self {
+            hour: if hour > 23 { 23 } else { hour },
+            minute: if minute > 59 { 59 } else { minute },
+            second: 0,
+        }
+    }
+
+    pub const fn with_second(mut self, second: u8) -> Self {
+        self.second = if second > 59 { 59 } else { second };
+        self
+    }
+}
+
+mod sealed {
+    use super::SimpleDate;
+
+    pub trait Sealed: Sized {
+        const OPTIONAL: bool;
+        fn date(&self) -> Option<SimpleDate>;
+        /// `None` only for an empty value of a type that cannot be empty.
+        fn from_date(date: Option<SimpleDate>) -> Option<Self>;
+    }
+}
+
+/// What [`date_picker`](crate::datepicker::date_picker) can edit: [`SimpleDate`],
+/// or `Option<SimpleDate>` for a field that can be left empty. The trait is sealed.
+pub trait DateValue: sealed::Sealed + Clone + PartialEq + 'static {}
+
+impl sealed::Sealed for SimpleDate {
+    const OPTIONAL: bool = false;
+    fn date(&self) -> Option<SimpleDate> {
+        Some(*self)
+    }
+    fn from_date(date: Option<SimpleDate>) -> Option<Self> {
+        date
+    }
+}
+impl DateValue for SimpleDate {}
+
+impl sealed::Sealed for Option<SimpleDate> {
+    const OPTIONAL: bool = true;
+    fn date(&self) -> Option<SimpleDate> {
+        *self
+    }
+    fn from_date(date: Option<SimpleDate>) -> Option<Self> {
+        Some(date)
+    }
+}
+impl DateValue for Option<SimpleDate> {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn day_numbers_round_trip_across_months_and_leap_years() {
+        let start = SimpleDate::new(1970, 1, 1);
+        assert_eq!(start.days_since(start), 0);
+        let mut date = SimpleDate::new(1999, 12, 30);
+        for _ in 0..1600 {
+            let next = date.add_days(1);
+            assert!(next.is_valid() && next > date, "{next:?}");
+            assert_eq!(next.days_since(date), 1);
+            assert_eq!(next.add_days(-1), date);
+            date = next;
+        }
+        assert_eq!(
+            SimpleDate::new(2024, 1, 31).add_months(1),
+            SimpleDate::new(2024, 2, 29)
+        );
+        assert_eq!(
+            SimpleDate::new(2026, 1, 15).add_months(-1),
+            SimpleDate::new(2025, 12, 15)
+        );
+    }
+}

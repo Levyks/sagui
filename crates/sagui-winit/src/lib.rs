@@ -35,6 +35,13 @@ mod motion;
     feature = "wgpu"
 ))]
 mod secondary;
+#[cfg(any(
+    feature = "sw",
+    all(feature = "gdi", windows),
+    all(feature = "d2d", windows),
+    feature = "wgpu"
+))]
+mod today;
 #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
 pub mod tray;
 #[cfg(all(
@@ -460,6 +467,7 @@ impl WinitAppHandler {
                 .reduced_motion
                 .unwrap_or_else(motion::system_reduced_motion),
         );
+        tree.set_today_source(today::local_today);
         tree.set_text_measurer(
             backend_chain[0]
                 .create_text_measurer(config.font_family.as_deref(), config.font_bytes.clone()),
