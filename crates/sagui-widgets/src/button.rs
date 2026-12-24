@@ -60,6 +60,7 @@ pub struct Button {
 }
 
 /// Creates a focusable, clickable `Button` (activates via left-click, Enter, or Space).
+#[inline(never)]
 pub fn button(source: impl IntoButton) -> Button {
     source.into_button()
 }

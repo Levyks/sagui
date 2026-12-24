@@ -353,6 +353,7 @@ impl Widget for LayerPanel {
 }
 
 /// Flexible empty space along the stack's main axis.
+#[inline(never)]
 pub fn spacer() -> Layers<sagui_core::tree::Children> {
     layers(sagui_core::tree::Children).flex(1)
 }
