@@ -505,6 +505,11 @@ pub trait Widget: 'static {
     #[cfg(feature = "a11y")]
     fn reveal_virtual_item(&mut self, _index: usize) {}
 
+    /// Decorative descendants are folded into this control's accessible name.
+    fn semantic_leaf(&self) -> bool {
+        false
+    }
+
     /// Logical items painted by this widget without allocating a retained child per row.
     #[cfg(feature = "a11y")]
     fn semantic_children(&self, _bounds: Rect) -> Vec<SemanticChild> {
@@ -657,6 +662,7 @@ pub struct UiTree {
     viewport: Size,
     signal_subs: FxHashMap<SignalId, SmallVec<[SignalSubscriber; 4]>>,
     hovered: Option<NodeId>,
+    tooltip_ink: Option<Rect>,
     pressed: Option<NodeId>,
     focused: Option<NodeId>,
     /// Stack of `(scope_root, previous_focus)` for modal/toolbar focus scopes.
@@ -782,6 +788,7 @@ impl UiTree {
             viewport: Size::ZERO,
             signal_subs: FxHashMap::default(),
             hovered: None,
+            tooltip_ink: None,
             pressed: None,
             focused: None,
             focus_scopes: Vec::new(),

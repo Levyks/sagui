@@ -6,7 +6,7 @@ use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{
-    CursorType, Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, ViewExt, Widget,
+    CursorType, Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget,
 };
 
 pub struct CheckBox {
@@ -15,7 +15,6 @@ pub struct CheckBox {
     checked: Binding<bool>,
     indeterminate: Option<RwSignal<bool>>,
     font_size: ReactiveProp<f64>,
-    disabled: Option<ReactiveProp<bool>>,
 }
 
 /// Creates a two-way reactive `CheckBox` bound to `checked`.
@@ -26,18 +25,12 @@ pub fn checkbox(text: impl IntoTextSource, checked: impl Bind<bool>) -> CheckBox
         checked: checked.bind(),
         indeterminate: None,
         font_size: 14.0.into_reactive(),
-        disabled: None,
     }
 }
 
 impl CheckBox {
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
         self.font_size = size.into_reactive();
-        self
-    }
-
-    pub fn disabled(mut self, disabled: impl IntoReactive<bool>) -> Self {
-        self.disabled = Some(disabled.into_reactive());
         self
     }
 
@@ -71,7 +64,6 @@ impl View for CheckBox {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
         let id = {
-            let disabled = self.disabled.take();
             let view = CheckBoxWidget {
                 text_source: self.text,
                 text: String::new(),
@@ -84,10 +76,7 @@ impl View for CheckBox {
                 layout_changed: false,
                 text_size: Size::ZERO,
             };
-            match disabled {
-                Some(disabled) => view.disabled_when(disabled).build(tree),
-                None => view.build(tree),
-            }
+            view.build(tree)
         };
         modifiers.apply(tree, id)
     }

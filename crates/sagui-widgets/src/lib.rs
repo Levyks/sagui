@@ -47,6 +47,9 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::enabled((), value));
             self
         }
+        pub fn disabled(self, value: impl sagui_core::reactive::IntoReactive<bool>) -> Self {
+            self.disabled_when(value)
+        }
         pub fn disabled_when(
             mut self,
             value: impl sagui_core::reactive::IntoReactive<bool>,
@@ -148,6 +151,9 @@ macro_rules! common_modifiers {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::cursor((), value));
             self
+        }
+        pub fn tooltip(self, text: impl sagui_core::reactive::IntoReactive<String>) -> Self {
+            self.with_tooltip(text)
         }
         pub fn with_tooltip(
             mut self,

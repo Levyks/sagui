@@ -5,9 +5,7 @@ use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{
-    Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, ViewExt, Widget,
-};
+use sagui_core::tree::{Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
 pub struct RadioButton<T: PartialEq + Clone + 'static> {
@@ -16,7 +14,6 @@ pub struct RadioButton<T: PartialEq + Clone + 'static> {
     value: T,
     selected: RwSignal<T>,
     font_size: ReactiveProp<f64>,
-    disabled: Option<ReactiveProp<bool>>,
 }
 
 /// Creates a `RadioButton` bound to a shared `RwSignal<T>` (no string group names needed).
@@ -31,18 +28,12 @@ pub fn radio_button<T: PartialEq + Clone + 'static>(
         value,
         selected,
         font_size: 14.0.into_reactive(),
-        disabled: None,
     }
 }
 
 impl<T: PartialEq + Clone + 'static> RadioButton<T> {
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
         self.font_size = size.into_reactive();
-        self
-    }
-
-    pub fn disabled(mut self, disabled: impl IntoReactive<bool>) -> Self {
-        self.disabled = Some(disabled.into_reactive());
         self
     }
 }
@@ -69,7 +60,6 @@ impl<T: PartialEq + Clone + 'static> View for RadioButton<T> {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
         let id = {
-            let disabled = self.disabled.take();
             let view = RadioButtonWidget {
                 text_source: self.text,
                 text: String::new(),
@@ -81,10 +71,7 @@ impl<T: PartialEq + Clone + 'static> View for RadioButton<T> {
                 layout_changed: false,
                 text_size: Size::ZERO,
             };
-            match disabled {
-                Some(disabled) => view.disabled_when(disabled).build(tree),
-                None => view.build(tree),
-            }
+            view.build(tree)
         };
         modifiers.apply(tree, id)
     }

@@ -169,6 +169,9 @@ impl UiTree {
                 node: child.node,
             });
         }
+        if w.semantic_leaf() {
+            return;
+        }
         for (i, &child) in n.children.iter().enumerate() {
             if !w.is_child_visible(i) {
                 continue;

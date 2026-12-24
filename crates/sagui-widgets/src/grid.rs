@@ -207,6 +207,9 @@ impl<C> Grid<C> {
         self
     }
 
+    pub fn gap(self, gap: impl IntoReactive<f64> + Clone) -> Self {
+        self.spacing(gap)
+    }
     pub fn spacing(mut self, spacing: impl IntoReactive<f64> + Clone) -> Self {
         self.row_spacing = spacing.clone().into_reactive();
         self.col_spacing = spacing.into_reactive();

@@ -44,6 +44,7 @@ pub struct Button {
     font_size: ReactiveProp<f64>,
     padding: ReactiveProp<Insets>,
     corner_radius: ReactiveProp<f64>,
+    theme_radius: bool,
 
     on_click: Option<ClickHandler>,
 }
@@ -94,6 +95,7 @@ fn plain(text: impl IntoTextSource) -> Button {
         font_size: CONTROL_FONT_SIZE.into_reactive(),
         padding: Insets::new(16.0, CONTROL_PADDING_Y, 16.0, CONTROL_PADDING_Y).into_reactive(),
         corner_radius: 6.0.into_reactive(),
+        theme_radius: true,
 
         on_click: None,
     }
@@ -152,12 +154,9 @@ impl Button {
     }
 
     pub fn corner_radius(mut self, radius: impl IntoReactive<f64>) -> Self {
+        self.theme_radius = false;
         self.corner_radius = radius.into_reactive();
         self
-    }
-
-    pub fn disabled(self, disabled: impl IntoReactive<bool>) -> Self {
-        self.disabled_when(disabled)
     }
 
     pub fn on_click(self, mut handler: impl FnMut() + 'static) -> Self {
@@ -221,6 +220,9 @@ impl View for Button {
 }
 
 impl Widget for ButtonWidget {
+    fn semantic_leaf(&self) -> bool {
+        true
+    }
     fn localization_changed(&mut self, localization: &Localization) {
         if let Some(key) = self.source.text_key {
             localization.message(key).clone_into(&mut self.text);
@@ -303,7 +305,11 @@ impl Widget for ButtonWidget {
             background: Color::TRANSPARENT,
             foreground: theme.text,
             border: None,
-            radius: self.corner_radius,
+            radius: if self.source.theme_radius {
+                theme.radius as f64
+            } else {
+                self.corner_radius
+            },
         };
         let accent = if self.source.destructive {
             theme.danger

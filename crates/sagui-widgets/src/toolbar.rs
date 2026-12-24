@@ -23,6 +23,9 @@ pub fn tool_bar<T: ViewTuple>(children: T) -> ToolBar<T> {
 }
 
 impl<T: ViewTuple> ToolBar<T> {
+    pub fn gap(self, gap: impl Into<f64>) -> Self {
+        self.spacing(gap)
+    }
     pub fn spacing(mut self, spacing: impl Into<f64>) -> Self {
         let spacing = spacing.into();
         self.spacing = spacing;

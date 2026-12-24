@@ -37,6 +37,9 @@ impl<C> UniformGrid<C> {
         self
     }
 
+    pub fn gap(self, gap: impl IntoReactive<f64> + Clone) -> Self {
+        self.spacing(gap)
+    }
     pub fn spacing(mut self, spacing: impl IntoReactive<f64>) -> Self {
         self.spacing = spacing.into_reactive().map(|v| v.max(0.0));
         self

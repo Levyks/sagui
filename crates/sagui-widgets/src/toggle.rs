@@ -7,9 +7,7 @@ use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{
-    Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, ViewExt, Widget,
-};
+use sagui_core::tree::{Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
 pub struct ToggleSwitch {
@@ -17,7 +15,6 @@ pub struct ToggleSwitch {
     text: TextSource,
     on: RwSignal<bool>,
     font_size: ReactiveProp<f64>,
-    disabled: Option<ReactiveProp<bool>>,
 }
 
 /// Creates a two-way reactive `ToggleSwitch` bound to `on`.
@@ -27,18 +24,12 @@ pub fn toggle_switch(text: impl IntoTextSource, on: RwSignal<bool>) -> ToggleSwi
         text: text.into_text_source(),
         on,
         font_size: 14.0.into_reactive(),
-        disabled: None,
     }
 }
 
 impl ToggleSwitch {
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
         self.font_size = size.into_reactive();
-        self
-    }
-
-    pub fn disabled(mut self, disabled: impl IntoReactive<bool>) -> Self {
-        self.disabled = Some(disabled.into_reactive());
         self
     }
 }
@@ -67,7 +58,6 @@ impl View for ToggleSwitch {
         let modifiers = std::mem::take(&mut self.modifiers);
         let id = {
             let initial = self.on.get_untracked();
-            let disabled = self.disabled.take();
             let view = ToggleSwitchWidget {
                 text_source: self.text,
                 text: String::new(),
@@ -84,10 +74,7 @@ impl View for ToggleSwitch {
                 ),
                 initialized: false,
             };
-            match disabled {
-                Some(disabled) => view.disabled_when(disabled).build(tree),
-                None => view.build(tree),
-            }
+            view.build(tree)
         };
         modifiers.apply(tree, id)
     }

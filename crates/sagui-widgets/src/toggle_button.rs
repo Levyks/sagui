@@ -5,18 +5,15 @@ use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
+use sagui_core::reactive::{self, RwSignal};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{
-    Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, ViewExt, Widget,
-};
+use sagui_core::tree::{Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
 pub struct ToggleButton {
     modifiers: sagui_core::tree::Modifiers,
     label: TextSource,
     checked: RwSignal<bool>,
-    disabled: Option<ReactiveProp<bool>>,
 }
 
 /// Push button that latches between pressed (checked) and unpressed states.
@@ -25,16 +22,10 @@ pub fn toggle_button(label: impl IntoTextSource, checked: RwSignal<bool>) -> Tog
         modifiers: Default::default(),
         label: label.into_text_source(),
         checked,
-        disabled: None,
     }
 }
 
-impl ToggleButton {
-    pub fn disabled(mut self, disabled: impl IntoReactive<bool>) -> Self {
-        self.disabled = Some(disabled.into_reactive());
-        self
-    }
-}
+impl ToggleButton {}
 
 struct ToggleButtonWidget {
     label_source: TextSource,
@@ -55,7 +46,6 @@ impl View for ToggleButton {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
         let id = {
-            let disabled = self.disabled.take();
             let view = ToggleButtonWidget {
                 label_source: self.label,
                 label: String::new(),
@@ -64,10 +54,7 @@ impl View for ToggleButton {
                 layout_changed: false,
                 text_size: Size::ZERO,
             };
-            match disabled {
-                Some(disabled) => view.disabled_when(disabled).build(tree),
-                None => view.build(tree),
-            }
+            view.build(tree)
         };
         modifiers.apply(tree, id)
     }

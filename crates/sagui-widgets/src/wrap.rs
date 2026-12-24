@@ -28,6 +28,9 @@ pub fn wrap_panel<C: ViewTuple>(children: C) -> WrapPanel<C> {
 }
 
 impl<C> WrapPanel<C> {
+    pub fn gap(self, gap: impl IntoReactive<f64> + Clone) -> Self {
+        self.spacing(gap)
+    }
     pub fn spacing(mut self, spacing: impl IntoReactive<f64> + Clone) -> Self {
         self.h_spacing = spacing.clone().into_reactive();
         self.v_spacing = spacing.into_reactive();

@@ -292,3 +292,103 @@ fn custom_content_and_styled_buttons_route_as_one_action() {
     ui.press_key(Key::Enter, Modifiers::empty());
     assert_eq!(n.get(), 2);
 }
+
+#[test]
+fn reactive_integer_modifiers_and_tooltip() {
+    let padding = signal(4);
+    let mut ui = TestHarness::new(
+        col![
+            button("Send")
+                .margin(padding)
+                .tooltip("Send the message")
+                .width(100)
+                .on_click(|| {})
+        ]
+        .gap(5),
+    );
+    assert_eq!(ui.button("Send").bounds().x0, 4.);
+    padding.set(12);
+    let b = ui.button("Send").bounds();
+    assert_eq!(b.x0, 12.);
+    ui.move_to(b.center());
+    assert!(ui.drawn_texts().contains(&"Send the message"));
+    ui.move_to(Point::new(290., 100.));
+    assert!(!ui.drawn_texts().contains(&"Send the message"));
+}
+
+#[test]
+fn all_tab_variants_share_keyboard_and_close_behavior() {
+    for style in [TabStyle::Underline, TabStyle::Card, TabStyle::Pill] {
+        let closed = signal(None);
+        let mut ui = TestHarness::builder().size(290, 120).mount(|| {
+            tabs(
+                signal(0),
+                vec![
+                    tab("First", text("A")),
+                    tab("Disabled", text("B")).enabled(false),
+                    tab("A very long final header label", text("C")),
+                ],
+            )
+            .style(style)
+            .on_close(move |i| closed.set(Some(i)))
+        });
+        ui.press_key(Key::Tab, Modifiers::empty());
+        ui.press_key(Key::Right, Modifiers::empty());
+        ui.tab("A very long final header label").expect_selected();
+        ui.tab("A very long final header label").expect_visible();
+        let b = ui.tab("A very long final header label").bounds();
+        ui.click_at(Point::new(b.x1 - 9., b.center().y));
+        assert_eq!(closed.get(), Some(2));
+    }
+}
+
+#[cfg(all(feature = "locale-en", feature = "locale-pt-br"))]
+#[test]
+fn responsive_locale_matrix() {
+    use sagui::localization::packs;
+    for width in [320, 480, 800, 1280] {
+        for scale in [1., 1.25, 1.5, 2.] {
+            for theme in [Theme::LIGHT, Theme::DARK] {
+                for (locale, title, save) in [
+                    (packs::english(), "Settings", "Save"),
+                    (packs::brazilian_portuguese(), "Configurações", "Salvar"),
+                ] {
+                    let mut ui=TestHarness::builder().size(width,480).scale(scale).locale(locale).theme(theme).mount(||{
+                        let name=signal(String::new());
+                        let saved=signal(false);
+                        col![
+                            text(title).heading(),
+                            scroll(col![
+                                card(col![text("The long description wraps inside this card even in the narrowest supported viewport.").wrap(), text_input(name).label("Name")].gap(8)),
+                                show(false,button(save)),
+                                grid![text("One").grid_cell(0,0),text("Two").grid_cell(0,1),text("Details").grid_cell(1,0).col_span(2)].columns([GridLength::Auto,GridLength::STAR]).rows([GridLength::Auto, GridLength::Auto]).gap(4),
+                                wrap_panel((button("First action"),button("Second action"),button("More actions"))).gap(6),
+                            ].gap(10)).flex(1),
+                            row![spacer(),button(save).primary().on_click(move ||saved.set(true))].fill_width(),
+                            show(saved,text("OK")),
+                        ].gap(10).padding(16)
+                    });
+                    ui.input("Name").fill("Ada");
+                    ui.button(save).click();
+                    ui.expect_text("OK");
+                    ui.expect_no_overflow();
+                    ui.assert_accessible();
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn common_state_modifiers_follow_call_order() {
+    let mut ui = TestHarness::new(col![
+        checkbox("One", signal(false)).disabled(true).enabled(true),
+        checkbox("Two", signal(false)).enabled(true).disabled(true),
+        text_input(signal(String::new()))
+            .disabled(true)
+            .label("Note"),
+    ]);
+    ui.checkbox("One").expect_enabled();
+    ui.checkbox("Two").expect_disabled();
+    ui.input("Note").expect_disabled();
+}
