@@ -3332,10 +3332,10 @@ fn narrow_width_smoke_wrap_toolbar_and_scroll_content_have_no_overflow() {
         )))
         .with_size(320.0, 240.0)
     };
-    // The wrapped toolbar uses 92 DIP. The old fixture extended 2 DIP
-    // below the window but inspected the initial frame's diagnostics.
-    assert_eq!(build(150.0).performance_stats().overflow_count, 1);
-    let app = build(148.0);
+    // The wrapped toolbar uses 106 DIP, so the viewer has 134. 2 DIP more
+    // is below the window, which the diagnostics must report.
+    assert_eq!(build(136.0).performance_stats().overflow_count, 1);
+    let app = build(134.0);
     assert_eq!(
         app.performance_stats().overflow_count,
         0,
