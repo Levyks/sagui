@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 140/150 tasks. 0.4.1: 16/16, 0.5.0: 124/134 |
-| Next action | M26, M27, M28, then E04, E07, E08 |
-| Last verified task | M25 |
+| Progress | 142/150 tasks. 0.4.1: 16/16, 0.5.0: 126/134 |
+| Next action | M26, M29 to M32, then E04, E07, E08 |
+| Last verified task | M28 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -72,6 +72,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24, 09a5e1c | M03 | tried by the author in a real window on Windows: outline while hovering, one file and two files at once with their names | macOS and X11 report no pointer position, never run |
 | 2026-12-24, 2e1b782 | M19 M21 M22 B02 E05 | full check with 2,096 tests; phone typing and scrolling tried by the author on Android; Direct2D failing in a real window moves to GDI and software; comparison in docs/benchmarks.md and docs/binary-size.md | iPhone and Safari never tried; wgpu driver hang and binary size of the last merges being worked on |
 | 2026-12-24, 938db5d | M23 M24 M25 | full check with 2,151 tests; random tests for presses, layout and line breaks; pictures looked at | press tracking and the permissions example are being made smaller |
+| 2026-12-24, d9e75b3 | M27 M28 | package holds README, LICENSE and 18 guides, link check over 23 files and 19 docs.rs pages; fresh project with default features opens a Direct2D window and draws in the browser; default counter 3.3 to 1.7 MB | docs.rs for Linux with all features not built yet |
 
 ## Decisions already made
 
@@ -390,8 +391,8 @@ table(orders, |o| o.id)
 - [x] **M24** Scroll views leave room for their bar, a documented (or one step) way to centre a page of limited width, and names people look for: `memo(..)` is added.
 - [x] **M25** Break long words after `/`, `-`, `.` and the like before splitting them at a letter, and Chinese, Japanese and Korean between characters.
 - [ ] **M26** Leftovers taken back in, since the author wants nothing deferred: a middle click and the selected tab in the overflow menu of tabs, less code for each new row type in the engine, table, list and select, and Linux: run sagui there, and show web pages on X11.
-- [ ] **M27** Ship the documentation with the crate (asked for by the author on 2026-12-24): today the package has no README and no guides. Plan: a `README.md` in `crates/sagui` that is also the front page of the repository; the guides move to `crates/sagui/docs` and appear on docs.rs as a `guide` module from the same files; links that work on GitHub, in the package and on docs.rs; fragments marked so that they are not doctests while the compiled examples stay tested; the web catalog, 0.4 migration and benchmark notes stay outside; a README line for every other published crate; a CI check of the package contents. Done last, since every other task edits these files.
-- [ ] **M28** `cargo add sagui` gives the best setup for each platform without choosing features (asked for by the author on 2026-12-24): Direct2D falling back to GDI on Windows, Canvas 2D in the browser, software on Linux and macOS, through one default feature resolved by target. Software and every other renderer stay selectable, a default Windows or browser build neither links nor compiles what it does not use, and README and guides start from `cargo add sagui`.
+- [x] **M27** Ship the documentation with the crate (asked for by the author on 2026-12-24): today the package has no README and no guides. Plan: a `README.md` in `crates/sagui` that is also the front page of the repository; the guides move to `crates/sagui/docs` and appear on docs.rs as a `guide` module from the same files; links that work on GitHub, in the package and on docs.rs; fragments marked so that they are not doctests while the compiled examples stay tested; the web catalog, 0.4 migration and benchmark notes stay outside; a README line for every other published crate; a CI check of the package contents. Done last, since every other task edits these files.
+- [x] **M28** `cargo add sagui` gives the best setup for each platform without choosing features (asked for by the author on 2026-12-24): Direct2D falling back to GDI on Windows, Canvas 2D in the browser, software on Linux and macOS, through one default feature resolved by target. Software and every other renderer stay selectable, a default Windows or browser build neither links nor compiles what it does not use, and README and guides start from `cargo add sagui`.
 - [ ] **M29** Android (the author wants it in 0.5.0, 2026-12-24; built in another session on `wip/android`): the system's own Canvas in a view, text input, accessibility and a Gradle template; Android becomes the `native` renderer of its target. Say what was tried on which phone and what is missing.
 - [ ] **M30** The inspector (the author wants it in 0.5.0; built in another session on `wip/inspector`): `sagui-inspect` as a window, a command line and an MCP server for running applications. An application without the `inspect` feature carries none of it, and the connection is safe by default.
 - [ ] **M31** The documentation site (the author wants it in 0.5.0; built in another session on `wip/w-site`) replaces the web catalog, updated to the final state of everything else. Publishing it needs the author's yes.
