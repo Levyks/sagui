@@ -10,7 +10,8 @@ pub use theme::*;
 pub enum FontWeight {
     #[default]
     Normal,
-    /// 600. Backends without a semibold face draw it bold.
+    /// Weight 600. A family without a Semibold face is measured and drawn in
+    /// [`Bold`](Self::Bold) instead.
     Semibold,
     Bold,
 }

@@ -640,11 +640,16 @@ impl Renderer for SoftwareRenderer {
                             ..Stroke::default()
                         };
                         if !style.dash_pattern.is_empty() {
-                            let dashes: Vec<f32> = style
+                            let mut dashes: Vec<f32> = style
                                 .dash_pattern
                                 .iter()
                                 .map(|&d| (d as f32 * s).max(0.5))
                                 .collect();
+                            // tiny-skia rejects odd lengths; repeating one
+                            // swaps on and off each time, as the fallback does.
+                            if dashes.len() % 2 == 1 {
+                                dashes.extend_from_within(..);
+                            }
                             stroke.dash = tiny_skia::StrokeDash::new(dashes, 0.0);
                         }
                         self.stroke_clipped(&sk_path, &paint, &stroke);

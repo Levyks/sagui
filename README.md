@@ -29,7 +29,7 @@ cargo run -p sagui --example permissions -- --pt
 cargo test -p sagui --features headless --test checkable_tree
 ```
 
-For a new project, depend on `sagui = "0.4.0"` and copy the counter into `src/main.rs`. For an existing 0.3 application, start with the [migration guide](docs/migration-0.4.md) and [release notes](CHANGELOG.md).
+For a new project, depend on `sagui = "0.4.1"` and copy the counter into `src/main.rs`. For an existing 0.3 application, start with the [migration guide](docs/migration-0.4.md) and [release notes](CHANGELOG.md).
 
 ## Test by role and name
 
@@ -95,7 +95,7 @@ fn increments() {
 Minimal footprint builds disable everything optional:
 
 ```toml
-sagui = { version = "0.4.0", default-features = false, features = ["winit", "gdi"] }
+sagui = { version = "0.4.1", default-features = false, features = ["winit", "gdi"] }
 ```
 
 Automatic desktop backend selection tries the compiled backends in order of Direct2D, GDI, wgpu and software. The default build includes only software.

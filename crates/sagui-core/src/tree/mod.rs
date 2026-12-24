@@ -320,6 +320,47 @@ impl<'a> TreeLayoutCx<'a> {
         })
     }
 
+    /// Asks [`UiTree::layout`] to apply pending reactive changes and lay out once more
+    /// before this frame is painted. For a widget that learns during layout something
+    /// its content depends on. The extra pass is skipped if nothing ends up needing
+    /// layout, and there is at most one per frame: asking again during it lays out
+    /// again on the next frame.
+    pub fn request_second_pass(&mut self) {
+        self.tree.second_pass = true;
+    }
+
+    /// Whether a widget has asked for a second pass so far in this one.
+    pub fn second_pass_requested(&self) -> bool {
+        self.tree.second_pass
+    }
+
+    /// Arranged bounds, in window coordinates, of the view bound to `target`, if it is
+    /// mounted, shown and inside this widget. Meaningful after arranging the children.
+    pub fn descendant_bounds(&self, target: &NodeRef) -> Option<Rect> {
+        let found = target.resolve(self.tree)?;
+        let mut id = found;
+        while id != self.current {
+            let node = self.tree.nodes.get(id)?;
+            if !node.props.cached_visible || node.widget.as_ref().is_some_and(|w| w.is_collapsed())
+            {
+                return None;
+            }
+            let parent = node.parent?;
+            let above = self.tree.nodes.get(parent)?;
+            let index = above.children.iter().position(|&child| child == id)?;
+            // The calling widget is detached while it runs, so it is not asked.
+            if above
+                .widget
+                .as_ref()
+                .is_some_and(|w| !w.is_child_visible(index))
+            {
+                return None;
+            }
+            id = parent;
+        }
+        self.tree.bounds(found)
+    }
+
     pub fn arrange_child(&mut self, child: NodeId, bounds: Rect) {
         self.tree.arrange_node(child, bounds);
     }
@@ -702,6 +743,7 @@ pub struct UiTree {
     localization_signal: Option<ReadSignal<Localization>>,
     last_reactive_epoch: u64,
     frozen_reactive_epoch: Option<u64>,
+    second_pass: bool,
     needs_layout: bool,
     needs_paint: bool,
     needs_a11y: bool,
@@ -826,6 +868,7 @@ impl UiTree {
             localization_signal: None,
             last_reactive_epoch: reactive::current_epoch(),
             frozen_reactive_epoch: None,
+            second_pass: false,
             needs_layout: true,
             needs_paint: true,
             needs_a11y: true,

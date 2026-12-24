@@ -528,8 +528,8 @@ pub trait TextMeasurer {
     ///
     /// The default implementation delegates to [`measure_text`](Self::measure_text)
     /// for proportional fonts, approximates [`FontFamily::Monospace`] as a fixed `0.6em`
-    /// advance per char, and widens [`FontWeight::Bold`] by 6%; backends with a real
-    /// font engine override it.
+    /// advance per char, and widens [`FontWeight::Semibold`] by 3% and
+    /// [`FontWeight::Bold`] by 6%; backends with a real font engine override it.
     fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
         let size = match font.family {
             FontFamily::Monospace => Size::new(
@@ -538,11 +538,13 @@ pub trait TextMeasurer {
             ),
             _ => self.measure_text(text, font_size),
         };
-        if font.weight == FontWeight::Bold && font.family != FontFamily::Monospace {
-            Size::new(size.width * 1.06, size.height)
-        } else {
-            size
-        }
+        let widen = match font.weight {
+            _ if font.family == FontFamily::Monospace => 1.0,
+            FontWeight::Normal => 1.0,
+            FontWeight::Semibold => 1.03,
+            FontWeight::Bold => 1.06,
+        };
+        Size::new(size.width * widen, size.height)
     }
 }
 
@@ -940,4 +942,16 @@ fn malformed_frames_are_rejected_before_drawing() {
         image: ImageData::from_rgba(3, 3, Vec::<u8>::new()),
     });
     assert!(check(&list).is_err());
+}
+
+#[test]
+fn approximate_measurer_widens_semibold_less_than_bold() {
+    let width = |weight| {
+        ApproximateTextMeasurer
+            .measure_text_styled("Settings", 10., &FontSpec::new(FontFamily::System, weight))
+            .width
+    };
+    let normal = width(FontWeight::Normal);
+    assert!((width(FontWeight::Semibold) - normal * 1.03).abs() < 1e-9);
+    assert!((width(FontWeight::Bold) - normal * 1.06).abs() < 1e-9);
 }
