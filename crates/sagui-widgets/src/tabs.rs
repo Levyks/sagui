@@ -392,7 +392,7 @@ impl TabLook {
         let m = theme.metrics;
         let control = f64::from(m.control_height);
         Self {
-            strip: control + 2. * f64::from(m.gap_label),
+            strip: control + f64::from(m.gap_label),
             row: f64::from(m.row_height),
             pad: f64::from(theme.row.padding_x) + f64::from(m.gap_label),
             gap: f64::from(theme.check.gap),
