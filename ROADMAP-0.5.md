@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 104/127 tasks. 0.4.1: 16/16, 0.5.0: 88/111 |
+| Progress | 108/127 tasks. 0.4.1: 16/16, 0.5.0: 92/111 |
 | Next action | V13, M02, M05, M07 and M08, I04, I09, N05 and the size work. |
-| Last verified task | I10 |
+| Last verified task | O11 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -55,6 +55,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24 / 0.5.0 | C09 V05 | tests/checkable_tree.rs, tests/list.rs, tests/table.rs, tests/scroll_handle.rs. 731 tests pass on 410c9be. Connector lines end 4 DIP before the check box, icon or label, tested. | A second tree over another type adds 142 KB (was 263). The new tree is slower than the old one at 100,000 rows (build 21.3 -> 28.7 ms, check 3.9 -> 6.1 ms): being profiled. |
 | 2026-12-24 / 0.5.0 | V12 | tests/motion.rs (8, seen failing against broken versions). 739 tests pass on a65916e. About 4.6 KB; a test proves an idle window does no work. | Reduced motion is read on Windows and web; macOS in progress; Linux needs the app to set it. Not yet watched in a real window. |
 | 2026-12-24 / 0.5.0 | V06 I07 I08 I10 | tests/dates.rs, tests/field_focus.rs, tests/controls.rs, tests/inputs.rs. 770 tests pass on 533163f. | I09 stays open: the conversion for a common date crate is only a recipe in the docs. V13 (animated opening) added at the author's request. |
+| 2026-12-24 / 0.5.0 | I04 O05 O10 O11 | tests/inputs.rs suggestions, tests/select.rs, popup_layer_tests.rs, examples/select_async.rs. 786 tests pass on dd1b1ce. 100,000 items, repo release profile: 19.2 -> 4.2 ms per keystroke, first one still a full pass; open 3.7 ms. | Remote sources still load when the page appears; loading only on first open is in progress. O14 waits for the guides to leave combo_box. M02: tabs reorder (dc6285a, 805 tests); table, list and tree next. |
 
 ## Decisions already made
 
@@ -267,13 +268,13 @@ select_remote(|c: &Customer| c.id, |query, reply| {
 - [x] **O02** Add an optional trait for types that describe themselves, so `select_of(items)` needs no closures: key and label required, disabled, group and description optional. Name it `Choice`, because `Option` would clash with Rust's own. Implement it for strings and integers. Closures remain the main API, because Rust does not allow implementing the trait for a type from another crate.
 - [x] **O03** Accept any `Bind`, not only a signal, for the selected key. Add `.on_change`, `.required`, `.validate`, hint and error, and join forms: dirty state, reset and focus on the first error.
 - [x] **O04** Keep the choice when its item is missing from the current items. Today the widget clears it, which would break remote search. Remember the chosen item's label, and accept `.missing_label(|key| …)` for a value loaded from a database.
-- [ ] **O05** Add `.search()`: type in the field or in the popup, ignore case and accents, highlight the match. Add `.search_by(|item, text| …)` for custom matching. Handle IME and pasted text.
+- [x] **O05** Add `.search()`: type in the field or in the popup, ignore case and accents, highlight the match. Add `.search_by(|item, text| …)` for custom matching. Handle IME and pasted text.
 - [x] **O06** Add typing to jump to an item when search is off.
 - [x] **O07** Add `.disabled_if(…)`. Disabled items are skipped by the keyboard, cannot be chosen by any route and are announced as disabled.
 - [x] **O08** Add `.selected_many(…)` keeping the order of choice, with chips, removal by click and Backspace, a "+3" summary when space runs out, a maximum, and optional select-all for the filtered items.
 - [x] **O09** Add `.group_by(…)` with headers that stay visible while scrolling, and `.option(|item, state| view)` for custom rows with an icon or second line. Add a custom view for the closed field.
-- [ ] **O10** Apply the remote contract from D02 to `select_remote`: query text, page or cursor, debounce, minimum characters, stale replies ignored, loading, error with retry, and empty states. Dropping `reply` unanswered counts as a failure. The core gets no async runtime. Show one example with threads and one with an async runtime.
-- [ ] **O11** Load the next page near the end of the list without moving the scroll position. Keep items unique by key across pages. Keep the popup steady while results change.
+- [x] **O10** Apply the remote contract from D02 to `select_remote`: query text, page or cursor, debounce, minimum characters, stale replies ignored, loading, error with retry, and empty states. Dropping `reply` unanswered counts as a failure. The core gets no async runtime. Show one example with threads and one with an async runtime.
+- [x] **O11** Load the next page near the end of the list without moving the scroll position. Keep items unique by key across pages. Keep the popup steady while results change.
 - [x] **O12** Add `.allow_custom(…)` to create an item from typed text, and `.clearable()`.
 - [x] **O13** Expose the full state to accessibility and tests: expanded, active item, position, count, busy, several selected. Add `ui.select("Country").search("bra").choose("Brazil")`. Drive remote loading with the virtual clock.
 - [ ] **O14** Test 100,000 local items: opening, typing and arrow keys stay responsive, and only visible rows are built. Move `combo_box` users to `select` in the guides.
@@ -283,7 +284,7 @@ select_remote(|c: &Customer| c.id, |query, reply| {
 - [x] **I01** Let inputs hold views at the start and end: icon, prefix such as "R$", suffix such as "kg", or a button such as "show password". Clicks, focus, padding and accessible names must be right.
 - [x] **I02** Add `.read_only`, `.max_length` with an optional counter, and `.accept(|c| …)` to filter characters. The filter exists inside the editor and is not public.
 - [x] **I03** Add input masks for fixed formats such as CPF, phone and date. Keep caret movement, paste, deletion and undo natural. Bind the raw value.
-- [ ] **I04** Add `.suggestions(…)` to `text_input`, using the same engine and remote contract as `select`. The text stays free.
+- [x] **I04** Add `.suggestions(…)` to `text_input`, using the same engine and remote contract as `select`. The text stays free.
 - [x] **I05** Make `number_input` accept integers and an empty value, with no limits by default. Add prefix, suffix and thousands separators from the locale.
 - [x] **I06** Let the multiline input grow between a minimum and maximum number of lines, and add `.max_length`.
 - [x] **I07** Make the calendar work with the keyboard: arrows, Page Up and Down, Home, End, Enter and Escape. It has no key handling today.
