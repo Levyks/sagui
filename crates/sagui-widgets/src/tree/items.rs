@@ -7,14 +7,14 @@ use super::{
     model::{Item, LoadState, Model, RowData},
 };
 use crate::{
-    engine::{Engine, Status},
+    engine::{Engine, Many, Status},
     scroll::RowKey,
 };
 use rustc_hash::FxHashMap;
 use sagui_core::{
     id::NodeId,
     platform::UiDispatcher,
-    reactive::{self, Binding, RwSignal, signal},
+    reactive::{self, RwSignal, signal},
     tree::{TreeLayoutCx, ViewExt},
 };
 use std::{
@@ -116,21 +116,11 @@ fn revision<T: 'static>(signal: RwSignal<T>) -> u64 {
     signal.revision()
 }
 
-#[inline(never)]
-fn read_set<T: 'static>(set: &Binding<T>, f: &mut dyn FnMut(&T)) {
-    set.with(|value| f(value));
-}
-
-#[inline(never)]
-fn write_set<T: 'static>(set: &Binding<T>, f: &mut dyn FnMut(&mut T)) {
-    set.update(|value| f(value));
-}
-
 pub(super) struct Keyed<T: 'static, K: 'static> {
     config: Tree<T, K>,
     engine: Rc<Engine<T, K>>,
     selected: RwSignal<Option<K>>,
-    multi: Option<Binding<HashSet<K>>>,
+    multi: Option<Box<dyn Many<K>>>,
     expanded: RwSignal<HashSet<K>>,
     loads: Loads<T, K>,
     /// The key of each entry of the model. Notes have none.
@@ -358,8 +348,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
 
     fn watch_selection(&self) {
         let _ = revision(self.selected);
-        if let Some(set) = &self.multi {
-            read_set(set, &mut |_| {});
+        if let Some(multi) = &self.multi {
+            multi.touch();
         }
     }
     fn is_multiple(&self) -> bool {
@@ -370,11 +360,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
             return false;
         };
         match &self.multi {
-            Some(set) => {
-                let mut selected = false;
-                read_set(set, &mut |s| selected = s.contains(key));
-                selected
-            }
+            Some(multi) => multi.contains(key),
             None => {
                 let mut selected = false;
                 read(self.selected, &mut |s| selected = s.as_ref() == Some(key));
@@ -394,14 +380,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
         if gone {
             write(self.selected, &mut |s| *s = None);
         }
-        if let Some(set) = &self.multi {
-            let mut gone = false;
-            read_set(set, &mut |s| {
-                gone = s.iter().any(|key| !index.contains_key(key));
-            });
-            if gone {
-                write_set(set, &mut |s| s.retain(|key| index.contains_key(key)));
-            }
+        if let Some(multi) = &self.multi {
+            multi.retain(&|key| index.contains_key(key));
         }
     }
     fn select(&mut self, i: usize, toggle: bool, range: Option<&[usize]>) {
@@ -410,19 +390,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
         };
         if let Some(multi) = &self.multi {
             let keys = &self.keys;
-            write_set(multi, &mut |set| {
-                if let Some(range) = range {
-                    if !toggle {
-                        set.clear();
-                    }
-                    set.extend(range.iter().filter_map(|&i| keys[i].clone()));
-                } else if !toggle {
-                    set.clear();
-                    set.insert(key.clone());
-                } else if !set.remove(&key) {
-                    set.insert(key.clone());
-                }
-            });
+            let mut range = range.map(|range| range.iter().filter_map(|&i| keys[i].clone()));
+            let range = range.as_mut().map(|r| r as &mut dyn Iterator<Item = K>);
+            multi.choose(&key, toggle, range);
         }
         let mut key = Some(key);
         write(self.selected, &mut |s| *s = key.take());

@@ -125,6 +125,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Items<T, K> {
             marks: Rc::new(std::cell::Cell::new(Marks {
                 decimal: '.',
                 group: ',',
+                date_order: sagui_core::localization::DateOrder::MonthDayYear,
+                date_separator: '/',
             })),
             tokens: RefCell::new(Tokens {
                 by_key: FxHashMap::default(),
