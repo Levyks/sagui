@@ -4,11 +4,16 @@
 //! (`DrawTextW` / `GetTextExtentPoint32W`) for text — zero software font rasterizer
 //! overhead and ultra-low RAM usage on Windows.
 
-use sagui_core::color::Color;
-use sagui_core::geometry::{Rect, Size};
-use sagui_core::render::{RenderCommand, RenderList, Renderer, TextMeasurer};
+use sagui_core::color::{Brush, Color, GradientStop, StrokeLineCap, StrokeLineJoin};
+use sagui_core::geometry::{Point, Rect, Size};
+use sagui_core::render::{
+    FillRule, PathGeometry, PathOp, RenderCommand, RenderList, Renderer, TextMeasurer,
+};
 use sagui_core::style::{FontFamily, FontSpec, FontWeight};
-use tiny_gdi::{GdiCanvas, GdiTextMeasurer as NativeTextMeasurer, RectF, Rgba};
+use tiny_gdi::{
+    GdiCanvas, GdiTextMeasurer as NativeTextMeasurer, LineCap, LineJoin, Paint, PathSeg, RectF,
+    Rgba, Shape, Stroke,
+};
 
 #[inline]
 fn to_rgba(c: Color) -> Rgba {
@@ -159,6 +164,151 @@ impl GdiRenderer {
     }
 }
 
+/// Hands `brush` to `draw` as the canvas takes it.
+fn with_paint(brush: &Brush, draw: impl FnOnce(&Paint<'_>)) {
+    let convert = |stops: &[GradientStop]| -> Vec<(f32, Rgba)> {
+        stops.iter().map(|s| (s.offset, to_rgba(s.color))).collect()
+    };
+    let at = |p: Point| (p.x as f32, p.y as f32);
+    match brush {
+        Brush::Solid(color) => draw(&Paint::Solid(to_rgba(*color))),
+        Brush::LinearGradient(g) => draw(&Paint::Linear {
+            from: at(g.start),
+            to: at(g.end),
+            stops: &convert(&g.stops),
+        }),
+        Brush::RadialGradient(g) => draw(&Paint::Radial {
+            center: at(g.center),
+            radius: g.radius as f32,
+            stops: &convert(&g.stops),
+        }),
+    }
+}
+
+/// A rectangle which the canvas cannot take with a plain color.
+fn fill_rect(canvas: &mut GdiCanvas, rect: Rect, radius: f64, brush: &Brush) {
+    let shape = Shape::Rect {
+        rect: to_rect_f(rect),
+        radius: radius as f32,
+    };
+    with_paint(brush, |paint| canvas.fill_shape(&shape, paint));
+}
+
+/// The same, for a border of `width` inside `rect`.
+fn stroke_rect(canvas: &mut GdiCanvas, rect: Rect, radius: f64, brush: &Brush, width: f64) {
+    let shape = Shape::Rect {
+        rect: to_rect_f(rect.inset(-width * 0.5)),
+        radius: (radius - width * 0.5).max(0.0) as f32,
+    };
+    let stroke = Stroke {
+        width: width as f32,
+        cap: LineCap::Flat,
+        join: LineJoin::Miter,
+        dashes: &[],
+    };
+    with_paint(brush, |paint| canvas.stroke_shape(&shape, paint, &stroke));
+}
+
+/// `path` with every contour begun by a `Move`, without points which are not
+/// finite. With `dots`, a contour of a single point gets a tiny line, so that
+/// round caps show it.
+///
+/// GDI+ begins the dashes of a closed figure some way along it, so with
+/// `dashed`, half the stroke width, `Close` becomes a line back to the start and
+/// that far again along the first segment, which joins the dash running through.
+fn segments(path: &PathGeometry, dots: bool, dashed: Option<f32>) -> Vec<PathSeg> {
+    let mut segs = Vec::with_capacity(path.ops.len() + 1);
+    // Where a segment without a MoveTo starts: the origin, or after Close the
+    // start of the closed contour.
+    let (mut start, mut open, mut empty) = (Point::ORIGIN, false, false);
+    // The first segment of the contour.
+    let mut first = 0;
+    let dot = |segs: &mut Vec<PathSeg>, at: Point| {
+        // GDI+ drops a line with no length at all.
+        segs.push(PathSeg::Line(at.x as f32 + 0.01, at.y as f32));
+    };
+    for &op in &path.ops {
+        let (a, b, to) = match op {
+            PathOp::MoveTo(p) | PathOp::LineTo(p) => (p, p, p),
+            PathOp::QuadTo(c, p) => (c, c, p),
+            PathOp::CubicTo(c, d, p) => (c, d, p),
+            PathOp::Close => (start, start, start),
+        };
+        if !(a.is_finite() && b.is_finite() && to.is_finite()) {
+            continue;
+        }
+        if let PathOp::MoveTo(_) = op {
+            if empty && dots {
+                dot(&mut segs, start);
+            }
+            (start, open, empty) = (to, true, true);
+            segs.push(PathSeg::Move(to.x as f32, to.y as f32));
+            first = segs.len();
+            continue;
+        }
+        if op == PathOp::Close {
+            if open {
+                if empty && dots {
+                    dot(&mut segs, start);
+                }
+                let Some(overlap) = dashed else {
+                    segs.push(PathSeg::Close);
+                    (open, empty) = (false, false);
+                    continue;
+                };
+                let (x, y) = (start.x as f32, start.y as f32);
+                let next = match segs.get(first) {
+                    Some(&PathSeg::Line(x, y)) => Some((x, y)),
+                    Some(&PathSeg::Cubic(p)) => Some((p[0], p[1])),
+                    _ => None,
+                };
+                segs.push(PathSeg::Line(x, y));
+                if let Some((nx, ny)) = next {
+                    let by = overlap / (nx - x).hypot(ny - y).max(overlap);
+                    segs.push(PathSeg::Line(x + (nx - x) * by, y + (ny - y) * by));
+                }
+                (open, empty) = (false, false);
+            }
+            continue;
+        }
+        if !open {
+            segs.push(PathSeg::Move(start.x as f32, start.y as f32));
+            first = segs.len();
+            open = true;
+        }
+        empty &= a == start && b == start && to == start;
+        match op {
+            PathOp::QuadTo(..) => {
+                // The same curve as a cubic, from wherever the contour is.
+                let from = match segs.last() {
+                    Some(&PathSeg::Move(x, y) | &PathSeg::Line(x, y)) => (x, y),
+                    Some(&PathSeg::Cubic(p)) => (p[4], p[5]),
+                    _ => (start.x as f32, start.y as f32),
+                };
+                let (cx, cy) = (a.x as f32, a.y as f32);
+                let (x, y) = (to.x as f32, to.y as f32);
+                let near = |from: f32, c: f32| from + (c - from) * (2.0 / 3.0);
+                segs.push(PathSeg::Cubic([
+                    near(from.0, cx),
+                    near(from.1, cy),
+                    near(x, cx),
+                    near(y, cy),
+                    x,
+                    y,
+                ]));
+            }
+            PathOp::CubicTo(..) => segs.push(PathSeg::Cubic(
+                [a.x, a.y, b.x, b.y, to.x, to.y].map(|v| v as f32),
+            )),
+            _ => segs.push(PathSeg::Line(to.x as f32, to.y as f32)),
+        }
+    }
+    if empty && dots {
+        dot(&mut segs, start);
+    }
+    segs
+}
+
 impl Renderer for GdiRenderer {
     fn begin_frame(&mut self, width: u32, height: u32, dpi_scale: f64, clear: Color) {
         self.begin_frame_dirty(width, height, dpi_scale, clear, None);
@@ -227,32 +377,86 @@ impl Renderer for GdiRenderer {
             return;
         };
         for cmd in list.commands() {
-            let lowered =
-                cmd.raster_fallback(canvas.width(), canvas.height(), f64::from(self.dpi_scale));
-            let cmd = lowered.as_ref().unwrap_or(cmd);
             match cmd {
-                RenderCommand::FillRect { rect, brush } => {
-                    let color = brush.primary_color();
-                    canvas.fill_rect(to_rect_f(*rect), to_rgba(color));
+                RenderCommand::FillRect {
+                    rect,
+                    brush: Brush::Solid(color),
+                } => {
+                    canvas.fill_rect(to_rect_f(*rect), to_rgba(*color));
                 }
-                RenderCommand::FillRoundedRect { rect, brush } => {
-                    let color = brush.primary_color();
+                RenderCommand::FillRoundedRect {
+                    rect,
+                    brush: Brush::Solid(color),
+                } => {
                     let radius = rect.radii().top_left as f32;
-                    canvas.fill_rounded_rect(to_rect_f(rect.rect()), radius, to_rgba(color));
+                    canvas.fill_rounded_rect(to_rect_f(rect.rect()), radius, to_rgba(*color));
                 }
-                RenderCommand::StrokeRect { rect, brush, width } => {
-                    let color = brush.primary_color();
-                    canvas.stroke_rect(to_rect_f(*rect), to_rgba(color), *width as f32);
+                RenderCommand::StrokeRect {
+                    rect,
+                    brush: Brush::Solid(color),
+                    width,
+                } => {
+                    canvas.stroke_rect(to_rect_f(*rect), to_rgba(*color), *width as f32);
                 }
-                RenderCommand::StrokeRoundedRect { rect, brush, width } => {
-                    let color = brush.primary_color();
+                RenderCommand::StrokeRoundedRect {
+                    rect,
+                    brush: Brush::Solid(color),
+                    width,
+                } => {
                     let radius = rect.radii().top_left as f32;
                     canvas.stroke_rounded_rect(
                         to_rect_f(rect.rect()),
                         radius,
-                        to_rgba(color),
+                        to_rgba(*color),
                         *width as f32,
                     );
+                }
+                RenderCommand::FillRect { rect, brush } => {
+                    fill_rect(canvas, *rect, 0.0, brush);
+                }
+                RenderCommand::FillRoundedRect { rect, brush } => {
+                    fill_rect(canvas, rect.rect(), rect.radii().top_left, brush);
+                }
+                RenderCommand::StrokeRect { rect, brush, width } => {
+                    stroke_rect(canvas, *rect, 0.0, brush, *width);
+                }
+                RenderCommand::StrokeRoundedRect { rect, brush, width } => {
+                    stroke_rect(canvas, rect.rect(), rect.radii().top_left, brush, *width);
+                }
+                RenderCommand::FillPath { path, brush } => {
+                    let segs = segments(path, false, None);
+                    let shape = Shape::Path {
+                        segs: &segs,
+                        even_odd: path.fill_rule == FillRule::EvenOdd,
+                    };
+                    with_paint(brush, |paint| canvas.fill_shape(&shape, paint));
+                }
+                RenderCommand::StrokePath { path, brush, style } => {
+                    let segs = segments(
+                        path,
+                        style.cap == StrokeLineCap::Round,
+                        (!style.dash_pattern.is_empty()).then_some(style.width as f32 * 0.5),
+                    );
+                    let shape = Shape::Path {
+                        segs: &segs,
+                        even_odd: false,
+                    };
+                    let dashes: Vec<f32> = style.dash_pattern.iter().map(|d| *d as f32).collect();
+                    let stroke = Stroke {
+                        width: style.width as f32,
+                        cap: match style.cap {
+                            StrokeLineCap::Flat => LineCap::Flat,
+                            StrokeLineCap::Round => LineCap::Round,
+                            StrokeLineCap::Square => LineCap::Square,
+                        },
+                        join: match style.join {
+                            StrokeLineJoin::Miter => LineJoin::Miter,
+                            StrokeLineJoin::Round => LineJoin::Round,
+                            StrokeLineJoin::Bevel => LineJoin::Bevel,
+                        },
+                        dashes: &dashes,
+                    };
+                    with_paint(brush, |paint| canvas.stroke_shape(&shape, paint, &stroke));
                 }
                 RenderCommand::DrawLine {
                     p0,
@@ -294,9 +498,6 @@ impl Renderer for GdiRenderer {
                         to_rgba(*color),
                         *width as f32,
                     );
-                }
-                RenderCommand::FillPath { .. } | RenderCommand::StrokePath { .. } => {
-                    unreachable!("vector fallback must lower path commands")
                 }
                 RenderCommand::DrawImage { rect, image } => {
                     canvas.draw_image_rgba(
@@ -359,7 +560,7 @@ impl Renderer for GdiRenderer {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
-    use sagui_core::geometry::{Point, RoundedRect};
+    use sagui_core::geometry::RoundedRect;
 
     /// Rightmost device-pixel column with ink after painting `text` at `dpi`.
     #[cfg(windows)]

@@ -7,6 +7,7 @@
 
 use std::fmt;
 
+mod shape;
 #[cfg(not(windows))]
 mod stub;
 #[cfg(windows)]
@@ -16,6 +17,8 @@ mod win32;
 pub use stub::{GdiCanvas, GdiTextMeasurer};
 #[cfg(windows)]
 pub use win32::{GdiCanvas, GdiTextMeasurer, Win32Hdc, Win32Hwnd};
+
+pub use shape::{LineCap, LineJoin, Paint, PathSeg, Shape, Stroke};
 
 /// Straight-alpha RGBA color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
