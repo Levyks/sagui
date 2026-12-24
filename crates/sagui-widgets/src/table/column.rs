@@ -351,7 +351,9 @@ impl<T: 'static> Column<T> {
     }
 
     /// Where the header and the cells sit. Numbers default to `End`, check
-    /// boxes to `Center`, the rest to `Start`.
+    /// boxes to `Center`, the rest to `Start`. With `Start`, `Center` and `End` a
+    /// view in a cell is as wide as its content, except one that fills the width
+    /// by nature, such as a text field. `Stretch` gives any view the whole cell.
     pub fn align(mut self, align: Alignment) -> Self {
         self.spec.align = align;
         self

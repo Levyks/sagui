@@ -359,6 +359,7 @@ pub mod viewbox;
 pub mod window_drag;
 pub mod wrap;
 
+pub use badge::BadgeTone;
 pub use badge::{Badge, badge, count_pill};
 pub use border::{Border, border, card};
 pub use breadcrumbs::{Breadcrumbs, Crumb, breadcrumbs, crumb};
