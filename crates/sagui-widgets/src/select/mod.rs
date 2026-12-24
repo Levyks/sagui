@@ -296,6 +296,19 @@ fn build_pane<T: 'static, K: Clone + Eq + Hash + 'static>(
     data.description = config.description.clone();
     data.query = Some(link.query);
     data.mark = config.mark;
+    // It opens at what is chosen, unless opened by typing a search.
+    let (first, search) = reactive::untracked(|| {
+        (
+            shared.mirror.with(|keys| keys.first().cloned()),
+            !link.query.with(String::is_empty),
+        )
+    });
+    if search {
+        // Seen already, so that the highlight stays on the first match.
+        data.followed = first;
+    } else {
+        data.cursor = first;
+    }
     data.view = config.option.clone().map(|option| {
         let (mirror, query) = (shared.mirror, link.query);
         Rc::new(move |row, key: &K| {

@@ -675,3 +675,68 @@ fn a_failed_view_of_your_own_can_retry_without_closing_the_dropdown() {
     ui.run_tasks();
     assert_eq!(options(&mut ui), ["4"]);
 }
+
+/// The option Enter would take.
+fn highlighted(ui: &mut TestApp) -> String {
+    let field = ui.by_role(Role::ComboBox).resolve().id;
+    let tree = ui.accessibility_tree();
+    let active = tree
+        .nodes
+        .iter()
+        .find(|(id, _)| *id == field)
+        .and_then(|(_, node)| node.active_descendant())
+        .expect("an active descendant");
+    ui.semantics()
+        .into_iter()
+        .find(|node| node.id == active)
+        .expect("shown")
+        .name()
+        .to_owned()
+}
+
+fn numbers() -> RwSignal<Vec<String>> {
+    signal((0..200).map(|n| format!("Item {n}")).collect())
+}
+
+#[test]
+fn it_opens_at_the_chosen_item_and_a_search_at_the_first_match() {
+    let value = signal(Some("Item 150".to_owned()));
+    let mut ui = TestApp::builder().size(320, 480).mount(|| {
+        col![
+            select_of(numbers())
+                .field_label("One")
+                .search()
+                .selected(value)
+        ]
+    });
+    ui.press_key(Key::Tab, NONE);
+    ui.press_key(Key::Down, NONE);
+    assert_eq!(highlighted(&mut ui), "Item 150");
+    ui.by_role(Role::ListBoxOption)
+        .name("Item 150")
+        .expect_visible();
+    ui.press_key(Key::Escape, NONE);
+
+    // Typing on the closed field searches: the first match, not the choice.
+    ui.type_text("Item 15");
+    assert_eq!(highlighted(&mut ui), "Item 15");
+}
+
+#[test]
+fn several_open_at_the_first_chosen() {
+    let values = signal(vec!["Item 120".to_owned(), "Item 4".to_owned()]);
+    let mut ui = TestApp::builder().size(320, 480).mount(|| {
+        col![
+            select_of(numbers())
+                .field_label("Many")
+                .selected_many(values)
+                .select_all()
+        ]
+    });
+    ui.press_key(Key::Tab, NONE);
+    ui.press_key(Key::Down, NONE);
+    assert_eq!(highlighted(&mut ui), "Item 120");
+    ui.by_role(Role::ListBoxOption)
+        .name("Item 120")
+        .expect_visible();
+}
