@@ -7,6 +7,8 @@ mod input;
 mod layout;
 mod native;
 mod overlay;
+mod press;
+pub(crate) use press::Press;
 mod paint;
 mod tooltip;
 pub(crate) use drag::DragProps;
@@ -518,6 +520,32 @@ struct FocusPlace {
     path: Vec<usize>,
 }
 
+/// See [`Widget::text_input_state`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextInputState<'a> {
+    pub text: &'a str,
+    /// Anchor and caret, in bytes of `text`.
+    pub selection: (usize, usize),
+}
+
+/// The kind of text a field takes. See [`Widget::text_input_kind`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TextInputKind {
+    /// Anything, on one line.
+    #[default]
+    Text,
+    /// Not to be shown, suggested or remembered by the keyboard, also while the
+    /// field itself shows it.
+    Password,
+    /// A number that can have a decimal separator and never a minus sign.
+    Decimal,
+    /// Several lines.
+    Multiline,
+    /// Several lines of code: no autocorrection and no capital at the start.
+    Code,
+}
+
 /// Core retained widget trait implemented by panels and controls.
 pub trait Widget: 'static {
     /// Refreshes widget-owned text and locale-sensitive state. Called on insertion and on
@@ -806,6 +834,20 @@ pub trait Widget: 'static {
         None
     }
 
+    /// What the focused field takes, so that an on-screen keyboard can suit it. Only
+    /// asked while [`ime_cursor_area`](Self::ime_cursor_area) answers.
+    fn text_input_kind(&self) -> TextInputKind {
+        TextInputKind::Text
+    }
+
+    /// The text of the focused field and its selection, so that an on-screen keyboard
+    /// can correct, suggest and delete in it. Answering it means handling
+    /// [`Event::ReplaceText`]. `None`, the default, leaves the keyboard only typing
+    /// and deleting, which is right for passwords and read-only text.
+    fn text_input_state(&self) -> Option<TextInputState<'_>> {
+        None
+    }
+
     /// Advances any widget-local animations to `now`.
     /// Returns `(visual_changed, still_active)`.
     fn tick(&mut self, _now: web_time::Duration) -> (bool, bool) {
@@ -943,6 +985,8 @@ pub struct UiTree {
     /// A key press is being routed, so focus moved now is keyboard focus.
     in_key_event: bool,
     viewport: Size,
+    /// See [`UiTree::event_used`].
+    event_used: bool,
     signal_subs: FxHashMap<SignalId, SmallVec<[SignalSubscriber; 4]>>,
     hovered: Option<NodeId>,
     tooltips: tooltip::TooltipDriver,
@@ -951,6 +995,8 @@ pub struct UiTree {
     /// The last Tab went backwards.
     tab_back: bool,
     pressed: Option<NodeId>,
+    /// The last button pressed, until it is released.
+    press: Option<press::Press>,
     /// Where the pointer was last seen.
     pointer: Point,
     /// The last [`Event::PointerMove`] was where the pointer already was.
@@ -961,7 +1007,7 @@ pub struct UiTree {
     drop_allowed: Option<crate::event::DragDropEffects>,
     keep_pointer: bool,
     /// Where a finger rests and since when its long press is due.
-    long_press: Option<(Point, Option<web_time::Duration>)>,
+    long_press: Option<(press::Press, Option<web_time::Duration>)>,
     /// The node files hovering over the window would go to.
     file_target: Option<NodeId>,
     /// Set once something asks for drag and drop.
@@ -1149,12 +1195,14 @@ impl UiTree {
             queued_popups: Vec::new(),
             in_key_event: false,
             viewport: Size::ZERO,
+            event_used: false,
             signal_subs: FxHashMap::default(),
             hovered: None,
             tooltips: Default::default(),
             native: None,
             tab_back: false,
             pressed: None,
+            press: None,
             pointer: Point::ORIGIN,
             pointer_rested: false,
             drag: None,
@@ -1510,6 +1558,23 @@ impl UiTree {
     pub fn ime_cursor_area(&self) -> Option<Rect> {
         let node = self.nodes.get(self.focused?)?;
         node.widget.as_ref()?.ime_cursor_area(node.bounds)
+    }
+
+    /// The text and selection of the focused field (see [`Widget::text_input_state`]).
+    pub fn text_input_state(&self) -> Option<TextInputState<'_>> {
+        self.nodes
+            .get(self.focused?)?
+            .widget
+            .as_ref()?
+            .text_input_state()
+    }
+
+    /// What the focused text widget takes (see [`Widget::text_input_kind`]),
+    /// [`TextInputKind::Text`] when there is none.
+    pub fn text_input_kind(&self) -> TextInputKind {
+        self.focused
+            .and_then(|id| self.nodes.get(id)?.widget.as_ref())
+            .map_or(TextInputKind::Text, |widget| widget.text_input_kind())
     }
 
     pub fn set_redact_secrets(&mut self, enabled: bool) {
@@ -1986,6 +2051,7 @@ impl UiTree {
     }
 
     fn cancel_pointer_capture(&mut self) {
+        self.press = None;
         if let Some(id) = self.pressed.take() {
             if let Some(node) = self.nodes.get_mut(id) {
                 node.flags.remove(NodeFlags::PRESSED);

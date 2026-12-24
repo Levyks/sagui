@@ -5,6 +5,7 @@
 
 use crate::text_edit::SingleLineEditor;
 use rustc_hash::FxHashSet;
+use sagui_core::tree::TextInputState;
 use sagui_core::{
     event::{Event, Propagation},
     geometry::{Insets, Rect},
@@ -18,6 +19,7 @@ use std::time::Duration;
 /// The text editor inside a searching field.
 pub(crate) trait Editor {
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>);
+    fn input_state(&self) -> Option<TextInputState<'_>>;
     fn layout(&mut self, cx: &mut TreeLayoutCx<'_>, rect: Rect);
     fn event(
         &mut self,
@@ -34,6 +36,10 @@ pub(crate) trait Editor {
 struct Line(SingleLineEditor);
 
 impl Editor for Line {
+    fn input_state(&self) -> Option<TextInputState<'_>> {
+        self.0.input_state()
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         self.0.update_reactive()
     }
