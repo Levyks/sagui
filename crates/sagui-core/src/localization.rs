@@ -118,6 +118,8 @@ pub enum Message {
     ToggleNavigation,
     /// Names the way back to the page before.
     Back,
+    /// Names what loads the content again.
+    Refresh,
     /// Names the command palette for screen readers.
     CommandPalette,
     /// The hint in the search box of the command palette.
@@ -156,7 +158,7 @@ pub enum Message {
 }
 
 impl Message {
-    pub const ALL: [Self; 86] = [
+    pub const ALL: [Self; 87] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -221,6 +223,7 @@ impl Message {
         Self::KeyPageDown,
         Self::ToggleNavigation,
         Self::Back,
+        Self::Refresh,
         Self::CommandPalette,
         Self::SearchCommands,
         Self::NoCommands,
@@ -304,6 +307,7 @@ impl Message {
             Self::KeyPageDown => Some("PgDn"),
             Self::ToggleNavigation => Some("Toggle navigation"),
             Self::Back => Some("Back"),
+            Self::Refresh => Some("Refresh"),
             Self::CommandPalette => Some("Command palette"),
             Self::SearchCommands => Some("Search commands"),
             Self::NoCommands => Some("No matching commands"),
@@ -634,6 +638,7 @@ pub mod packs {
                 (RangeMaximum, "Maximum"),
                 (ToggleNavigation, "Toggle navigation"),
                 (Back, "Back"),
+                (Refresh, "Refresh"),
                 (SplitterName, "Resize"),
                 (MoveUp, "Move up"),
                 (MoveDown, "Move down"),
@@ -777,6 +782,7 @@ pub mod packs {
                 (RangeMaximum, "Máximo"),
                 (ToggleNavigation, "Alternar navegação"),
                 (Back, "Voltar"),
+                (Refresh, "Atualizar"),
                 (SplitterName, "Redimensionar"),
                 (MoveUp, "Mover para cima"),
                 (MoveDown, "Mover para baixo"),
@@ -927,6 +933,7 @@ pub mod packs {
                 (RangeMaximum, "Máximo"),
                 (ToggleNavigation, "Mostrar u ocultar navegación"),
                 (Back, "Atrás"),
+                (Refresh, "Actualizar"),
                 (SplitterName, "Cambiar tamaño"),
                 (MoveUp, "Subir"),
                 (MoveDown, "Bajar"),
@@ -1062,6 +1069,7 @@ pub mod packs {
                 (RangeMaximum, "最大值"),
                 (ToggleNavigation, "切换导航"),
                 (Back, "返回"),
+                (Refresh, "刷新"),
                 (SplitterName, "调整大小"),
                 (MoveUp, "上移"),
                 (MoveDown, "下移"),
@@ -1210,6 +1218,7 @@ pub mod packs {
                 (RangeMaximum, "Maximum"),
                 (ToggleNavigation, "Navigation ein- oder ausblenden"),
                 (Back, "Zurück"),
+                (Refresh, "Aktualisieren"),
                 (SplitterName, "Größe ändern"),
                 (MoveUp, "Nach oben"),
                 (MoveDown, "Nach unten"),
@@ -1364,6 +1373,7 @@ pub mod packs {
                 (RangeMaximum, "Maximum"),
                 (ToggleNavigation, "Afficher ou masquer la navigation"),
                 (Back, "Retour"),
+                (Refresh, "Actualiser"),
                 (SplitterName, "Redimensionner"),
                 (MoveUp, "Monter"),
                 (MoveDown, "Descendre"),
@@ -1502,6 +1512,7 @@ pub mod packs {
                 (RangeMaximum, "最大値"),
                 (ToggleNavigation, "ナビゲーションの切り替え"),
                 (Back, "戻る"),
+                (Refresh, "更新"),
                 (SplitterName, "サイズ変更"),
                 (MoveUp, "上へ移動"),
                 (MoveDown, "下へ移動"),

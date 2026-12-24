@@ -465,7 +465,10 @@ impl Widget for Surface {
         crate::chrome::floating(cx, rect);
         let grip = Point::new(bounds.center().x, bounds.y0 + GRIP * 0.6);
         let grip = Rect::from_center_size(grip, (36.0, 4.0));
-        cx.fill_rounded_rect(crate::chrome::rounded(grip, 2.0), theme.colors.track);
+        cx.fill_rounded_rect(
+            crate::chrome::rounded(grip, grip.height() as f32 * 0.5),
+            theme.colors.track,
+        );
     }
 
     #[cfg(feature = "a11y")]

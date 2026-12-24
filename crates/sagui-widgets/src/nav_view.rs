@@ -515,7 +515,10 @@ impl NavigationViewWidget {
             // The chosen one's icon sits on a pill.
             if selected {
                 let pill = square.inflate(14.0, 3.0);
-                cx.fill_rounded_rect(chrome::rounded(pill, 100.0), c.selection);
+                cx.fill_rounded_rect(
+                    chrome::rounded(pill, pill.height() as f32 * 0.5),
+                    c.selection,
+                );
             }
             let title = if is_more {
                 crate::icons::draw_hamburger(cx, square.x0, middle.y, look.icon, ink);
@@ -551,7 +554,7 @@ impl NavigationViewWidget {
                 let (w, h) = (self.badge_widths[i], look.icon * 0.85);
                 let left = middle.x + look.icon * 0.35;
                 let pill = Rect::new(left, square.y0 - 4.0, left + w, square.y0 - 4.0 + h);
-                cx.fill_rounded_rect(chrome::rounded(pill, 100.0), c.pill);
+                cx.fill_rounded_rect(chrome::rounded(pill, pill.height() as f32 * 0.5), c.pill);
                 let x = pill.x0 + look.space * 2.0;
                 let y = pill.center().y;
                 chrome::text(cx, self.badges[i].clone(), x, y, style, c.on_pill);

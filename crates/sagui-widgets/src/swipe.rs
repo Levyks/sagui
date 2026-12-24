@@ -2,23 +2,25 @@
 
 use crate::chrome;
 use crate::label::{IntoTextSource, TextSource};
-use crate::menu::{IntoItemIcon, ItemIcon};
+use crate::menu::{IntoItemIcon, ItemIcon, MenuItem, popup_menu};
 use rustc_hash::FxHashSet;
 use sagui_core::animation::Transition;
-use sagui_core::event::{Event, MouseButton, Propagation};
+use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Rect, Size, Vec2};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive;
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{ChildClip, Cx, Haptic, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 /// One action of [`swipe_actions`].
 pub struct SwipeAction {
     title: TextSource,
     icon: Option<ItemIcon>,
     danger: bool,
-    run: Box<dyn FnMut()>,
+    run: Rc<RefCell<dyn FnMut()>>,
 }
 
 /// An action named `title`.
@@ -27,7 +29,7 @@ pub fn swipe_action(title: impl IntoTextSource, run: impl FnMut() + 'static) -> 
         title: title.into_text_source(),
         icon: None,
         danger: false,
-        run: Box::new(run),
+        run: Rc::new(RefCell::new(run)),
     }
 }
 
@@ -48,8 +50,8 @@ impl SwipeAction {
 /// Uncovers actions beside `view`, usually a row of a list, when a finger swipes it.
 /// Swiping most of the way runs the outermost one at once.
 ///
-/// Screen readers get the actions as buttons. A mouse cannot swipe: offer them another way
-/// too, such as in a context menu.
+/// The same actions are in a menu that the right mouse button opens, or the menu key and
+/// Shift+F10 where something in the view has the focus. Screen readers get them as buttons.
 ///
 /// ```
 /// use sagui_widgets::{label, swipe_action, swipe_actions};
@@ -197,10 +199,24 @@ impl Swipe {
         cx.request_layout();
     }
 
+    /// For those who do not swipe.
+    fn open_menu(&self, cx: &mut Cx<'_>, at: sagui_core::geometry::Point) {
+        let items = self
+            .actions
+            .iter()
+            .zip(&self.titles)
+            .map(|(action, title)| {
+                let run = action.run.clone();
+                MenuItem::action(title.clone(), move |_| (run.borrow_mut())())
+            });
+        let menu = popup_menu(items.collect::<Vec<_>>());
+        cx.popup(menu).anchor(at).gap(0.0).open();
+    }
+
     fn run(&mut self, cx: &mut Cx<'_>, i: usize) {
         self.far = false;
         self.go(cx, 0.0);
-        (self.actions[i].run)();
+        (self.actions[i].run.borrow_mut())();
     }
 }
 
@@ -358,6 +374,22 @@ impl Widget for Swipe {
                     0.0
                 };
                 self.go(cx, to);
+                Propagation::Stop
+            }
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Right,
+                ..
+            } => {
+                self.open_menu(cx, pos);
+                Propagation::Stop
+            }
+            Event::KeyDown { key, modifiers }
+                if key == Key::ContextMenu && modifiers.is_empty()
+                    || key == Key::F(10) && modifiers == Modifiers::SHIFT =>
+            {
+                let below = Vec2::new(bounds.width() * 0.5, bounds.height());
+                self.open_menu(cx, bounds.origin() + below);
                 Propagation::Stop
             }
             Event::PointerDown {

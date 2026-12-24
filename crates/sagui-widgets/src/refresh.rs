@@ -2,9 +2,10 @@
 
 use rustc_hash::FxHashSet;
 use sagui_core::animation::Transition;
-use sagui_core::event::{Event, Propagation};
+use sagui_core::event::{Event, Key, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
+use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{ChildClip, Cx, Haptic, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
@@ -20,8 +21,8 @@ const RADIUS: f64 = 18.0;
 /// Runs `refresh` when a finger pulls the content of `view` down past its start and
 /// lets go. `busy` says that loading is under way: the mark turns until it is `false`.
 ///
-/// `view` is usually something that scrolls, such as a list. A mouse cannot do this, and
-/// neither can a screen reader: offer a button as well.
+/// `view` is usually something that scrolls, such as a list. F5 does the same where
+/// something in it has the focus, and screen readers get a button.
 ///
 /// ```
 /// use sagui_core::reactive::signal;
@@ -70,6 +71,7 @@ impl<V: View> View for PullToRefresh<V> {
                 held: false,
                 turn: 0.0,
                 place: Default::default(),
+                name: String::new(),
             },
             smallvec![child],
         );
@@ -86,6 +88,8 @@ struct Refresh {
     held: bool,
     turn: f64,
     place: Transition,
+    #[cfg_attr(not(feature = "a11y"), allow(dead_code))]
+    name: String,
 }
 
 impl Refresh {
@@ -101,6 +105,10 @@ impl Refresh {
 impl Widget for Refresh {
     fn hit_test_visible(&self) -> bool {
         false
+    }
+
+    fn localization_changed(&mut self, localization: &Localization) {
+        self.name = localization.message(Message::Refresh).to_string();
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
@@ -212,7 +220,35 @@ impl Widget for Refresh {
                 cx.request_paint();
                 Propagation::Stop
             }
+            Event::KeyDown {
+                key: Key::F(5),
+                modifiers,
+            } if modifiers.is_empty() && !self.busy => {
+                (self.refresh)();
+                Propagation::Stop
+            }
             _ => Propagation::Continue,
+        }
+    }
+
+    #[cfg(feature = "a11y")]
+    fn semantic_children(&self, bounds: Rect) -> Vec<sagui_core::tree::SemanticChild> {
+        use sagui_core::accesskit::{Action, Node, Role};
+        let mut node = Node::new(Role::Button);
+        node.set_label(self.name.clone());
+        if self.busy {
+            node.set_busy();
+        } else {
+            node.add_action(Action::Click);
+        }
+        let place = Rect::new(bounds.x0, bounds.y0, bounds.x1, bounds.y0 + 1.0);
+        vec![sagui_core::tree::SemanticChild::new("refresh", place, node)]
+    }
+
+    #[cfg(feature = "a11y")]
+    fn on_child_action(&mut self, _: &mut Cx<'_>, _: &str, action: sagui_core::accesskit::Action) {
+        if action == sagui_core::accesskit::Action::Click && !self.busy {
+            (self.refresh)();
         }
     }
 }

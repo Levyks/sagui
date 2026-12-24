@@ -557,11 +557,21 @@ mod tests {
         let grip = Point::new(caret.x1 + 8.0, caret.y1 + 8.0);
         host.touch(TouchPhase::Started, 0, grip, ms(900));
         assert!(!host.tree.has_open_popups(), "the bar is away meanwhile");
-        host.touch(TouchPhase::Moved, 0, Point::new(grip.x + 250.0, grip.y), ms(950));
+        host.touch(
+            TouchPhase::Moved,
+            0,
+            Point::new(grip.x + 250.0, grip.y),
+            ms(950),
+        );
         let moving = host.state(ms(951));
         assert_ne!(moving.0 & State::MAGNIFY, 0);
         assert_eq!(vibrates(moving), 2);
-        host.touch(TouchPhase::Ended, 0, Point::new(grip.x + 250.0, grip.y), ms(1000));
+        host.touch(
+            TouchPhase::Ended,
+            0,
+            Point::new(grip.x + 250.0, grip.y),
+            ms(1000),
+        );
         assert!(selected(&host).ends_with("three"));
         assert!(host.tree.has_open_popups());
 

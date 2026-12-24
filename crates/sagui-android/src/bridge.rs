@@ -107,6 +107,7 @@ impl Fonts for SystemFonts {
             FontWeight::Normal => 400,
             FontWeight::Semibold => 600,
             FontWeight::Bold => 700,
+            _ => 400,
         };
         java(|env, class| {
             let family = env.new_string(family)?;
