@@ -259,7 +259,8 @@ fn horizontal_both_axes_and_fractional_scale() {
     ui.run_until_idle();
     assert_eq!(across.offset(), at(33.6, 0.));
     assert_eq!(across.max_offset(), at(400., 0.));
-    assert_eq!(both.offset(), at(300., 300.));
+    // Each bar takes 10, so the end is that much further.
+    assert_eq!(both.offset(), at(310., 310.));
 }
 
 #[test]
@@ -424,13 +425,14 @@ fn both_scrollbars_are_usable() {
             .both_axes()
             .scroll_handle(handle)
     });
-    // Each track stops short of the corner the other one uses.
+    // Each track stops short of the corner the other one uses. The content ends
+    // before the bars, so it scrolls 10 further than without them.
     ui.click_at(at(185., 94.));
     ui.run_until_idle();
-    assert_eq!(handle.offset(), at(400., 0.));
+    assert_eq!(handle.offset(), at(410., 0.));
     ui.click_at(at(194., 85.));
     ui.run_until_idle();
-    assert_eq!(handle.offset(), at(400., 300.));
+    assert_eq!(handle.offset(), at(410., 310.));
 }
 
 #[test]
