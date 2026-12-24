@@ -27,8 +27,20 @@ impl UiTree {
             self.paint_node_cached(root, list, dpi_scale, &theme, &diagnostics);
         }
         let overlay_nodes: SmallVec<[NodeId; 4]> = self.overlays.iter().map(|o| o.node).collect();
+        // The drop outline goes over everything but the drag preview.
+        let preview = self
+            .drag
+            .as_ref()
+            .and_then(|d| d.showing())
+            .and_then(|s| s.preview);
         for node_id in overlay_nodes {
+            if preview == Some(node_id) {
+                self.paint_drop_marks(list, &theme);
+            }
             self.paint_node_cached(node_id, list, dpi_scale, &theme, &diagnostics);
+        }
+        if preview.is_none() {
+            self.paint_drop_marks(list, &theme);
         }
         self.needs_paint = deferred_snapshot_write;
         self.frozen_reactive_epoch = None;

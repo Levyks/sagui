@@ -400,27 +400,79 @@ impl TestHarness {
         self.pump_frame();
     }
 
+    /// Presses at `from`, moves to `to` in a few steps and releases there. This is
+    /// also how a `draggable` view is dropped on a target.
     pub fn drag(&mut self, from: Point, to: Point) {
-        self.tree.dispatch_event(&Event::PointerMove {
-            pos: from,
-            modifiers: Modifiers::empty(),
+        self.drag_with_modifiers(from, to, Modifiers::empty());
+    }
+
+    /// [`drag`](Self::drag) with keys held, such as Ctrl to copy.
+    pub fn drag_with_modifiers(&mut self, from: Point, to: Point, modifiers: Modifiers) {
+        self.press_at(from);
+        for step in 1..=4 {
+            self.tree.dispatch_event(&Event::PointerMove {
+                pos: from.lerp(to, f64::from(step) / 4.0),
+                modifiers,
+            });
+            self.pump_frame();
+        }
+        self.tree.dispatch_event(&Event::PointerUp {
+            pos: to,
+            button: MouseButton::Left,
+            modifiers,
         });
-        self.tree.dispatch_event(&Event::PointerDown {
-            pos: from,
+        self.pump_frame();
+    }
+
+    /// Moves to `pos` and holds the left button down there, for looking at a drag
+    /// before [`release_at`](Self::release_at). Move with [`move_to`](Self::move_to).
+    pub fn press_at(&mut self, pos: Point) {
+        self.move_to(pos);
+        self.dispatch(Event::PointerDown {
+            pos,
             button: MouseButton::Left,
             click_count: 1,
             modifiers: Modifiers::empty(),
         });
-        self.tree.dispatch_event(&Event::PointerMove {
-            pos: to,
-            modifiers: Modifiers::empty(),
-        });
-        self.tree.dispatch_event(&Event::PointerUp {
-            pos: to,
+    }
+
+    /// Releases the left button at `pos`.
+    pub fn release_at(&mut self, pos: Point) {
+        self.dispatch(Event::PointerUp {
+            pos,
             button: MouseButton::Left,
             modifiers: Modifiers::empty(),
         });
-        self.pump_frame();
+    }
+
+    /// Whether something is being dragged inside the window.
+    pub fn is_dragging(&self) -> bool {
+        self.tree.is_dragging()
+    }
+
+    /// Files from another application are over `pos`.
+    pub fn hover_files<P: Into<std::path::PathBuf>>(
+        &mut self,
+        pos: Point,
+        paths: impl IntoIterator<Item = P>,
+    ) {
+        let paths = paths.into_iter().map(Into::into).collect();
+        self.dispatch(Event::FilesHovered { pos, paths });
+    }
+
+    /// Drops files at `pos`, all in one event.
+    pub fn drop_files<P: Into<std::path::PathBuf>>(
+        &mut self,
+        pos: Point,
+        paths: impl IntoIterator<Item = P>,
+    ) {
+        let paths = paths.into_iter().map(Into::into).collect();
+        self.dispatch(Event::FilesDropped { pos, paths });
+    }
+
+    /// The hovering files left the window without being dropped.
+    pub fn cancel_files(&mut self) {
+        self.dispatch(Event::DragLeave);
     }
 
     pub fn clipboard_text(&mut self) -> Option<String> {
@@ -541,6 +593,9 @@ mod control_regressions;
 
 #[cfg(all(test, feature = "a11y"))]
 mod driver_tests;
+
+#[cfg(all(test, feature = "a11y"))]
+mod drag_tests;
 
 #[cfg(all(test, feature = "a11y"))]
 mod data_tests;

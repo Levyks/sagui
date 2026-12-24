@@ -116,6 +116,9 @@ impl TouchGesture {
                 start: pos,
                 stopped_fling,
             };
+            if !stopped_fling {
+                tree.arm_long_press(pos);
+            }
             return;
         }
         if active != Some(finger) {
@@ -133,7 +136,9 @@ impl TouchGesture {
 
     /// Drops the current gesture or momentum without clicking anything.
     pub fn cancel(&mut self, tree: &mut UiTree) {
-        if let State::Dragging { .. } = std::mem::take(&mut self.state) {
+        tree.disarm_long_press();
+        let state = std::mem::take(&mut self.state);
+        if matches!(state, State::Dragging { .. }) || tree.is_dragging() {
             tree.dispatch_event(&Event::PointerCancel);
             tree.dispatch_event(&Event::PointerLeave);
         }
@@ -167,11 +172,21 @@ impl TouchGesture {
     }
 
     fn moved(&mut self, tree: &mut UiTree, pos: Point, now: Duration, modifiers: Modifiers) {
+        if let State::Pressed { finger, start, .. } = self.state
+            && tree.is_dragging()
+        {
+            // A long press picked something up: the finger carries it from here.
+            self.state = State::Dragging {
+                finger,
+                last: start,
+            };
+        }
         if let State::Pressed { finger, start, .. } = self.state {
             let (dx, dy) = (pos.x - start.x, pos.y - start.y);
             if dx.hypot(dy) < SLOP {
                 return;
             }
+            tree.disarm_long_press();
             self.state = if tree.claims_touch_drag(start, dx, dy) {
                 press(tree, start, 1, modifiers);
                 State::Dragging {
@@ -224,6 +239,14 @@ impl TouchGesture {
     }
 
     fn released(&mut self, tree: &mut UiTree, now: Duration, modifiers: Modifiers) {
+        tree.disarm_long_press();
+        if let State::Pressed { start, .. } = self.state
+            && tree.is_dragging()
+        {
+            self.state = State::Idle;
+            release(tree, start, modifiers);
+            return;
+        }
         match std::mem::take(&mut self.state) {
             State::Pressed {
                 start,

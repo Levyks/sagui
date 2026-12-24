@@ -901,6 +901,19 @@ impl Widget for ScrollViewerWidget {
         bounds: Rect,
         _state: NodeFlags,
     ) -> Propagation {
+        // Near an edge of a drag: move toward it, leaving the bars out of the viewport.
+        let viewport = Rect::from_origin_size(bounds.origin(), self.viewport_size);
+        if let Some(next) = event.drag_scroll(viewport, self.offset, self.max_offset()) {
+            if next != self.offset {
+                self.offset = next;
+                self.link
+                    .user_scrolled(self.snapped(self.offset), self.end());
+                cx.request_paint();
+                cx.request_layout();
+            }
+            return Propagation::Stop;
+        }
+
         let tracks = self.tracks(bounds);
         for (vertical, track) in [true, false].into_iter().zip(tracks) {
             // A bar that went away still has to drop its hover and drag.
@@ -912,6 +925,9 @@ impl Widget for ScrollViewerWidget {
             };
             match bar.handle_event(event, track, scroll, content) {
                 ScrollbarOutcome::Consumed(next) => {
+                    if matches!(event, Event::PointerDown { .. }) {
+                        cx.keep_pointer();
+                    }
                     if let Some(next) = next
                         && (next - scroll).abs() > 0.01
                     {
