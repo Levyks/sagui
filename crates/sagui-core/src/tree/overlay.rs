@@ -374,6 +374,13 @@ impl<'a> Cx<'a> {
         self.popup(view).anchor(origin).gap(0.0).open()
     }
 
+    /// The render backend drawing the window, such as `"d2d"`, as
+    /// [`App::on_backend`](crate::app::App::on_backend) reports it. `None`
+    /// outside a real event.
+    pub fn backend_name(&self) -> Option<&'static str> {
+        self.interaction.as_ref().and_then(|cx| cx.backend_name)
+    }
+
     /// The popup the calling widget is in, or `None` in the window itself.
     pub fn current_popup(&self) -> Option<PopupHandle> {
         self.popup
@@ -474,6 +481,7 @@ pub(super) struct Interaction<'a> {
     pub(super) root: Option<NodeId>,
     pub(super) overlays: &'a [Overlay],
     pub(super) raised: &'a [NodeId],
+    pub(super) backend_name: Option<&'static str>,
 }
 
 impl Interaction<'_> {
@@ -545,6 +553,7 @@ impl UiTree {
             overlays: &self.overlays,
             raised: &self.raised,
             pointer_rested: self.pointer_rested,
+            backend_name: self.backend_name,
         }
     }
 
@@ -1444,6 +1453,7 @@ impl UiTree {
                 overlays: &self.overlays,
                 raised: &self.raised,
                 pointer_rested: self.pointer_rested,
+                backend_name: self.backend_name,
             }),
             needs_layout: &mut requested_layout,
             needs_paint: &mut requested_paint,
