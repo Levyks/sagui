@@ -380,6 +380,8 @@ mod win32 {
                 return;
             };
             for cmd in list.commands() {
+                let lowered = cmd.raster_fallback(self.width, self.height, self.dpi_scale);
+                let cmd = lowered.as_ref().unwrap_or(cmd);
                 match cmd {
                     RenderCommand::PushClip(rect) => unsafe {
                         rt.PushAxisAlignedClip(&to_d2d_rect(*rect), D2D1_ANTIALIAS_MODE_ALIASED);
@@ -520,43 +522,8 @@ mod win32 {
                             rt.DrawEllipse(&ellipse, &brush, *width as f32, None);
                         }
                     }
-                    RenderCommand::FillPath { path, brush: b } => {
-                        let color = b.primary_color();
-                        let bounds = path.bounds();
-                        if color.a > 0 && bounds.width() > 0.0 && bounds.height() > 0.0 {
-                            unsafe {
-                                brush.SetColor(&to_d2d_color(color));
-                                rt.FillRectangle(&to_d2d_rect(bounds), &brush);
-                            }
-                        }
-                    }
-                    RenderCommand::StrokePath {
-                        path,
-                        brush: b,
-                        style,
-                    } => {
-                        let color = b.primary_color();
-                        if color.a > 0 && style.width > 0.0 {
-                            let pts = path.flatten_points();
-                            unsafe {
-                                brush.SetColor(&to_d2d_color(color));
-                                for seg in pts.windows(2) {
-                                    rt.DrawLine(
-                                        D2D_POINT_2F {
-                                            x: seg[0].x as f32,
-                                            y: seg[0].y as f32,
-                                        },
-                                        D2D_POINT_2F {
-                                            x: seg[1].x as f32,
-                                            y: seg[1].y as f32,
-                                        },
-                                        &brush,
-                                        style.width as f32,
-                                        None,
-                                    );
-                                }
-                            }
-                        }
+                    RenderCommand::FillPath { .. } | RenderCommand::StrokePath { .. } => {
+                        unreachable!("vector fallback must lower path commands")
                     }
                     RenderCommand::DrawImage { rect, image } => {
                         if image.width == 0 || image.height == 0 {

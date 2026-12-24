@@ -1,4 +1,5 @@
 use crate::color::{Brush, Color, StrokeStyle};
+mod vector;
 use crate::geometry::{Point, Rect, RoundedRect, Size};
 use crate::style::{FontFamily, FontSpec, FontWeight, Theme};
 use std::sync::Arc;
@@ -807,6 +808,16 @@ impl Frame<'_> {
                     depth = depth
                         .checked_sub(1)
                         .ok_or(FrameError::Invalid("unmatched PopClip"))?
+                }
+                RenderCommand::StrokePath { style, .. }
+                    if !style.width.is_finite()
+                        || style.width < 0.0
+                        || style
+                            .dash_pattern
+                            .iter()
+                            .any(|d| !d.is_finite() || *d <= 0.0) =>
+                {
+                    return Err(FrameError::Invalid("path stroke or dash pattern"));
                 }
                 RenderCommand::DrawImage { image, .. } if image.pixels().is_none() => {
                     return Err(FrameError::Invalid("truncated RGBA image"));

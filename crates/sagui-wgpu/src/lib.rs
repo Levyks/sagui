@@ -724,7 +724,7 @@ impl WgpuRenderer {
             .pixels()
             .ok_or(FrameError::Invalid("RGBA length"))?
             .to_vec();
-        for pixel in pixels.chunks_exact_mut(4) {
+        for pixel in pixels.as_chunks_mut::<4>().0 {
             let alpha = pixel[3] as u16;
             for c in &mut pixel[..3] {
                 *c = (((*c as u16) * alpha + 127) / 255) as u8;
@@ -858,6 +858,8 @@ impl WgpuRenderer {
 
         let s = dpi_scale as f32;
         for cmd in list.commands() {
+            let lowered = cmd.raster_fallback(width, height, dpi_scale);
+            let cmd = lowered.as_ref().unwrap_or(cmd);
             match cmd {
                 RenderCommand::PushClip(rect) => {
                     let next = match self.clip_stack.last().copied() {
@@ -1049,52 +1051,8 @@ impl WgpuRenderer {
                         sc,
                     );
                 }
-                RenderCommand::FillPath { path, brush } => {
-                    let color = brush.primary_color();
-                    let b = path.bounds();
-                    if color.a > 0 && b.width() > 0.0 && b.height() > 0.0 {
-                        let sc = self.current_scissor(s, width, height);
-                        self.push_instance(
-                            QuadInstance {
-                                rect: [
-                                    b.x0 as f32 * s,
-                                    b.y0 as f32 * s,
-                                    b.width() as f32 * s,
-                                    b.height() as f32 * s,
-                                ],
-                                uv: [0.0; 4],
-                                color: Self::color_f32(color),
-                                params: [0.0, 0.0, 0.0, 0.0],
-                            },
-                            sc,
-                        );
-                    }
-                }
-                RenderCommand::StrokePath { path, brush, style } => {
-                    let color = brush.primary_color();
-                    if color.a > 0 && style.width > 0.0 {
-                        let pts = path.flatten_points();
-                        let px_w = (style.width as f32 * s).max(1.0);
-                        let sc = self.current_scissor(s, width, height);
-                        for seg in pts.windows(2) {
-                            let (x0, y0) = (seg[0].x as f32 * s, seg[0].y as f32 * s);
-                            let (x1, y1) = (seg[1].x as f32 * s, seg[1].y as f32 * s);
-                            let pad = px_w + 2.0;
-                            let min_x = x0.min(x1) - pad;
-                            let min_y = y0.min(y1) - pad;
-                            let max_x = x0.max(x1) + pad;
-                            let max_y = y0.max(y1) + pad;
-                            self.push_instance(
-                                QuadInstance {
-                                    rect: [min_x, min_y, max_x - min_x, max_y - min_y],
-                                    uv: [x0 - min_x, y0 - min_y, 0.0, 0.0],
-                                    color: Self::color_f32(color),
-                                    params: [x1 - min_x, y1 - min_y, 3.0, px_w],
-                                },
-                                sc,
-                            );
-                        }
-                    }
+                RenderCommand::FillPath { .. } | RenderCommand::StrokePath { .. } => {
+                    unreachable!("vector fallback must lower path commands")
                 }
                 RenderCommand::DrawImage { rect, image } => {
                     if image.width == 0
@@ -1419,8 +1377,11 @@ mod conformance {
             gpu.render_and_present(8, 8, 1., Color::BLACK, &scene)
                 .unwrap();
             assert_eq!(gpu.readback().unwrap(), [255, 0, 0, 255].repeat(64));
-            assert_eq!(gpu.instances.len(), 1);
-            assert!(!gpu.instances.is_empty(), "missing {w}x{h} image");
+            assert_eq!(
+                gpu.instances.len(),
+                1,
+                "expected one textured quad for {w}x{h} image"
+            );
         }
     }
     #[test]
@@ -1437,7 +1398,7 @@ mod conformance {
         gpu.render_and_present(127, 65, 1., Color::BLACK, &scene)
             .unwrap();
         let reference = gpu.readback().unwrap();
-        assert!(reference.chunks_exact(4).any(|p| p[0] > 100));
+        assert!(reference.as_chunks::<4>().0.iter().any(|p| p[0] > 100));
         // A remains cached. Force the next new glyph to roll over.
         gpu.atlas.cursor_y = ATLAS_SIZE;
         scene.push(RenderCommand::DrawImage {
@@ -1462,7 +1423,9 @@ mod conformance {
         }
         assert!(
             actual
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .enumerate()
                 .any(|(i, p)| i % 127 > 50 && p[1] > 100)
         );

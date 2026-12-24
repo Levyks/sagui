@@ -223,6 +223,9 @@ impl Renderer for GdiRenderer {
             return;
         };
         for cmd in list.commands() {
+            let lowered =
+                cmd.raster_fallback(canvas.width(), canvas.height(), f64::from(self.dpi_scale));
+            let cmd = lowered.as_ref().unwrap_or(cmd);
             match cmd {
                 RenderCommand::FillRect { rect, brush } => {
                     let color = brush.primary_color();
@@ -288,26 +291,8 @@ impl Renderer for GdiRenderer {
                         *width as f32,
                     );
                 }
-                RenderCommand::FillPath { path, brush } => {
-                    let color = brush.primary_color();
-                    let b = path.bounds();
-                    if b.width() > 0.0 && b.height() > 0.0 {
-                        canvas.fill_rect(to_rect_f(b), to_rgba(color));
-                    }
-                }
-                RenderCommand::StrokePath { path, brush, style } => {
-                    let color = brush.primary_color();
-                    let pts = path.flatten_points();
-                    for seg in pts.windows(2) {
-                        canvas.draw_line(
-                            seg[0].x as f32,
-                            seg[0].y as f32,
-                            seg[1].x as f32,
-                            seg[1].y as f32,
-                            to_rgba(color),
-                            style.width as f32,
-                        );
-                    }
+                RenderCommand::FillPath { .. } | RenderCommand::StrokePath { .. } => {
+                    unreachable!("vector fallback must lower path commands")
                 }
                 RenderCommand::DrawImage { rect, image } => {
                     canvas.draw_image_rgba(
