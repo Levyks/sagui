@@ -76,29 +76,30 @@ fn typed_sort_filter_reload_and_accessible_cells() {
 #[test]
 fn typed_list_supports_range_and_multi_selection_by_identity() {
     let rows = model();
-    let selected = signal(HashSet::new());
+    let selected = signal(Vec::new());
+    let chosen = move || selected.with(|keys| keys.iter().copied().collect::<HashSet<_>>());
     let mut ui = TestApp::builder().mount(|| {
         list(rows, |r| r.id)
             .label(|r| r.name)
-            .multi_selection(selected)
+            .selected_many(selected)
     });
     let p = |ui: &mut TestApp, n: &str| ui.by_role(Role::ListBoxOption).name(n).bounds().center();
     ui.by_role(Role::ListBoxOption).name("Chair").click();
     let end = p(&mut ui, "Phone");
     ui.click_at_with_modifiers(end, Modifiers::SHIFT);
-    assert_eq!(selected.get(), HashSet::from([104, 102, 103]));
+    assert_eq!(chosen(), HashSet::from([104, 102, 103]));
     let remove = p(&mut ui, "Book");
     ui.click_at_with_modifiers(remove, Modifiers::CTRL);
-    assert_eq!(selected.get(), HashSet::from([104, 103]));
+    assert_eq!(chosen(), HashSet::from([104, 103]));
     rows.update(|items| items.reverse());
     ui.by_role(Role::ListBoxOption)
         .name("Chair")
         .expect_selected();
     rows.update(|items| items.retain(|r| r.id != 104));
     ui.pump_frame();
-    assert_eq!(selected.get(), HashSet::from([103]));
+    assert_eq!(chosen(), HashSet::from([103]));
     ui.press_key(Key::Home, Modifiers::empty());
-    assert_eq!(selected.get(), HashSet::from([103]));
+    assert_eq!(chosen(), HashSet::from([103]));
 }
 
 #[test]
@@ -131,7 +132,8 @@ fn typed_picker_opens_by_keyboard_and_selects_a_key() {
     assert_eq!(selected.get(), Some(103));
     rows.update(|r| r.clear());
     ui.pump_frame();
-    assert_eq!(selected.get(), None);
+    // A chosen key stays when its item goes (ROADMAP O04).
+    assert_eq!(selected.get(), Some(103));
 }
 
 #[test]

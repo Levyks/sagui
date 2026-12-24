@@ -108,6 +108,11 @@ name = "reactivity"
 required-features = ["winit"]
 
 [[example]]
+name = "select"
+required-features = ["winit"]
+test = true
+
+[[example]]
 name = "snapshot"
 required-features = ["sw"]
 
