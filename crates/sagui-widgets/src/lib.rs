@@ -449,3 +449,8 @@ pub use uniform_grid::{UniformGrid, uniform_grid};
 pub use viewbox::{Stretch, StretchDirection, Viewbox, viewbox};
 pub use window_drag::{WindowDragArea, window_drag_area};
 pub use wrap::{WrapPanel, wrap_panel};
+
+/// The text matching of the built-in searches, for filters of your own.
+pub mod search {
+    pub use crate::fold::{fold, matches_words};
+}

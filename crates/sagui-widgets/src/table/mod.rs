@@ -18,6 +18,7 @@ mod menu;
 mod model;
 mod picks;
 mod reorder;
+mod search;
 #[cfg(feature = "a11y")]
 mod semantics;
 mod state;
@@ -35,7 +36,7 @@ use grid::{Core, Inner, Plugin, Slots, TableWidget, Words};
 use sagui_core::{
     geometry::{Point, Rect},
     id::NodeId,
-    reactive::{Bind, Binding, signal},
+    reactive::{Bind, Binding, IntoReactive, signal},
     tree::{UiTree, View, ViewExt},
 };
 use std::{cell::Cell, collections::HashSet, hash::Hash, rc::Rc};
@@ -45,6 +46,9 @@ type RowMenuParts<T> = (model::Menu<T>, fn() -> Box<dyn Plugin>);
 type MakePicks<T, K> = Box<dyn FnOnce() -> Box<dyn picks::Picks<T, K>>>;
 type MakeEngine<T, K> = Box<dyn FnOnce() -> Engine<T, K>>;
 type Predicate<T> = Rc<dyn Fn(&T) -> bool>;
+type MakeSearch<T, K> =
+    Box<dyn FnOnce(Engine<T, K>, Vec<column::MarkedText<T>>, Marks) -> Box<dyn Plugin>>;
+type Marks = Rc<Cell<column::Marks>>;
 
 /// A keyed table of any item type. See [`table`].
 pub struct Table<T: 'static, K: 'static> {
@@ -57,6 +61,8 @@ pub struct Table<T: 'static, K: 'static> {
     /// A function pointer, so that only `.selection()` links its code.
     matching: Option<MakePicks<T, K>>,
     filter: Option<Predicate<T>>,
+    /// Only `.filter_text(..)` links the search.
+    search: Option<MakeSearch<T, K>>,
     disabled_rows: Option<Predicate<T>>,
     group: Option<Label<T>>,
     label: Option<Label<T>>,
@@ -122,6 +128,7 @@ pub fn table<T: 'static, K: Clone + Eq + Hash + 'static>(
         multi: None,
         matching: None,
         filter: None,
+        search: None,
         disabled_rows: None,
         group: None,
         label: None,
@@ -192,6 +199,20 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// tracked. A remote source is never filtered here.
     pub fn filter(mut self, predicate: impl Fn(&T) -> bool + 'static) -> Self {
         self.filter = Some(Rc::new(predicate));
+        self
+    }
+
+    /// Shows the rows that have every word of `text` in their text, computed,
+    /// number, date and [`as_text`](Column::as_text) columns, hidden ones
+    /// included, in any order, ignoring case and accents, and marks what
+    /// matched. Empty text shows everything, and [`filter`](Self::filter) still
+    /// applies. With a remote source the text is sent to the loader as
+    /// [`Query::text`](crate::Query) instead.
+    pub fn filter_text(mut self, text: impl IntoReactive<String>) -> Self {
+        let text = text.into_reactive();
+        self.search = Some(Box::new(move |engine, columns, marks| {
+            search::install(engine, columns, marks, text)
+        }));
         self
     }
 
@@ -393,7 +414,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
                     // Check boxes need somewhere to keep several rows.
                     let multi = self.multi.or_else(|| {
                         (has_check && self.single.is_none())
-                            .then(|| Selection::Set(signal(HashSet::new()).bind()))
+                            .then(|| Selection::Several(Box::new(signal(HashSet::new()).bind())))
                     });
                     Box::new(picks::Chosen::new(self.single, multi, || signal(None)))
                 }
@@ -401,6 +422,10 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
             engine.set_filter(self.filter);
             engine.set_disabled(self.disabled_rows);
             engine.set_group(self.group);
+            let searched = self
+                .search
+                .is_some()
+                .then(|| data.iter().filter_map(Data::searched).collect());
             let mut model = model::Items::new(engine.clone(), picks, data);
             model.label = self.label;
             model.name_column = name_column;
@@ -417,6 +442,10 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
                 marks.set(column::Marks::of(tree.localization()));
             }
 
+            let search = self
+                .search
+                .zip(searched)
+                .map(|(make, columns)| make(engine.clone(), columns, marks.clone()));
             let columns = specs.len();
             let mut core = Core {
                 id: Rc::new(Cell::new(NodeId::default())),
@@ -473,6 +502,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
 
             let waker = signal(0);
             let mut plugins: Vec<Box<dyn Plugin>> = Vec::new();
+            plugins.extend(search);
             if let Some(editing) = editing {
                 plugins.push(editing());
             }
