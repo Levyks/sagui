@@ -14,7 +14,7 @@ mod paint;
 mod tooltip;
 pub(crate) use drag::DragProps;
 pub use drag::DragSource;
-pub use finger::{Haptic, Overscroll};
+pub use finger::{Haptic, OnBack, Overscroll};
 pub use native::{
     NativeContent, NativeCover, NativeEvents, NativeFocus, NativeHole, NativePlacement, NativeSlot,
     NativeStatus, NativeView, native_view,

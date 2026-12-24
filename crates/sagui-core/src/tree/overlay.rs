@@ -148,6 +148,7 @@ pub struct PopupOptions {
     modal: bool,
     fill_window: bool,
     press_through: bool,
+    sheet: bool,
     tab_into: bool,
     on_close: Option<CloseHandler>,
     on_key: Option<KeyHandler>,
@@ -167,6 +168,7 @@ impl Default for PopupOptions {
             modal: false,
             fill_window: false,
             press_through: false,
+            sheet: false,
             tab_into: false,
             on_close: None,
             on_key: None,
@@ -235,6 +237,12 @@ macro_rules! option_setters {
         /// which a menu or a select wants. A modal popup underneath still keeps it.
         pub fn press_through(mut self) -> Self {
             self.options_mut().press_through = true;
+            self
+        }
+        /// On a phone ([`UiTree::is_phone`]), show it at the bottom of the window, as wide
+        /// as that, over a dimmed background, instead of at its anchor.
+        pub fn sheet_on_phone(mut self) -> Self {
+            self.options_mut().sheet = true;
             self
         }
         /// Cover the whole window and ignore the anchor's position, for content that
@@ -450,6 +458,11 @@ pub(super) struct Overlay {
 }
 
 impl Overlay {
+    /// Whether it dims the window behind it while it is a sheet.
+    pub(super) fn is_sheet(&self) -> bool {
+        self.options.sheet
+    }
+
     pub(super) fn is_passive(&self) -> bool {
         self.options.focus == PopupFocus::None
     }
@@ -1003,6 +1016,28 @@ impl UiTree {
         if overlay.options.fill_window {
             self.measure_node(node, BoxConstraints::tight(viewport));
             self.arrange_node(node, Rect::from_origin_size(Point::ORIGIN, viewport));
+            return;
+        }
+        let phone = self.is_phone();
+        let overlay = &self.overlays[index];
+        if overlay.options.sheet && phone {
+            let width = (viewport.width - 2.0 * MARGIN).max(0.0);
+            let max = Size::new(width, viewport.height * 0.7);
+            let min = Size::new(
+                if overlay.options.match_width {
+                    width
+                } else {
+                    0.0
+                },
+                0.0,
+            );
+            self.overlays[index].natural = None;
+            let size = self.measure_node(node, BoxConstraints::new(min, max));
+            let origin = Point::new(
+                (viewport.width - size.width) * 0.5,
+                viewport.height - MARGIN - size.height,
+            );
+            self.arrange_node(node, Rect::from_origin_size(origin, size));
             return;
         }
         let o = &overlay.options;

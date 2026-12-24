@@ -116,7 +116,43 @@ const HANDLE: f64 = 10.0;
 /// How near to the middle of a handle a finger takes it.
 const GRAB: f64 = 26.0;
 
+/// The view made by [`ViewExt::on_back`](super::ViewExt::on_back).
+pub struct OnBack<V> {
+    pub(super) view: V,
+    pub(super) active: crate::reactive::ReactiveProp<bool>,
+    pub(super) run: Rc<dyn Fn()>,
+}
+
+impl<V: super::View> super::View for OnBack<V> {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        let id = self.view.build(tree);
+        let (active, run) = (self.active, self.run);
+        tree.on_back(
+            id,
+            move || crate::reactive::untracked(|| active.eval()),
+            move || run(),
+        );
+        id
+    }
+}
+
+/// Narrower than this, a window worked by touch is a phone.
+const PHONE: f64 = 600.0;
+
+impl super::TreeLayoutCx<'_> {
+    /// See [`UiTree::is_phone`].
+    pub fn is_phone(&self) -> bool {
+        self.tree.is_phone()
+    }
+}
+
 impl UiTree {
+    /// Whether the window is narrow and its controls are of a size for touch: what
+    /// opens then comes from the bottom edge, where the thumb is.
+    pub fn is_phone(&self) -> bool {
+        self.theme.metrics.control_height >= 40.0 && self.viewport.width < PHONE
+    }
+
     // --- Vibration and Back ---
 
     /// The vibration asked for since the last call, for the host.

@@ -40,6 +40,10 @@ impl UiTree {
             if i == split {
                 self.paint_raised(list, dpi_scale, &theme, &diagnostics);
             }
+            if self.is_phone() && self.overlays.get(i).is_some_and(|o| o.is_sheet()) {
+                let window = Rect::from_origin_size(crate::geometry::Point::ORIGIN, self.viewport);
+                PaintCx::new(list, dpi_scale).fill_rect(window, theme.colors.scrim);
+            }
             if preview == Some(node_id) {
                 self.paint_dnd(list, &theme);
             }

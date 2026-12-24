@@ -399,7 +399,10 @@ impl DateWidget {
             content: panel,
             width: Box::new(move |theme, max| Geometry::new(theme, max, months).width()),
         };
-        cx.popup(surface).focus(PopupFocus::MoveInside).open();
+        cx.popup(surface)
+            .focus(PopupFocus::MoveInside)
+            .sheet_on_phone()
+            .open();
     }
 
     fn has_clear(&self) -> bool {

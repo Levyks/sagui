@@ -253,7 +253,7 @@ pub mod prelude {
     pub use sagui_widgets::{CheckBehavior, CheckSet, CheckState, Tree, TreeLoad, TreeRow, tree};
     pub use sagui_widgets::{Choice, OptionState, Select, select, select_of};
     pub use sagui_widgets::{CodeBox, IntoCode, code_box, syntax};
-    pub use sagui_widgets::{Dialog, dialog};
+    pub use sagui_widgets::{Dialog, bottom_sheet, dialog};
     pub use sagui_widgets::{DialogButtons, dialog_buttons};
     pub use sagui_widgets::{DropEdge, drop_edge, paint_drop_mark};
     pub use sagui_widgets::{DropZone, drop_zone};
@@ -266,8 +266,10 @@ pub mod prelude {
     pub use sagui_widgets::{IntoItemIcon, ItemIcon};
     pub use sagui_widgets::{IntoSource, Query, Remote, Reply, Sort, remote};
     pub use sagui_widgets::{List, list};
+    pub use sagui_widgets::{Pages, page_stack};
     pub use sagui_widgets::{ScrollHandle, scroll_handle};
     pub use sagui_widgets::{Skeleton, skeleton, skeleton_text};
+    pub use sagui_widgets::{SwipeAction, swipe_action, swipe_actions};
     pub use sagui_widgets::{TabDrag, TabLink, TabMove, tab_link};
     pub use sagui_widgets::{TextHandle, text_handle};
     pub use sagui_widgets::{ToastId, ToastPlacement, ToastRef, Toasts, toasts};
@@ -285,6 +287,7 @@ pub mod prelude {
         tab_item as tab, text_block as text, text_box as text_input, vstack as column,
     };
     pub use sagui_widgets::{layers as stack, spacer};
+    pub use sagui_widgets::{pull_to_refresh, zoomable};
 
     #[cfg(feature = "devtools")]
     pub use sagui_widgets::{DevToolsOverlay, dev_tools_overlay};

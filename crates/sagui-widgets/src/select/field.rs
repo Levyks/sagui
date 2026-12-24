@@ -187,10 +187,15 @@ impl SelectField {
         let open = self.open.clone();
         let gap = self.gap;
         open.open.set(true);
+        let popup = cx.popup(Pane(pane)).gap(gap).match_width();
+        // One that is typed in stays with its text, over the keyboard.
+        let popup = if self.editor.is_none() {
+            popup.sheet_on_phone()
+        } else {
+            popup
+        };
         self.handle = Some(
-            cx.popup(Pane(pane))
-                .gap(gap)
-                .match_width()
+            popup
                 .on_close(move |reason| {
                     open.open.set(false);
                     open.dismissed.set(reason == CloseReason::OutsidePress);

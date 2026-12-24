@@ -20,6 +20,8 @@ use std::time::Duration;
 
 /// How long after a letter the next one still extends the same word.
 const TYPE_AHEAD_PAUSE: Duration = Duration::from_millis(1000);
+/// How many destinations a bar along the bottom has room for.
+const BAR_PLACES: usize = 5;
 /// Names the pane button among the semantic children.
 #[cfg(feature = "a11y")]
 const TOGGLE_KEY: &str = "\u{0}toggle";
@@ -135,6 +137,8 @@ enum Room {
     Medium,
     /// Only the pane button; the pane opens over the page.
     Narrow,
+    /// The destinations are along the bottom.
+    Bar,
 }
 
 pub struct NavigationView {
@@ -144,6 +148,7 @@ pub struct NavigationView {
     pane_width: Option<f64>,
     collapsed: bool,
     display_mode: PaneDisplayMode,
+    bottom_bar: bool,
 }
 
 /// Creates a collapsible `NavigationView` bound to `selected`.
@@ -162,6 +167,7 @@ pub fn navigation_view(
         pane_width: None,
         collapsed: false,
         display_mode: PaneDisplayMode::Left,
+        bottom_bar: false,
     }
 }
 
@@ -177,6 +183,15 @@ impl NavigationView {
     /// open it with the pane button. Default: false.
     pub fn collapsed(mut self, collapsed: bool) -> Self {
         self.collapsed = collapsed;
+        self
+    }
+
+    /// Where the pane would hide behind its button for want of room, put the
+    /// destinations in a bar along the bottom instead, as phones do. With more than
+    /// five, the last place opens the pane with all of them. Use it with
+    /// [`PaneDisplayMode::Auto`], or `LeftMinimal` for a bar at any width.
+    pub fn bottom_bar(mut self) -> Self {
+        self.bottom_bar = true;
         self
     }
 
@@ -206,6 +221,12 @@ struct NavigationViewWidget {
     look: NavLook,
     collapsed: bool,
     display_mode: PaneDisplayMode,
+    bottom_bar: bool,
+    title_widths: Vec<f64>,
+    /// The Back gesture closes an open pane, through these.
+    back_closes: Rc<std::cell::Cell<bool>>,
+    went_back: RwSignal<u32>,
+    backs: u32,
     room: Room,
     /// The pane is open over the page, for want of room beside it.
     open: bool,
@@ -240,8 +261,15 @@ impl View for NavigationView {
                     let typed = typed.clone();
                     move || typed.borrow_mut().clear()
                 });
-                tree.insert_widget(
+                let back_closes = Rc::new(std::cell::Cell::new(false));
+                let went_back = reactive::signal(0u32);
+                let id = tree.insert_widget(
                     NavigationViewWidget {
+                        bottom_bar: self.bottom_bar,
+                        title_widths: Vec::new(),
+                        back_closes: back_closes.clone(),
+                        went_back,
+                        backs: 0,
                         selected: self.selected,
                         cached_selected: self.selected.get_untracked(),
                         items_source: self.items,
@@ -269,7 +297,13 @@ impl View for NavigationView {
                         forget,
                     },
                     SmallVec::new(),
-                )
+                );
+                tree.on_back(
+                    id,
+                    move || back_closes.get(),
+                    move || went_back.update(|n| *n = n.wrapping_add(1)),
+                );
+                id
             })
         };
         modifiers.apply(tree, id)
@@ -288,6 +322,8 @@ struct NavLook {
     collapsed: f64,
     pane: f64,
     inset: f64,
+    /// Height of the bar along the bottom.
+    bar: f64,
 }
 
 impl NavLook {
@@ -307,6 +343,7 @@ impl NavLook {
             collapsed: icon + (pad_x + margin) * 2.0,
             pane: control * 5.5,
             inset: f64::from(theme.container.padding),
+            bar: icon + f64::from(theme.typography.caption.line_height) + margin * 2.0 + 10.0,
         }
     }
 }
@@ -323,7 +360,7 @@ impl NavigationViewWidget {
             Room::Wide => self.full_width(),
             _ if self.open => self.full_width(),
             Room::Medium => self.look.collapsed,
-            Room::Narrow => 0.0,
+            Room::Narrow | Room::Bar => 0.0,
         }
     }
 
@@ -332,7 +369,7 @@ impl NavigationViewWidget {
         match self.room {
             Room::Wide => self.current_pane_w(),
             Room::Medium => self.look.collapsed,
-            Room::Narrow => 0.0,
+            Room::Narrow | Room::Bar => 0.0,
         }
     }
 
@@ -344,16 +381,29 @@ impl NavigationViewWidget {
         }
     }
 
+    /// Room under the page, which the bar takes.
+    fn below_page(&self) -> f64 {
+        match self.room {
+            Room::Bar => self.look.bar + self.look.inset,
+            _ => self.look.inset,
+        }
+    }
+
     /// Whether there are destinations to see.
     fn pane_is_there(&self) -> bool {
         self.room != Room::Narrow || self.open
     }
 
     fn room_for(&self, width: f64, control: f64) -> Room {
+        let narrow = if self.bottom_bar {
+            Room::Bar
+        } else {
+            Room::Narrow
+        };
         match self.display_mode {
-            PaneDisplayMode::LeftMinimal => Room::Narrow,
+            PaneDisplayMode::LeftMinimal => narrow,
             // About 1000 and 640 DIP with the usual control height.
-            PaneDisplayMode::Auto if width < control * 20.0 => Room::Narrow,
+            PaneDisplayMode::Auto if width < control * 20.0 => narrow,
             PaneDisplayMode::Auto if width < control * 31.5 => Room::Medium,
             _ => Room::Wide,
         }
@@ -380,11 +430,52 @@ impl NavigationViewWidget {
         )
     }
 
+    /// Whether the bar is what the user chooses from now.
+    fn uses_bar(&self) -> bool {
+        self.room == Room::Bar && !self.open
+    }
+
+    /// How many destinations the bar has, and whether a place for more follows.
+    fn bar_places(&self) -> (usize, bool) {
+        match self.titles.len() {
+            count if count <= BAR_PLACES => (count, false),
+            _ => (BAR_PLACES - 1, true),
+        }
+    }
+
+    fn bar_rect(&self, bounds: Rect) -> Rect {
+        let top = (bounds.y1 - self.look.bar).max(bounds.y0);
+        Rect::new(bounds.x0, top, bounds.x1, bounds.y1)
+    }
+
+    fn bar_cell(&self, bounds: Rect, place: usize) -> Rect {
+        let (count, more) = self.bar_places();
+        let bar = self.bar_rect(bounds);
+        let width = bar.width() / (count + usize::from(more)).max(1) as f64;
+        let x = bar.x0 + width * place as f64;
+        Rect::new(x, bar.y0, x + width, bar.y1)
+    }
+
     fn toggle_rect(&self, bounds: Rect) -> Rect {
+        if self.uses_bar() {
+            let (count, more) = self.bar_places();
+            return if more {
+                self.bar_cell(bounds, count)
+            } else {
+                Rect::ZERO
+            };
+        }
         self.row_rect(bounds, bounds.y0 + self.look.margin)
     }
 
     fn item_rect(&self, bounds: Rect, idx: usize) -> Rect {
+        if self.uses_bar() {
+            return if idx < self.bar_places().0 {
+                self.bar_cell(bounds, idx)
+            } else {
+                Rect::ZERO
+            };
+        }
         let first = self.toggle_rect(bounds).y1 + self.look.margin;
         self.row_rect(
             bounds,
@@ -394,6 +485,80 @@ impl NavigationViewWidget {
 }
 
 impl NavigationViewWidget {
+    fn paint_bar(&self, cx: &mut PaintCx<'_>, bounds: Rect, keyboard: bool) {
+        let theme = *cx.theme();
+        let (c, look, style) = (theme.colors, self.look, theme.typography.caption);
+        let bar = self.bar_rect(bounds);
+        cx.fill_rect(bar, c.surface);
+        let edge = [Point::new(bar.x0, bar.y0), Point::new(bar.x1, bar.y0)];
+        cx.draw_line(edge[0], edge[1], c.hairline, 1.0);
+        let (count, more) = self.bar_places();
+        for place in 0..count + usize::from(more) {
+            let cell = self.bar_cell(bounds, place);
+            let is_more = place == count;
+            let selected = if is_more {
+                self.cached_selected >= count
+            } else {
+                self.cached_selected == place
+            };
+            let ink = if !is_more && !self.enabled[place] {
+                c.disabled_text
+            } else if selected {
+                c.accent_ink
+            } else {
+                c.muted
+            };
+            let text = f64::from(style.line_height);
+            let top = cell.center().y - (look.icon + 8.0 + text) * 0.5;
+            let middle = Point::new(cell.center().x, top + 3.0 + look.icon * 0.5);
+            let square = Rect::from_center_size(middle, (look.icon, look.icon));
+            // The chosen one's icon sits on a pill.
+            if selected {
+                let pill = square.inflate(14.0, 3.0);
+                cx.fill_rounded_rect(chrome::rounded(pill, 100.0), c.selection);
+            }
+            let title = if is_more {
+                crate::icons::draw_hamburger(cx, square.x0, middle.y, look.icon, ink);
+                None
+            } else {
+                match &self.items[place].icon {
+                    Some(icon) => icon.paint(cx, square, ink),
+                    None => {
+                        let initial: String = self.titles[place].chars().take(1).collect();
+                        let style = theme.typography.label;
+                        chrome::text(cx, initial, middle.x - 4.0, middle.y, style, ink);
+                    }
+                }
+                Some(place)
+            };
+            let focused = if is_more {
+                self.active.is_none()
+            } else {
+                self.active == Some(place)
+            };
+            if keyboard && focused && !self.open {
+                chrome::focus_ring(cx, cell.inset(-4.0), theme.row.radius);
+            }
+            let Some(i) = title else { continue };
+            let width = self.title_widths[i].min(cell.width() - 4.0);
+            let line = Rect::new(cell.x0 + 2.0, cell.y0, cell.x1 - 2.0, cell.y1);
+            cx.with_clip(line, |cx| {
+                let y = top + look.icon + 8.0 + text * 0.5;
+                let x = cell.center().x - width * 0.5;
+                chrome::text(cx, self.titles[i].clone(), x, y, style, ink);
+            });
+            if !self.badges[i].is_empty() {
+                let (w, h) = (self.badge_widths[i], look.icon * 0.85);
+                let left = middle.x + look.icon * 0.35;
+                let pill = Rect::new(left, square.y0 - 4.0, left + w, square.y0 - 4.0 + h);
+                cx.fill_rounded_rect(chrome::rounded(pill, 100.0), c.pill);
+                let x = pill.x0 + look.space * 2.0;
+                let y = pill.center().y;
+                chrome::text(cx, self.badges[i].clone(), x, y, style, c.on_pill);
+            }
+        }
+    }
+
     fn select(&mut self, cx: &mut Cx<'_>, i: usize) {
         if self.enabled.get(i).copied().unwrap_or(false) && i != self.cached_selected {
             self.selected.set(i);
@@ -414,7 +579,18 @@ impl NavigationViewWidget {
     }
 
     fn key(&mut self, cx: &mut Cx<'_>, key: Key, modifiers: Modifiers) -> Propagation {
-        let count = self.titles.len();
+        // Along the bar, the arrows go sideways.
+        let (count, key) = if self.uses_bar() {
+            let key = match key {
+                Key::Left => Key::Up,
+                Key::Right => Key::Down,
+                Key::Down | Key::Up => return Propagation::Continue,
+                key => key,
+            };
+            (self.bar_places().0, key)
+        } else {
+            (self.titles.len(), key)
+        };
         let enabled = |i: &usize| self.enabled[*i];
         if key == Key::Escape && self.open {
             self.set_open(cx, false);
@@ -507,6 +683,9 @@ impl Widget for NavigationViewWidget {
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         reactive::track_reads(|| {
             let next_items = self.items_source.eval();
+            let backs = self.went_back.get();
+            let closed = backs != self.backs && std::mem::take(&mut self.open);
+            self.backs = backs;
             let old_selected_key = self
                 .items
                 .get(self.cached_selected)
@@ -517,7 +696,7 @@ impl Widget for NavigationViewWidget {
                     .iter()
                     .zip(&next_items)
                     .all(|(old, new)| old.key == new.key);
-            let mut changed = false;
+            let mut changed = closed;
             if !same_keys {
                 self.pending_items = Some(next_items.clone());
                 let next_selected = old_selected_key
@@ -640,6 +819,11 @@ impl Widget for NavigationViewWidget {
                 }
             })
             .collect();
+        self.title_widths = self
+            .titles
+            .iter()
+            .map(|title| chrome::measure(cx, title, caption).width)
+            .collect();
         let control = f64::from(cx.theme().metrics.control_height);
         let room = self.room_for(constraints.max.width, control);
         if room != self.room {
@@ -649,7 +833,7 @@ impl Widget for NavigationViewWidget {
             self.jump = true;
         }
         let pane_w = self.reserved();
-        let above = self.above_page();
+        let above = self.above_page() + self.below_page() - look.inset;
         let content_max = Size::new(
             (constraints.max.width - pane_w - look.inset * 2.0).max(0.0),
             (constraints.max.height - above - look.inset).max(0.0),
@@ -698,7 +882,9 @@ impl Widget for NavigationViewWidget {
         };
         let left = (bounds.x0 + beside + inset).min(bounds.x1);
         let top = bounds.y0 + self.above_page();
-        let content_rect = Rect::new(left, top, left + width, (bounds.y1 - inset).max(top));
+        self.back_closes.set(self.open);
+        let bottom = (bounds.y1 - self.below_page()).max(top);
+        let content_rect = Rect::new(left, top, left + width, bottom);
         if let Some(&child) = children.get(self.cached_selected) {
             cx.arrange_child(child, content_rect);
         }
@@ -719,7 +905,7 @@ impl Widget for NavigationViewWidget {
         let theme = *cx.theme();
         let c = theme.colors;
         let look = self.look;
-        let narrow = self.room == Room::Narrow;
+        let narrow = matches!(self.room, Room::Narrow | Room::Bar);
         let keyboard = state.contains(NodeFlags::FOCUS_VISIBLE);
         let highlight = |cx: &mut PaintCx<'_>, rect: Rect| {
             cx.fill_rounded_rect(chrome::rounded(rect, theme.row.radius), c.hover);
@@ -739,6 +925,12 @@ impl Widget for NavigationViewWidget {
                 c.text,
             );
         };
+        if self.room == Room::Bar {
+            self.paint_bar(cx, bounds, keyboard);
+            if !self.open && self.shown_w <= 0.5 {
+                return;
+            }
+        }
         if narrow && !self.open && self.shown_w <= 0.5 {
             button(cx, self.toggle_rect(bounds));
             return;
@@ -937,6 +1129,12 @@ impl Widget for NavigationViewWidget {
         } else {
             0
         };
+        let rows = if self.uses_bar() {
+            self.bar_places().0
+        } else {
+            rows
+        };
+        let toggles = rect != Rect::ZERO;
         let items = self.titles.iter().take(rows).enumerate().map(|(i, title)| {
             let mut node = Node::new(Role::Link);
             node.set_label(title.clone());
@@ -956,7 +1154,10 @@ impl Widget for NavigationViewWidget {
             item.current = self.active == Some(i);
             item
         });
-        std::iter::once(pane).chain(items).collect()
+        std::iter::once(pane)
+            .filter(|_| toggles)
+            .chain(items)
+            .collect()
     }
 
     #[cfg(feature = "a11y")]
