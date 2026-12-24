@@ -7,13 +7,13 @@ use crate::checkbox::checkbox;
 use crate::dialog::dialog_buttons;
 use crate::dynamic::show;
 use crate::glyph::{PromptIconKind, prompt_icon};
-use crate::label::{IntoTextSource, TextSource, label};
-use crate::listbox::{list_box, localized_list_box};
+use crate::label::{IntoTextSource, TextSource, label, localized_label};
+use crate::list::list;
 use crate::stack::{hstack, vstack};
 use crate::textbox::text_box;
 use sagui_core::id::NodeId;
 use sagui_core::localization::Message;
-use sagui_core::reactive::RwSignal;
+use sagui_core::reactive::{Binding, Effect, Memo, RwSignal};
 use sagui_core::tree::{Cx, UiTree, View};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,15 +160,18 @@ where
         let control = f64::from(metrics.control_height);
         let rows = f64::from(metrics.row_height) * 6.0;
         let (places_width, list_width) = (control * 4.5, control * 9.0);
-        let places = localized_list_box(
-            RwSignal::new(Some(0)),
-            vec![
-                Message::FileHome,
-                Message::FileDesktop,
-                Message::FileDocuments,
-                Message::FileDownloads,
-            ],
-        );
+        const PLACES: [Message; 4] = [
+            Message::FileHome,
+            Message::FileDesktop,
+            Message::FileDocuments,
+            Message::FileDownloads,
+        ];
+        let places = list(RwSignal::new(vec![0usize, 1, 2, 3]), |&place| place)
+            .item(|row| localized_label(PLACES[row.with(|&place| place)]))
+            .selected(RwSignal::new(Some(0)));
+        let files = list(Memo::new(move || entries.get()), String::clone)
+            .label(|name| name)
+            .selected(by_name(entries, selected));
 
         card(
             vstack((
@@ -178,7 +181,7 @@ where
                     .localized_placeholder(Message::FilePath),
                 hstack((
                     places.size(places_width, rows),
-                    list_box(selected, entries).size(list_width, rows),
+                    files.size(list_width, rows),
                 ))
                 .spacing(gap),
                 dialog_buttons((
@@ -197,4 +200,35 @@ where
         )
         .build(tree)
     }
+}
+
+/// The chosen entry by name, so that it stays chosen when the entries move.
+fn by_name(
+    entries: RwSignal<Vec<String>>,
+    selected: RwSignal<Option<usize>>,
+) -> Binding<Option<String>> {
+    let mut before = entries.get_untracked();
+    Effect::new(move || {
+        let now = entries.get();
+        if let Some(index) = selected.get_untracked() {
+            let kept = before
+                .get(index)
+                .and_then(|name| now.iter().position(|entry| entry == name));
+            if kept != Some(index) {
+                selected.set(kept);
+            }
+        }
+        before = now;
+    });
+    Binding::new(
+        move || {
+            let index = selected.get()?;
+            entries.with(|names| names.get(index).cloned())
+        },
+        move |name: Option<String>| {
+            let index =
+                name.and_then(|name| entries.get_untracked().iter().position(|e| *e == name));
+            selected.set(index);
+        },
+    )
 }

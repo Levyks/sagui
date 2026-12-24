@@ -187,28 +187,33 @@ fn large_tables_only_mount_visible_interactive_cells() {
 }
 
 #[test]
-fn existing_controls_expose_accessible_options_rows_and_cells() {
-    let selected = signal(None);
-    let mut ui = TestApp::builder()
-        .mount(|| list_box(selected, signal(vec!["Alpha".into(), "Beta".into()])));
+fn data_controls_expose_accessible_options_rows_and_cells() {
+    let selected = signal(None::<String>);
+    let mut ui = TestApp::builder().mount(|| {
+        list(
+            signal(vec!["Alpha".to_owned(), "Beta".to_owned()]),
+            String::clone,
+        )
+        .label(|s| s)
+        .selected(selected)
+    });
     ui.by_role(Role::ListBoxOption)
         .name("Beta")
         .perform(Action::Click);
-    assert_eq!(selected.get(), Some(1));
+    assert_eq!(selected.get().as_deref(), Some("Beta"));
     ui.by_role(Role::ListBoxOption)
         .name("Beta")
         .expect_selected();
 
-    let rows = signal(vec![
-        vec!["Alpha".to_owned(), "60".to_owned()],
-        vec!["Beta".to_owned(), "20".to_owned()],
-    ]);
+    let rows = signal(vec![("Alpha", 60), ("Beta", 20)]);
+    let chosen = signal(None);
     let mut ui = TestApp::builder().mount(|| {
-        grid_view(
-            vec![GridColumn::new("Name", 110.), GridColumn::new("Cost", 90.)],
-            rows,
-            selected,
-        )
+        table(rows, |r| r.0)
+            .columns([
+                Column::text("Name", |r: &(&str, u32)| r.0),
+                Column::number("Cost", |r: &(&str, u32)| r.1),
+            ])
+            .selected(chosen)
     });
     let before = ui.row("Alpha").resolve().id;
     ui.by_role(Role::ColumnHeader)
@@ -217,13 +222,14 @@ fn existing_controls_expose_accessible_options_rows_and_cells() {
     assert!(ui.row("Beta").bounds().y0 < ui.row("Alpha").bounds().y0);
     assert_eq!(before, ui.row("Alpha").resolve().id);
     ui.row("Alpha").cell("60").perform(Action::Click);
-    assert_eq!(selected.get(), Some(0));
+    assert_eq!(chosen.get(), Some("Alpha"));
 
-    let choice = signal(1);
+    let choice = signal(Some("beta".to_owned()));
     let mut ui = TestApp::builder().mount(|| {
         col![
-            combo_box(choice, vec!["alpha".to_owned(), "beta".to_owned()])
-                .item_formatter(|_, s| s.to_uppercase())
+            select_of(signal(vec!["alpha".to_owned(), "beta".to_owned()]))
+                .format_label(|s| s.to_uppercase())
+                .selected(choice)
         ]
     });
     ui.by_role(Role::ComboBox).expect_value("BETA");
