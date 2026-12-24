@@ -84,6 +84,8 @@ jobs:
       - run: node scripts/check-tagged-matches.mjs
       - run: cargo clippy --workspace --all-targets --all-features
       - run: cargo doc --workspace --all-features --no-deps
+      - name: Package files, links and the documentation of docs.rs
+        run: node scripts/check-docs.mjs
       - run: cargo test --workspace --all-features --doc
 
   desktop:
