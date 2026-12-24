@@ -1848,6 +1848,10 @@ fn custom_localization_validates_and_aligns_calendar_days() {
         date_separator: '/',
         month_year: "{year} {month}".into(),
         decimal_separator: '.',
+        weekday_names: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(str::to_owned),
+        long_date: "{weekday} {day} {month} {year}".into(),
+        hour12: false,
+        day_periods: ["am", "pm"].map(str::to_owned),
     };
     assert_eq!(
         Localization::new(formats.clone(), [(Message::Cut, "Cut")], None).unwrap_err(),

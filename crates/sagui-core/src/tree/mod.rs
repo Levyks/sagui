@@ -709,6 +709,7 @@ pub struct UiTree {
     text_measurer: Box<dyn TextMeasurer>,
     clipboard: Box<dyn Clipboard>,
     dispatcher: Option<UiDispatcher>,
+    today: Option<crate::host::TodaySource>,
     timers: Timers,
     diagnostics: crate::diagnostics::FrameDiagnostics,
 }
@@ -738,6 +739,7 @@ impl UiTree {
             Self::new_with_locale(self.localization.clone())
         };
         tree.dispatcher = self.dispatcher.clone();
+        tree.today = self.today.clone();
         tree
     }
 
@@ -745,6 +747,13 @@ impl UiTree {
     /// [`ui_dispatcher`](crate::host::ui_dispatcher) works while mounting.
     pub fn set_dispatcher(&mut self, dispatcher: UiDispatcher) {
         self.dispatcher = Some(dispatcher);
+    }
+
+    /// Sets where widgets such as calendars read today's date, see
+    /// [`today_source`](crate::host::today_source). Set it before the first view
+    /// is built.
+    pub fn set_today_source(&mut self, today: impl Fn() -> (i32, u8, u8) + 'static) {
+        self.today = Some(std::rc::Rc::new(today));
     }
 
     /// Creates a tree with a live locale before any view is built.
@@ -847,6 +856,7 @@ impl UiTree {
             text_measurer: Box::new(ApproximateTextMeasurer),
             clipboard: Box::new(MemoryClipboard::new()),
             dispatcher: None,
+            today: None,
             timers: Timers::default(),
             diagnostics: crate::diagnostics::FrameDiagnostics::new(),
         }
@@ -1026,6 +1036,7 @@ impl UiTree {
         let _host = crate::host::enter(crate::host::Host {
             dispatcher: self.dispatcher.clone(),
             timers: self.timers.clone(),
+            today: self.today.clone(),
         });
         let mut scope = ReactiveScope::new();
         let node = scope.run(|| build(self));
