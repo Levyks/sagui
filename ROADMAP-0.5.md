@@ -15,7 +15,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 122/134 tasks. 0.4.1: 16/16, 0.5.0: 106/118 |
+| Progress | 122/135 tasks. 0.4.1: 16/16, 0.5.0: 106/119 |
 | Next action | merge the canvas, looks, size, bugs, text, italic, tabs and paths branches together |
 | Last verified task | M11 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
@@ -371,6 +371,7 @@ table(orders, |o| o.id)
 - [ ] **M14** Improve `MultiLineTextBox` (added by the author): right columns for tabs, CJK and emoji in code mode; undo that stores changes instead of copies of the text; work per edit in proportion to the edit; a handle to read and set the selection, insert, scroll to a line and make undoable changes; Redo in the menu. It stays a form field on a plain `String`.
 - [ ] **M15** Italic text (added by the author), in every renderer and text measurer, the browser included.
 - [ ] **M16** Move a tab from one tab strip to another (added by the author), for split groups, by dragging and with a keyboard equivalent.
+- [ ] **M17** Split a `code_box` out of `MultiLineTextBox` (hard requirement of the author, 2026-12-24). The text box becomes a plain field without languages or line numbers; `code_box` has highlighting, line numbers and `.read_only(true)`, and replaces `SyntaxViewer`. Both share one engine, and a plain text box does not link the highlighter. Languages are values (`.language(syntax::JSON)`), can change at runtime and can be defined by the app; `SyntaxLanguage` goes away and a language nobody names is not in the binary. `{{placeholder}}` colouring is opt-in. A full code editor stays out of 0.5.0.
 
 ### Verification and release
 
