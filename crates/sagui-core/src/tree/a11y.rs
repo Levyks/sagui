@@ -31,6 +31,7 @@ pub fn a11y_to_node_id(id: A11yId) -> NodeId {
 /// Virtual child in logical coordinates. Keys are stable within their owner.
 pub struct SemanticChild {
     pub key: String,
+    pub current: bool,
     pub parent: Option<String>,
     pub bounds: crate::geometry::Rect,
     pub node: A11yNode,
@@ -41,6 +42,7 @@ impl SemanticChild {
     pub fn new(key: impl Into<String>, bounds: crate::geometry::Rect, node: A11yNode) -> Self {
         Self {
             key: key.into(),
+            current: false,
             parent: None,
             bounds,
             node,
@@ -57,6 +59,7 @@ pub struct SemanticNode {
     pub parent: A11yId,
     pub owner: NodeId,
     pub key: Option<String>,
+    pub current: bool,
     pub test_id: Option<String>,
     pub bounds: crate::geometry::Rect,
     pub clip: crate::geometry::Rect,
@@ -138,6 +141,7 @@ impl UiTree {
                 parent,
                 owner: id,
                 key: None,
+                current: false,
                 test_id: n.props.test_id.clone(),
                 bounds: n.bounds,
                 clip,
@@ -156,6 +160,7 @@ impl UiTree {
                 parent: child.parent.as_ref().map_or(parent, |k| virtual_id(id, k)),
                 owner: id,
                 key: Some(child.key),
+                current: child.current,
                 test_id: None,
                 bounds: child.bounds,
                 clip: clip.intersect(n.bounds),
@@ -207,9 +212,7 @@ impl UiTree {
                 b.x1 * scale,
                 b.y1 * scale,
             ));
-            if self.focused == Some(item.owner)
-                && (item.key.is_none() || item.node.is_selected() == Some(true))
-            {
+            if self.focused == Some(item.owner) && (item.key.is_none() || item.current) {
                 focus = item.id;
             }
             parents.entry(item.parent).or_default().push(item.id);

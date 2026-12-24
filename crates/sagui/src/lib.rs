@@ -147,6 +147,7 @@ pub mod prelude {
         transform_decorator, transition_content, tree_view, uniform_grid, viewbox, vseparator,
         vsplitter, vsplitter_lengths, vstack, window_drag_area, wrap_panel,
     };
+    pub use sagui_widgets::{CheckBehavior, CheckSet, CheckState, Tree, TreeLoad, TreeRow, tree};
     pub use sagui_widgets::{
         dynamic::{switch, when},
         hseparator as separator, hstack as row, numeric_up_down as number_input,

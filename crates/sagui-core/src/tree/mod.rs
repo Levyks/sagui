@@ -232,6 +232,16 @@ impl<'a> TreeLayoutCx<'a> {
         self.tree.measure_node(child, constraints)
     }
 
+    /// Mount one realized item, owned by this layout's tree.
+    pub fn mount_child<V: View>(&mut self, build: impl FnOnce() -> V) -> NodeId {
+        self.tree.mount(|tree| build().build(tree))
+    }
+    /// Replace a virtual panel's realized range during arrangement.
+    pub fn realize(&mut self, ids: impl IntoIterator<Item = NodeId>) {
+        self.tree
+            .replace_children(self.current, ids.into_iter().collect());
+    }
+
     /// A flex weight only participates along a bounded main axis.
     pub fn flex(&self, child: NodeId) -> f64 {
         let w = self.tree.nodes[child].props.flex;

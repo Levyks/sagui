@@ -8,8 +8,8 @@
 | --- | --- |
 | Baseline | `ccc0b797f49abdec7749047e07867c4cd088a1ea` on `main`, workspace 0.3.3, Rust 1.92 minimum |
 | Active release | 0.4.0 |
-| Next action | S03, T01–T11. Complete interactive data semantics and tree. |
-| Last verified task | S01 S02 S05 S08 S09 |
+| Next action | Wire typed controls and forms. Complete style and renderer contract. |
+| Last verified task | T01 T02 T03 T04 T05 T06 T07 T08 T09 T10 T11 S11 |
 | Open blockers | None recorded. Record unavailable targets and unverified behavior here as discovered. |
 
 **After a context reset**, read this file, check `git status --short --branch` and `git log -3 --oneline`, and inspect the current diff before resuming. Preserve unrelated work. The initial checkout had untracked `design/`, `review/` and `framework-bench/`. The plan is self-contained. Older reviews describe earlier revisions. Recheck claims before acting. The optional `design/0.4/` renders and patches are experiments, never a patch queue to apply blindly.
@@ -31,6 +31,7 @@
 | 0.4.0 | A02 A03 A06 A08 | All-target workspace check, 190 headless and 3 facade composition tests passed. 33 heterogeneous children tested for grid, column and dock. Rust built-in column! causes ambiguity with a glob, so prelude exports col! and the full macro is sagui::column!. | A04, L01–L03. Flex, width policies and vertical scrolling. |
 | 0.4.0 | L01 L02 L03 | 6 downstream composition and 190 headless tests passed. Flex respects minima, fixed footer and gaps. Tested explicit horizontal/two-axis modes and wrapping. Documented bounded and intrinsic behavior. | S01–S12. Semantics, headless driver and pixels. |
 | 0.4.0 | S01 S02 S05 S08 S09 | 196 headless tests with pixels passed and direct no-default build passed. Logical semantics use AccessKit data types independently of the OS adapter. Verified first frame, masked actions, tabs, timeouts and PNG diffs. S06–S07, S10–S12 need remaining composite, text and matrix coverage. | S03, T01–T11. Complete interactive data semantics and tree. |
+| 0.4.0 | T01 T02 T03 T04 T05 T06 T07 T08 T09 T10 T11 S11 | All eight typed tree tests including the 100k fixture passed. See docs/tree.md for measured work and memory. Four Inter-based snapshots passed using the isolated pixels consumer. Verified WASM catalog build and rendered permission example. | Wire typed controls and forms. Complete style and renderer contract. |
 
 ## 0.3.4 — Compatible corrections
 
@@ -137,7 +138,7 @@ On Windows, check each of `winit,sw`, `winit,gdi`, `winit,d2d` and `winit,wgpu` 
 - [x] **S08** Add state, text, focus, value, selection, visibility, count and geometry assertions. Include `expect_mixed`, `expect_right_of`, `expect_same_width_as`, `expect_no_overflow`, unexpected clipping and accessibility validation. Distinguish deliberate clipping from layout errors.
 - [x] **S09** Provide a bounded virtual `run_until_idle` and explicit time advancement. Report owners of pending timers, effects, animations or redraws on timeout. Tests must finish deterministically without wall-clock sleeps, including when a spinner intentionally runs forever.
 - [ ] **S10** Emit a compact text tree and structured dump with paths, keys, roles, flags, bounds and nearest matches. Share overflow records with DevTools. Include parent and child rectangles, escape distance, axis and a relevant layout suggestion. Allow capture on failure.
-- [ ] **S11** Add optional software pixels, `save_png` and `assert_snapshot` with expected, actual and diff artifacts, explicit baseline updates, dimension checks and configurable tolerance. Pin licensed test fonts and fallback behavior for CI. Match measurement to rendering, scale, clear color and theme. Verify 320 × 160 at 125% becomes 400 × 200 physical pixels.
+- [x] **S11** Add optional software pixels, `save_png` and `assert_snapshot` with expected, actual and diff artifacts, explicit baseline updates, dimension checks and configurable tolerance. Pin licensed test fonts and fallback behavior for CI. Match measurement to rendering, scale, clear color and theme. Verify 320 × 160 at 125% becomes 400 × 200 physical pixels.
 - [ ] **S12** Port representative behavior tests to the public semantic API while keeping geometry, routing and low-level regressions. Run width sweeps at 320, 480, 800 and 1280 DIP, scales 1, 1.25, 1.5 and 2, light/dark and English/Portuguese. Include long labels, popups, hidden controls and duplicate names. Compare keyboard, pointer and accessibility completion of the same flow.
 
 ### Layout, theme and widget appearance
@@ -166,17 +167,17 @@ On Windows, check each of `winit,sw`, `winit,gdi`, `winit,d2d` and `winit,wgpu` 
 
 Primary implementation lives in [treeview.rs](crates/sagui-widgets/src/treeview.rs). Reuse the checkbox visuals, semantic state, input routing and stable-key machinery. The separate checkbox column in the earlier mockup does not satisfy these requirements.
 
-- [ ] **T01** Support typed roots, stable keys, child and label accessors, named expansion settings and lazy loaders. Preserve a convenient simple-node constructor. Keep ordinary trees usable without checkboxes.
-- [ ] **T02** Separate checked keys, selected keys, expanded keys and keyboard focus. Support controlled bindings and local defaults. Checking must not implicitly select or expand. Selection, filtering and expansion must not erase checks.
-- [ ] **T03** Define one shared `CheckState` for unchecked, checked and mixed. Show empty box, tick and dash consistently. A mixed node activated by the user becomes checked by default. Specify behavior for disabled, non-checkable and empty branches.
-- [ ] **T04** Implement independent, cascade and application-defined behavior. In cascade mode, checking or unchecking a parent updates eligible descendants and recomputes all ancestors. Verify nested, collapsed and partially checked branches, and one coherent update per gesture.
-- [ ] **T05** Remember pending cascade intent when children are unloaded. Check before first expansion, then load grandchildren and verify inheritance. Test clearing before completion, explicit overrides, retries, collapse/reopen, stale completions, removed keys and replacement. Keep unknown/loading distinct from mixed. Leave grant persistence and future permission policy to the application.
-- [ ] **T06** Give the disclosure, checkbox, row label and embedded controls distinct hit targets. Support pointer and touch plus arrow navigation, Home/End, Space to check and Enter to activate. Preserve focus on collapse or removal and reveal keyboard targets as needed.
-- [ ] **T07** Replace the positional painter callback with a typed row context. Expose item, key, depth, child availability, expansion, selection, focus, check state, actions and reusable disclosure/checkbox parts. Support custom interactive icons, badges and buttons without double activation.
-- [ ] **T08** Expose tree and virtual tree-item semantics with names, hierarchy, expansion, selection, toggled/mixed state, disabled status and routed actions. Support `ui.tree_item("…")`, parent-scoped duplicate names and stable IDs. Verify keyboard, accessibility and pointer actions produce equivalent results.
-- [ ] **T09** Virtualize realized rows and reuse stable identities. Avoid cloning roots or rebuilding the full flattened tree on a simple selection change. Benchmark a large tree, including a 100,000-node fixture. Record realized rows, update work and memory on selection, scrolling, collapse and branch toggles.
-- [ ] **T10** Ship a runnable device-permissions example with two models, nested action groups, a lazy branch and custom row content. Test checking Configuration, observing a mixed Zeus NG, checking Zeus NG, verifying Diagnostics and subsequently loaded children, clearing one leaf, and leaving Odin F40 untouched.
-- [ ] **T11** Add light/dark and fractional-DPI snapshots of the actual integrated tree. Cover checked, mixed, unchecked, disabled, loading, focused, selected and unfocused states, long labels, scrolling and collapsed descendants. Include the example in the component catalog.
+- [x] **T01** Support typed roots, stable keys, child and label accessors, named expansion settings and lazy loaders. Preserve a convenient simple-node constructor. Keep ordinary trees usable without checkboxes.
+- [x] **T02** Separate checked keys, selected keys, expanded keys and keyboard focus. Support controlled bindings and local defaults. Checking must not implicitly select or expand. Selection, filtering and expansion must not erase checks.
+- [x] **T03** Define one shared `CheckState` for unchecked, checked and mixed. Show empty box, tick and dash consistently. A mixed node activated by the user becomes checked by default. Specify behavior for disabled, non-checkable and empty branches.
+- [x] **T04** Implement independent, cascade and application-defined behavior. In cascade mode, checking or unchecking a parent updates eligible descendants and recomputes all ancestors. Verify nested, collapsed and partially checked branches, and one coherent update per gesture.
+- [x] **T05** Remember pending cascade intent when children are unloaded. Check before first expansion, then load grandchildren and verify inheritance. Test clearing before completion, explicit overrides, retries, collapse/reopen, stale completions, removed keys and replacement. Keep unknown/loading distinct from mixed. Leave grant persistence and future permission policy to the application.
+- [x] **T06** Give the disclosure, checkbox, row label and embedded controls distinct hit targets. Support pointer and touch plus arrow navigation, Home/End, Space to check and Enter to activate. Preserve focus on collapse or removal and reveal keyboard targets as needed.
+- [x] **T07** Replace the positional painter callback with a typed row context. Expose item, key, depth, child availability, expansion, selection, focus, check state, actions and reusable disclosure/checkbox parts. Support custom interactive icons, badges and buttons without double activation.
+- [x] **T08** Expose tree and virtual tree-item semantics with names, hierarchy, expansion, selection, toggled/mixed state, disabled status and routed actions. Support `ui.tree_item("…")`, parent-scoped duplicate names and stable IDs. Verify keyboard, accessibility and pointer actions produce equivalent results.
+- [x] **T09** Virtualize realized rows and reuse stable identities. Avoid cloning roots or rebuilding the full flattened tree on a simple selection change. Benchmark a large tree, including a 100,000-node fixture. Record realized rows, update work and memory on selection, scrolling, collapse and branch toggles.
+- [x] **T10** Ship a runnable device-permissions example with two models, nested action groups, a lazy branch and custom row content. Test checking Configuration, observing a mixed Zeus NG, checking Zeus NG, verifying Diagnostics and subsequently loaded children, clearing one leaf, and leaving Odin F40 untouched.
+- [x] **T11** Add light/dark and fractional-DPI snapshots of the actual integrated tree. Cover checked, mixed, unchecked, disabled, loading, focused, selected and unfocused states, long labels, scrolling and collapsed descendants. Include the example in the component catalog.
 
 ### Rendering, text and host reliability
 

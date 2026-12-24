@@ -394,6 +394,11 @@ impl<T: 'static> RwSignal<T> {
         self.id
     }
 
+    /// Tracked revision for detecting model changes without cloning the value.
+    pub fn revision(self) -> u64 {
+        self.with(|_| RUNTIME.with(|rt| rt.borrow().signals[self.id].version))
+    }
+
     pub fn is_alive(self) -> bool {
         RUNTIME.with(|rt| rt.borrow().signals.contains_key(self.id))
     }

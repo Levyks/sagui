@@ -661,9 +661,9 @@ list_box(selected, items).size(340.0, 170.0)`
   },
   {
     id: "treeview",
-    name: "TreeView",
+    name: "Checkable tree",
     category: "Data & Navigation",
-    description: "Expandable hierarchical tree with keyboard navigation and reactive selection.",
+    description: "Select rows or check entire groups. Space toggles checks, Enter selects, and arrows navigate.",
     variants: [
       {
         label: "Default",
@@ -676,7 +676,13 @@ let roots = RwSignal::new(vec![
     ]),
 ]);
 
-tree_view(selected, roots).size(320.0, 170.0)`
+tree(roots, |node| node.id.clone())
+    .children(|node| &node.children)
+    .label(|node| &node.label)
+    .expanded(signal(std::collections::HashSet::from(["crates".to_owned()])))
+    .selected(selected)
+    .checkboxes()
+    .size(320, 170)`
       }
     ]
   },

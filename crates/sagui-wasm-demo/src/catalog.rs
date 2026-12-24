@@ -581,9 +581,17 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
         ),
     ]);
     sw.push(stage(
-        "TreeView (click arrows or items)",
+        "Tree (expand, check or select)",
         vstack((
-            tree_view(tree_sel, tree_nodes).size(320.0, 170.0),
+            tree(tree_nodes, |node| node.id.clone())
+                .children(|node| &node.children)
+                .label(|node| &node.label)
+                .selected(tree_sel)
+                .expanded(signal(std::collections::HashSet::from([
+                    "crates".to_owned()
+                ])))
+                .checkboxes()
+                .size(320, 170),
             label(move || format!("Selected: {:?}", tree_sel.get())).muted(),
         ))
         .spacing(8.0),

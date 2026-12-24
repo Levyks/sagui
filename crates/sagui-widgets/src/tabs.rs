@@ -555,7 +555,12 @@ impl Widget for TabControlWidget {
                 } else {
                     node.set_disabled();
                 }
-                sagui_core::tree::SemanticChild::new(self.items[i].key.clone(), rect, node)
+                {
+                    let mut tab =
+                        sagui_core::tree::SemanticChild::new(self.items[i].key.clone(), rect, node);
+                    tab.current = i == self.cached_selected;
+                    tab
+                }
             })
             .collect()
     }

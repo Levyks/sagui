@@ -47,3 +47,67 @@ pub(crate) fn draw_close_x(cx: &mut PaintCx<'_>, center: Point, half_size: f64, 
         1.6,
     );
 }
+
+pub(crate) fn disclosure(cx: &mut PaintCx<'_>, c: Point, expanded: bool, color: Color) {
+    if expanded {
+        draw_chevron_down(cx, c, color);
+    } else {
+        for dy in [-4., 4.] {
+            cx.draw_line(
+                Point::new(c.x - 2., c.y + dy),
+                Point::new(c.x + 2., c.y),
+                color,
+                1.6,
+            );
+        }
+    }
+}
+
+pub(crate) fn check(
+    cx: &mut PaintCx<'_>,
+    center: Point,
+    state: crate::CheckState,
+    disabled: bool,
+    hovered: bool,
+) {
+    use crate::CheckState::*;
+    use sagui_core::geometry::{Rect, RoundedRect};
+    let t = *cx.theme();
+    let p = |x, y| Point::new(center.x + x, center.y + y);
+    let rr = RoundedRect::from_rect(
+        Rect::new(center.x - 9., center.y - 9., center.x + 9., center.y + 9.),
+        4.,
+    );
+    let fill = if disabled {
+        t.border
+    } else if hovered {
+        t.accent_hover
+    } else {
+        t.accent
+    };
+    if state == Unchecked {
+        cx.fill_rounded_rect(rr, t.surface_bg);
+        cx.stroke_rounded_rect(
+            rr,
+            if hovered && !disabled {
+                t.accent
+            } else {
+                t.border
+            },
+            1.5,
+        );
+    } else {
+        cx.fill_rounded_rect(rr, fill);
+        let ink = if disabled {
+            t.muted_text
+        } else {
+            t.accent_text
+        };
+        if state == Mixed {
+            cx.draw_line(p(-4., 0.), p(4., 0.), ink, 2.);
+        } else {
+            cx.draw_line(p(-4.6, 0.2), p(-1.4, 3.3), ink, 2.);
+            cx.draw_line(p(-1.4, 3.3), p(4.7, -3.1), ink, 2.);
+        }
+    }
+}

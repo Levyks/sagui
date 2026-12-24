@@ -278,8 +278,24 @@ impl SoftwareRenderer {
         Self::new(font)
     }
 
+    /// A single supplied face for every style. Avoids system font lookup
+    /// for portable snapshots. Invalid font bytes are rejected by FontData.
+    pub fn pinned(font: FontData) -> Self {
+        let mut renderer = Self::new(Some(font.clone()));
+        renderer.bold_font = Some(font.clone());
+        renderer.mono_font = Some(font);
+        renderer
+    }
+
     pub fn text_measurer(&self) -> SwashTextMeasurer {
-        SwashTextMeasurer::new(self.font.clone())
+        let service = SwashTextMeasurer::new(self.font.clone());
+        if let Some(font) = &self.bold_font {
+            let _ = service.bold.set(Some(font.clone()));
+        }
+        if let Some(font) = &self.mono_font {
+            let _ = service.mono.set(Some(font.clone()));
+        }
+        service
     }
 
     pub fn pixmap(&self) -> &Pixmap {

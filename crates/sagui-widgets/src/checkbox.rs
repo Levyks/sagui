@@ -1,6 +1,5 @@
 use crate::label::{IntoTextSource, TextSource};
 use rustc_hash::FxHashSet;
-use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
@@ -101,6 +100,18 @@ impl View for CheckBoxWidget {
     }
 }
 
+impl CheckBoxWidget {
+    fn toggle(&mut self) {
+        if let Some(mixed) = self.indeterminate
+            && mixed.get()
+        {
+            mixed.set(false);
+            self.checked.set(true);
+        } else {
+            self.checked.update(|value| *value = !*value);
+        }
+    }
+}
 impl Widget for CheckBoxWidget {
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
@@ -155,42 +166,20 @@ impl Widget for CheckBoxWidget {
         let box_y = bounds.y0 + (bounds.height() - box_size) * 0.5;
         let box_rect =
             Rect::from_origin_size(Point::new(bounds.x0, box_y), Size::new(box_size, box_size));
-        let rr = RoundedRect::from_rect(box_rect, 4.0);
-
-        if self.cached_indeterminate {
-            let fill = if state.contains(NodeFlags::HOVERED) {
-                theme.accent_hover
-            } else {
-                theme.accent
-            };
-            cx.fill_rounded_rect(rr, fill);
-            let dash = Rect::from_origin_size(
-                Point::new(box_rect.x0 + 4.0, box_rect.y0 + box_size * 0.5 - 1.25),
-                Size::new(box_size - 8.0, 2.5),
-            );
-            cx.fill_rounded_rect(RoundedRect::from_rect(dash, 1.0), Color::WHITE);
+        let check = if self.cached_indeterminate {
+            crate::CheckState::Mixed
         } else if self.cached_checked {
-            let fill = if state.contains(NodeFlags::HOVERED) {
-                theme.accent_hover
-            } else {
-                theme.accent
-            };
-            cx.fill_rounded_rect(rr, fill);
-            let inner = Rect::from_origin_size(
-                Point::new(box_rect.x0 + 4.5, box_rect.y0 + 4.5),
-                Size::new(box_size - 9.0, box_size - 9.0),
-            );
-            cx.fill_rounded_rect(RoundedRect::from_rect(inner, 2.0), Color::WHITE);
+            crate::CheckState::Checked
         } else {
-            cx.fill_rounded_rect(rr, theme.surface_bg);
-            let border = if state.contains(NodeFlags::HOVERED) {
-                theme.accent
-            } else {
-                theme.border
-            };
-            cx.stroke_rounded_rect(rr, border, 1.5);
-        }
-
+            crate::CheckState::Unchecked
+        };
+        crate::icons::check(
+            cx,
+            box_rect.center(),
+            check,
+            state.contains(NodeFlags::DISABLED),
+            state.contains(NodeFlags::HOVERED),
+        );
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
             cx.stroke_rounded_rect(
                 RoundedRect::from_rect(box_rect.inflate(2.0, 2.0), 6.0),
@@ -240,7 +229,7 @@ impl Widget for CheckBoxWidget {
                 button: MouseButton::Left,
                 ..
             } if bounds.contains(pos) => {
-                self.checked.update(|v| *v = !*v);
+                self.toggle();
                 cx.request_paint();
                 Propagation::Stop
             }
@@ -248,7 +237,7 @@ impl Widget for CheckBoxWidget {
                 key: Key::Space | Key::Enter,
                 ..
             } if state.contains(NodeFlags::FOCUSED) => {
-                self.checked.update(|v| *v = !*v);
+                self.toggle();
                 cx.request_paint();
                 Propagation::Stop
             }
@@ -286,7 +275,7 @@ impl Widget for CheckBoxWidget {
         if !state.contains(NodeFlags::DISABLED)
             && req.action == sagui_core::accesskit::Action::Click
         {
-            self.checked.update(|v| *v = !*v);
+            self.toggle();
             cx.request_paint();
         }
     }

@@ -20,6 +20,14 @@ pub struct TreeNode {
 }
 
 impl TreeNode {
+    pub fn group(id: impl Into<String>, label: impl Into<String>, children: Vec<TreeNode>) -> Self {
+        Self::branch(id, label, false, children)
+    }
+    pub fn expanded(mut self, expanded: bool) -> Self {
+        self.expanded = expanded;
+        self
+    }
+
     pub fn leaf(id: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
             id: id.into(),
