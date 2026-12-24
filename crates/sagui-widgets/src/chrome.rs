@@ -220,7 +220,18 @@ pub(crate) fn text(
 /// Controls this tall or taller are being used by touch.
 const TOUCH_HEIGHT: f32 = 40.0;
 
-/// Height of a checkbox, radio, switch or slider whose content is `content`
+/// Height of the row of a checkbox, radio or switch. With a label it is at
+/// least as tall as the other controls, a comfortable target that lines up with
+/// a button or input beside it; a mark on its own stays small.
+pub(crate) fn labelled_height(theme: &Theme, content: f64, label: &str) -> f64 {
+    if label.is_empty() {
+        choice_height(theme, content)
+    } else {
+        content.max(theme.metrics.control_height.into())
+    }
+}
+
+/// Height of a slider, or of a mark without a label, whose content is `content`
 /// tall. Only the touch density grows them, to a finger-sized target.
 pub(crate) fn choice_height(theme: &Theme, content: f64) -> f64 {
     let control = theme.metrics.control_height;

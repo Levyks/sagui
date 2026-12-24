@@ -159,7 +159,7 @@ where
         let gap = f64::from(metrics.gap_label) * 2.0;
         let control = f64::from(metrics.control_height);
         let rows = f64::from(metrics.row_height) * 6.0;
-        let (places_width, list_width) = (control * 4.5, control * 9.0);
+        let places_width = control * 4.5;
         const PLACES: [Message; 4] = [
             Message::FileHome,
             Message::FileDesktop,
@@ -180,8 +180,9 @@ where
             text_box(current_path).localized_placeholder(Message::FilePath),
             hstack((
                 places.size(places_width, rows),
-                // The file list gives way first in a narrow window.
-                files.height(rows).flex(1).max_size(list_width, rows),
+                // The file list takes what is left, and gives way first in a
+                // narrow window.
+                files.height(rows).flex(1),
             ))
             .spacing(gap),
             dialog_buttons((
