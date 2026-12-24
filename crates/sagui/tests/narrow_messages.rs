@@ -74,3 +74,55 @@ fn the_control_is_no_wider_for_its_message() {
     ui.click_at(Point::new(30.0, line.y0 + 10.0));
     assert!(terms.get());
 }
+
+/// Where nothing limits the width, as along a row, a long message wraps under the
+/// control instead of pushing its neighbours away.
+#[test]
+fn a_message_does_not_widen_a_field_of_a_row() {
+    let widths = |message: Option<&'static str>| {
+        let mut ui = TestApp::builder().size(800, 400).mount(move || {
+            let error = move || message.map(ValidationError::new);
+            form![
+                row![
+                    text_input(signal(String::new()))
+                        .label("Name")
+                        .validation_error(error()),
+                    number_input(signal(1u32))
+                        .label("Qty")
+                        .width(70.0)
+                        .validation_error(error()),
+                    checkbox("Gift", signal(false)).validation_error(error()),
+                    submit_button("Add"),
+                ]
+                .gap(12)
+            ]
+            .padding(20)
+        });
+        ui.button("Add").click();
+        for run in ui
+            .text_runs()
+            .iter()
+            .filter(|r| r.text.len() > 4 && ERROR.contains(r.text.as_str()))
+        {
+            assert!(
+                run.bounds.x1 <= run.clip.x1 + 0.5 && run.bounds.x1 <= 800.0,
+                "{:?} is cut",
+                run.text
+            );
+        }
+        let gift = ui.by_text("Gift").bounds().width();
+        [
+            ui.input("Name").bounds().width(),
+            ui.input("Qty").bounds().width(),
+            gift,
+        ]
+    };
+    let without = widths(None);
+    let with = widths(Some(ERROR));
+    for (without, with) in without.into_iter().zip(with) {
+        assert!(
+            with <= without.max(160.0) + 0.5,
+            "{without} without a message, {with} with it"
+        );
+    }
+}
