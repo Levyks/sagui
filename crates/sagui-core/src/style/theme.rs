@@ -5,7 +5,7 @@ use crate::reactive::{IntoReactive, ReactiveProp};
 use crate::style::{Density, FontWeight};
 use web_time::Duration;
 
-/// Colour tokens. `Theme::indigo()` and `Theme::windows()` fill them for light
+/// Colour tokens. `Theme::sagui()` and `Theme::windows()` fill them for light
 /// and dark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Colors {
@@ -278,13 +278,13 @@ struct AccentColors {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Preset {
-    Indigo,
+    Sagui,
     Windows,
 }
 
 /// Colours, sizes and text styles used by every widget.
 ///
-/// Start from [`Theme::indigo`] (the default) or [`Theme::windows`] and chain
+/// Start from [`Theme::sagui`] (the default) or [`Theme::windows`] and chain
 /// [`dark`](Self::dark), [`accent`](Self::accent), [`radius`](Self::radius),
 /// [`density`](Self::density) and [`configure`](Self::configure).
 #[derive(Debug, Clone, Copy)]
@@ -358,14 +358,15 @@ impl PartialEq for Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        Self::indigo()
+        Self::sagui()
     }
 }
 
 impl Theme {
-    /// The default theme, light: near-black main button and a purple accent.
-    pub const fn indigo() -> Self {
-        Self::preset(Preset::Indigo, INDIGO_LIGHT, 7.0, 9.0, 4.0, 0.0)
+    /// The library's own look and the default, light: near-black main button and the
+    /// [`Indigo`](Accent::Indigo) accent. [`accent`](Self::accent) changes the latter.
+    pub const fn sagui() -> Self {
+        Self::preset(Preset::Sagui, SAGUI_LIGHT, 7.0, 9.0, 4.0, 0.0)
     }
 
     /// A theme that follows the Windows 11 look, light.
@@ -530,7 +531,7 @@ impl Theme {
     /// corners in proportion.
     pub fn radius(mut self, radius: f32) -> Self {
         let (control, container, check) = match self.preset {
-            Preset::Indigo => (7.0, 9.0, 4.0),
+            Preset::Sagui => (7.0, 9.0, 4.0),
             Preset::Windows => (4.0, 6.0, 3.0),
         };
         let radius = radius.max(0.0);
@@ -686,8 +687,8 @@ impl IntoReactive<Theme> for Theme {
 
 fn preset_colors(preset: Preset, dark: bool) -> &'static Colors {
     match (preset, dark) {
-        (Preset::Indigo, false) => &INDIGO_LIGHT,
-        (Preset::Indigo, true) => &INDIGO_DARK,
+        (Preset::Sagui, false) => &SAGUI_LIGHT,
+        (Preset::Sagui, true) => &SAGUI_DARK,
         (Preset::Windows, false) => &WINDOWS_LIGHT,
         (Preset::Windows, true) => &WINDOWS_DARK,
     }
@@ -824,7 +825,7 @@ const fn translucent(mut c: Colors, shadow: u8, scrim: u8) -> Colors {
     c
 }
 
-const INDIGO_LIGHT: Colors = translucent(
+const SAGUI_LIGHT: Colors = translucent(
     colors! {
         window: 0xFCFCFD,
         surface: 0xFFFFFF,
@@ -865,7 +866,7 @@ const INDIGO_LIGHT: Colors = translucent(
     90,
 );
 
-const INDIGO_DARK: Colors = translucent(
+const SAGUI_DARK: Colors = translucent(
     colors! {
         window: 0x18181D,
         surface: 0x1F1F25,

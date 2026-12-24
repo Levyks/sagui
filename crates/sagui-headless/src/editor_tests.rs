@@ -680,7 +680,7 @@ fn button_and_text_inputs_share_default_height() {
             app.bounds_of(id)
         );
     }
-    let theme = sagui_core::style::Theme::indigo();
+    let theme = sagui_core::style::Theme::sagui();
     assert!((h - f64::from(theme.metrics.control_height)).abs() < 1e-6);
 }
 

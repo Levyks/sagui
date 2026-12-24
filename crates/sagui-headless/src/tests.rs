@@ -321,7 +321,7 @@ fn border_insets_child_by_padding_and_stroke() {
     let app = TestHarness::new(
         border(label("Inside").capture_id(&mut inner_id))
             .padding(Insets::uniform(10.0))
-            .border_color(Theme::indigo().colors.hairline)
+            .border_color(Theme::sagui().colors.hairline)
             .border_width(2.0),
     )
     .with_size(200.0, 100.0);
@@ -768,7 +768,7 @@ fn tray_click_disambiguator_suppresses_single_click_on_double_click() {
 
 #[test]
 fn reactive_theme_switching_updates_paint_colors() {
-    let theme = RwSignal::new(Theme::indigo());
+    let theme = RwSignal::new(Theme::sagui());
     let mut app = TestHarness::new(card(label("Themed"))).bind_theme(theme);
 
     let has_color = |cmds: &[RenderCommand], target: Color| {
@@ -778,13 +778,10 @@ fn reactive_theme_switching_updates_paint_colors() {
         })
     };
 
-    assert!(has_color(app.commands(), Theme::indigo().colors.text));
-    theme.set(Theme::indigo().dark());
+    assert!(has_color(app.commands(), Theme::sagui().colors.text));
+    theme.set(Theme::sagui().dark());
     app.pump_frame();
-    assert!(has_color(
-        app.commands(),
-        Theme::indigo().dark().colors.text
-    ));
+    assert!(has_color(app.commands(), Theme::sagui().dark().colors.text));
 }
 
 #[test]
@@ -3334,10 +3331,10 @@ fn narrow_width_smoke_wrap_toolbar_and_scroll_content_have_no_overflow() {
         )))
         .with_size(320.0, 240.0)
     };
-    // The wrapped toolbar uses 92 DIP. The old fixture extended 2 DIP
-    // below the window but inspected the initial frame's diagnostics.
-    assert_eq!(build(150.0).performance_stats().overflow_count, 1);
-    let app = build(148.0);
+    // The wrapped toolbar uses 106 DIP, so the viewer has 134. 2 DIP more
+    // is below the window, which the diagnostics must report.
+    assert_eq!(build(136.0).performance_stats().overflow_count, 1);
+    let app = build(134.0);
     assert_eq!(
         app.performance_stats().overflow_count,
         0,

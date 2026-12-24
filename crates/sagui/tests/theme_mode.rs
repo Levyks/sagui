@@ -50,7 +50,7 @@ fn the_mode_can_change_while_running_and_system_follows_live() {
 fn a_live_theme_follows_the_mode_once_theme_mode_is_given() {
     let density = signal(Density::Comfortable);
     let mode = signal(ThemeMode::System);
-    let theme = move || Theme::indigo().density(density.get());
+    let theme = move || Theme::sagui().density(density.get());
     let mut ui = TestApp::builder()
         .mount(probe)
         .bind_theme(theme)
@@ -62,7 +62,7 @@ fn a_live_theme_follows_the_mode_once_theme_mode_is_given() {
     assert!(dark(&ui), "the mode survives a change of the theme");
     assert_eq!(
         ui.theme().metrics,
-        Theme::indigo().density(Density::Touch).metrics
+        Theme::sagui().density(Density::Touch).metrics
     );
     mode.set(ThemeMode::Light);
     ui.pump_frame();
@@ -71,7 +71,7 @@ fn a_live_theme_follows_the_mode_once_theme_mode_is_given() {
 
 #[test]
 fn a_live_theme_without_theme_mode_keeps_what_it_says() {
-    let mut ui = TestApp::builder().mount(probe).bind_theme(Theme::indigo);
+    let mut ui = TestApp::builder().mount(probe).bind_theme(Theme::sagui);
     ui.set_system_dark(true);
     assert!(!dark(&ui));
     ui.expect_text("system dark");

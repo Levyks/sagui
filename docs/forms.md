@@ -74,7 +74,7 @@ number_input(price)
 Text, password and number fields take views at both ends: `.start(view)`, `.end(view)` and the shorthands `.icon(icon)`, `.prefix(text)` and `.suffix(text)`. A button placed there keeps its own clicks and focus. Text and icons pass clicks to the editor.
 
 - `.read_only(true)` can be focused, selected and copied but not edited.
-- `.max_length(n)` counts grapheme clusters, so an emoji is one. `.show_count()` shows the count under the field.
+- `.max_length(n)` counts grapheme clusters, so an emoji is one. Typing and pasting stop there, but text that the application writes may be longer: it is shown whole, the count reads for instance "12/10", and it is not an error unless a validator says so. `.show_count()` shows the count under the field.
 - `.accept(|c| c.is_ascii_digit())` drops other characters, typed or pasted.
 - `.mask("000.000.000-00")` on a text input shows the literals and binds only what was typed. `0` is a digit, `A` a letter and `*` either. Validate the raw value to reject incomplete input.
 
@@ -160,7 +160,7 @@ fn query() -> impl View {
 
 A `TextHandle`, made with `text_handle()` and attached with `.text_handle(h)`, works with `text_box`, `multi_line_text_box` and `code_box`. It reads the selection (`h.selection()`, byte offsets) and whether there is something to undo or redo, and it selects, inserts, replaces, undoes, redoes, scrolls to a line and reveals a position. What it edits is one undo step and calls `on_change`, as if the user had done it; writing the signal instead clears the undo history. No request takes the focus, so a toolbar button keeps it.
 
-`replace_all` keeps the caret and the scroll position, so formatting a document does not jump to its end. `replace` keeps a selection outside the replaced range on the same text. Only `insert` is cut to `max_length`, like a paste. On a read-only box the edits, `undo` and `redo` do nothing.
+`replace_all` keeps the caret and the scroll position, so formatting a document does not jump to its end. `replace` keeps a selection outside the replaced range on the same text. Only `insert` is cut to `max_length`, like a paste. Like typing and pasting, `insert` stops at `max_length`; `replace`, `replace_all` and writing the signal may go past it. On a read-only or disabled box the edits, `undo` and `redo` do nothing, while selecting and scrolling still work.
 
 ```rust
 /// Puts each field of a flat object on its own line.
@@ -195,7 +195,7 @@ Text, password and number inputs keep the height of their label, editor and mess
 The form tracks text, password, number, multiline and checkbox inputs and controls wrapped in `form_field`, including those mounted later by `show`, `when`, `switch` or tabs. A control that is removed stops counting. `FormState` is a cloneable handle to one form. Clone the handle before passing it to `.state(...)` if other controls need it.
 
 - `dirty()` compares current values to their values at mount. `reset()` restores that baseline and clears touch state. Keep an explicit saved snapshot if the application needs to discard to the last successful submission instead.
-- `touched()` becomes true after editing, focus loss or a validation attempt. Field errors are deferred until touch inside a form and shown immediately on standalone inputs.
+- `touched()` becomes true after editing, focus loss or a validation attempt. A field is touched once focus has left it or the user has changed its value. Inside a form every field error waits for that. Outside a form only the required error waits (that of `.required()` and of `#[form(required)]`, and anything another rule says about the missing value): an error about a value that is there shows at once, and so does one the application sets with `.validation_error(..)`, unless it is `Message::Required`. A field is announced as required from the start, and as invalid once its error shows. On a standalone field with `.on_submit(..)`, Enter shows it too.
 - `is_valid()` checks all registered fields and is false while a check is running (`pending()`). Both Enter and `submit_button` validate the currently interactive fields and focus the first invalid one. Hidden and disabled fields cannot block submission.
 - `.required()` rejects blank text. Its message, and that of `#[form(required)]`, follows the app locale, also while it is on screen.
 - `.validate(..)` takes a rule returning `Result<(), E>` where `E` converts into `ValidationError`. A `&str` or `String` is shown as written, a `Message` is translated by the locale, and `ValidationError::localized(|locale| ...)` builds the text for the current locale.

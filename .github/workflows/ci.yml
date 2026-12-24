@@ -152,6 +152,9 @@ jobs:
       - name: Release size limits
         shell: pwsh
         run: ./scripts/check-size.ps1
+      - name: Unused features stay out of the binary
+        shell: pwsh
+        run: ./benchmarks/minimal/check.ps1
 
   vulkan:
     name: wgpu / Linux software Vulkan

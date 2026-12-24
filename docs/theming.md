@@ -7,13 +7,13 @@ small `Copy` value, so you build one, pass it around and compare it.
 
 | Constructor | Look |
 | --- | --- |
-| `Theme::indigo()` | The default: near-black main button, purple for what is checked, selected or focused |
+| `Theme::sagui()` | The default: near-black main button, purple for what is checked, selected or focused |
 | `Theme::windows()` | Windows 11: blue main button, smaller corners, stronger input bottom edge |
 
 Both start light. Chain what you want to change, in any order:
 
 ```rust,ignore
-let theme = Theme::indigo()
+let theme = Theme::sagui()
     .dark()                  // or .light()
     .accent(Accent::Blue)    // Indigo, Blue, Purple, Pink, Red, Orange,
                              // Amber, Green, Teal, Cyan or Custom(color)
@@ -34,21 +34,21 @@ a very dark one is lightened in dark mode.
 App::new().theme(Theme::windows())
 
 // The mode was chosen, so it stays dark on a light system.
-App::new().theme(Theme::indigo().dark())
+App::new().theme(Theme::sagui().dark())
 
 // Follows the system, with a theme of your own for each mode.
 App::new().theme((light, dark))
 
 // Overrides whatever the theme says.
-App::new().theme(Theme::indigo()).theme_mode(ThemeMode::Light)
+App::new().theme(Theme::sagui()).theme_mode(ThemeMode::Light)
 
 // The application decides: a signal, memo or closure is used as is.
 let night = signal(false);
 App::new().theme(move || {
     if night.get() {
-        Theme::indigo().dark()
+        Theme::sagui().dark()
     } else {
-        Theme::indigo()
+        Theme::sagui()
     }
 })
 ```
@@ -69,7 +69,7 @@ the second one.
 ## Changing single values
 
 ```rust,ignore
-let theme = Theme::indigo().configure(|t| {
+let theme = Theme::sagui().configure(|t| {
     t.button.radius = 0.0;
     t.colors.window = Color::from_hex(0xF4F1EA);
 });
@@ -82,8 +82,8 @@ your own colours in both modes and still follow the system, pass a pair, which
 is used exactly as configured:
 
 ```rust,ignore
-let light = Theme::indigo().configure(|t| t.colors.window = Color::from_hex(0xF4F1EA));
-let dark = Theme::indigo().dark().configure(|t| t.colors.window = Color::from_hex(0x14130F));
+let light = Theme::sagui().configure(|t| t.colors.window = Color::from_hex(0xF4F1EA));
+let dark = Theme::sagui().dark().configure(|t| t.colors.window = Color::from_hex(0x14130F));
 App::new().theme((light, dark))
 ```
 

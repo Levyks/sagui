@@ -24,7 +24,7 @@ fn draw(renderer: &mut impl FrameRenderer, list: &RenderList) -> Result<(), Fram
         width: 400,
         height: 200,
         scale: 1.25,
-        clear: Theme::indigo().colors.window,
+        clear: Theme::sagui().colors.window,
         damage: None,
         list,
     })

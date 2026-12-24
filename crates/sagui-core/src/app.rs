@@ -65,12 +65,12 @@ impl App {
         self
     }
 
-    /// Sets the theme of every window. Defaults to `Theme::indigo()`.
+    /// Sets the theme of every window. Defaults to `Theme::sagui()`.
     ///
     /// - A [`Theme`](crate::style::Theme) follows the system's light/dark
     ///   setting, also while running: `App::theme(Theme::windows())`.
     /// - A theme whose mode was chosen keeps it:
-    ///   `App::theme(Theme::indigo().dark())` is dark on a light system.
+    ///   `App::theme(Theme::sagui().dark())` is dark on a light system.
     /// - A pair follows the system and uses each theme exactly as configured:
     ///   `App::theme((light, dark))`. The title bar follows the system here, so
     ///   the second theme should be a dark one.

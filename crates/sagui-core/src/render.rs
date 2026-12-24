@@ -665,7 +665,7 @@ impl TextMeasurer for ApproximateTextMeasurer {
 
 /// Shared empty diagnostics snapshot used when a `PaintCx` is built outside a tree
 /// paint pass (tests, custom tooling).
-static DEFAULT_THEME: Theme = Theme::indigo();
+static DEFAULT_THEME: Theme = Theme::sagui();
 
 static EMPTY_STATS: crate::diagnostics::FramePerformanceStats =
     crate::diagnostics::FramePerformanceStats::const_empty();

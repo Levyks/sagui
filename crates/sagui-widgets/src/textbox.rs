@@ -144,6 +144,7 @@ impl FieldSetup {
             layout_changed: false,
             asked: None,
             over_child: false,
+            disabled: false,
         };
         let refocus = widget.editor.refocus.clone();
         let id = options.insert_with_children(tree, self.text, widget, children);
@@ -353,6 +354,7 @@ struct TextBoxWidget {
     asked: Option<TextEffect>,
     /// The pointer is over a child outside of the text.
     over_child: bool,
+    disabled: bool,
 }
 
 impl TextBoxWidget {
@@ -448,7 +450,10 @@ impl Widget for TextBoxWidget {
         self.apply_secret();
         deps.extend(pdeps);
         // After the properties, so that the handle sees whether the field is read-only now.
-        let (effect, handle_deps) = self.editor.buf.run_link(self.editor.policy());
+        // The handle acts for the user, who cannot edit a disabled field.
+        let mut policy = self.editor.policy();
+        policy.editable &= !self.disabled;
+        let (effect, handle_deps) = self.editor.buf.run_link(policy);
         deps.extend(handle_deps);
         if effect.changed {
             self.layout_changed = true;
@@ -491,9 +496,17 @@ impl Widget for TextBoxWidget {
         Some(sagui_core::tree::ChildClip::rect(bounds))
     }
 
+    fn set_disabled(&mut self, disabled: bool) {
+        self.disabled = disabled;
+        let editable = !self.editor.read_only && !disabled;
+        self.editor.buf.publish_link(editable);
+    }
+
     fn tick(&mut self, now: std::time::Duration) -> (bool, bool) {
         let result = self.editor.tick(now);
-        self.editor.buf.publish_link(!self.editor.read_only);
+        self.editor
+            .buf
+            .publish_link(!self.editor.read_only && !self.disabled);
         result
     }
 

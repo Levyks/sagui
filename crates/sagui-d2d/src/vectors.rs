@@ -217,7 +217,7 @@ fn pictures_of_icons() {
     let mut gdi = GdiRenderer::new();
     let mut sw = SoftwareRenderer::new(None);
     for scale in [1., 1.25, 1.5, 2.] {
-        for (mode, theme) in [("light", Theme::indigo()), ("dark", Theme::indigo().dark())] {
+        for (mode, theme) in [("light", Theme::sagui()), ("dark", Theme::sagui().dark())] {
             let size = ((152. * scale) as u32, (60. * scale) as u32);
             let mut d2d = D2dRenderer::new(0, size.0, size.1).unwrap();
             let list = icons(theme, scale);

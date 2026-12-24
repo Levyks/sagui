@@ -531,6 +531,12 @@ pub trait Widget: 'static {
     /// Redact sensitive content in recorded commands and pixel captures.
     fn set_sensitive_redaction(&mut self, _enabled: bool) {}
 
+    /// Called when the widget becomes disabled or enabled, by its own view or one that
+    /// holds it. Events say so through their flags; this is for a widget that also acts
+    /// without one. A wrapper forwards it.
+    #[doc(hidden)]
+    fn set_disabled(&mut self, _disabled: bool) {}
+
     /// Default width policy in a column without explicit alignment.
     fn prefers_fill_width(&self) -> bool {
         false
@@ -1112,11 +1118,11 @@ impl UiTree {
             input_map: crate::command::InputMap::new(),
             command_router: crate::command::CommandRouter::new(),
             dpi_scale: 1.0,
-            theme: Theme::indigo(),
+            theme: Theme::sagui(),
             theme_source: None,
-            theme_base: ThemeSource::Fixed(Theme::indigo()),
+            theme_base: ThemeSource::Fixed(Theme::sagui()),
             theme_mode: None,
-            source_theme: Theme::indigo(),
+            source_theme: Theme::sagui(),
             system_dark,
             system_scope: Some(std::rc::Rc::new(system_scope)),
             localization,
@@ -1885,6 +1891,9 @@ impl UiTree {
         let changed = node.flags.contains(NodeFlags::DISABLED) != disabled;
         node.flags.set(NodeFlags::DISABLED, disabled);
         let children = node.children.clone();
+        if changed && let Some(widget) = &mut node.widget {
+            widget.set_disabled(disabled);
+        }
         if changed {
             self.mark_node_paint_dirty(id);
         }

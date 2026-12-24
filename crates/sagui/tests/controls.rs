@@ -70,8 +70,8 @@ fn a_primary_action_button_draws_its_text_icon_in_the_button_ink() {
             _ => None,
         })
     };
-    assert_eq!(ink("*"), Some(Theme::indigo().colors.on_primary));
-    assert_eq!(ink("Save"), Some(Theme::indigo().colors.on_primary));
+    assert_eq!(ink("*"), Some(Theme::sagui().colors.on_primary));
+    assert_eq!(ink("Save"), Some(Theme::sagui().colors.on_primary));
 }
 
 #[test]
@@ -400,7 +400,7 @@ fn range_handles_take_their_own_focus_and_cannot_cross() {
 fn a_range_slider_drags_the_nearer_handle_with_mouse_and_touch() {
     let price = signal((20.0, 80.0));
     let mut ui = TestApp::builder()
-        .theme(Theme::indigo().density(Density::Touch))
+        .theme(Theme::sagui().density(Density::Touch))
         .mount(|| col![range_slider(price, 0.0, 100.0).width(200.0)]);
     let low = ui.by_role(Role::Slider).name("Minimum").bounds().center();
     let high = ui.by_role(Role::Slider).name("Maximum").bounds().center();
@@ -478,7 +478,7 @@ fn badges_and_count_pills_read_their_text_and_zero_has_no_pill() {
     let mut ui = TestApp::builder().mount(|| col![badge("Active").success(), count_pill(count)]);
     ui.expect_text("Active");
     ui.expect_text("3");
-    let colors = Theme::indigo().colors;
+    let colors = Theme::sagui().colors;
     assert_eq!(fills(&ui), [colors.success_soft, colors.pill]);
     count.set(0);
     ui.pump_frame();
@@ -492,7 +492,7 @@ fn sizes_come_from_the_theme() {
     let flag = signal(false);
     let plan = signal(Plan::Free);
     let volume = signal(0.0);
-    let theme = Theme::indigo().configure(|t| {
+    let theme = Theme::sagui().configure(|t| {
         t.button.height = 70.0;
         t.check.size = 40.0;
         t.metrics.icon_size = 50.0;
@@ -542,13 +542,13 @@ fn sizes_come_from_the_theme() {
 #[test]
 fn stacked_radios_have_a_row_of_pitch_at_each_density() {
     for (density, pitch) in [
-        (Density::Compact, 24.0),
-        (Density::Comfortable, 28.0),
+        (Density::Compact, 26.0),
+        (Density::Comfortable, 32.0),
         (Density::Touch, 44.0),
     ] {
         let choice = signal("a");
         let mut ui = TestApp::builder()
-            .theme(Theme::indigo().density(density))
+            .theme(Theme::sagui().density(density))
             .mount(move || radio_group(["a", "b"], choice).label(|item| item));
         let mut top = |name| ui.by_role(Role::RadioButton).name(name).bounds().y0;
         assert_eq!(top("b") - top("a"), pitch, "{density:?}");
@@ -744,6 +744,30 @@ fn a_file_dialog_fits_360_dips_on_its_own_and_in_a_dialog() {
         .mount(move || col![dialog(open, view)]);
     inside.expect_no_overflow();
     assert!(inside.button("Open").bounds().x1 <= 360.0);
+
+    // Wider than it needs, the list ends where the path field does.
+    let edges = |mut ui: TestApp| {
+        let path = ui.by_role(Role::TextInput).bounds().x1;
+        let lists = ui.semantics();
+        let files = lists
+            .iter()
+            .rfind(|n| n.node.role() == Role::ListBox)
+            .unwrap()
+            .bounds
+            .x1;
+        assert_eq!(files, path);
+    };
+    edges(
+        TestApp::builder()
+            .size(800, 480)
+            .mount(move || col![view()]),
+    );
+    let open = signal(true);
+    edges(
+        TestApp::builder()
+            .size(800, 480)
+            .mount(move || col![dialog(open, view).width(560.0)]),
+    );
 }
 
 #[test]
@@ -785,4 +809,45 @@ fn every_view_takes_one_sided_limits_and_forms_and_tabs_take_padding() {
     );
     let on = ui.button("On the page").bounds();
     assert!(on.x0 >= tabs.x0 + 16.0 && on.y1 <= tabs.y1 - 16.0, "{on:?}");
+}
+
+#[test]
+fn a_labelled_box_takes_the_control_height_and_a_bare_one_does_not() {
+    for (density, control) in [
+        (Density::Compact, 26.0),
+        (Density::Comfortable, 32.0),
+        (Density::Touch, 44.0),
+    ] {
+        let on = signal(false);
+        let picked = signal(0);
+        let lit = signal(false);
+        let bare = signal(false);
+        let mut ui = TestApp::builder()
+            .size(300.0, 300.0)
+            .theme(Theme::sagui().density(density))
+            .mount(move || {
+                vstack((
+                    checkbox("Check", on),
+                    radio_button("Radio", 1, picked),
+                    toggle_switch("Switch", lit),
+                    checkbox("", bare).test_id("bare"),
+                ))
+                .spacing(0.0)
+            });
+        for (role, name) in [
+            (Role::CheckBox, "Check"),
+            (Role::RadioButton, "Radio"),
+            (Role::Switch, "Switch"),
+        ] {
+            let row = ui.by_role(role).name(name).bounds();
+            assert_eq!(row.height(), control, "{role:?} at {density:?}");
+        }
+        // The whole row is the target, not only the box.
+        let row = ui.by_role(Role::Switch).name("Switch").bounds();
+        ui.click_at(Point::new(row.x0 + 2.0, row.y1 - 1.0));
+        assert!(lit.get());
+        if density != Density::Touch {
+            assert!(ui.by_test_id("bare").bounds().height() < control);
+        }
+    }
 }

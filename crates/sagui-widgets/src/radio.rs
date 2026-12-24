@@ -204,7 +204,7 @@ impl<T: PartialEq + Clone + 'static> Widget for RadioButtonWidget<T> {
         // paint clips text overflow to the arranged bounds.
         constraints.constrain(Size::new(
             d + f64::from(theme.check.gap) + self.text_size.width,
-            crate::chrome::choice_height(&theme, self.text_size.height.max(d)),
+            crate::chrome::labelled_height(&theme, self.text_size.height.max(d), &self.text),
         ))
     }
 
@@ -829,14 +829,10 @@ impl Look for RadioLook {
             .resize_with(self.text_sizes.len(), Default::default);
         let (mut x, mut y) = (0.0, 0.0);
         let mut size = Size::ZERO;
-        for text in &self.text_sizes {
+        for (text, label) in self.text_sizes.iter().zip(&state.labels) {
             let width = d + f64::from(theme.check.gap) + text.width;
-            let mut height = crate::chrome::choice_height(&theme, text.height.max(d));
-            if !self.horizontal {
-                // Stacked rows are as tall as menu rows (24, 28 or 44 DIPs by
-                // density) and touch, which gives the circles air between them.
-                height = height.max(theme.floating.row_height.into());
-            }
+            // Stacked or side by side, a row is like a single radio's.
+            let height = crate::chrome::labelled_height(&theme, text.height.max(d), label);
             let item = Rect::new(x, y, x + width, y + height);
             self.items.push(item);
             size = Size::new(size.width.max(item.x1), size.height.max(item.y1));

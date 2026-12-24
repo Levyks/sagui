@@ -432,6 +432,8 @@ impl Widget for ButtonGroupWidget {
         if !self.outlined {
             return;
         }
+        // Dividers run between the two sides of the outline, not over them.
+        let inner = bounds.inset(-1.0);
         let mut at = 0.0;
         for size in self
             .child_sizes
@@ -441,14 +443,14 @@ impl Widget for ButtonGroupWidget {
             let (from, to) = if self.vertical {
                 at += size.height;
                 (
-                    Point::new(bounds.x0, bounds.y0 + at),
-                    Point::new(bounds.x1, bounds.y0 + at),
+                    Point::new(inner.x0, bounds.y0 + at),
+                    Point::new(inner.x1, bounds.y0 + at),
                 )
             } else {
                 at += size.width;
                 (
-                    Point::new(bounds.x0 + at, bounds.y0),
-                    Point::new(bounds.x0 + at, bounds.y1),
+                    Point::new(bounds.x0 + at, inner.y0),
+                    Point::new(bounds.x0 + at, inner.y1),
                 )
             };
             cx.draw_line(from, to, theme.colors.field, 1.0);
