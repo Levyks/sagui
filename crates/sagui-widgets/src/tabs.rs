@@ -16,12 +16,16 @@ use sagui_core::style::Theme;
 use sagui_core::tree::{Cx, DragSource, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
+mod link;
+pub use link::{TabDrag, TabLink, TabMove, tab_link};
+
 /// Names the overflow button among the semantic children; no tab has this key.
 #[cfg(feature = "a11y")]
 const MORE_KEY: &str = "\u{0}more";
 
 type TabBuilder = dyn Fn(&mut UiTree) -> NodeId;
 type ToKey<K> = dyn Fn(&str) -> Option<K>;
+type Mode = dyn FnOnce(Option<Report>) -> Box<dyn Reordering>;
 
 /// Cloneable tab descriptor. Keys are stable identity used when a reactive tab list is reordered.
 pub struct TabItem {
@@ -130,7 +134,11 @@ pub enum TabStyle {
 pub struct TabControl<K = String> {
     /// From the key of a [`TabItem`] back to the application's.
     to_key: std::rc::Rc<ToKey<K>>,
-    reorder: Option<Box<dyn Reordering>>,
+    /// What `on_reorder` asked to be told.
+    report: Option<Report>,
+    /// Makes what `on_reorder` or `linked` adds to the strip, set only by them, so
+    /// that other applications link neither.
+    mode: Option<Box<Mode>>,
     modifiers: sagui_core::tree::Modifiers,
     selected: Binding<usize>,
     keyed: bool,
@@ -145,7 +153,8 @@ pub struct TabControl<K = String> {
 pub fn tab_control(selected: RwSignal<usize>, tabs: impl IntoReactive<Vec<TabItem>>) -> TabControl {
     TabControl {
         to_key: std::rc::Rc::new(|key| Some(key.to_owned())),
-        reorder: None,
+        report: None,
+        mode: None,
         modifiers: Default::default(),
         selected: selected.bind(),
         keyed: false,
@@ -209,7 +218,8 @@ pub fn keyed_tabs<T: 'static, K: Clone + Eq + std::hash::Hash + 'static, V: View
     });
     TabControl {
         to_key,
-        reorder: None,
+        report: None,
+        mode: None,
         modifiers: Default::default(),
         selected,
         keyed: true,
@@ -239,24 +249,19 @@ impl<K: 'static> TabControl<K> {
     /// [`tab_factory_item`]. A tab moves alone, never [`DropEdge::Into`] another.
     pub fn on_reorder(mut self, mut f: impl FnMut(Reorder<K>) + 'static) -> Self {
         let to_key = self.to_key.clone();
-        self.reorder = Some(Box::new(TabReorder {
-            owner: Default::default(),
-            words: MoveWords::default(),
-            mark: None,
-            awaiting: None,
-            say: None,
-            dragging: false,
-            shift: None,
-            report: Box::new(move |moved, target, edge| {
-                if let (Some(moved), Some(target)) = (to_key(moved), to_key(target)) {
-                    f(Reorder {
-                        moved: vec![moved],
-                        target,
-                        edge,
-                    });
-                }
-            }),
+        self.report = Some(Box::new(move |moved, target, edge| {
+            if let (Some(moved), Some(target)) = (to_key(moved), to_key(target)) {
+                f(Reorder {
+                    moved: vec![moved],
+                    target,
+                    edge,
+                });
+            }
         }));
+        // `linked` has a mode of its own, which takes the report too.
+        self.mode.get_or_insert_with(|| {
+            Box::new(|report| Box::new(TabReorder::new(report)) as Box<dyn Reordering>)
+        });
         self
     }
 
@@ -297,7 +302,8 @@ fn successor(old: &[TabItem], was: usize, next: &[TabItem]) -> usize {
 }
 
 struct TabControlWidget {
-    /// Only there with `on_reorder`, so that other applications do not carry it.
+    /// Only there with `on_reorder` or `linked`, so that other applications do not
+    /// carry it.
     reorder: Option<Box<dyn Reordering>>,
     selected: Binding<usize>,
     keyed: bool,
@@ -342,15 +348,17 @@ impl<K> TabControl<K> {
 impl<K: 'static> View for TabControl<K> {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
-        // Through the trait, so that only `on_reorder` links drag and drop.
-        if let Some(reorder) = &self.reorder {
+        let report = self.report.take();
+        let reorder = self.mode.take().map(|make| make(report));
+        // Through the trait, so that only `on_reorder` and `linked` link drag and drop.
+        if let Some(reorder) = &reorder {
             reorder.install(tree);
         }
         let id = {
             let initial_items = self.tabs.eval();
             tree.insert_widget(
                 TabControlWidget {
-                    reorder: self.reorder,
+                    reorder,
                     cached_selected: self.selected.get(),
                     selected: self.selected,
                     keyed: self.keyed,
@@ -599,7 +607,7 @@ impl Widget for TabControlWidget {
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let out = reactive::track_reads(|| {
+        reactive::track_reads(|| {
             let next_items = self.items_source.eval();
             let same_keys = self.items.len() == next_items.len()
                 && self
@@ -608,6 +616,8 @@ impl Widget for TabControlWidget {
                     .zip(&next_items)
                     .all(|(old, new)| old.key == new.key);
             let mut changed = false;
+            // A tab moved here from another strip, which is to be selected.
+            let arrived = self.reorder.as_mut().and_then(|r| r.refreshed(&next_items));
             // Where the selection goes if the selected tab is no longer there.
             let mut successor_of_gone = None;
             if !same_keys {
@@ -627,11 +637,19 @@ impl Widget for TabControlWidget {
                 } else {
                     // An application that chose a tab itself keeps its choice.
                     let chosen = !self.items.is_empty() && self.selected.get() != was;
-                    if !self.keyed && !chosen && next_selected != was {
+                    if !self.keyed && !chosen && arrived.is_none() && next_selected != was {
                         self.selected.set(next_selected);
                     }
                     self.cached_selected = next_selected;
                 }
+                changed = true;
+            }
+            if let Some(at) = arrived {
+                // One write, before anything else looks at the selection.
+                if self.selected.get() != at {
+                    self.selected.set(at);
+                }
+                self.cached_selected = at;
                 changed = true;
             }
             self.items = next_items;
@@ -691,16 +709,12 @@ impl Widget for TabControlWidget {
                 changed = true;
             }
             changed
-        });
-        if let Some(reorder) = &mut self.reorder {
-            reorder.refreshed(&self.items);
-        }
-        out
+        })
     }
 
     fn update_dynamic_children(&mut self, tree: &mut UiTree, self_id: NodeId) -> bool {
-        if let Some(text) = self.reorder.as_mut().and_then(|r| r.to_say()) {
-            tree.announce(text);
+        if let Some(reorder) = &mut self.reorder {
+            reorder.settle(tree, self_id, self.items.len());
         }
         let Some(items) = self.pending_items.take() else {
             return false;
@@ -738,7 +752,11 @@ impl Widget for TabControlWidget {
             .clone()
             .fold(look.side, f64::max)
             .min(constraints.max.width * 0.4);
-        let total = widths.sum::<f64>() + look.space * self.headers.len() as f64;
+        let mut total = widths.sum::<f64>() + look.space * self.headers.len() as f64;
+        // A strip that takes tabs stays a place to drop one when it has none.
+        if self.headers.is_empty() && self.reorder.as_ref().is_some_and(|r| r.keeps_room()) {
+            total = look.side;
+        }
         let horizontal = !self.vertical();
         let space = if horizontal {
             Size::new(
@@ -858,7 +876,7 @@ impl Widget for TabControlWidget {
         });
         self.viewport = viewport;
 
-        let dragged = self.reorder.as_ref().and_then(|r| r.shift());
+        let dragged = self.reorder.as_mut().and_then(|r| r.arranged(bounds));
         if let Some(active) = self.full_rects.get(self.cached_selected).copied() {
             // Keep keyboard selection reachable even in a very narrow strip.
             let offset = match dragged {
@@ -975,7 +993,7 @@ impl Widget for TabControlWidget {
             }
         });
         if let Some(reorder) = &self.reorder {
-            cx.with_clip(self.viewport, |cx| reorder.paint(self, cx));
+            cx.with_clip(self.viewport, |cx| reorder.paint(self, cx, state));
         }
         if let Some(more) = self.more {
             if self.hovered_more {
@@ -1154,11 +1172,10 @@ impl Widget for TabControlWidget {
         if !self.enabled[i] {
             return;
         }
-        let forward = matches!(id, actions::RIGHT | actions::DOWN);
         if id == actions::CLOSE {
             self.close(cx, i);
         } else if let Some(mut reorder) = self.reorder.take() {
-            reorder.nudge(self, cx, i, forward);
+            reorder.act(self, cx, i, id);
             self.reorder = Some(reorder);
         }
     }
@@ -1195,7 +1212,7 @@ impl Widget for TabControlWidget {
     }
 }
 
-/// What `on_reorder` adds to the strip.
+/// What `on_reorder` and `linked` add to the strip.
 trait Reordering {
     fn install(&self, tree: &mut UiTree);
     fn localize(&mut self, localization: &Localization);
@@ -1207,18 +1224,24 @@ trait Reordering {
         event: &Event,
         state: NodeFlags,
     ) -> Option<Propagation>;
-    fn paint(&self, tabs: &TabControlWidget, cx: &mut PaintCx<'_>);
-    /// The source was read again: note whether a reported move is in it.
-    fn refreshed(&mut self, items: &[TabItem]);
-    /// What to tell screen readers, once.
-    fn to_say(&mut self) -> Option<String>;
-    /// How far a drag has scrolled an overflowing strip.
-    fn shift(&self) -> Option<f64>;
-    /// The moves of Ctrl+Shift+PageUp and PageDown, as custom actions.
+    fn paint(&self, tabs: &TabControlWidget, cx: &mut PaintCx<'_>, state: NodeFlags);
+    /// The source was read again: note whether a reported move is in it. The place
+    /// of a tab that came from another strip, for it to be selected.
+    fn refreshed(&mut self, items: &[TabItem]) -> Option<usize>;
+    /// After the pages follow the tabs: what is said to screen readers, and where
+    /// focus goes.
+    fn settle(&mut self, tree: &mut UiTree, id: NodeId, tabs: usize);
+    /// Told where the control is. How far a drag has scrolled an overflowing strip.
+    fn arranged(&mut self, bounds: Rect) -> Option<f64>;
+    /// Whether the strip needs room while it has no tabs.
+    fn keeps_room(&self) -> bool {
+        false
+    }
+    /// The moves of the keys, as custom actions.
     #[cfg(feature = "a11y")]
     fn offer(&self, node: &mut sagui_core::accesskit::Node, vertical: bool);
     #[cfg(feature = "a11y")]
-    fn nudge(&mut self, tabs: &TabControlWidget, cx: &mut Cx<'_>, from: usize, forward: bool);
+    fn act(&mut self, tabs: &TabControlWidget, cx: &mut Cx<'_>, from: usize, action: i32);
 }
 
 /// A move handed to the application and not yet seen in the tabs.
@@ -1230,7 +1253,7 @@ struct Awaiting {
 }
 
 /// A header being dragged. `owner` keeps one strip from taking another's.
-struct TabDrag {
+struct HeaderDrag {
     owner: std::rc::Rc<()>,
     key: String,
 }
@@ -1243,7 +1266,8 @@ struct TabReorder {
     words: MoveWords,
     /// Where the dragged header would land.
     mark: Option<(usize, DropEdge)>,
-    report: Report,
+    /// What `on_reorder` is told; a linked strip may have none.
+    report: Option<Report>,
     awaiting: Option<Awaiting>,
     say: Option<String>,
     /// One of these headers is being dragged.
@@ -1252,29 +1276,45 @@ struct TabReorder {
 }
 
 impl TabReorder {
+    fn new(report: Option<Report>) -> Self {
+        Self {
+            owner: Default::default(),
+            words: MoveWords::default(),
+            mark: None,
+            awaiting: None,
+            say: None,
+            dragging: false,
+            shift: None,
+            report,
+        }
+    }
+
     /// Where the dragged tab is and where a drop at `drag` would put it. `None` for
     /// someone else's drag, or outside the strip.
     fn aim(&self, tabs: &TabControlWidget, drag: &DragEvent) -> Option<(usize, usize, DropEdge)> {
-        let dragged = drag.data.get::<TabDrag>()?;
+        let dragged = drag.data.get::<HeaderDrag>()?;
         if !std::rc::Rc::ptr_eq(&dragged.owner, &self.owner) || !tabs.strip.contains(drag.pos) {
             return None;
         }
         let from = tabs.items.iter().position(|item| item.key == dragged.key)?;
+        let (target, edge) = Self::aim_at(tabs, drag.pos)?;
+        Some((from, target, edge))
+    }
+
+    /// The header a drop at `pos` goes next to, and the side. `None` with no tabs.
+    fn aim_at(tabs: &TabControlWidget, pos: Point) -> Option<(usize, DropEdge)> {
         let vertical = tabs.vertical();
-        let under = tabs.full_rects.iter().position(|r| {
-            if vertical {
-                drag.pos.y < r.y1
-            } else {
-                drag.pos.x < r.x1
-            }
-        });
+        let under = tabs
+            .full_rects
+            .iter()
+            .position(|r| if vertical { pos.y < r.y1 } else { pos.x < r.x1 });
         let (target, edge) = match under {
-            Some(i) if vertical => (i, drop_edge(drag.pos.y, tabs.full_rects[i], false)),
-            Some(i) if drag.pos.x < tabs.full_rects[i].center().x => (i, DropEdge::Before),
+            Some(i) if vertical => (i, drop_edge(pos.y, tabs.full_rects[i], false)),
+            Some(i) if pos.x < tabs.full_rects[i].center().x => (i, DropEdge::Before),
             Some(i) => (i, DropEdge::After),
             None => (tabs.full_rects.len().checked_sub(1)?, DropEdge::After),
         };
-        Some((from, target, edge))
+        Some((target, edge))
     }
 
     /// Scrolls an overflowing strip under a drag held near one of its ends.
@@ -1314,7 +1354,7 @@ impl TabReorder {
         (from, target, edge): (usize, usize, DropEdge),
     ) {
         let count = tabs.items.len();
-        if order(count, &[from], target, edge).is_none() {
+        if self.report.is_none() || order(count, &[from], target, edge).is_none() {
             return;
         }
         let (moved, target) = (&tabs.items[from].key, &tabs.items[target].key);
@@ -1324,19 +1364,25 @@ impl TabReorder {
             edge,
             name: tabs.headers[from].clone(),
         });
-        (self.report)(moved, target, edge);
+        if let Some(report) = &mut self.report {
+            report(moved, target, edge);
+        }
         cx.request_layout();
     }
 
-    /// Starts a drag of the header at `pos`, away from its close button.
+    /// The header at `pos` that can be dragged: not by its close button.
+    fn draggable_at(tabs: &TabControlWidget, pos: Point) -> Option<usize> {
+        let i = tabs.header_at(pos).filter(|&i| tabs.enabled[i])?;
+        let closes = tabs.closable && tabs.close_rect(tabs.full_rects[i]).contains(pos);
+        (!closes).then_some(i)
+    }
+
+    /// Starts a drag of the header at `pos`.
     fn pick_up(&self, tabs: &TabControlWidget, cx: &mut Cx<'_>, pos: Point) -> bool {
-        let Some(i) = tabs.header_at(pos).filter(|&i| tabs.enabled[i]) else {
+        let Some(i) = Self::draggable_at(tabs, pos) else {
             return false;
         };
-        if tabs.closable && tabs.close_rect(tabs.full_rects[i]).contains(pos) {
-            return false;
-        }
-        let dragged = TabDrag {
+        let dragged = HeaderDrag {
             owner: self.owner.clone(),
             key: tabs.items[i].key.clone(),
         };
@@ -1356,11 +1402,15 @@ impl Reordering for TabReorder {
 
     #[cfg(feature = "a11y")]
     fn offer(&self, node: &mut sagui_core::accesskit::Node, vertical: bool) {
-        self.words.offer_tab(node, vertical);
+        if self.report.is_some() {
+            self.words.offer_tab(node, vertical);
+        }
     }
 
     #[cfg(feature = "a11y")]
-    fn nudge(&mut self, tabs: &TabControlWidget, cx: &mut Cx<'_>, from: usize, forward: bool) {
+    fn act(&mut self, tabs: &TabControlWidget, cx: &mut Cx<'_>, from: usize, action: i32) {
+        use crate::reorder::actions::{DOWN, RIGHT};
+        let forward = matches!(action, RIGHT | DOWN);
         if let Some((target, edge)) = step(tabs.items.len(), &[from], forward) {
             self.move_tab(tabs, cx, (from, target, edge));
         }
@@ -1432,6 +1482,7 @@ impl Reordering for TabReorder {
                 key: key @ (Key::PageUp | Key::PageDown),
                 modifiers,
             } if state.contains(NodeFlags::FOCUSED)
+                && self.report.is_some()
                 && modifiers.contains(Modifiers::CTRL | Modifiers::SHIFT) =>
             {
                 let from = tabs.cached_selected;
@@ -1445,25 +1496,26 @@ impl Reordering for TabReorder {
         }
     }
 
-    fn refreshed(&mut self, items: &[TabItem]) {
-        let Some(wait) = self.awaiting.take() else {
-            return;
-        };
+    fn refreshed(&mut self, items: &[TabItem]) -> Option<usize> {
+        let wait = self.awaiting.take()?;
         let at = |key: &str| items.iter().position(|item| item.key == key);
         if let Some(first) = landed(&[at(&wait.moved)], at(&wait.target), wait.edge) {
             self.say = Some(self.words.moved(&wait.name, 1, first + 1, items.len()));
         }
+        None
     }
 
-    fn to_say(&mut self) -> Option<String> {
-        self.say.take()
+    fn settle(&mut self, tree: &mut UiTree, _: NodeId, _: usize) {
+        if let Some(text) = self.say.take() {
+            tree.announce(text);
+        }
     }
 
-    fn shift(&self) -> Option<f64> {
+    fn arranged(&mut self, _: Rect) -> Option<f64> {
         self.shift
     }
 
-    fn paint(&self, tabs: &TabControlWidget, cx: &mut PaintCx<'_>) {
+    fn paint(&self, tabs: &TabControlWidget, cx: &mut PaintCx<'_>, _: NodeFlags) {
         let Some((target, edge)) = self.mark else {
             return;
         };

@@ -437,6 +437,7 @@ pub use syntax::{SyntaxLanguage, Token, TokenKind, token_color, tokenize};
 pub use syntax_viewer::{SyntaxViewer, syntax_viewer};
 pub use table::{CellEditor, Column, Table, TableSelection, TableState, table, table_state};
 pub use tabs::{TabControl, TabItem, TabPlacement, tab_control, tab_factory_item, tab_item};
+pub use tabs::{TabDrag, TabLink, TabMove, tab_link};
 pub use textbox::{TextBox, text_box};
 pub use timeinput::{TimeInput, time_input};
 pub use toast::{ToastId, ToastRef, Toasts, toasts};
