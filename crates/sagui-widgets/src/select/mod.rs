@@ -14,6 +14,7 @@ pub(crate) mod suggest;
 
 pub use choice::Choice;
 
+use crate::engine::Grouping;
 use crate::{
     CheckState,
     engine::{Engine, IntoSource, Row, Selection, Status},
@@ -46,7 +47,6 @@ type Slot = Rc<dyn Fn() -> AnyView>;
 type FailedSlot = Rc<dyn Fn(String, Rc<dyn Fn()>) -> AnyView>;
 type Label<T> = Rc<dyn Fn(&T) -> String>;
 type Predicate<T> = Rc<dyn Fn(&T) -> bool>;
-type Group<T> = Rc<dyn Fn(&T) -> String>;
 type ValueView<T> = Rc<dyn Fn(Row<T>) -> AnyView>;
 type Missing<K> = Rc<dyn Fn(&K) -> String>;
 type Custom<K> = Rc<dyn Fn(&str) -> Option<K>>;
@@ -525,7 +525,7 @@ pub struct Select<T: 'static, K: 'static, V: 'static = Option<K>, R = NoRules> {
     engine: Box<dyn FnOnce() -> Engine<T, K>>,
     config: Config<T, K>,
     filter: Option<Predicate<T>>,
-    group: Option<Group<T>>,
+    group: Option<Grouping<T>>,
     value: Option<Binding<V>>,
     options: InputOptions<V>,
     placeholder: String,
@@ -610,9 +610,9 @@ pub fn select_of<T: Choice>(source: impl IntoSource<T> + 'static) -> Select<T, T
     let mut select = select(source, T::key).format_label(|item| item.label().into_owned());
     select.config.disabled = Some(Rc::new(T::disabled));
     select.config.description = Some(Rc::new(|item: &T| item.description().map(Cow::into_owned)));
-    select.group = Some(Rc::new(|item: &T| {
+    select.group = Some(Grouping::new(Rc::new(|item: &T| {
         item.group().map(Cow::into_owned).unwrap_or_default()
-    }));
+    })));
     select
 }
 
@@ -705,7 +705,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
     /// Puts items with the same text under a heading that stays at the top while
     /// they scroll.
     pub fn group_by<S: Into<String>>(mut self, f: impl Fn(&T) -> S + 'static) -> Self {
-        self.group = Some(Rc::new(move |item| f(item).into()));
+        self.group = Some(Grouping::new(Rc::new(move |item| f(item).into())));
         self
     }
 

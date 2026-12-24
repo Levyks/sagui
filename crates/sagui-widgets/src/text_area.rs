@@ -135,6 +135,7 @@ impl Area {
                 code_leading: 1.0,
                 read_only_prop: self.read_only,
                 read_only: false,
+                disabled: false,
                 warned: false,
                 scroll_x: 0.0,
                 scroll_y: 0.0,
@@ -253,6 +254,7 @@ struct TextAreaWidget {
     code_leading: f64,
     read_only_prop: Option<ReactiveProp<bool>>,
     read_only: bool,
+    disabled: bool,
     /// `.read_only(false)` on shown text was already reported.
     warned: bool,
     scroll_x: f64,
@@ -1007,7 +1009,10 @@ impl Widget for TextAreaWidget {
         deps.extend(pdeps);
         changed |= prop_changed;
         // After the properties, so that the handle sees whether the box is read-only now.
-        let (effect, handle_deps) = self.buf.run_link(self.policy());
+        // The handle acts for the user, who cannot edit a disabled box.
+        let mut policy = self.policy();
+        policy.editable &= !self.disabled;
+        let (effect, handle_deps) = self.buf.run_link(policy);
         deps.extend(handle_deps);
         if effect.changed {
             self.upstream = false;
@@ -1162,6 +1167,11 @@ impl Widget for TextAreaWidget {
         }
     }
 
+    fn set_disabled(&mut self, disabled: bool) {
+        self.disabled = disabled;
+        self.buf.publish_link(!self.read_only && !disabled);
+    }
+
     fn tick(&mut self, now: std::time::Duration) -> (bool, bool) {
         let state = |w: &Self| (w.buf.caret, w.scroll_x, w.scroll_y);
         let before = state(self);
@@ -1171,7 +1181,7 @@ impl Widget for TextAreaWidget {
                 self.drag_scroll.set(None);
             }
         }
-        self.buf.publish_link(!self.read_only);
+        self.buf.publish_link(!self.read_only && !self.disabled);
         (before != state(self), self.drag_scroll.is_active())
     }
 
@@ -1202,7 +1212,7 @@ impl Widget for TextAreaWidget {
         state: NodeFlags,
     ) -> Propagation {
         let propagation = self.on_event(cx, event, bounds, state);
-        self.buf.publish_link(!self.read_only);
+        self.buf.publish_link(!self.read_only && !self.disabled);
         propagation
     }
 

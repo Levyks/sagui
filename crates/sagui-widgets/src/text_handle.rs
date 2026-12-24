@@ -31,7 +31,7 @@ use std::rc::Rc;
 /// - No request takes the focus, and they work on a box without it.
 /// - Edits count as the user's: each is one undo step, calls `on_change` and marks the
 ///   field as visited. One that leaves the text as it was does none of this.
-/// - On a read-only box, [`insert`](Self::insert), [`replace`](Self::replace),
+/// - On a read-only or disabled box, [`insert`](Self::insert), [`replace`](Self::replace),
 ///   [`replace_all`](Self::replace_all), [`undo`](Self::undo) and [`redo`](Self::redo)
 ///   do nothing. The application can still write the signal.
 /// - The character filter and the mask of a [`text_box`](crate::text_box) apply to what
@@ -203,12 +203,20 @@ impl Link {
     /// The requests this box has not carried out yet.
     fn take(&mut self) -> Vec<Request> {
         let mut shared = self.shared.borrow_mut();
-        let seen = self.seen.get_or_insert_with(|| {
+        let Some(seen) = &self.seen else {
+            // The box is being built and does not know yet whether what holds it is
+            // disabled, so what is waiting is carried out at the next update.
             let seen = Rc::new(Cell::new(shared.done));
+            let waiting = shared.queue.iter().any(|(number, _)| *number > seen.get());
             shared.boxes.push(seen.clone());
             shared.gone = false;
-            seen
-        });
+            self.seen = Some(seen);
+            drop(shared);
+            if waiting {
+                self.handle.wake.update(|n| *n = n.wrapping_add(1));
+            }
+            return Vec::new();
+        };
         let new: Vec<Request> = shared
             .queue
             .iter()

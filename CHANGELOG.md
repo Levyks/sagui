@@ -25,9 +25,10 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Hover, press, switches, tabs, expanders and tree branches move briefly. An idle window still does no work, and the reduced-motion setting is respected.
 - Every control works from the keyboard and through accessibility actions, and a test keeps it that way. Focus scrolls into view, and stays in place when the focused control goes away.
 - Dates, times and numbers follow the app's locale.
+- `on_change` is called while a slider is dragged. It was not before.
 - Pressing empty space or plain text takes the focus from a field, as in a browser. Tab goes on from there.
 - Outside a form, "required" shows only after the field was visited or changed.
-- Left and Right move between the open menus of a menu bar.
+- Left and Right move between the open menus of a menu bar. Right no longer activates an ordinary item.
 - Closing the selected tab selects the one that took its place, not the first.
 - Fixed and maximum sizes win over the minimum of a parent, and text is measured at the width it gets, so it no longer loses its last line.
 

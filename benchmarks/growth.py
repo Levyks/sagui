@@ -7,6 +7,9 @@ the bytes each further page adds:
     python benchmarks/growth.py            # Cargo's stock release and fat LTO
     python benchmarks/growth.py --pages 20 --profiles repo --kinds form
 
+"repo" is this repository's release profile (fat LTO), "stock" is Cargo's own
+and "abort" is Cargo's with panic = "abort".
+
 Everything is generated and built under target/growth.
 """
 
@@ -195,6 +198,10 @@ inherits = "release"
 lto = false
 codegen-units = 16
 strip = false
+
+[profile.abort]
+inherits = "stock"
+panic = "abort"
 """,
         encoding="utf-8",
     )
@@ -212,7 +219,7 @@ strip = false
 
 
 def build(name, profile):
-    cargo_profile = "release" if profile == "repo" else "stock"
+    cargo_profile = "release" if profile == "repo" else profile
     target = OUT / "target"
     subprocess.run(
         ["cargo", "build", "--quiet", "--profile", cargo_profile, "--bin", name,
@@ -227,7 +234,7 @@ def main():
     args.add_argument("--pages", type=int, default=5, help="pages in the larger app")
     args.add_argument("--kinds", nargs="+", default=KINDS, choices=KINDS)
     args.add_argument("--profiles", nargs="+", default=["stock", "repo"],
-                      choices=["stock", "repo"])
+                      choices=["stock", "repo", "abort"])
     args = args.parse_args()
     if args.pages < 2:
         sys.exit("--pages must be at least 2")
