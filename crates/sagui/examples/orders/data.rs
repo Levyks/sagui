@@ -284,7 +284,7 @@ impl Server {
 }
 
 /// Test controls: answer by hand, in any order.
-#[cfg(all(test, feature = "headless"))]
+#[cfg(all(test, feature = "headless", feature = "pixels"))]
 impl Server {
     pub fn held(db: Db) -> Self {
         Self {

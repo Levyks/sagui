@@ -429,7 +429,7 @@ struct PopupMenuWidget {
 }
 
 impl PopupMenu {
-    common_modifiers!();
+    common_modifiers!(without min_width);
     common_height!();
     common_width!();
     common_size!();
@@ -510,6 +510,8 @@ struct MenuLook {
     mark: f64,
     checks: bool,
     icons: bool,
+    /// Ticks and icons take one column, as no item has both.
+    shared: bool,
 }
 
 impl MenuLook {
@@ -538,6 +540,16 @@ impl MenuLook {
                         | MenuItem::Submenu { icon: Some(_), .. }
                 )
             }),
+            shared: !items.iter().any(|item| {
+                matches!(
+                    item,
+                    MenuItem::Action {
+                        checked: Some(_),
+                        icon: Some(_),
+                        ..
+                    }
+                )
+            }),
         }
     }
 
@@ -550,7 +562,10 @@ impl MenuLook {
 
     /// Width of the check and icon columns, gaps included.
     fn leading(&self) -> f64 {
-        let columns = u8::from(self.checks) + u8::from(self.icons);
+        let mut columns = u8::from(self.checks) + u8::from(self.icons);
+        if self.shared {
+            columns = columns.min(1);
+        }
         f64::from(columns) * (self.mark + self.gap)
     }
 
@@ -761,7 +776,9 @@ impl PopupMenuWidget {
             if row.checked {
                 check_mark(cx, square(x), ink);
             }
-            x += look.mark + look.gap;
+            if !(look.shared && look.icons) {
+                x += look.mark + look.gap;
+            }
         }
         if look.icons {
             if let Some(icon) = row.icon {

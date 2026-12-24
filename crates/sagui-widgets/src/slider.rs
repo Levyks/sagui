@@ -116,6 +116,10 @@ struct Layout {
     track: Track,
     /// Where the value text goes.
     text: Point,
+    /// Room beside a horizontal track for the value text.
+    beside: f64,
+    /// Between the track and the value text.
+    gap: f64,
 }
 
 /// Lays out a track with `text_size` room for the value: at the end of a
@@ -153,7 +157,16 @@ fn measure_track(
             (size.width - text_size.width) * 0.5,
             size.height - text_size.height,
         );
-        (size, Layout { track, text })
+        let beside = 0.0;
+        (
+            size,
+            Layout {
+                track,
+                text,
+                beside,
+                gap: gap * 3.0,
+            },
+        )
     } else {
         let beside = if text_size.width > 0.0 {
             text_size.width + gap * 3.0
@@ -172,7 +185,15 @@ fn measure_track(
             size.width - text_size.width,
             track.cross - text_size.height * 0.5,
         );
-        (size, Layout { track, text })
+        (
+            size,
+            Layout {
+                track,
+                text,
+                beside,
+                gap: gap * 3.0,
+            },
+        )
     }
 }
 
@@ -183,6 +204,9 @@ impl Layout {
             track.start += bounds.y0;
             track.cross += bounds.x0;
         } else {
+            // A parent may arrange it wider than it measured, as a stretching
+            // stack does: the track follows.
+            track.length = (bounds.width() - self.beside - track.thumb).max(1.0);
             track.start += bounds.x0;
             track.cross += bounds.y0;
         }
@@ -199,9 +223,14 @@ impl Layout {
         } else {
             theme.colors.muted
         };
+        let mut at = bounds.origin() + self.text.to_vec2();
+        if !self.track.vertical {
+            // The value stays at the end of the track.
+            at.x = bounds.x1 - (self.beside - self.gap).max(0.0);
+        }
         cx.draw_text(
             text.to_owned(),
-            bounds.origin() + self.text.to_vec2(),
+            at,
             theme.typography.caption.size.into(),
             color,
         );
@@ -352,6 +381,8 @@ impl View for Slider {
             snap_to_ticks: false,
             text: String::new(),
             layout: Layout {
+                beside: 0.0,
+                gap: 0.0,
                 track: Track::default(),
                 text: Point::ZERO,
             },
@@ -760,6 +791,8 @@ impl View for RangeSlider {
             width: DEFAULT_LENGTH,
             text: String::new(),
             layout: Layout {
+                beside: 0.0,
+                gap: 0.0,
                 track: Track::default(),
                 text: Point::ZERO,
             },

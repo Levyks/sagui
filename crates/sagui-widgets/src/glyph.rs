@@ -2,9 +2,10 @@
 //! `GlyphElement` and `PromptIcon`).
 
 use sagui_core::color::Color;
+use sagui_core::color::StrokeStyle;
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::NodeId;
-use sagui_core::render::PaintCx;
+use sagui_core::render::{PaintCx, PathGeometry};
 use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
@@ -203,22 +204,75 @@ impl Widget for GlyphWidget {
                 cx.stroke_circle(c, s * 0.45, color, stroke);
                 cx.stroke_circle(c, s * 0.9, color, stroke);
             }
-            GlyphKind::Folder => {
-                let r = Rect::from_center_size(c, Size::new(s * 2.1, s * 1.5));
-                cx.stroke_rect(r, color, stroke);
-                cx.draw_line(
-                    Point::new(r.x0, r.y0 + s * 0.4),
-                    Point::new(r.x1, r.y0 + s * 0.4),
-                    color,
-                    stroke,
-                );
-            }
-            GlyphKind::File => {
-                let r = Rect::from_center_size(c, Size::new(s * 1.5, s * 2.0));
-                cx.stroke_rect(r, color, stroke);
-            }
+            GlyphKind::Folder => outline(
+                cx,
+                c,
+                s,
+                &[&[
+                    (-1.15, -0.95),
+                    (-0.3, -0.95),
+                    (0.05, -0.55),
+                    (1.15, -0.55),
+                    (1.15, 0.9),
+                    (-1.15, 0.9),
+                    (-1.15, -0.95),
+                ]],
+                color,
+                stroke,
+            ),
+            GlyphKind::File => outline(
+                cx,
+                c,
+                s,
+                &[
+                    &[
+                        (0.2, -1.15),
+                        (-0.85, -1.15),
+                        (-0.85, 1.15),
+                        (0.85, 1.15),
+                        (0.85, -0.5),
+                        (0.2, -1.15),
+                    ],
+                    // The folded corner.
+                    &[(0.2, -1.15), (0.2, -0.5), (0.85, -0.5)],
+                ],
+                color,
+                stroke,
+            ),
         }
     }
+}
+
+/// Strokes lines through `points`, given in units of `unit` about `center`.
+fn outline(
+    cx: &mut PaintCx<'_>,
+    center: Point,
+    unit: f64,
+    lines: &[&[(f64, f64)]],
+    color: Color,
+    width: f64,
+) {
+    let at = |(x, y): (f64, f64)| Point::new(center.x + x * unit, center.y + y * unit);
+    let mut path = PathGeometry::new();
+    for line in lines {
+        // A line ending where it starts is closed, so that corner joins too.
+        let closed = line.len() > 2 && line.first() == line.last();
+        for (i, &point) in line[..line.len() - usize::from(closed)].iter().enumerate() {
+            path = if i == 0 {
+                path.move_to(at(point))
+            } else {
+                path.line_to(at(point))
+            };
+        }
+        if closed {
+            path = path.close();
+        }
+    }
+    let style = StrokeStyle {
+        width,
+        ..StrokeStyle::default()
+    };
+    cx.stroke_path(path, color, style);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

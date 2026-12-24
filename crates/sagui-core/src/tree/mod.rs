@@ -342,6 +342,12 @@ impl<'a> TreeLayoutCx<'a> {
                 .fill_width
                 .unwrap_or_else(|| node.widget.as_ref().is_some_and(|w| w.prefers_fill_width()))
     }
+    /// The child's `h_align` and `v_align`, for a panel that places children by
+    /// their own alignment.
+    pub fn alignment(&self, child: NodeId) -> (crate::style::Alignment, crate::style::Alignment) {
+        let props = &self.tree.nodes[child].props;
+        (props.h_align, props.v_align)
+    }
     pub fn flex_limits(&self, child: NodeId, vertical: bool) -> (f64, f64) {
         let p = &self.tree.nodes[child].props;
         let (min, max, fixed, margin) = if vertical {
@@ -420,6 +426,11 @@ impl<'a> TreeLayoutCx<'a> {
         self.tree
             .text_measurer
             .measure_text_styled(text, font_size, font)
+    }
+
+    /// Where text of this font has its baseline, see [`TextMeasurer::baseline`].
+    pub fn text_baseline(&self, font_size: f64, font: &crate::style::FontSpec) -> Option<f64> {
+        self.tree.text_measurer.baseline(font_size, font)
     }
 
     pub fn dpi_scale(&self) -> f64 {

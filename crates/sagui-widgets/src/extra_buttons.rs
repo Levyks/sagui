@@ -328,6 +328,9 @@ impl<C> ButtonGroup<C> {
 }
 
 struct ButtonGroupWidget {
+    /// Whether buttons left their outlines to the group, which then puts one
+    /// line between neighbours.
+    outlined: bool,
     vertical: bool,
     child_sizes: SmallVec<[Size; 8]>,
 }
@@ -342,9 +345,10 @@ impl<C: ViewTuple> View for ButtonGroup<C> {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
         let id = {
-            let children = self.children.build_all(tree);
+            let (children, outlined) = crate::button::joined(|| self.children.build_all(tree));
             tree.insert_widget(
                 ButtonGroupWidget {
+                    outlined,
                     vertical: self.vertical,
                     child_sizes: SmallVec::new(),
                 },
@@ -377,12 +381,12 @@ impl Widget for ButtonGroupWidget {
                 total_h = total_h.max(sz.height);
             }
         }
-        let pad = group_padding(cx.theme()) * 2.0;
+        let pad = self.padding(cx.theme()) * 2.0;
         constraints.constrain(Size::new(total_w + pad, total_h + pad))
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
-        let pad = group_padding(cx.theme());
+        let pad = self.padding(cx.theme());
         let mut cursor = if self.vertical {
             bounds.y0 + pad
         } else {
@@ -415,16 +419,51 @@ impl Widget for ButtonGroupWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = *cx.theme();
         let style = crate::button::ButtonStyle {
-            background: theme.colors.hover,
+            background: if self.outlined {
+                theme.colors.surface
+            } else {
+                theme.colors.hover
+            },
             foreground: theme.colors.text,
             border: Some(theme.colors.field),
-            radius: f64::from(theme.button.radius) + group_padding(&theme),
+            radius: f64::from(theme.button.radius) + self.padding(&theme),
         };
         crate::button::paint_surface(cx, bounds, &style);
+        if !self.outlined {
+            return;
+        }
+        let mut at = 0.0;
+        for size in self
+            .child_sizes
+            .iter()
+            .take(self.child_sizes.len().saturating_sub(1))
+        {
+            let (from, to) = if self.vertical {
+                at += size.height;
+                (
+                    Point::new(bounds.x0, bounds.y0 + at),
+                    Point::new(bounds.x1, bounds.y0 + at),
+                )
+            } else {
+                at += size.width;
+                (
+                    Point::new(bounds.x0 + at, bounds.y0),
+                    Point::new(bounds.x0 + at, bounds.y1),
+                )
+            };
+            cx.draw_line(from, to, theme.colors.field, 1.0);
+        }
     }
 }
 
-/// Space between the group's outline and its buttons.
-fn group_padding(theme: &sagui_core::style::Theme) -> f64 {
-    f64::from(theme.metrics.gap_label) * 0.5
+impl ButtonGroupWidget {
+    /// Space between the group's outline and its buttons. Outlined buttons get
+    /// none, so that the group is as tall as a button beside it.
+    fn padding(&self, theme: &sagui_core::style::Theme) -> f64 {
+        if self.outlined {
+            0.0
+        } else {
+            f64::from(theme.metrics.gap_label) * 0.5
+        }
+    }
 }
