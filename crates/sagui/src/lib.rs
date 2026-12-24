@@ -1,4 +1,18 @@
-//! `sagui` — A tiny, agile, code-first cross-platform Rust GUI framework.
+//! Build retained Rust views with [`prelude`] and use [`widget_prelude`] to implement custom controls.
+//!
+//! ```
+//! use sagui::prelude::*;
+//! fn counter() -> impl View {
+//!     let count = signal(0);
+//!     col![
+//!         text(move || format!("Count: {}", count.get())),
+//!         button("Increment").primary().on_click(move || count.update(|v| *v += 1)),
+//!     ].gap(8)
+//! }
+//! ```
+//!
+//! Enable `headless` for semantic queries, `pixels` for software snapshots and
+//! `derive` for optional typed model helpers. The default desktop backend is software.
 
 pub use sagui_core as core;
 pub use sagui_widgets as widgets;

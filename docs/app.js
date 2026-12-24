@@ -184,30 +184,25 @@ docsThemeBtn.addEventListener("click", () => {
 });
 
 document.getElementById("qs-cargo").innerHTML = highlightRust(`[dependencies]
-sagui = "0.3.4"  # software renderer
-# Minimal Windows binary (~799 KiB measured 2026-12, without UIA a11y / OS dialogs):
-# sagui = { git = "https://github.com/Levyks/sagui", default-features = false, features = ["winit", "gdi"] }`);
+sagui = "0.4.0"  # software renderer
+# Minimal Windows configuration:
+# sagui = { version = "0.4.0", default-features = false, features = ["winit", "gdi", "locale-en"] }`);
 
 document.getElementById("qs-main").innerHTML = highlightRust(`use sagui::prelude::*;
 
-fn main() {
-    let count = RwSignal::new(0);
+fn counter() -> impl View {
+    let count = signal(0);
+    col![
+        text(move || format!("Count: {}", count.get())).heading(),
+        row![
+            button("Increment").primary().on_click(move || count.update(|n| *n += 1)),
+            button("Reset").on_click(move || count.set(0)),
+        ].gap(8),
+    ].gap(12).padding(20)
+}
 
-    App::new()
-        .title("sagui — Counter")
-        .size(360.0, 180.0)
-        .run(move || {
-            vstack((
-                label(move || format!("Count: {}", count.get())).font_size(22.0).bold(),
-                hstack((
-                    button("-1").on_click(move || count.update(|c| *c -= 1)),
-                    button("+1").on_click(move || count.update(|c| *c += 1)),
-                ))
-                .spacing(10.0),
-            ))
-            .spacing(14.0)
-            .padding(Insets::uniform(24.0))
-        });
+fn main() {
+    App::new().title("Counter").size(360, 160).run(counter);
 }`);
 
 async function bootWasm() {

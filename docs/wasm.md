@@ -1,91 +1,48 @@
-# Running sagui in the browser (WebAssembly)
+# Running sagui in a browser
 
-Sagui compiles to `wasm32-unknown-unknown` and renders in the browser through
-the software backend (`tiny-skia` + `swash`) onto a canvas pixel buffer. The
-same reactive view tree, layout engine, and widgets run unchanged — the
-interactive component catalog at the root of this documentation
-(`docs/index.html`, deployed with the repository) is a live sagui application,
-not a mock.
+The browser host mounts one canvas in `#sagui-root` and presents software-rendered frames. The [component catalog](../crates/sagui-wasm-demo/src/catalog.rs) uses the same controls and retained layout as desktop apps. Generated JavaScript bindings and the WASM module are build products.
 
-## Try the demo without building anything
+## Build and serve the catalog
 
-The pre-built demo ships in `docs/`:
-
-```powershell
-cd docs
-python -m http.server 8080
-# open http://localhost:8080
-```
-
-Any static file server works; you only cannot open `index.html` via `file://`
-because browsers refuse to instantiate wasm modules from the filesystem.
-
-## Building the demo yourself
-
-Requirements:
+Run from the repository root in PowerShell 7. Match the wasm-bindgen CLI version to the dependency Cargo resolves.
 
 ```powershell
 rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli
+cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo
+$packages = (cargo metadata --format-version 1 | ConvertFrom-Json).packages
+$version = ($packages | Where-Object name -eq wasm-bindgen | Select-Object -First 1).version
+cargo install wasm-bindgen-cli --version $version --locked
+./crates/sagui-wasm-demo/build.ps1
+python -m http.server 8080 --bind 127.0.0.1 --directory docs
 ```
 
-Then:
+Visit [the local catalog](http://127.0.0.1:8080/). The script stages the pinned Inter face and its [license](../tests/consumer/fonts/Inter-LICENSE) with the generated bindings. The Pages workflow uses the same assets.
+
+## Build your own application
+
+```toml
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+sagui = { version = "0.4.0", default-features = false, features = ["winit", "sw", "locale-en"] }
+wasm-bindgen = "0.2"
+```
+
+Export a startup function with `#[wasm_bindgen]`. Supply font bytes to `App::font_bytes` before starting the application. See [the demo bridge](../crates/sagui-wasm-demo/src/lib.rs) and [its JavaScript caller](app.js). Set the CSS dimensions of the canvas explicitly. The backing bitmap follows the CSS size and device scale. A 680 × 320 canvas needs 850 × 400 physical pixels at 125% scaling.
+
+Mouse, wheel, keyboard and touch events use the shared tree. Browser clipboard permissions and input behavior may differ from desktop. Native OS dialogs, tray integration, desktop backends and a screen-reader DOM mirror are unavailable in this host. See [rendering](rendering.md) for text support and limitations.
+
+## Check the browser integration
+
+With Chrome installed, use the generated catalog for a headless browser smoke test.
 
 ```powershell
-cd crates/sagui-wasm-demo
-./build.ps1
+npm install --prefix target/web-tools --ignore-scripts --no-audit --no-fund playwright-core
+New-Item -ItemType Directory -Force target/web-tools/demo | Out-Null
+Copy-Item docs/*.html,docs/*.js,docs/*.css,docs/font.ttf -Destination target/web-tools/demo
+Copy-Item docs/pkg -Destination target/web-tools/demo -Recurse -Force
+node scripts/browser-smoke.mjs
 ```
 
-The script runs `cargo build --target wasm32-unknown-unknown --release` and
-post-processes the module with `wasm-bindgen --target web` into
-`crates/sagui-wasm-demo/pkg/`. That output, plus `index.html` and the font,
-is everything a static host needs — there is no server-side component.
-
-## Using wasm in your own project
-
-1. Depend on `sagui` with the software renderer. GPU backends are desktop-only;
-   `sw` is the portable path:
-
-   ```toml
-   sagui = { version = "0.3.4", default-features = false, features = ["sw"] }
-   ```
-
-2. Build for the wasm target and generate bindings:
-
-   ```powershell
-   cargo build --target wasm32-unknown-unknown --release
-   wasm-bindgen --target web --out-dir pkg \
-       target/wasm32-unknown-unknown/release/your_crate.wasm
-   ```
-
-3. In your HTML, instantiate with the generated glue and provide a canvas —
-   `crates/sagui-wasm-demo/index.html` and `src/lib.rs` are the complete,
-   minimal reference for canvas sizing, DPI scaling, input event wiring, and
-   the requestAnimationFrame loop. Copy them as your starting point.
-
-## What works and what does not (honest list)
-
-Works:
-
-- the full widget set, layout engine, reactivity, animations, theming
-- text shaping and glyph rendering (the demo embeds a font file)
-- mouse input, wheel scrolling, keyboard input
-- touch input: tap to click, drag to scroll with momentum; sliders, splitters and
-  scrollbar thumbs take their own drags (`Widget::claims_touch_drag`), and custom
-  scrollable widgets handle `Event::PointerPan` next to `Event::PointerWheel`
-
-Does not / not yet:
-
-- native file dialogs, system trays, and window chrome — meaningless concepts
-  inside a browser tab; use in-app dialogs instead
-- `accesskit` accessibility integration is desktop-only at present
-- the GDI/Direct2D/wgpu backends — Windows/desktop-only by design
-
-## Size expectations
-
-A release wasm module is larger than the native binary because the software
-renderer and font engine compile in full — expect low single-digit megabytes
-before compression, shrinking substantially with `wasm-opt -Oz` if you add it
-to the pipeline. This is the same trade-off the desktop `sw` backend makes;
-use the native backends on desktop for the tiny footprints quoted in the
-README.
+The script starts an ephemeral loopback server, tests focus, typing, tree interaction, theme changes, idle behavior and partial presentation at 100% and 125%, then closes its browser and server.

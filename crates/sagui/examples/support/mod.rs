@@ -47,7 +47,7 @@ pub fn capture_if_requested<V: View>(width: f64, height: f64, build: impl FnOnce
             let m = renderer.text_measurer();
             render(&mut renderer, Box::new(m));
             let mut rgba = renderer.pixels_bgra().to_vec();
-            for p in rgba.chunks_exact_mut(4) {
+            for p in rgba.as_chunks_mut::<4>().0 {
                 p.swap(0, 2);
                 p[3] = 255;
             }

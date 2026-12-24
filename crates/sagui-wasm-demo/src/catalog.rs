@@ -47,6 +47,7 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
         "Button — Pill / Rounded",
         hstack((
             button("Save Changes")
+                .primary()
                 .corner_radius(20.0)
                 .on_click(move || btn_clicks_1.update(|c| *c += 1)),
             label(move || format!("Saved {} times", btn_clicks_1.get())).muted(),

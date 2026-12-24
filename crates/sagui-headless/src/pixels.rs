@@ -53,9 +53,11 @@ impl TestHarness {
         let mut diff = Pixmap::new(actual.width(), actual.height()).unwrap();
         for ((d, a), b) in diff
             .data_mut()
-            .chunks_exact_mut(4)
-            .zip(actual.data().chunks_exact(4))
-            .zip(expected.data().chunks_exact(4))
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(actual.data().as_chunks::<4>().0)
+            .zip(expected.data().as_chunks::<4>().0)
         {
             if (0..4).any(|i| a[i].abs_diff(b[i]) > tolerance) {
                 d.copy_from_slice(&[240, 32, 64, 255]);

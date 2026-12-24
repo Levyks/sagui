@@ -1,28 +1,31 @@
-//! A separate workspace keeps the rest of the suite from enabling missing features.
+//! Exercise the facade outside the workspace feature graph.
 use sagui::prelude::*;
 
 fn counter() -> impl View {
-    let count = RwSignal::new(0);
-    vstack((
-        label(move || format!("Count: {}", count.get())),
-        button("Increment").on_click(move || count.update(|n| *n += 1)),
-    ))
-    .spacing(8.0)
+    let count = signal(0);
+    col![
+        text(move || format!("Count: {}", count.get())).heading(),
+        row![
+            button("Increment")
+                .primary()
+                .on_click(move || count.update(|n| *n += 1)),
+            button("Reset").on_click(move || count.set(0)),
+        ]
+        .gap(8),
+    ]
+    .gap(12)
+    .padding(20)
 }
 
 #[cfg(not(feature = "headless"))]
 fn main() {
-    App::new().size(320.0, 200.0).run(counter);
+    App::new().title("Counter").size(360, 160).run(counter);
 }
-
 #[cfg(feature = "headless")]
 fn main() {
-    use sagui::core::accesskit::Role;
-    let ui = sagui::headless::TestHarness::new(counter());
-    assert!(
-        ui.accessibility_tree()
-            .nodes
-            .iter()
-            .any(|(_, node)| node.role() == Role::Button && node.label() == Some("Increment"))
-    );
+    let mut ui = sagui::headless::TestApp::builder().mount(counter);
+    ui.button("Increment").click();
+    ui.expect_text("Count: 1");
+    ui.button("Reset").click();
+    ui.expect_text("Count: 0");
 }

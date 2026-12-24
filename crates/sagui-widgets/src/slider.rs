@@ -232,10 +232,7 @@ impl Widget for SliderWidget {
                 Point::new(cx_mid - track_t * 0.5, track_y0),
                 Size::new(track_t, track_h),
             );
-            cx.fill_rounded_rect(
-                RoundedRect::from_rect(track, track_t * 0.5),
-                theme.track,
-            );
+            cx.fill_rounded_rect(RoundedRect::from_rect(track, track_t * 0.5), theme.track);
 
             let fill_h = track_h * t;
             let thumb_cy = track_y0 + track_h - fill_h;
@@ -264,10 +261,7 @@ impl Widget for SliderWidget {
             Point::new(track_x0, cy - track_t * 0.5),
             Size::new(track_w, track_t),
         );
-        cx.fill_rounded_rect(
-            RoundedRect::from_rect(track, track_t * 0.5),
-            theme.track,
-        );
+        cx.fill_rounded_rect(RoundedRect::from_rect(track, track_t * 0.5), theme.track);
 
         let fill_w = track_w * t;
         if fill_w > 0.5 {

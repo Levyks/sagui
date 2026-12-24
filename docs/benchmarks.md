@@ -2,43 +2,43 @@
 
 ## 0.3.4 versus the 0.4 overhaul
 
-Measured on 24 December 2026 on Windows x64 with a Ryzen 7 8700F and Rust 1.98.0. These are **development measurements** against the tagged 0.3.4 source, taken while other builds were active. Expect scheduler noise. Repeat on a quiet machine before setting a hard performance budget.
+The final paired run used the corrected local tag at `9f13086`. Measured on 24 December 2026 on Windows x64 with a Ryzen 7 8700F and Rust 1.98.0. These are **development measurements** against the tagged 0.3.4 source, taken while other builds were active. Expect scheduler noise. Repeat on a quiet machine before setting a hard performance budget.
 
 Both builds used release mode with fat LTO, one codegen unit and stripped binaries. The counter and renderer benchmark enabled only `winit,gdi`. The separate consumer probe enabled only `headless,locale-en`. We alternated five fresh processes per version. Each pair below is the median of five per-run p50s and the median of five per-run p95s.
 
 | Operation | 0.3.4 p50 / p95 | 0.4 p50 / p95 |
 | --- | ---: | ---: |
-| 1,000 idle harness pumps | 1.3 / 1.6 µs | 1.4 / 1.6 µs |
-| Checkbox click and resulting frame | 2.6 / 3.1 µs | 2.5 / 3.0 µs |
-| Select all and replace about 8 KiB of text | 3,006 / 4,061 µs | 277 / 353 µs |
-| Change list selection, 100,000 items | 3.7 / 6.6 µs | 4.9 / 8.2 µs |
-| Change tree selection, 100,000 leaves | 39,778 / 44,381 µs | 5.2 / 6.7 µs |
-| Replace a dynamic subtree with 4 KiB of local state | 2.8 / 4.7 µs | 2.8 / 3.4 µs |
-| Replay retained paint commands | 4 / 4 µs | 4 / 5 µs |
-| GDI offscreen full frame | 2.953 / 4.184 ms | 3.478 / 4.734 ms |
-| GDI offscreen dirty 120 × 36 DIP region | 0.786 / 1.113 ms | 0.778 / 1.315 ms |
+| 1,000 idle harness pumps | 0.9 / 0.9 µs | 0.8 / 1.3 µs |
+| Checkbox click and resulting frame | 1.6 / 1.7 µs | 1.6 / 1.8 µs |
+| Select all and replace about 8 KiB of text | 2,036 / 2,504 µs | 170 / 211 µs |
+| Change list selection, 100,000 items | 2.3 / 3.2 µs | 3.0 / 3.5 µs |
+| Change tree selection, 100,000 leaves | 20,805 / 25,094 µs | 3.4 / 6.7 µs |
+| Replace a dynamic subtree with 4 KiB of local state | 1.8 / 3.4 µs | 1.8 / 2.4 µs |
+| Replay retained paint commands | 3 / 3 µs | 3 / 4 µs |
+| GDI offscreen full frame | 1.584 / 2.075 ms | 1.890 / 2.443 ms |
+| GDI offscreen dirty 120 × 36 DIP region | 0.469 / 0.541 ms | 0.476 / 0.550 ms |
 
 | Per-process measurement | 0.3.4 | 0.4 |
 | --- | ---: | ---: |
-| Minimal GDI counter | 847,872 bytes | 973,824 bytes |
-| Process start to first headless frame reported | 45.67 ms | 35.97 ms |
-| Initial two-control build, layout and command recording alone | 104 µs | 131 µs |
+| Minimal GDI counter | 850,432 bytes | 1,008,128 bytes |
+| Process start to first headless frame reported | 15.63 ms | 16.86 ms |
+| Initial two-control build, layout and command recording alone | 73 µs | 108 µs |
 | Extra frames from 100,000 idle pumps | 0 | 0 |
-| Private memory growth during 2,000 dynamic replacements | 6.25 MiB | 0.19 MiB |
-| Working set growth during 2,000 dynamic replacements | 7.36 MiB | 0.19 MiB |
+| Private memory growth during 2,000 dynamic replacements | 7.30 MiB | 0.16 MiB |
+| Working set growth during 2,000 dynamic replacements | 7.40 MiB | 0.15 MiB |
 | Live 4 KiB state buffers after the replacements | 2,001 | 1 |
 | Live state buffers after dropping the tree | 2,001 | 0 |
 
 ### What changed
 
 - The new tree reuses its model index during selection. The test changes a visible selection through a string key and records a new frame. It excludes initial indexing, cascading and loading. See [the tree measurements](tree.md) for those separate costs.
-- The list now supports selection by a stable application key. The candidate includes allocating the selected string key while the previous list used a plain index. Allow for the observed 1.2 µs p50 increase when comparing those different operations.
+- The list now supports selection by a stable application key. The candidate includes allocating the selected string key while the previous list used a plain index. Allow for the observed 0.7 µs p50 increase when comparing those different operations.
 - Bounding prefix measurement reduced repeated work on long text. The probe uses the harness's approximate metrics, so native shaping and raster costs are outside this timing.
 - In the lifetime fixture each new subtree allocates a fresh signal with a 4 KiB buffer. The same implicit allocation pattern retains earlier buffers on 0.3.4. Explicit ownership was available there. The 0.4 mount owns and disposes the state automatically. The live counts use a drop sentinel, since the allocator can keep freed pages.
-- The minimal counter grew by 123 KiB. A diagnostic-only build bypassing the new GDI vector fallback measured 865,280 bytes, about 106 KiB smaller than the feature-complete candidate. The fallback implements paths, dashes and gradients. This reduced build does not implement that contract and is unsuitable for distribution.
-- The GDI benchmark uses 780 × 560 logical units at 125% scale, or 975 × 700 physical pixels. It runs 200 full and 200 dirty frames per process after warmup. The standard widget scene now emits 67 commands instead of 65. The full-frame p50 rose 18%. In an additional three-run comparison, removing vector fallback did not recover the lost full-frame time. The dirty-region p50 was similar but its p95 rose.
+- The minimal counter grew by 154 KiB. This comparison includes the example migration to the new text and layout APIs. In an earlier intermediate build, bypassing the new GDI vector fallback reduced the binary from 973,824 to 865,280 bytes, about 106 KiB. The fallback implements paths, dashes and gradients. This reduced build does not implement that contract and is unsuitable for distribution.
+- The GDI benchmark uses 780 × 560 logical units at 125% scale, or 975 × 700 physical pixels. It runs 200 full and 200 dirty frames per process after warmup. The standard widget scene now emits 67 commands instead of 65. The full-frame p50 rose 19%. In an additional three-run comparison, removing vector fallback did not recover the lost full-frame time. The dirty-region p50 was similar but its p95 rose.
 
-The process-start figures include Windows startup and pipe synchronization. They span roughly 30–66 ms and the OS file cache was warm. They cannot establish a meaningful speedup in cold window presentation. Idle checks count additional rendered frames and do not measure desktop CPU or GPU utilization. No interactive windows were opened for this comparison.
+The process-start figures include Windows startup and pipe synchronization. They span roughly 13–59 ms and the OS file cache was warm. They cannot establish a meaningful speedup in cold window presentation. Idle checks count additional rendered frames and do not measure desktop CPU or GPU utilization. No interactive windows were opened for this comparison.
 
 ### Reproduce on Windows
 

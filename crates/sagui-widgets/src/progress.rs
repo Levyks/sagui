@@ -143,10 +143,7 @@ impl Widget for ProgressBarWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = *cx.theme();
         let radius = bounds.height() * 0.5;
-        cx.fill_rounded_rect(
-            RoundedRect::from_rect(bounds, radius),
-            theme.track,
-        );
+        cx.fill_rounded_rect(RoundedRect::from_rect(bounds, radius), theme.track);
 
         if self.cached_indeterminate {
             let bar_w = (bounds.width() * 0.34).max(24.0);

@@ -44,11 +44,10 @@ jobs:
             --out-dir docs/pkg \
             target/wasm32-unknown-unknown/release/sagui_wasm_demo.wasm
 
-      - name: Fetch Inter font (SIL OFL 1.1) for crisp browser typography
+      - name: Stage pinned Inter face and license
         run: |
-          if [ ! -f docs/font.ttf ]; then
-            curl -sSL "https://github.com/google/fonts/raw/main/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf" -o docs/font.ttf
-          fi
+          cp tests/consumer/fonts/Inter-Regular.ttf docs/font.ttf
+          cp tests/consumer/fonts/Inter-LICENSE docs/pkg/Inter-LICENSE
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

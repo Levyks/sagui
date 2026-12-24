@@ -1,4 +1,4 @@
-// Complete sagui component catalog metadata (55 live WASM slots across 32 components).
+// Complete sagui component catalog metadata (live WebAssembly slots).
 // Every `slot` index matches `crates/sagui-wasm-demo/src/catalog.rs` 1-to-1.
 
 export const CATALOG = [
@@ -38,15 +38,15 @@ toast_host(
     id: "button",
     name: "Button",
     category: "Buttons & Actions",
-    description: "Interactive push button supporting keyboard activation (Space/Enter), primary accent styling, and disabled state.",
+    description: "Interactive push button supporting keyboard activation (Space/Enter), neutral, primary, quiet and link styles, and disabled state.",
     variants: [
       {
         label: "Default",
         slot: 0,
-        code: `let clicks = RwSignal::new(0);
+        code: `let clicks = signal(0);
 
 hstack((
-    button("Click me").on_click(move |_| clicks.update(|c| *c += 1)),
+    button("Click me").on_click(move || clicks.update(|c| *c += 1)),
     label(move || format!("Clicked {} times", clicks.get())).muted(),
 ))
 .spacing(12.0)
@@ -55,11 +55,12 @@ hstack((
       {
         label: "Pill / Rounded",
         slot: 1,
-        code: `let clicks = RwSignal::new(0);
+        code: `let clicks = signal(0);
 
 button("Save Changes")
+    .primary()
     .corner_radius(20.0)
-    .on_click(move |_| clicks.update(|c| *c += 1))`
+    .on_click(move || clicks.update(|c| *c += 1))`
       },
       {
         label: "Disabled",
@@ -81,8 +82,8 @@ button("Save Changes")
       {
         label: "Default",
         slot: 3,
-        code: `let bold = RwSignal::new(true);
-let italic = RwSignal::new(false);
+        code: `let bold = signal(true);
+let italic = signal(false);
 
 hstack((
     toggle_button("Bold", bold),
@@ -142,7 +143,7 @@ hstack((
       {
         label: "Default",
         slot: 6,
-        code: `let bold = RwSignal::new(true);
+        code: `let bold = signal(true);
 
 tool_bar((
     button("New"),
@@ -180,7 +181,7 @@ tool_bar((
       {
         label: "Monospace",
         slot: 9,
-        code: `label("let count = RwSignal::new(42);").monospace()`
+        code: `label("let count = signal(42);").monospace()`
       },
       {
         label: "Muted",
@@ -198,9 +199,9 @@ tool_bar((
       {
         label: "Default",
         slot: 11,
-        code: `let name = RwSignal::new("Hello sagui!".to_owned());
+        code: `let name = signal("Hello sagui!".to_owned());
 
-text_box(name)
+text_input(name)
     .placeholder("Type something...")
     .width(300.0)`
       }
@@ -215,18 +216,18 @@ text_box(name)
       {
         label: "Default (•)",
         slot: 12,
-        code: `let secret = RwSignal::new("s3cr3t-pass".to_owned());
+        code: `let secret = signal("s3cr3t-pass".to_owned());
 
-password_box(secret)
+password_input(secret)
     .placeholder("Enter password")
     .width(280.0)`
       },
       {
         label: "Custom Mask (*)",
         slot: 13,
-        code: `let pin = RwSignal::new("custom-mask".to_owned());
+        code: `let pin = signal("custom-mask".to_owned());
 
-password_box(pin)
+password_input(pin)
     .placeholder("Enter PIN")
     .mask_char('*')
     .width(280.0)`
@@ -242,7 +243,7 @@ password_box(pin)
       {
         label: "Default",
         slot: 14,
-        code: `let notes = RwSignal::new("Line 1\nLine 2".to_owned());
+        code: `let notes = signal("Line 1\nLine 2".to_owned());
 
 multi_line_text_box(notes)
     .placeholder("Write notes...")
@@ -251,7 +252,7 @@ multi_line_text_box(notes)
       {
         label: "XML editor",
         slot: 58,
-        code: `let xml = RwSignal::new(r#"<Request id="{{requestId}}">...</Request>"#.to_owned());
+        code: `let xml = signal(r#"<Request id="{{requestId}}">...</Request>"#.to_owned());
 
 multi_line_text_box(xml)
     .language(SyntaxLanguage::Xml)
@@ -261,7 +262,7 @@ multi_line_text_box(xml)
       {
         label: "Read-only",
         slot: 59,
-        code: `let response = RwSignal::new(soap_response);
+        code: `let response = signal(soap_response);
 
 multi_line_text_box(response)
     .language(SyntaxLanguage::Xml)
@@ -280,9 +281,9 @@ multi_line_text_box(response)
       {
         label: "Integer",
         slot: 15,
-        code: `let qty = RwSignal::new(42.0);
+        code: `let qty = signal(42.0);
 
-numeric_up_down(qty)
+number_input(qty)
     .range(0.0, 100.0)
     .step(1.0)
     .width(140.0)`
@@ -290,9 +291,9 @@ numeric_up_down(qty)
       {
         label: "Decimal",
         slot: 16,
-        code: `let scale = RwSignal::new(1.5);
+        code: `let scale = signal(1.5);
 
-numeric_up_down(scale)
+number_input(scale)
     .range(0.0, 10.0)
     .step(0.25)
     .decimals(2)
@@ -311,8 +312,8 @@ numeric_up_down(scale)
       {
         label: "Default",
         slot: 17,
-        code: `let accel = RwSignal::new(true);
-let tray = RwSignal::new(false);
+        code: `let accel = signal(true);
+let tray = signal(false);
 
 vstack((
     checkbox("Enable hardware acceleration", accel),
@@ -331,7 +332,7 @@ vstack((
       {
         label: "Default",
         slot: 18,
-        code: `let backend = RwSignal::new("GDI+".to_owned());
+        code: `let backend = signal("GDI+".to_owned());
 
 vstack((
     radio_button("Software (tiny-skia)", "Software".into(), backend),
@@ -351,7 +352,7 @@ vstack((
       {
         label: "Default",
         slot: 19,
-        code: `let auto_save = RwSignal::new(true);
+        code: `let auto_save = signal(true);
 
 toggle_switch("Auto-save documents", auto_save)`
       }
@@ -366,7 +367,7 @@ toggle_switch("Auto-save documents", auto_save)`
       {
         label: "Default",
         slot: 20,
-        code: `let range = RwSignal::new(1usize);
+        code: `let range = signal(1usize);
 
 segmented_control(range, ["Day", "Week", "Month", "Year"])`
       }
@@ -381,14 +382,14 @@ segmented_control(range, ["Day", "Week", "Month", "Year"])`
       {
         label: "Continuous (step 1)",
         slot: 21,
-        code: `let volume = RwSignal::new(62.0);
+        code: `let volume = signal(62.0);
 
 slider(volume, 0.0, 100.0).width(320.0)`
       },
       {
         label: "Stepped (step 10)",
         slot: 22,
-        code: `let quality = RwSignal::new(40.0);
+        code: `let quality = signal(40.0);
 
 slider(quality, 0.0, 100.0)
     .step(10.0)
@@ -405,7 +406,7 @@ slider(quality, 0.0, 100.0)
       {
         label: "Default",
         slot: 23,
-        code: `let selected = RwSignal::new(0usize);
+        code: `let selected = signal(0usize);
 
 combo_box(
     selected,
@@ -424,7 +425,7 @@ combo_box(
       {
         label: "Default",
         slot: 24,
-        code: `let date = RwSignal::new(SimpleDate::new(2026, 12, 1));
+        code: `let date = signal(SimpleDate::new(2026, 12, 1));
 
 date_picker(date).width(180.0)`
       }
@@ -439,7 +440,7 @@ date_picker(date).width(180.0)`
       {
         label: "Default",
         slot: 25,
-        code: `let color = RwSignal::new(Color::rgb(37, 99, 235));
+        code: `let color = signal(Color::rgb(37, 99, 235));
 
 color_picker(color)`
       }
@@ -456,15 +457,15 @@ color_picker(color)`
       {
         label: "Determinate",
         slot: 26,
-        code: `let progress = RwSignal::new(68.0);
+        code: `let progress = signal(68.0);
 
 progress_bar(progress).width(340.0)`
       },
       {
         label: "Indeterminate",
         slot: 55,
-        code: `let value = RwSignal::new(0.0);
-let loading = RwSignal::new(true);
+        code: `let value = signal(0.0);
+let loading = signal(true);
 
 progress_bar(value)
     .width(340.0)
@@ -512,7 +513,7 @@ let changed = anim.tick(now);
       {
         label: "Reactive Active",
         slot: 28,
-        code: `let loading = RwSignal::new(true);
+        code: `let loading = signal(true);
 
 hstack((
     progress_ring().size(36.0).active(loading),
@@ -618,12 +619,12 @@ image_view(img)
       {
         label: "Default",
         slot: 35,
-        code: `let toast = RwSignal::new(Some("File saved successfully!".to_owned()));
+        code: `let toast = signal(Some("File saved successfully!".to_owned()));
 
 toast_host(
     toast,
     button("Show Toast")
-        .on_click(move |_| toast.set(Some("Hello from sagui!".into()))),
+        .on_click(move || toast.set(Some("Hello from sagui!".into()))),
 )`
       }
     ]
@@ -652,8 +653,8 @@ toast_host(
       {
         label: "10,000 Rows",
         slot: 37,
-        code: `let selected = RwSignal::new(Some(2usize));
-let items = RwSignal::new((0..10_000).map(|i| format!("Row #{i}")).collect());
+        code: `let selected = signal(Some(2usize));
+let items = signal((0..10_000).map(|i| format!("Row #{i}")).collect());
 
 list_box(selected, items).size(340.0, 170.0)`
       }
@@ -668,8 +669,8 @@ list_box(selected, items).size(340.0, 170.0)`
       {
         label: "Default",
         slot: 38,
-        code: `let selected = RwSignal::new(Some("sagui-core".to_owned()));
-let roots = RwSignal::new(vec![
+        code: `let selected = signal(Some("sagui-core".to_owned()));
+let roots = signal(vec![
     TreeNode::branch("crates", "crates", true, vec![
         TreeNode::leaf("sagui-core", "sagui-core"),
         TreeNode::leaf("sagui-widgets", "sagui-widgets"),
@@ -695,8 +696,8 @@ tree(roots, |node| node.id.clone())
       {
         label: "Default",
         slot: 39,
-        code: `let selected = RwSignal::new(Some(0usize));
-let rows = RwSignal::new(vec![
+        code: `let selected = signal(Some(0usize));
+let rows = signal(vec![
     vec!["sagui (GDI)".into(), "1.16 MB".into(), "8.8 MB".into()],
     vec!["MewUI (GDI)".into(), "6.25 MB".into(), "17.1 MB".into()],
 ]);
@@ -723,14 +724,14 @@ grid_view(
       {
         label: "Default",
         slot: 40,
-        code: `let active_tab = RwSignal::new(0usize);
+        code: `let active_tab = signal(0usize);
 
-tab_control(
+tabs(
     active_tab,
     vec![
-        tab_item("Overview", label("Overview tab content")),
-        tab_item("Settings", label("Settings tab content")),
-        tab_item("About", label("sagui — tiny Rust GUI")),
+        tab("Overview", label("Overview tab content")),
+        tab("Settings", label("Settings tab content")),
+        tab("About", label("sagui — tiny Rust GUI")),
     ],
 )`
       }
@@ -745,7 +746,7 @@ tab_control(
       {
         label: "Expanded",
         slot: 41,
-        code: `let page = RwSignal::new(0usize);
+        code: `let page = signal(0usize);
 
 navigation_view(
     page,
@@ -799,7 +800,7 @@ context_menu(
       {
         label: "Default",
         slot: 44,
-        code: `let open = RwSignal::new(true);
+        code: `let open = signal(true);
 
 expander(
     "Advanced Options",
@@ -907,7 +908,7 @@ expander(
       {
         label: "Horizontal",
         slot: 50,
-        code: `let ratio = RwSignal::new(0.45);
+        code: `let ratio = signal(0.45);
 
 hsplitter(
     ratio,
@@ -918,7 +919,7 @@ hsplitter(
       {
         label: "Vertical",
         slot: 51,
-        code: `let ratio = RwSignal::new(0.48);
+        code: `let ratio = signal(0.48);
 
 vsplitter(
     ratio,

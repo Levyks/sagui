@@ -1,4 +1,6 @@
 //! Optional helpers for typed projections and model validation.
+// MSVC emits the names of the generated import library and exports file.
+#![allow(linker_messages)]
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
 use syn::{Data, DeriveInput, Fields, FieldsNamed, Path, parse_macro_input, parse_quote};

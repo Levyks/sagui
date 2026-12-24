@@ -7,7 +7,7 @@ own additions where MewUI is silent (notably overflow diagnostics).
 
 ## The five rules
 
-1. **Nothing scrolls automatically.** A plain `vstack`/`hstack` that outgrows its
+1. **Use an explicit scrolling container.** A plain `vstack`/`hstack` that outgrows its
    parent overflows — by design. If content is document-style or unbounded, wrap it
    in `scroll_viewer(...)` explicitly. Rationale: nested scroll-region ambiguity,
    wheel-routing unpredictability, and the fact that application chrome should be
@@ -109,6 +109,7 @@ NOT scroll: stacks measure children with unbounded main-axis space, so the viewe
 happily grows to fit all its content and overflows the window instead. This is the
 classic WPF anti-pattern, faithfully inherited. Correct structures:
 
+- put `scroll(content).flex(1)` in a bounded column, or
 - make the scroll viewer the root content (it gets the tight viewport), or
 - give it an explicit size (`.frame_size`/`.height`), or
 - use a dock/grid layout where the viewer fills a bounded region.

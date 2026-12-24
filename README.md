@@ -1,37 +1,51 @@
-# `sagui`
+# sagui
 
-A tiny, agile, code-first cross-platform Rust GUI framework with reactive `Copy` signals, retained per-node paint caching, dirty-region rendering, pluggable desktop backends (**Win32 GDI/GDI+**, **CPU Software**, **wgpu GPU**), **Windows UI Automation (UIA)** via `accesskit`, a **headless test harness**, and a **WebAssembly** target.
+Sagui is a retained Rust GUI framework for desktop and WebAssembly. Compose views with Rust functions, share local state through copyable signals and test the same controls without opening a window.
 
 ```rust
 use sagui::prelude::*;
 
+fn counter() -> impl View {
+    let count = signal(0);
+    col![
+        text(move || format!("Count: {}", count.get())).heading(),
+        row![
+            button("Increment").primary().on_click(move || count.update(|n| *n += 1)),
+            button("Reset").on_click(move || count.set(0)),
+        ].gap(8),
+    ].gap(12).padding(20)
+}
+
 fn main() {
-    App::new()
-        .title("Hello, sagui!")
-        .size(360.0, 160.0)
-        .run(|| {
-            let count = RwSignal::new(0);            // Copy, thread-local signal
-            vstack((
-                label("Hello, sagui!").font_size(22.0),
-                label(move || format!("Clicks: {}", count.get())),  // tracked closure
-                button("Click me").on_click(move || count.update(|c| *c += 1)),
-            ))
-            .spacing(12.0)
-            .padding(20.0)
-        });
+    App::new().title("Counter").size(360, 160).run(counter);
 }
 ```
 
-The view builder runs **once** — there is no diffing and no rebuild-per-frame.
-Signals update exactly the nodes that read them.
-
-## Quick start
+The root factory runs once per mount. Signal reads in bindings determine which nodes update. Keyed collections and conditional factories can mount or remove individual subtrees.
 
 ```powershell
-cargo new my-app && cd my-app
-cargo add sagui
-# paste the snippet above into src/main.rs
-cargo run
+cargo run -p sagui --example counter
+cargo run -p sagui --example permissions -- --pt
+cargo test -p sagui --features headless --test checkable_tree
+```
+
+For a new project, depend on `sagui = "0.4.0"` and copy the counter into `src/main.rs`. For an existing 0.3 application, start with the [migration guide](docs/migration-0.4.md) and [release notes](CHANGELOG.md).
+
+## Test by role and name
+
+Enable `headless` for tests. The harness uses the shared semantic tree and real event routing. Add `pixels` for optional PNG capture and diffs.
+
+```rust
+#[test]
+fn increments() {
+    let mut ui = sagui::headless::TestApp::builder()
+        .size(360, 160)
+        .scale(1.25)
+        .mount(counter);
+    ui.button("Increment").click();
+    ui.expect_text("Count: 1");
+    ui.expect_no_overflow();
+}
 ```
 
 ## Documentation
@@ -39,6 +53,11 @@ cargo run
 | Guide | Contents |
 | :--- | :--- |
 | [Getting started](docs/getting-started.md) | ten-minute tutorial: signals, memos, effects, keyed collections, layout rules |
+| [Migration to 0.4](docs/migration-0.4.md) | breaking changes, typed styles, shared actions and worker communication |
+| [Forms](docs/forms.md) | validation, reset, live field projections and optional derives |
+| [Data controls](docs/data-controls.md) | typed tables, lists, selection and virtualization |
+| [Checkable trees](docs/tree.md) | mixed states, cascading, lazy loading and custom rows |
+| [Rendering](docs/rendering.md) | backend contracts, damage, supported operations and text limits |
 | [Layout & overflow contract](docs/layout-contract.md) | the five rules that prevent clipping/overflow surprises — read this once |
 | [Reactivity matrix](docs/reactivity.md) | binding API reference and invalidation contracts |
 | [Headless testing](docs/headless-testing.md) | deterministic windowless UI tests with `TestHarness` + `VirtualClock` |
@@ -46,7 +65,7 @@ cargo run
 | [Accessibility](docs/accessibility.md) | UIA/screen-reader integration — what works, what doesn't yet |
 | [Localization](docs/localization.md) | live locale switching, custom catalogs, formatting rules |
 | [Benchmarks](docs/benchmarks.md) | full tables + measurement methodology |
-| Interactive component catalog | `docs/index.html` — a live sagui-wasm application (serve with `python -m http.server`) |
+| Interactive component catalog | [Build and serve the live WASM demo](docs/wasm.md) |
 
 ## Platform support
 
@@ -67,35 +86,34 @@ cargo run
 | `dialogs` | native file/message dialogs (in default) |
 | `devtools` | live diagnostics overlay (in default; compiles away entirely when off) |
 | `tray` | system tray with native + rendered cascading menus |
-| `headless` | test harness integration |
+| `headless` | command recorder, virtual clock and semantic test driver |
+| `pixels` | headless testing with software pixels and PNG comparisons |
+| `derive` | optional Store and Form procedural macros |
 | `locale-en` (default) + `locale-pt-br/es-es/zh-cn/de-de/fr-fr/ja-jp` | built-in widget localization catalogs |
 
 Minimal footprint builds disable everything optional:
 
 ```toml
-sagui = { version = "0.3.4", default-features = false, features = ["winit", "gdi"] }
+sagui = { version = "0.4.0", default-features = false, features = ["winit", "gdi"] }
 ```
 
 Automatic desktop backend selection tries the compiled backends in order of Direct2D, GDI, wgpu and software. The default build includes only software.
 
-**0.3 limitations.** Built-in widgets use theme colors directly. Attaching a `StyleSheet` class does not override their paint. All four renderers ignore transform commands, and `rotation_decorator` does not rotate its child. The wgpu path only draws images up to 32 × 32. For wrapping forms, [disable horizontal scrolling](docs/layout-contract.md#wrapping-in-a-scroll-viewer).
+## Design and performance
 
-## Why sagui
-
-- **~1 MiB binaries, single-digit RAM** — release builds on Win32 GDI are **0.78 MiB** for a minimal app and **1.0–1.5 MiB** for a realistic full-featured one (measured 2026-12: `counter` at 0.78 MiB/3.6 MiB private RAM, `bench_app` at 1.01–1.48 MiB/5.7–6.0 MiB — details in [docs/benchmarks.md](docs/benchmarks.md), comparison with iced/slint/floem/egui included).
-- **Event-driven & idle-free** — `0%` CPU/GPU when idle (`ControlFlow::Wait`); frames are scheduled only while animations run.
-- **Solid-style fine-grained reactivity** — `Copy` `RwSignal<T>`, `Memo<T>`, `Effect`, `ValidatedSignal<T>`, `O(changed)` dirty tracking, structural combinators (`show`, `either`, `dyn_view`, `transition_content`, `for_each`/`for_each_keyed`).
-- **Retained per-node paint caching + dirty regions** — unchanged widgets skip `paint()` completely; rasterization clips to what actually changed. In a mostly-static UI, frame cost is bounded by the dirty region, not the scene.
-- **Real accessibility** — inspectable and drivable by Inspect.exe, FlaUI, pywinauto, and screen readers.
-- **Deterministic headless testing** — UI tests run as fast as unit tests: real layout, input routing, popups, and accessibility trees with a virtual clock. See [docs/headless-testing.md](docs/headless-testing.md).
-- **Layout you can reason about** — an explicit, documented [overflow/clipping contract](docs/layout-contract.md) instead of framework magic, plus a DevTools overlay whose overflow counter makes violations visible.
-- **40+ widgets** — `SyntaxViewer` and a highlighting `MultiLineTextBox` (Rust/JSON/C#/XML, `{{placeholder}}` spans, read-only, word wrap), `Calendar`, `TextBlock`/`MarkupTextBlock`, `GridView` (sortable/resizable, virtualized), `TreeView`, `ListBox` (virtualized), `TabControl`, `NavigationView`, `ComboBox`, `ColorPicker`, `DatePicker`, `NumericUpDown`, `Popup`, `BusyIndicator`, `AdornerLayer`, `Splitter` (px/auto/star panes), `Canvas`, `Viewbox`, `UniformGrid`, and the full set of standard controls — plus vector `PathGeometry`, gradients, dashed strokes, image filters, `ThemeSeed`, `CommandRouter` + multi-key `InputMap`, IME, and in-app drag-and-drop.
+- Build static content once and update bindings selectively. `show` retains state while hidden. `when` and `switch` dispose the old branch.
+- Use `col!`, `row!`, `grid!` and ordinary Rust functions. Combine `spacer()`, weighted flex, and vertically scrolling content.
+- Share one action across controls, menus and shortcuts. Use `Binding<T>` for writable values, including projections of a non-cloneable record.
+- The [paired Windows measurements](docs/benchmarks.md) include binary size, startup, memory and both full and incremental frame cost. The [renderer notes](docs/rendering.md) describe limitations including complex-script text and unsupported interactive transforms.
 
 ## Workspace crates
 
 | Crate | Purpose |
 | :--- | :--- |
 | `sagui` | Facade crate + `prelude` + examples |
+| `sagui-derive` | Optional field projection and form derives |
+| `sagui-d2d` | Windows Direct2D and DirectWrite |
+| `sagui-wasm-demo` | Browser component catalog |
 | `sagui-core` | Reactive signals, `UiTree`, layout, retained paint cache, dirty regions, animations, `accesskit` |
 | `sagui-widgets` | The desktop control set and layout panels |
 | `sagui-winit` | Desktop `PlatformHost` (`winit` 0.30, multi-backend, `accesskit_winit`, system tray) |
@@ -139,8 +157,9 @@ Annotated, runnable references — `cargo run --example <name>`:
 | :--- | :--- |
 | `hello_world` | the smallest possible app, heavily commented |
 | `counter` | signals, events, basic layout |
-| `form` | validated inputs, composable row helpers, submit/cancel — the most common real app shape |
-| `data_table` | sortable/resizable virtualized `GridView` + selection detail pane + row mutation |
+| `form` | validated fields, shared actions, discard and close veto |
+| `data_table` | typed, sortable and filterable data with stable selection |
+| `permissions` | checkable device tree, lazy groups and a summary tab, with optional `--pt` |
 | `layout_overflow` | interactive tour of the layout/overflow contract, with DevTools |
 | `theming` | live reactive dark/light theme switching |
 | `localization` | live language switching (needs `--features locale-pt-br`) |
@@ -155,11 +174,9 @@ Annotated, runnable references — `cargo run --example <name>`:
 
 Backend selection, e.g. the gallery: `cargo run --release -p sagui --features gdi,wgpu --example gallery -- --backend wgpu`
 
-## Inspiration & status
+## Inspiration
 
-`sagui` is heavily inspired by [**MewUI**](https://github.com/aprillz/MewUI) — particularly its code-first ergonomic API, minimalist desktop footprint, and hybrid Win32 rendering strategy — and reaches full widget-parity with it while adding dirty-region rendering, the overflow diagnostics counter, wasm, and the headless harness.
-
-Sagui is pre-1.0: the core architecture is stable and tested (100+ headless behavioral tests), but API details may still evolve between minor versions.
+Sagui takes inspiration from [MewUI](https://github.com/aprillz/MewUI), particularly its code-first API, compact applications and native Windows rendering.
 
 ## License
 

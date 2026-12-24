@@ -109,8 +109,8 @@ jobs:
           cargo check -p sagui --no-default-features --features headless --all-targets
           cargo check -p sagui --no-default-features --features winit,sw,locale-en --examples
           cargo check -p sagui --features locale-pt-br,locale-es-es,locale-zh-cn,locale-de-de,locale-fr-fr,locale-ja-jp,devtools,dialogs --examples
-          cargo test -p sagui --features headless,derive,pixels --tests
-          cargo test -p sagui --features headless --example form --example data_table
+          cargo test -p sagui --features headless,derive,pixels,locale-pt-br --tests
+          cargo test -p sagui --features headless --example form --example data_table --example permissions --example counter
       - name: Software renderer and downstream consumer
         run: |
           cargo test -p sagui-sw
@@ -141,6 +141,7 @@ jobs:
           cargo check -p sagui --no-default-features --features winit,wgpu,locale-en --examples
           cargo check -p sagui --all-features --all-targets
           cargo check --manifest-path tests/consumer/Cargo.toml --no-default-features --features gdi
+      - run: cargo test -p sagui --features headless,tray --example tray
       - run: cargo test -p tiny-gdi -p sagui-gdi --lib
       - run: cargo test -p sagui-winit --lib --features tray,dialogs,a11y,locale-pt-br
       - run: cargo test --features conformance -p sagui-d2d --lib

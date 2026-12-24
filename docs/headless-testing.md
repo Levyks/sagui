@@ -1,89 +1,74 @@
-# Headless testing with sagui
+# Testing without a window
 
-Sagui ships a deterministic, windowless test harness — `sagui-headless` —
-that runs real layout, real input routing, real popup/menu logic, real
-accessibility trees, and real paint command streams in milliseconds under
-`cargo test`. No display server, no screenshots-in-CI flakiness, no sleeps.
-
-This is one of sagui's differentiators: treat UI tests as unit tests.
-
-## Setup
+A test mounts the same retained views as the application. The harness routes actual pointer and keyboard events, measures and arranges the tree, and records paint commands. Enable the **headless** feature for tests. A standalone test consumer can omit windowing and the native accessibility adapter.
 
 ```toml
 [dev-dependencies]
-sagui-headless = { version = "0.3.4" }
+sagui = { version = "0.4.0", default-features = false, features = ["headless", "locale-en"] }
 ```
 
-## The five-minute version
+## A complete test
 
 ```rust
-use sagui::prelude::*;
-use sagui_headless::TestHarness;
+use sagui::{headless::TestApp, prelude::*};
 
 #[test]
-fn counter_increments() {
-    let count = RwSignal::new(0);
-    let mut increment = NodeId::default();
-    let mut harness = TestHarness::new(
-        vstack((
-            label(move || format!("Count: {}", count.get())),
-            button("Increment")
-                .on_click(move || count.update(|c| *c += 1))
-                .capture_id(&mut increment),
-        ))
-        .padding(20.0),
-    ).with_size(320.0, 240.0);
+fn save_a_contact() {
+    let mut ui = TestApp::builder()
+        .size(400, 240)
+        .scale(1.25)
+        .theme(Theme::dark())
+        .mount(|| {
+            let name = signal(String::new());
+            let saved = signal(false);
+            col![
+                text_input(name).label("Name"),
+                button("Save")
+                    .primary()
+                    .enabled(move || !name.get().trim().is_empty())
+                    .on_click(move || saved.set(true)),
+                show(saved, text("Saved")),
+            ].gap(12).padding(16)
+        });
 
-    harness.click(increment);
-    assert_eq!(count.get(), 1);
-    assert!(harness.drawn_texts().contains(&"Count: 1"));
-    assert_eq!(harness.performance_stats().overflow_count, 0);
+    ui.button("Save").expect_disabled();
+    ui.input("Name").fill("Ada");
+    ui.button("Save").click();
+    ui.expect_text("Saved");
+    ui.expect_no_overflow();
+    ui.assert_accessible();
 }
 ```
 
-`TestHarness::new` accepts a view, so pass `my_view()` when using a function.
-It builds an initial 400 × 300 viewport. Changing the size or measurer
-renders another frame. The default text metrics are approximate.
+The [isolated consumer](../tests/consumer/tests/guide.rs) runs this example. The builder establishes the size, scale, locale, theme, clipboard, virtual clock and text service before the first mount. Set any subset. The default viewport is 400 × 300 logical units at scale 1. Recording uses approximate text metrics by default. For raster comparisons use the same renderer for measurement and drawing.
 
-## The toolkit
+## Find the control a user sees
 
-| API | What it simulates / verifies |
-| --- | --- |
-| `TestHarness::new(view)` / `with_size(w, h)` | window + viewport |
-| `click_at` / `right_click_at` / `double_click_at` | real pointer routing, capture, hover |
-| `click_at_with_modifiers` | ctrl/shift-click selection |
-| `type_text` / `press_key` | keyboard input, focus traversal, accelerators |
-| `drag(from, to)` | splitter dragging, slider drags, scrollbar thumbs |
-| `wheel_at` | scroll viewer scrolling |
-| `move_to` | hover state, tooltips, menu-aim |
-| `advance_time(delta)` | `VirtualClock` — animations, repeat buttons, busy indicators |
-| `pump_frame()` | settle one frame of reactive updates + layout + paint |
-| `drawn_texts()` | every text string in the paint stream |
-| `commands()` | the full recorded `RenderCommand` stream |
-| `bounds_of` / `hit_test` / `focused` | layout and input state queries |
-| `accessibility_tree()` | the real `accesskit` tree — test what screen readers see |
-| `performance_stats()` | frame diagnostics incl. the overflow counter |
-| `smoke_capture()` | command snapshot, viewport, node and primitive counts |
-| `set_clipboard_text` / `clipboard_text` | copy/paste round-trips |
+Use `button`, `input`, `checkbox`, `tab`, `tree_item`, `row`, `cell`, `option`, `dialog` or `menu_item` with an exact accessible name. Use `by_role(role).name("…")` for other roles. A locator resolves the current tree at each operation. A single-target operation fails on zero or multiple matches and includes a tree dump.
 
-## Interpreting results
+- Use `ui.tree_item("Odin F40").tree_item("Read").check()` for repeating names.
+- Use `ui.by_test_id("account").button("Save").click()` with a matching `.test_id("account")` on a container. Keep the ID independent of translations.
+- Use `ui.by_text("Saved").expect_visible()` for content. The accessible label can contain multiple wrapped lines. The fallback for custom paint matches individual recorded commands.
+- Use `ui.text_runs()` for command-level text, owner node, measured line box and effective clip. `drawn_texts()` includes clipped commands. Neither a command nor an accessible name by itself proves that a pixel was visible.
 
-- Input helpers route events and pump a frame. For external signal writes call
-  `pump_frame()` explicitly. For precise sequences use `dispatch(event)`.
-- `advance_time(delta)` advances virtual touch and animation time and pumps a
-  frame. It does not advance OS timers, background threads or wall clocks.
-- `drawn_texts()` includes recorded strings that may be offscreen or clipped.
-  Inspect command positions and clips or render pixels when visibility matters.
-- `overflow_count` reports escaping children of unclipped parents from the most
-  recent layout. It cannot detect every instance of clipped ink or overlap.
-- With `a11y`, `accessibility_tree()` returns the exposed AccessKit nodes.
-  Some composite widgets only expose their container in this version.
-- `smoke_capture()` records commands, not pixels. See
-  [the software example](../crates/sagui/examples/snapshot.rs) for PNG output.
-  To compare two rendered RGBA8 images, check dimensions first and call
-  `SmokeSnapshot::diff_rgba(a, b, tolerance)`. This counts pixels whose
-  difference exceeds the tolerance in any channel. Unequal byte lengths
-  or partial pixels panic.
+A click targets a point inside the visible bounds and checks hit testing. A covered, disabled or offscreen target fails. Call `scroll_into_view()` explicitly to reveal a descendant or a uniquely named item in an expanded virtual tree, typed table or list. Expand collapsed ancestors first. For accessibility-specific tests, `perform(action)` routes an AccessKit request directly.
 
-For a bug fix, start with a failing headless test. Keep raw low-level input
-tests alongside application scenarios. See [the suite](../crates/sagui-headless/src/tests.rs).
+## Assertions and time
+
+Use `expect_checked()`, `expect_mixed()`, `expect_value("…")`, `expect_count(n)` and the other state assertions. To compare geometry, first save a rectangle with `let left = ui.button("Back").bounds();`, then call `ui.button("Next").expect_right_of(left)`. Use `expect_unclipped()` to compare a control with its clip. `expect_no_overflow()` checks the latest layout's escaping children. Intentional scroll clips and text truncation need their own assertions. `assert_accessible()` checks names on common controls, parent links, duplicate identities and invalid focus. It is a starting point for [accessibility testing](accessibility.md).
+
+Input helpers pump updates. Call `pump_frame()` for direct model writes. `run_until_idle()` advances up to two seconds of virtual animation time and reports the active owners on timeout. Use `run_until_idle_for(budget)` to choose another limit. Sample continuous animations with `advance_time(duration)`. Virtual time does not advance OS timers, background workers or external executors. `take_windows()` mounts pending secondary window requests as independent harnesses. For raw routing tests, use `dispatch`, `click_at`, `touch`, `drag`, `press_key`, `take_window_commands` and `accessibility_tree`.
+
+## Pixel snapshots
+
+Enable `pixels` on the facade. Use `TestApp::builder().pixels().mount(my_view)` for a local software capture, then `ui.save_png("screen.png").unwrap()`. For CI, provide a fixed face to `SoftwareRenderer::pinned` through `.software(renderer)`. See the [runnable tree fixtures](../tests/consumer/tests/tree_pixels.rs) and [font license](../tests/consumer/fonts/Inter-LICENSE).
+
+```powershell
+cargo test --manifest-path tests/consumer/Cargo.toml --no-default-features --features pixels
+```
+
+`assert_snapshot(path)` checks physical dimensions and each channel of the premultiplied image. `assert_snapshot_with_tolerance(path, n)` allows a per-channel difference of n. A mismatch writes an actual PNG and, for equal sizes, a red difference mask. A missing baseline writes only the actual image. Set `SAGUI_UPDATE_SNAPSHOTS=1` for an intentional update, unset it and run again. Inspect the diff before committing.
+
+`smoke_capture()` records commands, primitive statistics, node count and logical viewport. `SmokeSnapshot::diff_rgba` compares separate equal-length buffers of whole pixels. Check their dimensions first.
+
+Headless password fields redact revealed content by default. Only use `.redact_secrets(false)` for synthetic reveal tests. An application can still display sensitive values elsewhere. Use synthetic data for all snapshots and diagnostics.

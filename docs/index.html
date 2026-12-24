@@ -12,7 +12,7 @@
       <div class="sidebar-top">
         <div class="brand-row">
           <a href="#" class="brand">sagui</a>
-          <span class="brand-ver">v0.3.4</span>
+          <span class="brand-ver">v0.4.0</span>
         </div>
         <div class="sidebar-links">
           <a href="#components" id="nav-full-demo-link">Full App Demo</a>
@@ -38,14 +38,13 @@
         <p>
           Code-first, cross-platform Rust GUI framework inspired by
           <a href="https://mewui.aprillz.net/" target="_blank" rel="noopener">MewUI</a>.
-          Built around fine-grained <code>RwSignal</code> reactivity, retained per-node paint caching,
+          Built around fine-grained <code>signal</code> reactivity, retained per-node paint caching,
           and swappable Software, Win32 GDI+, Direct2D, wgpu, and WebAssembly backends.
         </p>
         <div class="meta-line">
-          <span><strong>~1 MiB</strong> binaries — 0.78 MiB minimal, 1.0–1.5 MiB full-featured</span>
-          <span><strong>3.6–6 MiB</strong> idle Private RAM (GDI+)</span>
-          <span><strong>32</strong> controls &amp; layouts</span>
-          <span><strong>Zero</strong> macros</span>
+          <span><strong>Build once</strong> with reactive signals</span>
+          <span><strong>Test by name</strong> without opening a window</span>
+          <span><strong>Optional</strong> layout macros and derives</span>
         </div>
       </header>
 
@@ -108,8 +107,9 @@
       </section>
 
       <section id="benchmarks" class="section-block">
-        <h2>Rust GUI Benchmarks</h2>
+        <h2>Historical Rust GUI benchmarks</h2>
         <p class="section-lead">
+          These measurements predate 0.4. See <a href="https://github.com/Levyks/sagui/blob/main/docs/benchmarks.md">the 0.4 comparison</a> for the current methodology.
           Same 780&times;560 reactive app (top bar, form controls, 2,000-row virtualized list).
           All rows measured 2026-12-03 in one session on the same quiet Windows 11 machine — 3-run median
           after 3s idle settle. Every row is its own binary with exactly one backend compiled in
