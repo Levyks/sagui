@@ -173,7 +173,7 @@ fn focus_rings_and_scroll_match_full_replay_across_theme_size_and_scale() {
         modifiers: Modifiers::empty(),
     });
     surface.refresh();
-    surface.tree.set_theme(Theme::indigo().dark());
+    surface.tree.set_theme(Theme::sagui().dark());
     surface.record();
     assert_eq!(surface.tree.pending_damage(), None);
     surface.present();

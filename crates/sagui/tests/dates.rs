@@ -286,7 +286,7 @@ fn a_narrow_window_shows_one_month_that_fits() {
     let mut ui = TestApp::builder()
         .size(320, 640)
         .today(2026, 12, 24)
-        .theme(Theme::indigo().density(Density::Touch))
+        .theme(Theme::sagui().density(Density::Touch))
         .mount(move || date_range_picker(range));
     ui.by_role(Role::ComboBox).click();
     assert!(shows(&ui, "December 2026") && !shows(&ui, "January 2027"));

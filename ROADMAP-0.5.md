@@ -200,7 +200,7 @@ What each widget lacks, and whether an application could add it with today's pub
 
 - [x] **N01** Add `FontWeight::Semibold` to all four backends, text measurement and the headless font. Test that it is measured with the same face it is drawn with. Fall back to Bold when a system has no Semibold face.
 - [x] **N02** Rebuild `Theme` around the tokens in the design specification. Separate the main button colour from the accent, and split the current `border` into `hairline`, `field` and `control`.
-- [x] **N03** Ship `Theme::indigo()` as the default and `Theme::windows()`, both in light and dark, with `.accent(…)`, `.radius(…)` and `.density(…)`. Changing the accent must recompute its text, selection and pill colours and keep them readable.
+- [x] **N03** Ship `Theme::sagui()` as the default and `Theme::windows()`, both in light and dark, with `.accent(…)`, `.radius(…)` and `.density(…)`. Changing the accent must recompute its text, selection and pill colours and keep them readable.
 - [x] **N04** Follow the system light/dark setting by default, with a clear way to force one. Following the Windows accent colour is optional.
 - [x] **N05** Make every widget read corners, heights, gaps and text sizes from the theme. In 0.4.0 only the button reads `radius`, nothing reads `spacing`, and 71 corner sizes are written in the code. Finish with a test that sets extreme values and finds no widget ignoring them.
 - [x] **N06** Give each widget its own small set of overridable tokens, for example `theme.button.radius`. A `.style(…)` closure receives the finished default style, so an app can change one value.

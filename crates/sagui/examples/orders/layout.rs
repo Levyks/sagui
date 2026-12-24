@@ -40,7 +40,7 @@ impl Prefs {
             .find(|s| s.0 == self.spacing.get())
             .map_or(Density::Comfortable, |s| s.2);
         // Light or dark is `App::theme_mode`'s business.
-        Theme::indigo().density(density)
+        Theme::sagui().density(density)
     }
 }
 

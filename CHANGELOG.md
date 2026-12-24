@@ -21,7 +21,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 
 **Look and behaviour**
 
-- `Theme::indigo()` is the default and `Theme::windows()` the Windows look, each in light and dark, with accent, corner and density options. Every control reads its colours, corners, sizes and text from the theme. `App::theme_mode` switches between system, light and dark while the app runs.
+- `Theme::sagui()` is the default and `Theme::windows()` the Windows look, each in light and dark, with accent, corner and density options. Every control reads its colours, corners, sizes and text from the theme. `App::theme_mode` switches between system, light and dark while the app runs.
 - Hover, press, switches, tabs, expanders and tree branches move briefly. An idle window still does no work, and the reduced-motion setting is respected.
 - Every control works from the keyboard and through accessibility actions, and a test keeps it that way. Focus scrolls into view, and stays in place when the focused control goes away.
 - Dates, times and numbers follow the app's locale.

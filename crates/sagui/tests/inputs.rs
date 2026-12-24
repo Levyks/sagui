@@ -553,7 +553,7 @@ fn an_async_check_is_debounced_blocks_submit_and_ignores_stale_answers() {
 
 #[test]
 fn inputs_take_their_sizes_from_the_theme() {
-    let theme = Theme::indigo().configure(|t| {
+    let theme = Theme::sagui().configure(|t| {
         t.input.height = 60.0;
         t.input.padding_x = 30.0;
         t.typography.body.size = 20.0;
