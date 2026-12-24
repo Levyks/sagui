@@ -4,6 +4,7 @@
 //! [`ListPane`], which sees the items only through [`ListModel`], so dropdowns
 //! can show the same pane.
 
+use crate::engine::Grouping;
 use crate::list_fold;
 use crate::list_reorder::{self, PaneReorder};
 use crate::{
@@ -43,7 +44,6 @@ pub(crate) type Mark = fn(&str, &str) -> Option<Range<usize>>;
 type RowView<T> = Rc<dyn Fn(Row<T>) -> AnyView>;
 type Height<T> = Rc<dyn Fn(&T) -> f64>;
 type Activate<K> = Rc<dyn Fn(&K)>;
-type Group<T> = Rc<dyn Fn(&T) -> String>;
 /// Also gets the search text, if the list has one.
 type MakeFold<T, K> = fn(Engine<T, K>, Option<RwSignal<String>>) -> Box<dyn PaneFold>;
 /// Sets up `.filter_text(..)`.
@@ -404,6 +404,15 @@ impl ListPane {
             self.rows.header = self.rows.header.max(target);
         }
         self.rows.padding = f64::from(theme.row.padding_x);
+        // A dropdown that is part of a larger surface has a viewport reaching
+        // half a unit past that surface's content, so that the thumb ends where
+        // the content does; rows that all fit end there too.
+        let fitting = if self.style.bare {
+            f64::from(theme.metrics.gap_label) * 0.5
+        } else {
+            0.
+        };
+        self.rows.gutter = (crate::chrome::scrollbar_gutter(theme), fitting);
         self.rows.lead = if self.model.checks() {
             Self::check_room(theme)
         } else {
@@ -435,7 +444,7 @@ impl ListPane {
     }
 
     fn fit_text(&mut self, cx: &mut TreeLayoutCx<'_>) {
-        let theme = cx.theme();
+        let theme = *cx.theme();
         let size = f64::from(theme.typography.body.size);
         let padding = f64::from(theme.row.padding_x);
         let probe = cx.measure_text("Ag...", size);
@@ -1143,8 +1152,10 @@ impl Widget for ListPane {
             Event::PointerMove { pos, .. } => {
                 let hover = self.rows.item_at(pos);
                 if hover != self.hover {
+                    for row in self.hover.into_iter().chain(hover) {
+                        cx.request_paint_in(self.rows.item_rect(row));
+                    }
                     self.hover = hover;
-                    cx.request_paint();
                 }
                 // In a dropdown the pointer moves the highlight, but only by moving.
                 let row = hover.filter(|&row| picker && self.model.enabled(row));
@@ -1679,7 +1690,7 @@ pub struct List<T: 'static, K: 'static> {
     many: Option<Selection<K>>,
     disabled: Option<Predicate<T>>,
     filter: Option<Predicate<T>>,
-    group: Option<Group<T>>,
+    group: Option<Grouping<T>>,
     separators: bool,
     collapsible: Option<MakeFold<T, K>>,
     search: Option<Search<T, K>>,
@@ -1816,7 +1827,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// they scroll. A remote source is not reordered: it gets a heading wherever
     /// the text changes.
     pub fn group_by<S: Into<String>>(mut self, f: impl Fn(&T) -> S + 'static) -> Self {
-        self.group = Some(Rc::new(move |item| f(item).into()));
+        self.group = Some(Grouping::new(Rc::new(move |item| f(item).into())));
         self
     }
 

@@ -1049,3 +1049,51 @@ mod suggestions {
         }
     }
 }
+
+/// The reports of a change, whatever the value is.
+fn reports<T: 'static>() -> (
+    std::rc::Rc<std::cell::RefCell<Vec<T>>>,
+    impl FnMut(T) + 'static,
+) {
+    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = log.clone();
+    (log, move |value| seen.borrow_mut().push(value))
+}
+
+#[test]
+fn dragging_a_slider_reports_the_change() {
+    use sagui::core::geometry::Point;
+    let value = signal(0.0);
+    let (log, report) = reports();
+    let mut id = Default::default();
+    let mut app = sagui::headless::TestHarness::new(vstack((slider(value, 0.0, 100.0)
+        .on_change(report)
+        .capture_id(&mut id),)));
+    let b = app.bounds_of(id);
+    app.move_to(b.center());
+    assert!(log.borrow().is_empty(), "moving over it is no change");
+    app.drag(
+        Point::new(b.x0 + 8.0, b.center().y),
+        Point::new(b.x1 - 8.0, b.center().y),
+    );
+    assert_eq!(log.borrow().last(), Some(&value.get()));
+    assert_eq!(value.get(), 100.0);
+}
+
+#[test]
+fn dragging_a_range_slider_reports_the_change() {
+    use sagui::core::geometry::Point;
+    let value = signal((0.0, 100.0));
+    let (log, report) = reports();
+    let mut id = Default::default();
+    let mut app = sagui::headless::TestHarness::new(vstack((range_slider(value, 0.0, 100.0)
+        .on_change(report)
+        .capture_id(&mut id),)));
+    let b = app.bounds_of(id);
+    app.drag(
+        Point::new(b.x0 + 8.0, b.center().y),
+        Point::new(b.center().x, b.center().y),
+    );
+    assert!(value.get().0 > 20.0, "{:?}", value.get());
+    assert_eq!(log.borrow().last(), Some(&value.get()));
+}

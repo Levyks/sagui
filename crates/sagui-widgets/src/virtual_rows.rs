@@ -127,6 +127,9 @@ pub(crate) struct VirtualRows {
     extents: Extents,
     scroll: f64,
     pub viewport: Rect,
+    /// Taken off the right of every item of a vertical list: while it scrolls,
+    /// and while it does not.
+    pub gutter: (f64, f64),
     bar: Scrollbar,
     link: ScrollLink,
     mounted: FxHashMap<u64, Slot>,
@@ -155,6 +158,7 @@ impl VirtualRows {
             extents: Extents::Uniform(1.),
             scroll: 0.,
             viewport: Rect::ZERO,
+            gutter: (0., 0.),
             bar: if horizontal {
                 Scrollbar::horizontal()
             } else {
@@ -282,8 +286,18 @@ impl VirtualRows {
             self.line_start(line),
             self.extents.size(line) - self.gap,
             (item % self.lanes) as f64 * width,
-            width - self.gap,
+            (width - self.gap - self.gutter_now()).max(0.),
         )
+    }
+
+    fn gutter_now(&self) -> f64 {
+        if self.horizontal {
+            0.
+        } else if self.content() > self.viewport.height() + 0.5 {
+            self.gutter.0
+        } else {
+            self.gutter.1
+        }
     }
 
     /// The footer's box.

@@ -29,6 +29,7 @@ For an application on 0.4.1. Read the checklist, then search [the table](#compil
 | `Row<T>::with` with a type that is not `Default`, error E0277 | `row.try_with(f)`, which returns an `Option`; the item may be gone. Do not derive `Default` on your type, whatever rustc suggests. |
 | `Err("…".into())` in `.validate` or `ValidatedSignal::new`, error E0283 | drop `.into()`: `Err("…")` |
 | `Event`, `PendingAction`, `ExternalPopupRequest` exhaustive `match` | new variants; add a `_` arm. `ExternalPopupRequest::Open` lost `keep_depth`, `Trim` is gone |
+| `FontSpec { … }` literal | `FontSpec::new(family, weight)`; there is a new `italic` field |
 | `FontWeight` exhaustive `match` | new `Semibold` |
 | `grid_view`, `GridView`, `GridColumn`, `SortDirection` | [`table`](#grid_view-to-table) |
 | `ItemsSelectionMode`, `ItemsView`, `SelectionSet` | [signals you own](#shared-types) |
@@ -322,8 +323,10 @@ A rule may return any error that converts into `ValidationError`: a `&str`, a `S
 | Look | blue accent | `Theme::sagui()`, with the indigo accent; `Theme::windows()` is the blue one. Sizes and fonts differ, so pixel snapshots fail. |
 | Theme mode | | `.dark()` or `.light()` keeps that mode on any system; see [theming](theming.md#applying-it). Colour edits made with `configure` are lost when the mode changes. |
 | Number input | range 0 to 100; a value outside was shown clamped | no range; a value outside a range you set is shown as it is, with an error. `.clamp(true)` clamps. Thousands are grouped. |
+| Checkbox, radio, switch | as tall as the mark or its text | with a label, as tall as the other controls of the density (26, 32 or 44 DIPs), the text centred and the whole row clickable, so a column or form of them is taller. The options of a `radio_group`, stacked or side by side, are rows of the same height. A box without a label is unchanged. |
 | Table cells | 8 DIP of padding on the left only | 8 on each side, so a column with a fixed width holds less text and may end in "…". Use `.auto_width()` or a wider `.width(…)`. |
 | `.required()` outside a form | error from the first frame | waits until the field was touched: focus left it, the user changed it, or Enter on one with `.on_submit(..)`. Other errors still show at once. Tests that read the message right after mounting must leave the field first. |
+| Right arrow in a popup menu | activated the highlighted item, like Enter | opens a submenu and does nothing on other items; in a menu of a menu bar it opens the next menu instead. Left goes to the previous one from the first level. Activate with Enter or Space. |
 | Required fields | `Name *` | `Name (required)`, in the app's language. If you replace a validator of your own with `.required()`, the label gains the marker too (remove a ` *` you typed yourself) and the message becomes the locale's, so tests that expect your wording change. |
 | Empty `table` and `list` | nothing was drawn | "No items", in the app's language. Remove an overlay of your own, or pass it to `.empty(..)`. Tests that look for your sentence need `.empty(..)`. |
 | Tooltips | `.tooltip()` appeared at once as an inverted box | a card after 500 ms, at once on a neighbour; also the node's description |
@@ -360,7 +363,10 @@ A custom `Locale` should translate the new messages too, among them the name of 
 - `remote(…)` sources with loading, empty and failed states.
 - `table(…).filter_text(query)` for a search box over a table, and `sagui::search::matches_words` for a filter of your own that matches the way the built-in searches do.
 - `dialog`, `toasts` with actions, `command_palette`: [popups](popups.md).
-- Drag and drop between views and from the file manager: [drag and drop](drag-and-drop.md).
+- Drag and drop between views and from the file manager, and tabs that move between strips with `tab_link`: [drag and drop](drag-and-drop.md).
+- `.italic()` on labels, text blocks and markup runs, and `.max_width(…)` and its relatives on every view.
+- In the browser, the `canvas` feature in place of `sw`: a smaller download that uses the visitor's fonts. See [WebAssembly](wasm.md).
+- `sagui-webview` for a web page inside a layout. Its crate documentation lists what each platform can do.
 - `time_input`, `date_range_picker`, typed `date_picker` (optional `chrono` feature): [forms](forms.md).
 - Icons (`icons` feature), `badge`, `breadcrumbs`, `empty_state`, `skeleton`: [icons](icons.md).
 - `text_handle()` for the selection, edits and undo of a text box from your own buttons: [forms](forms.md#selection-edits-and-scrolling-from-the-application).

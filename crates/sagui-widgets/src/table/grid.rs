@@ -309,6 +309,15 @@ impl Core {
         self.lines.total()
     }
 
+    /// The right edge of a row's fill: before the thumb while the rows scroll.
+    pub fn rows_end(&self, theme: &sagui_core::style::Theme) -> f64 {
+        if self.height_of_content() > self.body.height() {
+            self.body.x1 - crate::chrome::scrollbar_gutter(theme)
+        } else {
+            self.body.x1
+        }
+    }
+
     /// The body with the horizontal scrollbar's strip, which is its track.
     pub fn with_bar(&self) -> Rect {
         let body = self.body;
@@ -366,6 +375,24 @@ impl Core {
 
     pub fn line_top(&self, line: usize) -> f64 {
         self.body.y0 + self.lines.top(line) - self.scroll.y
+    }
+
+    /// Moves the hover, redrawing only where it was and where it is.
+    pub fn set_hover(&mut self, cx: &mut Cx<'_>, hover: Hover) {
+        if self.hover == hover {
+            return;
+        }
+        for hover in [self.hover, hover] {
+            match hover {
+                Hover::None => {}
+                Hover::Line(line) => {
+                    let (y, height) = (self.line_top(line), self.lines.height(line));
+                    cx.request_paint_in(Rect::new(self.body.x0, y, self.body.x1, y + height));
+                }
+                Hover::Header(_) | Hover::Divider(_) => cx.request_paint_in(self.header),
+            }
+        }
+        self.hover = hover;
     }
 
     pub fn line_at(&self, position: Point) -> Option<usize> {
