@@ -1663,6 +1663,12 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     }
                 }
             }
+            WindowEvent::Focused(true) if !self.schedule.occluded => {
+                self.tree.refocus_native_view();
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
             WindowEvent::Focused(true) if self.schedule.occluded => {
                 if let Some(w) = &self.window {
                     self.schedule.reset(&mut self.tree, w, false);

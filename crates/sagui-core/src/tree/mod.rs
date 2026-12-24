@@ -12,8 +12,8 @@ mod tooltip;
 pub(crate) use drag::DragProps;
 pub use drag::DragSource;
 pub use native::{
-    NativeContent, NativeEvents, NativeFocus, NativeHole, NativePlacement, NativeSlot, NativeView,
-    native_view,
+    NativeContent, NativeCover, NativeEvents, NativeFocus, NativeHole, NativePlacement, NativeSlot,
+    NativeStatus, NativeView, native_view,
 };
 pub use overlay::{
     Align, Anchor, CloseReason, Dismiss, ExternalPopupRequest, PopupBuilder, PopupFocus,
@@ -840,7 +840,9 @@ pub struct UiTree {
     hovered: Option<NodeId>,
     tooltips: tooltip::TooltipDriver,
     /// Set once something asks for a native view.
-    native: Option<Box<native::NativeState>>,
+    native: Option<Box<dyn native::Natives>>,
+    /// The last Tab went backwards.
+    tab_back: bool,
     pressed: Option<NodeId>,
     /// Where the pointer was last seen.
     pointer: Point,
@@ -1039,6 +1041,7 @@ impl UiTree {
             hovered: None,
             tooltips: Default::default(),
             native: None,
+            tab_back: false,
             pressed: None,
             pointer: Point::ORIGIN,
             pointer_rested: false,
@@ -2122,7 +2125,9 @@ impl UiTree {
         }
         let next = self.timers.tick(now);
         self.open_due_tooltip();
-        self.poll_native_views();
+        if let Some(native) = self.native.take() {
+            native.poll(self);
+        }
         let held = self.dnd.filter(|_| self.long_press.is_some());
         match held.and_then(|driver| (driver.long_press)(self, now)) {
             Some(at) => Some(next.map_or(at, |n| n.min(at))),

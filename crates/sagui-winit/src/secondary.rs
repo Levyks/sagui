@@ -128,6 +128,7 @@ impl WinitAppHandler {
         sec.tree.set_theme(theme);
         sec.tree.layout(logical);
         sec.tree.paint(&mut sec.render_list);
+        sec.tree.sync_native_views(&sec.window);
         update_ime_area(&sec.window, &sec.tree, &mut sec.ime_area);
         let dirty = sec.tree.pending_damage();
         #[cfg(feature = "a11y")]
@@ -175,6 +176,11 @@ impl WinitAppHandler {
             WindowEvent::CloseRequested => {
                 self.secondary_windows.remove(idx);
                 return;
+            }
+            WindowEvent::Focused(true) if !self.secondary_windows[idx].schedule.occluded => {
+                let sec = &mut self.secondary_windows[idx];
+                sec.tree.refocus_native_view();
+                sec.window.request_redraw();
             }
             WindowEvent::Focused(true) if self.secondary_windows[idx].schedule.occluded => {
                 let sec = &mut self.secondary_windows[idx];

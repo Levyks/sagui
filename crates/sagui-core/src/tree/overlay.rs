@@ -1138,9 +1138,7 @@ impl UiTree {
                 break;
             }
         }
-        if let Some(native) = &mut self.native {
-            native.back = back;
-        }
+        self.tab_back = back;
         if back {
             self.focus_prev();
         } else {

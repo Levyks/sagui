@@ -185,9 +185,8 @@ impl UiTree {
                     // Keyboard shortcuts must act on what the context menu acts on.
                     self.set_focus(Some(focusable));
                 }
-                if self.native.is_some() {
-                    let focusable = hit.and_then(|id| self.press_focus(id));
-                    self.native_press(focusable);
+                if let Some(native) = self.native.take() {
+                    native.press(self, hit);
                 }
                 self.keep_pointer = false;
                 if let Some(target) = hit {
@@ -427,7 +426,7 @@ impl UiTree {
     /// opener, so that pressing a button in a dropdown does not take the focus from
     /// its field. A widget that takes text (it reports an IME caret) still gets it,
     /// and so does anything once the focus is inside the popup.
-    fn press_focus(&self, target: NodeId) -> Option<NodeId> {
+    pub(super) fn press_focus(&self, target: NodeId) -> Option<NodeId> {
         let focusable = self.nearest_focusable(target)?;
         if self.popup_keeps_focus_from(target) {
             let node = self.nodes.get(focusable)?;
