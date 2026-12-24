@@ -33,7 +33,7 @@ fn main() {
 
             scroll_viewer(
                 vstack((
-                    label("Theming").font_size(22.0).bold(),
+                    label("Theming").title(),
                     label("Every control below restyles when the theme changes.").muted(),
                     toggle_switch("Dark mode", dark),
                     toggle_switch("Windows look", windows),
@@ -53,10 +53,9 @@ fn main() {
                     progress_bar(volume).max(100.0).width(280.0),
                     card(
                         vstack((
-                            label("Card surfaces follow the theme").font_size(14.5),
+                            label("Card surfaces follow the theme").heading(),
                             label("Backgrounds, borders, text and accents all come from it.")
-                                .font_size(12.5)
-                                .muted(),
+                                .description(),
                         ))
                         .spacing(6.0)
                         .padding(12.0),

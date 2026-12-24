@@ -2,10 +2,11 @@
 //! `AccessText`, selectable text) and [`MarkupTextBlock`] (inline styled/clickable [`Run`] spans).
 
 use crate::label::{IntoTextSource, TextSource};
+use crate::text_role::{TextRole, Tone, text_color};
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, MouseButton, Propagation};
-use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
@@ -55,12 +56,14 @@ static_text_reactive!(TextWrapping, TextTrimming, TextAlignment);
 /// `_` mnemonic underlining (`AccessText`), and click-to-copy selection.
 pub struct TextBlock {
     muted: ReactiveProp<bool>,
-    use_body_size: bool,
+    role: TextRole,
+    tone: Tone,
+    padding: ReactiveProp<Insets>,
     modifiers: sagui_core::tree::Modifiers,
     text: TextSource,
-    font_size: ReactiveProp<f64>,
+    font_size: Option<ReactiveProp<f64>>,
     font_family: ReactiveProp<FontFamily>,
-    font_weight: ReactiveProp<FontWeight>,
+    font_weight: Option<ReactiveProp<FontWeight>>,
     color: ReactiveProp<Option<Color>>,
     wrapping: ReactiveProp<TextWrapping>,
     trimming: ReactiveProp<TextTrimming>,
@@ -74,12 +77,14 @@ pub struct TextBlock {
 pub fn text_block(text: impl IntoTextSource) -> TextBlock {
     TextBlock {
         muted: false.into_reactive(),
-        use_body_size: true,
+        role: TextRole::Body,
+        tone: Tone::Plain,
+        padding: ReactiveProp::Static(Insets::ZERO),
         modifiers: Default::default(),
         text: text.into_text_source(),
-        font_size: ReactiveProp::Static(14.0),
+        font_size: None,
         font_family: ReactiveProp::Static(FontFamily::System),
-        font_weight: ReactiveProp::Static(FontWeight::Normal),
+        font_weight: None,
         color: ReactiveProp::Static(None),
         wrapping: ReactiveProp::Static(TextWrapping::NoWrap),
         trimming: ReactiveProp::Static(TextTrimming::None),
@@ -110,21 +115,15 @@ impl TextBlock {
     pub fn wrap(self) -> Self {
         self.wrapping(TextWrapping::Wrap)
     }
-    pub fn heading(self) -> Self {
-        self.font_size(18).bold()
-    }
-    pub fn title(self) -> Self {
-        self.font_size(24).bold()
-    }
-    pub fn caption(self) -> Self {
-        self.font_size(12)
-    }
-    pub fn code(self) -> Self {
-        self.monospace()
+    text_presets!();
+
+    /// Space between the block's edge and its text. Zero by default.
+    pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
+        self.padding = padding.into_reactive();
+        self
     }
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
-        self.use_body_size = false;
-        self.font_size = size.into_reactive().map(|size| size.max(1.0));
+        self.font_size = Some(size.into_reactive().map(|size| size.max(1.0)));
         self
     }
 
@@ -133,7 +132,7 @@ impl TextBlock {
     }
 
     pub fn font_weight(mut self, weight: impl IntoReactive<FontWeight>) -> Self {
-        self.font_weight = weight.into_reactive();
+        self.font_weight = Some(weight.into_reactive());
         self
     }
 
@@ -349,6 +348,8 @@ struct TextLine {
 
 struct TextBlockWidget {
     muted: bool,
+    padding: Insets,
+    line_height: f64,
     source: TextBlock,
     raw_text: String,
     display_text: String,
@@ -383,6 +384,8 @@ impl View for TextBlock {
             tree.insert_widget(
                 TextBlockWidget {
                     muted: false,
+                    padding: Insets::ZERO,
+                    line_height: 0.0,
                     source: self,
                     raw_text: String::new(),
                     display_text: String::new(),
@@ -435,9 +438,18 @@ impl Widget for TextBlockWidget {
                 self.mnemonic = mnemonic;
             }
             self.layout_changed = text_or_mnemonic_changed
-                | (!self.source.use_body_size && self.source.font_size.update(&mut self.font_size))
+                | self
+                    .source
+                    .font_size
+                    .as_ref()
+                    .is_some_and(|size| size.update(&mut self.font_size))
                 | self.source.font_family.update(&mut self.font.family)
-                | self.source.font_weight.update(&mut self.font.weight)
+                | self
+                    .source
+                    .font_weight
+                    .as_ref()
+                    .is_some_and(|weight| weight.update(&mut self.font.weight))
+                | self.source.padding.update(&mut self.padding)
                 | self.source.wrapping.update(&mut self.wrapping)
                 | self.source.trimming.update(&mut self.trimming)
                 | self.source.alignment.update(&mut self.alignment);
@@ -460,10 +472,19 @@ impl Widget for TextBlockWidget {
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        if self.source.use_body_size {
-            self.font_size = f64::from(cx.theme().typography.body.size);
+        let style = self.source.role.style(cx.theme());
+        if self.source.font_size.is_none() {
+            self.font_size = f64::from(style.size);
         }
-        let max_width = constraints.max.width;
+        if self.source.font_weight.is_none() {
+            self.font.weight = style.weight;
+        }
+        self.line_height = if self.source.font_size.is_none() {
+            f64::from(style.line_height)
+        } else {
+            self.font_size * 1.38
+        };
+        let max_width = (constraints.max.width - self.padding.x_value()).max(0.0);
         let measure = |s: &str| cx.measure_text_styled(s, self.font_size, &self.font).width;
         self.cached_lines = wrap_lines(&self.display_text, max_width, self.wrapping, &measure)
             .into_iter()
@@ -479,35 +500,36 @@ impl Widget for TextBlockWidget {
             let x0 = measure(&text[..start]);
             Some((x0, measure(&text[..start + ch.len_utf8()]) - x0))
         });
-        let line_h = self.font_size * 1.38;
         let max_w = self
             .cached_lines
             .iter()
             .map(|line| line.width)
             .fold(0.0_f64, f64::max);
-        let total_h = (self.cached_lines.len().max(1) as f64) * line_h;
-        constraints.constrain(Size::new(max_w, total_h))
+        let total_h = (self.cached_lines.len().max(1) as f64) * self.line_height;
+        constraints.constrain(Size::new(
+            max_w + self.padding.x_value(),
+            total_h + self.padding.y_value(),
+        ))
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
-        let theme = *cx.theme();
-        let col = self.color.unwrap_or(if self.muted {
-            theme.colors.muted
-        } else {
-            theme.colors.text
-        });
-        let line_h = self.font_size * 1.38;
+        let theme = cx.theme();
+        let col = text_color(theme, self.color, self.source.tone, self.muted);
+        let line_h = self.line_height;
+        // Centre the glyphs in a line box taller than the font needs.
+        let leading = ((line_h - self.font_size * 1.38) * 0.5).max(0.0);
 
         if self.selected_all {
-            let sel_bg = Color::rgba(
-                theme.colors.accent.r,
-                theme.colors.accent.g,
-                theme.colors.accent.b,
-                60,
-            );
+            let sel_bg = theme.colors.accent.with_alpha(60);
             cx.fill_rect(bounds, sel_bg);
         }
 
+        let bounds = Rect::new(
+            bounds.x0 + self.padding.x0,
+            bounds.y0 + self.padding.y0,
+            bounds.x1 - self.padding.x1,
+            bounds.y1 - self.padding.y1,
+        );
         for (i, line) in self.cached_lines.iter().enumerate() {
             let free_w = (bounds.width() - line.width).max(0.0);
             let x = match self.alignment {
@@ -515,7 +537,7 @@ impl Widget for TextBlockWidget {
                 TextAlignment::Center => bounds.x0 + free_w * 0.5,
                 TextAlignment::Right => bounds.x0 + free_w,
             };
-            let y = bounds.y0 + i as f64 * line_h;
+            let y = bounds.y0 + i as f64 * line_h + leading;
             cx.draw_text_styled(
                 line.text.clone(),
                 Point::new(x, y),
@@ -671,27 +693,37 @@ impl<F: Fn() -> Vec<Run> + 'static> IntoMarkupSource for F {
 pub struct MarkupTextBlock {
     modifiers: sagui_core::tree::Modifiers,
     runs: MarkupSource,
-    font_size: ReactiveProp<f64>,
+    font_size: Option<ReactiveProp<f64>>,
+    padding: ReactiveProp<Insets>,
 }
 
 pub fn markup_text_block(runs: impl IntoMarkupSource) -> MarkupTextBlock {
     MarkupTextBlock {
         modifiers: Default::default(),
         runs: runs.into_markup_source(),
-        font_size: ReactiveProp::Static(14.0),
+        font_size: None,
+        padding: ReactiveProp::Static(Insets::ZERO),
     }
 }
 
 impl MarkupTextBlock {
+    /// Font size of every run. Defaults to the theme's body size.
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
-        self.font_size = size.into_reactive().map(|size| size.max(1.0));
+        self.font_size = Some(size.into_reactive().map(|size| size.max(1.0)));
+        self
+    }
+    /// Space between the block's edge and its text. Zero by default.
+    pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
+        self.padding = padding.into_reactive();
         self
     }
 }
 
 struct MarkupTextBlockWidget {
     source_runs: Option<std::rc::Rc<dyn Fn() -> Vec<Run> + 'static>>,
-    source_font_size: ReactiveProp<f64>,
+    source_font_size: Option<ReactiveProp<f64>>,
+    source_padding: ReactiveProp<Insets>,
+    padding: Insets,
     runs: Vec<Run>,
     font_size: f64,
     layout_changed: bool,
@@ -716,6 +748,8 @@ impl View for MarkupTextBlock {
                 MarkupTextBlockWidget {
                     source_runs,
                     source_font_size: self.font_size,
+                    source_padding: self.padding,
+                    padding: Insets::ZERO,
                     runs,
                     font_size: 14.0,
                     layout_changed: false,
@@ -737,7 +771,12 @@ impl Widget for MarkupTextBlockWidget {
             } else {
                 false
             };
-            self.layout_changed = runs_changed | self.source_font_size.update(&mut self.font_size);
+            self.layout_changed = runs_changed
+                | self
+                    .source_font_size
+                    .as_ref()
+                    .is_some_and(|size| size.update(&mut self.font_size))
+                | self.source_padding.update(&mut self.padding);
             self.layout_changed
         })
     }
@@ -748,8 +787,11 @@ impl Widget for MarkupTextBlockWidget {
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
+        if self.source_font_size.is_none() {
+            self.font_size = f64::from(cx.theme().typography.body.size);
+        }
         let line_h = self.font_size * 1.4;
-        let max_w = constraints.max.width;
+        let max_w = (constraints.max.width - self.padding.x_value()).max(0.0);
         let mut x = 0.0_f64;
         let mut y = 0.0_f64;
         let mut used_w = 0.0_f64;
@@ -761,14 +803,18 @@ impl Widget for MarkupTextBlockWidget {
                 x = 0.0;
                 y += line_h;
             }
+            let origin = Point::new(self.padding.x0 + x, self.padding.y0 + y);
             self.run_rects.push((
                 idx,
-                Rect::from_origin_size(Point::new(x, y), Size::new(sz.width, line_h)),
+                Rect::from_origin_size(origin, Size::new(sz.width, line_h)),
             ));
             x += sz.width;
             used_w = used_w.max(x);
         }
-        constraints.constrain(Size::new(used_w, y + line_h))
+        constraints.constrain(Size::new(
+            used_w + self.padding.x_value(),
+            y + line_h + self.padding.y_value(),
+        ))
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
