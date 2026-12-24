@@ -213,6 +213,7 @@ fn append_native_items(
     callbacks: &mut HashMap<MenuId, Rc<dyn Fn()>>,
 ) {
     for item in items {
+        // handles every TrayMenuItem
         match item {
             TrayMenuItem::Separator => {
                 let _ = menu.append(&PredefinedMenuItem::separator());
@@ -234,6 +235,7 @@ fn append_native_items(
                 let sub = build_native_submenu(label, *enabled, children, callbacks);
                 let _ = menu.append(&sub);
             }
+            _ => debug_assert!(false, "a new TrayMenuItem is not handled here"),
         }
     }
 }
@@ -246,6 +248,7 @@ fn build_native_submenu(
 ) -> Submenu {
     let sub = Submenu::new(label, enabled);
     for item in items {
+        // handles every TrayMenuItem
         match item {
             TrayMenuItem::Separator => {
                 let _ = sub.append(&PredefinedMenuItem::separator());
@@ -267,6 +270,7 @@ fn build_native_submenu(
                 let child_sub = build_native_submenu(label, *enabled, children, callbacks);
                 let _ = sub.append(&child_sub);
             }
+            _ => debug_assert!(false, "a new TrayMenuItem is not handled here"),
         }
     }
     sub

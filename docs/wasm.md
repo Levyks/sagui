@@ -44,7 +44,8 @@ Release builds of this repository's catalog and of the small [counter](../crates
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-sagui = { version = "0.4.1", default-features = false, features = ["winit", "canvas", "locale-en"] }
+# The default features draw with Canvas 2D in the browser.
+sagui = "0.5"
 wasm-bindgen = "0.2"
 ```
 
@@ -64,7 +65,7 @@ A WebAssembly instance runs one application. A second `App::run` panics. To show
 
 The page around the canvas keeps what the application has no use for, without an option:
 
-- The wheel scrolls the application while something under the pointer can still scroll that way, and otherwise the page, with the browser's own scrolling. A gesture stays where it began until it pauses, so reaching the end of a list does not throw the page away. Ctrl and wheel go to the application, as before.
+- The wheel scrolls the application while something under the pointer can still scroll that way, and otherwise the page, with the browser's own scrolling. A gesture stays where it began until it pauses, so reaching the end of a list does not throw the page away. Ctrl and wheel, which is also a pinch on a touchpad, zooms the page unless a widget takes it. The built-in scrolling widgets leave it alone here; a widget of your own that zooms returns `Propagation::Stop` for it.
 - A finger works the same way: it scrolls, drags or slides in the application, and pans the page where there is nothing for it to do there. Taps are unchanged. Pinch and double-tap zoom stay off over the canvas.
 - Browser shortcuts the application does not use (F5, Ctrl+L, Ctrl+R and the like) reach the browser. The browser never gives a page some of them, such as Ctrl+T and Ctrl+W.
 - A canvas with nothing to scroll around it (no larger page, scrolling element or frame) keeps every gesture, so pulling down does not reload the page.

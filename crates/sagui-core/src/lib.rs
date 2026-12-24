@@ -17,6 +17,8 @@ pub mod geometry;
 pub mod host;
 pub mod id;
 pub mod layout;
+#[doc(hidden)]
+pub mod line_break;
 pub mod localization;
 pub mod platform;
 pub mod reactive;

@@ -185,6 +185,7 @@ impl CommandRouter {
 
 /// What [`UiAction::icon`] accepts: a short text such as an emoji, or a vector
 /// [`Icon`].
+#[non_exhaustive]
 pub enum ActionIcon {
     Text(String),
     Vector(Icon),

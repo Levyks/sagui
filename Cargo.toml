@@ -13,6 +13,7 @@ members = [
     "crates/sagui-canvas",
     "crates/tiny-gdi",
     "crates/sagui-gdi",
+    "crates/sagui-native",
     "crates/sagui-d2d",
     "crates/sagui-wasm-demo",
     "crates/sagui-webview",
@@ -47,6 +48,7 @@ sagui-sw = { path = "crates/sagui-sw", version = "0.4.1" }
 sagui-canvas = { path = "crates/sagui-canvas", version = "0.4.1" }
 sagui-gdi = { path = "crates/sagui-gdi", version = "0.4.1" }
 sagui-d2d = { path = "crates/sagui-d2d", version = "0.4.1" }
+sagui-native = { path = "crates/sagui-native", version = "0.4.1" }
 tiny-gdi = { path = "crates/tiny-gdi", version = "0.4.1" }
 
 # Core data structures & geometry

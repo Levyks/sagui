@@ -236,7 +236,12 @@ fn wrapping_long_text_measures_linearly() {
         counter.0.get() as f64 / text.chars().count() as f64
     };
     // Chars measured per char of text stay bounded (quadratic would be thousands).
-    for text in [format!("{LOREM} ").repeat(100), "illicitM".repeat(2000)] {
+    for text in [
+        format!("{LOREM} ").repeat(100),
+        "illicitM".repeat(2000),
+        "漢字かな。".repeat(2000),
+        "src/widgets/text.rs/".repeat(500),
+    ] {
         let ratio = chars_measured(text);
         assert!(ratio < 15.0, "measured {ratio} chars per char");
     }

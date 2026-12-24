@@ -166,6 +166,18 @@ impl PageShare {
                 return;
             };
             event.stop_immediate_propagation();
+            // Zooming, and a pinch on a touchpad, are the reader's unless the
+            // application takes them, like its shortcuts.
+            if wheel.ctrl_key() {
+                held.used.set(false);
+                if let Some(copy) = wheel_copy(wheel) {
+                    let _ = own.dispatch_event(&copy);
+                }
+                if held.used.get() {
+                    event.prevent_default();
+                }
+                return;
+            }
             let now = event.time_stamp();
             let running = held.wheel.get().filter(|(_, at)| now - at < PAUSE);
             // A gesture that began on the page stays with it.
@@ -180,8 +192,7 @@ impl PageShare {
             };
             let mine = running.map_or(used, |(own, _)| own);
             held.wheel.set(Some((mine, now)));
-            // Zooming stays with the application, as it was.
-            if mine || wheel.ctrl_key() || !page_scrolls(&own) {
+            if mine || !page_scrolls(&own) {
                 event.prevent_default();
             }
         });

@@ -1,4 +1,4 @@
-# Your first sagui 0.4 application
+# Your first sagui 0.5 application
 
 Build a counter, keep its last five changes, then test the same view without opening a window.
 
@@ -7,10 +7,32 @@ Build a counter, keep its last five changes, then test the same view without ope
 ```powershell
 cargo new hello-sagui
 cd hello-sagui
-cargo add sagui@0.4
+cargo add sagui
 ```
 
-The default desktop build uses the software renderer. Automatic backend selection tries enabled, supported backends in order of Direct2D, GDI, wgpu and software. Use `run_with_backend` to choose explicitly. See the [feature table](../README.md#feature-flags) for minimal configurations.
+Put this in `src/main.rs` and `cargo run`. There is nothing to configure.
+
+```rust
+use sagui::prelude::*;
+
+fn main() {
+    App::new().title("Hello").run(|| text("Hello from sagui"));
+}
+```
+
+A plain dependency takes the best renderers of the platform it is built for:
+
+| Built for | Draws with |
+| --- | --- |
+| Windows | Direct2D, and GDI if Direct2D cannot |
+| Linux and macOS | the software renderer |
+| The browser (`wasm32`) | Canvas 2D, see [the browser guide](wasm.md) |
+
+- Smallest Windows build: `default-features = false, features = ["winit", "gdi", "locale-en"]`.
+- Without a GPU: the feature `gdi` on Windows, `sw` anywhere, chosen with `default-features = false` or `run_with_backend`.
+- Browser: the same dependency, built for `wasm32-unknown-unknown`.
+
+[Rendering](rendering.md) says what each renderer does, and the [feature table](../README.md#feature-flags) lists the rest.
 
 ## Build the view
 
@@ -66,7 +88,7 @@ The root builder runs once per mount. The count and history handles are copyable
 - `.padding(20)` is the same on all sides. `Insets::uniform_xy(16., 8.)` takes one value for left and right and one for top and bottom, and `Insets::new(left, top, right, bottom)` takes all four.
 - The available height limits the history. Its `.flex(1)` requests the remaining space after the title, buttons, padding and gaps. `scroll` defaults to vertical scrolling, so `text(long_description).wrap()` gets a finite width.
 - Controls choose preferred widths. Override an individual control with `.fill_width()`, `.hug_width()` or `.width(180)`. Use `.stretch()` to fill the entire stack's cross axis.
-- For a centred page of at most 560, put it in a column with `.fill_width().max_width(560.).h_align(Alignment::Center)`. In a narrower window it takes the whole width. See [placing a child across a column](layout-contract.md#placing-a-child-across-a-column).
+- For a centred page of at most 560, put it in a column with `.centered(560.)`. In a narrower window it takes the whole width. See [placing a child across a column](layout-contract.md#placing-a-child-across-a-column-or-row).
 - A plain row does not wrap. Use `wrap_panel` for a toolbar whose actions should move onto another line. Use `.clip_to_bounds(true)` when overflow is intentionally clipped.
 
 See the [layout contract](layout-contract.md) for unbounded layout, min/max constraints and overflow diagnostics.
@@ -76,7 +98,7 @@ See the [layout contract](layout-contract.md) for unbounded layout, min/max cons
 Enable the test driver for development.
 
 ```powershell
-cargo add sagui@0.4 --dev --features headless
+cargo add sagui --dev --features headless
 ```
 
 Append this test to the same file and run `cargo test`.

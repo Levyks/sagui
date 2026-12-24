@@ -866,20 +866,9 @@ impl Inner {
         let mut cut = false;
         if wrap {
             for part in full.split('\n') {
-                let mut line = String::new();
-                for word in part.split_whitespace() {
-                    let longer = if line.is_empty() {
-                        word.to_owned()
-                    } else {
-                        format!("{line} {word}")
-                    };
-                    if line.is_empty() || measure(&longer) <= avail {
-                        line = longer;
-                    } else {
-                        lines.push(std::mem::replace(&mut line, word.to_owned()));
-                    }
-                }
-                lines.push(line);
+                let joined = crate::rich_text::collapsed(part);
+                let ranges = sagui_core::line_break::wrap(&joined, true, &|s| measure(s) <= avail);
+                lines.extend(ranges.into_iter().map(|r| joined[r].to_string()));
             }
         } else {
             lines.push(full.replace('\n', " "));

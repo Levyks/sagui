@@ -216,6 +216,15 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::fill_width(()));
             self
         }
+        /// The width of the parent up to `max_width`, in the middle of it.
+        pub fn centered(
+            mut self,
+            max_width: impl sagui_core::reactive::IntoReactive<f64>,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::centered((), max_width));
+            self
+        }
         pub fn hug_width(mut self) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::hug_width(()));
@@ -294,6 +303,7 @@ pub mod checkbox;
 mod clicks;
 mod collapse;
 pub mod colorpicker;
+mod control_line;
 pub mod custom_paint;
 mod fold;
 pub mod select;
@@ -487,3 +497,15 @@ pub mod search {
 }
 pub use code_box::{CodeBox, IntoCode, code_box};
 pub use text_handle::{TextHandle, text_handle};
+
+use sagui_core::{id::NodeId, tree::UiTree};
+
+/// Reads a widget's source and builds it.
+type Build<'a> = Box<dyn FnOnce(&mut UiTree) -> NodeId + 'a>;
+
+/// `tree.mount` for the data widgets, out of line: inlined into a `build`, every
+/// item type would get a copy of it.
+#[inline(never)]
+fn mount_out_of_line(tree: &mut UiTree, make: Build<'_>) -> NodeId {
+    tree.mount(move |tree| make(tree))
+}
