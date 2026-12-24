@@ -8,7 +8,7 @@ use sagui_core::tree::{
 };
 use sagui_widgets::{
     MenuItem, PopupPlacement, SimpleDate, button, color_picker, context_menu, date_picker, popup,
-    scroll_viewer, text_box, tooltip, vstack,
+    popup_menu, scroll_viewer, text_box, tooltip, vstack,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -269,15 +269,68 @@ fn move_inside_takes_focus_and_gives_it_back() {
     assert!(focused(&mut ui, "open"));
 }
 
+/// "before", "open", "behind": "open" shows a popup with "one" and "two".
+fn picker_between() -> (TestHarness, Reasons) {
+    let reasons = Reasons::default();
+    let log = reasons.clone();
+    let mut ui = TestHarness::new(vstack((
+        button("before"),
+        button("open").on_click_with(move |cx| {
+            let log = log.clone();
+            cx.popup(vstack((button("one"), button("two"))))
+                .focus(PopupFocus::MoveInside)
+                .on_close(move |r| log.borrow_mut().push(r))
+                .open();
+        }),
+        button("behind"),
+    )))
+    .with_size(400., 300.);
+    open(&mut ui);
+    assert!(focused(&mut ui, "one"));
+    (ui, reasons)
+}
+
+fn shift_tab(ui: &mut TestHarness) {
+    ui.press_key(Key::Tab, Modifiers::SHIFT);
+}
+
 #[test]
-fn tab_leaves_a_move_inside_popup_from_its_opener() {
-    let (mut ui, reasons) = picker();
+fn tab_cycles_a_move_inside_popup_and_leaves_past_its_last_control() {
+    let (mut ui, reasons) = picker_between();
     tab(&mut ui);
-    key(&mut ui, Key::Enter);
+    assert!(ui.has_open_popups() && focused(&mut ui, "two"));
+    shift_tab(&mut ui);
+    assert!(ui.has_open_popups() && focused(&mut ui, "one"));
+    tab(&mut ui);
     tab(&mut ui);
     assert!(!ui.has_open_popups());
     assert!(focused(&mut ui, "behind"));
     assert_eq!(*reasons.borrow(), [CloseReason::Closed]);
+}
+
+#[test]
+fn shift_tab_before_the_first_control_leaves_backwards() {
+    let (mut ui, _) = picker_between();
+    shift_tab(&mut ui);
+    assert!(!ui.has_open_popups());
+    assert!(focused(&mut ui, "before"));
+}
+
+#[test]
+fn a_choice_in_a_submenu_reports_chosen_for_the_whole_chain() {
+    let (mut ui, reasons) = opener(|cx, log| {
+        cx.popup(popup_menu(vec![MenuItem::submenu(
+            "sub",
+            vec![MenuItem::action("leaf", |_| {})],
+        )]))
+        .on_close(move |r| log.borrow_mut().push(r))
+        .open();
+    });
+    open(&mut ui);
+    ui.by_role(Role::MenuItem).name("sub").click();
+    ui.by_role(Role::MenuItem).name("leaf").click();
+    assert!(!ui.has_open_popups());
+    assert_eq!(*reasons.borrow(), [CloseReason::Chosen]);
 }
 
 #[test]

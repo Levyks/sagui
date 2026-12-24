@@ -41,7 +41,7 @@ fn open_grid(cx: &mut Cx<'_>, chosen: RwSignal<usize>) {
     let current = Rc::new(Cell::new(0usize));
     cx.popup(card(vstack(rows).spacing(4.0)).padding(Insets::uniform(6.0)))
         .focus(PopupFocus::MoveInside)
-        .on_key(move |cx, key, _| {
+        .on_key(move |cx, key, mods| {
             let at = current.get();
             let next = match key {
                 Key::Left => at.saturating_sub(1),
@@ -51,7 +51,16 @@ fn open_grid(cx: &mut Cx<'_>, chosen: RwSignal<usize>) {
                 Key::Home => 0,
                 Key::End => EMOJI.len() - 1,
                 Key::Up | Key::Down => at,
-                // Enter, Space, Escape and Tab keep their usual meaning.
+                // Tab still moves focus itself; only keep track of the cell.
+                Key::Tab => {
+                    current.set(if mods.contains(Modifiers::SHIFT) {
+                        at.saturating_sub(1)
+                    } else {
+                        (at + 1).min(EMOJI.len() - 1)
+                    });
+                    return false;
+                }
+                // Enter, Space and Escape keep their usual meaning.
                 _ => return false,
             };
             current.set(next);
@@ -98,6 +107,13 @@ mod tests {
         assert_eq!(chosen.get(), 5);
         assert!(!ui.has_open_popups());
         ui.button("Fruit: Mango").expect_focused();
+
+        // Arrows carry on from where Tab went.
+        key(&mut ui, Key::Enter);
+        key(&mut ui, Key::Tab);
+        key(&mut ui, Key::Right);
+        ui.button("Cherry").expect_focused();
+        key(&mut ui, Key::Escape);
 
         ui.button("Fruit: Mango").click();
         ui.button("Peach").click();

@@ -32,11 +32,20 @@ impl UiTree {
                 .record_layout(layout_start.elapsed().as_secs_f64() * 1000.0, false);
             return;
         }
+        let mut layout_start = layout_start;
+        self.second_pass = false;
+        self.layout_pass(viewport);
+        if std::mem::take(&mut self.second_pass) {
+            self.frozen_reactive_epoch = None;
+            self.process_reactive_updates();
+            self.frozen_reactive_epoch = Some(reactive::current_epoch());
+            if self.layout_is_dirty() {
+                // Diagnostics describe the pass that gets painted.
+                layout_start = web_time::Instant::now();
+                self.layout_pass(viewport);
+            }
+        }
         if let Some(root) = self.root {
-            let constraints = BoxConstraints::tight(viewport);
-            let _ = self.measure_node(root, constraints);
-            self.arrange_node(root, Rect::from_origin_size(Point::ORIGIN, viewport));
-
             // Overflow diagnostics (sagui addition — MewUI has no equivalent): count
             // visible arranged children whose bounds escape their parent's bounds in
             // containers that do not clip them. Clipped overflow is containerized by
@@ -100,10 +109,35 @@ impl UiTree {
                 .record_overflow(self.overflow.len() as u32, first);
         }
 
-        self.layout_popups(viewport);
-        self.needs_layout = false;
+        // Only the painted pass decides that an anchor is scrolled out of sight.
+        self.close_clipped_popups();
+        // A request from the second pass is served by the next frame.
+        self.needs_layout = std::mem::take(&mut self.second_pass);
         self.diagnostics
             .record_layout(layout_start.elapsed().as_secs_f64() * 1000.0, true);
+    }
+
+    /// Measures and arranges the root and the popup overlays once.
+    fn layout_pass(&mut self, viewport: Size) {
+        if let Some(root) = self.root {
+            let constraints = BoxConstraints::tight(viewport);
+            let _ = self.measure_node(root, constraints);
+            self.arrange_node(root, Rect::from_origin_size(Point::ORIGIN, viewport));
+        }
+
+        self.layout_popups(viewport);
+    }
+
+    /// Whether a change since the last arrange reached the root of the tree or a popup.
+    fn layout_is_dirty(&self) -> bool {
+        self.root
+            .into_iter()
+            .chain(self.overlays.iter().map(|overlay| overlay.node))
+            .any(|id| {
+                self.nodes
+                    .get(id)
+                    .is_some_and(|node| node.flags.contains(NodeFlags::NEEDS_LAYOUT))
+            })
     }
 
     pub(super) fn measure_node(&mut self, id: NodeId, constraints: BoxConstraints) -> Size {

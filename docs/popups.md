@@ -68,7 +68,7 @@ menus are the exception: they are separate windows.
 | `PopupFocus` | Focus | Keys | Tab |
 | --- | --- | --- | --- |
 | `KeepOwner` (default) | stays on the opener | popup first, then the focused widget | closes the popup and moves on |
-| `MoveInside` | first focusable inside, restored on close | focused widget inside | stays inside if modal, else closes and moves on from the opener |
+| `MoveInside` | first focusable inside, restored on close | focused widget inside | walks the popup's controls; past either end, leaves from the opener (a modal or `Manual` popup wraps instead) |
 | `None` | untouched | none | passive, like a tooltip |
 
 `on_key` says which keys a popup takes. It sees every key press while the popup is the
@@ -103,7 +103,8 @@ popup as a key. Escape always acts on the topmost popup alone. A press outside c
 from the top down to the popup that was pressed, and is used up doing so.
 
 `on_close` receives a `CloseReason`: `Escape`, `OutsidePress`, `OwnerGone`, `Chosen`
-(`Cx::choose_popup`) or `Closed` (by code, a sibling popup, or Tab).
+(`Cx::choose_popup`, or `Cx::choose_popup_of` for a whole chain such as a menu and its
+submenus) or `Closed` (by code, a sibling popup, or Tab).
 
 Popups form a tree. Opening one from inside another keeps its ancestors and closes its
 siblings. Closing one closes what was opened from it. A menu item may open a popup: it

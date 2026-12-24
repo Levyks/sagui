@@ -45,7 +45,7 @@ impl GdiCanvas {
         _y: f32,
         _font_size: f32,
         _family: &str,
-        _bold: bool,
+        _weight: u16,
         _color: Rgba,
     ) {
     }
@@ -80,7 +80,7 @@ impl GdiTextMeasurer {
         text: &str,
         font_size: f32,
         _family: &str,
-        _bold: bool,
+        _weight: u16,
     ) -> SizeF {
         self.measure_text(text, font_size)
     }

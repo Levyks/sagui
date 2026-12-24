@@ -25,7 +25,7 @@ Visit [the local catalog](http://127.0.0.1:8080/). The script stages the pinned 
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-sagui = { version = "0.4.0", default-features = false, features = ["winit", "sw", "locale-en"] }
+sagui = { version = "0.4.1", default-features = false, features = ["winit", "sw", "locale-en"] }
 wasm-bindgen = "0.2"
 ```
 

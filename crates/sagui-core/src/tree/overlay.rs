@@ -88,8 +88,9 @@ pub enum PopupFocus {
     #[default]
     KeepOwner,
     /// Focus moves to the first focusable widget inside and returns to where it was
-    /// when the popup closes. Tab stays inside a modal popup; in any other popup it
-    /// closes the popup and moves on from the opener.
+    /// when the popup closes. Tab walks the popup's controls; past the last one (or
+    /// Shift+Tab before the first) it closes the popup and moves on from the opener.
+    /// A modal or [`Dismiss::Manual`] popup wraps around instead.
     MoveInside,
     /// A passive bubble such as a tooltip. It takes no keys and no focus, closes
     /// nothing, never consumes a press and is replaced by the next popup.
@@ -115,7 +116,7 @@ pub enum CloseReason {
     OutsidePress,
     /// The opener or the anchor was removed, hidden, disabled or scrolled away.
     OwnerGone,
-    /// The user picked something in it (`Cx::choose_popup`).
+    /// The user picked something in it (`Cx::choose_popup`, `Cx::choose_popup_of`).
     Chosen,
     /// Closed by code, replaced by a sibling popup, or left with Tab.
     Closed,
@@ -337,6 +338,12 @@ impl<'a> Cx<'a> {
     /// Closes one popup and the popups opened from it.
     pub fn close_popup_of(&mut self, popup: PopupHandle) {
         self.close(Some(popup), CloseReason::Closed);
+    }
+
+    /// [`Cx::close_popup_of`] after the user picked something: the popup and every popup
+    /// opened from it report [`CloseReason::Chosen`].
+    pub fn choose_popup_of(&mut self, popup: PopupHandle) {
+        self.close(Some(popup), CloseReason::Chosen);
     }
 
     /// Closes all currently open popups, including any that contain this widget.
@@ -797,17 +804,23 @@ impl UiTree {
 
     /// Measures and places every popup against its anchor's current bounds.
     pub(super) fn layout_popups(&mut self, viewport: Size) {
-        let mut index = 0;
-        while index < self.overlays.len() {
-            if let Anchor::Node(id) = self.overlays[index].anchor
-                && self.is_clipped_away(id)
-            {
-                let handle = self.overlays[index].handle;
-                self.close_overlays(&[handle], CloseReason::OwnerGone);
-                continue;
-            }
+        for index in 0..self.overlays.len() {
             self.place_popup(index, viewport);
-            index += 1;
+        }
+    }
+
+    /// Closes popups whose anchor view is scrolled or clipped out of sight.
+    pub(super) fn close_clipped_popups(&mut self) {
+        let clipped: Vec<PopupHandle> = self
+            .overlays
+            .iter()
+            .filter(
+                |overlay| matches!(overlay.anchor, Anchor::Node(id) if self.is_clipped_away(id)),
+            )
+            .map(|overlay| overlay.handle)
+            .collect();
+        if !clipped.is_empty() {
+            self.close_overlays(&clipped, CloseReason::OwnerGone);
         }
     }
 
@@ -1040,9 +1053,19 @@ impl UiTree {
             {
                 break;
             }
-            let (handle, moved) = (o.handle, o.options.focus == PopupFocus::MoveInside);
+            let handle = o.handle;
+            let moved = o.options.focus == PopupFocus::MoveInside;
+            if moved && inside {
+                // Tab walks the popup's own controls and leaves it past either end.
+                let order = self.focusable_in(Some(o.node));
+                let end = if back { order.first() } else { order.last() };
+                if end != self.focused.as_ref() {
+                    break;
+                }
+            }
             self.close_overlays(&[handle], CloseReason::Closed);
-            if moved {
+            // Focus is back at the opener, which may end an outer popup too.
+            if moved && !inside {
                 break;
             }
         }

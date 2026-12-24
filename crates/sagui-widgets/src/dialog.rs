@@ -10,6 +10,7 @@ use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Siz
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, Bind, Binding, RwSignal, signal};
 use sagui_core::render::PaintCx;
+use sagui_core::style::FontWeight;
 use sagui_core::tree::{
     Cx, Dismiss, NodeFlags, PopupFocus, PopupHandle, PopupOptions, TreeLayoutCx, UiTree, View,
     Widget,
@@ -220,7 +221,10 @@ impl<V: View> View for Content<V> {
             let body = (self.content)().build(tree);
             BUILDING.set(outer);
             let offered = OFFERED.replace(outer_offer);
-            let heading = self.title.clone().map(|t| label(t).bold().font_size(15.0));
+            let heading = self
+                .title
+                .clone()
+                .map(|t| label(t).font_weight(FontWeight::Semibold).font_size(15.0));
             let column = vstack((heading, Built(body)))
                 .spacing(14.0)
                 .padding(Insets::uniform(18.0));

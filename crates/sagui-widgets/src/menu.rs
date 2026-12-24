@@ -456,7 +456,7 @@ impl PopupMenuWidget {
                 on_click.clone()(cx);
                 // Close the whole menu chain, but not a popup it was opened from.
                 match self.chain {
-                    Some(chain) => cx.close_popup_of(chain),
+                    Some(chain) => cx.choose_popup_of(chain),
                     None if cx.current_popup().is_some() => cx.choose_popup(),
                     None => cx.close_popups(),
                 }

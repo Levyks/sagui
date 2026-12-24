@@ -11,9 +11,9 @@ use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
     CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateRectRgn, DIB_RGB_COLORS, DT_LEFT,
     DT_NOPREFIX, DT_SINGLELINE, DT_TOP, DeleteDC, DeleteObject, DrawTextW, FF_SWISS, FW_BOLD,
-    FW_NORMAL, GdiFlush, GetDC, GetTextExtentPoint32W, HBITMAP, HDC, HFONT, HGDIOBJ,
-    OUT_DEFAULT_PRECIS, RGBQUAD, ReleaseDC, SRCCOPY, SelectClipRgn, SelectObject, SetBkMode,
-    SetTextColor, TRANSPARENT,
+    FW_SEMIBOLD, GdiFlush, GetDC, GetTextExtentPoint32W, GetTextFaceW, HBITMAP, HDC, HFONT,
+    HGDIOBJ, OUT_DEFAULT_PRECIS, RGBQUAD, ReleaseDC, SRCCOPY, SelectClipRgn, SelectObject,
+    SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::Graphics::GdiPlus::{
     CombineModeReplace, CompositingModeSourceCopy, CompositingModeSourceOver, FillModeAlternate,
@@ -52,7 +52,36 @@ fn ensure_gdiplus() -> Result<(), GdiError> {
     Ok(())
 }
 
-fn create_gdi_font(family: &str, pixel_height: i32, bold: bool) -> HFONT {
+/// GDI synthesizes a weight that a family lacks, and keeps real Semibold faces
+/// under their own family name ("Segoe UI Semibold"). So weight 600 selects that
+/// face when it is installed and otherwise asks for Bold.
+fn resolve_gdi_font(dc: HDC, family: &str, pixel_height: i32, weight: u16) -> HFONT {
+    if i32::from(weight) != FW_SEMIBOLD as i32 {
+        return create_gdi_font(family, pixel_height, weight);
+    }
+    let name = if family.ends_with(" Semibold") {
+        family.to_owned()
+    } else {
+        format!("{family} Semibold")
+    };
+    let font = create_gdi_font(&name, pixel_height, weight);
+    let mut face = [0u16; 32];
+    let len = unsafe {
+        let old = SelectObject(dc, font);
+        let len = GetTextFaceW(dc, face.len() as i32, face.as_mut_ptr());
+        SelectObject(dc, old);
+        len
+    };
+    // The returned length includes the terminating NUL.
+    let found = String::from_utf16_lossy(&face[..(len.max(1) - 1) as usize]);
+    if found.eq_ignore_ascii_case(&name) {
+        return font;
+    }
+    unsafe { DeleteObject(font) };
+    create_gdi_font(family, pixel_height, FW_BOLD as u16)
+}
+
+fn create_gdi_font(family: &str, pixel_height: i32, weight: u16) -> HFONT {
     let mut face: [u16; 32] = [0; 32];
     for (dst, src) in face.iter_mut().take(31).zip(family.encode_utf16()) {
         *dst = src;
@@ -63,11 +92,7 @@ fn create_gdi_font(family: &str, pixel_height: i32, bold: bool) -> HFONT {
             0,
             0,
             0,
-            if bold {
-                FW_BOLD as i32
-            } else {
-                FW_NORMAL as i32
-            },
+            i32::from(weight),
             0,
             0,
             0,
@@ -121,7 +146,7 @@ pub struct GdiCanvas {
     height: u32,
     dpi_scale: f32,
     clip_stack: Vec<RectF>,
-    font_cache: HashMap<(String, i32, bool), HFONT>,
+    font_cache: HashMap<(String, i32, u16), HFONT>,
 }
 
 // DIB headers and GDI+ stride are signed, and the DIB byte count must fit
@@ -138,7 +163,7 @@ fn bitmap_layout(w: u32, h: u32) -> Option<(i32, usize)> {
     Some((i32::try_from(stride).ok()?, len))
 }
 
-fn bound_font_cache(cache: &mut HashMap<(String, i32, bool), HFONT>) {
+fn bound_font_cache(cache: &mut HashMap<(String, i32, u16), HFONT>) {
     if cache.len() >= 128 {
         for (_, font) in cache.drain() {
             if !font.is_null() {
@@ -615,21 +640,24 @@ impl GdiCanvas {
         }
     }
 
-    fn get_font(&mut self, family: &str, px_height: i32, bold: bool) -> HFONT {
+    fn get_font(&mut self, family: &str, px_height: i32, weight: u16) -> HFONT {
         bound_font_cache(&mut self.font_cache);
-        let key = (family.to_owned(), px_height.max(1), bold);
+        let key = (family.to_owned(), px_height.max(1), weight);
+        let dc = self.mem_dc;
         *self
             .font_cache
             .entry(key)
-            .or_insert_with(|| create_gdi_font(family, px_height.max(1), bold))
+            .or_insert_with(|| resolve_gdi_font(dc, family, px_height.max(1), weight))
     }
 
     /// Draws crisp native ClearType text via Win32 `DrawTextW` using the default `"Segoe UI"` font.
     pub fn draw_text(&mut self, text: &str, x: f32, y: f32, font_size: f32, color: Rgba) {
-        self.draw_text_styled(text, x, y, font_size, "Segoe UI", false, color);
+        self.draw_text_styled(text, x, y, font_size, "Segoe UI", 400, color);
     }
 
-    /// Draws crisp native ClearType text with an explicit font family and bold flag.
+    /// Draws crisp native ClearType text with an explicit font family and weight
+    /// (a Win32 `lfWeight`: 400 normal, 600 semibold, 700 bold). A family without
+    /// an installed Semibold face draws 600 in Bold.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_text_styled(
         &mut self,
@@ -638,14 +666,14 @@ impl GdiCanvas {
         y: f32,
         font_size: f32,
         family: &str,
-        bold: bool,
+        weight: u16,
         color: Rgba,
     ) {
         if text.is_empty() || color.a == 0 {
             return;
         }
         let px_size = (font_size * self.dpi_scale).round() as i32;
-        let font = self.get_font(family, px_size, bold);
+        let font = self.get_font(family, px_size, weight);
         let wide = encode_utf16(text);
         let px_x = (x * self.dpi_scale).round() as i32;
         let px_y = (y * self.dpi_scale).round() as i32;
@@ -684,7 +712,7 @@ impl GdiCanvas {
                 (px_y - top) as f32,
                 px_size as f32,
                 family,
-                bold,
+                weight,
                 Rgba::WHITE,
             );
             let pixels = mask.pixels_bgra();
@@ -800,7 +828,7 @@ impl Drop for GdiCanvas {
 pub struct GdiTextMeasurer {
     mem_dc: HDC,
     default_family: String,
-    font_cache: RefCell<HashMap<(String, i32, bool), HFONT>>,
+    font_cache: RefCell<HashMap<(String, i32, u16), HFONT>>,
     dpi_scale: std::cell::Cell<f32>,
 }
 
@@ -836,17 +864,17 @@ impl GdiTextMeasurer {
 
     pub fn measure_text(&self, text: &str, font_size: f32) -> SizeF {
         let family = self.default_family.clone();
-        self.measure_text_styled(text, font_size, &family, false)
+        self.measure_text_styled(text, font_size, &family, 400)
     }
 
-    /// Measures `text` with an explicit font family and bold flag (same font
+    /// Measures `text` with an explicit font family and weight (same font
     /// selection as [`GdiCanvas::draw_text_styled`]).
     pub fn measure_text_styled(
         &self,
         text: &str,
         font_size: f32,
         family: &str,
-        bold: bool,
+        weight: u16,
     ) -> SizeF {
         if text.is_empty() {
             return SizeF::new(0.0, font_size * 1.3);
@@ -859,8 +887,8 @@ impl GdiTextMeasurer {
             let mut cache = self.font_cache.borrow_mut();
             bound_font_cache(&mut cache);
             *cache
-                .entry((family.to_owned(), px, bold))
-                .or_insert_with(|| create_gdi_font(family, px, bold))
+                .entry((family.to_owned(), px, weight))
+                .or_insert_with(|| resolve_gdi_font(self.mem_dc, family, px, weight))
         };
         let wide = encode_utf16(text);
         let mut sz = SIZE { cx: 0, cy: 0 };
