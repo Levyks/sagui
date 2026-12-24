@@ -2,6 +2,7 @@
 
 use crate::form::InputOptions;
 use rustc_hash::FxHashSet;
+use sagui_core::animation::Transition;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
@@ -95,9 +96,13 @@ fn thumb_colors(theme: &Theme, state: NodeFlags) -> (Color, Color) {
     }
 }
 
-fn paint_thumb(cx: &mut PaintCx<'_>, rect: Rect, state: NodeFlags) {
+fn paint_thumb(cx: &mut PaintCx<'_>, rect: Rect, state: NodeFlags, hover: &Transition) {
     let theme = *cx.theme();
-    let (fill, edge) = thumb_colors(&theme, state);
+    let over = state.intersects(NodeFlags::HOVERED | NodeFlags::PRESSED);
+    let lit = hover.highlight(cx, over);
+    let idle = state - (NodeFlags::HOVERED | NodeFlags::PRESSED);
+    let (rest, edge) = thumb_colors(&theme, idle);
+    let fill = crate::chrome::mix(rest, thumb_colors(&theme, idle | NodeFlags::HOVERED).0, lit);
     let radius = rect.width() * 0.5;
     cx.fill_circle(rect.center(), radius, fill);
     cx.stroke_circle(rect.center(), radius - 1.0, edge, 2.0);
@@ -309,6 +314,7 @@ impl Slider {
 }
 
 struct SliderWidget {
+    hover: Transition,
     source: Slider,
     cached_value: f64,
     min: f64,
@@ -334,6 +340,7 @@ impl View for Slider {
         let options = std::mem::take(&mut self.options);
         let value = self.value.clone();
         let widget = SliderWidget {
+            hover: Default::default(),
             source: self,
             cached_value: 0.0,
             min: 0.0,
@@ -488,7 +495,7 @@ impl Widget for SliderWidget {
             }
         }
 
-        paint_thumb(cx, track.thumb_rect(t), state);
+        paint_thumb(cx, track.thumb_rect(t), state, &self.hover);
         self.layout.paint_text(cx, bounds, &self.text, disabled);
     }
 
@@ -702,6 +709,7 @@ struct RangeWidget {
 }
 
 struct ThumbWidget {
+    hover: Transition,
     index: usize,
     handles: Rc<Handles>,
     name: String,
@@ -732,6 +740,7 @@ impl View for RangeSlider {
             let name = tree.localization().message(message).to_owned();
             tree.insert_widget(
                 ThumbWidget {
+                    hover: Default::default(),
                     index,
                     handles: handles.clone(),
                     name,
@@ -982,7 +991,7 @@ impl Widget for ThumbWidget {
         bounds.inflate(crate::button::RING_ROOM, crate::button::RING_ROOM)
     }
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
-        paint_thumb(cx, bounds, state);
+        paint_thumb(cx, bounds, state, &self.hover);
     }
     fn event(&mut self, _: &mut Cx<'_>, event: &Event, _: Rect, _: NodeFlags) -> Propagation {
         if matches!(event, Event::FocusGained | Event::KeyDown { .. }) {

@@ -253,3 +253,74 @@ fn a_widget_removed_while_moving_leaves_nothing_running() {
     ui.pump_frame();
     assert!(!ui.is_animating());
 }
+
+/// Every fill, stroke and circle colour in the frame.
+fn colors(ui: &TestApp) -> Vec<Color> {
+    ui.commands()
+        .iter()
+        .filter_map(|c| match c {
+            RenderCommand::FillRoundedRect { brush, .. } => Some(brush.primary_color()),
+            RenderCommand::FillCircle { color, .. } => Some(*color),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Hovers `at`, leaves, and checks that the look is on its way out and then gone.
+#[track_caller]
+fn fades(ui: &mut TestApp, at: Point) {
+    let rest = colors(ui);
+    ui.move_to(at);
+    let lit = colors(ui);
+    assert_ne!(lit, rest, "no hover look");
+    ui.move_to(Point::new(390.0, 190.0));
+    ui.advance_time(ms(40));
+    let half = colors(ui);
+    assert!(half != rest && half != lit, "did not fade");
+    ui.advance_time(ms(120));
+    assert_eq!(colors(ui), rest);
+    assert!(!ui.is_animating());
+}
+
+fn near_left<V: View + 'static>(view: impl FnOnce() -> V) -> (TestApp, Point) {
+    let ui = moving(Theme::indigo(), move || vstack((view(),)));
+    (ui, Point::new(8.0, 12.0))
+}
+
+#[test]
+fn checkbox_radio_and_radio_group_hover_fades_away() {
+    let (mut ui, at) = near_left(|| checkbox("Wifi", signal(false)));
+    fades(&mut ui, at);
+    let (mut ui, at) = near_left(|| radio_button("Wifi", 1, signal(0)));
+    fades(&mut ui, at);
+    let (mut ui, at) = near_left(|| radio_group([1, 2], signal(0)));
+    fades(&mut ui, at);
+}
+
+#[test]
+fn slider_thumb_hover_fades_away() {
+    let (mut ui, _) = near_left(|| slider(signal(0.5), 0.0, 1.0).width(200.0));
+    let thumb = ui
+        .commands()
+        .iter()
+        .find_map(|c| match c {
+            RenderCommand::FillCircle { center, .. } => Some(*center),
+            _ => None,
+        })
+        .expect("no thumb");
+    fades(&mut ui, thumb);
+}
+
+#[test]
+fn both_halves_of_a_split_button_fade_away() {
+    for x in [8.0, -8.0] {
+        let (mut ui, _) = near_left(|| split_button("Save", |_| {}, Vec::new()));
+        let bounds = ui.button("Save").bounds();
+        let x = if x > 0.0 {
+            bounds.x0 + x
+        } else {
+            bounds.x1 + x
+        };
+        fades(&mut ui, Point::new(x, bounds.center().y));
+    }
+}
