@@ -142,6 +142,10 @@ impl<C: ViewTuple> View for StackPanel<C> {
 }
 
 impl Widget for StackPanelWidget {
+    fn hit_test_visible(&self) -> bool {
+        self.background.is_some_and(|color| color.a > 0)
+    }
+
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         reactive::track_reads(|| {
             self.source_orientation.update(&mut self.orientation)

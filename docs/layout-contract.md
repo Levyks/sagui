@@ -55,6 +55,39 @@ own additions where MewUI is silent (notably overflow diagnostics).
    counts. Popups/overlays are excluded. Use it as a lint: nonzero means either a
    missing `scroll_viewer`/`wrap_panel`, or a missing min-size constraint.
 
+## What can be hit
+
+A container that only arranges its children and paints nothing of its own is not
+a hit target. Input on its empty space reaches whatever is under it: an earlier
+layer of a `stack!`, or the parent.
+
+| view | hit target on its empty space |
+|---|---|
+| `show`, `either`, `when`, `switch`, `dyn_view`, `transition_content`, `for_each` | never |
+| `stack!` (layers), `uniform_grid` | never |
+| `col!`, `row!`, `grid!`, `dock!`, `wrap_panel` | only with a `.background(..)` that is not fully transparent |
+| `border` | only when its fill or outline is visible. `card` always is |
+| `busy_indicator` | only while busy |
+
+Children are tested first in all cases, so a child is hit wherever it is, and a
+child that fills its container (a `text` stretched by `show`, for example) covers
+what is under it.
+
+The rule does not remove anything from these:
+
+- **A cursor or tooltip on the container** (`.cursor(..)`, `.with_tooltip(..)`)
+  keeps its whole area as a target, so both apply over empty space.
+- **Widgets that react to input** (`scroll`, `tooltip(..)`, `context_menu`,
+  `window_drag_area`, custom widgets) stay targets. Wrapping a bare column in one
+  of them covers the column's empty space, and wheel and finger panning over empty
+  space inside a scroll view still scroll it.
+- **Popups** are surfaces. A press on the empty space of a popup's content does
+  not count as a press outside it, so the popup stays open.
+
+To block input behind a layer, give the layer a background. A nearly transparent
+one (alpha 1) is enough. Custom widgets opt out with
+`Widget::hit_test_visible`.
+
 ## The splitter contract
 
 `hsplitter`/`vsplitter(ratio, ...)` keep the ratio compatibility API. The primary

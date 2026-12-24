@@ -112,6 +112,11 @@ impl<C: View> View for Border<C> {
 }
 
 impl Widget for BorderWidget {
+    fn hit_test_visible(&self) -> bool {
+        // Mirrors `paint`: a card's unset colors come from the theme.
+        let paints = |color: Option<Color>| color.map_or(self.themed_surface, |c| c.a > 0);
+        paints(self.background) || (self.border_width > 0.0 && paints(self.border_color))
+    }
     fn update_reactive(&mut self) -> (bool, rustc_hash::FxHashSet<sagui_core::id::SignalId>) {
         reactive::track_reads(|| self.padding_prop.update(&mut self.padding))
     }

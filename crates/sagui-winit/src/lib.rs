@@ -232,6 +232,8 @@ struct TrayPopupWindow {
 pub(crate) struct WinitAppHandler {
     #[cfg(test)]
     hidden: bool,
+    /// The app supplied `App::theme`, which then owns every tree's theme.
+    theme_bound: bool,
     pub(crate) backend_chain: Vec<RenderBackend>,
     pub(crate) resolved_backend: Option<RenderBackend>,
     pub(crate) font_family: Option<String>,
@@ -436,6 +438,7 @@ impl WinitAppHandler {
         WinitAppHandler {
             #[cfg(test)]
             hidden: false,
+            theme_bound: config.theme.is_some(),
             backend_chain,
             resolved_backend: None,
             font_family: config.font_family,
@@ -508,6 +511,14 @@ impl WinitAppHandler {
         window.set_visible(true);
         if take_focus {
             window.focus_window();
+        }
+    }
+
+    /// Puts the OS light/dark preference on the main tree, which the other
+    /// windows copy, unless the app chose its own theme.
+    fn follow_os_theme(&mut self, os: Option<winit::window::Theme>) {
+        if let Some(theme) = theme_for_os(self.theme_bound, os) {
+            self.tree.set_theme(theme);
         }
     }
 
@@ -854,6 +865,9 @@ impl WinitAppHandler {
         };
         #[cfg(windows)]
         apply_win11_rounded_corners(&window);
+        // In windowless mode this can be the first window.
+        self.follow_os_theme(window.theme());
+        tree.set_theme(self.tree.theme());
         let window = Arc::new(window);
         let scale = window.scale_factor();
         let phys_w = (popup_w * scale).ceil() as i32;
@@ -1117,6 +1131,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             attrs = attrs.with_position(winit::dpi::LogicalPosition::new(pt.x, pt.y));
         }
         let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
+        self.follow_os_theme(window.theme());
         if self.startup_location == sagui_core::platform::WindowStartupLocation::CenterScreen
             && let Some(monitor) = window
                 .current_monitor()
@@ -1351,6 +1366,11 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
     ) {
         if let WindowEvent::ModifiersChanged(mods) = &event {
             self.modifiers = map_modifiers(mods.state());
+        }
+        // Any window may be the one that reports it, and there may be no main one.
+        if let WindowEvent::ThemeChanged(os_theme) = &event {
+            self.follow_os_theme(Some(*os_theme));
+            self.request_reactive_redraws();
         }
         // Handle events directed at any floating rendered tray popup / submenu window.
         if let Some(idx) = self
@@ -1675,17 +1695,6 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     w.request_redraw();
                 }
             }
-            WindowEvent::ThemeChanged(os_theme) => {
-                let next = match os_theme {
-                    winit::window::Theme::Dark => sagui_core::style::Theme::DARK,
-                    winit::window::Theme::Light => sagui_core::style::Theme::LIGHT,
-                };
-                self.tree.set_theme(next);
-                self.request_reactive_redraws();
-                if let Some(w) = &self.window {
-                    w.request_redraw();
-                }
-            }
             WindowEvent::RedrawRequested => {
                 self.redraw();
             }
@@ -1760,6 +1769,19 @@ fn drain_window_commands(
     close
 }
 
+/// The theme the OS light/dark preference puts on the trees, if any. A theme
+/// from `App::theme` always wins, so the signal and the windows cannot disagree.
+fn theme_for_os(
+    app_theme_bound: bool,
+    os: Option<winit::window::Theme>,
+) -> Option<sagui_core::style::Theme> {
+    use sagui_core::style::Theme;
+    os.filter(|_| !app_theme_bound).map(|os| match os {
+        winit::window::Theme::Dark => Theme::DARK,
+        winit::window::Theme::Light => Theme::LIGHT,
+    })
+}
+
 fn map_cursor_type(c: sagui_core::tree::CursorType) -> CursorIcon {
     use sagui_core::tree::CursorType;
     match c {
@@ -1777,5 +1799,20 @@ fn map_cursor_type(c: sagui_core::tree::CursorType) -> CursorIcon {
         CursorType::ResizeNWSE => CursorIcon::NwseResize,
         CursorType::Grab => CursorIcon::Grab,
         CursorType::Grabbing => CursorIcon::Grabbing,
+    }
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::theme_for_os;
+    use sagui_core::style::Theme;
+    use winit::window::Theme as Os;
+
+    #[test]
+    fn os_theme_applies_only_without_an_app_signal() {
+        assert_eq!(theme_for_os(false, Some(Os::Dark)), Some(Theme::DARK));
+        assert_eq!(theme_for_os(false, Some(Os::Light)), Some(Theme::LIGHT));
+        assert_eq!(theme_for_os(false, None), None);
+        assert_eq!(theme_for_os(true, Some(Os::Dark)), None);
     }
 }

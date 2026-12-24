@@ -64,7 +64,12 @@ impl App {
         self
     }
 
-    /// Binds the application window and widget tree to a reactive `RwSignal<Theme>`.
+    /// Binds every window of the application to a reactive `RwSignal<Theme>`.
+    ///
+    /// The signal then owns the theme: the OS light/dark setting is not read, and
+    /// changing it does nothing. Without this call, desktop windows start on the
+    /// built-in light or dark theme that matches the OS and follow later changes.
+    /// The native title bar follows the OS in both cases.
     pub fn theme(mut self, theme: RwSignal<Theme>) -> Self {
         self.config.theme = Some(theme);
         self
