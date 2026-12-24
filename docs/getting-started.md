@@ -13,8 +13,9 @@ cd hello-sagui
 cargo add sagui
 ```
 
-The default features give you a desktop window with the native backend
-(GDI on Windows) and the software fallback. For the smallest possible binary
+Default features select software rendering on all desktop platforms. When multiple
+backends are enabled, automatic selection tries Direct2D, GDI, wgpu, then software,
+skipping unavailable backends. Use `run_with_backend` to request one explicitly. For the smallest possible binary
 see [the feature table in the README](../README.md#feature-flags).
 
 ## 2. Hello, world

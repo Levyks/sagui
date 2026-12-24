@@ -6,7 +6,7 @@ use sagui::prelude::*;
 
 fn main() {
     // `App::new` builds a desktop window with the default backend
-    // (native GDI on Windows, software rendering elsewhere).
+    // (software with the default features).
     App::new()
         .title("Hello, sagui!")
         .size(360.0, 160.0)

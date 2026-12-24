@@ -115,3 +115,15 @@ classic WPF anti-pattern, faithfully inherited. Correct structures:
 
 The overflow diagnostic flags this mistake immediately — the viewer's own bounds
 escape the stack, so `overflow: N` goes red.
+
+### Wrapping in a scroll viewer
+
+In 0.3 both axes default to automatic scrolling. The viewer measures content
+with unlimited width, so text has no width at which to wrap. Give the viewer
+a bounded viewport and disable horizontal scrolling for documents and forms.
+
+```rust
+scroll_viewer(text_block("Help text").wrapping(TextWrapping::Wrap))
+    .horizontal_scrollbar(ScrollBarVisibility::Disabled)
+    .height(180.0)
+```
