@@ -4,7 +4,7 @@
 use crate::{
     collapse::Closed,
     engine::{Engine, Move, hide},
-    list::{ListPane, PaneFold, RowLook},
+    list::{Ghost, ListPane, PaneFold},
 };
 use rustc_hash::FxHashSet;
 use sagui_core::{
@@ -13,14 +13,11 @@ use sagui_core::{
     event::{Event, Key, Modifiers, MouseButton, Propagation},
     geometry::{Point, Rect, RoundedRect, Vec2},
     id::NodeId,
+    reactive::{self, RwSignal},
     render::PaintCx,
     tree::{Cx, NodeFlags},
 };
-use std::{
-    cell::{Cell, RefCell},
-    hash::Hash,
-    rc::Rc,
-};
+use std::{cell::RefCell, hash::Hash, rc::Rc};
 
 /// The first row and name of each group. A closed one has no rows, so it starts
 /// where the next one does.
@@ -51,7 +48,7 @@ struct Motion {
     scroll: f64,
     /// Rows and headings that were in sight and are no longer in the layout,
     /// where they were.
-    ghosts: Vec<RowLook>,
+    ghosts: Vec<Ghost>,
     headings: Vec<(Rc<str>, Rect)>,
 }
 
@@ -67,8 +64,8 @@ struct Pending {
 struct Folding {
     /// Shared with the engine, which leaves their rows out.
     closed: Rc<RefCell<Closed>>,
-    /// Set while there is search text: every group shows.
-    searching: Rc<Cell<bool>>,
+    /// The search text. While there is some, every group shows.
+    query: Option<RwSignal<String>>,
     /// Makes the list read `closed` again.
     refresh: Box<dyn Fn()>,
     /// The group whose heading has the keyboard.
@@ -83,22 +80,22 @@ struct Folding {
 
 pub(crate) fn install<T: 'static, K: Clone + Eq + Hash + 'static>(
     engine: Engine<T, K>,
-    searching: Rc<Cell<bool>>,
+    query: Option<RwSignal<String>>,
 ) -> Box<dyn PaneFold> {
     let closed: Rc<RefCell<Closed>> = Rc::default();
-    let (state, search) = (closed.clone(), searching.clone());
+    let state = closed.clone();
     let refresh = move || {
-        let (closed, searching) = (state.clone(), search.clone());
+        let closed = state.clone();
         engine.set_fold(Some(Rc::new(move |rows, groups, unloaded| {
             let closed = closed.borrow();
-            let hidden = |name: &str| !searching.get() && closed.contains(name);
+            let hidden = |name: &str| !searching(query) && closed.contains(name);
             hide(rows, groups, &hidden, unloaded)
         })));
     };
     refresh();
     Box::new(Folding {
         closed,
-        searching,
+        query,
         refresh: Box::new(refresh),
         current: None,
         hover: None,
@@ -106,6 +103,10 @@ pub(crate) fn install<T: 'static, K: Clone + Eq + Hash + 'static>(
         kept: Vec::new(),
         first_kept: usize::MAX,
     })
+}
+
+fn searching(query: Option<RwSignal<String>>) -> bool {
+    query.is_some_and(|text| !reactive::untracked(|| text.get()).is_empty())
 }
 
 /// What to add to the former place of a row that left the layout.
@@ -120,7 +121,7 @@ fn leaving_offset(motion: &Motion, frame: RevealFrame) -> f64 {
 
 impl Folding {
     fn is_open(&self, name: &str) -> bool {
-        self.searching.get() || !self.closed.borrow().contains(name)
+        searching(self.query) || !self.closed.borrow().contains(name)
     }
 
     fn current_in(&self, groups: &Groups) -> Option<usize> {
@@ -143,7 +144,7 @@ impl Folding {
     /// `repeated` keys do not wait for a slide, so they end it.
     fn toggle(&mut self, pane: &mut ListPane, group: usize, by_key: bool) {
         // While searching every group shows.
-        if self.searching.get() {
+        if searching(self.query) {
             self.current = Some(pane.groups[group].1.clone());
             return;
         }
@@ -171,9 +172,9 @@ impl Folding {
             let below = |rect: Rect| rect.y0 < viewport.y1 && rect.y1 > header.y1;
             for row in pane.rows.realized.clone() {
                 if row >= pane.groups[group].0 && below(pane.rows.item_rect(row)) {
-                    let look = pane.look(row, false, None);
-                    kept.extend(pane.rows.node_of(look.id).map(|node| (look.id, node)));
-                    ghosts.push(look);
+                    let ghost = pane.ghost(row);
+                    kept.extend(pane.rows.node_of(ghost.id).map(|node| (ghost.id, node)));
+                    ghosts.push(ghost);
                 }
             }
             for &(g, rect) in shown.iter().filter(|&&(g, rect)| g > group && below(rect)) {
@@ -500,21 +501,19 @@ impl PaneFold for Folding {
         let clip = pane.rows.clip();
         cx.with_clip(clip, |cx| {
             for row in pane.rows.realized.clone().take_while(|&r| r < frame.first) {
-                pane.paint_row(cx, &pane.look(row, ring, cursor), Some(row), state);
+                let rect = pane.rows.item_rect(row);
+                pane.paint_row(cx, row, rect, ring, cursor, state);
             }
             // What moves comes out from under the header.
             let below = Rect::new(clip.x0, motion.top.max(clip.y0), clip.x1, clip.y1);
             cx.with_clip(below, |cx| {
                 for row in pane.rows.realized.clone().skip_while(|&r| r < frame.first) {
-                    let mut look = pane.look(row, ring, cursor);
-                    look.rect = look.rect + Vec2::new(0., frame.offset(row));
-                    pane.paint_row(cx, &look, Some(row), state);
+                    let rect = pane.rows.item_rect(row) + Vec2::new(0., frame.offset(row));
+                    pane.paint_row(cx, row, rect, ring, cursor, state);
                 }
                 let offset = Vec2::new(0., leaving_offset(motion, frame));
                 for ghost in &motion.ghosts {
-                    let mut look = ghost.clone();
-                    look.rect = look.rect + offset;
-                    pane.paint_row(cx, &look, None, state);
+                    pane.paint_ghost(cx, ghost, ghost.rect + offset, state);
                 }
             });
         });

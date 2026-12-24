@@ -44,9 +44,10 @@ type RowView<T> = Rc<dyn Fn(Row<T>) -> AnyView>;
 type Height<T> = Rc<dyn Fn(&T) -> f64>;
 type Activate<K> = Rc<dyn Fn(&K)>;
 type Group<T> = Rc<dyn Fn(&T) -> String>;
-type MakeFold<T, K> = fn(Engine<T, K>, Rc<Cell<bool>>) -> Box<dyn PaneFold>;
+/// Also gets the search text, if the list has one.
+type MakeFold<T, K> = fn(Engine<T, K>, Option<RwSignal<String>>) -> Box<dyn PaneFold>;
 /// Sets up `.filter_text(..)`.
-type Search<T, K> = Box<dyn FnOnce(&mut ListData<T, K>, Rc<Cell<bool>>)>;
+type Search<T, K> = Box<dyn FnOnce(&mut ListData<T, K>)>;
 
 /// Identity of a key for the parts of the list that are not generic over it.
 pub(crate) fn key_id(key: &impl Hash) -> u64 {
@@ -208,26 +209,29 @@ struct Fitted {
 }
 
 /// What a row looks like, apart from a view of its own.
-#[derive(Clone)]
-pub(crate) struct RowLook {
-    pub(crate) id: u64,
-    pub(crate) rect: Rect,
+/// What one row shows. Borrowed, so that painting a row copies nothing.
+struct Look<'a> {
+    rect: Rect,
     selected: bool,
     highlighted: bool,
     enabled: bool,
     check: Option<CheckState>,
     ring: bool,
     separator: bool,
-    text: RowText,
+    /// `None` for a row with its own view, `Some(None)` for one still to come.
+    text: Option<Option<(&'a str, Option<&'a Fitted>)>>,
 }
 
-#[derive(Clone)]
-enum RowText {
-    /// The row has a view.
-    View,
-    /// Still on its way.
-    Missing,
-    Line(Rc<Fitted>),
+/// A row that has left the list and is still painted. Only collapsible groups
+/// make one.
+pub(crate) struct Ghost {
+    pub(crate) id: u64,
+    pub(crate) rect: Rect,
+    selected: bool,
+    enabled: bool,
+    check: Option<CheckState>,
+    separator: bool,
+    text: Option<Option<(String, Option<Fitted>)>>,
 }
 
 /// Collapsible groups, installed by `.collapsible_groups()`. A pane without
@@ -290,7 +294,7 @@ pub(crate) struct ListPane {
     pub(crate) keyboard: bool,
     type_ahead: TypeAhead,
     /// Shared so that painting a row copies no text.
-    fitted: FxHashMap<u64, Rc<Fitted>>,
+    fitted: FxHashMap<u64, Fitted>,
     /// Size of a sample string. It changes with the text service and scale.
     probe: Size,
     status: StatusArea,
@@ -412,22 +416,21 @@ impl ListPane {
                 _ => {
                     let measure = |s: &str| cx.measure_text(s, size).width;
                     let shown = trim_line(&full, width, TextTrimming::CharacterEllipsis, &measure);
-                    Rc::new(Fitted {
+                    Fitted {
                         full,
                         width,
                         shown,
                         mark: None,
                         description: None,
-                    })
+                    }
                 }
             };
-            let slot = Rc::make_mut(&mut fitted);
-            slot.description = self.model.description(row);
-            slot.mark = self.model.mark(&slot.shown).map(|range| {
-                let before = cx.measure_text(&slot.shown[..range.start], size).width;
+            fitted.description = self.model.description(row);
+            fitted.mark = self.model.mark(&fitted.shown).map(|range| {
+                let before = cx.measure_text(&fitted.shown[..range.start], size).width;
                 let strong = FontSpec::new(Default::default(), weight);
                 let marked = cx
-                    .measure_text_styled(&slot.shown[range.clone()], size, &strong)
+                    .measure_text_styled(&fitted.shown[range.clone()], size, &strong)
                     .width;
                 (range, before, marked)
             });
@@ -453,46 +456,6 @@ impl ListPane {
         self.rows.reveal(row);
     }
 
-    pub(crate) fn look(&self, row: usize, ring: bool, cursor: Option<usize>) -> RowLook {
-        let picker = self.style.picker.is_some();
-        let check = self.model.check(row);
-        let id = self.model.id(row);
-        let enabled = self.model.enabled(row);
-        let highlighted = self.hover == Some(row) || picker && cursor == Some(row);
-        let text = if !self.model.is_text(row) {
-            RowText::View
-        } else {
-            match self.model.label(row) {
-                None => RowText::Missing,
-                Some(full) => {
-                    let fitted = self.fitted.get(&id).filter(|f| f.full == full);
-                    RowText::Line(fitted.cloned().unwrap_or_else(|| {
-                        Rc::new(Fitted {
-                            shown: full.clone(),
-                            full,
-                            width: 0.,
-                            mark: None,
-                            description: None,
-                        })
-                    }))
-                }
-            }
-        };
-        let grouped = self.groups.binary_search_by_key(&row, |g| g.0).is_ok();
-        RowLook {
-            id,
-            rect: self.rows.item_rect(row),
-            selected: self.model.selected(row) && check.is_none(),
-            highlighted: highlighted && enabled,
-            enabled,
-            check,
-            ring: ring && cursor == Some(row),
-            separator: self.style.separators && row > 0 && !grouped,
-            text,
-        }
-    }
-
-    /// The name of a group and the line above it, on a surface already filled.
     pub(crate) fn paint_heading(
         &self,
         cx: &mut PaintCx<'_>,
@@ -518,10 +481,92 @@ impl ListPane {
         );
     }
 
+    /// The label of a text row, and how it was fitted to it.
+    fn text_of(&self, row: usize) -> Option<Option<(String, Option<&Fitted>)>> {
+        self.model.is_text(row).then(|| {
+            self.model.label(row).map(|full| {
+                let fitted = self.fitted.get(&self.model.id(row));
+                let fitted = fitted.filter(|fitted| fitted.full == full);
+                (full, fitted)
+            })
+        })
+    }
+
+    /// Paints a row of the list at `rect`.
     pub(crate) fn paint_row(
         &self,
         cx: &mut PaintCx<'_>,
-        look: &RowLook,
+        row: usize,
+        rect: Rect,
+        ring: bool,
+        cursor: Option<usize>,
+        state: NodeFlags,
+    ) {
+        let picker = self.style.picker.is_some();
+        let check = self.model.check(row);
+        let enabled = self.model.enabled(row);
+        let highlighted = self.hover == Some(row) || picker && cursor == Some(row);
+        let grouped = self.groups.binary_search_by_key(&row, |g| g.0).is_ok();
+        let text = self.text_of(row);
+        let look = Look {
+            rect,
+            selected: self.model.selected(row) && check.is_none(),
+            highlighted: highlighted && enabled,
+            enabled,
+            check,
+            ring: ring && cursor == Some(row),
+            separator: self.style.separators && row > 0 && !grouped,
+            text: text
+                .as_ref()
+                .map(|text| text.as_ref().map(|(full, fitted)| (full.as_str(), *fitted))),
+        };
+        self.paint_look(cx, &look, Some(row), state);
+    }
+
+    /// What a row looks like now, to keep painting it once it has left.
+    pub(crate) fn ghost(&self, row: usize) -> Ghost {
+        let check = self.model.check(row);
+        let grouped = self.groups.binary_search_by_key(&row, |g| g.0).is_ok();
+        Ghost {
+            id: self.model.id(row),
+            rect: self.rows.item_rect(row),
+            selected: self.model.selected(row) && check.is_none(),
+            enabled: self.model.enabled(row),
+            check,
+            separator: self.style.separators && row > 0 && !grouped,
+            text: self
+                .text_of(row)
+                .map(|text| text.map(|(full, fitted)| (full, fitted.cloned()))),
+        }
+    }
+
+    pub(crate) fn paint_ghost(
+        &self,
+        cx: &mut PaintCx<'_>,
+        ghost: &Ghost,
+        rect: Rect,
+        state: NodeFlags,
+    ) {
+        let look = Look {
+            rect,
+            selected: ghost.selected,
+            highlighted: false,
+            enabled: ghost.enabled,
+            check: ghost.check,
+            ring: false,
+            separator: ghost.separator,
+            text: ghost.text.as_ref().map(|text| {
+                text.as_ref()
+                    .map(|(full, fitted)| (full.as_str(), fitted.as_ref()))
+            }),
+        };
+        self.paint_look(cx, &look, None, state);
+    }
+
+    fn paint_look(
+        &self,
+        cx: &mut PaintCx<'_>,
+        look: &Look<'_>,
         // `None` for a row that has left the list.
         row: Option<usize>,
         state: NodeFlags,
@@ -555,38 +600,40 @@ impl ListPane {
             );
         }
         if let Some(row) = row
-            && !matches!(look.text, RowText::View)
+            && look.text.is_some()
         {
             let enabled = look.enabled && !state.contains(NodeFlags::DISABLED);
             self.model.adorn(cx, row, rect, enabled);
         }
         let x = rect.x0 + padding + self.rows.lead;
-        let fitted = match &look.text {
-            RowText::View => return,
-            RowText::Missing => {
-                // A row still on its way.
-                let bar = Rect::new(
-                    x,
-                    rect.center().y - size * 0.25,
-                    x + rect.width() * 0.4,
-                    rect.center().y + size * 0.25,
-                );
-                cx.fill_rounded_rect(RoundedRect::from_rect(bar, size * 0.25), colors.hover);
-                return;
-            }
-            RowText::Line(fitted) => fitted,
+        let Some(text) = look.text else {
+            return;
+        };
+        let Some((label, fitted)) = text else {
+            // A row still on its way.
+            let bar = Rect::new(
+                x,
+                rect.center().y - size * 0.25,
+                x + rect.width() * 0.4,
+                rect.center().y + size * 0.25,
+            );
+            cx.fill_rounded_rect(RoundedRect::from_rect(bar, size * 0.25), colors.hover);
+            return;
         };
         let color = if look.enabled && !state.contains(NodeFlags::DISABLED) {
             colors.text
         } else {
             colors.disabled_text
         };
-        let second = fitted.description.as_ref();
+        let second = fitted.and_then(|f| f.description.as_ref());
         let extra = second.map_or(0., |_| f64::from(typography.caption.line_height));
         let y = rect.center().y - (self.probe.height + extra) * 0.5;
-        let shown = &fitted.shown;
-        match &fitted.mark {
-            Some((range, before, marked)) => {
+        match fitted {
+            Some(Fitted {
+                shown,
+                mark: Some((range, before, marked)),
+                ..
+            }) => {
                 let strong = FontSpec::new(Default::default(), typography.label.weight);
                 cx.draw_text(
                     shown[..range.start].to_owned(),
@@ -608,7 +655,10 @@ impl ListPane {
                     color,
                 );
             }
-            None => cx.draw_text(shown.clone(), Point::new(x, y), size, color),
+            _ => {
+                let text = fitted.map_or(label, |fitted| &fitted.shown);
+                cx.draw_text(text.to_owned(), Point::new(x, y), size, color);
+            }
         }
         if let Some(second) = second {
             cx.draw_text(
@@ -970,7 +1020,8 @@ impl Widget for ListPane {
         if !fold.is_some_and(|fold| fold.paint_rows(self, cx, state, ring, cursor)) {
             cx.with_clip(self.rows.clip(), |cx| {
                 for row in self.rows.realized.clone() {
-                    self.paint_row(cx, &self.look(row, ring, cursor), Some(row), state);
+                    let rect = self.rows.item_rect(row);
+                    self.paint_row(cx, row, rect, ring, cursor, state);
                 }
             });
         }
@@ -1718,9 +1769,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// ```
     pub fn filter_text(mut self, text: impl IntoReactive<String>) -> Self {
         let text = text.into_reactive();
-        self.search = Some(Box::new(move |data, searching| {
-            list_search(data, text, searching);
-        }));
+        self.search = Some(Box::new(move |data| list_search(data, text)));
         self
     }
 
@@ -1778,7 +1827,6 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
 fn list_search<T: 'static, K: Clone + Eq + Hash + 'static>(
     data: &mut ListData<T, K>,
     source: ReactiveProp<String>,
-    searching: Rc<Cell<bool>>,
 ) {
     let engine = data.engine.clone();
     let label = data.label.clone();
@@ -1794,10 +1842,10 @@ fn list_search<T: 'static, K: Clone + Eq + Hash + 'static>(
     Effect::new(move || {
         source.update(&mut text);
         let text = text.trim();
-        searching.set(!text.is_empty());
         reactive::untracked(|| {
-            engine.set_text(text);
+            // First, so that closed groups know there is a search.
             query.set_if_changed(text.to_owned());
+            engine.set_text(text);
         });
     });
     // Text there from the start is asked for at once, not after a pause.
@@ -1811,22 +1859,17 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
             engine.set_filter(self.filter);
             engine.set_disabled(self.disabled.clone());
             engine.set_group(self.group);
-            // Set while there is search text.
-            let searching: Rc<Cell<bool>> = Rc::default();
-            let fold = self
-                .collapsible
-                .map(|make| make(engine.clone(), searching.clone()));
             let (selection, last) = match (self.many, self.selected) {
                 (Some(many), last) => (Some(many), last),
                 (None, single) => (single.map(Selection::Single), None),
             };
-            let mut data = ListData::new(engine, selection);
+            let mut data = ListData::new(engine.clone(), selection);
             data.last = last;
             data.label = self.label;
-            data.fold = fold;
             if let Some(search) = self.search {
-                search(&mut data, searching);
+                search(&mut data);
             }
+            data.fold = self.collapsible.map(|make| make(engine, data.query));
             data.engine.start();
             data.view = self
                 .view
