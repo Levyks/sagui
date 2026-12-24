@@ -448,6 +448,71 @@ pub enum RenderCommand {
     },
 }
 
+impl RenderCommand {
+    fn shift_down(&mut self, dy: f64) {
+        let rect = |r: &mut Rect| {
+            r.y0 += dy;
+            r.y1 += dy;
+        };
+        let brush = |brush: &mut Brush| match brush {
+            Brush::Solid(_) => {}
+            Brush::LinearGradient(g) => {
+                g.start.y += dy;
+                g.end.y += dy;
+            }
+            Brush::RadialGradient(g) => g.center.y += dy,
+        };
+        let path = |path: &mut PathGeometry| {
+            for op in &mut path.ops {
+                match op {
+                    PathOp::MoveTo(a) | PathOp::LineTo(a) => a.y += dy,
+                    PathOp::QuadTo(a, b) => {
+                        a.y += dy;
+                        b.y += dy;
+                    }
+                    PathOp::CubicTo(a, b, c) => {
+                        a.y += dy;
+                        b.y += dy;
+                        c.y += dy;
+                    }
+                    PathOp::Close => {}
+                }
+            }
+        };
+        match self {
+            Self::PopClip => {}
+            Self::PushClip(r) | Self::DrawImage { rect: r, .. } => rect(r),
+            Self::FillRect { rect: r, brush: b }
+            | Self::StrokeRect {
+                rect: r, brush: b, ..
+            } => {
+                rect(r);
+                brush(b);
+            }
+            Self::FillRoundedRect { rect: r, brush: b }
+            | Self::StrokeRoundedRect {
+                rect: r, brush: b, ..
+            } => {
+                *r = *r + crate::geometry::Vec2::new(0.0, dy);
+                brush(b);
+            }
+            Self::DrawLine { p0, p1, .. } => {
+                p0.y += dy;
+                p1.y += dy;
+            }
+            Self::FillCircle { center, .. } | Self::StrokeCircle { center, .. } => center.y += dy,
+            Self::FillPath { path: p, brush: b }
+            | Self::StrokePath {
+                path: p, brush: b, ..
+            } => {
+                path(p);
+                brush(b);
+            }
+            Self::DrawText { origin, .. } => origin.y += dy,
+        }
+    }
+}
+
 /// Recorded command stream for a frame or cached visual subtree.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct RenderList {
@@ -481,6 +546,13 @@ impl RenderList {
 
     pub fn extend_from(&mut self, other: &RenderList) {
         self.commands.extend_from_slice(&other.commands);
+    }
+
+    /// Moves every command from index `start` on down by `dy`.
+    pub(crate) fn shift_down(&mut self, start: usize, dy: f64) {
+        for command in self.commands.iter_mut().skip(start) {
+            command.shift_down(dy);
+        }
     }
 
     /// Computes [`RenderPrimitiveStats`] for diagnostics & DevTools overlays.
