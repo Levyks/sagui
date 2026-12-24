@@ -1,8 +1,9 @@
 # Render benchmark
 
 Times one frame of a few pages in the software, GDI and Direct2D renderers, at
-1920 × 1080 (100%) and 4K (200%): the whole window, after a scroll, and after the
-pointer moves to another row. Windows only, and nothing is shown on screen.
+1920 × 1080 (100%) and 4K (200%): the whole window, after a scroll, after the
+pointer moves to another row, and a redraw of a button-sized area. Windows only,
+and nothing is shown on screen.
 
 ```sh
 cargo run --release --manifest-path benchmarks/render/Cargo.toml -- [scene] [frames]

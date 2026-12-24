@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 128/136 tasks. 0.4.1: 16/16, 0.5.0: 112/120 |
-| Next action | merge the last branches, then E04, E05, E07 and E08 |
-| Last verified task | E01 |
+| Progress | 130/137 tasks. 0.4.1: 16/16, 0.5.0: 114/121 |
+| Next action | size of form fields, phone typing, then E04, E05 and E08 |
+| Last verified task | M18 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -67,6 +67,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24, f8a23f2 | M16 | 26 new tests, full check green after the merge, key delivery checked in a real window | a tab drag in a real window, in the final round |
 | 2026-12-24, afc9798 | M14 M15 M17 | full check green after the merge; typing in 50,000 lines 48 ms to 1.1 ms; no highlighter symbols in a plain text box (link map) | monospace bold in software and wgpu, and glyph fallback, are being looked at |
 | 2026-12-24, b4c0abf | E01 | permissions, form and gallery against the mockups in light and dark at 100% and 125%; approved by the author on 2026-12-24, on condition that the theme is not named after a colour (now Theme::sagui) | radio groups to the same row height, highlight clear of the scroll bar in select and list popups |
+| 2026-12-24, b75c1ae | M13 M18 | 11 alternating runs: GDI full frames equal to 0.4.1 (median difference -0.74 to +0.21 ms), Direct2D at parity, row hover 4 to 7 times cheaper; Japanese and Chinese forms drawn in software beside GDI | semibold CJK text in GDI is measured too narrow, being fixed; macOS and Linux font lists never run |
 
 ## Decisions already made
 
@@ -371,12 +372,13 @@ table(orders, |o| o.id)
 - [x] **M10** Add a general native view slot to the core: a widget that reserves a rectangle and reports its position, visible area, visibility and focus to the platform host, following layout, scrolling, DPI, hidden tabs, closed sections, resize and removal. Apps without one pay next to nothing. Asked for by the author on 2026-12-24.
 - [x] **M11** Add an optional `sagui-webview` crate with `web_view(url)`, `.on_navigate` and `.on_message`, on the system engine and never a shipped one: Windows, macOS and the web build; on Linux it offers to open the page in the system's browser. (Changed on 2026-12-24: showing pages on Linux X11 needs GTK running inside the window's event loop and cannot be tried on the author's machine, so it is left for after 0.5.0.) Overlapping popups stay usable, Tab goes in and out, and tests run without an engine. Start with a proof in a real Windows window on GDI and Direct2D and stop if it does not feel right. Say what was only compiled.
 - [x] **M12** Add a Canvas 2D renderer for the browser build behind its own feature: the browser draws shapes, curves, gradients and text, with text measured in the same font. The software renderer stays as fallback and for pixel tests. Report download size and frame times against it, and which browsers were not tried. Asked for by the author on 2026-12-24.
-- [ ] **M13** Bring ordinary pages in GDI and Direct2D back to the drawing cost of 0.4.1. Icons, arrows and tree lines became paths in 0.5 and are rasterized on the CPU every frame: up to 17 ms more per frame for a tree with lines at 4K. Found by measurement on 2026-12-24.
+- [x] **M13** Bring ordinary pages in GDI and Direct2D back to the drawing cost of 0.4.1. Icons, arrows and tree lines became paths in 0.5 and are rasterized on the CPU every frame: up to 17 ms more per frame for a tree with lines at 4K. Found by measurement on 2026-12-24.
 - [x] **M14** Improve `MultiLineTextBox` (added by the author): right columns for tabs, CJK and emoji in code mode; undo that stores changes instead of copies of the text; work per edit in proportion to the edit; a handle to read and set the selection, insert, scroll to a line and make undoable changes; Redo in the menu. It stays a form field on a plain `String`.
 - [x] **M15** Italic text (added by the author), in every renderer and text measurer, the browser included.
 - [x] **M16** Move a tab from one tab strip to another (added by the author), for split groups, by dragging and with a keyboard equivalent.
 - [x] **M17** Split a `code_box` out of `MultiLineTextBox` (hard requirement of the author, 2026-12-24). The text box becomes a plain field without languages or line numbers; `code_box` has highlighting, line numbers and `.read_only(true)`, and replaces `SyntaxViewer`. Both share one engine, and a plain text box does not link the highlighter. Languages are values (`.language(syntax::JSON)`), can change at runtime and can be defined by the app; `SyntaxLanguage` goes away and a language nobody names is not in the binary. `{{placeholder}}` colouring is opt-in. A full code editor stays out of 0.5.0.
-- [ ] **M18** Draw Chinese, Japanese, Korean, Thai and emoji in the software and wgpu renderers. They show empty boxes today, also for the zh-CN and ja-JP texts sagui ships, because only one font is loaded. Load a system font for missing characters on first need, at no cost to other text. Arabic and complex shaping stay out and are documented. Found on 2026-12-24.
+- [x] **M18** Draw Chinese, Japanese, Korean, Thai and emoji in the software and wgpu renderers. They show empty boxes today, also for the zh-CN and ja-JP texts sagui ships, because only one font is loaded. Load a system font for missing characters on first need, at no cost to other text. Arabic and complex shaping stay out and are documented. Found on 2026-12-24.
+- [ ] **M19** Typing on phones and with input methods in the browser build (asked for by the author on 2026-12-24). A hidden text field opens the on-screen keyboard and takes composed text, since winit does not. Not done until the author has tried it on a real phone.
 
 ### Verification and release
 

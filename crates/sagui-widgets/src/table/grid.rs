@@ -377,6 +377,24 @@ impl Core {
         self.body.y0 + self.lines.top(line) - self.scroll.y
     }
 
+    /// Moves the hover, redrawing only where it was and where it is.
+    pub fn set_hover(&mut self, cx: &mut Cx<'_>, hover: Hover) {
+        if self.hover == hover {
+            return;
+        }
+        for hover in [self.hover, hover] {
+            match hover {
+                Hover::None => {}
+                Hover::Line(line) => {
+                    let (y, height) = (self.line_top(line), self.lines.height(line));
+                    cx.request_paint_in(Rect::new(self.body.x0, y, self.body.x1, y + height));
+                }
+                Hover::Header(_) | Hover::Divider(_) => cx.request_paint_in(self.header),
+            }
+        }
+        self.hover = hover;
+    }
+
     pub fn line_at(&self, position: Point) -> Option<usize> {
         if !self.body.contains(position) {
             return None;

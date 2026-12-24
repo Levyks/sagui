@@ -9,7 +9,6 @@ use sagui_core::color::Color;
 use sagui_core::geometry::Rect;
 use sagui_core::render::{Frame, FrameError, FrameRenderer, ImageData, RenderCommand, RenderList};
 use std::sync::{Arc, Weak};
-use swash::FontRef;
 use swash::scale::{Render, ScaleContext, Source};
 use swash::zeno::{Angle, Format, Transform as GlyphTransform};
 
@@ -19,7 +18,7 @@ const ATLAS_SIZE: u32 = 1024;
 const ATLAS_PADDING: u32 = 1;
 
 pub use sagui_core::render::text_service::{
-    FontData, SwashTextMeasurer as WgpuTextMeasurer, load_default_system_font,
+    FontData, Glyph, SwashTextMeasurer as WgpuTextMeasurer, load_default_system_font,
 };
 use sagui_core::render::text_service::{ITALIC_SKEW_DEGREES, char_advance, glyph_rows};
 
@@ -141,20 +140,17 @@ impl GlyphAtlas {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn get_or_rasterize(
         &mut self,
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
         queue: &wgpu::Queue,
-        font: FontRef<'_>,
-        gid: u16,
+        drawn: Glyph<'_>,
         px_size: f32,
-        slant: bool,
     ) -> Option<CachedGlyph> {
         let size_key = px_size.round().clamp(1.0, 512.0) as u16;
-        // Sizes stop at 512, which leaves the top bit to tell slanted glyphs apart.
-        let key = (font.key.value(), gid, size_key | (u16::from(slant) << 15));
+        let (font, gid) = (drawn.face.as_ref(), drawn.id);
+        let key = (font.key.value(), gid, drawn.cache_size(px_size));
         if let Some(&cached) = self.entries.get(&key) {
             return Some(cached);
         }
@@ -167,10 +163,11 @@ impl GlyphAtlas {
             .build();
         let image = Render::new(&[Source::Outline])
             .format(Format::Alpha)
-            .transform(slant.then(|| {
+            .transform(drawn.slant.then(|| {
                 let angle = Angle::from_degrees(ITALIC_SKEW_DEGREES);
                 GlyphTransform::skew(angle, Angle::ZERO)
             }))
+            .embolden(drawn.strength(f32::from(size_key)))
             .render(&mut scaler, gid)?;
 
         let gw = image.placement.width;
@@ -539,6 +536,13 @@ impl WgpuRenderer {
             batches: Vec::with_capacity(16),
             clip_stack: Vec::new(),
         }
+    }
+
+    /// The language of the text, which picks the Han forms of characters the
+    /// font lacks. The measurers from [`text_measurer`](Self::text_measurer)
+    /// share it.
+    pub fn set_language_tag(&mut self, language_tag: Option<&str>) {
+        sagui_core::render::TextMeasurer::set_language_tag(&mut self.text, language_tag);
     }
 
     pub fn text_measurer(&self) -> WgpuTextMeasurer {
@@ -1043,17 +1047,16 @@ impl WgpuRenderer {
                     let mut pen_x = origin.x * dpi_scale;
                     let sc = self.current_scissor(s, width, height);
                     let col = Self::color_f32(*color);
-                    let slant = spec.italic && !font_data.is_italic();
 
-                    for (gid, advance) in font_data.glyphs(text, *font_size) {
+                    // A copy of the service, as each quad borrows the renderer.
+                    let service = self.text.clone();
+                    for drawn in service.glyphs(spec, &font_data, text, *font_size) {
                         if let Some(glyph) = self.atlas.get_or_rasterize(
                             &self.device,
                             &self.texture_layout,
                             &self.queue,
-                            font,
-                            gid,
+                            drawn,
                             px_size,
-                            slant,
                         ) && glyph.width > 0
                             && glyph.height > 0
                         {
@@ -1069,7 +1072,7 @@ impl WgpuRenderer {
                                 sc,
                             );
                         }
-                        pen_x += advance * dpi_scale;
+                        pen_x += drawn.advance * dpi_scale;
                     }
                 }
             }
@@ -1418,6 +1421,39 @@ mod conformance {
         assert!(draw(&mut gpu, false) == normal && draw(&mut gpu, true) == italic);
         let mut gpu = new();
         assert!(draw(&mut gpu, true) == italic && draw(&mut gpu, false) == normal);
+    }
+    #[test]
+    fn a_borrowed_character_is_drawn_and_thickened_for_bold() {
+        if !std::path::Path::new(r"C:\Windows\Fonts\msyh.ttc").exists() {
+            eprintln!("skipped: no Chinese font on this machine");
+            return;
+        }
+        let mut gpu = WgpuRenderer::new_headless(96, 48).unwrap();
+        let mut draw = |text: &str, font: sagui_core::style::FontSpec| {
+            let mut scene = RenderList::new();
+            scene.push(RenderCommand::DrawText {
+                text: text.into(),
+                origin: sagui_core::geometry::Point::new(4., 0.),
+                font_size: 32.,
+                font,
+                color: Color::WHITE,
+            });
+            gpu.render_and_present(96, 48, 1., Color::BLACK, &scene)
+                .unwrap();
+            gpu.readback().unwrap()
+        };
+        let regular = sagui_core::style::FontSpec::default();
+        let ink = |pixels: &[u8]| pixels.chunks(4).map(|p| u64::from(p[0])).sum::<u64>();
+        let plain = draw("设", regular.clone());
+        assert!(plain != draw("置", regular.clone()), "two boxes");
+        let heavy = sagui_core::style::FontSpec {
+            weight: sagui_core::style::FontWeight::Bold,
+            ..regular.clone()
+        };
+        let bold = draw("设", heavy);
+        assert!(ink(&bold) > ink(&plain) * 21 / 20);
+        // The atlas keeps both.
+        assert!(plain == draw("设", regular));
     }
     #[test]
     fn offscreen_target_follows_frame_size() {

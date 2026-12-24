@@ -53,13 +53,43 @@ Custom renderers may implement `FrameRenderer` directly. Low-level recorders and
 
 ## Text and snapshots
 
-Install the chosen renderer’s text measurer before the first layout. Software and wgpu share the optional `swash-text` service for resolving regular, bold and monospace faces, measuring and positioning glyphs. If there is no usable font they use a small bitmap fallback. Named families use the portable default face on these backends. Native Windows backends use installed families. The software renderer in the browser needs TTF or OTF bytes through `App::font_bytes`. The Canvas renderer uses the browser's fonts; see [the browser guide](wasm.md#fonts).
+Install the chosen renderer’s text measurer before the first layout. Software and wgpu share the optional `swash-text` service for resolving regular, bold and monospace faces, measuring and positioning glyphs. If there is no usable font they use a small bitmap fallback. Named families use the portable default face on these backends. Characters that face lacks come from system files, described [below](#characters-the-font-lacks). Native Windows backends use installed families. The software renderer in the browser needs TTF or OTF bytes through `App::font_bytes`. The Canvas renderer uses the browser's fonts; see [the browser guide](wasm.md#fonts).
 
-Portable rendering maps Unicode scalars to glyphs and accumulates advances. Full script shaping, bidirectional layout and per-character font fallback remain unsupported. Combining marks and emoji sequences can therefore render differently from native text even when editing respects a grapheme boundary. Native text hinting may also change line breaks at fractional scales.
+Portable rendering maps Unicode scalars to glyphs and accumulates advances. Full script shaping and bidirectional layout remain unsupported. Combining marks and emoji sequences can therefore render differently from native text even when editing respects a grapheme boundary. Native text hinting may also change line breaks at fractional scales.
 
 Italic (`FontSpec::italic`) uses the family's italic face. GDI, Direct2D and the browser slant the upright face themselves when a family has none. Software and wgpu read the italic file that lies beside each system face they load, the first time italic text is drawn or measured. With no such file, which includes `App::font_bytes`, they slant the glyph outlines by 12 degrees and keep the upright advances. A supplied face that is itself italic is not slanted again.
 
-On these two backends monospace Semibold and Bold use the bold file of the monospace family, read the first time it is asked for. On macOS they still draw regular, because Menlo keeps its bold inside a font collection.
+On these two backends monospace Semibold and Bold use the bold file of the monospace family, read the first time it is asked for. On macOS the regular face is thickened instead, because Menlo keeps its bold inside a font collection.
+
+### Characters the font lacks
+
+Software and wgpu take a character that the chosen face lacks from a short list of system files. A file is read the first time a character needs it and is kept once for the whole process, however many windows there are. Chinese, Japanese and Korean files are large: 9 to 20 MB each on Windows.
+
+| Characters | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| Han, full-width forms | Microsoft YaHei, Microsoft JhengHei, Yu Gothic, Malgun Gothic | PingFang, Hiragino, Apple SD Gothic Neo | Noto Sans CJK |
+| Hangul | Malgun Gothic | Apple SD Gothic Neo | Noto Sans CJK |
+| Emoji and symbols | Segoe UI Symbol, then Segoe UI Emoji | Apple Symbols | Noto Sans Symbols 2, Noto Emoji |
+| Thai | Leelawadee UI | Thonburi | Noto Sans Thai |
+| Other letters | Segoe UI | San Francisco | DejaVu Sans |
+
+The macOS and Linux lists have never been run. A file that is missing or cannot be read is skipped.
+
+The locale's language tag picks the Han forms: `ja` takes the Japanese face first, `zh-TW`, `zh-HK` and `zh-Hant` the Traditional Chinese one, `ko` the Korean one, and everything else the Simplified Chinese one. A language change at runtime measures and draws the text again. Kana use a Japanese face once one has been read.
+
+The line keeps the height and baseline of the chosen face. Bold and Semibold thicken the borrowed outlines, so no second large file is read. Emoji are drawn in one colour, and joined sequences such as a family appear as their separate members. Joiners, variation selectors and other default-ignorable characters take no room. A character that no file has is drawn as a box.
+
+`SoftwareRenderer::pinned` never borrows, and neither does the browser. A desktop application with `App::font_bytes` does.
+
+What software and wgpu draw, on Windows:
+
+| Text | Software and wgpu | GDI and Direct2D |
+| --- | --- | --- |
+| Latin, Greek, Cyrillic | Drawn | Drawn |
+| Chinese, Japanese, Korean | Drawn | Drawn |
+| Emoji | One colour, not joined | One colour, joined |
+| Thai | Drawn without shaping: marks may sit wrong | Drawn |
+| Arabic, Hebrew | Unsupported: letters unjoined and left to right in proportional text, boxes where the face lacks them | Drawn |
 
 For reproducible visual assertions, use a fixed font with `SoftwareRenderer::pinned`. It forces every style to that face and does not probe OS font files. The [tree fixtures](tree.md) use a test-only font. Command snapshots alone cannot validate clipping, blending or glyph coverage. See [headless testing](headless-testing.md) and the [browser guide](wasm.md).
 
