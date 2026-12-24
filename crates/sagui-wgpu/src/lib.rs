@@ -141,6 +141,7 @@ impl GlyphAtlas {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn get_or_rasterize(
         &mut self,
         device: &wgpu::Device,
