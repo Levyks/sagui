@@ -5,6 +5,7 @@ pub mod text_service;
 mod vector;
 use crate::geometry::{Point, Rect, RoundedRect, Size};
 use crate::style::{FontFamily, FontSpec, FontWeight, Theme};
+use crate::tree::Widget;
 pub use icon::Icon;
 use std::sync::Arc;
 
@@ -549,7 +550,7 @@ impl RenderList {
     }
 
     /// Moves every command from index `start` on down by `dy`.
-    pub(crate) fn shift_down(&mut self, start: usize, dy: f64) {
+    fn shift_down(&mut self, start: usize, dy: f64) {
         for command in self.commands.iter_mut().skip(start) {
             command.shift_down(dy);
         }
@@ -670,11 +671,20 @@ pub struct PaintCx<'a> {
     /// The tree's time, or `None` where nothing moves.
     clock: Option<web_time::Duration>,
     moving: bool,
-    move_children: Option<ShiftCommands>,
+    move_children: Option<MoveChild>,
 }
 
-/// [`RenderList::shift_down`], reached only through [`PaintCx::move_children`].
-pub(crate) type ShiftCommands = fn(&mut RenderList, usize, f64);
+/// Draws the child at `index`, whose commands start at `start`, as far down as
+/// its parent says, and returns that distance.
+pub(crate) type MoveChild = fn(&mut RenderList, usize, &dyn Widget, usize) -> f64;
+
+fn move_child(out: &mut RenderList, start: usize, parent: &dyn Widget, index: usize) -> f64 {
+    let dy = parent.child_paint_offset(index);
+    if dy != 0.0 {
+        out.shift_down(start, dy);
+    }
+    dy
+}
 
 impl<'a> PaintCx<'a> {
     pub fn new(list: &'a mut RenderList, dpi_scale: f64) -> Self {
@@ -706,10 +716,10 @@ impl<'a> PaintCx<'a> {
     pub fn move_children(&mut self) {
         // Handed over as a function, so that a program without such a widget
         // does not carry the code that moves drawing commands.
-        self.move_children = Some(RenderList::shift_down);
+        self.move_children = Some(move_child);
     }
 
-    pub(crate) fn moves_children(&self) -> Option<ShiftCommands> {
+    pub(crate) fn moves_children(&self) -> Option<MoveChild> {
         self.move_children
     }
 

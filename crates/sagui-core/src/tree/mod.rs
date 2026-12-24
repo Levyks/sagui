@@ -266,8 +266,10 @@ impl<'a> TreeLayoutCx<'a> {
         if self.tree.reduced_motion || elapsed >= duration {
             return 1.0;
         }
-        if !self.tree.moving_layout.contains(&self.current) {
-            self.tree.moving_layout.push(self.current);
+        if !self.tree.moving_layout.iter().any(|m| m.0 == self.current) {
+            self.tree
+                .moving_layout
+                .push((self.current, UiTree::mark_layout_dirty));
         }
         elapsed.as_secs_f64() / duration.as_secs_f64()
     }
@@ -733,7 +735,7 @@ struct Node {
     cached_paint: RenderList,
     cached_overlay: RenderList,
     /// Set by the last paint of a widget that draws its children elsewhere.
-    move_children: Option<crate::render::ShiftCommands>,
+    move_children: Option<crate::render::MoveChild>,
     // Ink emitted by the last paint, including unclipped descendants.
     subtree_ink: Option<Rect>,
     scopes: Vec<ReactiveScope>,
@@ -751,7 +753,9 @@ pub struct UiTree {
     /// Painted in the middle of a transition, so to be painted again.
     moving: Vec<NodeId>,
     /// Laid out in the middle of one, so to be laid out again.
-    moving_layout: Vec<NodeId>,
+    // Each with the way to do it, so that a program in which nothing sizes
+    // itself over time does not carry it.
+    moving_layout: Vec<(NodeId, fn(&mut UiTree, NodeId))>,
     nodes: SlotMap<NodeId, Node>,
     root: Option<NodeId>,
     overlays: Vec<Overlay>,
@@ -1865,7 +1869,7 @@ impl UiTree {
     pub fn is_animating(&self) -> bool {
         self.moving
             .iter()
-            .chain(&self.moving_layout)
+            .chain(self.moving_layout.iter().map(|(id, _)| id))
             .any(|&id| self.nodes.contains_key(id))
     }
 
@@ -1902,10 +1906,8 @@ impl UiTree {
         for id in std::mem::take(&mut self.moving) {
             self.mark_node_paint_dirty(id);
         }
-        for id in std::mem::take(&mut self.moving_layout) {
-            if self.nodes.contains_key(id) {
-                self.mark_layout_dirty(id);
-            }
+        for (id, relayout) in std::mem::take(&mut self.moving_layout) {
+            relayout(self, id);
         }
         let mut any_active = self.gesture_tick(now);
         while let Some(id) = ids.pop() {

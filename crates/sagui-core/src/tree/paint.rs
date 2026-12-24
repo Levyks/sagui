@@ -88,7 +88,7 @@ impl UiTree {
         };
         let (now, motion) = (self.now, !self.reduced_motion);
         let mut moving = false;
-        let (children, child_clips, moved, visible_mask, paint_deps, mut ink) = {
+        let (children, child_clips, move_child, visible_mask, paint_deps, mut ink) = {
             let node = self.nodes.get_mut(id)?;
             if !node.props.cached_visible {
                 self.hide_subtree(id);
@@ -142,17 +142,6 @@ impl UiTree {
                         .is_none_or(|w| w.is_child_visible(i) || w.paints_hidden_child(i))
                 })
                 .collect();
-            // Nothing to ask of the many widgets that move nothing.
-            let moved = node.move_children.map(|shift| {
-                let offsets: SmallVec<[f64; 8]> = (0..node.children.len())
-                    .map(|i| {
-                        node.widget
-                            .as_ref()
-                            .map_or(0.0, |w| w.child_paint_offset(i))
-                    })
-                    .collect();
-                (shift, offsets)
-            });
             let own = if node.cached_paint.is_empty() && node.cached_overlay.is_empty() {
                 None
             } else {
@@ -161,7 +150,7 @@ impl UiTree {
             (
                 node.children.clone(),
                 child_clips,
-                moved,
+                node.move_children,
                 visible_mask,
                 paint_deps,
                 own,
@@ -195,11 +184,11 @@ impl UiTree {
             }
             let start = out.len();
             let mut painted = self.paint_node_cached(child, out, dpi_scale, theme, diagnostics);
-            if let Some((shift, offsets)) = &moved
-                && offsets[idx] != 0.0
+            if let Some(move_child) = move_child
+                && let Some(parent) = self.nodes.get(id).and_then(|n| n.widget.as_deref())
             {
-                shift(out, start, offsets[idx]);
-                painted = painted.map(|r| r + crate::geometry::Vec2::new(0.0, offsets[idx]));
+                let dy = move_child(out, start, parent, idx);
+                painted = painted.map(|r| r + crate::geometry::Vec2::new(0.0, dy));
             }
             if let Some(r) = painted {
                 let clipped = want.map_or(r, |clip| clip.intersect(r));
