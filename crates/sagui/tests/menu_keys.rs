@@ -2,6 +2,7 @@
 //! it otherwise moves along the bar.
 #![cfg(feature = "headless")]
 
+use sagui::core::{event::Event, render::RenderCommand};
 use sagui::headless::TestApp;
 use sagui::prelude::*;
 
@@ -152,4 +153,74 @@ fn a_submenu_of_a_menu_bar() {
     press(&mut ui, &[Key::Right, Key::Down, Key::Right]);
     assert!(picked.get().is_empty(), "Right ran {:?}", picked.get());
     assert!(shows(&ui, "Cut") && !shows(&ui, "Deep") && !shows(&ui, "Open"));
+}
+
+/// The titles of the bar that are painted as pointed at or open.
+fn lit(ui: &mut TestApp) -> Vec<&'static str> {
+    let hover = Theme::sagui().colors.hover;
+    let filled: Vec<Rect> = ui
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            RenderCommand::FillRoundedRect { rect, brush } if *brush == hover.into() => {
+                Some(rect.rect())
+            }
+            _ => None,
+        })
+        .collect();
+    ["File", "Edit"]
+        .into_iter()
+        .filter(|title| {
+            let at = ui.by_text(title).bounds().center();
+            filled.iter().any(|rect| rect.contains(at))
+        })
+        .collect()
+}
+
+#[test]
+fn the_bar_lights_the_open_menu_or_the_title_under_the_pointer() {
+    let picked = signal(Vec::new());
+    let mut ui = app(move || col![bar(picked)]);
+    let title = |ui: &mut TestApp, text| ui.by_text(text).bounds().center();
+    let point = |ui: &mut TestApp, pos| {
+        ui.dispatch(Event::PointerMove {
+            pos,
+            modifiers: Modifiers::empty(),
+        });
+    };
+    let at = title(&mut ui, "Edit");
+    point(&mut ui, at);
+    assert_eq!(lit(&mut ui), ["Edit"]);
+    point(&mut ui, Point::new(300., 400.));
+    assert!(
+        lit(&mut ui).is_empty(),
+        "the pointer left: {:?}",
+        lit(&mut ui)
+    );
+
+    click_text(&mut ui, "File");
+    assert_eq!(lit(&mut ui), ["File"]);
+    press(&mut ui, &[Key::Right]);
+    assert_eq!(
+        lit(&mut ui),
+        ["Edit"],
+        "the open one, not the one pointed at"
+    );
+    press(&mut ui, &[Key::Escape]);
+    point(&mut ui, Point::new(300., 400.));
+    assert!(lit(&mut ui).is_empty(), "closed: {:?}", lit(&mut ui));
+}
+
+#[test]
+fn with_a_menu_open_the_pointer_opens_the_next_one() {
+    let picked = signal(Vec::new());
+    let mut ui = app(move || col![bar(picked)]);
+    let edit = ui.by_text("Edit").bounds().center();
+    click_text(&mut ui, "File");
+    ui.dispatch(Event::PointerMove {
+        pos: edit,
+        modifiers: Modifiers::empty(),
+    });
+    assert!(shows(&ui, "Cut") && !shows(&ui, "Open"));
+    assert_eq!(lit(&mut ui), ["Edit"]);
 }
