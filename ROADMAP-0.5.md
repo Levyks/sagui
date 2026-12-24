@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 21/126 tasks. 0.4.1: 16/16, 0.5.0: 5/110 |
+| Progress | 28/126 tasks. 0.4.1: 16/16, 0.5.0: 12/110 |
 | Next action | 0.5.0: merge foundations (N, C, D), then widgets |
-| Last verified task | C10 |
+| Last verified task | C07 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -41,6 +41,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24 / 0.4.1 | F15 F16 | 370 tests in the merge gate. Matrix: four backends, all features, winit hidden windows, Direct2D conformance, tray, 100k tree, WASM release, isolated consumer, rustdoc. License generator repros: 9 pass, the 2 left are L02 and L04. Sizes with winit,gdi,locale-en: counter 1,022,464 (+5,632), permissions 1,290,752, form 1,702,400, data_table 1,453,056. Local tag v0.4.1. Removable in the license generator: registry theme read, .visible in place of show, row! in place of grid!, Portuguese required validators. | Not run: Linux and macOS, a real tray icon. Not published. |
 | 2026-12-24 / 0.5.0 | B01 B03 B04 N01 | 0.4.0 pictures: 32 PNGs in target/base-040/shots of the main checkout (light, dark, 100%, 125%, software, GDI). scripts/check-size.ps1 with benchmarks/size-limits.json, also in CI. The kurbo stroker (110,080 bytes) is replaced by a built-in one (about 32 KiB), checked against tiny-skia at four scales. Counter 946,688 bytes, 70,144 below 0.4.0. Semibold uses the real Segoe UI Semibold face in GDI, DirectWrite, software and wgpu, else Bold. | B02: build times are measured with E05. macOS Bold may load a variable font as Regular (read, not run): check in E04. |
 | 2026-12-24 / 0.5.0 | C10 | responsive.rs and scroll_handle.rs. breakpoints() and responsive() are right on the first painted frame through one bounded second layout pass. ScrollHandle works on scroll, and its horizontal bar can be dragged. | C09 stays open until table, list and tree accept a ScrollHandle (ScrollLink in scroll.rs). |
+| 2026-12-24 / 0.5.0 | C01 C02 C03 C04 C05 C06 C07 | tree/overlay.rs, dialog.rs. popup_tests, popup_layer_tests, popup_placement_tests, dialog_tests. examples/custom_picker.rs uses only the prelude. docs/popups.md. Popups stay inside the window (C06 decision); tray menus keep their own windows. | Dialog scrim takes its theme token with the theme merge. Not tried in a real window yet: E03. |
 
 ## Decisions already made
 
@@ -185,13 +186,13 @@ What each widget lacks, and whether an application could add it with today's pub
 
 ### Popup layer and core services
 
-- [ ] **C01** Give popups a parent and child relationship. Opening one keeps its ancestors and closes only its siblings. Cover a select inside a popup, a tooltip inside a menu, a date picker inside a dialog, and nested submenus.
-- [ ] **C02** Attach a popup to an anchor, not a point: preferred side, alignment, gap, flip, shift, match the anchor's width, and maximum height. Follow the anchor when it scrolls, moves or resizes. Close when it leaves the view.
-- [ ] **C03** Define focus for popups: keep focus on the anchor (select search) or move it inside (dialogs, pickers). Restore it on close. Tab must behave predictably in both.
-- [ ] **C04** Define dismissal: Escape closes only the top popup, outside clicks close the right ones, and every popup reports why it closed.
-- [ ] **C05** Expose all of this publicly so an application can build its own picker. Rewrite `popup` on top of it and prove it with an example that uses only the public API.
-- [ ] **C06** Decide whether popups may leave the window. Today they are limited to it, except in the tray. If separate popup windows are too risky for 0.5.0, record the limit and make small windows work well.
-- [ ] **C07** Add `dialog(open, || view)`: dimmed background, trapped focus, default and cancel buttons, a close guard for unsaved changes, and correct semantics. Use the core's existing focus scopes.
+- [x] **C01** Give popups a parent and child relationship. Opening one keeps its ancestors and closes only its siblings. Cover a select inside a popup, a tooltip inside a menu, a date picker inside a dialog, and nested submenus.
+- [x] **C02** Attach a popup to an anchor, not a point: preferred side, alignment, gap, flip, shift, match the anchor's width, and maximum height. Follow the anchor when it scrolls, moves or resizes. Close when it leaves the view.
+- [x] **C03** Define focus for popups: keep focus on the anchor (select search) or move it inside (dialogs, pickers). Restore it on close. Tab must behave predictably in both.
+- [x] **C04** Define dismissal: Escape closes only the top popup, outside clicks close the right ones, and every popup reports why it closed.
+- [x] **C05** Expose all of this publicly so an application can build its own picker. Rewrite `popup` on top of it and prove it with an example that uses only the public API.
+- [x] **C06** Decide whether popups may leave the window. Today they are limited to it, except in the tray. If separate popup windows are too risky for 0.5.0, record the limit and make small windows work well.
+- [x] **C07** Add `dialog(open, || view)`: dimmed background, trapped focus, default and cancel buttons, a close guard for unsaved changes, and correct semantics. Use the core's existing focus scopes.
 - [ ] **C08** Add a debounce helper based on the app clock, so tests control time and an idle app does no work.
 - [ ] **C09** Give `scroll` and the data widgets a scroll handle: read, set, scroll to a key or view, and go to the top. Restore the position when a view comes back.
 - [x] **C10** Let a view choose its layout from its available width, for example `responsive(|size| …)`. Prevent layout loops and test sizes around the switching point.
