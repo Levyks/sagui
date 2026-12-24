@@ -355,11 +355,8 @@ impl<'a> TreeLayoutCx<'a> {
         } else {
             (p.min_width, p.max_width, p.width, p.margin.x_value())
         };
-        let lower = fixed.or(min).unwrap_or(0.) + margin;
-        (
-            lower,
-            (fixed.or(max).unwrap_or(f64::INFINITY) + margin).max(lower),
-        )
+        let (lower, upper) = layout::resolve_axis(0., f64::INFINITY, fixed, min, max);
+        (lower + margin, upper + margin)
     }
 
     /// Whether the child contributes to layout, including gaps between siblings.

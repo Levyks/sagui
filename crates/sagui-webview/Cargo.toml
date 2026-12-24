@@ -35,8 +35,40 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# Linux has no engine yet; it would bring GTK in.
+[target.'cfg(target_os = "macos")'.dependencies]
+wry = { version = "0.58", default-features = false, features = ["os-webview"] }
+winit.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+winit.workspace = true
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = [
+    "CssStyleDeclaration",
+    "Document",
+    "Element",
+    "Event",
+    "EventTarget",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "HtmlIFrameElement",
+    "Location",
+    "MessageEvent",
+    "MessagePort",
+    "Node",
+    "Url",
+    "Window",
+] }
+
 [dev-dependencies]
 sagui = { path = "../sagui", default-features = false, features = ["headless", "locale-en"] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+sagui = { path = "../sagui", default-features = false, features = ["winit", "canvas", "locale-en"] }
+
+[target.'cfg(all(unix, not(target_os = "android")))'.dev-dependencies]
+sagui = { path = "../sagui", default-features = false, features = ["winit", "sw", "a11y", "locale-en"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 sagui = { path = "../sagui", default-features = false, features = ["winit", "gdi", "d2d", "a11y", "locale-en"] }
