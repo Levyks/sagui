@@ -10,7 +10,7 @@ use sagui_core::{
     animation::RevealFrame,
     color::{Color, StrokeStyle},
     geometry::{Point, Rect, Vec2},
-    render::{Icon, PaintCx, PathGeometry, PathOp},
+    render::{Icon, PaintCx, PathGeometry},
     style::{FontSpec, Theme},
     tree::NodeFlags,
 };
@@ -33,28 +33,35 @@ struct Place {
 }
 
 /// What rows painted together leave to be drawn over all of them.
+#[derive(Default)]
 struct Pass {
-    /// The lines of all rows are one path, so their number costs nothing.
-    lines: PathGeometry,
+    /// The straight parts of the connector lines, and their rounded corners.
+    /// Rectangles are native to every backend; a path is not, and one path
+    /// for all the lines would cover the whole height of the tree.
+    lines: Vec<Rect>,
+    corners: Vec<PathGeometry>,
     ring: Option<Rect>,
 }
 
 impl Pass {
-    fn new(lines: bool, rows: usize) -> Self {
-        let mut pass = Self {
-            lines: PathGeometry::new(),
-            ring: None,
-        };
-        if lines {
-            // A branch and a few levels above it, for each row.
-            pass.lines.ops.reserve(rows * 6);
+    /// A vertical line, joined to the one that ends where it starts.
+    fn down(&mut self, line: Rect) {
+        let above = |r: &&mut Rect| r.x0 == line.x0 && r.x1 == line.x1 && r.y1 == line.y0;
+        match self.lines.iter_mut().rev().find(above) {
+            Some(run) => run.y1 = line.y1,
+            None => self.lines.push(line),
         }
-        pass
     }
 
     fn finish(self, cx: &mut PaintCx<'_>, t: &Theme) {
-        if !self.lines.ops.is_empty() {
-            cx.stroke_path(self.lines, t.colors.tree_line, StrokeStyle::solid(1.));
+        for line in self.lines {
+            cx.fill_rect(line, t.colors.tree_line);
+        }
+        // As wide as the rectangles: a whole number of device pixels.
+        let scale = cx.dpi_scale();
+        let width = scale.round().max(1.) / scale;
+        for corner in self.corners {
+            cx.stroke_path(corner, t.colors.tree_line, StrokeStyle::solid(width));
         }
         // After the lines, which cross the edge of a row.
         if let Some(row) = self.ring {
@@ -84,7 +91,7 @@ impl TreeWidget {
             let still = frame.map_or(usize::MAX, |frame| frame.first);
             let range = self.range();
             let look = Look { theme: &t, state };
-            let mut pass = Pass::new(self.options.lines, range.len());
+            let mut pass = Pass::default();
             for pos in range.clone().take_while(|&pos| pos < still) {
                 self.paint_row(cx, look, b, pos, frame, &mut pass);
             }
@@ -97,7 +104,7 @@ impl TreeWidget {
             let mut clip = b.inset(-1.);
             clip.y0 = clip.y0.max(self.moving_top(b, &frame));
             cx.with_clip(clip, |cx| {
-                let mut pass = Pass::new(self.options.lines, range.len());
+                let mut pass = Pass::default();
                 let rows = range.clone().chain(self.displaced(&frame));
                 for pos in rows.filter(|&pos| pos >= frame.first) {
                     let moved = b + Vec2::new(0., frame.offset(pos));
@@ -175,7 +182,7 @@ impl TreeWidget {
             hovered.is_some() && entry.enabled,
         );
         if self.options.lines {
-            self.add_lines(cx.dpi_scale(), t.row.radius, &parts, i, &mut pass.lines);
+            self.add_lines(cx.dpi_scale(), t.row.radius, &parts, i, pass);
         }
         if let Some(note) = &entry.note {
             self.paint_note(cx, parts, note);
@@ -281,41 +288,53 @@ impl TreeWidget {
         }
     }
 
-    fn add_lines(&self, scale: f64, radius: f32, parts: &Parts, i: usize, path: &mut PathGeometry) {
+    /// The connector lines of one row, on whole device pixels.
+    fn add_lines(&self, scale: f64, radius: f32, parts: &Parts, i: usize, pass: &mut Pass) {
         let entries = &self.model.entries;
         let depth = entries[i].depth;
         if depth == 0 {
             return;
         }
-        let snap = |v: f64| ((v * scale).floor() + 0.5) / scale;
-        let radius = f64::from(radius);
-        let (top, bottom) = (parts.row.y0, parts.row.y1);
-        let middle = snap(parts.row.center().y);
-        let end = self.connector_end(parts, i);
+        let width = scale.round().max(1.);
+        // The first device pixel of a line centred at `at`.
+        let first = |at: f64| (at * scale).floor() - ((width - 1.) / 2.).floor();
+        let px = |at: f64| (at * scale).round();
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| {
+            Rect::new(x0 / scale, y0 / scale, x1 / scale, y1 / scale)
+        };
+        let radius = f64::from(radius) * scale;
+        let (top, bottom) = (px(parts.row.y0), px(parts.row.y1));
+        let middle = first(parts.row.center().y);
+        let end = px(self.connector_end(parts, i));
         // From the row's own level up to the top one.
         let (mut at, mut own) = (i, true);
         while let Some(parent) = entries[at].parent {
             let level = entries[at].depth - 1;
             let arrow = parts.arrow.x0 - (depth - level) as f64 * self.geo.slot;
-            let x = snap(arrow + self.geo.slot / 2.);
+            let x = first(arrow + self.geo.slot / 2.);
             let more = !entries[at].last;
             if own && !more {
-                path.ops.extend([
-                    PathOp::MoveTo(Point::new(x, top)),
-                    PathOp::LineTo(Point::new(x, middle - radius)),
-                    PathOp::QuadTo(Point::new(x, middle), Point::new(x + radius, middle)),
-                    PathOp::LineTo(Point::new(end, middle)),
-                ]);
+                if radius > 0. {
+                    let (cx, cy) = (x + width / 2., middle + width / 2.);
+                    let (from, to) = ((cy - radius).round(), (cx + radius).round());
+                    let point = |x: f64, y: f64| Point::new(x / scale, y / scale);
+                    pass.down(rect(x, top, x + width, from));
+                    pass.corners.push(
+                        PathGeometry::new()
+                            .move_to(point(cx, from))
+                            .quad_to(point(cx, cy), point(to, cy)),
+                    );
+                    pass.lines.push(rect(to, middle, end, middle + width));
+                } else {
+                    pass.down(rect(x, top, x + width, middle + width));
+                    pass.lines
+                        .push(rect(x + width, middle, end, middle + width));
+                }
             } else if more {
-                path.ops.extend([
-                    PathOp::MoveTo(Point::new(x, top)),
-                    PathOp::LineTo(Point::new(x, bottom)),
-                ]);
+                pass.down(rect(x, top, x + width, bottom));
                 if own {
-                    path.ops.extend([
-                        PathOp::MoveTo(Point::new(x, middle)),
-                        PathOp::LineTo(Point::new(end, middle)),
-                    ]);
+                    pass.lines
+                        .push(rect(x + width, middle, end, middle + width));
                 }
             }
             at = parent;
