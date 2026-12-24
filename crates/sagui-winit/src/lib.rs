@@ -56,11 +56,15 @@ mod motion;
 mod page_share;
 mod recovery;
 mod secondary;
+#[cfg(not(target_arch = "wasm32"))]
+mod system;
 #[cfg(target_arch = "wasm32")]
 mod text_agent;
 mod today;
 #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
 pub mod tray;
+#[cfg(target_arch = "wasm32")]
+mod web_system;
 #[cfg(windows)]
 mod win32;
 
@@ -419,6 +423,11 @@ impl WinitAppHandler {
             })
         };
         tree.set_dispatcher(dispatcher.clone());
+        // Before the root is built, so that views can use the system.
+        #[cfg(not(target_arch = "wasm32"))]
+        system::install(dispatcher.clone());
+        #[cfg(target_arch = "wasm32")]
+        web_system::install(dispatcher.clone());
         tree.set_reduced_motion(
             config
                 .reduced_motion
@@ -1260,6 +1269,8 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             self.proxy.clone(),
         );
         window.set_ime_allowed(true);
+        #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+        system::set_parent(&window);
         #[cfg(windows)]
         {
             if !self.decorations {
