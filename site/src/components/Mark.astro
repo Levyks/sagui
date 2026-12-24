@@ -1,7 +1,7 @@
 ---
-// The sagui itself. public/mark.svg is a simpler face for browser tabs.
+// The folded paper sagui. public/mark.svg has fewer folds, for browser tabs.
 import { url } from '../lib/demos';
-const { height = 30 } = Astro.props;
+const { height = 32 } = Astro.props;
 ---
-<img src={url('sagui.svg')} alt="" height={height} width={Math.round((height * 66) / 51)} />
+<img src={url('sagui.svg')} alt="" height={height} width={Math.round((height * 70) / 52)} />
 <style>img { display: block; flex: none; }</style>
