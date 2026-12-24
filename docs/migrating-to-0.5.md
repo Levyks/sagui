@@ -290,7 +290,7 @@ In tests:
 - A tooltip needs `advance_time(Duration::from_millis(500))` before it is visible.
 - Headless tests run with reduced motion; `TestApp::builder().reduced_motion(false)` to step through a transition.
 
-A custom `Locale` should translate the new messages too, among them the name of a splitter and the actions that move and resize (`SplitterName`, `MoveUp`, `MoveDown`, `MoveIntoAbove`, `MoveOut`, `MoveLeft`, `MoveRight`, `WidenColumn`, `NarrowColumn`).
+A custom `Locale` should translate the new messages too, among them the name of a splitter and the actions that move and resize (`SplitterName`, `MoveUp`, `MoveDown`, `MoveIntoAbove`, `MoveOut`, `MoveLeft`, `MoveRight`, `MoveToNextTabs`, `MoveToPreviousTabs`, `WidenColumn`, `NarrowColumn`).
 
 ## Worth adopting
 

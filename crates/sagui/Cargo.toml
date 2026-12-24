@@ -148,6 +148,11 @@ name = "theming"
 required-features = ["winit"]
 
 [[example]]
+name = "split_tabs"
+required-features = ["winit"]
+test = true
+
+[[example]]
 name = "tray"
 required-features = ["winit", "tray"]
 

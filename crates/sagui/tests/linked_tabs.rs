@@ -372,7 +372,7 @@ fn a_tab_removed_while_dragged_moves_nothing() {
 
 #[test]
 fn a_strip_removed_while_dragging_moves_nothing() {
-    let groups = vec![group(10, &["One", "Two"]), group(20, &["Three"])];
+    let groups = [group(10, &["One", "Two"]), group(20, &["Three"])];
     let moves = Moves::default();
     let link = link_to(&groups, moves.clone(), false);
     let shown = signal(true);
@@ -541,7 +541,7 @@ fn accessibility_actions_move_a_tab_and_are_offered_only_where_they_go_somewhere
 
 #[test]
 fn strips_that_are_built_again_still_take_focus_and_selection() {
-    let groups = vec![group(10, &["One", "Two"]), group(20, &["Three"])];
+    let groups = [group(10, &["One", "Two"]), group(20, &["Three"])];
     let version = signal(0);
     let (left, right) = (groups[0], groups[1]);
     // The application builds both strips again with every move.
