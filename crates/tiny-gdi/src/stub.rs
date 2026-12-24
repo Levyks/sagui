@@ -83,6 +83,9 @@ impl GdiTextMeasurer {
         )
     }
     pub fn set_dpi_scale(&self, _dpi_scale: f32) {}
+    pub fn baseline(&self, _font_size: f32, _family: &str, _weight: u16) -> Option<f32> {
+        None
+    }
     pub fn measure_text_styled(
         &self,
         text: &str,

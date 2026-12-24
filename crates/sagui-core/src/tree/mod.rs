@@ -425,6 +425,11 @@ impl<'a> TreeLayoutCx<'a> {
             .measure_text_styled(text, font_size, font)
     }
 
+    /// Where text of this font has its baseline, see [`TextMeasurer::baseline`].
+    pub fn text_baseline(&self, font_size: f64, font: &crate::style::FontSpec) -> Option<f64> {
+        self.tree.text_measurer.baseline(font_size, font)
+    }
+
     pub fn dpi_scale(&self) -> f64 {
         self.tree.dpi_scale
     }

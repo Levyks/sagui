@@ -655,3 +655,34 @@ fn a_stretched_slider_and_range_slider_use_the_whole_width() {
     let high = ui.by_role(Role::Slider).name("Maximum").bounds();
     assert!(high.x1 > 599.0, "{high:?}");
 }
+
+/// Gives monospace text a baseline 3 DIPs higher in its box than other text.
+struct TwoBaselines;
+
+impl sagui::core::render::TextMeasurer for TwoBaselines {
+    fn measure_text(&self, text: &str, size: f64) -> sagui::core::geometry::Size {
+        sagui::core::geometry::Size::new(text.len() as f64 * size * 0.5, size * 1.25)
+    }
+
+    fn baseline(&self, size: f64, font: &sagui::core::style::FontSpec) -> Option<f64> {
+        let mono = font.family == sagui::core::style::FontFamily::Monospace;
+        Some(size - if mono { 3.0 } else { 0.0 })
+    }
+}
+
+#[test]
+fn markup_runs_share_one_baseline() {
+    let ui = TestApp::builder()
+        .text_measurer(TwoBaselines)
+        .mount(|| markup_text_block(vec![Run::new("text "), Run::new("code").monospace()]));
+    let top = |wanted: &str| {
+        ui.commands()
+            .iter()
+            .find_map(|c| match c {
+                RenderCommand::DrawText { text, origin, .. } if text == wanted => Some(origin.y),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(top("code") - top("text "), 3.0);
+}
