@@ -362,6 +362,18 @@ pub trait ViewExt: View + Sized {
         }
     }
 
+    /// Fixes the view's outer width in DIP, on any view, also one returned as
+    /// `impl View`. The same as [`frame_width`](Self::frame_width); widgets have
+    /// their own of the same name.
+    fn width(self, value: impl IntoReactive<f64>) -> StyledView<Self> {
+        self.frame_width(value)
+    }
+
+    /// Fixes the view's outer height in DIP. See [`width`](Self::width).
+    fn height(self, value: impl IntoReactive<f64>) -> StyledView<Self> {
+        self.frame_height(value)
+    }
+
     /// Fixes the view's outer width.
     fn frame_width(self, value: impl IntoReactive<f64>) -> StyledView<Self> {
         let source = dimension(value);

@@ -5,14 +5,10 @@ use crate::data::{Filter, Order, Server, Status};
 use crate::layout::Prefs;
 use sagui::prelude::*;
 use sagui::widgets::{Toasts, toasts};
-use std::cell::Cell;
-use std::rc::Rc;
 use std::time::Duration;
 
 /// Answers to requests that are not table pages, delivered on the UI thread.
 pub enum Outcome {
-    /// How many orders match the request with this number.
-    Counted(u64, Option<usize>),
     Saved(Result<(u32, bool), String>),
     Deleted(Result<usize, String>),
     Loaded(u32, Result<Box<Order>, String>),
@@ -85,8 +81,7 @@ impl State {
             outcomes: signal(None),
         };
         let dispatcher = ui_dispatcher().expect("every host has a dispatcher");
-        let newest = Rc::new(Cell::new(0));
-        let sender = dispatcher.channel(64, move |outcome| state.receive(outcome, &newest));
+        let sender = dispatcher.channel(64, move |outcome| state.receive(outcome));
         state.outcomes.set(Some(sender));
         // A new filter means the old selection no longer says what it did.
         Effect::new(move || {
@@ -96,15 +91,8 @@ impl State {
         state
     }
 
-    fn receive(self, outcome: Outcome, newest: &Cell<u64>) {
+    fn receive(self, outcome: Outcome) {
         match outcome {
-            Outcome::Counted(request, total) => {
-                // Late answers to older requests are ignored.
-                if request >= newest.get() {
-                    newest.set(request);
-                    self.total.set(total);
-                }
-            }
             Outcome::Saved(Ok((id, created))) => {
                 self.saving.set(false);
                 self.editing.set(None);

@@ -3,12 +3,10 @@
 
 use crate::data::{Order, Status};
 use crate::details;
-use crate::state::{Detail, Outcome, SEARCH_PAUSE, State};
+use crate::state::{Detail, SEARCH_PAUSE, State};
 use sagui::icons;
 use sagui::prelude::*;
 use sagui::widgets::{Query, Reply, remote, wrap_panel};
-use std::cell::Cell;
-use std::rc::Rc;
 
 /// From this width the details sit beside the table.
 const WIDE: f64 = 900.0;
@@ -187,26 +185,19 @@ fn selection_bar(state: State) -> impl View {
 }
 
 fn orders_table(state: State) -> Table<Order, u32> {
-    let request = Rc::new(Cell::new(0u64));
     let source = remote(move |query: Query, reply: Reply<Order>| {
         // Reading these here makes a change load the first page again.
         let filter = state.filter();
         state.revision.get();
-        request.set(request.get() + 1);
-        let request = request.get();
-        let sender = state.sender();
         state.server.get_untracked().send(move |db| match db {
             Ok(db) => {
                 let (rows, total) = db.find(&filter, &query.sort, query.offset, query.limit);
-                let _ = sender.send(Outcome::Counted(request, Some(total)));
                 reply.page_of(rows, total);
             }
-            Err(error) => {
-                let _ = sender.send(Outcome::Counted(request, None));
-                reply.fail(error);
-            }
+            Err(error) => reply.fail(error),
         });
-    });
+    })
+    .total_into(state.total);
 
     table(source, |o| o.id)
         .columns(columns(state))
