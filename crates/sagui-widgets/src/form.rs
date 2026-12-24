@@ -972,6 +972,7 @@ fn assemble<I: Widget + ?Sized>(
         node: Rc::new(Cell::new(NodeId::default())),
         locale,
         editor_height: None,
+        narrowed: None,
         inner,
         value,
         options,
@@ -1093,6 +1094,8 @@ struct InputControl<I: ?Sized> {
     locale: Option<Localization>,
     /// Height of a single-line editor. `None` fills the node.
     editor_height: Option<f64>,
+    /// The editor's width and the field's, when the message made the field the wider one.
+    narrowed: Option<(f64, f64)>,
     inner: Box<I>,
     value: Box<dyn Value>,
     options: Shown,
@@ -1271,7 +1274,14 @@ impl<I: Widget + ?Sized> InputControl<I> {
             // Surplus height stays below the message.
             y1 = y1.min(y0 + height);
         }
-        Rect::new(bounds.x0, y0, bounds.x1, y1.max(y0))
+        let mut x1 = bounds.x1;
+        if let Some((editor, field)) = self.narrowed
+            && bounds.width() <= field + 0.5
+        {
+            // Stretched further than it asked, the field gives the editor all of it.
+            x1 = x1.min(bounds.x0 + editor);
+        }
+        Rect::new(bounds.x0, y0, x1, y1.max(y0))
     }
     /// Left once, changed by the user, or asked to submit. A form's registration
     /// shares the flag.
@@ -1380,6 +1390,9 @@ impl<I: Widget + ?Sized> Widget for InputControl<I> {
     }
     fn scrolls_when_short(&self) -> bool {
         self.inner.scrolls_when_short()
+    }
+    fn unfit_width(&self) -> f64 {
+        self.inner.unfit_width()
     }
     fn hit_test_overlay(&self, b: Rect, p: Point) -> bool {
         self.inner.hit_test_overlay(self.editor_rect(b), p)
@@ -1510,13 +1523,28 @@ impl<I: Widget + ?Sized> Widget for InputControl<I> {
             Size::new(c.max.width, (c.max.height - extra).max(0.)),
         );
         let size = self.inner.measure(cx, children, inner);
+        // A message under a narrow editor takes the width on offer. The field grows
+        // for it, not the editor.
+        let beside = if self.counter.is_empty() {
+            0.
+        } else {
+            self.counter_width + gap
+        };
+        let note_width = self
+            .lines
+            .iter()
+            .map(|s| cx.measure_text(s, caption).width + beside)
+            .fold(0., f64::max)
+            .min(c.max.width);
+        let width = size.width.max(note_width);
+        self.narrowed = (width > size.width + 0.5).then_some((size.width, width));
         // Height the app asked for (`height`, `min_size`) goes to the editor, as does a
         // tight parent such as the window. Flex shares and stretching do not.
         let node = self.node.get();
         let (low, high) = cx.flex_limits(node, true);
         let asked = low == high || (cx.flex(node) == 0. && c.min.height > 0.);
         self.editor_height = (self.options.natural_height && !asked).then_some(size.height);
-        c.constrain(Size::new(size.width, size.height + extra))
+        c.constrain(Size::new(width, size.height + extra))
     }
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
         if let Some(registration) = &self.registration {
@@ -1748,6 +1776,9 @@ mod forwarding {
         fn scrolls_when_short(&self) -> bool {
             true
         }
+        fn unfit_width(&self) -> f64 {
+            7.0
+        }
         fn hit_test_overlay(&self, _: Rect, _: Point) -> bool {
             true
         }
@@ -1826,6 +1857,7 @@ mod forwarding {
         assert!(control.child_clip(area, 0).is_some());
         assert!(!control.blocks_outside_press());
         assert!(control.scrolls_when_short());
+        assert_eq!(control.unfit_width(), 7.0);
         assert!(control.hit_test_overlay(area, Point::ZERO));
         assert!(!control.hit_test_visible());
         assert_eq!(control.debug_name(), "Probe");

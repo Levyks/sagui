@@ -193,13 +193,15 @@ fn json_editor(json: Signal<String>) -> impl View {
 
 Text, password and number inputs keep the height of their label, editor and message. When a grid row or a stretched stack is taller, the spare space stays below the message, so an error in one cell does not resize the editor beside it. `.height(..)` sets the height of the whole input, label and message included, and the editor takes what is left. Multiline editors fill the height they are given.
 
+A box with `.rows(min, max)` follows its text instead. One row of it is as high as an input at the theme's density, with the text on the same line as in a `text_input` beside it.
+
 ## Validation and events
 
 The form tracks text, password, number, multiline and checkbox inputs and controls wrapped in `form_field`, including those mounted later by `show`, `when`, `switch` or tabs. A control that is removed stops counting. `FormState` is a cloneable handle to one form. Clone the handle before passing it to `.state(...)` if other controls need it.
 
 - `dirty()` compares current values to their values at mount. `reset()` restores that baseline and clears touch state. Keep an explicit saved snapshot if the application needs to discard to the last successful submission instead.
 - `touched()` becomes true after editing, focus loss or a validation attempt. A field is touched once focus has left it or the user has changed its value. Inside a form every field error waits for that. Outside a form only the required error waits (that of `.required()` and of `#[form(required)]`, and anything another rule says about the missing value): an error about a value that is there shows at once, and so does one the application sets with `.validation_error(..)`, unless it is `Message::Required`. A field is announced as required from the start, and as invalid once its error shows. On a standalone field with `.on_submit(..)`, Enter shows it too.
-- `is_valid()` checks all registered fields and is false while a check is running (`pending()`). Both Enter and `submit_button` validate the currently interactive fields and focus the first invalid one. Hidden and disabled fields cannot block submission.
+- `is_valid()` checks all registered fields and is false while a check is running (`pending()`). `submit_button` already looks like the main button and needs no `.primary()`. Both Enter and `submit_button` validate the currently interactive fields and focus the first invalid one. Hidden and disabled fields cannot block submission.
 - `.required()` rejects blank text. Its message, and that of `#[form(required)]`, follows the app locale, also while it is on screen.
 - `.validate(..)` takes a rule returning `Result<(), E>` where `E` converts into `ValidationError`. A `&str` or `String` is shown as written, a `Message` is translated by the locale, and `ValidationError::localized(|locale| ...)` builds the text for the current locale.
 - `on_change(|value| …)` receives a changed user value, including keyboard paste, clear, history operations and accessibility writes. Direct application writes and IME preedit do not call it.

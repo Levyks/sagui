@@ -7,6 +7,8 @@ mod input;
 mod layout;
 mod native;
 mod overlay;
+mod press;
+pub(crate) use press::Press;
 mod paint;
 mod tooltip;
 pub(crate) use drag::DragProps;
@@ -16,7 +18,7 @@ pub use native::{
     NativeStatus, NativeView, native_view,
 };
 pub use overlay::{
-    Align, Anchor, CloseReason, Dismiss, ExternalPopupRequest, PopupBuilder, PopupFocus,
+    Align, Anchor, CloseReason, Dismiss, ExternalPopupRequest, ModalArea, PopupBuilder, PopupFocus,
     PopupHandle, PopupOptions, PopupRequest, Side,
 };
 use overlay::{Interaction, Overlay, PopupLayer};
@@ -246,6 +248,13 @@ impl<'a> Cx<'a> {
         self.clipboard.set_text(text);
     }
 
+    /// Puts files on the clipboard, to be pasted in a file manager, a mail or a
+    /// chat. `false` if that could not be done, as in a browser, and for an empty
+    /// list.
+    pub fn clipboard_set_files(&mut self, paths: &[std::path::PathBuf]) -> bool {
+        !paths.is_empty() && self.clipboard.set_files(paths)
+    }
+
     pub fn measure_text(&self, text: &str, font_size: f64) -> Size {
         self.text_measurer.measure_text(text, font_size)
     }
@@ -266,6 +275,15 @@ impl<'a> Cx<'a> {
 pub struct TreeLayoutCx<'a> {
     current: NodeId,
     tree: &'a mut UiTree,
+}
+
+impl TreeLayoutCx<'_> {
+    /// The modal popup that is open, if any, for a widget kept above popups. Such
+    /// a widget is arranged again once the popups have their places.
+    #[doc(hidden)]
+    pub fn modal_area(&self) -> Option<ModalArea> {
+        self.tree.modal_area()
+    }
 }
 
 impl crate::animation::FrameClock for TreeLayoutCx<'_> {
@@ -604,6 +622,13 @@ pub trait Widget: 'static {
     /// Default width policy in a column without explicit alignment.
     fn prefers_fill_width(&self) -> bool {
         false
+    }
+
+    /// How much wider the content is than the bounds, after the widget has
+    /// shrunk and cut it as far as it can. Above zero it is reported as a layout
+    /// overflow, like a child that leaves its parent.
+    fn unfit_width(&self) -> f64 {
+        0.0
     }
 
     /// A collapsed control takes no space, including sibling spacing.
@@ -970,6 +995,8 @@ pub struct UiTree {
     /// The last Tab went backwards.
     tab_back: bool,
     pressed: Option<NodeId>,
+    /// The last button pressed, until it is released.
+    press: Option<press::Press>,
     /// Where the pointer was last seen.
     pointer: Point,
     /// The last [`Event::PointerMove`] was where the pointer already was.
@@ -980,7 +1007,7 @@ pub struct UiTree {
     drop_allowed: Option<crate::event::DragDropEffects>,
     keep_pointer: bool,
     /// Where a finger rests and since when its long press is due.
-    long_press: Option<(Point, Option<web_time::Duration>)>,
+    long_press: Option<(press::Press, Option<web_time::Duration>)>,
     /// The node files hovering over the window would go to.
     file_target: Option<NodeId>,
     /// Set once something asks for drag and drop.
@@ -1175,6 +1202,7 @@ impl UiTree {
             native: None,
             tab_back: false,
             pressed: None,
+            press: None,
             pointer: Point::ORIGIN,
             pointer_rested: false,
             drag: None,
@@ -2023,6 +2051,7 @@ impl UiTree {
     }
 
     fn cancel_pointer_capture(&mut self) {
+        self.press = None;
         if let Some(id) = self.pressed.take() {
             if let Some(node) = self.nodes.get_mut(id) {
                 node.flags.remove(NodeFlags::PRESSED);
@@ -2272,6 +2301,10 @@ impl UiTree {
         self.overflow.iter().filter_map(|&(parent,child)|{
             let p=self.bounds(parent)?;
             let c=self.bounds(child)?;
+            if parent == child {
+                let short = self.nodes[child].widget.as_ref().map_or(0., |w| w.unfit_width());
+                return Some(format!("{} cannot show its content: it needs {short:.2} DIP more width than {c:?}.",self.node_path(child)));
+            }
             let x=(p.x0-c.x0).max(c.x1-p.x1).max(0.);
             let y=(p.y0-c.y0).max(c.y1-p.y1).max(0.);
             Some(format!("{} escapes by {x:.2} horizontal and {y:.2} vertical DIP. Parent {p:?}, child {c:?}. Try a bounded scroll viewport or flex(1).",self.node_path(child)))

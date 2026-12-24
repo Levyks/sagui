@@ -26,14 +26,14 @@ fn basket() -> impl View {
 | Literal or owned value | Static property | `button("Save")` |
 | `Signal<T>` or `RwSignal<T>` | Copyable local read/write handle | `signal(String::new())` |
 | `ReadSignal<T>` | Read-only projection | `quantity.read_only()` |
-| `Memo<T>` | Cached derived result with equality-based notification | `Memo::new(move \|\| quantity.get() > 0.0)` |
+| `Memo<T>` | Cached derived result with equality-based notification | `memo(move \|\| quantity.get() > 0.0)`, short for `Memo::new` |
 | Tracked closure | Dependencies follow the branch taken | `text(move \|\| value.get().to_string())` |
 | `SignalSlice<S, T>` | Shared and mutable access to a nested field | `field!(account.email)` |
 | `Binding<T>` | Tracked reader and writer for editable controls | `Binding::new(read, write)` |
 | `ValidatedSignal<T>` | Writable value and a derived validation error | `text_input(&email)` |
 | `UiAction` | One handler and enabled state shared by controls | `button(save).primary()` |
 
-`get()` clones the value, while `with(|v| …)` borrows it. Avoid holding a borrow while updating the same signal. Reading or updating other signals inside that closure is supported. `get_untracked()` reads once without adding a dependency. `set()` and `update()` notify on every write. Use `set_if_changed()` to skip an equal replacement.
+`get()` clones the value, while `with(|v| …)` borrows it. Avoid holding a borrow while updating the same signal. Reading or updating other signals inside that closure is supported. `get_untracked()` reads once without adding a dependency; signals, their read-only handles, memos and bindings all have it. `set()` and `update()` notify on every write. Use `set_if_changed()` to skip an equal replacement.
 
 `Effect::new` runs immediately and tracks the signals it reads. The runtime flushes queued effects when processing updates. `batch(|| …)` defers effect execution until the outermost batch completes. Values are readable during a batch. Immediate write observers are separate from batched effects. Memo computations must be pure. Cycles and non-settling updates produce diagnostics.
 

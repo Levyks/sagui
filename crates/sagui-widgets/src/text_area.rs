@@ -1095,6 +1095,13 @@ impl Widget for TextAreaWidget {
             self.stale = true;
         }
         self.rebuild_lines(&|s, f| cx.measure_text_styled(s, font_size, f));
+        if self.grow.is_some() {
+            // One row is as high as an input, with its text where the input has it.
+            let glyphs = cx.measure_text_styled("Ag", font_size, &self.font()).height;
+            let above = ((f64::from(input.height) - glyphs) * 0.5).max(0.0);
+            let below = (f64::from(input.height) - self.line_height - above).max(0.0);
+            self.padding = Insets::new(x, above, x, below);
+        }
         let width = self.width.min(constraints.max.width);
         let height = match self.grow {
             Some((min, max)) => {
