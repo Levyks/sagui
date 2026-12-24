@@ -163,13 +163,13 @@ impl UiTree {
                         }
                         self.mark_node_paint_dirty(target);
                         self.pressed = Some(target);
-                        if let Some(focusable) = self.nearest_focusable(target) {
+                        if let Some(focusable) = self.press_focus(target) {
                             self.set_focus(Some(focusable));
                         }
                     }
                     self.needs_paint = true;
                 } else if button == MouseButton::Right
-                    && let Some(focusable) = hit.and_then(|id| self.nearest_focusable(id))
+                    && let Some(focusable) = hit.and_then(|id| self.press_focus(id))
                 {
                     // Keyboard shortcuts must act on what the context menu acts on.
                     self.set_focus(Some(focusable));
@@ -400,6 +400,21 @@ impl UiTree {
             cur = self.nodes.get(id).and_then(|n| n.parent);
         }
         path
+    }
+
+    /// Where a press on `target` moves the focus to, if anywhere.
+    ///
+    /// Inside a [`PopupFocus::KeepOwner`](super::PopupFocus) popup it stays on the
+    /// opener, so that pressing a button in a dropdown does not take the focus from
+    /// its field. A widget that takes text (it reports an IME caret) still gets it,
+    /// and so does anything once the focus is inside the popup.
+    fn press_focus(&self, target: NodeId) -> Option<NodeId> {
+        let focusable = self.nearest_focusable(target)?;
+        if self.popup_keeps_focus_from(target) {
+            let node = self.nodes.get(focusable)?;
+            node.widget.as_ref()?.ime_cursor_area(node.bounds)?;
+        }
+        Some(focusable)
     }
 
     fn nearest_focusable(&self, start: NodeId) -> Option<NodeId> {

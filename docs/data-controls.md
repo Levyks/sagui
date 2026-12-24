@@ -154,7 +154,7 @@ fn address(countries: Signal<Vec<Country>>, chosen: Signal<Option<u32>>) -> impl
 - `.search()` types in the field itself and ignores case and accents. `.search_by` replaces the rule for local items.
 - `.clearable()` adds a button and the Delete key. `.disabled_if` lists items that cannot be chosen.
 - `.allow_custom(|text| Some(key))` offers "Create “text”". Add the item to your source in `.on_change`.
-- `.empty` and `.loading` replace the dropdown's default states. They must not hold buttons.
+- `.empty`, `.loading` and `.failed(|message, retry| ..)` replace the dropdown's default states.
 - `.option(|row, state| ..)` draws the rows and `.value_view(|row| ..)` the closed field. Keep `.label` next to them: it is what typing, search and screen readers use.
 
 ### Keys
@@ -223,7 +223,7 @@ fn priority(value: Signal<Option<Priority>>) -> impl View {
 
 ### Remote items
 
-A `remote` source gets the search text in `Query::text` and answers through a `Reply`, from any thread. It waits `.debounce` after typing, asks nothing below `.min_chars`, ignores late answers and loads the next page as the end comes near. A dropped reply is a failure, shown with a Retry button (Enter presses it). Keys must be unique across pages.
+A `remote` source gets the search text in `Query::text` and answers through a `Reply`, from any thread. It waits `.debounce` after typing, asks nothing below `.min_chars`, ignores late answers and loads the next page as the end comes near. A dropped reply is a failure, shown with a Retry button (Enter presses it). A key that comes again on a later page updates the row it already has.
 
 ```rust
 use sagui::{
@@ -251,7 +251,7 @@ fn people(value: Signal<Option<String>>) -> impl View {
 }
 ```
 
-With an async runtime, spawn on its handle instead. The reply is `Send`:
+With an async runtime, spawn on its handle instead. The reply is `Send`, and [this example](../crates/sagui/examples/select_async.rs) does it with tokio:
 
 ```rust,ignore
 let runtime = tokio::runtime::Handle::current();
@@ -276,6 +276,21 @@ ui.select("Tags").remove("design").expect_values(&["docs"]);
 ```
 
 The [runnable example](../crates/sagui/examples/select.rs) has all four shapes and tests a slow source that fails.
+
+## Suggestions under a text input
+
+`.suggestions(source)` on `text_input` lists matching items while the user types. The text stays free: the value is the text, not a key. The source is what `select_of` takes, so strings or a `Choice`, local or `remote`.
+
+```rust
+use sagui::prelude::*;
+
+fn address(city: Signal<String>) -> impl View {
+    let cities = signal(vec!["Porto", "Recife", "Santos"]);
+    text_input(city).label("City").suggestions(cities)
+}
+```
+
+Arrow keys enter the list and Enter or a click takes the suggestion, which counts as the user's change and can be undone. With nothing highlighted, Enter submits as usual. Escape closes the list and keeps the text; Tab moves on without taking anything. Down opens a closed list. Give a remote source `.min_chars(1)` unless it should be asked for the empty text at mount.
 
 ## Interactive cells
 
