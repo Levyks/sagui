@@ -646,7 +646,11 @@ impl<V: View + Sized> ViewExt for V {}
 fn drag_modifier<V: View>(inner: V, apply: impl FnOnce(&mut DragProps) + 'static) -> StyledView<V> {
     StyledView {
         inner,
-        apply: Box::new(move |p| apply(p.drag.get_or_insert_default())),
+        apply: Box::new(move |p| {
+            let drag = p.drag.get_or_insert_default();
+            drag.driver = Some(&super::drag::DRIVER);
+            apply(drag);
+        }),
         node_ref: None,
     }
 }

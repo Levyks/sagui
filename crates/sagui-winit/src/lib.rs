@@ -298,7 +298,6 @@ pub(crate) struct WinitAppHandler {
     clicks: ClickTracker,
     ime_area: Option<Rect>,
     touch: TouchGesture,
-    files: files::FileDrag,
     pub(crate) modifiers: Modifiers,
 }
 
@@ -529,7 +528,6 @@ impl WinitAppHandler {
             clicks: ClickTracker::default(),
             ime_area: None,
             touch: TouchGesture::new(),
-            files: Default::default(),
             modifiers: Modifiers::empty(),
         }
     }
@@ -1284,12 +1282,12 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
         let mut next: Option<Instant> = None;
         let mut sooner = |at: Instant| next = Some(next.map_or(at, |old| old.min(at)));
         if let Some(window) = &self.window
-            && let Some(wait) = self.files.flush(&mut self.tree, window, self.cursor_pos)
+            && let Some(wait) = files::flush(&mut self.tree, window, self.cursor_pos)
         {
             sooner(now + wait);
         }
         for sec in &mut self.secondary_windows {
-            if let Some(wait) = sec.files.flush(&mut sec.tree, &sec.window, sec.cursor_pos) {
+            if let Some(wait) = files::flush(&mut sec.tree, &sec.window, sec.cursor_pos) {
                 sooner(now + wait);
             }
         }
@@ -1800,9 +1798,9 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 }
             }
             // One event per file: `about_to_wait` delivers them together.
-            WindowEvent::HoveredFile(path) => self.files.hover(path),
+            WindowEvent::HoveredFile(path) => self.tree.file_hovered(path),
             WindowEvent::HoveredFileCancelled => {
-                self.files.cancel(&mut self.tree);
+                self.tree.files_cancelled();
                 if let Some(w) = &self.window {
                     w.request_redraw();
                 }
@@ -1811,7 +1809,12 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 if let Some(cb) = &mut self.on_file_drop {
                     cb(path.clone());
                 }
-                self.files.drop_file(path);
+                self.tree.file_dropped(path);
+                if self.tree.needs_redraw()
+                    && let Some(w) = &self.window
+                {
+                    w.request_redraw();
+                }
             }
             WindowEvent::RedrawRequested => {
                 self.redraw();

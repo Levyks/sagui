@@ -178,8 +178,11 @@ impl UiTree {
                 if let Some(target) = hit {
                     self.bubble_event(target, event);
                 }
-                if button == MouseButton::Left && !self.keep_pointer {
-                    self.arm_at(pos);
+                if button == MouseButton::Left
+                    && !self.keep_pointer
+                    && let Some(driver) = self.dnd
+                {
+                    (driver.press)(self, pos);
                 }
             }
             Event::PointerUp { pos, button, .. } => {
@@ -243,19 +246,28 @@ impl UiTree {
             | Event::DragEnd { .. }
             | Event::DragScroll { .. }
             | Event::LongPress { .. } => {}
-            Event::DragLeave => self.end_files(),
+            Event::DragLeave => {
+                if let Some(driver) = self.dnd {
+                    (driver.end_files)(self);
+                }
+            }
             Event::FilesHovered { pos, .. } => {
-                self.route_files(pos, event);
+                if let Some(driver) = self.dnd {
+                    (driver.route_files)(self, pos, event);
+                }
             }
             Event::FilesDropped { pos, ref paths } => {
-                if !self.route_files(pos, event)
-                    && let Some(root) = self.root
-                {
+                let taken = self
+                    .dnd
+                    .is_some_and(|driver| (driver.route_files)(self, pos, event));
+                if !taken && let Some(root) = self.root {
                     for path in paths.iter() {
                         self.dispatch_direct(root, &Event::FileDropped(path.clone()));
                     }
                 }
-                self.end_files();
+                if let Some(driver) = self.dnd {
+                    (driver.end_files)(self);
+                }
             }
             Event::FileDropped(_) => {
                 if let Some(root) = self.root {
