@@ -89,7 +89,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Rows<K> for TableRows<'_, T, K>
             .vbar
             .hit_track(body, pos, core.scroll.y, core.height_of_content())
             || self.table.hbar.hit_track(
-                body,
+                core.with_bar(),
                 pos,
                 core.scroll.x,
                 body.width() + core.columns.max_scroll(),

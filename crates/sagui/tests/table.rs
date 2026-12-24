@@ -800,6 +800,38 @@ fn the_last_row_can_be_read_above_the_horizontal_scrollbar() {
 }
 
 #[test]
+fn the_horizontal_scrollbar_takes_its_own_strip_of_the_body() {
+    use sagui::core::render::RenderCommand;
+    let rows = orders(40);
+    let mut ui = TestApp::builder().size(300, 200).mount(|| {
+        table(rows, |o: &Order| o.id).columns([customer().width(250), city().width(250)])
+    });
+    let grid = ui.by_role(Role::Grid).bounds();
+    let mut clips: Vec<Rect> = Vec::new();
+    let mut rows_drawn = 0;
+    for command in ui.commands() {
+        match command {
+            RenderCommand::PushClip(rect) => clips.push(*rect),
+            RenderCommand::PopClip => {
+                clips.pop();
+            }
+            RenderCommand::DrawText { text, .. }
+                if ["Ada", "Bob", "Cyd", "Dee", "Eve", "Fay"].contains(&text.as_str()) =>
+            {
+                rows_drawn += 1;
+                let bottom = clips.iter().fold(f64::MAX, |y, clip| y.min(clip.y1));
+                assert!(
+                    bottom <= grid.y1 - 12.,
+                    "{text} under the bar: {bottom} in {grid:?}"
+                );
+            }
+            _ => {}
+        }
+    }
+    assert!(rows_drawn > 1);
+}
+
+#[test]
 fn a_column_as_wide_as_its_content_measures_header_and_rows() {
     let rows = orders(3);
     let mut ui = TestApp::builder()
