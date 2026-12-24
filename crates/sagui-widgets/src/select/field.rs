@@ -46,6 +46,8 @@ pub(crate) trait Model {
     fn remove(&mut self, index: usize);
     fn clear(&mut self);
     fn set_query(&mut self, text: &str);
+    /// The dropdown closed, and its search with it.
+    fn end_search(&mut self);
     fn busy(&self) -> bool;
     /// Builds the dropdown pane.
     fn pane(&self, link: Link, searching: bool) -> Box<dyn FnOnce(&mut UiTree) -> NodeId>;
@@ -361,6 +363,9 @@ impl Widget for SelectField {
             // The search ends with the dropdown.
             self.link.query.set(String::new());
             self.link.typed.set((0, ' '));
+            self.link.editing.set(false);
+            self.query.clear();
+            self.model.end_search();
             self.highlighted = None;
         }
         let queried = self.apply_query();
@@ -557,8 +562,10 @@ impl Widget for SelectField {
                     return Propagation::Continue;
                 }
                 if self.editor.is_some() {
+                    // The text first: opening then knows there is a search.
+                    let taken = self.edit(cx, event, state);
                     self.show(cx);
-                    return self.edit(cx, event, state);
+                    return taken;
                 }
                 let Some(typed) = text.chars().next() else {
                     return Propagation::Continue;

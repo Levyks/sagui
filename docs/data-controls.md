@@ -225,6 +225,10 @@ fn priority(value: Signal<Option<Priority>>) -> impl View {
 
 A `remote` source gets the search text in `Query::text` and answers through a `Reply`, from any thread. It waits `.debounce` after typing, asks nothing below `.min_chars`, ignores late answers and loads the next page as the end comes near. A dropped reply is a failure, shown with a Retry button (Enter presses it). A key that comes again on a later page updates the row it already has.
 
+A `select` asks for nothing until it is first opened or typed in, so a form full of them sends no requests by being shown (`list`, `table` and `tree` load at once: their rows are on screen). Until then a chosen key shows `.missing_label`, or "…". For a short list whose labels should show from the start, `remote(..).preload()` asks at once.
+
+Reopening shows what was loaded, without a request and with the same pages; a search is dropped when the list closes, so opening after one asks for the unfiltered list again. Nothing expires by itself: to reload, read a signal in the loader and change it. A failed load stays, with its Retry button, until retried.
+
 ```rust
 use sagui::{
     prelude::*,
@@ -290,7 +294,7 @@ fn address(city: Signal<String>) -> impl View {
 }
 ```
 
-Arrow keys enter the list and Enter or a click takes the suggestion, which counts as the user's change and can be undone. With nothing highlighted, Enter submits as usual. Escape closes the list and keeps the text; Tab moves on without taking anything. Down opens a closed list. Give a remote source `.min_chars(1)` unless it should be asked for the empty text at mount.
+Arrow keys enter the list and Enter or a click takes the suggestion, which counts as the user's change and can be undone. With nothing highlighted, Enter submits as usual. Escape closes the list and keeps the text; Tab moves on without taking anything. Down opens a closed list. A remote source is asked once something is typed and typing pauses; empty text asks nothing unless Down opens the list.
 
 ## Interactive cells
 

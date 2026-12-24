@@ -50,7 +50,7 @@ pub(crate) fn factory<T: Choice>(source: impl IntoSource<T> + 'static) -> Sugges
             crate::fold::fold(&item.label()).contains(&crate::fold::fold(text))
         })));
         engine.set_narrowing();
-        engine.start();
+        engine.start_lazy();
         Box::new(Suggestions {
             engine,
             query: signal(String::new()),
@@ -71,8 +71,10 @@ impl<T: Choice> Suggestions<T> {
         }
     }
 
-    fn look_up(&mut self, text: &str) {
+    /// `now` when the user asked for the list, rather than typed.
+    fn look_up(&mut self, text: &str, now: bool) {
         self.engine.set_text(text);
+        self.engine.want(now);
         self.query.set_if_changed(text.to_owned());
     }
 
@@ -86,10 +88,14 @@ impl<T: Choice> Suggestions<T> {
         }));
         let open = self.open.clone();
         open.set(true);
+        let unsent = self.engine.clone();
         self.handle = Some(
             cx.popup(pane)
                 .match_width()
-                .on_close(move |_: CloseReason| open.set(false))
+                .on_close(move |_: CloseReason| {
+                    open.set(false);
+                    unsent.cancel_text();
+                })
                 .open(),
         );
     }
@@ -97,7 +103,13 @@ impl<T: Choice> Suggestions<T> {
 
 impl<T: Choice> Suggest for Suggestions<T> {
     fn edited(&mut self, cx: &mut Cx<'_>, text: &str) {
-        self.look_up(text);
+        // Empty text asks a remote source nothing; Down does.
+        if text.is_empty() && self.engine.is_remote() {
+            self.engine.cancel_text();
+            self.close(cx);
+            return;
+        }
+        self.look_up(text, false);
         if !text.is_empty() && self.worth_showing(text) {
             self.show(cx);
         } else {
@@ -109,7 +121,7 @@ impl<T: Choice> Suggest for Suggestions<T> {
         if self.open.get() {
             return false;
         }
-        self.look_up(text);
+        self.look_up(text, true);
         let idle = reactive::untracked(|| self.engine.status()) == Status::Idle;
         let shown = self.worth_showing(text) || self.engine.is_remote() && !idle;
         if shown {
