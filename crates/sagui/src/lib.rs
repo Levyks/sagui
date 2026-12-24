@@ -174,6 +174,7 @@ pub mod prelude {
     };
     pub use sagui_widgets::{List, Select, Table, list, select, table};
     pub use sagui_widgets::{ScrollHandle, scroll_handle};
+    pub use sagui_widgets::{breakpoints, responsive};
     pub use sagui_widgets::{
         button::{ButtonStyle, ButtonVariant},
         menu::menu_item,

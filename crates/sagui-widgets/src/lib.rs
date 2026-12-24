@@ -237,6 +237,7 @@ pub mod popup;
 pub mod progress;
 pub mod progress_ring;
 pub mod radio;
+pub mod responsive;
 pub mod rich_text;
 pub mod scroll;
 pub mod segmented;
@@ -309,6 +310,7 @@ pub use password::{PasswordBox, password_box};
 pub use popup::{Popup, PopupPlacement, popup};
 pub use progress::{ProgressBar, progress_bar};
 pub use radio::{RadioButton, radio_button};
+pub use responsive::{Breakpoints, Responsive, breakpoints, responsive};
 pub use rich_text::{
     MarkupTextBlock, Run, TextAlignment, TextBlock, TextTrimming, TextWrapping, access_text,
     markup_text_block, text_block,
