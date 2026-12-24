@@ -13,16 +13,16 @@ use sagui_core::color::Color;
 use sagui_core::event::{Event, ImeEvent, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
+use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
 use sagui_core::style::{FontFamily, FontSpec, FontWeight};
 use sagui_core::tree::{CursorType, Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
-use smallvec::SmallVec;
+
 use unicode_segmentation::UnicodeSegmentation;
 
 pub struct MultiLineTextBox {
     modifiers: sagui_core::tree::Modifiers,
-    text: RwSignal<String>,
+    text: Binding<String>,
     placeholder: TextSource,
     font_size: f64,
     width: f64,
@@ -36,10 +36,10 @@ pub struct MultiLineTextBox {
 
 /// Creates a multi-line editable `MultiLineTextBox` with newline support, arrow navigation,
 /// mouse-wheel scrolling, word-wrap, line numbers, selection, undo/redo, and clipboard.
-pub fn multi_line_text_box(text: RwSignal<String>) -> MultiLineTextBox {
+pub fn multi_line_text_box(text: impl Bind<String>) -> MultiLineTextBox {
     MultiLineTextBox {
         modifiers: Default::default(),
-        text,
+        text: text.bind(),
         placeholder: "".into_text_source(),
         font_size: 14.0,
         width: 320.0,
@@ -154,6 +154,7 @@ struct MultiLineTextBoxWidget {
     rows_key: Option<(f64, usize)>,
     char_widths: FxHashMap<char, f64>,
     char_widths_mono: bool,
+    measured_scale: f64,
     bounds: Rect,
     /// Caret sits at the end of a wrapped row rather than the start of the next one.
     upstream: bool,
@@ -174,7 +175,9 @@ impl View for MultiLineTextBox {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
         let id = {
-            tree.insert_widget(
+            crate::form::InputOptions::default().insert(
+                tree,
+                self.text.clone(),
                 MultiLineTextBoxWidget {
                     buf: TextBuffer::new(self.text),
                     placeholder_source: self.placeholder,
@@ -201,6 +204,7 @@ impl View for MultiLineTextBox {
                     rows_key: None,
                     char_widths: FxHashMap::default(),
                     char_widths_mono: false,
+                    measured_scale: 0.,
                     bounds: Rect::ZERO,
                     upstream: false,
                     goal_x: None,
@@ -209,7 +213,6 @@ impl View for MultiLineTextBox {
                     vbar: Scrollbar::default(),
                     hbar: Scrollbar::horizontal(),
                 },
-                SmallVec::new(),
             )
         };
         modifiers.apply(tree, id)
@@ -875,6 +878,11 @@ impl Widget for MultiLineTextBoxWidget {
         constraints: BoxConstraints,
     ) -> Size {
         let font_size = self.font_size;
+        if self.measured_scale != cx.dpi_scale() {
+            self.measured_scale = cx.dpi_scale();
+            self.char_widths.clear();
+            self.lines_key = None;
+        }
         self.rebuild_lines(&|s, f| cx.measure_text_styled(s, font_size, f));
         Size::new(
             self.width.min(constraints.max.width),

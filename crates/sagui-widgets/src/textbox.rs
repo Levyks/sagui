@@ -2,47 +2,47 @@ use crate::label::{IntoTextSource, TextSource};
 use crate::metrics::{CONTROL_FONT_SIZE, CONTROL_PADDING_Y};
 use crate::text_edit::SingleLineEditor;
 use rustc_hash::FxHashSet;
-use sagui_core::color::Color;
 use sagui_core::event::{Event, MouseButton, Propagation};
-use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
+use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
-use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal, ValidationError};
+use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{
     CursorType, Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget,
 };
-use smallvec::SmallVec;
 
 pub struct TextBox {
     modifiers: sagui_core::tree::Modifiers,
-    text: RwSignal<String>,
+    options: crate::form::InputOptions<String>,
+    text: Binding<String>,
     placeholder: TextSource,
     placeholder_key: Option<Message>,
     font_size: f64,
     width: ReactiveProp<f64>,
     padding: Insets,
     clearable: ReactiveProp<bool>,
-    validation_error: Option<ReactiveProp<Option<ValidationError>>>,
 }
 
 /// Creates a single-line editable `TextBox` with caret, selection, undo/redo, clear button,
 /// validation error display, and clipboard support.
-pub fn text_box(text: RwSignal<String>) -> TextBox {
+pub fn text_box(text: impl Bind<String>) -> TextBox {
     TextBox {
         modifiers: Default::default(),
-        text,
+        options: Default::default(),
+        text: text.bind(),
         placeholder: "".into_text_source(),
         placeholder_key: None,
         font_size: CONTROL_FONT_SIZE,
         width: 240.0.into_reactive(),
         padding: Insets::new(10.0, CONTROL_PADDING_Y, 10.0, CONTROL_PADDING_Y),
         clearable: false.into_reactive(),
-        validation_error: None,
     }
 }
 
 impl TextBox {
+    crate::form::input_methods!(String);
+    crate::form::string_methods!();
     pub fn placeholder(mut self, text: impl IntoTextSource) -> Self {
         self.placeholder = text.into_text_source();
         self.placeholder_key = None;
@@ -69,11 +69,6 @@ impl TextBox {
         self.clearable = enabled.into_reactive();
         self
     }
-
-    pub fn validation_error(mut self, err: impl IntoReactive<Option<ValidationError>>) -> Self {
-        self.validation_error = Some(err.into_reactive());
-        self
-    }
 }
 
 struct TextBoxWidget {
@@ -85,8 +80,6 @@ struct TextBoxWidget {
     width: f64,
     clearable_prop: ReactiveProp<bool>,
     clearable: bool,
-    validation_error: Option<ReactiveProp<Option<ValidationError>>>,
-    cached_error: Option<ValidationError>,
     layout_changed: bool,
 }
 
@@ -103,7 +96,9 @@ impl View for TextBox {
                 Some(key) => tree.localization().message(key).to_owned(),
                 None => String::new(),
             };
-            tree.insert_widget(
+            std::mem::take(&mut self.options).insert(
+                tree,
+                self.text.clone(),
                 TextBoxWidget {
                     editor: SingleLineEditor::new(self.text, self.font_size, self.padding),
                     placeholder_source: self.placeholder,
@@ -113,11 +108,8 @@ impl View for TextBox {
                     width: 240.0,
                     clearable_prop: self.clearable,
                     clearable: false,
-                    validation_error: self.validation_error,
-                    cached_error: None,
                     layout_changed: false,
                 },
-                SmallVec::new(),
             )
         };
         modifiers.apply(tree, id)
@@ -127,12 +119,6 @@ impl View for TextBox {
 const CLEAR_BUTTON_WIDTH: f64 = 24.0;
 
 impl TextBoxWidget {
-    /// The field itself, without the validation message below it.
-    fn box_rect(&self, bounds: Rect) -> Rect {
-        let height = self.editor.line_height + self.editor.padding.y_value();
-        Rect::from_origin_size(bounds.origin(), Size::new(bounds.width(), height))
-    }
-
     fn clear_button_width(&self) -> f64 {
         if self.clearable && !self.editor.cached_text().is_empty() {
             CLEAR_BUTTON_WIDTH
@@ -182,16 +168,7 @@ impl Widget for TextBoxWidget {
             }
             let width_changed = self.width_prop.update(&mut self.width);
             let clear_changed = self.clearable_prop.update(&mut self.clearable);
-            let mut err_layout = false;
-            if let Some(err_sig) = &self.validation_error {
-                let err = err_sig.eval();
-                if err != self.cached_error {
-                    err_layout = err.is_some() != self.cached_error.is_some();
-                    self.cached_error = err;
-                    any = true;
-                }
-            }
-            self.layout_changed = text_changed || width_changed || err_layout;
+            self.layout_changed = text_changed || width_changed;
             any || width_changed || clear_changed
         });
         deps.extend(pdeps);
@@ -208,18 +185,14 @@ impl Widget for TextBoxWidget {
         let font_size = self.editor.font_size;
         self.editor.measure(|s| cx.measure_text(s, font_size));
         let w = self.width.min(constraints.max.width);
-        let extra_h = if self.cached_error.is_some() {
-            18.0
-        } else {
-            0.0
-        };
-        let h = self.editor.line_height + self.editor.padding.y_value() + extra_h;
+        let h = (self.editor.line_height + self.editor.padding.y_value())
+            .max(cx.theme().control_height as f64);
         Size::new(w, h)
     }
 
     fn arrange(&mut self, _cx: &mut TreeLayoutCx<'_>, _children: &[NodeId], bounds: Rect) {
         self.editor.right_reserve = self.clear_button_width();
-        self.editor.arrange(self.box_rect(bounds));
+        self.editor.arrange(bounds);
     }
 
     fn tick(&mut self, now: std::time::Duration) -> (bool, bool) {
@@ -227,25 +200,15 @@ impl Widget for TextBoxWidget {
     }
 
     fn ime_cursor_area(&self, bounds: Rect) -> Option<Rect> {
-        Some(self.editor.caret_rect(self.box_rect(bounds)))
+        Some(self.editor.caret_rect(bounds))
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
-        let box_rect = self.box_rect(bounds);
+        let box_rect = bounds;
         self.editor.paint(cx, box_rect, state, &self.placeholder);
         if self.clear_button_width() > 0.0 {
             let c = Point::new(box_rect.x1 - 14.0, box_rect.center().y);
             crate::icons::draw_close_x(cx, c, 4.0, cx.theme().muted_text);
-        }
-        if let Some(ref err) = self.cached_error {
-            let red = Color::from_hex(0xEF4444);
-            cx.stroke_rounded_rect(RoundedRect::from_rect(box_rect, 6.0), red, 1.5);
-            cx.draw_text(
-                err.message.clone(),
-                Point::new(box_rect.x0 + 2.0, box_rect.y1 + 3.0),
-                11.5,
-                red,
-            );
         }
     }
 
@@ -256,7 +219,7 @@ impl Widget for TextBoxWidget {
         bounds: Rect,
         state: NodeFlags,
     ) -> Propagation {
-        let box_rect = self.box_rect(bounds);
+        let box_rect = bounds;
         self.editor.right_reserve = self.clear_button_width();
         if self.clear_button_width() > 0.0
             && let Event::PointerDown {
@@ -303,7 +266,7 @@ impl Widget for TextBoxWidget {
             && let Some(sagui_core::accesskit::ActionData::Value(val)) = &req.data
         {
             let outcome = self.editor.buf.replace_all(val);
-            self.editor.finish(cx, self.box_rect(bounds), outcome);
+            self.editor.finish(cx, bounds, outcome);
         }
     }
 }

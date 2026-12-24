@@ -8,16 +8,16 @@ use sagui_core::event::{Event, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
-use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
+use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{
     CursorType, Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget,
 };
-use smallvec::SmallVec;
 
 pub struct PasswordBox {
     modifiers: sagui_core::tree::Modifiers,
-    text: RwSignal<String>,
+    options: crate::form::InputOptions<String>,
+    text: Binding<String>,
     placeholder: TextSource,
     font_size: f64,
     width: ReactiveProp<f64>,
@@ -26,10 +26,11 @@ pub struct PasswordBox {
 }
 
 /// Creates a masked single-line `PasswordBox` with a built-in Show/Hide toggle button.
-pub fn password_box(text: RwSignal<String>) -> PasswordBox {
+pub fn password_box(text: impl Bind<String>) -> PasswordBox {
     PasswordBox {
         modifiers: Default::default(),
-        text,
+        options: Default::default(),
+        text: text.bind(),
         placeholder: "".into_text_source(),
         font_size: CONTROL_FONT_SIZE,
         width: 240.0.into_reactive(),
@@ -39,6 +40,8 @@ pub fn password_box(text: RwSignal<String>) -> PasswordBox {
 }
 
 impl PasswordBox {
+    crate::form::input_methods!(String);
+    crate::form::string_methods!();
     pub fn placeholder(mut self, text: impl IntoTextSource) -> Self {
         self.placeholder = text.into_text_source();
         self
@@ -65,6 +68,7 @@ struct PasswordBoxWidget {
     layout_changed: bool,
     mask_char: char,
     revealed: bool,
+    redact: bool,
     toggle_hovered: bool,
     toggle_width: f64,
 }
@@ -78,9 +82,11 @@ impl View for PasswordBox {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
         let id = {
-            let mut editor = SingleLineEditor::new(self.text, self.font_size, self.padding);
+            let mut editor = SingleLineEditor::new(self.text.clone(), self.font_size, self.padding);
             editor.mask = Some(self.mask_char);
-            tree.insert_widget(
+            std::mem::take(&mut self.options).insert(
+                tree,
+                self.text.clone(),
                 PasswordBoxWidget {
                     locale: tree.localization().clone(),
                     editor,
@@ -91,10 +97,10 @@ impl View for PasswordBox {
                     layout_changed: false,
                     mask_char: self.mask_char,
                     revealed: false,
+                    redact: false,
                     toggle_hovered: false,
                     toggle_width: 44.0,
                 },
-                SmallVec::new(),
             )
         };
         modifiers.apply(tree, id)
@@ -115,6 +121,10 @@ impl PasswordBoxWidget {
 }
 
 impl Widget for PasswordBoxWidget {
+    fn set_sensitive_redaction(&mut self, enabled: bool) {
+        self.redact = enabled;
+        self.editor.mask = (self.redact || !self.revealed).then_some(self.mask_char);
+    }
     fn prefers_fill_width(&self) -> bool {
         true
     }
@@ -167,7 +177,8 @@ impl Widget for PasswordBoxWidget {
             })
             .fold(44.0, f64::max);
         let w = self.width.min(constraints.max.width);
-        let h = self.editor.line_height + self.editor.padding.y_value();
+        let h = (self.editor.line_height + self.editor.padding.y_value())
+            .max(cx.theme().control_height as f64);
         Size::new(w, h)
     }
 
@@ -227,7 +238,7 @@ impl Widget for PasswordBoxWidget {
             && self.toggle_rect(bounds).contains(*pos)
         {
             self.revealed = !self.revealed;
-            self.editor.mask = (!self.revealed).then_some(self.mask_char);
+            self.editor.mask = (self.redact || !self.revealed).then_some(self.mask_char);
             return self.editor.finish(cx, bounds, Outcome::Edited);
         }
         if let Event::PointerMove { pos, .. } = event {

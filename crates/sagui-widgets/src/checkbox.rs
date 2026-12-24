@@ -3,28 +3,27 @@ use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
+use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{
     CursorType, Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, ViewExt, Widget,
 };
-use smallvec::SmallVec;
 
 pub struct CheckBox {
     modifiers: sagui_core::tree::Modifiers,
     text: TextSource,
-    checked: RwSignal<bool>,
+    checked: Binding<bool>,
     indeterminate: Option<RwSignal<bool>>,
     font_size: ReactiveProp<f64>,
     disabled: Option<ReactiveProp<bool>>,
 }
 
 /// Creates a two-way reactive `CheckBox` bound to `checked`.
-pub fn checkbox(text: impl IntoTextSource, checked: RwSignal<bool>) -> CheckBox {
+pub fn checkbox(text: impl IntoTextSource, checked: impl Bind<bool>) -> CheckBox {
     CheckBox {
         modifiers: Default::default(),
         text: text.into_text_source(),
-        checked,
+        checked: checked.bind(),
         indeterminate: None,
         font_size: 14.0.into_reactive(),
         disabled: None,
@@ -52,7 +51,7 @@ impl CheckBox {
 struct CheckBoxWidget {
     text_source: TextSource,
     text: String,
-    checked: RwSignal<bool>,
+    checked: Binding<bool>,
     indeterminate: Option<RwSignal<bool>>,
     cached_checked: bool,
     cached_indeterminate: bool,
@@ -96,7 +95,7 @@ impl View for CheckBox {
 
 impl View for CheckBoxWidget {
     fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(self, SmallVec::new())
+        crate::form::InputOptions::default().insert(tree, self.checked.clone(), self)
     }
 }
 

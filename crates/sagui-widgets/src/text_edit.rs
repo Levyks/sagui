@@ -13,7 +13,7 @@ use sagui_core::event::{Event, ImeEvent, MouseButton, Propagation};
 use sagui_core::geometry::{Insets, Point, Rect, RoundedRect, Size};
 use sagui_core::id::SignalId;
 use sagui_core::localization::Message;
-use sagui_core::reactive::{self, RwSignal};
+use sagui_core::reactive::{self, Bind, Binding, RwSignal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{Cx, NodeFlags};
 use std::cell::RefCell;
@@ -120,7 +120,7 @@ impl MenuQueue {
 
 /// Reactive text with caret, selection, bounded undo/redo, IME composition and context menu.
 pub(crate) struct TextBuffer {
-    text: RwSignal<String>,
+    text: Binding<String>,
     pub cached_text: String,
     pub caret: usize,
     pub anchor: usize,
@@ -133,7 +133,8 @@ pub(crate) struct TextBuffer {
 }
 
 impl TextBuffer {
-    pub fn new(text: RwSignal<String>) -> Self {
+    pub fn new(text: impl Bind<String>) -> Self {
+        let text = text.bind();
         let initial_len = text.with(|s| s.chars().count());
         Self {
             text,
@@ -702,7 +703,7 @@ pub(crate) struct SingleLineEditor {
 }
 
 impl SingleLineEditor {
-    pub fn new(text: RwSignal<String>, font_size: f64, padding: Insets) -> Self {
+    pub fn new(text: impl Bind<String>, font_size: f64, padding: Insets) -> Self {
         Self {
             buf: TextBuffer::new(text),
             font_size,
@@ -749,10 +750,18 @@ impl SingleLineEditor {
         let display = self.display_text();
         self.char_x.clear();
         self.char_x.push(0.0);
-        let mut end = 0;
-        for cluster in display.graphemes(true) {
-            end += cluster.len();
-            let x = measure(&display[..end]).width;
+        // Keep short runs intact for pair positioning. Prefix measurement
+        // over the entire line costs quadratic work on a long paste. A bounded
+        // run keeps shaping work linear and never splits a grapheme.
+        let mut start = 0;
+        let mut advance = 0.0;
+        for (offset, cluster) in display.grapheme_indices(true) {
+            let end = offset + cluster.len();
+            if end - start > 32 && offset > start {
+                start = offset;
+                advance = *self.char_x.last().unwrap();
+            }
+            let x = advance + measure(&display[start..end]).width;
             self.char_x
                 .extend(std::iter::repeat_n(x, cluster.chars().count()));
         }
@@ -797,8 +806,10 @@ impl SingleLineEditor {
     fn hit(&self, x: f64, bounds: Rect) -> (usize, usize) {
         let x = x - self.view(bounds).0 + self.scroll_x;
         let over = self.char_x[1..].partition_point(|&end| end <= x);
-        let nearest = (0..self.char_x.len() - 1)
-            .find(|&i| x < (self.char_x[i] + self.char_x[i + 1]) * 0.5)
+        let nearest = self
+            .char_x
+            .windows(2)
+            .position(|pair| x < (pair[0] + pair[1]) * 0.5)
             .unwrap_or(self.char_x.len() - 1);
         (nearest, over)
     }

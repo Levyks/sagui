@@ -4,12 +4,11 @@ use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::Localization;
-use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
+use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{
     CursorType, Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget,
 };
-use smallvec::SmallVec;
 
 pub(crate) fn finite_range(min: f64, max: f64) -> (f64, f64) {
     let min = if min.is_finite() { min } else { 0.0 };
@@ -27,7 +26,8 @@ pub(crate) fn effective_value(value: f64, (min, max): (f64, f64)) -> f64 {
 
 pub struct NumericUpDown {
     modifiers: sagui_core::tree::Modifiers,
-    value: RwSignal<f64>,
+    options: crate::form::InputOptions<f64>,
+    value: Binding<f64>,
     min: ReactiveProp<f64>,
     max: ReactiveProp<f64>,
     step: ReactiveProp<f64>,
@@ -39,10 +39,11 @@ pub struct NumericUpDown {
 ///
 /// A typed number is applied while typing if it is within the range. Enter or leaving the
 /// field clamps it to the range and formats it; text that is not a number is discarded.
-pub fn numeric_up_down(value: RwSignal<f64>) -> NumericUpDown {
+pub fn numeric_up_down(value: impl Bind<f64>) -> NumericUpDown {
     NumericUpDown {
         modifiers: Default::default(),
-        value,
+        options: Default::default(),
+        value: value.bind(),
         min: ReactiveProp::Static(0.0),
         max: ReactiveProp::Static(100.0),
         step: ReactiveProp::Static(1.0),
@@ -52,6 +53,7 @@ pub fn numeric_up_down(value: RwSignal<f64>) -> NumericUpDown {
 }
 
 impl NumericUpDown {
+    crate::form::input_methods!(f64);
     pub fn range(mut self, min: impl IntoReactive<f64>, max: impl IntoReactive<f64>) -> Self {
         self.min = min.into_reactive();
         self.max = max.into_reactive();
@@ -106,7 +108,9 @@ impl View for NumericUpDown {
             );
             editor.accept = Some(|c| c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | ','));
             editor.right_reserve = NumericUpDownWidget::BTN_W + 4.0;
-            tree.insert_widget(
+            std::mem::take(&mut self.options).insert(
+                tree,
+                self.value.clone(),
                 NumericUpDownWidget {
                     editor,
                     typed: false,
@@ -121,7 +125,6 @@ impl View for NumericUpDown {
                     layout_changed: false,
                     hover_btn: None,
                 },
-                SmallVec::new(),
             )
         };
         modifiers.apply(tree, id)
@@ -288,7 +291,10 @@ impl Widget for NumericUpDownWidget {
     ) -> Size {
         let font_size = self.editor.font_size;
         self.editor.measure(|s| cx.measure_text(s, font_size));
-        Size::new(self.width.min(constraints.max.width), 32.0)
+        Size::new(
+            self.width.min(constraints.max.width),
+            (self.editor.line_height + 8.).max(cx.theme().control_height as f64),
+        )
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
@@ -326,13 +332,20 @@ impl Widget for NumericUpDownWidget {
             theme.border,
         );
 
-        cx.draw_text(
-            "+",
-            Point::new(div_x + 8.0, bounds.y0 + 1.0),
-            11.5,
-            theme.text,
-        );
-        cx.draw_text("-", Point::new(div_x + 9.0, mid_y + 0.0), 11.5, theme.text);
+        let ink = if state.contains(NodeFlags::DISABLED) {
+            theme.muted_text
+        } else {
+            theme.text
+        };
+        for (rect, plus) in [(up_rect, true), (dn_rect, false)] {
+            let c = rect.center();
+            let x = 4_f64.min((rect.width() * 0.5 - 1.).max(0.));
+            let y = 4_f64.min((rect.height() * 0.5 - 1.).max(0.));
+            cx.draw_line(Point::new(c.x - x, c.y), Point::new(c.x + x, c.y), ink, 1.5);
+            if plus {
+                cx.draw_line(Point::new(c.x, c.y - y), Point::new(c.x, c.y + y), ink, 1.5);
+            }
+        }
     }
 
     fn event(
