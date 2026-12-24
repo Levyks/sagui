@@ -220,6 +220,7 @@ pub mod glyph;
 pub mod grid;
 pub mod gridview;
 pub mod group_box;
+pub mod icon;
 mod icons;
 pub mod image;
 pub mod items;
@@ -288,6 +289,7 @@ pub use extra_buttons::{ButtonGroup, RepeatButton, button_group, repeat_button};
 pub use glyph::{Glyph, GlyphKind, PromptIcon, PromptIconKind, glyph, prompt_icon};
 pub use grid::{Grid, GridCellExt, GridItem, GridLength, grid};
 pub use gridview::{GridColumn, GridView, SortDirection, grid_view};
+pub use icon::{IconView, icon};
 pub use image::{
     Image, ImageFit, ImageOrientation, WriteableBitmap, decode_bmp, image_view, orient_image,
 };
