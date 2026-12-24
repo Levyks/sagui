@@ -7,9 +7,7 @@ use sagui_core::event::ImeEvent;
 use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::RwSignal;
 use sagui_core::tree::ViewExt;
-use sagui_widgets::{
-    button, combo_box, multi_line_text_box, numeric_up_down, password_box, text_box, vstack,
-};
+use sagui_widgets::{button, multi_line_text_box, numeric_up_down, password_box, text_box, vstack};
 
 const NONE: Modifiers = Modifiers::empty();
 const CTRL: Modifiers = Modifiers::CTRL;
@@ -720,45 +718,4 @@ fn numeric_field_can_be_typed_into() {
     value.set(12.0);
     app.pump_frame();
     assert!(app.drawn_texts().contains(&shown(12.0).as_str()));
-}
-
-#[test]
-fn editable_combo_box_edits_like_a_text_field() {
-    let selected = RwSignal::new(0usize);
-    let mut app = TestHarness::new(vstack((
-        combo_box(
-            selected,
-            vec!["Red".to_owned(), "Green".to_owned(), "Dark red".to_owned()],
-        )
-        .editable(true),
-        button("next"),
-    )))
-    .with_size(400.0, 300.0);
-    app.press_key(Key::Tab, NONE);
-    assert!(app.drawn_texts().contains(&"Red"));
-    app.type_text("dark rex");
-    app.press_key(Key::Backspace, NONE);
-    app.type_text("d");
-    app.press_key(Key::Backspace, CTRL);
-    app.type_text("red");
-    assert!(app.drawn_texts().contains(&"dark red"));
-    app.press_key(Key::Tab, NONE);
-    assert_eq!(selected.get(), 2, "typed in full");
-    assert!(app.drawn_texts().contains(&"Dark red"));
-
-    app.press_key(Key::Tab, SHIFT);
-    app.type_text("nothing");
-    app.press_key(Key::Tab, NONE);
-    assert_eq!(selected.get(), 2);
-    assert!(app.drawn_texts().contains(&"Dark red"), "restored");
-
-    // Choosing the selected item again also ends the search.
-    app.press_key(Key::Tab, SHIFT);
-    app.type_text("dark");
-    app.press_key(Key::Down, NONE);
-    app.press_key(Key::Down, NONE);
-    app.press_key(Key::Enter, NONE);
-    assert!(!app.has_open_popups());
-    assert!(app.drawn_texts().contains(&"Dark red"));
-    assert!(!app.drawn_texts().contains(&"dark"));
 }

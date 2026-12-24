@@ -93,6 +93,15 @@ pub(crate) struct Words {
     pub empty: String,
     pub loading: String,
     pub failed: String,
+    /// Names of the custom actions on a column header.
+    #[cfg(feature = "a11y")]
+    pub move_left: String,
+    #[cfg(feature = "a11y")]
+    pub move_right: String,
+    #[cfg(feature = "a11y")]
+    pub widen: String,
+    #[cfg(feature = "a11y")]
+    pub narrow: String,
     #[cfg_attr(not(feature = "a11y"), allow(dead_code))]
     pub select_all: String,
 }
@@ -105,6 +114,14 @@ impl Words {
             loading: text(Message::Loading),
             failed: text(Message::LoadFailed),
             select_all: text(Message::SelectAll),
+            #[cfg(feature = "a11y")]
+            move_left: text(Message::MoveLeft),
+            #[cfg(feature = "a11y")]
+            move_right: text(Message::MoveRight),
+            #[cfg(feature = "a11y")]
+            widen: text(Message::WidenColumn),
+            #[cfg(feature = "a11y")]
+            narrow: text(Message::NarrowColumn),
         }
     }
 }
@@ -1603,6 +1620,29 @@ impl Widget for TableWidget {
         action: sagui_core::accesskit::Action,
     ) {
         super::semantics::action(self, cx, key, action);
+    }
+
+    #[cfg(feature = "a11y")]
+    fn on_child_custom_action(&mut self, cx: &mut Cx<'_>, key: &str, id: i32) {
+        let Some(chord) = crate::reorder::actions::key(id) else {
+            return;
+        };
+        // Put the cursor where the chord would be used, then use it.
+        match key.split_once(':') {
+            Some(("h", column)) => {
+                let Ok(column) = column.parse() else { return };
+                self.inner.core.header_cursor = Some(column);
+                self.inner.core.column = column;
+            }
+            Some(("r", token)) => {
+                let row = token.parse().ok().and_then(|t| self.inner.model.row_of(t));
+                let Some(row) = row else { return };
+                self.inner.core.header_cursor = None;
+                self.inner.set_cursor_row(row);
+            }
+            _ => return,
+        }
+        self.event(cx, &chord, Rect::ZERO, NodeFlags::FOCUSED);
     }
 
     #[cfg(feature = "a11y")]

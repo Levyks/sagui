@@ -151,7 +151,7 @@ pub(super) struct TreeWidget {
     /// Where a Shift range starts. This and every other index is an entry of the
     /// model, translated after each walk.
     anchor: Option<usize>,
-    reorder: Option<Box<dyn TreeReorder>>,
+    pub(super) reorder: Option<Box<dyn TreeReorder>>,
     next_ticket: u64,
     pub(super) model: Model,
     /// Branches opened or closed by hand while a filter lasts.
@@ -1309,6 +1309,18 @@ impl Widget for TreeWidget {
     fn semantic_children(&self, b: Rect) -> Vec<sagui_core::tree::SemanticChild> {
         self.describe(b)
     }
+    #[cfg(feature = "a11y")]
+    fn on_child_custom_action(&mut self, cx: &mut Cx<'_>, key: &str, id: i32) {
+        let at = (self
+            .range()
+            .filter_map(|pos| self.model.flat.get(pos).copied()))
+        .find(|&i| key == self.model.entries[i].identity.to_string());
+        if let (Some(i), Some(chord)) = (at, crate::reorder::actions::key(id)) {
+            self.current = Some(i);
+            self.event(cx, &chord, Rect::ZERO, NodeFlags::FOCUSED);
+        }
+    }
+
     #[cfg(feature = "a11y")]
     fn on_child_action(
         &mut self,

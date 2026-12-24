@@ -71,6 +71,14 @@ menus are the exception: they are separate windows.
 | `MoveInside` | first focusable inside, restored on close | focused widget inside | walks the popup's controls; past either end, leaves from the opener (a modal or `Manual` popup wraps instead) |
 | `None` | untouched | none | passive, like a tooltip |
 
+A `popup()` keeps the focus on its anchor, and Tab from there enters its content when
+something in it can take focus. Shift+Tab goes back to the anchor, and Tab past the
+end closes the popup and goes on after the anchor. `PopupOptions::tab_into` asks for
+the same in a custom popup.
+
+A tooltip also shows when its control gets focus from the keyboard, after the same
+delay, and hides on Escape or when the focus leaves.
+
 `on_key` says which keys a popup takes. It sees every key press while the popup is the
 topmost one, before any widget. Return `true` to take the key. With `KeepOwner` this
 lets a text field keep typing while the popup handles the arrows:

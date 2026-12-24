@@ -55,7 +55,9 @@ impl Settings {
             .gap(gap)
             .shift(shift)
             .focus(self.focus)
-            .dismiss(self.dismiss);
+            .dismiss(self.dismiss)
+            // With the focus kept on the anchor, Tab is how to get at what is in it.
+            .tab_into();
         if self.match_width {
             options = options.match_width();
         }

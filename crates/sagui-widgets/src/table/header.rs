@@ -37,7 +37,7 @@ pub(crate) fn divider_at(core: &Core, p: Point) -> Option<(usize, f64)> {
     let grip = core.look.grip();
     core.columns.placed.iter().rev().find_map(|placed| {
         let column = placed.column;
-        if core.specs[column].kind != Kind::Data {
+        if core.specs[column].kind != Kind::Data || !core.specs[column].resizable {
             return None;
         }
         let (x0, x1) = core.span(column)?;

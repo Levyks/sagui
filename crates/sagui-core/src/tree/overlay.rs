@@ -147,6 +147,7 @@ pub struct PopupOptions {
     modal: bool,
     fill_window: bool,
     press_through: bool,
+    tab_into: bool,
     on_close: Option<CloseHandler>,
     on_key: Option<KeyHandler>,
 }
@@ -165,6 +166,7 @@ impl Default for PopupOptions {
             modal: false,
             fill_window: false,
             press_through: false,
+            tab_into: false,
             on_close: None,
             on_key: None,
         }
@@ -211,6 +213,13 @@ macro_rules! option_setters {
         /// What closes it. Default: `Dismiss::Light`.
         pub fn dismiss(mut self, dismiss: Dismiss) -> Self {
             self.options_mut().dismiss = dismiss;
+            self
+        }
+        /// For a popup that keeps the focus on its anchor: Tab from the anchor goes
+        /// into the content, if something there takes the focus, Tab past its end
+        /// goes on after the anchor, and Shift+Tab goes back.
+        pub fn tab_into(mut self) -> Self {
+            self.options_mut().tab_into = true;
             self
         }
         /// Block everything behind the popup from the pointer, the keyboard and
@@ -460,7 +469,7 @@ impl Interaction<'_> {
             if parent
                 .widget
                 .as_ref()
-                .is_some_and(|widget| !widget.is_child_visible(index))
+                .is_some_and(|widget| widget.blocks_children() || !widget.is_child_visible(index))
             {
                 return false;
             }
@@ -1091,6 +1100,9 @@ impl UiTree {
 
     /// Tab: popups that do not keep focus close, then focus moves.
     pub(super) fn tab_focus(&mut self, back: bool) {
+        if self.tab_through_popup(back) {
+            return;
+        }
         while let Some(top) = self.top_popup() {
             let o = &self.overlays[top];
             let inside = self
@@ -1125,6 +1137,44 @@ impl UiTree {
         }
     }
 
+    /// Tab between the anchor and the content of a popup made with
+    /// [`PopupOptions::tab_into`], which stands right after its anchor.
+    fn tab_through_popup(&mut self, back: bool) -> bool {
+        let Some(top) = self.top_popup() else {
+            return false;
+        };
+        let o = &self.overlays[top];
+        let (Anchor::Node(anchor), Some(focused)) = (o.anchor, self.focused) else {
+            return false;
+        };
+        if !o.options.tab_into || o.options.focus != PopupFocus::KeepOwner {
+            return false;
+        }
+        let (node, handle) = (o.node, o.handle);
+        let stays = o.options.modal || o.options.dismiss == Dismiss::Manual;
+        let inside = self.focusable_in(Some(node));
+        let at_anchor = self.focusable_in(Some(anchor));
+        let (Some(&first), Some(&last), Some(&opener)) =
+            (inside.first(), inside.last(), at_anchor.last())
+        else {
+            return false;
+        };
+        if !back && focused == opener {
+            self.set_focus_inner(Some(first), true);
+        } else if back && focused == first {
+            self.set_focus_inner(Some(opener), true);
+        } else if !back && focused == last && !o.options.modal {
+            if !stays {
+                self.close_overlays(&[handle], CloseReason::Closed);
+            }
+            self.set_focus_inner(Some(opener), true);
+            self.focus_next();
+        } else {
+            return false;
+        }
+        true
+    }
+
     /// Moves focus to the next focusable widget in tree order (wrapping around).
     pub fn focus_next(&mut self) {
         self.step_focus(false);
@@ -1136,9 +1186,31 @@ impl UiTree {
     }
 
     fn step_focus(&mut self, back: bool) {
-        let order = self.focusable_nodes();
+        // From where something was removed, in the popup it was in if that stays.
+        let start = self.focus_start.take().filter(|_| self.focused.is_none());
+        let order = match &start {
+            Some(place) if self.overlays.iter().any(|o| o.node == place.root) => {
+                self.focusable_in(Some(place.root))
+            }
+            _ => self.focusable_nodes(),
+        };
         if order.is_empty() {
             return;
+        }
+        if let Some(place) = &start {
+            let side = |id: &NodeId| {
+                let other = self.place_of(*id)?;
+                (other.root == place.root).then(|| other.path >= place.path)
+            };
+            let next = if back {
+                order.iter().rev().find(|id| side(id) == Some(false))
+            } else {
+                order.iter().find(|id| side(id) == Some(true))
+            };
+            if let Some(&next) = next {
+                self.set_focus_inner(Some(next), true);
+                return;
+            }
         }
         let len = order.len();
         let next = match self
@@ -1208,11 +1280,36 @@ impl UiTree {
         if node.flags.contains(NodeFlags::FOCUSABLE) {
             out.push(id);
         }
+        let before = out.len();
         for (idx, &child) in node.children.iter().enumerate() {
             if node.widget.as_ref().is_none_or(|w| w.is_child_visible(idx)) {
                 self.collect_focusable(child, out);
             }
         }
+        if out.len() == before
+            && !node.flags.contains(NodeFlags::FOCUSABLE)
+            && node.widget.as_ref().is_some_and(|w| w.focus_to_scroll())
+        {
+            out.push(id);
+        }
+    }
+
+    /// Whether the node is one that can have the focus.
+    pub(super) fn takes_focus(&self, id: NodeId) -> bool {
+        let Some(node) = self.nodes.get(id) else {
+            return false;
+        };
+        if node.flags.contains(NodeFlags::FOCUSABLE) {
+            return true;
+        }
+        if !node.widget.as_ref().is_some_and(|w| w.focus_to_scroll()) {
+            return false;
+        }
+        let mut inside = Vec::new();
+        for &child in &node.children {
+            self.collect_focusable(child, &mut inside);
+        }
+        inside.is_empty()
     }
 
     /// Runs `f` with the context a widget at `id` gets. The caller passes the rest of

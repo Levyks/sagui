@@ -36,8 +36,32 @@ impl Configure {
         table.core.specs[column].kind == Kind::Data
     }
 
-    /// Puts `column` before the shown column at `place`, within its own pins.
+    /// The place nearest to `place` that `column` can reach: within its own
+    /// pins and without crossing a column that does not move.
+    fn reachable(table: &Inner, column: usize, place: usize) -> usize {
+        let core = &table.core;
+        let Some(from) = core.shown.iter().position(|&c| c == column) else {
+            return place;
+        };
+        let pin = core.specs[column].pin;
+        let wall = |&c: &usize| {
+            let spec = &core.specs[c];
+            spec.pin != pin || spec.kind != Kind::Data || !spec.movable
+        };
+        let low = core.shown[..from]
+            .iter()
+            .rposition(wall)
+            .map_or(0, |i| i + 1);
+        let high = core.shown[from + 1..]
+            .iter()
+            .position(wall)
+            .map_or(core.shown.len(), |i| from + 1 + i);
+        place.clamp(low, high)
+    }
+
+    /// Puts `column` before the shown column at `place`, as far as it can go.
     fn move_to(table: &mut Inner, column: usize, place: usize) {
+        let place = Self::reachable(table, column, place);
         let core = &table.core;
         let mut shown = core.shown.clone();
         let Some(from) = shown.iter().position(|&c| c == column) else {
@@ -45,11 +69,7 @@ impl Configure {
         };
         shown.remove(from);
         let place = if place > from { place - 1 } else { place };
-        let pin = core.specs[column].pin;
-        let same = |&c: &usize| core.specs[c].pin == pin && core.specs[c].kind == Kind::Data;
-        let first = shown.iter().position(same).unwrap_or(from);
-        let last = shown.iter().rposition(same).map_or(first, |i| i + 1);
-        shown.insert(place.clamp(first, last), column);
+        shown.insert(place, column);
         // Hidden columns keep their place next to their neighbours.
         let order = shown.iter().map(|&c| core.ids[c].clone()).collect();
         core.state.set_order(order);
@@ -79,6 +99,18 @@ impl Configure {
 }
 
 impl Plugin for Configure {
+    #[cfg(feature = "a11y")]
+    fn semantics(&self, table: &Inner, nodes: &mut Vec<sagui_core::tree::SemanticChild>) {
+        use crate::reorder::actions::{LEFT, RIGHT, offer};
+        for child in nodes {
+            let column = child.key.strip_prefix("h:").and_then(|c| c.parse().ok());
+            if column.is_some_and(|column| Self::movable(table, column)) {
+                offer(&mut child.node, LEFT, &table.core.words.move_left);
+                offer(&mut child.node, RIGHT, &table.core.words.move_right);
+            }
+        }
+    }
+
     fn sync(&mut self, table: &mut Inner) {
         let state = table.core.state;
         let hidden = state.hidden();
@@ -125,6 +157,7 @@ impl Plugin for Configure {
                 if header::divider_at(&table.core, pos).is_none()
                     && let Some(column) = header::column_at(&table.core, pos)
                     && Self::movable(table, column)
+                    && table.core.specs[column].movable
                 {
                     self.drag = Some((column, pos, false));
                 }
@@ -146,7 +179,8 @@ impl Plugin for Configure {
                 self.drag = Some((column, from, true));
                 // A drag is not a click.
                 table.core.pressed_header = None;
-                self.target = Some(Self::place_at(table, pos.x));
+                let place = Self::place_at(table, pos.x);
+                self.target = Some(Self::reachable(table, column, place));
                 cx.request_paint();
                 Some(Propagation::Stop)
             }
@@ -172,7 +206,7 @@ impl Plugin for Configure {
                 let at = table.core.shown.iter().position(|&c| c == column)?;
                 match key {
                     Key::Left | Key::Right if modifiers.intersects(Modifiers::CTRL) => {
-                        if Self::movable(table, column) {
+                        if Self::movable(table, column) && table.core.specs[column].movable {
                             let place = if key == Key::Left {
                                 at.saturating_sub(1)
                             } else {

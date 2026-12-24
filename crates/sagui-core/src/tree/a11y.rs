@@ -29,6 +29,15 @@ pub fn a11y_to_node_id(id: A11yId) -> NodeId {
     NodeId::from(KeyData::from_ffi(id.0))
 }
 
+/// What the ancestors of a node have to do with its semantics.
+#[derive(Default)]
+struct Outer {
+    /// Widgets with something to add, and whether one has been added to yet.
+    decorators: Vec<(NodeId, bool)>,
+    /// How many of them cover their children.
+    covered: usize,
+}
+
 /// Virtual child in logical coordinates. Keys are stable within their owner.
 pub struct SemanticChild {
     pub key: String,
@@ -104,15 +113,38 @@ impl UiTree {
         if floor.is_none()
             && let Some(root) = self.root
         {
-            self.collect_semantics(root, WINDOW_ROOT_ID, viewport, false, &mut nodes);
+            let mut outer = Outer::default();
+            self.collect_semantics(
+                root,
+                WINDOW_ROOT_ID,
+                viewport,
+                false,
+                &mut outer,
+                &mut nodes,
+            );
         }
         for overlay in &self.overlays[floor.unwrap_or(0)..] {
-            self.collect_semantics(overlay.node, WINDOW_ROOT_ID, viewport, true, &mut nodes);
+            let mut outer = Outer::default();
+            self.collect_semantics(
+                overlay.node,
+                WINDOW_ROOT_ID,
+                viewport,
+                true,
+                &mut outer,
+                &mut nodes,
+            );
         }
         if floor.is_some() {
             for &id in &self.raised {
                 if self.is_shown(id) {
-                    self.collect_semantics(id, WINDOW_ROOT_ID, viewport, false, &mut nodes);
+                    self.collect_semantics(
+                        id,
+                        WINDOW_ROOT_ID,
+                        viewport,
+                        false,
+                        &mut Outer::default(),
+                        &mut nodes,
+                    );
                 }
             }
         }
@@ -147,6 +179,7 @@ impl UiTree {
         parent: A11yId,
         clip: crate::geometry::Rect,
         popup_root: bool,
+        outer: &mut Outer,
         out: &mut Vec<SemanticNode>,
     ) {
         let Some(n) = self.nodes.get(id) else { return };
@@ -164,7 +197,7 @@ impl UiTree {
             semantic = Some(A11yNode::new(role.unwrap_or(Role::Group)));
         }
         let mut parent = parent;
-        let disabled = n.flags.contains(NodeFlags::DISABLED);
+        let disabled = n.flags.contains(NodeFlags::DISABLED) || outer.covered > 0;
         if let Some(mut node) = semantic {
             if let Some(label) = &n.props.accessible_label {
                 node.set_label(label.clone());
@@ -177,9 +210,18 @@ impl UiTree {
             {
                 node.set_description(text.clone());
             }
+            let takes_focus = self.takes_focus(id);
+            if takes_focus {
+                for (owner, used) in &mut outer.decorators {
+                    if let Some(w) = self.nodes.get(*owner).and_then(|n| n.widget.as_ref()) {
+                        w.decorate_content(&mut node, !*used);
+                        *used = true;
+                    }
+                }
+            }
             if disabled {
                 node.set_disabled();
-            } else if n.flags.contains(NodeFlags::FOCUSABLE) {
+            } else if takes_focus {
                 node.add_action(Action::Focus);
             }
             let opened = self
@@ -231,6 +273,12 @@ impl UiTree {
             return;
         }
         let virtual_end = out.len();
+        let decorates = w.decorates_content();
+        if decorates {
+            outer.decorators.push((id, false));
+        }
+        let covers = usize::from(w.blocks_children());
+        outer.covered += covers;
         for (i, &child) in n.children.iter().enumerate() {
             if !w.is_child_visible(i) {
                 continue;
@@ -250,8 +298,13 @@ impl UiTree {
                 parent,
                 child_clip.map_or(clip, |r| clip.intersect(r)),
                 false,
+                outer,
                 out,
             );
+        }
+        outer.covered -= covers;
+        if decorates {
+            outer.decorators.pop();
         }
     }
 
@@ -344,6 +397,20 @@ impl UiTree {
         }
         if req.action == Action::Focus {
             self.set_focus(Some(id));
+            // A virtual child is also told which of them it is.
+            if target.key.is_none() {
+                self.process_reactive_updates();
+                return;
+            }
+        }
+        // The same way as from the menu key, so that whatever holds the menu gets it.
+        if req.action == Action::ShowContextMenu {
+            self.set_focus(Some(id));
+            let key = crate::event::Event::KeyDown {
+                key: crate::event::Key::ContextMenu,
+                modifiers: crate::event::Modifiers::empty(),
+            };
+            self.bubble_event(id, &key);
             self.process_reactive_updates();
             return;
         }
@@ -361,7 +428,12 @@ impl UiTree {
         let ((), requested_layout, requested_paint, pending_actions) =
             self.call_with_cx(id, |cx| {
                 if let Some(key) = target.key {
-                    widget.on_child_action(cx, &key, req.action);
+                    match (req.action, &req.data) {
+                        (Action::CustomAction, Some(accesskit::ActionData::CustomAction(id))) => {
+                            widget.on_child_custom_action(cx, &key, *id);
+                        }
+                        _ => widget.on_child_action(cx, &key, req.action),
+                    }
                 } else {
                     widget.on_accessibility_action(cx, req, bounds, flags);
                 }

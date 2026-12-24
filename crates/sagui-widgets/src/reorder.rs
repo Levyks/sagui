@@ -154,6 +154,10 @@ pub(crate) struct MoveWords {
     unnamed: String,
     into: String,
     many_into: String,
+    #[cfg(feature = "a11y")]
+    steps: [String; 4],
+    #[cfg(feature = "a11y")]
+    sideways: [String; 2],
 }
 
 impl MoveWords {
@@ -167,6 +171,43 @@ impl MoveWords {
         self.many_into = localization
             .message(Message::ReorderMovedManyInto)
             .to_owned();
+        #[cfg(feature = "a11y")]
+        {
+            self.steps = [
+                Message::MoveUp,
+                Message::MoveDown,
+                Message::MoveOut,
+                Message::MoveIntoAbove,
+            ]
+            .map(|message| localization.message(message).to_owned());
+            self.sideways = [Message::MoveLeft, Message::MoveRight]
+                .map(|message| localization.message(message).to_owned());
+        }
+    }
+
+    /// Offers one place back or on for a tab header.
+    #[cfg(feature = "a11y")]
+    pub(crate) fn offer_tab(&self, node: &mut sagui_core::accesskit::Node, vertical: bool) {
+        let (ids, names) = if vertical {
+            ([actions::UP, actions::DOWN], &self.steps[..2])
+        } else {
+            ([actions::LEFT, actions::RIGHT], &self.sideways[..])
+        };
+        for (id, name) in ids.into_iter().zip(names) {
+            actions::offer(node, id, name);
+        }
+    }
+
+    /// Offers the moves of Alt and the arrows as custom actions on a row. With
+    /// `levels`, those of a tree too.
+    #[cfg(feature = "a11y")]
+    pub(crate) fn offer(&self, node: &mut sagui_core::accesskit::Node, levels: bool) {
+        let ids = [actions::UP, actions::DOWN, actions::OUT, actions::INTO];
+        for (id, name) in ids.into_iter().zip(&self.steps) {
+            if levels || id <= actions::DOWN {
+                actions::offer(node, id, name);
+            }
+        }
     }
 
     /// For a move into another item, in a tree.
@@ -326,5 +367,49 @@ mod tests {
             words.moved("Report", 3, 1, 5),
             "Moved 3 items to position 1 of 5"
         );
+    }
+}
+
+/// The custom accessibility actions that controls offer for what otherwise
+/// takes a drag or a key chord.
+#[cfg(feature = "a11y")]
+pub(crate) mod actions {
+    use sagui_core::accesskit::{Action, CustomAction, Node};
+    use sagui_core::event::{Event, Key, Modifiers};
+
+    pub(crate) const UP: i32 = 1;
+    pub(crate) const DOWN: i32 = 2;
+    pub(crate) const OUT: i32 = 3;
+    pub(crate) const INTO: i32 = 4;
+    pub(crate) const LEFT: i32 = 5;
+    pub(crate) const RIGHT: i32 = 6;
+    pub(crate) const WIDEN: i32 = 7;
+    pub(crate) const NARROW: i32 = 8;
+    pub(crate) const CLOSE: i32 = 9;
+
+    pub(crate) fn offer(node: &mut Node, id: i32, name: &str) {
+        let mut all = node.custom_actions().to_vec();
+        all.push(CustomAction {
+            id,
+            description: name.into(),
+        });
+        node.set_custom_actions(all);
+        node.add_action(Action::CustomAction);
+    }
+
+    /// The chord that does the same, for rows and column headers.
+    pub(crate) fn key(id: i32) -> Option<Event> {
+        let (key, modifiers) = match id {
+            UP => (Key::Up, Modifiers::ALT),
+            DOWN => (Key::Down, Modifiers::ALT),
+            OUT => (Key::Left, Modifiers::ALT),
+            INTO => (Key::Right, Modifiers::ALT),
+            LEFT => (Key::Left, Modifiers::CTRL),
+            RIGHT => (Key::Right, Modifiers::CTRL),
+            WIDEN => (Key::Right, Modifiers::SHIFT),
+            NARROW => (Key::Left, Modifiers::SHIFT),
+            _ => return None,
+        };
+        Some(Event::KeyDown { key, modifiers })
     }
 }

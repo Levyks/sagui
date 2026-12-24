@@ -55,6 +55,11 @@ pub(crate) fn children(table: &Inner) -> Vec<SemanticChild> {
         if spec.kind != Kind::Expander && spec.sortable != Some(false) || spec.kind == Kind::Check {
             node.add_action(Action::Click);
         }
+        if spec.kind == Kind::Data {
+            use crate::reorder::actions::{NARROW, WIDEN, offer};
+            offer(&mut node, WIDEN, &core.words.widen);
+            offer(&mut node, NARROW, &core.words.narrow);
+        }
         let bounds = header::cell(core, column).unwrap_or(Rect::ZERO);
         let mut child = SemanticChild::new(format!("h:{column}"), bounds, node);
         child.current = core.header_cursor == Some(column);

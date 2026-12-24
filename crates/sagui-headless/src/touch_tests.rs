@@ -4,7 +4,7 @@ use super::*;
 use TouchPhase::{Cancelled, Ended, Moved, Started};
 use sagui_core::reactive::RwSignal;
 use sagui_widgets::{
-    button, hsplitter, label, list_box, numeric_up_down, scroll_viewer, slider, vstack,
+    button, hsplitter, label, list, numeric_up_down, scroll_viewer, slider, vstack,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -144,9 +144,10 @@ fn content_follows_the_finger_exactly_and_nothing_is_clicked() {
 
 #[test]
 fn list_rows_follow_the_finger_and_are_not_selected_by_panning() {
-    let selected = RwSignal::new(None);
+    let selected = RwSignal::new(None::<String>);
     let items = RwSignal::new((0..100).map(|i| format!("row {i}")).collect::<Vec<_>>());
-    let mut app = TestHarness::new(list_box(selected, items)).with_size(200.0, 200.0);
+    let mut app = TestHarness::new(list(items, |s| s.clone()).label(|s| s).selected(selected))
+        .with_size(200.0, 200.0);
     let y = y_of(&app, "row 4");
     swipe(&mut app, p(50.0, 150.0), -50.0);
     assert!((y_of(&app, "row 4") - (y - 50.0)).abs() < 0.01);
@@ -155,7 +156,7 @@ fn list_rows_follow_the_finger_and_are_not_selected_by_panning() {
 
     let pos = p(50.0, y_of(&app, "row 4") + 5.0);
     app.tap_at(pos);
-    assert_eq!(selected.get(), Some(4));
+    assert_eq!(selected.get().as_deref(), Some("row 4"));
 }
 
 #[test]

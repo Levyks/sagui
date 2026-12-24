@@ -1,10 +1,10 @@
 # Moving from the index controls to 0.5
 
-`combo_box`, `list_box`, `grid_view` and `tree_view` are replaced by `select`, `list`, `table` and `tree`. The new controls share one idea: your items stay yours, each has a key, and selections are keys rather than positions. Sources are signals or memos of a `Vec`, or a `remote` loader. A fixed list of strings becomes `signal(vec![…])`.
+0.5 removes `combo_box`, `list_box`, `grid_view` and `tree_view`, replaced by `select`, `list`, `table` and `tree`. The new controls share one idea: your items stay yours, each has a key, and selections are keys rather than positions. Sources are signals or memos of a `Vec`, or a `remote` loader. A fixed list of strings becomes `signal(vec![…])`.
 
 Keys must be unique. If labels repeat, give each item an id: `labels.into_iter().enumerate()` and use `.0` as the key.
 
-The code here is compiled and run by `crates/sagui/tests/migration_05.rs`. Rows marked **open** have no equivalent yet.
+The code here is compiled and run by `crates/sagui/tests/migration_05.rs`. The few things that work differently are listed [at the end](#what-is-not-the-same).
 
 ## `combo_box` to `select`
 
@@ -18,15 +18,6 @@ The code here is compiled and run by `crates/sagui/tests/migration_05.rs`. Rows 
 | `.item_formatter(\|index, label\| …)` | `.format_label(\|item\| …)`; put a position in the item if the text needs it |
 
 ```rust
-// 0.4
-fn before(chosen: Signal<usize>) -> impl View {
-    combo_box(chosen, names())
-        .item_formatter(|_, name| format!("Fruit: {name}"))
-        .editable(true)
-        .width(220)
-}
-
-// 0.5
 fn after(chosen: Signal<Option<u32>>) -> impl View {
     select(fruits(), |f| f.id)
         .label(|f| &f.name)
@@ -48,19 +39,11 @@ fn after(chosen: Signal<Option<u32>>) -> impl View {
 | `ItemsSelectionMode::None` | bind neither `.selected` nor `.selected_many` |
 | `ItemsSelectionMode::Single` | `.selected(…)` |
 | `ItemsSelectionMode::Extended` | `.selected_many(…)`: Ctrl toggles, Shift takes a range |
-| `ItemsSelectionMode::Multiple` (a click toggles) | **open**: `.selected_many(…)` needs Ctrl or Space, so touch cannot add a second row |
+| `ItemsSelectionMode::Multiple` (a click toggles) | `.selected_many(…)` with `.checkboxes()`: a click, tap or Space ticks a row, Shift takes a range |
 | `.multi_selection(SelectionSet)` | `.selected_many(HashSet)` or `.selected_many(Vec)`; `.selected(…)` beside it follows the last chosen key, the old `primary` |
 | `.row_painter(\|cx, index, label, rect, selected, hovered\| …)` | `.item(\|row\| …)` with any view, such as `custom_paint`. The list paints selection and hover behind it. The view is not told about hover; for selection, read your own signal. |
 
 ```rust
-// 0.4
-fn before(chosen: Signal<Option<usize>>) -> impl View {
-    list_box(chosen, signal(names()))
-        .row_heights(|index, _| if index == 1 { 48.0 } else { 28.0 })
-        .size(240, 200)
-}
-
-// 0.5
 fn after(chosen: Signal<Option<u32>>) -> impl View {
     list(fruits(), |f| f.id)
         .label(|f| &f.name)
@@ -73,38 +56,19 @@ fn after(chosen: Signal<Option<u32>>) -> impl View {
 Several rows:
 
 ```rust
-// 0.4
-fn multi_before(chosen: Signal<SelectionSet>) -> impl View {
-    list_box(signal(None), signal(names())).multi_selection(chosen)
-}
-
-// 0.5
 fn multi_after(chosen: Signal<HashSet<u32>>) -> impl View {
     list(fruits(), |f| f.id)
         .label(|f| &f.name)
         .selected_many(chosen)
+        .checkboxes()
 }
 ```
+
+Without `.checkboxes()` the list selects as `Extended` did.
 
 Own painting:
 
 ```rust
-// 0.4
-fn painted_before() -> impl View {
-    list_box(signal(None), signal(names())).row_painter(
-        |cx: &mut PaintCx<'_>, index, text, row, _selected, _hovered| {
-            let color = cx.theme().colors.accent;
-            cx.draw_text(
-                format!("{}. {text}", index + 1),
-                Point::new(row.x0 + 8.0, row.y0 + 6.0),
-                14.0,
-                color,
-            );
-        },
-    )
-}
-
-// 0.5
 /// The list paints selection and hover; the view paints the rest.
 fn painted_after() -> impl View {
     list(fruits(), |f| f.id).label(|f| &f.name).item(|row| {
@@ -130,8 +94,8 @@ fn painted_after() -> impl View {
 | `.key(k)`, `.stable_key()` | `.id(k)`; the id is the one you gave, else the title |
 | `.data_index(i)` | the column's closure reads the field it wants |
 | `title`, `width`, `min_width` fields | the constructor, `.width(…)`, `.min_width(…)` |
-| `.enabled(false)` | `.sortable(false)` stops sorting; equal `.width`, `.min_width` and `.max_width` stop resizing. **Open**: one column cannot be kept from moving, and none of this is reactive. |
-| reactive `columns` | titles may be reactive, `TableState::set_hidden` shows and hides. To add or remove columns, rebuild with `dyn_view` (below); the scroll position starts over. |
+| `.enabled(false)` | `.sortable(false)`, `.resizable(false)`, `.movable(false)`. They are set when the table is built. A column that does not move cannot be dragged across either. |
+| reactive `columns` | titles may be reactive, `TableState::set_hidden` shows and hides. To add or remove columns, rebuild with `dyn_view` (below). |
 | `.row_key(\|row\| …)` | the `key` argument. The old default was the first cell: `\|row\| row[0].clone()` |
 | `.size(w, h)` | `.size(w, h)` |
 | `.selection_mode(…)`, `.multi_selection(…)` | `.selected(…)`, `.selected_many(…)`; add `Column::check()` to tick rows without Ctrl, which is `Multiple` |
@@ -142,36 +106,6 @@ fn painted_after() -> impl View {
 | striped rows | `.row_lines()` draws lines between rows; there are no stripes |
 
 ```rust
-// 0.4
-fn before(chosen: Signal<Option<usize>>) -> impl View {
-    grid_view(
-        vec![
-            GridColumn::new("Name", 140.0).key("name"),
-            GridColumn::new("Count", 90.0).key("count"),
-        ],
-        signal(rows()),
-        chosen,
-    )
-    .row_key(|row| row[0].clone())
-    .reorderable_columns(true)
-    .cell_painter(|cx, _row, column, text, cell, _selected| {
-        let colors = cx.theme().colors;
-        let color = if column == 1 {
-            colors.accent
-        } else {
-            colors.text
-        };
-        cx.draw_text(
-            text.to_owned(),
-            Point::new(cell.x0 + 8.0, cell.y0 + 5.0),
-            13.0,
-            color,
-        );
-    })
-    .size(320, 200)
-}
-
-// 0.5
 fn after(chosen: Signal<Option<String>>) -> impl View {
     table(signal(rows()), |row| row[0].clone())
         .columns([
@@ -203,10 +137,19 @@ fn after(chosen: Signal<Option<String>>) -> impl View {
 Changing the set of columns:
 
 ```rust
-// 0.5
 /// Columns are fixed when a table is built. To change the set, build the
-/// table again; what must survive lives in the state and the selection.
-fn changing_columns(headers: Signal<Vec<String>>, state: TableState) -> impl View {
+/// table again. The state keeps sort, widths and order, the scroll handle
+/// keeps the position, and the selection is your own signal.
+fn changing_columns(
+    headers: Signal<Vec<String>>,
+    state: TableState,
+    scroll: ScrollHandle,
+) -> impl View {
+    let rows = signal(
+        (0..100)
+            .map(|n| vec![format!("row {n:02}"), n.to_string()])
+            .collect::<Vec<_>>(),
+    );
     dyn_view(
         move || headers.get(),
         move |headers| {
@@ -214,9 +157,10 @@ fn changing_columns(headers: Signal<Vec<String>>, state: TableState) -> impl Vie
                 Column::computed(title.clone(), move |row: &Vec<String>| row[at].clone())
                     .id(title.clone())
             });
-            table(signal(rows()), |row| row[0].clone())
+            table(rows, |row| row[0].clone())
                 .columns(columns)
                 .state(state)
+                .scroll_handle(scroll)
                 .size(320, 200)
         },
     )
@@ -244,26 +188,6 @@ See [tree.md](tree.md) for checkboxes, filtering and icons.
 | `.node_painter(\|cx, id, label, depth, rect, selected\| …)` | `.row(\|row: TreeRow<K>\| …)` replaces the label and gets depth and selection; `.trailing(…)` adds to the end. The tree keeps drawing indent, chevron and background. |
 
 ```rust
-// 0.4
-fn before(chosen: Signal<Option<String>>) -> impl View {
-    let roots = signal(vec![
-        TreeNode::group("src", "src", vec![TreeNode::leaf("main", "main.rs")]).expanded(true),
-    ]);
-    tree_view(chosen, roots)
-        .node_painter(|cx, _id, label, depth, row, _selected| {
-            let color = cx.theme().colors.text;
-            let x = row.x0 + 8.0 + depth as f64 * 18.0;
-            cx.draw_text(
-                format!("[{label}]"),
-                Point::new(x, row.y0 + 5.0),
-                13.0,
-                color,
-            );
-        })
-        .size(260, 200)
-}
-
-// 0.5
 fn after(
     chosen: Signal<Option<&'static str>>,
     open: Signal<HashSet<&'static str>>,
@@ -281,7 +205,6 @@ fn after(
 Lazy branches:
 
 ```rust
-// 0.5
 /// `on_expand`: answer at once. `on_expand_async`: keep the [`TreeLoad`] and
 /// complete it later, or use `load_children` to answer from a thread.
 fn lazy() -> impl View {
@@ -300,3 +223,11 @@ fn lazy() -> impl View {
 ## Shared types
 
 `ItemsSelectionMode`, `SelectionSet` and `ItemsView` served only the old controls. A selection is now a signal you own: `Option<K>`, `Vec<K>` or `HashSet<K>`, and `ItemsView` is the signal itself. `items_control`, `for_each` and `tab_control` are not data controls and stay.
+
+## What is not the same
+
+- **Painters.** `row_painter`, `cell_painter` and `node_painter` were given the text, rectangle and state of each row. The new controls take views; `custom_paint` draws your own. Such a view is not told about hover, and a list or table view is not told about selection: the control paints both behind it.
+- **Stale loads.** `TreeLoadCompletion::generation` and `is_current` have no equivalent. `TreeLoad::complete` returns `false` for a stale answer, but you cannot ask before doing the work.
+- **Editable combo box.** `.editable(true)` chose an item whose name was typed in full when the field lost focus. `select(…).search()` chooses only on Enter or a click.
+- **`sagui_widgets::metrics`.** Its `CONTROL_FONT_SIZE` and `CONTROL_PADDING_Y` served the old controls. Take sizes from the theme: `theme.metrics.control_height` and `theme.typography`.
+- **Tabs.** `tab_control` is not a data control and is unchanged.

@@ -52,6 +52,8 @@ pub(crate) struct Spec {
     pub hidden: bool,
     /// `None`: sortable if there is something to sort by.
     pub sortable: Option<bool>,
+    pub movable: bool,
+    pub resizable: bool,
     pub wrap: bool,
 }
 
@@ -196,6 +198,8 @@ impl<T: 'static> Column<T> {
                 pin: None,
                 hidden: false,
                 sortable: None,
+                movable: true,
+                resizable: true,
                 wrap: false,
             },
             data: Data {
@@ -414,6 +418,22 @@ impl<T: 'static> Column<T> {
     /// column may turn it on there.
     pub fn sortable(mut self, sortable: bool) -> Self {
         self.spec.sortable = Some(sortable);
+        self
+    }
+
+    /// With `false`, the column keeps its place under
+    /// [`configurable_columns`](crate::Table::configurable_columns): the user
+    /// cannot drag it, and no other column can be dragged across it. The order
+    /// set through [`TableState`](crate::TableState) still applies.
+    pub fn movable(mut self, movable: bool) -> Self {
+        self.spec.movable = movable;
+        self
+    }
+
+    /// With `false`, the user cannot change the width: the divider does not
+    /// drag and a double click on it does nothing.
+    pub fn resizable(mut self, resizable: bool) -> Self {
+        self.spec.resizable = resizable;
         self
     }
 
