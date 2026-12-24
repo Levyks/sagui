@@ -83,7 +83,12 @@ pub(crate) fn children(table: &Inner) -> Vec<SemanticChild> {
             }
         }
     }
-    for (column, total) in core.footers.iter().enumerate() {
+    let footers = if core.rows > 0 {
+        &core.footers[..]
+    } else {
+        &[]
+    };
+    for (column, total) in footers.iter().enumerate() {
         if let (Some((text, _)), Some((x0, x1))) = (total, core.span(column)) {
             let mut node = Node::new(Role::Label);
             node.set_value(text.clone());
@@ -98,16 +103,6 @@ pub(crate) fn children(table: &Inner) -> Vec<SemanticChild> {
     };
     if let Some((_, text)) = table.slot_text() {
         status("empty", text, core.body);
-    }
-    if let (Some(strip), Some(message)) = (core.failure_strip(), core.failure()) {
-        status("failed", message, strip);
-    }
-    if core.failure().is_some() && table.slot_text().is_some() || core.failure_strip().is_some() {
-        let mut node = Node::new(Role::Button);
-        node.set_label(core.words.retry.clone());
-        node.add_action(Action::Click);
-        let bounds = core.failure_strip().unwrap_or(core.body);
-        nodes.push(SemanticChild::new("retry", bounds, node));
     }
     nodes
 }
@@ -187,9 +182,6 @@ pub(crate) fn action(widget: &mut TableWidget, cx: &mut Cx<'_>, key: &str, actio
     }
     let table = &mut widget.inner;
     cx.request_layout();
-    if key == "retry" {
-        return table.core.state.retry();
-    }
     let Some((kind, rest)) = key.split_once(':') else {
         return;
     };

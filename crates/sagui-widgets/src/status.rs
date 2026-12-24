@@ -251,7 +251,7 @@ impl StatusArea {
     }
 }
 
-fn default_failed(message: String, retry: Retry, gap: f64) -> AnyView {
+pub(crate) fn default_failed(message: String, retry: Retry, gap: f64) -> AnyView {
     crate::vstack((
         crate::label(message),
         crate::localized_button(Message::Retry).on_click(move || retry()),

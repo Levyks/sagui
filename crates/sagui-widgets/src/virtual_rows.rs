@@ -539,6 +539,14 @@ impl VirtualRows {
         ids
     }
 
+    /// The item whose view `node` is.
+    #[cfg(feature = "a11y")]
+    pub fn id_of(&self, node: NodeId) -> Option<u64> {
+        self.mounted
+            .iter()
+            .find_map(|(&id, slot)| (slot.node == node).then_some(id))
+    }
+
     fn view_constraints(&self, cell: Rect) -> BoxConstraints {
         let cross_padding = 2. * self.padding;
         let (width, height) = (cell.width(), cell.height());

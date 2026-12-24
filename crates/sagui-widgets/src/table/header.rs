@@ -217,7 +217,12 @@ fn title(
         return;
     };
     let sorted = core.sorted(column);
-    let icon = if sorted.is_some() { look.icon } else { 0. };
+    let gap = f64::from(theme.metrics.gap_label);
+    let icon = if sorted.is_some() {
+        look.icon + gap
+    } else {
+        0.
+    };
     // The mark goes on the side away from the edge the column lines up with.
     let leading = spec.align == Alignment::End;
     let x = if leading {
@@ -241,9 +246,9 @@ fn title(
     );
     if let Some((order, descending)) = sorted {
         let at = if leading {
-            x - look.icon * 0.5
+            x - gap - look.icon * 0.5
         } else {
-            x + width + look.icon * 0.5
+            x + width + gap + look.icon * 0.5
         };
         chevron(
             cx,

@@ -81,7 +81,7 @@ pub struct Table<T: 'static, K: 'static> {
 /// to the data. The source keeps its order: sorting and filtering only change
 /// what is shown.
 ///
-/// Without `.selected`, `.multi_selection` or `.selection`, one row can still be
+/// Without `.selected`, `.selected_many` or `.selection`, one row can still be
 /// highlighted. A key that leaves a local source leaves the selection; a
 /// filtered out one stays.
 ///
@@ -156,7 +156,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
         self
     }
 
-    /// The selected key. Next to `.multi_selection`, the key last addressed.
+    /// The selected key. Next to `.selected_many`, the key last addressed.
     pub fn selected(mut self, value: impl Bind<Option<K>>) -> Self {
         self.single = Some(value.bind());
         self
@@ -164,14 +164,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
 
     /// Any number of rows. Ctrl toggles one, Shift takes a range in the order
     /// shown.
-    pub fn multi_selection(mut self, value: impl Bind<HashSet<K>>) -> Self {
+    pub fn selected_many(mut self, value: impl Bind<HashSet<K>>) -> Self {
         self.multi = Some(value.bind());
         self
     }
 
-    /// Like `.multi_selection`, but "select all" on a remote source also means
+    /// Like `.selected_many`, but "select all" on a remote source also means
     /// the rows that are not loaded. Replaces `.selected` and
-    /// `.multi_selection`.
+    /// `.selected_many`.
     pub fn selection(mut self, value: impl Bind<TableSelection<K>>) -> Self {
         let value = value.bind();
         self.matching = Some(Box::new(move || {
@@ -303,11 +303,11 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// Shown when a remote source failed before giving rows. Gets the message
     /// and a function that asks again. A later page that fails is reported in
     /// a strip over the last rows.
-    pub fn error<V: View + 'static>(
+    pub fn failed<V: View + 'static>(
         mut self,
         view: impl Fn(String, Rc<dyn Fn()>) -> V + 'static,
     ) -> Self {
-        self.slots.error = Some(Rc::new(move |message, retry| view(message, retry).boxed()));
+        self.slots.failed = Some(Rc::new(move |message, retry| view(message, retry).boxed()));
         self
     }
 }
@@ -387,9 +387,9 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
                 None => (None, None),
             };
             model.row_menu = row_menu;
-            let decimal = model.decimal.clone();
+            let marks = model.marks.clone();
             if tree.language_tag().is_some() {
-                decimal.set(tree.localization().formats().decimal_separator);
+                marks.set(column::Marks::of(tree.localization()));
             }
 
             let columns = specs.len();
@@ -424,7 +424,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
                 has_footer,
                 footers: Vec::new(),
                 group_footers: Vec::new(),
-                slot_widths: (0., 0.),
+                slot_width: 0.,
                 cursor: None,
                 column: 0,
                 header_cursor: None,
@@ -437,6 +437,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
                 bounds: Rect::ZERO,
                 header: Rect::ZERO,
                 body: Rect::ZERO,
+                strip: Rect::ZERO,
+                marks,
                 footer: Rect::ZERO,
             };
             core.saved = sagui_core::reactive::untracked(|| state.saved.with(|s| s.0.clone()));

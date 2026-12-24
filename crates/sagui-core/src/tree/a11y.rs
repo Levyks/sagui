@@ -193,6 +193,7 @@ impl UiTree {
             });
             parent = own;
         }
+        let virtual_start = out.len();
         for mut child in w.semantic_children(n.bounds) {
             if disabled {
                 child.node.set_disabled();
@@ -214,6 +215,7 @@ impl UiTree {
         if w.semantic_leaf() {
             return;
         }
+        let virtual_end = out.len();
         for (i, &child) in n.children.iter().enumerate() {
             if !w.is_child_visible(i) {
                 continue;
@@ -222,6 +224,12 @@ impl UiTree {
                 .child_clip(n.bounds, i)
                 .map(|c| c.rect)
                 .or(n.props.cached_clip_to_bounds.then_some(n.bounds));
+            // Only under a virtual node that exists now.
+            let parent = w
+                .semantic_parent(child)
+                .map(|key| virtual_id(id, &key))
+                .filter(|v| out[virtual_start..virtual_end].iter().any(|n| n.id == *v))
+                .unwrap_or(parent);
             self.collect_semantics(
                 child,
                 parent,

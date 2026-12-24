@@ -926,6 +926,11 @@ impl Widget for ListPane {
     }
 
     #[cfg(feature = "a11y")]
+    fn semantic_parent(&self, child: NodeId) -> Option<String> {
+        self.rows.id_of(child).map(|id| format!("row:{id}"))
+    }
+
+    #[cfg(feature = "a11y")]
     fn on_child_action(
         &mut self,
         cx: &mut Cx<'_>,
