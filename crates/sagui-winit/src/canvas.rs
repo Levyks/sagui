@@ -3,7 +3,7 @@
 //! `softbuffer` would convert every pixel to `0RGB` and back, through copies of
 //! the whole frame. The renderer already has the bytes that a canvas takes.
 
-use sagui_core::geometry::Rect;
+use sagui_core::{geometry::Rect, render::FrameError};
 use sagui_sw::tiny_skia::Pixmap;
 use wasm_bindgen::{Clamped, JsCast};
 use web_sys::{CanvasRenderingContext2d, ContextAttributes2d, HtmlCanvasElement, ImageData};
@@ -35,19 +35,16 @@ impl CanvasSurface {
     }
 
     /// Shows the frame, or only `damage`, which is in physical pixels.
-    pub(crate) fn present(&self, frame: &Pixmap, damage: Option<Rect>) {
-        // Borrows the frame straight from WebAssembly memory, without a copy.
-        let Ok(image) = ImageData::new_with_u8_clamped_array(Clamped(frame.data()), frame.width())
-        else {
-            return;
-        };
+    pub(crate) fn present(&self, frame: &Pixmap, damage: Option<Rect>) -> Result<(), FrameError> {
+        // Borrow the frame straight from WebAssembly memory.
+        let image = ImageData::new_with_u8_clamped_array(Clamped(frame.data()), frame.width())
+            .map_err(|_| FrameError::Failed("canvas image allocation"))?;
         let full = Rect::new(0.0, 0.0, frame.width().into(), frame.height().into());
         let area = damage.map_or(full, |damage| damage.expand().intersect(full));
         if area.width() <= 0.0 || area.height() <= 0.0 {
-            return;
+            return Ok(());
         }
-        let _ = self
-            .context
+        self.context
             .put_image_data_with_dirty_x_and_dirty_y_and_dirty_width_and_dirty_height(
                 &image,
                 0.0,
@@ -56,6 +53,7 @@ impl CanvasSurface {
                 area.y0,
                 area.width(),
                 area.height(),
-            );
+            )
+            .map_err(|_| FrameError::Retry("canvas presentation"))
     }
 }

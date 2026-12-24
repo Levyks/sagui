@@ -9,7 +9,7 @@ mod win32 {
     use rustc_hash::FxHashMap;
     use sagui_core::color::Color;
     use sagui_core::geometry::{Rect, Size};
-    use sagui_core::render::{RenderCommand, RenderList, Renderer, TextMeasurer};
+    use sagui_core::render::{FrameError, RenderCommand, RenderList, Renderer, TextMeasurer};
     use sagui_core::style::{FontFamily, FontSpec, FontWeight};
     use std::cell::RefCell;
     use windows::Foundation::Numerics::Vector2 as D2D_POINT_2F;
@@ -22,9 +22,9 @@ mod win32 {
         D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
         D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_CLIP,
         D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES,
-        D2D1_PRESENT_OPTIONS_IMMEDIATELY, D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES,
-        D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE,
-        D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1SolidColorBrush,
+        D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE, D2D1CreateFactory, ID2D1Factory,
+        ID2D1HwndRenderTarget, ID2D1SolidColorBrush,
     };
     use windows::Win32::Graphics::DirectWrite::{
         DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
@@ -210,8 +210,7 @@ mod win32 {
         width: u32,
         height: u32,
         dpi_scale: f64,
-        no_vsync: bool,
-        dirty_clipped: bool,
+        failure: Option<FrameError>,
     }
 
     impl D2dRenderer {
@@ -240,7 +239,6 @@ mod win32 {
                     .map_err(|e| format!("D2D1CreateFactory failed: {e}"))?;
             let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }
                 .map_err(|e| format!("DWriteCreateFactory failed: {e}"))?;
-            let no_vsync = std::env::var_os("BENCH_STRESS").as_deref() == Some("1".as_ref());
 
             let mut renderer = Self {
                 factory,
@@ -254,8 +252,7 @@ mod win32 {
                 width: width.max(1),
                 height: height.max(1),
                 dpi_scale: 1.0,
-                no_vsync,
-                dirty_clipped: false,
+                failure: None,
             };
             renderer.ensure_target()?;
             Ok(renderer)
@@ -266,6 +263,12 @@ mod win32 {
                 self.language_tag = language_tag.to_owned();
                 self.formats.clear();
             }
+        }
+
+        #[cfg(test)]
+        pub(super) fn release_for_test(&mut self) {
+            self.brush = None;
+            self.rt = None;
         }
 
         fn ensure_target(&mut self) -> Result<(), String> {
@@ -288,11 +291,7 @@ mod win32 {
                     width: self.width.max(1),
                     height: self.height.max(1),
                 },
-                presentOptions: if self.no_vsync {
-                    D2D1_PRESENT_OPTIONS_IMMEDIATELY
-                } else {
-                    D2D1_PRESENT_OPTIONS_NONE
-                },
+                presentOptions: D2D1_PRESENT_OPTIONS_NONE,
             };
             let rt = unsafe { self.factory.CreateHwndRenderTarget(&rt_props, &hwnd_props) }
                 .map_err(|e| format!("CreateHwndRenderTarget failed: {e}"))?;
@@ -339,39 +338,39 @@ mod win32 {
             height: u32,
             dpi_scale: f64,
             clear: Color,
-            dirty: Option<Rect>,
+            _dirty: Option<Rect>,
         ) {
-            let w = width.max(1);
-            let h = height.max(1);
+            let (w, h) = (width.max(1), height.max(1));
             self.dpi_scale = dpi_scale.max(0.5);
-            self.dirty_clipped = false;
-
-            let was_none = self.rt.is_none();
-            if self.ensure_target().is_err() {
-                return;
-            }
-            let Some(rt) = &self.rt else {
-                return;
-            };
-            let resized = was_none || self.width != w || self.height != h;
-            if self.width != w || self.height != h {
+            self.failure = None;
+            if (self.width, self.height) != (w, h) {
+                if let Some(rt) = &self.rt
+                    && unsafe {
+                        rt.Resize(&D2D_SIZE_U {
+                            width: w,
+                            height: h,
+                        })
+                    }
+                    .is_err()
+                {
+                    // Never draw a resized scene into the old, unusable target.
+                    self.brush = None;
+                    self.rt = None;
+                }
                 self.width = w;
                 self.height = h;
-                let _ = unsafe {
-                    rt.Resize(&D2D_SIZE_U {
-                        width: w,
-                        height: h,
-                    })
-                };
             }
-            let dpi = 96.0 * self.dpi_scale as f32;
+            if self.ensure_target().is_err() {
+                self.failure = Some(FrameError::Retry("Direct2D target recreation"));
+                return;
+            }
+            let rt = self.rt.as_ref().unwrap();
+            let dpi = 96. * self.dpi_scale as f32;
             unsafe {
                 rt.SetDpi(dpi, dpi);
                 rt.BeginDraw();
-                if !resized && let Some(d) = dirty {
-                    rt.PushAxisAlignedClip(&to_d2d_rect(d), D2D1_ANTIALIAS_MODE_ALIASED);
-                    self.dirty_clipped = true;
-                }
+                // The HWND target has no RETAIN_CONTENTS guarantee. Always
+                // clear and replay the full scene, including after occlusion.
                 rt.Clear(Some(&to_d2d_color(clear)));
             }
         }
@@ -613,6 +612,8 @@ mod win32 {
                                     None,
                                 );
                             }
+                        } else {
+                            self.failure = Some(FrameError::Retry("Direct2D image creation"));
                         }
                     }
                     RenderCommand::DrawText {
@@ -633,6 +634,7 @@ mod win32 {
                         let bold = font.weight == FontWeight::Bold;
                         let Some(fmt) = self.get_text_format(&family, *font_size as f32, bold)
                         else {
+                            self.failure = Some(FrameError::Failed("DirectWrite text format"));
                             continue;
                         };
                         let wide: Vec<u16> = text.encode_utf16().collect();
@@ -658,16 +660,16 @@ mod win32 {
             }
         }
 
+        fn frame_status(&self) -> Result<(), FrameError> {
+            self.failure.clone().map_or(Ok(()), Err)
+        }
+
         fn end_frame(&mut self) {
             let Some(rt) = &self.rt else {
                 return;
             };
-            if self.dirty_clipped {
-                unsafe { rt.PopAxisAlignedClip() };
-                self.dirty_clipped = false;
-            }
             if unsafe { rt.EndDraw(None, None) }.is_err() {
-                // Device lost / recreate target on next frame.
+                self.failure = Some(FrameError::Retry("Direct2D EndDraw"));
                 self.rt = None;
                 self.brush = None;
             }
@@ -690,6 +692,12 @@ mod stub {
         pub fn new() -> Self {
             Self
         }
+        pub fn with_family(_: Option<&str>) -> Self {
+            Self
+        }
+        pub fn with_family_and_locale(_: Option<&str>, _: &str) -> Self {
+            Self
+        }
     }
     impl TextMeasurer for D2dTextMeasurer {
         fn measure_text(&self, text: &str, font_size: f64) -> Size {
@@ -710,6 +718,11 @@ mod stub {
         fn begin_frame(&mut self, _w: u32, _h: u32, _dpi: f64, _clear: Color) {}
         fn replay(&mut self, _list: &RenderList) {}
         fn end_frame(&mut self) {}
+        fn frame_status(&self) -> Result<(), sagui_core::render::FrameError> {
+            Err(sagui_core::render::FrameError::Unsupported(
+                "Direct2D requires Windows",
+            ))
+        }
     }
 }
 
@@ -742,5 +755,52 @@ mod tests {
             narrow.width
         );
         assert!(wide.height >= 14.0);
+    }
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn hidden_target_resizes_and_recovers_after_release() {
+    use sagui_core::{
+        color::Color,
+        geometry::Rect,
+        render::{Frame, FrameRenderer, RenderList},
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_POPUP};
+    let hwnd = unsafe {
+        CreateWindowExW(
+            0,
+            windows_sys::w!("STATIC"),
+            windows_sys::w!("sagui test"),
+            WS_POPUP,
+            0,
+            0,
+            64,
+            48,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        )
+    };
+    assert!(!hwnd.is_null());
+    let mut renderer = D2dRenderer::new(hwnd as isize, 64, 48).unwrap();
+    let scene = RenderList::new();
+    for (w, h, scale) in [(64, 48, 1.), (64, 48, 1.25), (32, 24, 1.), (64, 48, 1.)] {
+        let frame = Frame {
+            width: w,
+            height: h,
+            scale,
+            damage: Some(Rect::new(0., 0., 8., 8.)),
+            clear: Color::WHITE,
+            list: &scene,
+        };
+        renderer.render(frame).unwrap();
+        renderer.release_for_test();
+        renderer.render(frame).unwrap();
+    }
+    drop(renderer);
+    unsafe {
+        DestroyWindow(hwnd);
     }
 }

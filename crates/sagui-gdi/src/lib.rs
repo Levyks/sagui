@@ -187,16 +187,25 @@ impl Renderer for GdiRenderer {
         let Some(canvas) = &mut self.canvas else {
             return;
         };
+        let dpi_changed = self.dpi_scale != scale;
         self.frame_ready = true;
         self.dpi_scale = scale;
         canvas.reset_clip();
 
-        if !reallocated && let Some(dirty_rect) = dirty {
+        if !reallocated
+            && !dpi_changed
+            && let Some(dirty_rect) = dirty
+        {
             let x0 = (dirty_rect.x0 as f32 * scale).floor() as i32;
             let y0 = (dirty_rect.y0 as f32 * scale).floor() as i32;
             let x1 = (dirty_rect.x1 as f32 * scale).ceil() as i32;
             let y1 = (dirty_rect.y1 as f32 * scale).ceil() as i32;
-            self.last_dirty_px = Some((x0, y0, (x1 - x0).max(0), (y1 - y0).max(0)));
+            self.last_dirty_px = Some((
+                x0,
+                y0,
+                x1.saturating_sub(x0).max(0),
+                y1.saturating_sub(y0).max(0),
+            ));
             canvas.push_clip(to_rect_f(dirty_rect));
             canvas.clear(to_rgba(clear));
             return;
@@ -341,6 +350,16 @@ impl Renderer for GdiRenderer {
         }
     }
 
+    fn frame_status(&self) -> Result<(), sagui_core::render::FrameError> {
+        if self.frame_ready {
+            Ok(())
+        } else {
+            Err(sagui_core::render::FrameError::Retry(
+                "GDI canvas resize or allocation",
+            ))
+        }
+    }
+
     fn end_frame(&mut self) {
         if let Some(canvas) = &mut self.canvas {
             canvas.reset_clip();
@@ -452,4 +471,35 @@ mod tests {
         renderer.end_frame();
         assert_eq!(renderer.last_dirty_px, Some((0, 0, 50, 50)));
     }
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn rejected_resize_does_not_consume_the_last_frame() {
+    use sagui_core::render::{Frame, FrameRenderer};
+    let scene = RenderList::new();
+    let mut renderer = GdiRenderer::new();
+    let good = Frame {
+        width: 20,
+        height: 20,
+        scale: 1.,
+        damage: None,
+        clear: Color::WHITE,
+        list: &scene,
+    };
+    renderer.render(good).unwrap();
+    let pixels = renderer.pixels_bgra().to_vec();
+    let invalid = Frame {
+        width: 1 << 29,
+        ..good
+    };
+    assert!(renderer.render(invalid).unwrap_err().is_retryable());
+    assert_eq!(renderer.pixels_bgra(), pixels);
+    renderer
+        .render(Frame {
+            clear: Color::BLACK,
+            ..good
+        })
+        .unwrap();
+    assert_ne!(renderer.pixels_bgra(), pixels);
 }

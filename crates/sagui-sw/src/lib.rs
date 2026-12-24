@@ -660,11 +660,12 @@ impl Renderer for SoftwareRenderer {
         if resized {
             self.pixmap = Pixmap::new(w, h).expect("allocate software pixmap");
         }
+        let dpi_changed = self.dpi_scale != dpi_scale;
         self.dpi_scale = dpi_scale;
         self.clip_stack.clear();
         self.clip_mask_dirty = false;
 
-        if resized || dirty.is_none() {
+        if resized || dpi_changed || dirty.is_none() {
             self.pixmap.fill(to_sk_color(clear));
         } else if let Some(d) = dirty {
             self.clip_stack.push(d);

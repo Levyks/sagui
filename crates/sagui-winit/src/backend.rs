@@ -8,12 +8,7 @@ use std::sync::Arc;
 use web_time::Instant;
 use winit::window::Window;
 
-#[cfg(any(
-    feature = "sw",
-    all(feature = "gdi", windows),
-    all(feature = "d2d", windows)
-))]
-use sagui_core::render::Renderer as _;
+use sagui_core::render::{Frame, FrameError, FrameRenderer};
 
 /// Selects which rendering backend `WinitPlatformHost` uses for windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,6 +126,7 @@ pub(crate) enum WindowRenderer {
         #[cfg(target_arch = "wasm32")]
         surface: crate::canvas::CanvasSurface,
         last_size: (u32, u32),
+        last_scale: f64,
     },
     #[cfg(all(feature = "gdi", windows))]
     Gdi {
@@ -212,6 +208,7 @@ impl WindowRenderer {
                     renderer: Box::new(sagui_sw::SoftwareRenderer::with_font_bytes(font_bytes)),
                     surface,
                     last_size: (0, 0),
+                    last_scale: 0.,
                 })
             }
             #[cfg(all(feature = "gdi", windows))]
@@ -281,19 +278,27 @@ impl WindowRenderer {
         dirty: Option<Rect>,
         list: &RenderList,
         timings: Option<&mut RenderFrameTimings>,
-    ) {
-        let _ = (width, height, scale, clear, dirty, list, &timings);
+    ) -> Result<(), FrameError> {
+        let frame = Frame {
+            width,
+            height,
+            scale,
+            clear,
+            damage: dirty,
+            list,
+        };
+        let _ = &timings;
         match self {
             #[cfg(feature = "sw")]
             Self::Software {
                 renderer,
                 surface,
                 last_size,
+                last_scale,
             } => {
+                let dirty = dirty.filter(|_| *last_size == (width, height) && *last_scale == scale);
                 let phase_start = Instant::now();
-                renderer.begin_frame_dirty(width, height, scale, clear, dirty);
-                renderer.replay(list);
-                renderer.end_frame();
+                renderer.render(frame)?;
                 let rasterize_us = phase_start.elapsed().as_secs_f64() * 1e6;
                 let phase_start = Instant::now();
                 #[cfg(target_arch = "wasm32")]
@@ -305,7 +310,7 @@ impl WindowRenderer {
                     surface.present(
                         renderer.pixmap(),
                         dirty.map(|rect| rect.scale_from_origin(scale)),
-                    );
+                    )?;
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 if let (Some(w), Some(h)) = (
@@ -313,11 +318,18 @@ impl WindowRenderer {
                     std::num::NonZeroU32::new(height),
                 ) {
                     if *last_size != (width, height) {
-                        let _ = surface.resize(w, h);
+                        surface
+                            .resize(w, h)
+                            .map_err(|_| FrameError::Retry("software surface resize"))?;
                         *last_size = (width, height);
                     }
-                    if let Ok(mut buffer) = surface.buffer_mut() {
-                        let damage = dirty.and_then(|rect| {
+                    {
+                        let mut buffer = surface
+                            .buffer_mut()
+                            .map_err(|_| FrameError::Retry("software buffer acquisition"))?;
+                        // Only age 1 definitely contains the last presentation.
+                        // Older or newly allocated buffers must receive all pixels.
+                        let damage = dirty.filter(|_| buffer.age() == 1).and_then(|rect| {
                             let x0 = (rect.x0 * scale).floor().clamp(0.0, width as f64) as u32;
                             let y0 = (rect.y0 * scale).floor().clamp(0.0, height as f64) as u32;
                             let x1 = (rect.x1 * scale).ceil().clamp(0.0, width as f64) as u32;
@@ -344,13 +356,18 @@ impl WindowRenderer {
                                 copy_h,
                                 width as usize,
                             );
-                            let _ = buffer.present_with_damage(&[damage]);
-                        } else if dirty.is_none() {
+                            buffer
+                                .present_with_damage(&[damage])
+                                .map_err(|_| FrameError::Retry("software damaged present"))?;
+                        } else {
                             renderer.copy_to_softbuffer(&mut buffer);
-                            let _ = buffer.present();
+                            buffer
+                                .present()
+                                .map_err(|_| FrameError::Retry("software full present"))?;
                         }
                     }
                 }
+                *last_scale = scale;
                 if let Some(timings) = timings {
                     timings.rasterize_us = rasterize_us;
                     timings.present_us = phase_start.elapsed().as_secs_f64() * 1e6;
@@ -358,21 +375,20 @@ impl WindowRenderer {
             }
             #[cfg(all(feature = "gdi", windows))]
             Self::Gdi { renderer, hwnd } => {
-                renderer.begin_frame_dirty(width, height, scale, clear, dirty);
-                renderer.replay(list);
-                renderer.end_frame();
-                renderer.present_to_hwnd(*hwnd);
+                renderer.render(frame)?;
+                if !renderer.present_to_hwnd(*hwnd) {
+                    return Err(FrameError::Retry("GDI BitBlt"));
+                }
             }
             #[cfg(all(feature = "d2d", windows))]
             Self::Direct2D { renderer } => {
-                renderer.begin_frame_dirty(width, height, scale, clear, dirty);
-                renderer.replay(list);
-                renderer.end_frame();
+                renderer.render(frame)?;
             }
             #[cfg(feature = "wgpu")]
             Self::Wgpu { renderer } => {
-                renderer.render_and_present(width, height, scale, clear, list);
+                renderer.render(frame)?;
             }
         }
+        Ok(())
     }
 }
