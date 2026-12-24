@@ -23,12 +23,14 @@ use std::time::Duration;
 /// Conditionally shows or collapses `child` based on a reactive boolean (signal, memo, or closure).
 /// When `false`, the child takes `0×0` space and is skipped during paint, hit-testing, focus, and a11y.
 pub struct Show<V> {
+    modifiers: sagui_core::tree::Modifiers,
     cond: ReactiveProp<bool>,
     child: V,
 }
 
 pub fn show<V: View>(cond: impl IntoReactive<bool>, child: V) -> Show<V> {
     Show {
+        modifiers: Default::default(),
         cond: cond.into_reactive(),
         child,
     }
@@ -39,16 +41,26 @@ struct ShowWidget {
     cached: bool,
 }
 
+impl<V: View> Show<V> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<V: View> View for Show<V> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let child_id = self.child.build(tree);
-        tree.insert_widget(
-            ShowWidget {
-                cond: self.cond,
-                cached: true,
-            },
-            smallvec![child_id],
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let child_id = self.child.build(tree);
+            tree.insert_widget(
+                ShowWidget {
+                    cond: self.cond,
+                    cached: true,
+                },
+                smallvec![child_id],
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 
@@ -100,6 +112,7 @@ impl Widget for ShowWidget {
 
 /// Conditionally renders `then_view` when `cond` is `true`, or `else_view` when `false`.
 pub struct Either<A, B> {
+    modifiers: sagui_core::tree::Modifiers,
     cond: ReactiveProp<bool>,
     then_view: A,
     else_view: B,
@@ -111,6 +124,7 @@ pub fn either<A: View, B: View>(
     else_view: B,
 ) -> Either<A, B> {
     Either {
+        modifiers: Default::default(),
         cond: cond.into_reactive(),
         then_view,
         else_view,
@@ -122,17 +136,27 @@ struct EitherWidget {
     cached: bool,
 }
 
+impl<A: View, B: View> Either<A, B> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<A: View, B: View> View for Either<A, B> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let a = self.then_view.build(tree);
-        let b = self.else_view.build(tree);
-        tree.insert_widget(
-            EitherWidget {
-                cond: self.cond,
-                cached: true,
-            },
-            smallvec![a, b],
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let a = self.then_view.build(tree);
+            let b = self.else_view.build(tree);
+            tree.insert_widget(
+                EitherWidget {
+                    cond: self.cond,
+                    cached: true,
+                },
+                smallvec![a, b],
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 
@@ -178,6 +202,7 @@ impl Widget for EitherWidget {
 /// Dynamically unmounts the previous subtree and mounts a freshly built view whenever `key_fn`
 /// produces a new `K` (equivalent to MewUI's `ContentControl` / Solid's `<Switch>`).
 pub struct DynView<K, V> {
+    modifiers: sagui_core::tree::Modifiers,
     key_fn: Box<dyn Fn() -> K>,
     builder: Box<dyn Fn(&K) -> V>,
 }
@@ -187,6 +212,7 @@ pub fn dyn_view<K: PartialEq + 'static, V: View + 'static>(
     builder: impl Fn(&K) -> V + 'static,
 ) -> DynView<K, V> {
     DynView {
+        modifiers: Default::default(),
         key_fn: Box::new(key_fn),
         builder: Box::new(builder),
     }
@@ -199,17 +225,27 @@ struct DynViewWidget<K, V> {
     needs_rebuild: bool,
 }
 
+impl<K: PartialEq + 'static, V: View + 'static> DynView<K, V> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<K: PartialEq + 'static, V: View + 'static> View for DynView<K, V> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            DynViewWidget {
-                key_fn: self.key_fn,
-                builder: self.builder,
-                cached_key: None,
-                needs_rebuild: true,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                DynViewWidget {
+                    key_fn: self.key_fn,
+                    builder: self.builder,
+                    cached_key: None,
+                    needs_rebuild: true,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 
@@ -275,6 +311,7 @@ pub enum ContentTransitionKind {
 
 /// Dynamic content container that plays a smooth slide/fade transition whenever `key_fn` changes.
 pub struct TransitionContent<K, V> {
+    modifiers: sagui_core::tree::Modifiers,
     key_fn: Box<dyn Fn() -> K>,
     builder: Box<dyn Fn(&K) -> V>,
     kind: ContentTransitionKind,
@@ -287,6 +324,7 @@ pub fn transition_content<K: PartialEq + 'static, V: View + 'static>(
     builder: impl Fn(&K) -> V + 'static,
 ) -> TransitionContent<K, V> {
     TransitionContent {
+        modifiers: Default::default(),
         key_fn: Box::new(key_fn),
         builder: Box::new(builder),
         kind,
@@ -313,22 +351,32 @@ struct TransitionContentWidget<K, V> {
     last_now: Duration,
 }
 
+impl<K: PartialEq + 'static, V: View + 'static> TransitionContent<K, V> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<K: PartialEq + 'static, V: View + 'static> View for TransitionContent<K, V> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            TransitionContentWidget {
-                key_fn: self.key_fn,
-                builder: self.builder,
-                kind: self.kind,
-                duration: self.duration,
-                cached_key: None,
-                needs_rebuild: true,
-                progress: AnimatedValue::new(1.0, self.duration, Easing::EaseOutCubic),
-                pending_animate: false,
-                last_now: Duration::ZERO,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                TransitionContentWidget {
+                    key_fn: self.key_fn,
+                    builder: self.builder,
+                    kind: self.kind,
+                    duration: self.duration,
+                    cached_key: None,
+                    needs_rebuild: true,
+                    progress: AnimatedValue::new(1.0, self.duration, Easing::EaseOutCubic),
+                    pending_animate: false,
+                    last_now: Duration::ZERO,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 
@@ -465,6 +513,7 @@ enum ItemsTemplate<T, V> {
 
 /// Dynamic reactive widget host (equivalent to MewUI's `ItemsControl` + `IDataTemplate`).
 pub struct ItemsControl<T: 'static, V> {
+    modifiers: sagui_core::tree::Modifiers,
     items: ReactiveProp<Vec<T>>,
     template: ItemsTemplate<T, V>,
     presenter: ReactiveProp<ItemsPresenterMode>,
@@ -476,6 +525,7 @@ pub fn for_each<T: Clone + 'static, V: View + 'static>(
     template: impl Fn(usize, &T) -> V + 'static,
 ) -> ItemsControl<T, V> {
     ItemsControl {
+        modifiers: Default::default(),
         items: items.into_reactive(),
         template: ItemsTemplate::Positional(Box::new(template)),
         presenter: ItemsPresenterMode::default().into_reactive(),
@@ -547,6 +597,7 @@ where
     };
 
     ItemsControl {
+        modifiers: Default::default(),
         items: items.into_reactive(),
         template: ItemsTemplate::Keyed(Box::new(reconcile)),
         presenter: ItemsPresenterMode::default().into_reactive(),
@@ -615,22 +666,32 @@ struct ItemsControlWidget<T: 'static, V> {
     child_sizes: SmallVec<[Size; 16]>,
 }
 
+impl<T: Clone + 'static, V: View + 'static> ItemsControl<T, V> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<T: Clone + 'static, V: View + 'static> View for ItemsControl<T, V> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            ItemsControlWidget {
-                items: self.items,
-                template: self.template,
-                presenter_source: self.presenter,
-                presenter: ItemsPresenterMode::default(),
-                presenter_changed: false,
-                pending_items: None,
-                item_dependencies: FxHashSet::default(),
-                item_epoch: None,
-                child_sizes: SmallVec::new(),
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                ItemsControlWidget {
+                    items: self.items,
+                    template: self.template,
+                    presenter_source: self.presenter,
+                    presenter: ItemsPresenterMode::default(),
+                    presenter_changed: false,
+                    pending_items: None,
+                    item_dependencies: FxHashSet::default(),
+                    item_epoch: None,
+                    child_sizes: SmallVec::new(),
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 
@@ -831,6 +892,7 @@ impl<T: Clone + 'static, V: View + 'static> Widget for ItemsControlWidget<T, V> 
 /// Wraps `content` and paints a custom adorner overlay (validation badge, selection handles,
 /// drag indicators) on top of the content bounds.
 pub struct AdornerLayer<C> {
+    modifiers: sagui_core::tree::Modifiers,
     content: C,
     adorner_paint: crate::custom_paint::PaintFn,
 }
@@ -840,6 +902,7 @@ pub fn adorner_layer<C: View>(
     adorner_paint: impl Fn(&mut PaintCx<'_>, Rect) + 'static,
 ) -> AdornerLayer<C> {
     AdornerLayer {
+        modifiers: Default::default(),
         content,
         adorner_paint: Box::new(adorner_paint),
     }
@@ -849,15 +912,25 @@ struct AdornerLayerWidget {
     adorner_paint: crate::custom_paint::PaintFn,
 }
 
+impl<C: View> AdornerLayer<C> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<C: View> View for AdornerLayer<C> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let child = self.content.build(tree);
-        tree.insert_widget(
-            AdornerLayerWidget {
-                adorner_paint: self.adorner_paint,
-            },
-            smallvec![child],
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let child = self.content.build(tree);
+            tree.insert_widget(
+                AdornerLayerWidget {
+                    adorner_paint: self.adorner_paint,
+                },
+                smallvec![child],
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 
@@ -893,6 +966,7 @@ impl Widget for AdornerLayerWidget {
 
 /// Wraps `content` and displays a translucent scrim + animated spinner + optional message while `busy` is `true`.
 pub struct BusyIndicator<C> {
+    modifiers: sagui_core::tree::Modifiers,
     busy: ReactiveProp<bool>,
     message: Option<String>,
     content: C,
@@ -900,6 +974,7 @@ pub struct BusyIndicator<C> {
 
 pub fn busy_indicator<C: View>(busy: impl IntoReactive<bool>, content: C) -> BusyIndicator<C> {
     BusyIndicator {
+        modifiers: Default::default(),
         busy: busy.into_reactive(),
         message: None,
         content,
@@ -920,18 +995,28 @@ struct BusyIndicatorWidget {
     angle: f64,
 }
 
+impl<C: View> BusyIndicator<C> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<C: View> View for BusyIndicator<C> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let child = self.content.build(tree);
-        tree.insert_widget(
-            BusyIndicatorWidget {
-                busy: self.busy,
-                cached_busy: false,
-                message: self.message,
-                angle: 0.0,
-            },
-            smallvec![child],
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let child = self.content.build(tree);
+            tree.insert_widget(
+                BusyIndicatorWidget {
+                    busy: self.busy,
+                    cached_busy: false,
+                    message: self.message,
+                    angle: 0.0,
+                },
+                smallvec![child],
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 
@@ -1017,4 +1102,26 @@ impl Widget for BusyIndicatorWidget {
             );
         }
     }
+}
+
+/// Remount the child on each false-to-true transition.
+pub fn when<V: View + 'static>(
+    condition: impl IntoReactive<bool>,
+    build: impl Fn() -> V + 'static,
+) -> impl View {
+    let condition = condition.into_reactive();
+    let visible = condition.clone();
+    dyn_view(
+        move || condition.eval(),
+        move |visible| visible.then(&build),
+    )
+    .visible(visible)
+}
+
+pub fn switch<K: Clone + PartialEq + 'static, V: View + 'static>(
+    key: impl IntoReactive<K>,
+    build: impl Fn(&K) -> V + 'static,
+) -> impl View {
+    let key = key.into_reactive();
+    dyn_view(move || key.eval(), build)
 }

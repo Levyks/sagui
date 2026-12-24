@@ -21,12 +21,14 @@ pub enum CalendarMode {
 }
 
 pub struct Calendar {
+    modifiers: sagui_core::tree::Modifiers,
     selected: RwSignal<SimpleDate>,
     mode: CalendarMode,
 }
 
 pub fn calendar(selected: RwSignal<SimpleDate>) -> Calendar {
     Calendar {
+        modifiers: Default::default(),
         selected,
         mode: CalendarMode::Month,
     }
@@ -48,20 +50,30 @@ struct CalendarWidget {
     mode: CalendarMode,
 }
 
+impl Calendar {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl View for Calendar {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let initial = self.selected.get();
-        tree.insert_widget(
-            CalendarWidget {
-                locale: tree.localization().clone(),
-                selected: self.selected,
-                cached: initial,
-                view_year: initial.year,
-                view_month: initial.month,
-                mode: self.mode,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let initial = self.selected.get();
+            tree.insert_widget(
+                CalendarWidget {
+                    locale: tree.localization().clone(),
+                    selected: self.selected,
+                    cached: initial,
+                    view_year: initial.year,
+                    view_month: initial.month,
+                    mode: self.mode,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

@@ -5,7 +5,6 @@ use super::*;
 use sagui_core::reactive::RwSignal;
 use sagui_core::render::TextMeasurer;
 use sagui_core::style::FontSpec;
-use sagui_core::tree::ViewExt;
 use sagui_widgets::{
     TextAlignment, TextBlock, TextTrimming, TextWrapping, access_text, label, text_block, vstack,
 };

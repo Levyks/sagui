@@ -23,6 +23,7 @@ const HUD_HEIGHT: f64 = 130.0;
 /// node count) whenever `visible` is `true`. `visible` accepts a static `bool` or any
 /// reactive boolean source.
 pub struct DevToolsOverlay<C> {
+    modifiers: sagui_core::tree::Modifiers,
     visible: ReactiveProp<bool>,
     content: C,
 }
@@ -32,6 +33,7 @@ pub fn dev_tools_overlay<C: View>(
     content: C,
 ) -> DevToolsOverlay<C> {
     DevToolsOverlay {
+        modifiers: Default::default(),
         visible: visible.into_reactive(),
         content,
     }
@@ -47,23 +49,33 @@ struct DevToolsHudWidget {
     cached_visible: bool,
 }
 
+impl<C: View> DevToolsOverlay<C> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<C: View> View for DevToolsOverlay<C> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let child = self.content.build(tree);
-        let hud = tree.insert_widget(
-            DevToolsHudWidget {
-                visible: self.visible.clone(),
-                cached_visible: false,
-            },
-            smallvec![],
-        );
-        tree.insert_widget(
-            DevToolsOverlayWidget {
-                visible: self.visible,
-                cached_visible: false,
-            },
-            smallvec![child, hud],
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let child = self.content.build(tree);
+            let hud = tree.insert_widget(
+                DevToolsHudWidget {
+                    visible: self.visible.clone(),
+                    cached_visible: false,
+                },
+                smallvec![],
+            );
+            tree.insert_widget(
+                DevToolsOverlayWidget {
+                    visible: self.visible,
+                    cached_visible: false,
+                },
+                smallvec![child, hud],
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

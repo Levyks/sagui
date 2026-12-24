@@ -32,7 +32,7 @@ fn main() {
         .run(|| {
             vstack((
                 label("Hello, sagui!").font_size(22.0),
-                button("Click me").on_click(|_| println!("clicked")),
+                button("Click me").on_click(|| println!("clicked")),
             ))
             .spacing(12.0)
             .padding(20.0)
@@ -59,7 +59,7 @@ arena-backed reactive cell:
 
     vstack((
         label(move || format!("Count: {}", count.get())),
-        button("Increment").on_click(move |_| count.update(|c| *c += 1)),
+        button("Increment").on_click(move || count.update(|c| *c += 1)),
     ))
     .spacing(12.0)
     .padding(20.0)
@@ -111,7 +111,7 @@ survive insertions, removals, and reordering:
 let history = RwSignal::new(vec!["first entry".to_owned()]);
 
 vstack((
-    button("Record").on_click(move |_| {
+    button("Record").on_click(move || {
         history.update(|h| h.push(format!("entry {}", h.len() + 1)));
     }),
     for_each_keyed(

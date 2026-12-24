@@ -31,7 +31,8 @@ impl App {
         self
     }
 
-    pub fn size(mut self, width: f64, height: f64) -> Self {
+    pub fn size(mut self, width: impl Into<f64>, height: impl Into<f64>) -> Self {
+        let (width, height) = (width.into(), height.into());
         self.config.size = Size::new(width, height);
         self
     }

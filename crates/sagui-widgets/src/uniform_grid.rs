@@ -8,6 +8,7 @@ use sagui_core::render::PaintCx;
 use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, ViewTuple, Widget};
 
 pub struct UniformGrid<C> {
+    modifiers: sagui_core::tree::Modifiers,
     children: C,
     rows: ReactiveProp<usize>,
     columns: ReactiveProp<usize>,
@@ -17,6 +18,7 @@ pub struct UniformGrid<C> {
 /// Creates a `UniformGrid` with optional explicit `rows` / `columns` (0 = auto-compute square).
 pub fn uniform_grid<C: ViewTuple>(children: C) -> UniformGrid<C> {
     UniformGrid {
+        modifiers: Default::default(),
         children,
         rows: ReactiveProp::Static(0),
         columns: ReactiveProp::Static(0),
@@ -52,22 +54,32 @@ struct UniformGridWidget {
     resolved_cols: usize,
 }
 
+impl<C: ViewTuple> UniformGrid<C> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<C: ViewTuple> View for UniformGrid<C> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let children = self.children.build_all(tree);
-        tree.insert_widget(
-            UniformGridWidget {
-                source_rows: self.rows,
-                source_columns: self.columns,
-                source_spacing: self.spacing,
-                rows: 0,
-                columns: 0,
-                spacing: 0.0,
-                resolved_rows: 1,
-                resolved_cols: 1,
-            },
-            children,
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let children = self.children.build_all(tree);
+            tree.insert_widget(
+                UniformGridWidget {
+                    source_rows: self.rows,
+                    source_columns: self.columns,
+                    source_spacing: self.spacing,
+                    rows: 0,
+                    columns: 0,
+                    spacing: 0.0,
+                    resolved_rows: 1,
+                    resolved_cols: 1,
+                },
+                children,
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

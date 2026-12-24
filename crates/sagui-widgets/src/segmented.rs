@@ -11,6 +11,7 @@ use sagui_core::tree::{Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree
 use smallvec::SmallVec;
 
 pub struct SegmentedControl {
+    modifiers: sagui_core::tree::Modifiers,
     selected: RwSignal<usize>,
     option_sources: Vec<TextSource>,
     options_list: Option<ReactiveProp<Vec<String>>>,
@@ -29,6 +30,7 @@ pub fn segmented_control(
     options: impl IntoIterator<Item = impl IntoTextSource>,
 ) -> SegmentedControl {
     SegmentedControl {
+        modifiers: Default::default(),
         selected,
         option_sources: options
             .into_iter()
@@ -60,24 +62,34 @@ struct SegmentedControlWidget {
     hovered_idx: Option<usize>,
 }
 
+impl SegmentedControl {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl View for SegmentedControl {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            SegmentedControlWidget {
-                selected: self.selected,
-                cached_selected: self.selected.get_untracked(),
-                cached_selected_key: None,
-                options_initialized: false,
-                option_sources: self.option_sources,
-                options_list: self.options_list,
-                options: Vec::new(),
-                layout_changed: false,
-                seg_widths: Vec::new(),
-                line_height: 18.0,
-                hovered_idx: None,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                SegmentedControlWidget {
+                    selected: self.selected,
+                    cached_selected: self.selected.get_untracked(),
+                    cached_selected_key: None,
+                    options_initialized: false,
+                    option_sources: self.option_sources,
+                    options_list: self.options_list,
+                    options: Vec::new(),
+                    layout_changed: false,
+                    seg_widths: Vec::new(),
+                    line_height: 18.0,
+                    hovered_idx: None,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

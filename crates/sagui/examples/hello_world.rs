@@ -21,7 +21,7 @@ fn main() {
                 // A tracked closure is a reactive binding: it re-evaluates
                 // whenever any signal it reads changes.
                 label(move || format!("Clicks: {}", count.get())),
-                button("Click me").on_click(move |_| count.update(|c| *c += 1)),
+                button("Click me").on_click(move || count.update(|c| *c += 1)),
             ))
             .spacing(12.0)
             .padding(20.0)

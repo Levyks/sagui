@@ -22,13 +22,13 @@ fn main() {
                     hstack((
                         button("_")
                             .padding(Insets::new(11.0, 5.0, 11.0, 5.0))
-                            .on_click(|cx| cx.minimize_window()),
+                            .on_click_with(|cx| cx.minimize_window()),
                         button("[]")
                             .padding(Insets::new(10.0, 5.0, 10.0, 5.0))
-                            .on_click(|cx| cx.toggle_maximize_window()),
+                            .on_click_with(|cx| cx.toggle_maximize_window()),
                         button("X")
                             .padding(Insets::new(11.0, 5.0, 11.0, 5.0))
-                            .on_click(|cx| cx.close_window()),
+                            .on_click_with(|cx| cx.close_window()),
                     ))
                     .spacing(6.0)
                     .align(Alignment::Center)
@@ -63,7 +63,7 @@ fn main() {
                     .font_size(13.5),
                 label("• Double-click the header to maximize / restore").font_size(13.5),
                 label("• Drag any window edge or corner to resize").font_size(13.5),
-                button("Toggle Light / Dark").on_click(move |_| {
+                button("Toggle Light / Dark").on_click(move || {
                     theme.update(|t| {
                         *t = if *t == Theme::LIGHT {
                             Theme::DARK

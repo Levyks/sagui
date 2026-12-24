@@ -6,6 +6,7 @@ use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
 
 pub struct Border<C> {
+    modifiers: sagui_core::tree::Modifiers,
     child: C,
     padding: Insets,
     background: Option<Color>,
@@ -18,6 +19,7 @@ pub struct Border<C> {
 /// Wraps a single child view with optional background, border stroke, corner radius, and padding.
 pub fn border<C: View>(child: C) -> Border<C> {
     Border {
+        modifiers: Default::default(),
         child,
         padding: Insets::ZERO,
         background: None,
@@ -31,6 +33,7 @@ pub fn border<C: View>(child: C) -> Border<C> {
 /// Shorthand for a themed card container (uses `theme.surface_bg` + `theme.border` + 8px radius).
 pub fn card<C: View>(child: C) -> Border<C> {
     Border {
+        modifiers: Default::default(),
         child,
         padding: Insets::uniform(14.0),
         background: None,
@@ -77,21 +80,31 @@ struct BorderWidget {
     themed_surface: bool,
 }
 
+impl<C: View> Border<C> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<C: View> View for Border<C> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let child_id = self.child.build(tree);
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let child_id = self.child.build(tree);
 
-        tree.insert_widget(
-            BorderWidget {
-                padding: self.padding,
-                background: self.background,
-                border_color: self.border_color,
-                border_width: self.border_width,
-                corner_radius: self.corner_radius,
-                themed_surface: self.themed_surface,
-            },
-            smallvec![child_id],
-        )
+            tree.insert_widget(
+                BorderWidget {
+                    padding: self.padding,
+                    background: self.background,
+                    border_color: self.border_color,
+                    border_width: self.border_width,
+                    corner_radius: self.corner_radius,
+                    themed_surface: self.themed_surface,
+                },
+                smallvec![child_id],
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

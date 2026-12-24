@@ -249,6 +249,7 @@ impl Scrollbar {
 }
 
 pub struct ScrollViewer<C> {
+    modifiers: sagui_core::tree::Modifiers,
     child: C,
     background: Option<Color>,
     scroll_step: f64,
@@ -270,6 +271,7 @@ pub enum ScrollBarVisibility {
 /// Scrollable viewport that clips its child and handles mouse-wheel + scrollbar dragging.
 pub fn scroll_viewer<C: View>(child: C) -> ScrollViewer<C> {
     ScrollViewer {
+        modifiers: Default::default(),
         child,
         background: None,
         scroll_step: 36.0,
@@ -291,13 +293,15 @@ impl<C> ScrollViewer<C> {
         self
     }
 
-    pub fn size(mut self, width: f64, height: f64) -> Self {
+    pub fn size(mut self, width: impl Into<f64>, height: impl Into<f64>) -> Self {
+        let (width, height) = (width.into(), height.into());
         self.fixed_width = Some(width);
         self.fixed_height = Some(height);
         self
     }
 
-    pub fn height(mut self, height: f64) -> Self {
+    pub fn height(mut self, height: impl Into<f64>) -> Self {
+        let height = height.into();
         self.fixed_height = Some(height);
         self
     }
@@ -327,25 +331,33 @@ struct ScrollViewerWidget {
     scrollbar: VScrollbar,
 }
 
+impl<C: View> ScrollViewer<C> {
+    common_modifiers!();
+    common_width!();
+}
 impl<C: View> View for ScrollViewer<C> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let child_id = self.child.build(tree);
-        tree.insert_widget(
-            ScrollViewerWidget {
-                background: self.background,
-                scroll_step: self.scroll_step,
-                fixed_width: self.fixed_width,
-                fixed_height: self.fixed_height,
-                h_vis: self.h_vis,
-                v_vis: self.v_vis,
-                offset_x: 0.0,
-                offset_y: 0.0,
-                content_size: Size::ZERO,
-                viewport_size: Size::ZERO,
-                scrollbar: VScrollbar::default(),
-            },
-            smallvec![child_id],
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let child_id = self.child.build(tree);
+            tree.insert_widget(
+                ScrollViewerWidget {
+                    background: self.background,
+                    scroll_step: self.scroll_step,
+                    fixed_width: self.fixed_width,
+                    fixed_height: self.fixed_height,
+                    h_vis: self.h_vis,
+                    v_vis: self.v_vis,
+                    offset_x: 0.0,
+                    offset_y: 0.0,
+                    content_size: Size::ZERO,
+                    viewport_size: Size::ZERO,
+                    scrollbar: VScrollbar::default(),
+                },
+                smallvec![child_id],
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

@@ -10,7 +10,8 @@ pub mod props;
 #[cfg(feature = "a11y")]
 pub use a11y::{WINDOW_ROOT_ID, a11y_to_node_id, node_id_to_a11y};
 pub use props::{
-    CaptureIdView, CursorType, NodeProps, NodeRef, ReactiveInvalidation, StyledView, ViewExt,
+    AnyView, CaptureIdView, CursorType, Modifiers, NodeProps, NodeRef, ReactiveInvalidation,
+    StyledView, ViewExt,
 };
 
 use crate::event::{Event, Propagation};
@@ -1616,5 +1617,53 @@ impl UiTree {
             }
         }
         any_active
+    }
+}
+
+impl View for () {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        struct Empty;
+        impl Widget for Empty {
+            fn is_collapsed(&self) -> bool {
+                true
+            }
+            fn hit_test_visible(&self) -> bool {
+                false
+            }
+            fn measure(
+                &mut self,
+                _: &mut TreeLayoutCx<'_>,
+                _: &[NodeId],
+                _: BoxConstraints,
+            ) -> Size {
+                Size::ZERO
+            }
+            fn paint(&self, _: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {}
+        }
+        tree.insert_widget(Empty, SmallVec::new())
+    }
+}
+impl<V: View> View for Option<V> {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        match self {
+            Some(child) => child.build(tree),
+            None => ().build(tree),
+        }
+    }
+}
+
+/// Accumulate heterogeneous children without a fixed tuple arity.
+pub struct Children;
+pub struct Append<C, V>(pub C, pub V);
+impl ViewTuple for Children {
+    fn build_all(self, _: &mut UiTree) -> SmallVec<[NodeId; 8]> {
+        SmallVec::new()
+    }
+}
+impl<C: ViewTuple, V: View> ViewTuple for Append<C, V> {
+    fn build_all(self, tree: &mut UiTree) -> SmallVec<[NodeId; 8]> {
+        let mut ids = self.0.build_all(tree);
+        ids.push(self.1.build(tree));
+        ids
     }
 }

@@ -74,7 +74,7 @@ fn build() -> impl View {
         form_row("Start date", date_picker(start_date)),
         checkbox("Subscribe to the team newsletter", newsletter),
         hstack((
-            button("Submit").on_click(move |_| {
+            button("Submit").on_click(move || {
                 let valid = name_error.get().is_none()
                     && email_error.get().is_none()
                     && !name_value.get().is_empty()
@@ -89,7 +89,7 @@ fn build() -> impl View {
                     status.set("Fix the validation errors first".to_owned());
                 }
             }),
-            button("Clear").on_click(move |_| {
+            button("Clear").on_click(move || {
                 name_value.set(String::new());
                 email_value.set(String::new());
                 status.set("Form cleared".to_owned());

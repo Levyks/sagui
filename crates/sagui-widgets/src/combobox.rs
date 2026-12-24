@@ -16,6 +16,7 @@ use std::rc::Rc;
 type ItemFormatFn = Rc<dyn Fn(usize, &str) -> String>;
 
 pub struct ComboBox {
+    modifiers: sagui_core::tree::Modifiers,
     selected: RwSignal<usize>,
     items: ReactiveProp<Vec<String>>,
     width: ReactiveProp<f64>,
@@ -26,6 +27,7 @@ pub struct ComboBox {
 /// Creates a dropdown `ComboBox` bound to a reactive `selected` index.
 pub fn combo_box(selected: RwSignal<usize>, items: impl IntoReactive<Vec<String>>) -> ComboBox {
     ComboBox {
+        modifiers: Default::default(),
         selected,
         items: items.into_reactive(),
         width: ReactiveProp::Static(180.0),
@@ -77,36 +79,45 @@ struct ComboBoxWidget {
     item_formatter: Option<ItemFormatFn>,
 }
 
+impl ComboBox {
+    common_modifiers!();
+    common_height!();
+    common_size!();
+}
 impl View for ComboBox {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let mut editor = SingleLineEditor::new(
-            RwSignal::new(String::new()),
-            CONTROL_FONT_SIZE,
-            Insets::new(10.0, CONTROL_PADDING_Y, 10.0, CONTROL_PADDING_Y),
-        );
-        editor.right_reserve = ComboBoxWidget::CHEVRON_WIDTH;
-        tree.insert_widget(
-            ComboBoxWidget {
-                editor,
-                typed: false,
-                picked: RwSignal::new(0),
-                seen_picked: 0,
-                selected: self.selected,
-                cached_selected: 0,
-                cached_selected_key: None,
-                items_initialized: false,
-                source_items: self.items,
-                source_width: self.width,
-                source_editable: self.editable,
-                items: Vec::new(),
-                width: 180.0,
-                editable: false,
-                layout_changed: false,
-                filter_query: RwSignal::new(String::new()),
-                item_formatter: self.item_formatter,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let mut editor = SingleLineEditor::new(
+                RwSignal::new(String::new()),
+                CONTROL_FONT_SIZE,
+                Insets::new(10.0, CONTROL_PADDING_Y, 10.0, CONTROL_PADDING_Y),
+            );
+            editor.right_reserve = ComboBoxWidget::CHEVRON_WIDTH;
+            tree.insert_widget(
+                ComboBoxWidget {
+                    editor,
+                    typed: false,
+                    picked: RwSignal::new(0),
+                    seen_picked: 0,
+                    selected: self.selected,
+                    cached_selected: 0,
+                    cached_selected_key: None,
+                    items_initialized: false,
+                    source_items: self.items,
+                    source_width: self.width,
+                    source_editable: self.editable,
+                    items: Vec::new(),
+                    width: 180.0,
+                    editable: false,
+                    layout_changed: false,
+                    filter_query: RwSignal::new(String::new()),
+                    item_formatter: self.item_formatter,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

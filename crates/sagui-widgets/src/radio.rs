@@ -11,6 +11,7 @@ use sagui_core::tree::{
 use smallvec::SmallVec;
 
 pub struct RadioButton<T: PartialEq + Clone + 'static> {
+    modifiers: sagui_core::tree::Modifiers,
     text: TextSource,
     value: T,
     selected: RwSignal<T>,
@@ -25,6 +26,7 @@ pub fn radio_button<T: PartialEq + Clone + 'static>(
     selected: RwSignal<T>,
 ) -> RadioButton<T> {
     RadioButton {
+        modifiers: Default::default(),
         text: text.into_text_source(),
         value,
         selected,
@@ -57,24 +59,34 @@ struct RadioButtonWidget<T: PartialEq + Clone + 'static> {
     text_size: Size,
 }
 
+impl<T: PartialEq + Clone + 'static> RadioButton<T> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<T: PartialEq + Clone + 'static> View for RadioButton<T> {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let disabled = self.disabled.take();
-        let view = RadioButtonWidget {
-            text_source: self.text,
-            text: String::new(),
-            value: self.value,
-            selected: self.selected,
-            is_selected: false,
-            font_size_prop: self.font_size,
-            font_size: 14.0,
-            layout_changed: false,
-            text_size: Size::ZERO,
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let disabled = self.disabled.take();
+            let view = RadioButtonWidget {
+                text_source: self.text,
+                text: String::new(),
+                value: self.value,
+                selected: self.selected,
+                is_selected: false,
+                font_size_prop: self.font_size,
+                font_size: 14.0,
+                layout_changed: false,
+                text_size: Size::ZERO,
+            };
+            match disabled {
+                Some(disabled) => view.disabled_when(disabled).build(tree),
+                None => view.build(tree),
+            }
         };
-        match disabled {
-            Some(disabled) => view.disabled_when(disabled).build(tree),
-            None => view.build(tree),
-        }
+        modifiers.apply(tree, id)
     }
 }
 

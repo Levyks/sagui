@@ -121,7 +121,7 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
             hstack((
                 label("Form Controls").font_size(15.0),
                 tooltip(
-                    button("Toggle Light / Dark").on_click(move |_| {
+                    button("Toggle Light / Dark").on_click(move || {
                         theme_sig.update(|t| {
                             *t = if *t == Theme::LIGHT {
                                 Theme::DARK
@@ -279,11 +279,11 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
         vstack((
             label("WrapPanel + Tab Focus").font_size(15.0),
             wrap_panel((
-                button("Alpha").on_click(move |_| clicks.update(|c| *c += 1)),
-                button("Beta").on_click(move |_| clicks.update(|c| *c += 1)),
-                button("Gamma").on_click(move |_| clicks.update(|c| *c += 1)),
-                button("Delta").on_click(move |_| clicks.update(|c| *c += 1)),
-                button("Epsilon").on_click(move |_| clicks.update(|c| *c += 1)),
+                button("Alpha").on_click(move || clicks.update(|c| *c += 1)),
+                button("Beta").on_click(move || clicks.update(|c| *c += 1)),
+                button("Gamma").on_click(move || clicks.update(|c| *c += 1)),
+                button("Delta").on_click(move || clicks.update(|c| *c += 1)),
+                button("Epsilon").on_click(move || clicks.update(|c| *c += 1)),
                 button("Disabled").disabled(true),
             ))
             .spacing(8.0),
@@ -409,17 +409,17 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
                     .spacing(12.0),
                     hseparator(),
                     hstack((
-                        button("Show Toast").on_click(move |_| {
+                        button("Show Toast").on_click(move || {
                             toast_msg.set(Some("Hello from sagui Toast!".into()))
                         }),
-                        button("Open Window").on_click(|cx| {
+                        button("Open Window").on_click_with(|cx| {
                             cx.open_window(
                                 "Secondary Window",
                                 Size::new(320.0, 180.0),
                                 vstack((
                                     label("Hello from a secondary window!").bold(),
                                     label("Opened via Cx::open_window().").muted(),
-                                    button("Close").on_click(|cx| cx.close_window()),
+                                    button("Close").on_click_with(|cx| cx.close_window()),
                                 ))
                                 .spacing(10.0)
                                 .padding(Insets::uniform(18.0)),

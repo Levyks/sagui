@@ -185,6 +185,7 @@ fn menu_signature(items: &[MenuItem], out: &mut Vec<String>) {
 
 /// Floating popup menu view rendered in `UiTree`'s overlay layer (supports nested submenus).
 pub struct PopupMenu {
+    modifiers: sagui_core::tree::Modifiers,
     items: ReactiveProp<Vec<MenuItem>>,
     localized_labels: Vec<Option<Message>>,
     min_width: f64,
@@ -193,6 +194,7 @@ pub struct PopupMenu {
 
 pub fn popup_menu(items: impl IntoReactive<Vec<MenuItem>>) -> PopupMenu {
     PopupMenu {
+        modifiers: Default::default(),
         items: items.into_reactive(),
         localized_labels: Vec::new(),
         min_width: 150.0,
@@ -238,29 +240,39 @@ struct PopupMenuWidget {
     aim_edge: Option<(Point, Point)>,
 }
 
+impl PopupMenu {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl View for PopupMenu {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        if !self.localized_labels.is_empty() {
-            let _ = tree.localization();
-        }
-        let initial_items = self.items.eval();
-        tree.insert_widget(
-            PopupMenuWidget {
-                source_items: self.items,
-                items: initial_items,
-                localized_labels: self.localized_labels,
-                min_width: self.min_width,
-                depth: self.depth,
-                item_rects: Vec::new(),
-                signature: Vec::new(),
-                hovered: None,
-                keyboard_highlight: None,
-                open_submenu: None,
-                aim_origin: None,
-                aim_edge: None,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            if !self.localized_labels.is_empty() {
+                let _ = tree.localization();
+            }
+            let initial_items = self.items.eval();
+            tree.insert_widget(
+                PopupMenuWidget {
+                    source_items: self.items,
+                    items: initial_items,
+                    localized_labels: self.localized_labels,
+                    min_width: self.min_width,
+                    depth: self.depth,
+                    item_rects: Vec::new(),
+                    signature: Vec::new(),
+                    hovered: None,
+                    keyboard_highlight: None,
+                    open_submenu: None,
+                    aim_origin: None,
+                    aim_edge: None,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 
@@ -674,11 +686,13 @@ impl Widget for PopupMenuWidget {
 
 /// Top-level `MenuBar` strip whose items open floating `PopupMenu` dropdowns.
 pub struct MenuBar {
+    modifiers: sagui_core::tree::Modifiers,
     menus: Vec<(TextSource, Vec<MenuItem>)>,
 }
 
 pub fn menu_bar(menus: Vec<(impl IntoTextSource, Vec<MenuItem>)>) -> MenuBar {
     MenuBar {
+        modifiers: Default::default(),
         menus: menus
             .into_iter()
             .map(|(k, v)| (k.into_text_source(), v))
@@ -695,17 +709,27 @@ struct MenuBarWidget {
     hovered: Option<usize>,
 }
 
+impl MenuBar {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl View for MenuBar {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            MenuBarWidget {
-                menus: self.menus,
-                item_rects: Vec::new(),
-                signature: Vec::new(),
-                hovered: None,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                MenuBarWidget {
+                    menus: self.menus,
+                    item_rects: Vec::new(),
+                    signature: Vec::new(),
+                    hovered: None,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 
@@ -825,22 +849,37 @@ impl Widget for MenuBarWidget {
 
 /// Wrapper view that opens a `PopupMenu` when right-clicked.
 pub struct ContextMenu<C> {
+    modifiers: sagui_core::tree::Modifiers,
     child: C,
     items: Vec<MenuItem>,
 }
 
 pub fn context_menu<C: View>(child: C, items: Vec<MenuItem>) -> ContextMenu<C> {
-    ContextMenu { child, items }
+    ContextMenu {
+        modifiers: Default::default(),
+        child,
+        items,
+    }
 }
 
 struct ContextMenuWidget {
     items: Vec<MenuItem>,
 }
 
+impl<C: View> ContextMenu<C> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<C: View> View for ContextMenu<C> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let child_id = self.child.build(tree);
-        tree.insert_widget(ContextMenuWidget { items: self.items }, smallvec![child_id])
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let child_id = self.child.build(tree);
+            tree.insert_widget(ContextMenuWidget { items: self.items }, smallvec![child_id])
+        };
+        modifiers.apply(tree, id)
     }
 }
 

@@ -3,7 +3,6 @@
 use super::*;
 use TouchPhase::{Cancelled, Ended, Moved, Started};
 use sagui_core::reactive::RwSignal;
-use sagui_core::tree::ViewExt;
 use sagui_widgets::{
     button, hsplitter, label, list_box, numeric_up_down, scroll_viewer, slider, vstack,
 };
@@ -36,7 +35,7 @@ fn page() -> (TestHarness, Rc<Cell<u32>>) {
     let counter = clicks.clone();
     let view = scroll_viewer(vstack((
         button("top")
-            .on_click(move |_| counter.set(counter.get() + 1))
+            .on_click(move || counter.set(counter.get() + 1))
             .frame_size(180.0, 100.0),
         label("middle").frame_size(180.0, 1900.0),
     )));
@@ -279,7 +278,7 @@ fn a_new_touch_stops_momentum_without_clicking() {
     let counter = clicks.clone();
     let view = scroll_viewer(
         button("huge")
-            .on_click(move |_| counter.set(counter.get() + 1))
+            .on_click(move || counter.set(counter.get() + 1))
             .frame_size(180.0, 3000.0),
     );
     let mut app = TestHarness::new(view).with_size(200.0, 200.0);

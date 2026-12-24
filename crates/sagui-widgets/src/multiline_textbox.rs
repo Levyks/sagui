@@ -21,6 +21,7 @@ use smallvec::SmallVec;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub struct MultiLineTextBox {
+    modifiers: sagui_core::tree::Modifiers,
     text: RwSignal<String>,
     placeholder: TextSource,
     font_size: f64,
@@ -37,6 +38,7 @@ pub struct MultiLineTextBox {
 /// mouse-wheel scrolling, word-wrap, line numbers, selection, undo/redo, and clipboard.
 pub fn multi_line_text_box(text: RwSignal<String>) -> MultiLineTextBox {
     MultiLineTextBox {
+        modifiers: Default::default(),
         text,
         placeholder: "".into_text_source(),
         font_size: 14.0,
@@ -56,7 +58,8 @@ impl MultiLineTextBox {
         self
     }
 
-    pub fn size(mut self, width: f64, height: f64) -> Self {
+    pub fn size(mut self, width: impl Into<f64>, height: impl Into<f64>) -> Self {
+        let (width, height) = (width.into(), height.into());
         self.width = width;
         self.height = height;
         self
@@ -162,45 +165,54 @@ struct MultiLineTextBoxWidget {
     hbar: Scrollbar,
 }
 
+impl MultiLineTextBox {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+}
 impl View for MultiLineTextBox {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            MultiLineTextBoxWidget {
-                buf: TextBuffer::new(self.text),
-                placeholder_source: self.placeholder,
-                placeholder: String::new(),
-                font_size: self.font_size,
-                width: self.width,
-                height: self.height,
-                padding: self.padding,
-                word_wrap_prop: self.word_wrap,
-                word_wrap: false,
-                line_numbers_prop: self.line_numbers,
-                line_numbers: false,
-                language_prop: self.language,
-                language: None,
-                read_only_prop: self.read_only,
-                read_only: false,
-                scroll_x: 0.0,
-                scroll_y: 0.0,
-                line_height: self.font_size * 1.35,
-                lines: Vec::new(),
-                rows: Vec::new(),
-                line_first_row: Vec::new(),
-                lines_key: None,
-                rows_key: None,
-                char_widths: FxHashMap::default(),
-                char_widths_mono: false,
-                bounds: Rect::ZERO,
-                upstream: false,
-                goal_x: None,
-                reveal_caret: false,
-                drag_scroll: DragScroll::default(),
-                vbar: Scrollbar::default(),
-                hbar: Scrollbar::horizontal(),
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                MultiLineTextBoxWidget {
+                    buf: TextBuffer::new(self.text),
+                    placeholder_source: self.placeholder,
+                    placeholder: String::new(),
+                    font_size: self.font_size,
+                    width: self.width,
+                    height: self.height,
+                    padding: self.padding,
+                    word_wrap_prop: self.word_wrap,
+                    word_wrap: false,
+                    line_numbers_prop: self.line_numbers,
+                    line_numbers: false,
+                    language_prop: self.language,
+                    language: None,
+                    read_only_prop: self.read_only,
+                    read_only: false,
+                    scroll_x: 0.0,
+                    scroll_y: 0.0,
+                    line_height: self.font_size * 1.35,
+                    lines: Vec::new(),
+                    rows: Vec::new(),
+                    line_first_row: Vec::new(),
+                    lines_key: None,
+                    rows_key: None,
+                    char_widths: FxHashMap::default(),
+                    char_widths_mono: false,
+                    bounds: Rect::ZERO,
+                    upstream: false,
+                    goal_x: None,
+                    reveal_caret: false,
+                    drag_scroll: DragScroll::default(),
+                    vbar: Scrollbar::default(),
+                    hbar: Scrollbar::horizontal(),
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

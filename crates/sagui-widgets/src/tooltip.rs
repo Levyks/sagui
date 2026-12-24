@@ -22,6 +22,7 @@ pub enum ToolTipPlacement {
 }
 
 pub struct ToolTip<C> {
+    modifiers: sagui_core::tree::Modifiers,
     child: C,
     text: TextSource,
     placement: ToolTipPlacement,
@@ -31,6 +32,7 @@ pub struct ToolTip<C> {
 /// Wraps a child view so hovering over it displays a floating tooltip overlay.
 pub fn tooltip<C: View>(child: C, text: impl IntoTextSource) -> ToolTip<C> {
     ToolTip {
+        modifiers: Default::default(),
         child,
         text: text.into_text_source(),
         placement: ToolTipPlacement::Bottom,
@@ -61,22 +63,32 @@ struct ToolTipWidget {
     last_bounds: Rect,
 }
 
+impl<C: View> ToolTip<C> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<C: View> View for ToolTip<C> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let child_id = self.child.build(tree);
-        tree.insert_widget(
-            ToolTipWidget {
-                text: self.text,
-                placement: self.placement,
-                delay: self.delay,
-                showing: false,
-                hover_since: None,
-                last_now: Duration::ZERO,
-                last_pos: Point::ORIGIN,
-                last_bounds: Rect::ZERO,
-            },
-            smallvec![child_id],
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let child_id = self.child.build(tree);
+            tree.insert_widget(
+                ToolTipWidget {
+                    text: self.text,
+                    placement: self.placement,
+                    delay: self.delay,
+                    showing: false,
+                    hover_since: None,
+                    last_now: Duration::ZERO,
+                    last_pos: Point::ORIGIN,
+                    last_bounds: Rect::ZERO,
+                },
+                smallvec![child_id],
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

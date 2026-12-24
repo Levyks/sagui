@@ -7,6 +7,7 @@ use sagui_core::render::PaintCx;
 use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, ViewTuple, Widget};
 
 pub struct WrapPanel<C> {
+    modifiers: sagui_core::tree::Modifiers,
     h_spacing: ReactiveProp<f64>,
     v_spacing: ReactiveProp<f64>,
     padding: ReactiveProp<Insets>,
@@ -17,6 +18,7 @@ pub struct WrapPanel<C> {
 /// Flows children left-to-right and wraps onto new rows when available width is exceeded.
 pub fn wrap_panel<C: ViewTuple>(children: C) -> WrapPanel<C> {
     WrapPanel {
+        modifiers: Default::default(),
         h_spacing: ReactiveProp::Static(0.0),
         v_spacing: ReactiveProp::Static(0.0),
         padding: ReactiveProp::Static(Insets::ZERO),
@@ -61,23 +63,33 @@ struct WrapPanelWidget {
     child_sizes: Vec<Size>,
 }
 
+impl<C: ViewTuple> WrapPanel<C> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<C: ViewTuple> View for WrapPanel<C> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let ids = self.children.build_all(tree);
-        tree.insert_widget(
-            WrapPanelWidget {
-                source_h_spacing: self.h_spacing,
-                source_v_spacing: self.v_spacing,
-                source_padding: self.padding,
-                source_background: self.background,
-                h_spacing: 0.0,
-                v_spacing: 0.0,
-                padding: Insets::ZERO,
-                background: None,
-                child_sizes: Vec::new(),
-            },
-            ids,
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let ids = self.children.build_all(tree);
+            tree.insert_widget(
+                WrapPanelWidget {
+                    source_h_spacing: self.h_spacing,
+                    source_v_spacing: self.v_spacing,
+                    source_padding: self.padding,
+                    source_background: self.background,
+                    h_spacing: 0.0,
+                    v_spacing: 0.0,
+                    padding: Insets::ZERO,
+                    background: None,
+                    child_sizes: Vec::new(),
+                },
+                ids,
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

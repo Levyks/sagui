@@ -104,6 +104,7 @@ impl<V: View + Sized + 'static> CanvasExt for V {}
 
 /// Absolute-positioning layout panel.
 pub struct Canvas {
+    modifiers: sagui_core::tree::Modifiers,
     items: Vec<CanvasItem>,
     width: Option<f64>,
     height: Option<f64>,
@@ -113,6 +114,7 @@ pub struct Canvas {
 /// Creates an absolute-positioning [`Canvas`] layout panel.
 pub fn canvas(items: Vec<CanvasItem>) -> Canvas {
     Canvas {
+        modifiers: Default::default(),
         items,
         width: None,
         height: None,
@@ -121,7 +123,8 @@ pub fn canvas(items: Vec<CanvasItem>) -> Canvas {
 }
 
 impl Canvas {
-    pub fn size(mut self, width: f64, height: f64) -> Self {
+    pub fn size(mut self, width: impl Into<f64>, height: impl Into<f64>) -> Self {
+        let (width, height) = (width.into(), height.into());
         self.width = Some(width.max(0.0));
         self.height = Some(height.max(0.0));
         self
@@ -141,24 +144,33 @@ struct CanvasWidget {
     clip_children: bool,
 }
 
+impl Canvas {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+}
 impl View for Canvas {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let mut children = SmallVec::new();
-        let mut slots = SmallVec::new();
-        for item in self.items {
-            slots.push(item.slot);
-            children.push((item.builder)(tree));
-        }
-        tree.insert_widget(
-            CanvasWidget {
-                slots,
-                measured_sizes: SmallVec::new(),
-                width: self.width,
-                height: self.height,
-                clip_children: self.clip_children,
-            },
-            children,
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let mut children = SmallVec::new();
+            let mut slots = SmallVec::new();
+            for item in self.items {
+                slots.push(item.slot);
+                children.push((item.builder)(tree));
+            }
+            tree.insert_widget(
+                CanvasWidget {
+                    slots,
+                    measured_sizes: SmallVec::new(),
+                    width: self.width,
+                    height: self.height,
+                    clip_children: self.clip_children,
+                },
+                children,
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

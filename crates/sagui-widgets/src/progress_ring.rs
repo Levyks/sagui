@@ -12,6 +12,7 @@ use std::f64::consts::TAU;
 use std::time::Duration;
 
 pub struct ProgressRing {
+    modifiers: sagui_core::tree::Modifiers,
     diameter: f64,
     active: Option<RwSignal<bool>>,
 }
@@ -19,6 +20,7 @@ pub struct ProgressRing {
 /// Indeterminate clock-animated circular loading spinner.
 pub fn progress_ring() -> ProgressRing {
     ProgressRing {
+        modifiers: Default::default(),
         diameter: 28.0,
         active: None,
     }
@@ -43,19 +45,28 @@ struct ProgressRingWidget {
     phase: f64,
 }
 
+impl ProgressRing {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+}
 impl View for ProgressRing {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let cached_active = self.active.map(|s| s.get()).unwrap_or(true);
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let cached_active = self.active.map(|s| s.get()).unwrap_or(true);
 
-        tree.insert_widget(
-            ProgressRingWidget {
-                diameter: self.diameter,
-                active: self.active,
-                cached_active,
-                phase: 0.0,
-            },
-            SmallVec::new(),
-        )
+            tree.insert_widget(
+                ProgressRingWidget {
+                    diameter: self.diameter,
+                    active: self.active,
+                    cached_active,
+                    phase: 0.0,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

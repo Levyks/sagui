@@ -17,6 +17,7 @@ use sagui_core::tree::{Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree
 use smallvec::SmallVec;
 
 pub struct SyntaxViewer {
+    modifiers: sagui_core::tree::Modifiers,
     code: ReactiveProp<String>,
     language: ReactiveProp<SyntaxLanguage>,
     line_numbers: ReactiveProp<bool>,
@@ -27,6 +28,7 @@ pub struct SyntaxViewer {
 
 pub fn syntax_viewer(code: impl IntoReactive<String>) -> SyntaxViewer {
     SyntaxViewer {
+        modifiers: Default::default(),
         code: code.into_reactive(),
         language: ReactiveProp::Static(SyntaxLanguage::Rust),
         line_numbers: ReactiveProp::Static(true),
@@ -101,30 +103,39 @@ fn build_lines(lang: SyntaxLanguage, code: &str) -> Vec<Vec<(String, TokenKind, 
     lines
 }
 
+impl SyntaxViewer {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+}
 impl View for SyntaxViewer {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            SyntaxViewerWidget {
-                source: self,
-                code: String::new(),
-                language: SyntaxLanguage::Rust,
-                lines: Vec::new(),
-                char_w: 7.8,
-                max_cols: 0,
-                line_numbers: true,
-                width: 480.0,
-                height: 220.0,
-                font_size: 13.0,
-                layout_changed: false,
-                line_height: 19.5,
-                scroll_x: 0.0,
-                scroll_y: 0.0,
-                viewport: Size::new(480.0, 220.0),
-                scrollbar: Scrollbar::default(),
-                hbar: Scrollbar::horizontal(),
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                SyntaxViewerWidget {
+                    source: self,
+                    code: String::new(),
+                    language: SyntaxLanguage::Rust,
+                    lines: Vec::new(),
+                    char_w: 7.8,
+                    max_cols: 0,
+                    line_numbers: true,
+                    width: 480.0,
+                    height: 220.0,
+                    font_size: 13.0,
+                    layout_changed: false,
+                    line_height: 19.5,
+                    scroll_x: 0.0,
+                    scroll_y: 0.0,
+                    viewport: Size::new(480.0, 220.0),
+                    scrollbar: Scrollbar::default(),
+                    hbar: Scrollbar::horizontal(),
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

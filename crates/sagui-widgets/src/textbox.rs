@@ -15,6 +15,7 @@ use sagui_core::tree::{
 use smallvec::SmallVec;
 
 pub struct TextBox {
+    modifiers: sagui_core::tree::Modifiers,
     text: RwSignal<String>,
     placeholder: TextSource,
     placeholder_key: Option<Message>,
@@ -29,6 +30,7 @@ pub struct TextBox {
 /// validation error display, and clipboard support.
 pub fn text_box(text: RwSignal<String>) -> TextBox {
     TextBox {
+        modifiers: Default::default(),
         text,
         placeholder: "".into_text_source(),
         placeholder_key: None,
@@ -88,28 +90,37 @@ struct TextBoxWidget {
     layout_changed: bool,
 }
 
+impl TextBox {
+    common_modifiers!();
+    common_height!();
+    common_size!();
+}
 impl View for TextBox {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let placeholder = match self.placeholder_key {
-            Some(key) => tree.localization().message(key).to_owned(),
-            None => String::new(),
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let placeholder = match self.placeholder_key {
+                Some(key) => tree.localization().message(key).to_owned(),
+                None => String::new(),
+            };
+            tree.insert_widget(
+                TextBoxWidget {
+                    editor: SingleLineEditor::new(self.text, self.font_size, self.padding),
+                    placeholder_source: self.placeholder,
+                    placeholder,
+                    placeholder_key: self.placeholder_key,
+                    width_prop: self.width,
+                    width: 240.0,
+                    clearable_prop: self.clearable,
+                    clearable: false,
+                    validation_error: self.validation_error,
+                    cached_error: None,
+                    layout_changed: false,
+                },
+                SmallVec::new(),
+            )
         };
-        tree.insert_widget(
-            TextBoxWidget {
-                editor: SingleLineEditor::new(self.text, self.font_size, self.padding),
-                placeholder_source: self.placeholder,
-                placeholder,
-                placeholder_key: self.placeholder_key,
-                width_prop: self.width,
-                width: 240.0,
-                clearable_prop: self.clearable,
-                clearable: false,
-                validation_error: self.validation_error,
-                cached_error: None,
-                layout_changed: false,
-            },
-            SmallVec::new(),
-        )
+        modifiers.apply(tree, id)
     }
 }
 

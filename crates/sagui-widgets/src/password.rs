@@ -16,6 +16,7 @@ use sagui_core::tree::{
 use smallvec::SmallVec;
 
 pub struct PasswordBox {
+    modifiers: sagui_core::tree::Modifiers,
     text: RwSignal<String>,
     placeholder: TextSource,
     font_size: f64,
@@ -27,6 +28,7 @@ pub struct PasswordBox {
 /// Creates a masked single-line `PasswordBox` with a built-in Show/Hide toggle button.
 pub fn password_box(text: RwSignal<String>) -> PasswordBox {
     PasswordBox {
+        modifiers: Default::default(),
         text,
         placeholder: "".into_text_source(),
         font_size: CONTROL_FONT_SIZE,
@@ -67,26 +69,35 @@ struct PasswordBoxWidget {
     toggle_width: f64,
 }
 
+impl PasswordBox {
+    common_modifiers!();
+    common_height!();
+    common_size!();
+}
 impl View for PasswordBox {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let mut editor = SingleLineEditor::new(self.text, self.font_size, self.padding);
-        editor.mask = Some(self.mask_char);
-        tree.insert_widget(
-            PasswordBoxWidget {
-                locale: tree.localization().clone(),
-                editor,
-                placeholder_source: self.placeholder,
-                placeholder: String::new(),
-                width_prop: self.width,
-                width: 240.0,
-                layout_changed: false,
-                mask_char: self.mask_char,
-                revealed: false,
-                toggle_hovered: false,
-                toggle_width: 44.0,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let mut editor = SingleLineEditor::new(self.text, self.font_size, self.padding);
+            editor.mask = Some(self.mask_char);
+            tree.insert_widget(
+                PasswordBoxWidget {
+                    locale: tree.localization().clone(),
+                    editor,
+                    placeholder_source: self.placeholder,
+                    placeholder: String::new(),
+                    width_prop: self.width,
+                    width: 240.0,
+                    layout_changed: false,
+                    mask_char: self.mask_char,
+                    revealed: false,
+                    toggle_hovered: false,
+                    toggle_width: 44.0,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

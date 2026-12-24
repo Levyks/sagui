@@ -75,17 +75,23 @@ impl SimpleDate {
 }
 
 pub struct DatePicker {
+    modifiers: sagui_core::tree::Modifiers,
     date: RwSignal<SimpleDate>,
     width: f64,
 }
 
 /// Date selector input with a floating calendar month-grid popup.
 pub fn date_picker(date: RwSignal<SimpleDate>) -> DatePicker {
-    DatePicker { date, width: 150.0 }
+    DatePicker {
+        modifiers: Default::default(),
+        date,
+        width: 150.0,
+    }
 }
 
 impl DatePicker {
-    pub fn width(mut self, w: f64) -> Self {
+    pub fn width(mut self, w: impl Into<f64>) -> Self {
+        let w = w.into();
         self.width = w.max(110.0);
         self
     }
@@ -98,19 +104,28 @@ struct DatePickerWidget {
     width: f64,
 }
 
+impl DatePicker {
+    common_modifiers!();
+    common_height!();
+    common_size!();
+}
 impl View for DatePicker {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let initial = self.date.get();
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let initial = self.date.get();
 
-        tree.insert_widget(
-            DatePickerWidget {
-                locale: tree.localization().clone(),
-                date: self.date,
-                cached: initial,
-                width: self.width,
-            },
-            SmallVec::new(),
-        )
+            tree.insert_widget(
+                DatePickerWidget {
+                    locale: tree.localization().clone(),
+                    date: self.date,
+                    cached: initial,
+                    width: self.width,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

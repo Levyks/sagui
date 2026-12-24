@@ -11,6 +11,7 @@ use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
 
 pub struct ToastHost<V: View> {
+    modifiers: sagui_core::tree::Modifiers,
     message: RwSignal<Option<String>>,
     child: V,
 }
@@ -18,7 +19,11 @@ pub struct ToastHost<V: View> {
 /// Wraps a root view and displays a dismissible floating toast notification in the bottom-right corner
 /// whenever `message` is `Some(text)`.
 pub fn toast_host<V: View>(message: RwSignal<Option<String>>, child: V) -> ToastHost<V> {
-    ToastHost { message, child }
+    ToastHost {
+        modifiers: Default::default(),
+        message,
+        child,
+    }
 }
 
 impl<V: View> ToastHost<V> {}
@@ -29,18 +34,28 @@ struct ToastHostWidget {
     msg_size: Size,
 }
 
+impl<V: View> ToastHost<V> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<V: View> View for ToastHost<V> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let child_id = self.child.build(tree);
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let child_id = self.child.build(tree);
 
-        tree.insert_widget(
-            ToastHostWidget {
-                message: self.message,
-                cached_message: self.message.get(),
-                msg_size: Size::ZERO,
-            },
-            smallvec![child_id],
-        )
+            tree.insert_widget(
+                ToastHostWidget {
+                    message: self.message,
+                    cached_message: self.message.get(),
+                    msg_size: Size::ZERO,
+                },
+                smallvec![child_id],
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

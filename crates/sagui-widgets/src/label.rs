@@ -101,6 +101,7 @@ macro_rules! signal_text_sources {
 signal_text_sources!(RwSignal, ReadSignal, Memo);
 
 pub struct Label {
+    modifiers: sagui_core::tree::Modifiers,
     source: TextSource,
     font_size: ReactiveProp<f64>,
     font_family: ReactiveProp<FontFamily>,
@@ -113,6 +114,7 @@ pub struct Label {
 /// Creates a `Label` from static text or a reactive closure (`move || format!(...)`).
 pub fn label(text: impl IntoTextSource) -> Label {
     Label {
+        modifiers: Default::default(),
         source: text.into_text_source(),
         font_size: ReactiveProp::Static(16.0),
         font_family: ReactiveProp::Static(FontFamily::System),
@@ -188,23 +190,33 @@ struct LabelWidget {
     trimmed: Option<(f64, String)>,
 }
 
+impl Label {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl View for Label {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            LabelWidget {
-                source: self,
-                cached_text: String::new(),
-                font_size: 16.0,
-                font: FontSpec::default(),
-                color: None,
-                muted: false,
-                layout_changed: false,
-                text_size: Size::ZERO,
-                trimming: crate::rich_text::TextTrimming::None,
-                trimmed: None,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                LabelWidget {
+                    source: self,
+                    cached_text: String::new(),
+                    font_size: 16.0,
+                    font: FontSpec::default(),
+                    color: None,
+                    muted: false,
+                    layout_changed: false,
+                    text_size: Size::ZERO,
+                    trimming: crate::rich_text::TextTrimming::None,
+                    trimmed: None,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

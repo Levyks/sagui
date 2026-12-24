@@ -92,6 +92,7 @@ pub enum PaneDisplayMode {
 }
 
 pub struct NavigationView {
+    modifiers: sagui_core::tree::Modifiers,
     selected: RwSignal<usize>,
     items: ReactiveProp<Vec<NavItem>>,
     pane_width: f64,
@@ -105,6 +106,7 @@ pub fn navigation_view(
     items: impl IntoReactive<Vec<NavItem>>,
 ) -> NavigationView {
     NavigationView {
+        modifiers: Default::default(),
         selected,
         items: items.into_reactive(),
         pane_width: 170.0,
@@ -150,28 +152,38 @@ struct NavigationViewWidget {
     hover_toggle: bool,
 }
 
+impl NavigationView {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl View for NavigationView {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let initial_items = self.items.eval();
-        tree.insert_widget(
-            NavigationViewWidget {
-                selected: self.selected,
-                cached_selected: self.selected.get_untracked(),
-                items_source: self.items,
-                items: initial_items.clone(),
-                mounted: FxHashMap::default(),
-                pending_items: Some(initial_items),
-                titles: Vec::new(),
-                badges: Vec::new(),
-                enabled: Vec::new(),
-                pane_width: self.pane_width,
-                collapsed: self.collapsed,
-                display_mode: self.display_mode,
-                hovered_item: None,
-                hover_toggle: false,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let initial_items = self.items.eval();
+            tree.insert_widget(
+                NavigationViewWidget {
+                    selected: self.selected,
+                    cached_selected: self.selected.get_untracked(),
+                    items_source: self.items,
+                    items: initial_items.clone(),
+                    mounted: FxHashMap::default(),
+                    pending_items: Some(initial_items),
+                    titles: Vec::new(),
+                    badges: Vec::new(),
+                    enabled: Vec::new(),
+                    pane_width: self.pane_width,
+                    collapsed: self.collapsed,
+                    display_mode: self.display_mode,
+                    hovered_item: None,
+                    hover_toggle: false,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

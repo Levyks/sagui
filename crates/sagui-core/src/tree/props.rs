@@ -77,6 +77,7 @@ impl std::fmt::Debug for NodeRef {
 /// Reactive sources for universal properties. Cached values are exposed through NodeProps.
 #[derive(Default)]
 pub struct NodeBindings {
+    flex: Option<ReactiveProp<f64>>,
     margin: Option<ReactiveProp<Insets>>,
     h_align: Option<ReactiveProp<Alignment>>,
     v_align: Option<ReactiveProp<Alignment>>,
@@ -105,6 +106,9 @@ fn dimension(value: impl IntoReactive<f64>) -> ReactiveProp<Option<f64>> {
 
 /// Universal layout, visibility, state, and interaction properties attached to every `UiTree` node.
 pub struct NodeProps {
+    pub flex: f64,
+    pub fill_width: Option<bool>,
+    pub test_id: Option<String>,
     pub bindings: NodeBindings,
     pub visible_prop: Option<ReactiveProp<bool>>,
     pub cached_visible: bool,
@@ -129,6 +133,9 @@ impl Default for NodeProps {
     fn default() -> Self {
         Self {
             bindings: NodeBindings::default(),
+            flex: 0.,
+            fill_width: None,
+            test_id: None,
             visible_prop: None,
             cached_visible: true,
             enabled_prop: None,
@@ -155,7 +162,8 @@ impl NodeProps {
     pub(super) fn eval_reactive(&mut self) -> (bool, bool, FxHashSet<SignalId>) {
         let ((layout_changed, paint_changed), deps) = reactive::track_reads(|| {
             let binding = &self.bindings;
-            let layout_changed = update_bound(&self.visible_prop, &mut self.cached_visible)
+            let layout_changed = update_bound(&binding.flex, &mut self.flex)
+                | update_bound(&self.visible_prop, &mut self.cached_visible)
                 | update_bound(&binding.margin, &mut self.margin)
                 | update_bound(&binding.h_align, &mut self.h_align)
                 | update_bound(&binding.v_align, &mut self.v_align)
@@ -286,7 +294,7 @@ pub trait ViewExt: View + Sized {
     }
 
     /// Sets horizontal and vertical alignment within the parent slot.
-    fn align(
+    fn align_self(
         self,
         first: impl IntoReactive<Alignment>,
         second: impl IntoReactive<Alignment>,
@@ -451,6 +459,48 @@ pub trait ViewExt: View + Sized {
         }
     }
 
+    /// Erase the one-shot builder at a heterogeneous branch boundary.
+    fn boxed(self) -> AnyView
+    where
+        Self: 'static,
+    {
+        AnyView(Box::new(move |tree| self.build(tree)))
+    }
+
+    fn test_id(self, id: impl Into<String>) -> StyledView<Self> {
+        let id = id.into();
+        StyledView {
+            inner: self,
+            apply: Box::new(move |p| p.test_id = Some(id)),
+            node_ref: None,
+        }
+    }
+
+    fn flex(self, weight: impl IntoReactive<f64>) -> StyledView<Self> {
+        let weight = weight.into_reactive();
+        StyledView {
+            inner: self,
+            apply: Box::new(move |p| p.bindings.flex = Some(weight)),
+            node_ref: None,
+        }
+    }
+
+    fn fill_width(self) -> StyledView<Self> {
+        StyledView {
+            inner: self,
+            apply: Box::new(move |p| p.fill_width = Some(true)),
+            node_ref: None,
+        }
+    }
+
+    fn hug_width(self) -> StyledView<Self> {
+        StyledView {
+            inner: self,
+            apply: Box::new(move |p| p.fill_width = Some(false)),
+            node_ref: None,
+        }
+    }
+
     /// Captures this node's [`NodeId`] into a `'static` [`NodeRef`] without any `unsafe`.
     fn bind_ref(self, node_ref: NodeRef) -> StyledView<Self> {
         StyledView {
@@ -467,3 +517,35 @@ pub trait ViewExt: View + Sized {
 }
 
 impl<V: View + Sized> ViewExt for V {}
+
+/// Type-erased builder. Consumed once, with no effect on subsequent layout passes.
+pub struct AnyView(Box<dyn FnOnce(&mut UiTree) -> NodeId>);
+impl View for AnyView {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        (self.0)(tree)
+    }
+}
+
+/// Changes accumulated by concrete builders. Empty builders do not allocate.
+#[derive(Default)]
+pub struct Modifiers(Vec<StyledView<()>>);
+impl Modifiers {
+    pub fn push(&mut self, modifier: StyledView<()>) {
+        self.0.push(modifier);
+    }
+    pub fn apply(self, tree: &mut UiTree, id: NodeId) -> NodeId {
+        if !self.0.is_empty() {
+            for m in &self.0 {
+                if let Some(reference) = &m.node_ref {
+                    reference.bind(tree, id);
+                }
+            }
+            tree.modify_node_props(id, |props| {
+                for m in self.0 {
+                    (m.apply)(props)
+                }
+            });
+        }
+        id
+    }
+}

@@ -124,6 +124,7 @@ type AsyncExpandFn = Box<dyn FnMut(&str, TreeLoadCompletion)>;
 type NodePaintFn = Box<dyn Fn(&mut PaintCx<'_>, &str, &str, usize, Rect, bool)>;
 
 pub struct TreeView {
+    modifiers: sagui_core::tree::Modifiers,
     selected: RwSignal<Option<String>>,
     multi_selection: Option<RwSignal<FxHashSet<String>>>,
     roots: RwSignal<Vec<TreeNode>>,
@@ -141,6 +142,7 @@ pub struct TreeView {
 /// multi-select, custom node painters, and keyboard navigation.
 pub fn tree_view(selected: RwSignal<Option<String>>, roots: RwSignal<Vec<TreeNode>>) -> TreeView {
     TreeView {
+        modifiers: Default::default(),
         selected,
         multi_selection: None,
         roots,
@@ -156,7 +158,8 @@ pub fn tree_view(selected: RwSignal<Option<String>>, roots: RwSignal<Vec<TreeNod
 }
 
 impl TreeView {
-    pub fn size(mut self, width: f64, height: f64) -> Self {
+    pub fn size(mut self, width: impl Into<f64>, height: impl Into<f64>) -> Self {
+        let (width, height) = (width.into(), height.into());
         self.width = width;
         self.height = height;
         self
@@ -222,33 +225,42 @@ struct TreeViewWidget {
     scrollbar: VScrollbar,
 }
 
+impl TreeView {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+}
 impl View for TreeView {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            TreeViewWidget {
-                selected: self.selected,
-                multi_selection: self.multi_selection,
-                roots: self.roots,
-                on_expand: self.on_expand,
-                on_expand_async: self.on_expand_async,
-                load_generations: self.load_generations,
-                node_painter: self.node_painter,
-                cached_selected: None,
-                cached_multi: FxHashSet::default(),
-                cached_roots: Vec::new(),
-                expansion_overrides: FxHashMap::default(),
-                flat: Vec::new(),
-                row_height: self.row_height,
-                indent: self.indent,
-                width: self.width,
-                height: self.height,
-                scroll_y: 0.0,
-                viewport_h: self.height,
-                hovered_row: None,
-                scrollbar: VScrollbar::default(),
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                TreeViewWidget {
+                    selected: self.selected,
+                    multi_selection: self.multi_selection,
+                    roots: self.roots,
+                    on_expand: self.on_expand,
+                    on_expand_async: self.on_expand_async,
+                    load_generations: self.load_generations,
+                    node_painter: self.node_painter,
+                    cached_selected: None,
+                    cached_multi: FxHashSet::default(),
+                    cached_roots: Vec::new(),
+                    expansion_overrides: FxHashMap::default(),
+                    flat: Vec::new(),
+                    row_height: self.row_height,
+                    indent: self.indent,
+                    width: self.width,
+                    height: self.height,
+                    scroll_y: 0.0,
+                    viewport_h: self.height,
+                    hovered_row: None,
+                    scrollbar: VScrollbar::default(),
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

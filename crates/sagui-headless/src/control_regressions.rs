@@ -21,7 +21,7 @@ fn release(pos: Point) -> Event {
 #[test]
 fn only_matching_presses_activate_buttons() {
     let count = RwSignal::new(0);
-    let mut ui = TestHarness::new(button("Click").on_click(move |_| count.update(|n| *n += 1)));
+    let mut ui = TestHarness::new(button("Click").on_click(move || count.update(|n| *n += 1)));
     let p = Point::new(20., 20.);
     ui.tree.dispatch_event(&release(p));
     ui.tree.dispatch_event(&press(p));
@@ -57,7 +57,7 @@ fn disabled_child_occludes_its_parent_but_allows_scroll_and_tooltip() {
     assert!(ui.bounds_of(id).y0 < 0.);
     let clicks = RwSignal::new(0);
     let mut ui = TestHarness::new(tooltip(
-        button("OK").on_click(move |_| clicks.set(1)),
+        button("OK").on_click(move || clicks.set(1)),
         "Help",
     ));
     ui.click_at(Point::new(10., 10.));
@@ -71,7 +71,7 @@ fn hidden_focus_and_cancelled_capture_cannot_edit_or_activate() {
     let clicks = RwSignal::new(0);
     let mut ui = TestHarness::new(vstack((
         show(visible, text_box(value)),
-        button("Below").on_click(move |_| clicks.set(1)),
+        button("Below").on_click(move || clicks.set(1)),
     )));
     let p = Point::new(5., 5.);
     ui.tree.dispatch_event(&press(p));
@@ -91,7 +91,7 @@ fn hidden_focus_and_cancelled_capture_cannot_edit_or_activate() {
 #[test]
 fn double_click_dispatches_two_complete_clicks() {
     let count = RwSignal::new(0);
-    let mut ui = TestHarness::new(button("Hit").on_click(move |_| count.update(|n| *n += 1)));
+    let mut ui = TestHarness::new(button("Hit").on_click(move || count.update(|n| *n += 1)));
     ui.double_click_at(Point::new(10., 10.));
     assert_eq!(count.get(), 2);
 }

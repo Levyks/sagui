@@ -54,6 +54,7 @@ static_text_reactive!(TextWrapping, TextTrimming, TextAlignment);
 /// Multi-line capable text display with wrapping, ellipsis trimming, alignment, optional
 /// `_` mnemonic underlining (`AccessText`), and click-to-copy selection.
 pub struct TextBlock {
+    modifiers: sagui_core::tree::Modifiers,
     text: TextSource,
     font_size: ReactiveProp<f64>,
     font_family: ReactiveProp<FontFamily>,
@@ -70,6 +71,7 @@ pub struct TextBlock {
 
 pub fn text_block(text: impl IntoTextSource) -> TextBlock {
     TextBlock {
+        modifiers: Default::default(),
         text: text.into_text_source(),
         font_size: ReactiveProp::Static(14.0),
         font_family: ReactiveProp::Static(FontFamily::System),
@@ -337,31 +339,41 @@ struct TextBlockWidget {
     mnemonic_span: Option<(f64, f64)>,
 }
 
+impl TextBlock {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl View for TextBlock {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            TextBlockWidget {
-                source: self,
-                raw_text: String::new(),
-                display_text: String::new(),
-                mnemonic_idx: None,
-                font_size: 14.0,
-                font: FontSpec::default(),
-                color: None,
-                wrapping: TextWrapping::NoWrap,
-                trimming: TextTrimming::None,
-                alignment: TextAlignment::Left,
-                mnemonic: false,
-                underline: false,
-                strikethrough: false,
-                selectable: false,
-                selected_all: false,
-                layout_changed: false,
-                cached_lines: Vec::new(),
-                mnemonic_span: None,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                TextBlockWidget {
+                    source: self,
+                    raw_text: String::new(),
+                    display_text: String::new(),
+                    mnemonic_idx: None,
+                    font_size: 14.0,
+                    font: FontSpec::default(),
+                    color: None,
+                    wrapping: TextWrapping::NoWrap,
+                    trimming: TextTrimming::None,
+                    alignment: TextAlignment::Left,
+                    mnemonic: false,
+                    underline: false,
+                    strikethrough: false,
+                    selectable: false,
+                    selected_all: false,
+                    layout_changed: false,
+                    cached_lines: Vec::new(),
+                    mnemonic_span: None,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 
@@ -612,12 +624,14 @@ impl<F: Fn() -> Vec<Run> + 'static> IntoMarkupSource for F {
 }
 
 pub struct MarkupTextBlock {
+    modifiers: sagui_core::tree::Modifiers,
     runs: MarkupSource,
     font_size: ReactiveProp<f64>,
 }
 
 pub fn markup_text_block(runs: impl IntoMarkupSource) -> MarkupTextBlock {
     MarkupTextBlock {
+        modifiers: Default::default(),
         runs: runs.into_markup_source(),
         font_size: ReactiveProp::Static(14.0),
     }
@@ -639,23 +653,33 @@ struct MarkupTextBlockWidget {
     run_rects: Vec<(usize, Rect)>,
 }
 
+impl MarkupTextBlock {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl View for MarkupTextBlock {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let (source_runs, runs) = match self.runs {
-            MarkupSource::Static(runs) => (None, runs),
-            MarkupSource::Dynamic(read) => (Some(read), Vec::new()),
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let (source_runs, runs) = match self.runs {
+                MarkupSource::Static(runs) => (None, runs),
+                MarkupSource::Dynamic(read) => (Some(read), Vec::new()),
+            };
+            tree.insert_widget(
+                MarkupTextBlockWidget {
+                    source_runs,
+                    source_font_size: self.font_size,
+                    runs,
+                    font_size: 14.0,
+                    layout_changed: false,
+                    run_rects: Vec::new(),
+                },
+                SmallVec::new(),
+            )
         };
-        tree.insert_widget(
-            MarkupTextBlockWidget {
-                source_runs,
-                source_font_size: self.font_size,
-                runs,
-                font_size: 14.0,
-                layout_changed: false,
-                run_rects: Vec::new(),
-            },
-            SmallVec::new(),
-        )
+        modifiers.apply(tree, id)
     }
 }
 

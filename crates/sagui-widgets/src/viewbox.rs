@@ -39,6 +39,7 @@ impl IntoReactive<StretchDirection> for StretchDirection {
 }
 
 pub struct Viewbox<C> {
+    modifiers: sagui_core::tree::Modifiers,
     child: C,
     stretch: ReactiveProp<Stretch>,
     direction: ReactiveProp<StretchDirection>,
@@ -46,6 +47,7 @@ pub struct Viewbox<C> {
 
 pub fn viewbox<C: View>(child: C) -> Viewbox<C> {
     Viewbox {
+        modifiers: Default::default(),
         child,
         stretch: ReactiveProp::Static(Stretch::Uniform),
         direction: ReactiveProp::Static(StretchDirection::Both),
@@ -72,19 +74,29 @@ struct ViewboxWidget {
     child_desired: Size,
 }
 
+impl<C: View> Viewbox<C> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<C: View> View for Viewbox<C> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let child_id = self.child.build(tree);
-        tree.insert_widget(
-            ViewboxWidget {
-                source_stretch: self.stretch,
-                source_direction: self.direction,
-                stretch: Stretch::Uniform,
-                direction: StretchDirection::Both,
-                child_desired: Size::ZERO,
-            },
-            smallvec![child_id],
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let child_id = self.child.build(tree);
+            tree.insert_widget(
+                ViewboxWidget {
+                    source_stretch: self.stretch,
+                    source_direction: self.direction,
+                    stretch: Stretch::Uniform,
+                    direction: StretchDirection::Both,
+                    child_desired: Size::ZERO,
+                },
+                smallvec![child_id],
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

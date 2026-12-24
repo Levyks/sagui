@@ -29,9 +29,9 @@ fn main() {
                     )
                     .muted(),
                     wrap_panel((
-                        button("English").on_click(move |_| locale.set(packs::english())),
+                        button("English").on_click(move || locale.set(packs::english())),
                         button("Português")
-                            .on_click(move |_| locale.set(packs::brazilian_portuguese())),
+                            .on_click(move || locale.set(packs::brazilian_portuguese())),
                     ))
                     .spacing(8.0),
                     card(

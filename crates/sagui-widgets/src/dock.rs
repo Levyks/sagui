@@ -96,6 +96,7 @@ impl_dock_tuple!(0: D0, 1: D1, 2: D2, 3: D3, 4: D4, 5: D5, 6: D6);
 impl_dock_tuple!(0: D0, 1: D1, 2: D2, 3: D3, 4: D4, 5: D5, 6: D6, 7: D7);
 
 pub struct DockPanel<C> {
+    modifiers: sagui_core::tree::Modifiers,
     children: C,
     last_child_fill: ReactiveProp<bool>,
     spacing: ReactiveProp<f64>,
@@ -106,6 +107,7 @@ pub struct DockPanel<C> {
 /// Creates a WPF/MewUI-style `DockPanel` (`last_child_fill` defaults to `true`).
 pub fn dock_panel<C: DockTuple>(children: C) -> DockPanel<C> {
     DockPanel {
+        modifiers: Default::default(),
         children,
         last_child_fill: ReactiveProp::Static(true),
         spacing: ReactiveProp::Static(0.0),
@@ -149,24 +151,34 @@ struct DockPanelWidget {
     child_sizes: Vec<Size>,
 }
 
+impl<C: DockTuple> DockPanel<C> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<C: DockTuple> View for DockPanel<C> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let (ids, docks) = self.children.build_docked(tree);
-        tree.insert_widget(
-            DockPanelWidget {
-                docks,
-                source_last_child_fill: self.last_child_fill,
-                source_spacing: self.spacing,
-                source_padding: self.padding,
-                source_background: self.background,
-                last_child_fill: true,
-                spacing: 0.0,
-                padding: Insets::ZERO,
-                background: None,
-                child_sizes: Vec::new(),
-            },
-            ids,
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let (ids, docks) = self.children.build_docked(tree);
+            tree.insert_widget(
+                DockPanelWidget {
+                    docks,
+                    source_last_child_fill: self.last_child_fill,
+                    source_spacing: self.spacing,
+                    source_padding: self.padding,
+                    source_background: self.background,
+                    last_child_fill: true,
+                    spacing: 0.0,
+                    padding: Insets::ZERO,
+                    background: None,
+                    child_sizes: Vec::new(),
+                },
+                ids,
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 
@@ -289,5 +301,20 @@ impl Widget for DockPanelWidget {
         if let Some(bg) = self.background {
             cx.fill_rect(bounds, bg);
         }
+    }
+}
+
+impl DockTuple for sagui_core::tree::Children {
+    fn build_docked(self, _: &mut UiTree) -> (SmallVec<[NodeId; 8]>, SmallVec<[Dock; 8]>) {
+        (SmallVec::new(), SmallVec::new())
+    }
+}
+impl<C: DockTuple, V: IntoDockEntry> DockTuple for sagui_core::tree::Append<C, V> {
+    fn build_docked(self, tree: &mut UiTree) -> (SmallVec<[NodeId; 8]>, SmallVec<[Dock; 8]>) {
+        let (mut ids, mut meta) = self.0.build_docked(tree);
+        let (id, entry) = self.1.build_entry(tree);
+        ids.push(id);
+        meta.push(entry);
+        (ids, meta)
     }
 }

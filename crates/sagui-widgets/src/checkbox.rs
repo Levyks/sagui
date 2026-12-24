@@ -12,6 +12,7 @@ use sagui_core::tree::{
 use smallvec::SmallVec;
 
 pub struct CheckBox {
+    modifiers: sagui_core::tree::Modifiers,
     text: TextSource,
     checked: RwSignal<bool>,
     indeterminate: Option<RwSignal<bool>>,
@@ -22,6 +23,7 @@ pub struct CheckBox {
 /// Creates a two-way reactive `CheckBox` bound to `checked`.
 pub fn checkbox(text: impl IntoTextSource, checked: RwSignal<bool>) -> CheckBox {
     CheckBox {
+        modifiers: Default::default(),
         text: text.into_text_source(),
         checked,
         indeterminate: None,
@@ -61,25 +63,35 @@ struct CheckBoxWidget {
     text_size: Size,
 }
 
+impl CheckBox {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl View for CheckBox {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let disabled = self.disabled.take();
-        let view = CheckBoxWidget {
-            text_source: self.text,
-            text: String::new(),
-            checked: self.checked,
-            indeterminate: self.indeterminate,
-            cached_checked: false,
-            cached_indeterminate: false,
-            font_size_prop: self.font_size,
-            font_size: 14.0,
-            layout_changed: false,
-            text_size: Size::ZERO,
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let disabled = self.disabled.take();
+            let view = CheckBoxWidget {
+                text_source: self.text,
+                text: String::new(),
+                checked: self.checked,
+                indeterminate: self.indeterminate,
+                cached_checked: false,
+                cached_indeterminate: false,
+                font_size_prop: self.font_size,
+                font_size: 14.0,
+                layout_changed: false,
+                text_size: Size::ZERO,
+            };
+            match disabled {
+                Some(disabled) => view.disabled_when(disabled).build(tree),
+                None => view.build(tree),
+            }
         };
-        match disabled {
-            Some(disabled) => view.disabled_when(disabled).build(tree),
-            None => view.build(tree),
-        }
+        modifiers.apply(tree, id)
     }
 }
 

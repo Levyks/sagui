@@ -8,6 +8,7 @@ use smallvec::SmallVec;
 use std::time::Duration;
 
 pub struct ProgressBar {
+    modifiers: sagui_core::tree::Modifiers,
     value: ReactiveProp<f64>,
     max: ReactiveProp<f64>,
     width: ReactiveProp<f64>,
@@ -18,6 +19,7 @@ pub struct ProgressBar {
 /// Creates a ProgressBar visualizing value out of max (defaults to 100).
 pub fn progress_bar(value: impl IntoReactive<f64>) -> ProgressBar {
     ProgressBar {
+        modifiers: Default::default(),
         value: value.into_reactive(),
         max: ReactiveProp::Static(100.0),
         width: ReactiveProp::Static(200.0),
@@ -65,21 +67,29 @@ struct ProgressBarWidget {
     phase: f64,
 }
 
+impl ProgressBar {
+    common_modifiers!();
+    common_size!();
+}
 impl View for ProgressBar {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            ProgressBarWidget {
-                source: self,
-                cached_value: 0.0,
-                max: 100.0,
-                width: 200.0,
-                height: 10.0,
-                cached_indeterminate: false,
-                layout_changed: false,
-                phase: 0.0,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                ProgressBarWidget {
+                    source: self,
+                    cached_value: 0.0,
+                    max: 100.0,
+                    width: 200.0,
+                    height: 10.0,
+                    cached_indeterminate: false,
+                    layout_changed: false,
+                    phase: 0.0,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

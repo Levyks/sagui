@@ -6,6 +6,7 @@ use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
 
 pub struct WindowDragArea<C> {
+    modifiers: sagui_core::tree::Modifiers,
     child: C,
     double_click_maximize: bool,
 }
@@ -16,6 +17,7 @@ pub struct WindowDragArea<C> {
 /// still receive pointer events normally without triggering a window drag.
 pub fn window_drag_area<C: View>(child: C) -> WindowDragArea<C> {
     WindowDragArea {
+        modifiers: Default::default(),
         child,
         double_click_maximize: true,
     }
@@ -32,15 +34,25 @@ struct WindowDragAreaWidget {
     double_click_maximize: bool,
 }
 
+impl<C: View> WindowDragArea<C> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<C: View> View for WindowDragArea<C> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let child_id = self.child.build(tree);
-        tree.insert_widget(
-            WindowDragAreaWidget {
-                double_click_maximize: self.double_click_maximize,
-            },
-            smallvec![child_id],
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let child_id = self.child.build(tree);
+            tree.insert_widget(
+                WindowDragAreaWidget {
+                    double_click_maximize: self.double_click_maximize,
+                },
+                smallvec![child_id],
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

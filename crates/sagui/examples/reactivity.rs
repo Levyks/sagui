@@ -31,9 +31,9 @@ fn main() {
                         _ => "Hello, world!".to_owned(),
                     }),
                     hstack((
-                        button("+").on_click(move |_| count.update(|value| *value += 1)),
-                        button("português").on_click(move |_| language.set("pt")),
-                        button("english").on_click(move |_| language.set("en")),
+                        button("+").on_click(move || count.update(|value| *value += 1)),
+                        button("português").on_click(move || language.set("pt")),
+                        button("english").on_click(move || language.set("en")),
                     ))
                     .spacing(8.0),
                     text_box(name.signal())
@@ -47,7 +47,7 @@ fn main() {
                                 error.message
                             })
                     }),
-                    button("Append keyed row").on_click(move |_| {
+                    button("Append keyed row").on_click(move || {
                         rows.update(|rows| {
                             let next = rows.len() as u32 + 1;
                             rows.push((next, format!("Row {next}")));
@@ -67,7 +67,7 @@ fn main() {
                             Color::WHITE,
                         );
                     }),
-                    button("Change paint color").on_click(move |_| {
+                    button("Change paint color").on_click(move || {
                         accent.update(|color| {
                             *color = if color.r == 37 {
                                 Color::rgb(190, 24, 93)

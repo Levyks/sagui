@@ -35,9 +35,9 @@ App::new()
         vstack((
             hstack((
                 button("English")
-                    .on_click(move |_| locale.set(packs::english())),
+                    .on_click(move || locale.set(packs::english())),
                 button("Português")
-                    .on_click(move |_| locale.set(packs::brazilian_portuguese())),
+                    .on_click(move || locale.set(packs::brazilian_portuguese())),
             )),
             date_picker(RwSignal::new(SimpleDate::new(2026, 12, 31))),
         ))

@@ -9,6 +9,7 @@ use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
 
 pub struct Expander<C> {
+    modifiers: sagui_core::tree::Modifiers,
     header: TextSource,
     expanded: RwSignal<bool>,
     content: C,
@@ -22,6 +23,7 @@ pub fn expander<C: View>(
     content: C,
 ) -> Expander<C> {
     Expander {
+        modifiers: Default::default(),
         header: header.into_text_source(),
         expanded,
         content,
@@ -47,22 +49,32 @@ struct ExpanderWidget {
     hovered_header: bool,
 }
 
+impl<C: View> Expander<C> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<C: View> View for Expander<C> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let child_id = self.content.build(tree);
-        tree.insert_widget(
-            ExpanderWidget {
-                header_source: self.header,
-                header: String::new(),
-                expanded: self.expanded,
-                cached_expanded: false,
-                header_height: 34.0,
-                padding_prop: self.padding,
-                padding: Insets::uniform(12.0),
-                hovered_header: false,
-            },
-            smallvec![child_id],
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let child_id = self.content.build(tree);
+            tree.insert_widget(
+                ExpanderWidget {
+                    header_source: self.header,
+                    header: String::new(),
+                    expanded: self.expanded,
+                    cached_expanded: false,
+                    header_height: 34.0,
+                    padding_prop: self.padding,
+                    padding: Insets::uniform(12.0),
+                    hovered_header: false,
+                },
+                smallvec![child_id],
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

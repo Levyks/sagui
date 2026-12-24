@@ -38,6 +38,7 @@ fn lookup_item_key(items: ItemsView<String>, key: &str) -> KeyLookup {
 }
 
 pub struct ListBox {
+    modifiers: sagui_core::tree::Modifiers,
     selected: RwSignal<Option<usize>>,
     multi_selection: Option<RwSignal<SelectionSet>>,
     selection_mode: ItemsSelectionMode,
@@ -54,6 +55,7 @@ pub struct ListBox {
 /// read directly through [`ItemsView`] without cloning the backing `Vec`.
 pub fn list_box(selected: RwSignal<Option<usize>>, items: RwSignal<Vec<String>>) -> ListBox {
     ListBox {
+        modifiers: Default::default(),
         selected,
         multi_selection: None,
         selection_mode: ItemsSelectionMode::Single,
@@ -89,7 +91,8 @@ impl ListBox {
         self
     }
 
-    pub fn size(mut self, width: f64, height: f64) -> Self {
+    pub fn size(mut self, width: impl Into<f64>, height: impl Into<f64>) -> Self {
+        let (width, height) = (width.into(), height.into());
         self.width = width;
         self.height = height;
         self
@@ -145,37 +148,46 @@ struct ListBoxWidget {
     row_painter: Option<RowPaintFn>,
 }
 
+impl ListBox {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+}
 impl View for ListBox {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            ListBoxWidget {
-                selected: self.selected,
-                multi_selection: self.multi_selection,
-                selection_mode: self.selection_mode,
-                items: self.items,
-                localized_items: self.localized_items,
-                cached_selected: None,
-                cached_multi: SelectionSet::default(),
-                cached_selected_key: None,
-                cached_multi_keys: FxHashMap::default(),
-                cached_len: 0,
-                item_dependencies: FxHashSet::default(),
-                item_epoch: None,
-                row_height: self.row_height,
-                row_heights: self.row_heights,
-                row_prefix_heights: Vec::new(),
-                anchor_key: None,
-                anchor_offset: 0.0,
-                width: self.width,
-                height: self.height,
-                scroll_y: 0.0,
-                viewport_h: self.height,
-                hovered_row: None,
-                scrollbar: VScrollbar::default(),
-                row_painter: self.row_painter,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                ListBoxWidget {
+                    selected: self.selected,
+                    multi_selection: self.multi_selection,
+                    selection_mode: self.selection_mode,
+                    items: self.items,
+                    localized_items: self.localized_items,
+                    cached_selected: None,
+                    cached_multi: SelectionSet::default(),
+                    cached_selected_key: None,
+                    cached_multi_keys: FxHashMap::default(),
+                    cached_len: 0,
+                    item_dependencies: FxHashSet::default(),
+                    item_epoch: None,
+                    row_height: self.row_height,
+                    row_heights: self.row_heights,
+                    row_prefix_heights: Vec::new(),
+                    anchor_key: None,
+                    anchor_offset: 0.0,
+                    width: self.width,
+                    height: self.height,
+                    scroll_y: 0.0,
+                    viewport_h: self.height,
+                    hovered_row: None,
+                    scrollbar: VScrollbar::default(),
+                    row_painter: self.row_painter,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

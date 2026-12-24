@@ -10,6 +10,7 @@ use sagui_core::tree::{NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, Vi
 use smallvec::smallvec;
 
 pub struct GroupBox<V: View> {
+    modifiers: sagui_core::tree::Modifiers,
     title: TextSource,
     child: V,
     padding: ReactiveProp<Insets>,
@@ -18,6 +19,7 @@ pub struct GroupBox<V: View> {
 /// Framed container with an inline header label on its top border.
 pub fn group_box<V: View>(title: impl IntoTextSource, child: V) -> GroupBox<V> {
     GroupBox {
+        modifiers: Default::default(),
         title: title.into_text_source(),
         child,
         padding: Insets::uniform(12.0).into_reactive(),
@@ -39,19 +41,29 @@ struct GroupBoxWidget {
     title_size: Size,
 }
 
+impl<V: View> GroupBox<V> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<V: View> View for GroupBox<V> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let child_id = self.child.build(tree);
-        tree.insert_widget(
-            GroupBoxWidget {
-                title_source: self.title,
-                title: String::new(),
-                padding_prop: self.padding,
-                padding: Insets::uniform(12.0),
-                title_size: Size::ZERO,
-            },
-            smallvec![child_id],
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let child_id = self.child.build(tree);
+            tree.insert_widget(
+                GroupBoxWidget {
+                    title_source: self.title,
+                    title: String::new(),
+                    padding_prop: self.padding,
+                    padding: Insets::uniform(12.0),
+                    title_size: Size::ZERO,
+                },
+                smallvec![child_id],
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

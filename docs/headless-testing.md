@@ -28,7 +28,7 @@ fn counter_increments() {
         vstack((
             label(move || format!("Count: {}", count.get())),
             button("Increment")
-                .on_click(move |_| count.update(|c| *c += 1))
+                .on_click(move || count.update(|c| *c += 1))
                 .capture_id(&mut increment),
         ))
         .padding(20.0),

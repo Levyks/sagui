@@ -26,6 +26,7 @@ pub(crate) fn effective_value(value: f64, (min, max): (f64, f64)) -> f64 {
 }
 
 pub struct NumericUpDown {
+    modifiers: sagui_core::tree::Modifiers,
     value: RwSignal<f64>,
     min: ReactiveProp<f64>,
     max: ReactiveProp<f64>,
@@ -40,6 +41,7 @@ pub struct NumericUpDown {
 /// field clamps it to the range and formats it; text that is not a number is discarded.
 pub fn numeric_up_down(value: RwSignal<f64>) -> NumericUpDown {
     NumericUpDown {
+        modifiers: Default::default(),
         value,
         min: ReactiveProp::Static(0.0),
         max: ReactiveProp::Static(100.0),
@@ -88,32 +90,41 @@ struct NumericUpDownWidget {
     hover_btn: Option<bool>,
 }
 
+impl NumericUpDown {
+    common_modifiers!();
+    common_height!();
+    common_size!();
+}
 impl View for NumericUpDown {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let mut editor = SingleLineEditor::new(
-            RwSignal::new(String::new()),
-            13.5,
-            Insets::new(10.0, 0.0, 10.0, 0.0),
-        );
-        editor.accept = Some(|c| c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | ','));
-        editor.right_reserve = NumericUpDownWidget::BTN_W + 4.0;
-        tree.insert_widget(
-            NumericUpDownWidget {
-                editor,
-                typed: false,
-                locale: tree.localization().clone(),
-                source: self,
-                cached: 0.0,
-                min: 0.0,
-                max: 100.0,
-                step: 1.0,
-                decimals: 0,
-                width: 130.0,
-                layout_changed: false,
-                hover_btn: None,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let mut editor = SingleLineEditor::new(
+                RwSignal::new(String::new()),
+                13.5,
+                Insets::new(10.0, 0.0, 10.0, 0.0),
+            );
+            editor.accept = Some(|c| c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | ','));
+            editor.right_reserve = NumericUpDownWidget::BTN_W + 4.0;
+            tree.insert_widget(
+                NumericUpDownWidget {
+                    editor,
+                    typed: false,
+                    locale: tree.localization().clone(),
+                    source: self,
+                    cached: 0.0,
+                    min: 0.0,
+                    max: 100.0,
+                    step: 1.0,
+                    decimals: 0,
+                    width: 130.0,
+                    layout_changed: false,
+                    hover_btn: None,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

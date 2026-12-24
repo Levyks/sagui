@@ -16,6 +16,7 @@ use std::time::Duration;
 // ---------------------------------------------------------------------------
 
 pub struct RepeatButton {
+    modifiers: sagui_core::tree::Modifiers,
     text_source: TextSource,
     on_click: Option<crate::button::ClickHandler>,
     delay: Duration,
@@ -26,6 +27,7 @@ pub struct RepeatButton {
 /// Creates a `RepeatButton` that fires once on press, then repeatedly every `interval` after `delay`.
 pub fn repeat_button(text: impl IntoTextSource) -> RepeatButton {
     RepeatButton {
+        modifiers: Default::default(),
         text_source: text.into_text_source(),
         on_click: None,
         delay: Duration::from_millis(350),
@@ -35,7 +37,11 @@ pub fn repeat_button(text: impl IntoTextSource) -> RepeatButton {
 }
 
 impl RepeatButton {
-    pub fn on_click(mut self, f: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
+    pub fn on_click(self, mut handler: impl FnMut() + 'static) -> Self {
+        self.on_click_with(move |_| handler())
+    }
+
+    pub fn on_click_with(mut self, f: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
         self.on_click = Some(Box::new(f));
         self
     }
@@ -64,23 +70,33 @@ struct RepeatButtonWidget {
     last_now: Duration,
 }
 
+impl RepeatButton {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl View for RepeatButton {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            RepeatButtonWidget {
-                text_source: self.text_source,
-                cached_text: String::new(),
-                on_click: self.on_click,
-                delay: self.delay,
-                interval: self.interval,
-                padding: self.padding,
-                held: false,
-                hold_started: None,
-                last_fire: None,
-                last_now: Duration::ZERO,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                RepeatButtonWidget {
+                    text_source: self.text_source,
+                    cached_text: String::new(),
+                    on_click: self.on_click,
+                    delay: self.delay,
+                    interval: self.interval,
+                    padding: self.padding,
+                    held: false,
+                    hold_started: None,
+                    last_fire: None,
+                    last_now: Duration::ZERO,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 
@@ -249,12 +265,14 @@ impl Widget for RepeatButtonWidget {
 // ---------------------------------------------------------------------------
 
 pub struct ButtonGroup<C> {
+    modifiers: sagui_core::tree::Modifiers,
     children: C,
     vertical: bool,
 }
 
 pub fn button_group<C: ViewTuple>(children: C) -> ButtonGroup<C> {
     ButtonGroup {
+        modifiers: Default::default(),
         children,
         vertical: false,
     }
@@ -272,16 +290,26 @@ struct ButtonGroupWidget {
     child_sizes: SmallVec<[Size; 8]>,
 }
 
+impl<C: ViewTuple> ButtonGroup<C> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<C: ViewTuple> View for ButtonGroup<C> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let children = self.children.build_all(tree);
-        tree.insert_widget(
-            ButtonGroupWidget {
-                vertical: self.vertical,
-                child_sizes: SmallVec::new(),
-            },
-            children,
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let children = self.children.build_all(tree);
+            tree.insert_widget(
+                ButtonGroupWidget {
+                    vertical: self.vertical,
+                    child_sizes: SmallVec::new(),
+                },
+                children,
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

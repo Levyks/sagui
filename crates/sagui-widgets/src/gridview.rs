@@ -71,6 +71,7 @@ impl GridColumn {
 }
 
 pub struct GridView {
+    modifiers: sagui_core::tree::Modifiers,
     columns: ReactiveProp<Vec<GridColumn>>,
     rows: RwSignal<Vec<Vec<String>>>,
     selected: RwSignal<Option<usize>>,
@@ -92,6 +93,7 @@ pub fn grid_view(
     selected: RwSignal<Option<usize>>,
 ) -> GridView {
     GridView {
+        modifiers: Default::default(),
         columns: columns.into_reactive(),
         rows,
         selected,
@@ -107,7 +109,8 @@ pub fn grid_view(
 }
 
 impl GridView {
-    pub fn size(mut self, width: f64, height: f64) -> Self {
+    pub fn size(mut self, width: impl Into<f64>, height: impl Into<f64>) -> Self {
+        let (width, height) = (width.into(), height.into());
         self.width = width;
         self.height = height;
         self
@@ -178,41 +181,50 @@ struct GridViewWidget {
     scrollbar: VScrollbar,
 }
 
+impl GridView {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+}
 impl View for GridView {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let initial_columns = self.columns.eval();
-        tree.insert_widget(
-            GridViewWidget {
-                columns_source: self.columns,
-                columns: initial_columns,
-                user_column_order: None,
-                column_data_indices: FxHashMap::default(),
-                rows: self.rows,
-                selected: self.selected,
-                multi_selection: self.multi_selection,
-                selection_mode: self.selection_mode,
-                reorderable_columns: self.reorderable_columns,
-                cell_painter: self.cell_painter,
-                row_key: self.row_key,
-                cached_rows: Vec::new(),
-                cached_selected_key: None,
-                rows_initialized: false,
-                cached_selected: None,
-                cached_multi: SelectionSet::default(),
-                sorted_order: Vec::new(),
-                sort: None,
-                header_height: 30.0,
-                row_height: self.row_height,
-                width: self.width,
-                height: self.height,
-                scroll_y: 0.0,
-                viewport_body_h: (self.height - 30.0).max(0.0),
-                hovered_row: None,
-                resizing_col: None,
-                scrollbar: VScrollbar::default(),
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let initial_columns = self.columns.eval();
+            tree.insert_widget(
+                GridViewWidget {
+                    columns_source: self.columns,
+                    columns: initial_columns,
+                    user_column_order: None,
+                    column_data_indices: FxHashMap::default(),
+                    rows: self.rows,
+                    selected: self.selected,
+                    multi_selection: self.multi_selection,
+                    selection_mode: self.selection_mode,
+                    reorderable_columns: self.reorderable_columns,
+                    cell_painter: self.cell_painter,
+                    row_key: self.row_key,
+                    cached_rows: Vec::new(),
+                    cached_selected_key: None,
+                    rows_initialized: false,
+                    cached_selected: None,
+                    cached_multi: SelectionSet::default(),
+                    sorted_order: Vec::new(),
+                    sort: None,
+                    header_height: 30.0,
+                    row_height: self.row_height,
+                    width: self.width,
+                    height: self.height,
+                    scroll_y: 0.0,
+                    viewport_body_h: (self.height - 30.0).max(0.0),
+                    hovered_row: None,
+                    resizing_col: None,
+                    scrollbar: VScrollbar::default(),
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

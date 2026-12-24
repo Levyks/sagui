@@ -86,6 +86,7 @@ pub enum TabPlacement {
 }
 
 pub struct TabControl {
+    modifiers: sagui_core::tree::Modifiers,
     selected: RwSignal<usize>,
     tabs: ReactiveProp<Vec<TabItem>>,
     placement: TabPlacement,
@@ -96,6 +97,7 @@ pub struct TabControl {
 /// Creates a `TabControl` bound to a reactive `selected` tab index.
 pub fn tab_control(selected: RwSignal<usize>, tabs: impl IntoReactive<Vec<TabItem>>) -> TabControl {
     TabControl {
+        modifiers: Default::default(),
         selected,
         tabs: tabs.into_reactive(),
         placement: TabPlacement::Top,
@@ -140,29 +142,39 @@ struct TabControlWidget {
     on_close: Option<Box<dyn FnMut(usize)>>,
 }
 
+impl TabControl {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl View for TabControl {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let initial_items = self.tabs.eval();
-        tree.insert_widget(
-            TabControlWidget {
-                selected: self.selected,
-                cached_selected: self.selected.get_untracked(),
-                items_source: self.tabs,
-                items: initial_items.clone(),
-                mounted: FxHashMap::default(),
-                pending_items: Some(initial_items),
-                headers: Vec::new(),
-                enabled: Vec::new(),
-                header_rects: Vec::new(),
-                header_height: 36.0,
-                strip: Rect::ZERO,
-                hovered_tab: None,
-                placement: self.placement,
-                closable: self.closable,
-                on_close: self.on_close,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let initial_items = self.tabs.eval();
+            tree.insert_widget(
+                TabControlWidget {
+                    selected: self.selected,
+                    cached_selected: self.selected.get_untracked(),
+                    items_source: self.tabs,
+                    items: initial_items.clone(),
+                    mounted: FxHashMap::default(),
+                    pending_items: Some(initial_items),
+                    headers: Vec::new(),
+                    enabled: Vec::new(),
+                    header_rects: Vec::new(),
+                    header_height: 36.0,
+                    strip: Rect::ZERO,
+                    hovered_tab: None,
+                    placement: self.placement,
+                    closable: self.closable,
+                    on_close: self.on_close,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

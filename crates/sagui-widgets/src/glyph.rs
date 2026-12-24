@@ -26,6 +26,7 @@ pub enum GlyphKind {
 }
 
 pub struct Glyph {
+    modifiers: sagui_core::tree::Modifiers,
     kind: GlyphKind,
     size: f64,
     color: Option<Color>,
@@ -33,6 +34,7 @@ pub struct Glyph {
 
 pub fn glyph(kind: GlyphKind) -> Glyph {
     Glyph {
+        modifiers: Default::default(),
         kind,
         size: 16.0,
         color: None,
@@ -57,16 +59,25 @@ struct GlyphWidget {
     color: Option<Color>,
 }
 
+impl Glyph {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+}
 impl View for Glyph {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            GlyphWidget {
-                kind: self.kind,
-                size: self.size,
-                color: self.color,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                GlyphWidget {
+                    kind: self.kind,
+                    size: self.size,
+                    color: self.color,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 
@@ -215,12 +226,17 @@ pub enum PromptIconKind {
 }
 
 pub struct PromptIcon {
+    modifiers: sagui_core::tree::Modifiers,
     kind: PromptIconKind,
     size: f64,
 }
 
 pub fn prompt_icon(kind: PromptIconKind) -> PromptIcon {
-    PromptIcon { kind, size: 28.0 }
+    PromptIcon {
+        modifiers: Default::default(),
+        kind,
+        size: 28.0,
+    }
 }
 
 impl PromptIcon {
@@ -235,15 +251,24 @@ struct PromptIconWidget {
     size: f64,
 }
 
+impl PromptIcon {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+}
 impl View for PromptIcon {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            PromptIconWidget {
-                kind: self.kind,
-                size: self.size,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                PromptIconWidget {
+                    kind: self.kind,
+                    size: self.size,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

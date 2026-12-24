@@ -155,6 +155,7 @@ impl IntoReactive<ImageFit> for ImageFit {
 }
 
 pub struct Image {
+    modifiers: sagui_core::tree::Modifiers,
     data: ReactiveProp<ImageData>,
     width: ReactiveProp<Option<f64>>,
     height: ReactiveProp<Option<f64>>,
@@ -165,6 +166,7 @@ pub struct Image {
 /// Creates a raster `Image` widget from a static or reactive RGBA `ImageData` source.
 pub fn image_view(data: impl IntoReactive<ImageData>) -> Image {
     Image {
+        modifiers: Default::default(),
         data: data.into_reactive(),
         width: ReactiveProp::Static(None),
         height: ReactiveProp::Static(None),
@@ -205,20 +207,29 @@ struct ImageWidget {
     layout_changed: bool,
 }
 
+impl Image {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+}
 impl View for Image {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            ImageWidget {
-                source: self,
-                data: ImageData::from_rgba(0, 0, Vec::new()),
-                width: None,
-                height: None,
-                fit: ImageFit::Contain,
-                border: false,
-                layout_changed: false,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                ImageWidget {
+                    source: self,
+                    data: ImageData::from_rgba(0, 0, Vec::new()),
+                    width: None,
+                    height: None,
+                    fit: ImageFit::Contain,
+                    border: false,
+                    layout_changed: false,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

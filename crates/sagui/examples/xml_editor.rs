@@ -55,7 +55,7 @@ fn main() {
                     label("meterId"),
                     text_box(meter_id).width(160.0),
                     toggle_switch("Word wrap", wrap),
-                    button("Render").on_click(move |_| refresh()),
+                    button("Render").on_click(move || refresh()),
                 ))
                 .spacing(10.0),
                 label("Rendered (read-only: select, Ctrl+A, Ctrl+C, right-click Copy)"),

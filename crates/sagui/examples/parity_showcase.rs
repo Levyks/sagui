@@ -56,12 +56,12 @@ fn main() {
                     vstack((
                         wrap_panel((
                             label("sagui Parity Showcase").bold().font_size(18.0),
-                            button("Toggle Theme").on_click(move |_| {
+                            button("Toggle Theme").on_click(move || {
                                 let next = !dark.get();
                                 dark.set(next);
                                 sync_theme(next, accent.get());
                             }),
-                            button("Cycle Accent").on_click(move |_| {
+                            button("Cycle Accent").on_click(move || {
                                 let next = match accent.get() {
                                     BuiltInAccent::Terracotta => BuiltInAccent::Blue,
                                     BuiltInAccent::Blue => BuiltInAccent::Green,
@@ -98,7 +98,7 @@ fn main() {
                                     "Dynamic UI",
                                     vstack((
                                         hstack((
-                                            button("Add Chip").on_click(move |_| {
+                                            button("Add Chip").on_click(move || {
                                                 items.update(|v| {
                                                     v.push(format!("Item #{}", v.len() + 1))
                                                 });
@@ -106,7 +106,7 @@ fn main() {
                                             repeat_button("Hold to Add")
                                                 .delay(Duration::from_millis(250))
                                                 .interval(Duration::from_millis(90))
-                                                .on_click(move |_| {
+                                                .on_click(move || {
                                                     items.update(|v| {
                                                         v.push(format!("Burst #{}", v.len() + 1))
                                                     });

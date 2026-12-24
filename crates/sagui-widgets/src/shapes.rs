@@ -17,6 +17,7 @@ enum ShapeKind {
 }
 
 pub struct Shape {
+    modifiers: sagui_core::tree::Modifiers,
     kind: ShapeKind,
     width: f64,
     height: f64,
@@ -26,6 +27,7 @@ pub struct Shape {
 
 pub fn shape_rect(width: f64, height: f64) -> Shape {
     Shape {
+        modifiers: Default::default(),
         kind: ShapeKind::Rectangle { radius: 0.0 },
         width,
         height,
@@ -36,6 +38,7 @@ pub fn shape_rect(width: f64, height: f64) -> Shape {
 
 pub fn shape_ellipse(width: f64, height: f64) -> Shape {
     Shape {
+        modifiers: Default::default(),
         kind: ShapeKind::Ellipse,
         width,
         height,
@@ -48,6 +51,7 @@ pub fn shape_line(p0: Point, p1: Point) -> Shape {
     let w = p0.x.max(p1.x).max(1.0);
     let h = p0.y.max(p1.y).max(1.0);
     Shape {
+        modifiers: Default::default(),
         kind: ShapeKind::Line { p0, p1 },
         width: w,
         height: h,
@@ -59,6 +63,7 @@ pub fn shape_line(p0: Point, p1: Point) -> Shape {
 pub fn path_shape(path: PathGeometry) -> Shape {
     let b = path.bounds();
     Shape {
+        modifiers: Default::default(),
         kind: ShapeKind::Path(path),
         width: b.x1.max(b.width()).max(1.0),
         height: b.y1.max(b.height()).max(1.0),
@@ -94,18 +99,28 @@ struct ShapeWidget {
     stroke: Option<(Brush, StrokeStyle)>,
 }
 
+impl Shape {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl View for Shape {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            ShapeWidget {
-                kind: self.kind,
-                width: self.width,
-                height: self.height,
-                fill: self.fill,
-                stroke: self.stroke,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                ShapeWidget {
+                    kind: self.kind,
+                    width: self.width,
+                    height: self.height,
+                    fill: self.fill,
+                    stroke: self.stroke,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

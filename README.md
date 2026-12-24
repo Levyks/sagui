@@ -14,7 +14,7 @@ fn main() {
             vstack((
                 label("Hello, sagui!").font_size(22.0),
                 label(move || format!("Clicks: {}", count.get())),  // tracked closure
-                button("Click me").on_click(move |_| count.update(|c| *c += 1)),
+                button("Click me").on_click(move || count.update(|c| *c += 1)),
             ))
             .spacing(12.0)
             .padding(20.0)
@@ -118,9 +118,9 @@ let locale = RwSignal::new(packs::english());
 App::new().localization_signal(locale).run(move || {
     vstack((
         hstack((
-            button("English").on_click(move |_| locale.set(packs::english())),
+            button("English").on_click(move || locale.set(packs::english())),
             button("Português")
-                .on_click(move |_| locale.set(packs::brazilian_portuguese())),
+                .on_click(move || locale.set(packs::brazilian_portuguese())),
         )),
         date_picker(RwSignal::new(SimpleDate::new(2026, 12, 31))),
     ))

@@ -15,6 +15,7 @@ use smallvec::SmallVec;
 pub(crate) type ClickHandler = Box<dyn FnMut(&mut Cx<'_>)>;
 
 pub struct Button {
+    modifiers: sagui_core::tree::Modifiers,
     text: TextSource,
     text_key: Option<Message>,
     font_size: ReactiveProp<f64>,
@@ -27,6 +28,7 @@ pub struct Button {
 /// Creates a focusable, clickable `Button` (activates via left-click, Enter, or Space).
 pub fn button(text: impl IntoTextSource) -> Button {
     Button {
+        modifiers: Default::default(),
         text: text.into_text_source(),
         text_key: None,
         font_size: CONTROL_FONT_SIZE.into_reactive(),
@@ -40,6 +42,7 @@ pub fn button(text: impl IntoTextSource) -> Button {
 /// Creates a button whose label follows a message in the tree's active locale.
 pub fn localized_button(message: Message) -> Button {
     Button {
+        modifiers: Default::default(),
         text_key: Some(message),
         ..button("")
     }
@@ -66,7 +69,11 @@ impl Button {
         self
     }
 
-    pub fn on_click(mut self, handler: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
+    pub fn on_click(self, mut handler: impl FnMut() + 'static) -> Self {
+        self.on_click_with(move |_| handler())
+    }
+
+    pub fn on_click_with(mut self, handler: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
         self.on_click = Some(Box::new(handler));
         self
     }
@@ -82,26 +89,36 @@ struct ButtonWidget {
     text_size: Size,
 }
 
+impl Button {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl View for Button {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let text = match self.text_key {
-            Some(key) => tree.localization().message(key).to_owned(),
-            None => String::new(),
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let text = match self.text_key {
+                Some(key) => tree.localization().message(key).to_owned(),
+                None => String::new(),
+            };
+            let disabled = self.disabled.take();
+            let view = ButtonWidget {
+                source: self,
+                text,
+                font_size: CONTROL_FONT_SIZE,
+                padding: Insets::ZERO,
+                corner_radius: 6.0,
+                layout_changed: false,
+                text_size: Size::ZERO,
+            };
+            match disabled {
+                Some(disabled) => view.disabled_when(disabled).build(tree),
+                None => view.build(tree),
+            }
         };
-        let disabled = self.disabled.take();
-        let view = ButtonWidget {
-            source: self,
-            text,
-            font_size: CONTROL_FONT_SIZE,
-            padding: Insets::ZERO,
-            corner_radius: 6.0,
-            layout_changed: false,
-            text_size: Size::ZERO,
-        };
-        match disabled {
-            Some(disabled) => view.disabled_when(disabled).build(tree),
-            None => view.build(tree),
-        }
+        modifiers.apply(tree, id)
     }
 }
 

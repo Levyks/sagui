@@ -74,7 +74,19 @@ impl AppRunExt for App {
     }
 }
 
+/// Imports for implementing custom widgets and renderers.
+pub mod widget_prelude {
+    pub use crate::prelude::*;
+    pub use sagui_core::{
+        event::{Event, Propagation},
+        geometry::{BoxConstraints, RoundedRect},
+        render::{PaintCx, RenderCommand, RenderList, Renderer, TextMeasurer},
+        tree::{NodeFlags, TreeLayoutCx, UiTree, ViewTuple, Widget},
+    };
+}
+
 pub mod prelude {
+    pub use crate::{column as col, dock, grid, row, stack};
     pub use sagui_core::animation::{
         AnimatedValue, DiscreteKeyframeTrack, Easing, Keyframe, KeyframeTrack, Lerp,
     };
@@ -109,6 +121,7 @@ pub mod prelude {
         Alignment, BuiltInAccent, Dock, FontFamily, FontSpec, FontWeight, StyleRule, StyleSheet,
         Theme, ThemeSeed, ThemeVariant, VisualState, WindowBackdrop,
     };
+    pub use sagui_core::tree::AnyView;
     pub use sagui_core::tree::{
         CursorType, Cx, NodeRef, ReactiveInvalidation, View, ViewExt, WindowCommand, scoped_view,
     };
@@ -123,8 +136,8 @@ pub mod prelude {
         busy_indicator, button, button_group, calendar, canvas, card, checkbox, color_picker,
         combo_box, context_menu, custom_paint, date_picker, decode_bmp, dock_panel,
         drop_down_button, dyn_view, either, expander, file_dialog_view, for_each, for_each_keyed,
-        glyph, grid, grid_view, group_box, hseparator, hsplitter, hsplitter_lengths, hstack,
-        image_view, items_control, label, list_box, localized_button, markup_text_block, menu_bar,
+        glyph, grid_view, group_box, hseparator, hsplitter, hsplitter_lengths, hstack, image_view,
+        items_control, label, list_box, localized_button, markup_text_block, menu_bar,
         message_box_view, multi_line_text_box, nav_factory_item, nav_item, navigation_view,
         numeric_up_down, orient_image, password_box, path_shape, popup, progress_bar,
         progress_ring, prompt_icon, radio_button, repeat_button, rotation_decorator, scroll_viewer,
@@ -134,6 +147,13 @@ pub mod prelude {
         transform_decorator, transition_content, tree_view, uniform_grid, viewbox, vseparator,
         vsplitter, vsplitter_lengths, vstack, window_drag_area, wrap_panel,
     };
+    pub use sagui_widgets::{
+        dynamic::{switch, when},
+        hseparator as separator, hstack as row, numeric_up_down as number_input,
+        password_box as password_input, scroll_viewer as scroll, tab_control as tabs,
+        tab_item as tab, text_block as text, text_box as text_input, vstack as column,
+    };
+    pub use sagui_widgets::{layers as stack, spacer};
 
     #[cfg(feature = "devtools")]
     pub use sagui_widgets::{DevToolsOverlay, dev_tools_overlay};
@@ -152,4 +172,41 @@ pub mod prelude {
     pub use sagui_winit::RenderBackend;
     #[cfg(all(feature = "winit", feature = "dialogs", not(target_arch = "wasm32")))]
     pub use sagui_winit::dialogs::{FileDialog, MessageBox};
+}
+
+pub use sagui_widgets::grid::grid;
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __children {
+    ($($v:expr),* $(,)?) => {{
+        let children = $crate::core::tree::Children;
+        $(let children=$crate::core::tree::Append(children,$v);)*
+        children
+    }};
+}
+
+#[macro_export]
+macro_rules! row {
+    ($($v:expr),* $(,)?) => { $crate::widgets::hstack($crate::__children![$($v),*]) };
+}
+
+#[macro_export]
+macro_rules! column {
+    ($($v:expr),* $(,)?) => { $crate::widgets::vstack($crate::__children![$($v),*]) };
+}
+
+#[macro_export]
+macro_rules! grid {
+    ($($v:expr),* $(,)?) => { $crate::widgets::grid($crate::__children![$($v),*]) };
+}
+
+#[macro_export]
+macro_rules! dock {
+    ($($v:expr),* $(,)?) => { $crate::widgets::dock_panel($crate::__children![$($v),*]) };
+}
+
+#[macro_export]
+macro_rules! stack {
+    ($($v:expr),* $(,)?) => { $crate::widgets::layers($crate::__children![$($v),*]) };
 }

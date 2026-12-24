@@ -8,6 +8,7 @@ use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
 pub struct Separator {
+    modifiers: sagui_core::tree::Modifiers,
     orientation: Orientation,
     thickness: f64,
     margin: f64,
@@ -16,6 +17,7 @@ pub struct Separator {
 /// Horizontal 1px divider line.
 pub fn hseparator() -> Separator {
     Separator {
+        modifiers: Default::default(),
         orientation: Orientation::Horizontal,
         thickness: 1.0,
         margin: 4.0,
@@ -25,6 +27,7 @@ pub fn hseparator() -> Separator {
 /// Vertical 1px divider line.
 pub fn vseparator() -> Separator {
     Separator {
+        modifiers: Default::default(),
         orientation: Orientation::Vertical,
         thickness: 1.0,
         margin: 4.0,
@@ -37,7 +40,7 @@ impl Separator {
         self
     }
 
-    pub fn margin(mut self, px: f64) -> Self {
+    pub fn line_margin(mut self, px: f64) -> Self {
         self.margin = px.max(0.0);
         self
     }
@@ -49,16 +52,26 @@ struct SeparatorWidget {
     margin: f64,
 }
 
+impl Separator {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl View for Separator {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            SeparatorWidget {
-                orientation: self.orientation,
-                thickness: self.thickness,
-                margin: self.margin,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                SeparatorWidget {
+                    orientation: self.orientation,
+                    thickness: self.thickness,
+                    margin: self.margin,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

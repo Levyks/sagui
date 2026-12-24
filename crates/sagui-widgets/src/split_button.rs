@@ -16,6 +16,7 @@ use smallvec::SmallVec;
 // ---------------------------------------------------------------------------
 
 pub struct DropDownButton {
+    modifiers: sagui_core::tree::Modifiers,
     label: TextSource,
     items: Vec<MenuItem>,
 }
@@ -23,6 +24,7 @@ pub struct DropDownButton {
 /// Button with a trailing chevron that opens a `PopupMenu` below it on click.
 pub fn drop_down_button(label: impl IntoTextSource, items: Vec<MenuItem>) -> DropDownButton {
     DropDownButton {
+        modifiers: Default::default(),
         label: label.into_text_source(),
         items,
     }
@@ -37,17 +39,27 @@ struct DropDownButtonWidget {
     text_size: Size,
 }
 
+impl DropDownButton {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl View for DropDownButton {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            DropDownButtonWidget {
-                label_source: self.label,
-                label: String::new(),
-                items: self.items,
-                text_size: Size::ZERO,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                DropDownButtonWidget {
+                    label_source: self.label,
+                    label: String::new(),
+                    items: self.items,
+                    text_size: Size::ZERO,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 
@@ -156,6 +168,7 @@ impl Widget for DropDownButtonWidget {
 // ---------------------------------------------------------------------------
 
 pub struct SplitButton {
+    modifiers: sagui_core::tree::Modifiers,
     label: TextSource,
     on_click: Option<crate::button::ClickHandler>,
     items: Vec<MenuItem>,
@@ -168,6 +181,7 @@ pub fn split_button(
     items: Vec<MenuItem>,
 ) -> SplitButton {
     SplitButton {
+        modifiers: Default::default(),
         label: label.into_text_source(),
         on_click: Some(Box::new(on_click)),
         items,
@@ -185,19 +199,29 @@ struct SplitButtonWidget {
     hover_arrow: bool,
 }
 
+impl SplitButton {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl View for SplitButton {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            SplitButtonWidget {
-                label_source: self.label,
-                label: String::new(),
-                on_click: self.on_click,
-                items: self.items,
-                text_size: Size::ZERO,
-                hover_arrow: false,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                SplitButtonWidget {
+                    label_source: self.label,
+                    label: String::new(),
+                    on_click: self.on_click,
+                    items: self.items,
+                    text_size: Size::ZERO,
+                    hover_arrow: false,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

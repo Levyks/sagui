@@ -24,7 +24,7 @@ fn main() {
                     label("Theming").font_size(22.0).bold(),
                     label("Every control below restyles live when the theme changes.").muted(),
                     toggle_switch("Dark mode", dark),
-                    button("Or toggle with a button").on_click(move |_| {
+                    button("Or toggle with a button").on_click(move || {
                         dark.update(|d| *d = !*d);
                     }),
                     hstack((

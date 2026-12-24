@@ -6,6 +6,7 @@ use sagui_core::render::PaintCx;
 use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, ViewTuple, Widget};
 
 pub struct ToolBar<T: ViewTuple> {
+    modifiers: sagui_core::tree::Modifiers,
     children: T,
     spacing: f64,
     padding: Insets,
@@ -14,6 +15,7 @@ pub struct ToolBar<T: ViewTuple> {
 /// Creates a styled horizontal `ToolBar` strip for buttons, toggles, and separators.
 pub fn tool_bar<T: ViewTuple>(children: T) -> ToolBar<T> {
     ToolBar {
+        modifiers: Default::default(),
         children,
         spacing: 6.0,
         padding: Insets::new(8.0, 5.0, 8.0, 5.0),
@@ -38,17 +40,27 @@ struct ToolBarWidget {
     child_sizes: Vec<Size>,
 }
 
+impl<T: ViewTuple> ToolBar<T> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<T: ViewTuple> View for ToolBar<T> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let ids = self.children.build_all(tree);
-        tree.insert_widget(
-            ToolBarWidget {
-                spacing: self.spacing,
-                padding: self.padding,
-                child_sizes: Vec::new(),
-            },
-            ids,
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let ids = self.children.build_all(tree);
+            tree.insert_widget(
+                ToolBarWidget {
+                    spacing: self.spacing,
+                    padding: self.padding,
+                    child_sizes: Vec::new(),
+                },
+                ids,
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

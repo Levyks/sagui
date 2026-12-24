@@ -172,6 +172,7 @@ impl_grid_tuple!(0: G0, 1: G1, 2: G2, 3: G3, 4: G4, 5: G5, 6: G6);
 impl_grid_tuple!(0: G0, 1: G1, 2: G2, 3: G3, 4: G4, 5: G5, 6: G6, 7: G7);
 
 pub struct Grid<C> {
+    modifiers: sagui_core::tree::Modifiers,
     rows: ReactiveProp<Vec<GridLength>>,
     cols: ReactiveProp<Vec<GridLength>>,
     row_spacing: ReactiveProp<f64>,
@@ -184,6 +185,7 @@ pub struct Grid<C> {
 /// Creates a WPF/MewUI-style `Grid` supporting `Px`, `Auto`, and `Star` rows/columns.
 pub fn grid<C: GridTuple>(children: C) -> Grid<C> {
     Grid {
+        modifiers: Default::default(),
         rows: ReactiveProp::Static(vec![GridLength::STAR]),
         cols: ReactiveProp::Static(vec![GridLength::STAR]),
         row_spacing: ReactiveProp::Static(0.0),
@@ -257,29 +259,39 @@ struct GridWidget {
     measured_row_heights: Vec<f64>,
 }
 
+impl<C: GridTuple> Grid<C> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<C: GridTuple> View for Grid<C> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let (ids, placements) = self.children.build_grid(tree);
-        tree.insert_widget(
-            GridWidget {
-                source_rows: self.rows,
-                source_cols: self.cols,
-                source_row_spacing: self.row_spacing,
-                source_col_spacing: self.col_spacing,
-                source_padding: self.padding,
-                source_background: self.background,
-                rows: vec![GridLength::STAR],
-                cols: vec![GridLength::STAR],
-                row_spacing: 0.0,
-                col_spacing: 0.0,
-                padding: Insets::ZERO,
-                background: None,
-                placements,
-                measured_col_widths: Vec::new(),
-                measured_row_heights: Vec::new(),
-            },
-            ids,
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let (ids, placements) = self.children.build_grid(tree);
+            tree.insert_widget(
+                GridWidget {
+                    source_rows: self.rows,
+                    source_cols: self.cols,
+                    source_row_spacing: self.row_spacing,
+                    source_col_spacing: self.col_spacing,
+                    source_padding: self.padding,
+                    source_background: self.background,
+                    rows: vec![GridLength::STAR],
+                    cols: vec![GridLength::STAR],
+                    row_spacing: 0.0,
+                    col_spacing: 0.0,
+                    padding: Insets::ZERO,
+                    background: None,
+                    placements,
+                    measured_col_widths: Vec::new(),
+                    measured_row_heights: Vec::new(),
+                },
+                ids,
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 
@@ -468,5 +480,20 @@ impl GridWidget {
         let h: f64 = row_heights[r0..r1].iter().sum::<f64>()
             + self.row_spacing * (r1 - r0).saturating_sub(1) as f64;
         Size::new(w, h)
+    }
+}
+
+impl GridTuple for sagui_core::tree::Children {
+    fn build_grid(self, _: &mut UiTree) -> (SmallVec<[NodeId; 8]>, Vec<GridPlacement>) {
+        (SmallVec::new(), Vec::new())
+    }
+}
+impl<C: GridTuple, V: IntoGridEntry> GridTuple for sagui_core::tree::Append<C, V> {
+    fn build_grid(self, tree: &mut UiTree) -> (SmallVec<[NodeId; 8]>, Vec<GridPlacement>) {
+        let (mut ids, mut meta) = self.0.build_grid(tree);
+        let (id, entry) = self.1.build_grid_entry(tree);
+        ids.push(id);
+        meta.push(entry);
+        (ids, meta)
     }
 }

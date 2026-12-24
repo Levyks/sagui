@@ -133,7 +133,7 @@ pub fn build_animations_showcase() -> impl View {
             .muted(),
         hseparator(),
         hstack((
-            button("Toggle Motion (0% <-> 100%)").on_click(move |_| {
+            button("Toggle Motion (0% <-> 100%)").on_click(move || {
                 target.update(|v| *v = if *v > 0.5 { 0.05 } else { 1.0 });
             }),
             toggle_switch("Smooth Knob", sw),
@@ -238,7 +238,7 @@ pub fn build_full_app_demo() -> impl View {
     ]);
 
     let top_toolbar = tool_bar((
-        button("Deploy Now").on_click(move |_| {
+        button("Deploy Now").on_click(move || {
             let next = !deploying.get();
             deploying.set(next);
             toast_msg.set(Some(if next {
@@ -435,7 +435,7 @@ pub fn build_full_app_demo() -> impl View {
         label("All animations run through UiTree::tick_animations(now) and can be tested deterministically with VirtualClock.")
             .font_size(12.5)
             .muted(),
-        button("Animate Curves").on_click(move |_| {
+        button("Animate Curves").on_click(move || {
             anim_target.update(|v| *v = if *v > 0.5 { 0.05 } else { 1.0 });
         }),
         easing_demo(anim_target),

@@ -19,6 +19,7 @@ pub enum PopupPlacement {
 }
 
 pub struct Popup<A, C> {
+    modifiers: sagui_core::tree::Modifiers,
     is_open: RwSignal<bool>,
     placement: PopupPlacement,
     offset: Point,
@@ -33,6 +34,7 @@ pub fn popup<A: View, C: View + 'static>(
     content_builder: impl Fn() -> C + 'static,
 ) -> Popup<A, C> {
     Popup {
+        modifiers: Default::default(),
         is_open,
         placement: PopupPlacement::Bottom,
         offset: Point::new(0.0, 4.0),
@@ -62,20 +64,30 @@ struct PopupWidget<C> {
     last_bounds: Rect,
 }
 
+impl<A: View, C: View + 'static> Popup<A, C> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<A: View, C: View + 'static> View for Popup<A, C> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let anchor_id = self.anchor.build(tree);
-        tree.insert_widget(
-            PopupWidget {
-                is_open: self.is_open,
-                cached_open: false,
-                placement: self.placement,
-                offset: self.offset,
-                content_builder: self.content_builder,
-                last_bounds: Rect::ZERO,
-            },
-            smallvec![anchor_id],
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let anchor_id = self.anchor.build(tree);
+            tree.insert_widget(
+                PopupWidget {
+                    is_open: self.is_open,
+                    cached_open: false,
+                    placement: self.placement,
+                    offset: self.offset,
+                    content_builder: self.content_builder,
+                    last_bounds: Rect::ZERO,
+                },
+                smallvec![anchor_id],
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

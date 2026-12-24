@@ -79,7 +79,7 @@ fn disabled_parent_blocks_input_and_releases_focus() {
     let mut button_id = NodeId::default();
     let mut app = TestHarness::new(
         vstack((button("Hit")
-            .on_click(move |_| clicks.update(|n| *n += 1))
+            .on_click(move || clicks.update(|n| *n += 1))
             .capture_id(&mut button_id),))
         .enabled(enabled),
     );
@@ -292,10 +292,10 @@ fn headless_counter_clicks_update_reactive_label() {
         vstack((
             label(move || format!("Count: {}", count.get())).font_size(24.0),
             button("Increment")
-                .on_click(move |_| count.update(|c| *c += 1))
+                .on_click(move || count.update(|c| *c += 1))
                 .capture_id(&mut inc_btn),
             button("Reset")
-                .on_click(move |_| count.set(0))
+                .on_click(move || count.set(0))
                 .capture_id(&mut reset_btn),
         ))
         .spacing(12.0)
@@ -447,7 +447,7 @@ fn scroll_viewer_scrolls_clamps_and_clips_hits() {
                 button("Item 4"),
                 button("Item 5"),
                 button("Item 6")
-                    .on_click(move |_| last_clicks.update(|c| *c += 1))
+                    .on_click(move || last_clicks.update(|c| *c += 1))
                     .capture_id(&mut last_btn),
             ))
             .spacing(12.0),
@@ -489,13 +489,13 @@ fn tab_and_shift_tab_cycle_focus_skipping_disabled_and_enter_activates() {
 
     let mut app = TestHarness::new(vstack((
         button("First")
-            .on_click(move |_| b1_clicks.update(|c| *c += 1))
+            .on_click(move || b1_clicks.update(|c| *c += 1))
             .capture_id(&mut b1),
         button("Disabled")
             .disabled(true)
             .capture_id(&mut b2_disabled),
         button("Third")
-            .on_click(move |_| b3_clicks.update(|c| *c += 1))
+            .on_click(move || b3_clicks.update(|c| *c += 1))
             .capture_id(&mut b3),
     )));
 
@@ -1079,10 +1079,10 @@ fn window_drag_area_drags_double_click_maximizes_and_allows_child_buttons() {
             border(dock_panel((
                 hstack((
                     button("-")
-                        .on_click(|cx| cx.minimize_window())
+                        .on_click_with(|cx| cx.minimize_window())
                         .capture_id(&mut min_btn),
                     button("X")
-                        .on_click(|cx| cx.close_window())
+                        .on_click_with(|cx| cx.close_window())
                         .capture_id(&mut close_btn),
                 ))
                 .spacing(4.0)
@@ -1369,7 +1369,7 @@ fn accessibility_tree_exposes_roles_labels_and_executes_uia_actions() {
     let mut app = TestHarness::new(
         vstack((
             button("Submit")
-                .on_click(move |_| clicks.update(|c| *c += 1))
+                .on_click(move || clicks.update(|c| *c += 1))
                 .capture_id(&mut btn_id),
             checkbox("Accept terms", checked).capture_id(&mut chk_id),
             text_box(text).capture_id(&mut tb_id),
@@ -2240,7 +2240,7 @@ fn file_dropped_event_and_open_window_request() {
     let mut btn_id = NodeId::default();
     let mut app = TestHarness::new(
         button("Spawn")
-            .on_click(|cx| {
+            .on_click_with(|cx| {
                 cx.open_window("Child", Size::new(240.0, 120.0), label("Inside Child"));
             })
             .capture_id(&mut btn_id),
@@ -3354,7 +3354,7 @@ fn devtools_hud_is_hit_test_invisible() {
     let mut app = TestHarness::new(dev_tools_overlay(
         true,
         button("Under")
-            .on_click(move |_| clicks.update(|c| *c += 1))
+            .on_click(move || clicks.update(|c| *c += 1))
             .frame_size(400.0, 120.0),
     ))
     .with_size(400.0, 260.0);
@@ -3376,10 +3376,10 @@ fn splitter_panes_clip_hit_testing_across_the_divider() {
     let mut app = TestHarness::new(hsplitter(
         ratio,
         button("WideLeft")
-            .on_click(move |_| left_clicks.update(|c| *c += 1))
+            .on_click(move || left_clicks.update(|c| *c += 1))
             .frame_size(380.0, 40.0),
         button("Right")
-            .on_click(move |_| right_clicks.update(|c| *c += 1))
+            .on_click(move || right_clicks.update(|c| *c += 1))
             .frame_size(180.0, 40.0),
     ))
     .with_size(400.0, 100.0);
@@ -3426,7 +3426,7 @@ fn clip_to_bounds_clips_paint_and_hit_test() {
     let clicks = RwSignal::new(0);
     let mut app = TestHarness::new(
         hstack((button("Overflow")
-            .on_click(move |_| clicks.update(|c| *c += 1))
+            .on_click(move || clicks.update(|c| *c += 1))
             .frame_size(300.0, 30.0),))
         .clip_to_bounds(true)
         .frame_size(100.0, 30.0),
@@ -3453,7 +3453,7 @@ fn unclipped_overflow_remains_hittable_consistent_with_paint() {
     let clicks = RwSignal::new(0);
     let mut app = TestHarness::new(
         hstack((button("Overflow")
-            .on_click(move |_| clicks.update(|c| *c += 1))
+            .on_click(move || clicks.update(|c| *c += 1))
             .frame_size(300.0, 30.0),))
         .frame_size(100.0, 30.0),
     )

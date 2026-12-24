@@ -10,6 +10,7 @@ use smallvec::smallvec;
 
 /// Renders a layered soft drop shadow behind its child.
 pub struct ShadowDecorator<C> {
+    modifiers: sagui_core::tree::Modifiers,
     child: C,
     blur_radius: f64,
     offset: Point,
@@ -19,6 +20,7 @@ pub struct ShadowDecorator<C> {
 
 pub fn shadow_decorator<C: View>(child: C) -> ShadowDecorator<C> {
     ShadowDecorator {
+        modifiers: Default::default(),
         child,
         blur_radius: 10.0,
         offset: Point::new(0.0, 4.0),
@@ -56,18 +58,28 @@ struct ShadowDecoratorWidget {
     color: Color,
 }
 
+impl<C: View> ShadowDecorator<C> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<C: View> View for ShadowDecorator<C> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let child = self.child.build(tree);
-        tree.insert_widget(
-            ShadowDecoratorWidget {
-                blur_radius: self.blur_radius,
-                offset: self.offset,
-                corner_radius: self.corner_radius,
-                color: self.color,
-            },
-            smallvec![child],
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let child = self.child.build(tree);
+            tree.insert_widget(
+                ShadowDecoratorWidget {
+                    blur_radius: self.blur_radius,
+                    offset: self.offset,
+                    corner_radius: self.corner_radius,
+                    color: self.color,
+                },
+                smallvec![child],
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 
@@ -112,6 +124,7 @@ impl Widget for ShadowDecoratorWidget {
 
 /// Applies a 2D affine transform (translate, scale, rotate in degrees) to its child's layout/render.
 pub struct TransformDecorator<C> {
+    modifiers: sagui_core::tree::Modifiers,
     child: C,
     translate: Point,
     scale_x: f64,
@@ -121,6 +134,7 @@ pub struct TransformDecorator<C> {
 
 pub fn transform_decorator<C: View>(child: C) -> TransformDecorator<C> {
     TransformDecorator {
+        modifiers: Default::default(),
         child,
         translate: Point::ORIGIN,
         scale_x: 1.0,
@@ -159,18 +173,28 @@ struct TransformDecoratorWidget {
     rotation_deg: f64,
 }
 
+impl<C: View> TransformDecorator<C> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<C: View> View for TransformDecorator<C> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let child = self.child.build(tree);
-        tree.insert_widget(
-            TransformDecoratorWidget {
-                translate: self.translate,
-                scale_x: self.scale_x,
-                scale_y: self.scale_y,
-                rotation_deg: self.rotation_deg,
-            },
-            smallvec![child],
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let child = self.child.build(tree);
+            tree.insert_widget(
+                TransformDecoratorWidget {
+                    translate: self.translate,
+                    scale_x: self.scale_x,
+                    scale_y: self.scale_y,
+                    rotation_deg: self.rotation_deg,
+                },
+                smallvec![child],
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 
@@ -211,6 +235,7 @@ type TemplateFn<T> = Box<dyn FnOnce(T) -> Box<dyn FnOnce(&mut UiTree) -> NodeId>
 
 /// Swappable visual control template (equivalent to MewUI's `ControlTemplate` / `DelegateControlTemplate`).
 pub struct ControlTemplate<T> {
+    modifiers: sagui_core::tree::Modifiers,
     state: T,
     template: TemplateFn<T>,
 }
@@ -218,6 +243,7 @@ pub struct ControlTemplate<T> {
 impl<T: 'static> ControlTemplate<T> {
     pub fn new<V: View + 'static>(state: T, build: impl FnOnce(T) -> V + 'static) -> Self {
         Self {
+            modifiers: Default::default(),
             state,
             template: Box::new(move |s| {
                 let view = build(s);
@@ -227,9 +253,19 @@ impl<T: 'static> ControlTemplate<T> {
     }
 }
 
+impl<T: 'static> ControlTemplate<T> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<T: 'static> View for ControlTemplate<T> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let builder = (self.template)(self.state);
-        builder(tree)
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let builder = (self.template)(self.state);
+            builder(tree)
+        };
+        modifiers.apply(tree, id)
     }
 }

@@ -200,8 +200,8 @@ fn main() {
             vstack((
                 label(move || format!("Count: {}", count.get())).font_size(22.0).bold(),
                 hstack((
-                    button("-1").on_click(move |_| count.update(|c| *c -= 1)),
-                    button("+1").on_click(move |_| count.update(|c| *c += 1)),
+                    button("-1").on_click(move || count.update(|c| *c -= 1)),
+                    button("+1").on_click(move || count.update(|c| *c += 1)),
                 ))
                 .spacing(10.0),
             ))

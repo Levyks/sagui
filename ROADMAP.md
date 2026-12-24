@@ -8,8 +8,8 @@
 | --- | --- |
 | Baseline | `ccc0b797f49abdec7749047e07867c4cd088a1ea` on `main`, workspace 0.3.3, Rust 1.92 minimum |
 | Active release | 0.4.0 |
-| Next action | A02–A09. Composition, modifiers and public vocabulary. |
-| Last verified task | R01 R02 R03 R06 |
+| Next action | A04, L01–L03. Flex, width policies and vertical scrolling. |
+| Last verified task | A02 A03 A06 A08 |
 | Open blockers | None recorded. Record unavailable targets and unverified behavior here as discovered. |
 
 **After a context reset**, read this file, check `git status --short --branch` and `git log -3 --oneline`, and inspect the current diff before resuming. Preserve unrelated work. The initial checkout had untracked `design/`, `review/` and `framework-bench/`. The plan is self-contained. Older reviews describe earlier revisions. Recheck claims before acting. The optional `design/0.4/` renders and patches are experiments, never a patch queue to apply blindly.
@@ -28,6 +28,7 @@
 | 0.3.4 | P21 P22 | hello_world builds. The isolated guide counter passed under headless alone. Documented renderer selection, 0.3 limitations, wrapping and capture behavior. | P23–P24. Review final matrix, visual captures and packages. |
 | 0.3.4 | P23 P24 | 231 workspace tests incl. wgpu passed. All matrix checks passed on Windows x64 and wasm32 build. Isolated consumer and guide passed. Compared eight 125% renders and corrected multiline detail and column widths. Assembled 10 archives offline without lockfile, inspected contents and dependency order. No publication. | 0.4.0 foundations. Implement ownership, composition and testable consumer examples. |
 | 0.4.0 | R01 R02 R03 R06 | Local v0.3.4 at 4cb0c53. 17 core, 190 headless, two compile-fail doctests and examples passed. Auto ownership covers App, dynamic, keyed and page factories. Use ReactiveScope::run outside a mounted builder. Bounded and coalescing senders use an explicit UiDispatcher. | A02–A09. Composition, modifiers and public vocabulary. |
+| 0.4.0 | A02 A03 A06 A08 | All-target workspace check, 190 headless and 3 facade composition tests passed. 33 heterogeneous children tested for grid, column and dock. Rust built-in column! causes ambiguity with a glob, so prelude exports col! and the full macro is sagui::column!. | A04, L01–L03. Flex, width policies and vertical scrolling. |
 
 ## 0.3.4 — Compatible corrections
 
@@ -94,20 +95,20 @@ On Windows, check each of `winit,sw`, `winit,gdi`, `winit,d2d` and `winit,wgpu` 
 
 **Contract.** Keep build-once retained views, plain Rust functions as components, fine-grained `Copy` signals, idle sleep, small binaries, localization, multiple backends, WASM and fast windowless tests. Keep the core usable without a procedural macro, graphics stack or async runtime. Deliver all work below in the same stable release.
 
-**Working API decisions.** These spellings resolve the remaining review differences for implementation. Validate them in real examples and log any revisions here. Favor `column!`, `row!`, `text`, `text_input`, `number_input`, `scroll`, `tabs`, `table`, `tree` and `.gap(8)`. Make neutral buttons the default. Prefer typed styles. Let controls declare intrinsic sizing preferences. Make shared semantics drive testing and accessibility. Keep domain-specific grants, presets and licensing rules in the application.
+**Working API decisions.** These spellings resolve the remaining review differences for implementation. Validate them in real examples and log any revisions here. Rust reserves `column!` in its prelude, so use `col!` with glob imports or `sagui::column!` explicitly. Favor `col!`, `row!`, `text`, `text_input`, `number_input`, `scroll`, `tabs`, `table`, `tree` and `.gap(8)`. Make neutral buttons the default. Prefer typed styles. Let controls declare intrinsic sizing preferences. Make shared semantics drive testing and accessibility. Keep domain-specific grants, presets and licensing rules in the application.
 
 **Work order.** Establish API fixtures and ownership first. Build semantic queries and deterministic captures before the visual rewrite. Define stable data keys and virtual children together, then use them for the tree. Run renderer, input and performance checks throughout. Complete every section before final verification.
 
 ### Public API, composition and developer experience
 
 - [ ] **A01** Sketch and compile target consumer examples for the counter, validated form, sorted table, permission tree and multi-window tray app. Track imports, manual IDs, casts, boxing, clones and callback boilerplate. Preserve equivalent behavior and use these examples to evaluate every API change.
-- [ ] **A02** Split the application prelude from widget-author and renderer APIs. Keep common controls and signals discoverable. Expose low-level types through stable modules. Check for conflicts with Rust and common application names.
-- [ ] **A03** Replace universal modifiers that lose the concrete builder type. Share common properties across builders and provide a path for custom views. Both `button("Save").margin(4).on_click(save)` and the reverse order must compile and behave identically. Keep structural wrappers explicit.
+- [x] **A02** Split the application prelude from widget-author and renderer APIs. Keep common controls and signals discoverable. Expose low-level types through stable modules. Check for conflicts with Rust and common application names.
+- [x] **A03** Replace universal modifiers that lose the concrete builder type. Share common properties across builders and provide a path for custom views. Both `button("Save").margin(4).on_click(save)` and the reverse order must compile and behave identically. Keep structural wrappers explicit.
 - [ ] **A04** Unify property names and precedence. Separate child alignment from alignment within a parent slot. Standardize `.width()`, `.height()`, `.size()`, `.gap()`, `.padding()`, `.margin()`, `.enabled()`, visibility, clipping, tooltips and focus. Accept integer and fractional DIP values and reactive equivalents without ambiguous inference.
 - [ ] **A05** Consolidate `label` and `text_block` into ergonomic `text` with wrapping, trimming, selection and typography. Preserve rich text, mnemonics and localization. Rename password, numeric, list, select, table, tab and navigation APIs consistently. Replace positional flag arguments such as tree expansion with named methods.
-- [ ] **A06** Add lightweight declarative `column!`, `row!`, `stack!` and `grid!` helpers plus normal function equivalents. Remove the current stack, grid and dock tuple ceilings. Test empty, single, trailing comma, heterogeneous and 32+ child examples, including downstream macro hygiene, error quality and compile cost.
+- [x] **A06** Add lightweight declarative `column!`, `row!`, `stack!` and `grid!` helpers plus normal function equivalents. Remove the current stack, grid and dock tuple ceilings. Test empty, single, trailing comma, heterogeneous and 32+ child examples, including downstream macro hygiene, error quality and compile cost.
 - [ ] **A07** Provide `AnyView` and `.boxed()` for heterogeneous return branches. Support optional and empty children without phantom nodes or gaps. Allow text and composed content such as icon plus label in buttons while retaining a single accessible action and name.
-- [ ] **A08** Specify `show` to preserve mounted state, `when` to create and dispose on visibility, and `switch` to replace on key changes. Preserve stable keyed rows and tab pages across reorder. Test state, focus, effects, animation and cleanup on hide, restore, reorder and removal.
+- [x] **A08** Specify `show` to preserve mounted state, `when` to create and dispose on visibility, and `switch` to replace on key changes. Preserve stable keyed rows and tab pages across reorder. Test state, focus, effects, animation and cleanup on hide, restore, reorder and removal.
 - [ ] **A09** Offer `.on_click(|| …)` and `.on_click_with(|cx| …)` consistently. Provide change and submit equivalents where meaningful. Document event ordering and eliminate mandatory unused context parameters.
 
 ### State, ownership, scheduling and application actions

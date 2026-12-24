@@ -1,5 +1,189 @@
 //! Built-in desktop controls and layout panels for `sagui`.
 
+// All concrete builders expose the same modifiers. A single property pass
+// at build time preserves their inherent methods regardless of modifier order.
+macro_rules! common_size {
+    () => {
+        pub fn size(
+            self,
+            w: impl sagui_core::reactive::IntoReactive<f64>,
+            h: impl sagui_core::reactive::IntoReactive<f64>,
+        ) -> Self {
+            self.frame_size(w, h)
+        }
+    };
+}
+macro_rules! common_width {
+    () => {
+        pub fn width(self, w: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
+            self.frame_width(w)
+        }
+    };
+}
+macro_rules! common_height {
+    () => {
+        pub fn height(self, h: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
+            self.frame_height(h)
+        }
+    };
+}
+macro_rules! common_modifiers {
+    () => {
+        pub fn visible(mut self, value: impl sagui_core::reactive::IntoReactive<bool>) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::visible((), value));
+            self
+        }
+        pub fn clip_to_bounds(
+            mut self,
+            value: impl sagui_core::reactive::IntoReactive<bool>,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::clip_to_bounds((), value));
+            self
+        }
+        pub fn enabled(mut self, value: impl sagui_core::reactive::IntoReactive<bool>) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::enabled((), value));
+            self
+        }
+        pub fn disabled_when(
+            mut self,
+            value: impl sagui_core::reactive::IntoReactive<bool>,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::disabled_when((), value));
+            self
+        }
+        pub fn margin(
+            mut self,
+            value: impl sagui_core::reactive::IntoReactive<sagui_core::geometry::Insets>,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::margin((), value));
+            self
+        }
+        pub fn align_self(
+            mut self,
+            first: impl sagui_core::reactive::IntoReactive<sagui_core::style::Alignment>,
+            second: impl sagui_core::reactive::IntoReactive<sagui_core::style::Alignment>,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::align_self((), first, second));
+            self
+        }
+        pub fn h_align(
+            mut self,
+            value: impl sagui_core::reactive::IntoReactive<sagui_core::style::Alignment>,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::h_align((), value));
+            self
+        }
+        pub fn v_align(
+            mut self,
+            value: impl sagui_core::reactive::IntoReactive<sagui_core::style::Alignment>,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::v_align((), value));
+            self
+        }
+        pub fn frame_width(mut self, value: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::frame_width((), value));
+            self
+        }
+        pub fn frame_height(mut self, value: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::frame_height((), value));
+            self
+        }
+        pub fn frame_width_auto(
+            mut self,
+            value: impl sagui_core::reactive::IntoReactive<Option<f64>>,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::frame_width_auto((), value));
+            self
+        }
+        pub fn frame_height_auto(
+            mut self,
+            value: impl sagui_core::reactive::IntoReactive<Option<f64>>,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::frame_height_auto((), value));
+            self
+        }
+        pub fn frame_size(
+            mut self,
+            first: impl sagui_core::reactive::IntoReactive<f64>,
+            second: impl sagui_core::reactive::IntoReactive<f64>,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::frame_size((), first, second));
+            self
+        }
+        pub fn min_size(
+            mut self,
+            first: impl sagui_core::reactive::IntoReactive<f64>,
+            second: impl sagui_core::reactive::IntoReactive<f64>,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::min_size((), first, second));
+            self
+        }
+        pub fn max_size(
+            mut self,
+            first: impl sagui_core::reactive::IntoReactive<f64>,
+            second: impl sagui_core::reactive::IntoReactive<f64>,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::max_size((), first, second));
+            self
+        }
+        pub fn cursor(
+            mut self,
+            value: impl sagui_core::reactive::IntoReactive<sagui_core::tree::CursorType>,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::cursor((), value));
+            self
+        }
+        pub fn with_tooltip(
+            mut self,
+            value: impl sagui_core::reactive::IntoReactive<String>,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::with_tooltip((), value));
+            self
+        }
+        pub fn test_id(mut self, id: impl Into<String>) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::test_id((), id));
+            self
+        }
+        pub fn flex(mut self, weight: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::flex((), weight));
+            self
+        }
+        pub fn bind_ref(mut self, node_ref: sagui_core::tree::NodeRef) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::bind_ref((), node_ref));
+            self
+        }
+        pub fn fill_width(mut self) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::fill_width(()));
+            self
+        }
+        pub fn hug_width(mut self) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::hug_width(()));
+            self
+        }
+    };
+}
 pub mod border;
 pub mod button;
 pub mod calendar;
@@ -120,7 +304,7 @@ pub use shapes::{Shape, path_shape, shape_ellipse, shape_line, shape_rect};
 pub use slider::{Slider, slider};
 pub use split_button::{DropDownButton, SplitButton, drop_down_button, split_button};
 pub use splitter::{Splitter, hsplitter, hsplitter_lengths, vsplitter, vsplitter_lengths};
-pub use stack::{Orientation, StackPanel, hstack, vstack};
+pub use stack::{Orientation, StackPanel, hstack, layers, spacer, vstack};
 pub use syntax::{SyntaxLanguage, Token, TokenKind, token_color, tokenize};
 pub use syntax_viewer::{SyntaxViewer, syntax_viewer};
 pub use tabs::{TabControl, TabItem, TabPlacement, tab_control, tab_factory_item, tab_item};

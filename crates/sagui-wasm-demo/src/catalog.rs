@@ -34,7 +34,7 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
     sw.push(stage(
         "Button — Default",
         hstack((
-            button("Click me").on_click(move |_| btn_clicks_0.update(|c| *c += 1)),
+            button("Click me").on_click(move || btn_clicks_0.update(|c| *c += 1)),
             label(move || format!("Clicked {} times", btn_clicks_0.get())).muted(),
         ))
         .spacing(12.0)
@@ -48,7 +48,7 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
         hstack((
             button("Save Changes")
                 .corner_radius(20.0)
-                .on_click(move |_| btn_clicks_1.update(|c| *c += 1)),
+                .on_click(move || btn_clicks_1.update(|c| *c += 1)),
             label(move || format!("Saved {} times", btn_clicks_1.get())).muted(),
         ))
         .spacing(12.0)
@@ -142,8 +142,8 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
         "ToolBar",
         vstack((
             tool_bar((
-                button("New").on_click(move |_| bar_msg.set("Action: New".into())),
-                button("Save").on_click(move |_| bar_msg.set("Action: Save".into())),
+                button("New").on_click(move || bar_msg.set("Action: New".into())),
+                button("Save").on_click(move || bar_msg.set("Action: Save".into())),
                 vseparator(),
                 toggle_button("Bold", bar_b),
                 toggle_button("Italic", bar_i),
@@ -395,10 +395,10 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
         vstack((
             progress_bar(prog).width(340.0),
             hstack((
-                button("0%").on_click(move |_| prog.set(0.0)),
-                button("35%").on_click(move |_| prog.set(35.0)),
-                button("68%").on_click(move |_| prog.set(68.0)),
-                button("100%").on_click(move |_| prog.set(100.0)),
+                button("0%").on_click(move || prog.set(0.0)),
+                button("35%").on_click(move || prog.set(35.0)),
+                button("68%").on_click(move || prog.set(68.0)),
+                button("100%").on_click(move || prog.set(100.0)),
             ))
             .spacing(8.0),
         ))
@@ -525,8 +525,8 @@ pub fn build_catalog_switcher(active_slot: RwSignal<usize>) -> ViewSwitcher {
             "ToastHost (click toast to dismiss, or click button to show)",
             hstack((
                 button("Show Toast")
-                    .on_click(move |_| toast_sig.set(Some("New notification from sagui!".into()))),
-                button("Clear").on_click(move |_| toast_sig.set(None)),
+                    .on_click(move || toast_sig.set(Some("New notification from sagui!".into()))),
+                button("Clear").on_click(move || toast_sig.set(None)),
             ))
             .spacing(10.0),
         ),

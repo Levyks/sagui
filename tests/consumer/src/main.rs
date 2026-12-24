@@ -5,7 +5,7 @@ fn counter() -> impl View {
     let count = RwSignal::new(0);
     vstack((
         label(move || format!("Count: {}", count.get())),
-        button("Increment").on_click(move |_| count.update(|n| *n += 1)),
+        button("Increment").on_click(move || count.update(|n| *n += 1)),
     ))
     .spacing(8.0)
 }

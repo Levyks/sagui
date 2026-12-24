@@ -13,6 +13,7 @@ use sagui_core::tree::{
 use smallvec::SmallVec;
 
 pub struct ToggleButton {
+    modifiers: sagui_core::tree::Modifiers,
     label: TextSource,
     checked: RwSignal<bool>,
     disabled: Option<ReactiveProp<bool>>,
@@ -21,6 +22,7 @@ pub struct ToggleButton {
 /// Push button that latches between pressed (checked) and unpressed states.
 pub fn toggle_button(label: impl IntoTextSource, checked: RwSignal<bool>) -> ToggleButton {
     ToggleButton {
+        modifiers: Default::default(),
         label: label.into_text_source(),
         checked,
         disabled: None,
@@ -43,21 +45,31 @@ struct ToggleButtonWidget {
     text_size: Size,
 }
 
+impl ToggleButton {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl View for ToggleButton {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let disabled = self.disabled.take();
-        let view = ToggleButtonWidget {
-            label_source: self.label,
-            label: String::new(),
-            checked: self.checked,
-            cached_checked: self.checked.get_untracked(),
-            layout_changed: false,
-            text_size: Size::ZERO,
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let disabled = self.disabled.take();
+            let view = ToggleButtonWidget {
+                label_source: self.label,
+                label: String::new(),
+                checked: self.checked,
+                cached_checked: self.checked.get_untracked(),
+                layout_changed: false,
+                text_size: Size::ZERO,
+            };
+            match disabled {
+                Some(disabled) => view.disabled_when(disabled).build(tree),
+                None => view.build(tree),
+            }
         };
-        match disabled {
-            Some(disabled) => view.disabled_when(disabled).build(tree),
-            None => view.build(tree),
-        }
+        modifiers.apply(tree, id)
     }
 }
 

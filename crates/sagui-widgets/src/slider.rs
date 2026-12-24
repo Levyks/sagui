@@ -11,6 +11,7 @@ use sagui_core::tree::{
 use smallvec::SmallVec;
 
 pub struct Slider {
+    modifiers: sagui_core::tree::Modifiers,
     value: RwSignal<f64>,
     min: ReactiveProp<f64>,
     max: ReactiveProp<f64>,
@@ -28,6 +29,7 @@ pub fn slider(
     max: impl IntoReactive<f64>,
 ) -> Slider {
     Slider {
+        modifiers: Default::default(),
         value,
         min: min.into_reactive(),
         max: max.into_reactive(),
@@ -83,23 +85,32 @@ struct SliderWidget {
     layout_changed: bool,
 }
 
+impl Slider {
+    common_modifiers!();
+    common_height!();
+    common_size!();
+}
 impl View for Slider {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            SliderWidget {
-                source: self,
-                cached_value: 0.0,
-                min: 0.0,
-                max: 1.0,
-                step: 1.0,
-                width: 200.0,
-                vertical: false,
-                tick_frequency: None,
-                snap_to_ticks: false,
-                layout_changed: false,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                SliderWidget {
+                    source: self,
+                    cached_value: 0.0,
+                    min: 0.0,
+                    max: 1.0,
+                    step: 1.0,
+                    width: 200.0,
+                    vertical: false,
+                    tick_frequency: None,
+                    snap_to_ticks: false,
+                    layout_changed: false,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

@@ -9,6 +9,7 @@ use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
 
 pub struct ColorPicker {
+    modifiers: sagui_core::tree::Modifiers,
     color: RwSignal<Color>,
     width: f64,
 }
@@ -16,13 +17,15 @@ pub struct ColorPicker {
 /// Color swatch + hex readout with a floating HSV saturation/value + hue + preset popup.
 pub fn color_picker(color: RwSignal<Color>) -> ColorPicker {
     ColorPicker {
+        modifiers: Default::default(),
         color,
         width: 140.0,
     }
 }
 
 impl ColorPicker {
-    pub fn width(mut self, w: f64) -> Self {
+    pub fn width(mut self, w: impl Into<f64>) -> Self {
+        let w = w.into();
         self.width = w.max(100.0);
         self
     }
@@ -85,18 +88,27 @@ struct ColorPickerWidget {
     width: f64,
 }
 
+impl ColorPicker {
+    common_modifiers!();
+    common_height!();
+    common_size!();
+}
 impl View for ColorPicker {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let initial = self.color.get();
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let initial = self.color.get();
 
-        tree.insert_widget(
-            ColorPickerWidget {
-                color: self.color,
-                cached: initial,
-                width: self.width,
-            },
-            SmallVec::new(),
-        )
+            tree.insert_widget(
+                ColorPickerWidget {
+                    color: self.color,
+                    cached: initial,
+                    width: self.width,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

@@ -65,7 +65,7 @@ pub fn message_box_view(
 
     let btn_views: Vec<_> = buttons
         .into_iter()
-        .map(|mut b| button(b.label).on_click(move |cx| (b.on_click)(cx)))
+        .map(|mut b| button(b.label).on_click_with(move |cx| (b.on_click)(cx)))
         .collect();
 
     card(
@@ -148,8 +148,8 @@ where
                 ))
                 .spacing(10.0),
                 hstack((
-                    localized_button(Message::FileCancel).on_click(move |cx| on_cancel(cx)),
-                    localized_button(Message::FileOpen).on_click(move |cx| {
+                    localized_button(Message::FileCancel).on_click_with(move |cx| on_cancel(cx)),
+                    localized_button(Message::FileOpen).on_click_with(move |cx| {
                         let chosen = selected
                             .get()
                             .and_then(|idx| entries.with(|v| v.get(idx).cloned()));

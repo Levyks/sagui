@@ -20,6 +20,7 @@ impl IntoReactive<Orientation> for Orientation {
 }
 
 pub struct StackPanel<C> {
+    modifiers: sagui_core::tree::Modifiers,
     orientation: ReactiveProp<Orientation>,
     spacing: ReactiveProp<f64>,
     padding: ReactiveProp<Insets>,
@@ -31,6 +32,7 @@ pub struct StackPanel<C> {
 /// Creates a vertical `StackPanel` from a tuple or `Vec` of child views.
 pub fn vstack<C: ViewTuple>(children: C) -> StackPanel<C> {
     StackPanel {
+        modifiers: Default::default(),
         orientation: ReactiveProp::Static(Orientation::Vertical),
         spacing: ReactiveProp::Static(0.0),
         padding: ReactiveProp::Static(Insets::ZERO),
@@ -43,6 +45,7 @@ pub fn vstack<C: ViewTuple>(children: C) -> StackPanel<C> {
 /// Creates a horizontal `StackPanel` from a tuple or `Vec` of child views.
 pub fn hstack<C: ViewTuple>(children: C) -> StackPanel<C> {
     StackPanel {
+        modifiers: Default::default(),
         orientation: ReactiveProp::Static(Orientation::Horizontal),
         spacing: ReactiveProp::Static(0.0),
         padding: ReactiveProp::Static(Insets::ZERO),
@@ -58,6 +61,12 @@ impl<C> StackPanel<C> {
         self
     }
 
+    pub fn gap(self, gap: impl IntoReactive<f64>) -> Self {
+        self.spacing(gap)
+    }
+    pub fn stretch(self) -> Self {
+        self.align(Alignment::Stretch)
+    }
     pub fn spacing(mut self, spacing: impl IntoReactive<f64>) -> Self {
         self.spacing = spacing.into_reactive();
         self
@@ -94,25 +103,35 @@ struct StackPanelWidget {
     child_sizes: Vec<Size>,
 }
 
+impl<C: ViewTuple> StackPanel<C> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<C: ViewTuple> View for StackPanel<C> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let child_ids = self.children.build_all(tree);
-        tree.insert_widget(
-            StackPanelWidget {
-                source_orientation: self.orientation,
-                source_spacing: self.spacing,
-                source_padding: self.padding,
-                source_align: self.align,
-                source_background: self.background,
-                orientation: Orientation::Vertical,
-                spacing: 0.0,
-                padding: Insets::ZERO,
-                align: Alignment::Start,
-                background: None,
-                child_sizes: Vec::new(),
-            },
-            child_ids,
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let child_ids = self.children.build_all(tree);
+            tree.insert_widget(
+                StackPanelWidget {
+                    source_orientation: self.orientation,
+                    source_spacing: self.spacing,
+                    source_padding: self.padding,
+                    source_align: self.align,
+                    source_background: self.background,
+                    orientation: Orientation::Vertical,
+                    spacing: 0.0,
+                    padding: Insets::ZERO,
+                    align: Alignment::Start,
+                    background: None,
+                    child_sizes: Vec::new(),
+                },
+                child_ids,
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 
@@ -232,4 +251,55 @@ impl Widget for StackPanelWidget {
             cx.fill_rect(bounds, bg);
         }
     }
+}
+
+/// Overlay siblings in source order within the same bounds.
+pub struct Layers<C> {
+    modifiers: sagui_core::tree::Modifiers,
+    children: C,
+}
+pub fn layers<C: ViewTuple>(children: C) -> Layers<C> {
+    Layers {
+        modifiers: Default::default(),
+        children,
+    }
+}
+impl<C: ViewTuple> Layers<C> {
+    common_modifiers!();
+    common_width!();
+    common_height!();
+    common_size!();
+}
+impl<C: ViewTuple> View for Layers<C> {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        let ids = self.children.build_all(tree);
+        let id = tree.insert_widget(LayerPanel, ids);
+        self.modifiers.apply(tree, id)
+    }
+}
+struct LayerPanel;
+impl Widget for LayerPanel {
+    fn measure(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        children: &[NodeId],
+        c: BoxConstraints,
+    ) -> Size {
+        let mut size = Size::ZERO;
+        for &child in children {
+            let child = cx.measure_child(child, BoxConstraints::loose(c.max));
+            size.width = size.width.max(child.width);
+            size.height = size.height.max(child.height);
+        }
+        c.constrain(size)
+    }
+    fn paint(&self, _: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {}
+    fn hit_test_visible(&self) -> bool {
+        false
+    }
+}
+
+/// Flexible empty space along the stack's main axis.
+pub fn spacer() -> Layers<sagui_core::tree::Children> {
+    layers(sagui_core::tree::Children).flex(1)
 }

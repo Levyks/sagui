@@ -18,8 +18,8 @@ fn main() {
         label("Counter").font_size(26.0).bold(),
         label(move || format!("Count: {}", count.get())).font_size(20.0),
         hstack((
-            button("+ Increment").on_click(move |_| count.update(|n| *n += 1)),
-            button("Reset").on_click(move |_| count.set(0)),
+            button("+ Increment").on_click(move || count.update(|n| *n += 1)),
+            button("Reset").on_click(move || count.set(0)),
         ))
         .spacing(10.0),
     ))

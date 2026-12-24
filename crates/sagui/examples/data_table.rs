@@ -88,7 +88,7 @@ fn build() -> impl View {
                 text_box(filter)
                     .placeholder("Type to filter crate names…")
                     .width(220.0),
-                button("Add row").on_click(move |_| {
+                button("Add row").on_click(move || {
                     rows.update(|r| {
                         let n = r.len() + 1;
                         r.push(vec![
@@ -142,7 +142,7 @@ fn build() -> impl View {
                 })
                 .wrapping(TextWrapping::Wrap)
                 .font_size(13.0),
-                button("Remove selected").on_click(move |_| {
+                button("Remove selected").on_click(move || {
                     if let Some(i) = detail_selected.get() {
                         detail_rows.update(|r| {
                             if i < r.len() {

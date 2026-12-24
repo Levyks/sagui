@@ -13,6 +13,7 @@ use sagui_core::tree::{
 use smallvec::SmallVec;
 
 pub struct ToggleSwitch {
+    modifiers: sagui_core::tree::Modifiers,
     text: TextSource,
     on: RwSignal<bool>,
     font_size: ReactiveProp<f64>,
@@ -22,6 +23,7 @@ pub struct ToggleSwitch {
 /// Creates a two-way reactive `ToggleSwitch` bound to `on`.
 pub fn toggle_switch(text: impl IntoTextSource, on: RwSignal<bool>) -> ToggleSwitch {
     ToggleSwitch {
+        modifiers: Default::default(),
         text: text.into_text_source(),
         on,
         font_size: 14.0.into_reactive(),
@@ -54,30 +56,40 @@ struct ToggleSwitchWidget {
     initialized: bool,
 }
 
+impl ToggleSwitch {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl View for ToggleSwitch {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
-        let initial = self.on.get_untracked();
-        let disabled = self.disabled.take();
-        let view = ToggleSwitchWidget {
-            text_source: self.text,
-            text: String::new(),
-            on: self.on,
-            cached_on: initial,
-            font_size_prop: self.font_size,
-            font_size: 14.0,
-            layout_changed: false,
-            text_size: Size::ZERO,
-            knob_anim: AnimatedValue::new(
-                if initial { 1.0 } else { 0.0 },
-                std::time::Duration::from_millis(140),
-                Easing::EaseOutCubic,
-            ),
-            initialized: false,
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let initial = self.on.get_untracked();
+            let disabled = self.disabled.take();
+            let view = ToggleSwitchWidget {
+                text_source: self.text,
+                text: String::new(),
+                on: self.on,
+                cached_on: initial,
+                font_size_prop: self.font_size,
+                font_size: 14.0,
+                layout_changed: false,
+                text_size: Size::ZERO,
+                knob_anim: AnimatedValue::new(
+                    if initial { 1.0 } else { 0.0 },
+                    std::time::Duration::from_millis(140),
+                    Easing::EaseOutCubic,
+                ),
+                initialized: false,
+            };
+            match disabled {
+                Some(disabled) => view.disabled_when(disabled).build(tree),
+                None => view.build(tree),
+            }
         };
-        match disabled {
-            Some(disabled) => view.disabled_when(disabled).build(tree),
-            None => view.build(tree),
-        }
+        modifiers.apply(tree, id)
     }
 }
 

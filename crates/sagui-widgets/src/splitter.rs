@@ -23,6 +23,7 @@ enum SplitterSizing {
 }
 
 pub struct Splitter<A, B> {
+    modifiers: sagui_core::tree::Modifiers,
     orientation: Orientation,
     sizing: SplitterSizing,
     min_ratio: f64,
@@ -39,6 +40,7 @@ pub struct Splitter<A, B> {
 /// Creates a horizontally split container (`first` on left, `second` on right) with a draggable divider.
 pub fn hsplitter<A: View, B: View>(ratio: RwSignal<f64>, first: A, second: B) -> Splitter<A, B> {
     Splitter {
+        modifiers: Default::default(),
         orientation: Orientation::Horizontal,
         sizing: SplitterSizing::Ratio(ratio),
         min_ratio: 0.15,
@@ -56,6 +58,7 @@ pub fn hsplitter<A: View, B: View>(ratio: RwSignal<f64>, first: A, second: B) ->
 /// Creates a vertically split container (`first` on top, `second` on bottom) with a draggable divider.
 pub fn vsplitter<A: View, B: View>(ratio: RwSignal<f64>, first: A, second: B) -> Splitter<A, B> {
     Splitter {
+        modifiers: Default::default(),
         orientation: Orientation::Vertical,
         sizing: SplitterSizing::Ratio(ratio),
         min_ratio: 0.15,
@@ -84,6 +87,7 @@ pub fn hsplitter_lengths<A: View, B: View>(
     second: B,
 ) -> Splitter<A, B> {
     Splitter {
+        modifiers: Default::default(),
         orientation: Orientation::Horizontal,
         sizing: SplitterSizing::Lengths {
             first: first_length,
@@ -110,6 +114,7 @@ pub fn vsplitter_lengths<A: View, B: View>(
     second: B,
 ) -> Splitter<A, B> {
     Splitter {
+        modifiers: Default::default(),
         orientation: Orientation::Vertical,
         sizing: SplitterSizing::Lengths {
             first: first_length,
@@ -187,30 +192,40 @@ struct SplitterWidget {
     hovered_bar: bool,
 }
 
+impl<A: View, B: View> Splitter<A, B> {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl<A: View, B: View> View for Splitter<A, B> {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        let a = self.first.build(tree);
-        let b = self.second.build(tree);
-        tree.insert_widget(
-            SplitterWidget {
-                orientation: self.orientation,
-                sizing: self.sizing,
-                cached_first: GridLength::Star(0.5),
-                cached_second: GridLength::Star(0.5),
-                desired_first: Size::ZERO,
-                desired_second: Size::ZERO,
-                min_ratio: self.min_ratio,
-                max_ratio: self.max_ratio,
-                min_first: self.min_first,
-                min_second: self.min_second,
-                max_first: self.max_first,
-                max_second: self.max_second,
-                bar_thickness: self.bar_thickness,
-                dragging: false,
-                hovered_bar: false,
-            },
-            smallvec![a, b],
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            let a = self.first.build(tree);
+            let b = self.second.build(tree);
+            tree.insert_widget(
+                SplitterWidget {
+                    orientation: self.orientation,
+                    sizing: self.sizing,
+                    cached_first: GridLength::Star(0.5),
+                    cached_second: GridLength::Star(0.5),
+                    desired_first: Size::ZERO,
+                    desired_second: Size::ZERO,
+                    min_ratio: self.min_ratio,
+                    max_ratio: self.max_ratio,
+                    min_first: self.min_first,
+                    min_second: self.min_second,
+                    max_first: self.max_first,
+                    max_second: self.max_second,
+                    bar_thickness: self.bar_thickness,
+                    dragging: false,
+                    hovered_bar: false,
+                },
+                smallvec![a, b],
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 

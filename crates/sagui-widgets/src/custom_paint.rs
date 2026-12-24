@@ -11,6 +11,7 @@ use smallvec::SmallVec;
 pub(crate) type PaintFn = Box<dyn Fn(&mut PaintCx<'_>, Rect)>;
 
 pub struct CustomPaint {
+    modifiers: sagui_core::tree::Modifiers,
     width: ReactiveProp<f64>,
     height: ReactiveProp<f64>,
     paint_fn: PaintFn,
@@ -23,6 +24,7 @@ pub fn custom_paint(
     paint_fn: impl Fn(&mut PaintCx<'_>, Rect) + 'static,
 ) -> CustomPaint {
     CustomPaint {
+        modifiers: Default::default(),
         width: width.into_reactive(),
         height: height.into_reactive(),
         paint_fn: Box::new(paint_fn),
@@ -38,19 +40,29 @@ struct CustomPaintWidget {
     paint_fn: PaintFn,
 }
 
+impl CustomPaint {
+    common_modifiers!();
+    common_height!();
+    common_width!();
+    common_size!();
+}
 impl View for CustomPaint {
-    fn build(self, tree: &mut UiTree) -> NodeId {
-        tree.insert_widget(
-            CustomPaintWidget {
-                source_width: self.width,
-                source_height: self.height,
-                width: 0.0,
-                height: 0.0,
-                layout_changed: false,
-                paint_fn: self.paint_fn,
-            },
-            SmallVec::new(),
-        )
+    fn build(mut self, tree: &mut UiTree) -> NodeId {
+        let modifiers = std::mem::take(&mut self.modifiers);
+        let id = {
+            tree.insert_widget(
+                CustomPaintWidget {
+                    source_width: self.width,
+                    source_height: self.height,
+                    width: 0.0,
+                    height: 0.0,
+                    layout_changed: false,
+                    paint_fn: self.paint_fn,
+                },
+                SmallVec::new(),
+            )
+        };
+        modifiers.apply(tree, id)
     }
 }
 
