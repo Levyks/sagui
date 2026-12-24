@@ -43,8 +43,8 @@ pub(crate) struct Sorter<T> {
     pub by: SortBy<T>,
 }
 
-/// The sorted columns of a set of items, seen by slot. The sort itself is
-/// compiled once behind this, not for every item type.
+/// The sorted columns of a set of items, seen by slot. Sorting by cached
+/// values is compiled once behind this, not for every item type.
 pub(crate) trait Columns {
     fn rows(&self) -> usize;
     fn count(&self) -> usize;
@@ -52,8 +52,11 @@ pub(crate) trait Columns {
     /// Brings the cached values of a column up to date and returns whether one
     /// changed. A column with a comparator caches nothing and returns `None`.
     fn refresh(&self, column: usize, cache: &mut Vec<SortValue>) -> Option<bool>;
-    /// Only for a column with a comparator.
-    fn compare(&self, column: usize, a: usize, b: usize) -> Ordering;
+    /// For items with a comparator column: whether `rows` is in order, and
+    /// putting it in order. Both are compiled per item type, so that a
+    /// comparison stays one call to the comparator.
+    fn is_sorted(&self, rows: &[u32], values: &[Vec<SortValue>]) -> bool;
+    fn sort(&self, rows: &mut [u32], values: &[Vec<SortValue>]);
 }
 
 impl<T> Columns for (&[T], &[Sorter<T>]) {
@@ -90,12 +93,40 @@ impl<T> Columns for (&[T], &[Sorter<T>]) {
         Some(changed)
     }
 
-    fn compare(&self, column: usize, a: usize, b: usize) -> Ordering {
-        match &self.1[column].by {
-            SortBy::Compare(compare) => compare(&self.0[a], &self.0[b]),
-            SortBy::Value(_) => Ordering::Equal,
+    fn is_sorted(&self, rows: &[u32], values: &[Vec<SortValue>]) -> bool {
+        rows.is_sorted_by(|a, b| compare(self.1, self.0, values, *a, *b) != Ordering::Greater)
+    }
+
+    fn sort(&self, rows: &mut [u32], values: &[Vec<SortValue>]) {
+        rows.sort_by(|a, b| compare(self.1, self.0, values, *a, *b));
+    }
+}
+
+/// The order of two slots by every column, then by source position.
+#[inline]
+fn compare<T>(
+    sorters: &[Sorter<T>],
+    items: &[T],
+    values: &[Vec<SortValue>],
+    a: u32,
+    b: u32,
+) -> Ordering {
+    let (i, j) = (a as usize, b as usize);
+    for (column, sorter) in sorters.iter().enumerate() {
+        let order = match &sorter.by {
+            SortBy::Value(_) => values[column][i].compare(&values[column][j]),
+            SortBy::Compare(compare) => compare(&items[i], &items[j]),
+        };
+        let order = if sorter.sort.descending {
+            order.reverse()
+        } else {
+            order
+        };
+        if order != Ordering::Equal {
+            return order;
         }
     }
+    a.cmp(&b)
 }
 
 /// The sorted permutation of all slots, with the values it was made from.
@@ -125,22 +156,20 @@ impl Sorted {
         let count = columns.count();
         let mut stale = force || self.rows.len() != columns.rows();
         self.values.resize_with(count, Vec::new);
-        // By column: whether it has a comparator, and whether it is descending.
-        let mut kinds = SmallVec::<[(bool, bool); 4]>::new();
+        // By column, whether it is descending; `typed` once one has a comparator.
+        let mut descending = SmallVec::<[bool; 4]>::new();
+        let mut typed = false;
         for (column, cache) in self.values.iter_mut().enumerate() {
             let changed = columns.refresh(column, cache);
             stale |= changed == Some(true);
-            kinds.push((changed.is_none(), columns.descending(column)));
+            typed |= changed.is_none();
+            descending.push(columns.descending(column));
         }
         let values = &self.values;
-        let compare = |&a: &u32, &b: &u32| {
-            let (i, j) = (a as usize, b as usize);
-            for (column, &(typed, descending)) in kinds.iter().enumerate() {
-                let order = if typed {
-                    columns.compare(column, i, j)
-                } else {
-                    values[column][i].compare(&values[column][j])
-                };
+        // Cached values only, compiled once.
+        let by_value = |&a: &u32, &b: &u32| {
+            for (column, &descending) in descending.iter().enumerate() {
+                let order = values[column][a as usize].compare(&values[column][b as usize]);
                 let order = if descending { order.reverse() } else { order };
                 if order != Ordering::Equal {
                     return order;
@@ -150,12 +179,7 @@ impl Sorted {
         };
         // A typed comparator has nothing to cache: one pass over the current
         // order shows whether it still holds.
-        if !stale
-            && kinds.iter().any(|&(typed, _)| typed)
-            && !self
-                .rows
-                .is_sorted_by(|a, b| compare(a, b) != Ordering::Greater)
-        {
+        if !stale && typed && !columns.is_sorted(&self.rows, values) {
             stale = true;
         }
         if !stale {
@@ -167,7 +191,11 @@ impl Sorted {
         self.rows.retain(|&row| row < len);
         self.rows.extend(old..len);
         // Starting from the previous order makes a small change close to linear.
-        self.rows.sort_by(compare);
+        if typed {
+            columns.sort(&mut self.rows, values);
+        } else {
+            self.rows.sort_by(by_value);
+        }
         before != self.rows
     }
 }

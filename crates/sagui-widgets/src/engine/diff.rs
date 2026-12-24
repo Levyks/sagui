@@ -54,23 +54,10 @@ pub(crate) struct Page {
 }
 
 impl<K: Clone + Eq + Hash> Keys<K> {
-    /// Takes the keys of a local model. Returns false, having hashed nothing,
-    /// when every item still has the key it had at the same position.
-    pub fn assign(
-        &mut self,
-        len: usize,
-        key: &dyn Fn(usize) -> K,
-        changed: &mut Changed<K>,
-    ) -> bool {
-        if len == self.slots.len()
-            && self
-                .slots
-                .iter()
-                .enumerate()
-                .all(|(index, old)| old.as_ref() == Some(&key(index)))
-        {
-            return false;
-        }
+    /// Takes the keys of a local model. Call only when one of them changed: the
+    /// caller scans for that itself, so the usual answer, no, costs one call
+    /// per row and hashes nothing.
+    pub fn assign(&mut self, len: usize, key: &dyn Fn(usize) -> K, changed: &mut Changed<K>) {
         let mut slots = Vec::with_capacity(len);
         let mut by_key = FxHashMap::with_capacity_and_hasher(len, Default::default());
         for index in 0..len {
@@ -86,7 +73,6 @@ impl<K: Clone + Eq + Hash> Keys<K> {
             self.note_changes(old, changed);
         }
         changed.moved = true;
-        true
     }
 
     /// Places the keys of a page that starts at `offset`, and returns the slot

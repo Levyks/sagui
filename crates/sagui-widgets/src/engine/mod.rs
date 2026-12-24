@@ -536,8 +536,16 @@ impl<T: 'static, K: Clone + Eq + Hash> Model for Core<T, K> {
                 self.matched = None;
                 let key = &self.key;
                 local.with(|items| {
-                    self.keys
-                        .assign(items.len(), &|i| key(&items[i]), &mut self.changed)
+                    let same = items.len() == self.keys.slots.len()
+                        && items
+                            .iter()
+                            .zip(&self.keys.slots)
+                            .all(|(item, old)| old.as_ref() == Some(&key(item)));
+                    if !same {
+                        self.keys
+                            .assign(items.len(), &|i| key(&items[i]), &mut self.changed);
+                    }
+                    !same
                 })
             }
             Backend::Remote(driver) => {
