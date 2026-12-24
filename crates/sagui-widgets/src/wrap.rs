@@ -1,3 +1,4 @@
+use crate::control_line::ControlLine;
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
@@ -13,6 +14,7 @@ pub struct WrapPanel<C> {
     v_spacing: ReactiveProp<f64>,
     padding: ReactiveProp<Insets>,
     background: ReactiveProp<Option<Color>>,
+    align_controls: bool,
     align: ReactiveProp<Alignment>,
     children: C,
 }
@@ -25,6 +27,7 @@ pub fn wrap_panel<C: ViewTuple>(children: C) -> WrapPanel<C> {
         v_spacing: ReactiveProp::Static(0.0),
         padding: ReactiveProp::Static(Insets::ZERO),
         background: ReactiveProp::Static(None),
+        align_controls: false,
         align: ReactiveProp::Static(Alignment::Start),
         children,
     }
@@ -48,6 +51,14 @@ impl<C> WrapPanel<C> {
 
     pub fn padding(mut self, padding: impl IntoReactive<Insets>) -> Self {
         self.padding = padding.into_reactive();
+        self
+    }
+
+    /// Places the views of each line so that the middles of their controls line up,
+    /// as [`align_controls`](crate::stack::StackPanel::align_controls) does for a
+    /// row. Takes the place of [`align`](Self::align).
+    pub fn align_controls(mut self) -> Self {
+        self.align_controls = true;
         self
     }
 
@@ -76,6 +87,9 @@ struct WrapPanelWidget {
     padding: Insets,
     background: Option<Color>,
     child_sizes: Vec<Size>,
+    align_controls: bool,
+    /// Each child's control, when the lines are aligned by them.
+    controls: Vec<(Alignment, (f64, f64))>,
 }
 
 impl<C: ViewTuple> WrapPanel<C> {
@@ -95,6 +109,8 @@ impl<C: ViewTuple> View for WrapPanel<C> {
                     source_v_spacing: self.v_spacing,
                     source_padding: self.padding,
                     source_background: self.background,
+                    align_controls: self.align_controls,
+                    controls: Vec::new(),
                     source_align: self.align,
                     align: Alignment::Start,
                     h_spacing: 0.0,
@@ -142,7 +158,7 @@ impl Widget for WrapPanelWidget {
         let mut items_on_line = 0usize;
 
         for &child in children {
-            let size = cx.measure_child(child, child_constraints);
+            let size = cx.measure_in_line(child, child_constraints);
             self.child_sizes.push(size);
 
             let needed = if items_on_line > 0 {
@@ -169,6 +185,10 @@ impl Widget for WrapPanelWidget {
             total_h += line_h;
         }
 
+        if self.align_controls {
+            total_h = self.measure_controls(cx, children, max_w);
+        }
+
         Size::new(
             total_w + self.padding.x_value(),
             total_h + self.padding.y_value(),
@@ -176,6 +196,9 @@ impl Widget for WrapPanelWidget {
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        if self.align_controls {
+            return self.arrange_controls(cx, children, bounds);
+        }
         let max_w = (bounds.width() - self.padding.x_value()).max(0.0);
         let size = |i: usize| self.child_sizes.get(i).copied().unwrap_or(Size::ZERO);
         let origin_x = bounds.x0 + self.padding.x0;
@@ -222,6 +245,75 @@ impl Widget for WrapPanelWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         if let Some(bg) = self.background {
             cx.fill_rect(bounds, bg);
+        }
+    }
+}
+
+impl WrapPanelWidget {
+    /// The child after the last of the line that starts at `first`.
+    fn line_end(&self, first: usize, max_w: f64) -> usize {
+        let mut width = self.child_sizes[first].width;
+        let mut end = first + 1;
+        while let Some(size) = self.child_sizes.get(end) {
+            width += self.h_spacing + size.width;
+            if width > max_w {
+                break;
+            }
+            end += 1;
+        }
+        end
+    }
+
+    fn line(&self, items: std::ops::Range<usize>) -> ControlLine {
+        let mut line = ControlLine::default();
+        for i in items {
+            let (own, control) = self.controls[i];
+            line.add(own, self.child_sizes[i].height, control);
+        }
+        line
+    }
+
+    /// Returns the height of all lines.
+    fn measure_controls(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        children: &[NodeId],
+        max_w: f64,
+    ) -> f64 {
+        self.controls = children
+            .iter()
+            .zip(&self.child_sizes)
+            .map(|(&child, &size)| (cx.alignment(child).1, cx.control_box(child, size)))
+            .collect();
+        let (mut first, mut height) = (0, 0.0);
+        while first < children.len() {
+            let end = self.line_end(first, max_w);
+            if first > 0 {
+                height += self.v_spacing;
+            }
+            height += self.line(first..end).height();
+            first = end;
+        }
+        height
+    }
+
+    fn arrange_controls(&self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        let max_w = (bounds.width() - self.padding.x_value()).max(0.0);
+        let (mut first, mut y) = (0, bounds.y0 + self.padding.y0);
+        while first < children.len() {
+            let end = self.line_end(first, max_w);
+            let line = self.line(first..end);
+            let mut x = bounds.x0 + self.padding.x0;
+            let placed = self.child_sizes[first..end]
+                .iter()
+                .zip(&self.controls[first..end]);
+            for (&child, (&size, &(own, control))) in children[first..end].iter().zip(placed) {
+                let at = Point::new(x, y + line.offset(own, size.height, control));
+                cx.arrange_child(child, Rect::from_origin_size(at, size));
+                x += size.width + self.h_spacing;
+            }
+            y += line.height() + self.v_spacing;
+            first = end;
         }
     }
 }
