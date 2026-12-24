@@ -6,7 +6,7 @@ use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
-use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
+use sagui_core::tree::{ChildClip, Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::smallvec;
 
 pub struct Expander<C> {
@@ -45,7 +45,13 @@ struct ExpanderWidget {
     expanded: RwSignal<bool>,
     cached_expanded: bool,
     header_height: f64,
-    turn: sagui_core::animation::Transition,
+    /// How far open, from 0 to 1.
+    reveal: sagui_core::animation::Transition,
+    shown: f64,
+    /// Height of the content and the space around it.
+    body: f64,
+    /// Toggled from the keys again before the last move ended.
+    jump: std::cell::Cell<bool>,
     padding_prop: Option<ReactiveProp<Insets>>,
     padding: Insets,
     hovered_header: bool,
@@ -69,7 +75,10 @@ impl<C: View> View for Expander<C> {
                     expanded: self.expanded,
                     cached_expanded: false,
                     header_height: 0.0,
-                    turn: Default::default(),
+                    reveal: Default::default(),
+                    shown: 0.0,
+                    body: 0.0,
+                    jump: Default::default(),
                     padding_prop: self.padding,
                     padding: Insets::ZERO,
                     hovered_header: false,
@@ -92,6 +101,18 @@ impl Widget for ExpanderWidget {
 
     fn is_child_visible(&self, _index: usize) -> bool {
         self.cached_expanded
+    }
+
+    // What is closing is drawn, but can no longer be reached.
+    fn paints_hidden_child(&self, _index: usize) -> bool {
+        self.shown > 0.0
+    }
+
+    fn child_clip(&self, bounds: Rect, _index: usize) -> Option<ChildClip> {
+        (self.shown < 1.0).then(|| {
+            let top = (bounds.y0 + self.header_height).min(bounds.y1);
+            ChildClip::rect(Rect::new(bounds.x0, top, bounds.x1, bounds.y1))
+        })
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
@@ -125,8 +146,19 @@ impl Widget for ExpanderWidget {
         let chrome_width = f64::from(theme.row.padding_x) * 2.0
             + f64::from(theme.metrics.icon_size + theme.check.gap);
         let style = theme.typography.body;
+        let slide = theme.motion.slide;
+        let key = u32::from(self.cached_expanded);
+        let target = f64::from(u8::from(self.cached_expanded));
+        if self.jump.take() {
+            self.reveal.jump(key, target);
+        }
+        let shown = self.reveal.toward(cx, key, target, slide);
+        if shown != self.shown {
+            self.shown = shown;
+            cx.request_paint();
+        }
         let header_w = chrome::measure(cx, &self.header, style).width + chrome_width;
-        if !self.cached_expanded {
+        if !self.cached_expanded && self.shown <= 0.0 {
             let w = if constraints.max.width.is_finite() {
                 constraints.max.width.max(header_w)
             } else {
@@ -144,16 +176,20 @@ impl Widget for ExpanderWidget {
             .map(|&c| cx.measure_child(c, inner_constraints))
             .unwrap_or(Size::ZERO);
         let w = (child_size.width + self.padding.x_value()).max(header_w);
-        Size::new(
-            w,
-            self.header_height + child_size.height + self.padding.y_value(),
-        )
+        self.body = child_size.height + self.padding.y_value();
+        Size::new(w, self.header_height + self.body * self.shown)
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
-        if !self.cached_expanded {
+        if !self.cached_expanded && self.shown <= 0.0 {
             return;
         }
+        // While it moves the content keeps its full size and is cut off.
+        let body = if self.shown < 1.0 {
+            self.body
+        } else {
+            bounds.height() - self.header_height
+        };
         if let Some(&child) = children.first() {
             let inner = Rect::from_origin_size(
                 Point::new(
@@ -162,7 +198,7 @@ impl Widget for ExpanderWidget {
                 ),
                 Size::new(
                     (bounds.width() - self.padding.x_value()).max(0.0),
-                    (bounds.height() - self.header_height - self.padding.y_value()).max(0.0),
+                    (body - self.padding.y_value()).max(0.0),
                 ),
             );
             cx.arrange_child(child, inner);
@@ -188,7 +224,7 @@ impl Widget for ExpanderWidget {
             );
         }
         cx.stroke_rounded_rect(shape, theme.colors.hairline, 1.0);
-        if self.cached_expanded {
+        if self.shown > 0.0 {
             let y = bounds.y0 + self.header_height;
             cx.fill_rect(
                 Rect::new(bounds.x0 + 1.0, y - 1.0, bounds.x1 - 1.0, y),
@@ -207,13 +243,7 @@ impl Widget for ExpanderWidget {
         let mid = bounds.y0 + self.header_height * 0.5;
         let icon = f64::from(theme.metrics.icon_size);
         let x = bounds.x0 + f64::from(theme.row.padding_x);
-        let open = self.turn.toward(
-            cx,
-            u32::from(self.cached_expanded),
-            f64::from(u8::from(self.cached_expanded)),
-            theme.motion.slide,
-        );
-        crate::icons::disclosure_turning(cx, Point::new(x + icon * 0.5, mid), open, quiet);
+        crate::icons::disclosure_turning(cx, Point::new(x + icon * 0.5, mid), self.shown, quiet);
         chrome::text(
             cx,
             self.header.clone(),
@@ -266,6 +296,8 @@ impl Widget for ExpanderWidget {
                 key: Key::Space | Key::Enter,
                 ..
             } if state.contains(NodeFlags::FOCUSED) => {
+                // Keys repeating faster than it moves would only make it stutter.
+                self.jump.set(self.reveal.is_moving());
                 self.expanded.update(|v| *v = !*v);
                 cx.request_layout();
                 Propagation::Stop

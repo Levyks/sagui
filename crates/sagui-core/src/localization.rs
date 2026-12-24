@@ -121,10 +121,14 @@ pub enum Message {
     SearchCommands,
     /// Shown by the command palette when nothing matches.
     NoCommands,
+    /// Said after one item is moved; `{name}`, `{position}` and `{total}`.
+    ReorderMoved,
+    /// Said after several items are moved; `{count}`, `{position}` and `{total}`.
+    ReorderMovedMany,
 }
 
 impl Message {
-    pub const ALL: [Self; 65] = [
+    pub const ALL: [Self; 67] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -190,6 +194,8 @@ impl Message {
         Self::CommandPalette,
         Self::SearchCommands,
         Self::NoCommands,
+        Self::ReorderMoved,
+        Self::ReorderMovedMany,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -249,6 +255,8 @@ impl Message {
             Self::CommandPalette => Some("Command palette"),
             Self::SearchCommands => Some("Search commands"),
             Self::NoCommands => Some("No matching commands"),
+            Self::ReorderMoved => Some("Moved {name} to position {position} of {total}"),
+            Self::ReorderMovedMany => Some("Moved {count} items to position {position} of {total}"),
             _ => None,
         }
     }
@@ -561,6 +569,14 @@ pub mod packs {
                 (CommandPalette, "Command palette"),
                 (SearchCommands, "Search commands"),
                 (NoCommands, "No matching commands"),
+                (
+                    ReorderMoved,
+                    "Moved {name} to position {position} of {total}",
+                ),
+                (
+                    ReorderMovedMany,
+                    "Moved {count} items to position {position} of {total}",
+                ),
                 (PasswordShow, "Show"),
                 (PasswordHide, "Hide"),
                 (FileHome, "Home"),
@@ -674,6 +690,14 @@ pub mod packs {
                 (CommandPalette, "Paleta de comandos"),
                 (SearchCommands, "Pesquisar comandos"),
                 (NoCommands, "Nenhum comando encontrado"),
+                (
+                    ReorderMoved,
+                    "{name} movido para a posição {position} de {total}",
+                ),
+                (
+                    ReorderMovedMany,
+                    "{count} itens movidos para a posição {position} de {total}",
+                ),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Início"),
@@ -791,6 +815,14 @@ pub mod packs {
                 (CommandPalette, "Paleta de comandos"),
                 (SearchCommands, "Buscar comandos"),
                 (NoCommands, "No hay comandos que coincidan"),
+                (
+                    ReorderMoved,
+                    "{name} se ha movido a la posición {position} de {total}",
+                ),
+                (
+                    ReorderMovedMany,
+                    "{count} elementos movidos a la posición {position} de {total}",
+                ),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Inicio"),
@@ -893,6 +925,14 @@ pub mod packs {
                 (CommandPalette, "命令面板"),
                 (SearchCommands, "搜索命令"),
                 (NoCommands, "没有匹配的命令"),
+                (
+                    ReorderMoved,
+                    "已将 {name} 移到第 {position} 位，共 {total} 项",
+                ),
+                (
+                    ReorderMovedMany,
+                    "已将 {count} 项移到第 {position} 位，共 {total} 项",
+                ),
                 (PasswordShow, "显示"),
                 (PasswordHide, "隐藏"),
                 (FileHome, "主目录"),
@@ -1011,6 +1051,14 @@ pub mod packs {
                 (CommandPalette, "Befehlspalette"),
                 (SearchCommands, "Befehle suchen"),
                 (NoCommands, "Keine passenden Befehle"),
+                (
+                    ReorderMoved,
+                    "{name} an Position {position} von {total} verschoben",
+                ),
+                (
+                    ReorderMovedMany,
+                    "{count} Elemente an Position {position} von {total} verschoben",
+                ),
                 (PasswordShow, "Anzeigen"),
                 (PasswordHide, "Ausblenden"),
                 (FileHome, "Persönlicher Ordner"),
@@ -1123,6 +1171,14 @@ pub mod packs {
                 (CommandPalette, "Palette de commandes"),
                 (SearchCommands, "Rechercher une commande"),
                 (NoCommands, "Aucune commande trouvée"),
+                (
+                    ReorderMoved,
+                    "{name} déplacé à la position {position} sur {total}",
+                ),
+                (
+                    ReorderMovedMany,
+                    "{count} éléments déplacés à la position {position} sur {total}",
+                ),
                 (PasswordShow, "Afficher"),
                 (PasswordHide, "Masquer"),
                 (FileHome, "Dossier personnel"),
@@ -1225,6 +1281,14 @@ pub mod packs {
                 (CommandPalette, "コマンドパレット"),
                 (SearchCommands, "コマンドを検索"),
                 (NoCommands, "一致するコマンドがありません"),
+                (
+                    ReorderMoved,
+                    "{name} を {total} 件中 {position} 番目に移動しました",
+                ),
+                (
+                    ReorderMovedMany,
+                    "{count} 件を {total} 件中 {position} 番目に移動しました",
+                ),
                 (PasswordShow, "表示"),
                 (PasswordHide, "非表示"),
                 (FileHome, "ホーム"),

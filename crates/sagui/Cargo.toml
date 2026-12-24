@@ -120,6 +120,11 @@ required-features = ["winit"]
 test = true
 
 [[example]]
+name = "select_async"
+required-features = ["winit"]
+test = true
+
+[[example]]
 name = "snapshot"
 required-features = ["sw"]
 
@@ -142,3 +147,7 @@ required-features = ["winit", "tray"]
 [[example]]
 name = "xml_editor"
 required-features = ["winit"]
+
+# Only for the example that loads through an async runtime.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "time"] }

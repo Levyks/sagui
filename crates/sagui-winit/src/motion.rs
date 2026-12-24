@@ -1,6 +1,6 @@
 //! The system's reduced-motion setting. Where it cannot be read with what is
-//! already linked (macOS, Linux), motion stays on and `App::reduced_motion`
-//! turns it off.
+//! already linked (Linux), motion stays on and `App::reduced_motion` turns it
+//! off.
 
 #[cfg(windows)]
 pub(crate) fn system_reduced_motion() -> bool {
@@ -16,6 +16,14 @@ pub(crate) fn system_reduced_motion() -> bool {
     read != 0 && animate == 0
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn system_reduced_motion() -> bool {
+    use objc2_app_kit::NSWorkspace;
+    // SAFETY: both are plain getters of AppKit, asked on the main thread,
+    // where the event loop runs.
+    unsafe { NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion() }
+}
+
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn system_reduced_motion() -> bool {
     web_sys::window()
@@ -24,7 +32,7 @@ pub(crate) fn system_reduced_motion() -> bool {
         .is_some_and(|query| query.matches())
 }
 
-#[cfg(not(any(windows, target_arch = "wasm32")))]
+#[cfg(not(any(windows, target_os = "macos", target_arch = "wasm32")))]
 pub(crate) fn system_reduced_motion() -> bool {
     false
 }

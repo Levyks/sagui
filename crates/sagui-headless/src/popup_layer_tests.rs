@@ -486,3 +486,43 @@ fn fixed_pickers_scroll_in_a_small_window() {
     assert!(date.get().day > 20, "{:?}", date.get());
     assert!(!ui.has_open_popups());
 }
+
+#[test]
+fn a_press_inside_a_popup_that_keeps_focus_on_the_opener_leaves_it_there() {
+    let pressed = Rc::new(Cell::new(0));
+    let count = pressed.clone();
+    let (mut ui, _) = opener(move |cx, _| {
+        let count = count.clone();
+        cx.popup(button("inside").on_click(move || count.set(count.get() + 1)))
+            .open();
+    });
+    tab(&mut ui);
+    key(&mut ui, Key::Enter);
+    ui.by_role(Role::Button).name("inside").click();
+    assert_eq!(pressed.get(), 1, "the press still works");
+    assert!(focused(&mut ui, "open"));
+    let at = bounds(&mut ui, "inside").center();
+    ui.dispatch(Event::PointerDown {
+        pos: at,
+        button: MouseButton::Right,
+        modifiers: Modifiers::empty(),
+        click_count: 1,
+    });
+    assert!(focused(&mut ui, "open"), "a right press too");
+}
+
+#[test]
+fn a_text_field_inside_such_a_popup_still_takes_the_focus() {
+    let text = signal(String::new());
+    let (mut ui, _) = opener(move |cx, _| {
+        cx.popup(vstack((text_box(text), button("after")))).open();
+    });
+    tab(&mut ui);
+    key(&mut ui, Key::Enter);
+    ui.by_role(Role::TextInput).click();
+    ui.type_text("abc");
+    assert_eq!(text.get(), "abc");
+    // With the focus inside, the popup's own controls take it as usual.
+    ui.by_role(Role::Button).name("after").click();
+    assert!(focused(&mut ui, "after"));
+}

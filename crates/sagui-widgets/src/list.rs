@@ -153,6 +153,8 @@ pub(crate) struct Picker {
     pub editing: Rc<Cell<bool>>,
     /// Space chooses, as no text field wants it.
     pub space: bool,
+    /// Highlight a row for Enter to take without being asked.
+    pub highlight_first: bool,
     /// Characters typed on the opener, to jump to an item: a counter and the
     /// character. Zero means none yet.
     pub typed: Option<RwSignal<(u32, char)>>,
@@ -164,6 +166,7 @@ impl Picker {
             max_rows,
             editing: Rc::default(),
             space: false,
+            highlight_first: true,
             typed: None,
         }
     }
@@ -411,6 +414,18 @@ impl ListPane {
         }
         let cursor = self.model.cursor().filter(|&row| self.model.enabled(row));
         match key {
+            // Under a free text field, Enter is the field's until a row is
+            // highlighted.
+            Key::Enter
+                if cursor.is_none()
+                    && self
+                        .style
+                        .picker
+                        .as_ref()
+                        .is_some_and(|p| !p.highlight_first) =>
+            {
+                false
+            }
             Key::Enter => {
                 // A dropdown cannot Tab to its retry button: Enter is it.
                 if picker
@@ -501,8 +516,11 @@ impl Widget for ListPane {
             }
             // A dropdown highlights a row for Enter to take, and opens at it.
             // Rows arriving later do not move the view.
-            if synced.data && self.style.picker.is_some() {
-                if self.model.cursor().is_none()
+            if synced.data
+                && let Some(picker) = &self.style.picker
+            {
+                if picker.highlight_first
+                    && self.model.cursor().is_none()
                     && let Some(row) = self.first_row()
                 {
                     self.model.set_cursor(row);

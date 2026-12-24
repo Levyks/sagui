@@ -107,7 +107,8 @@ pub mod prelude {
     pub use crate::form;
     pub use crate::{column as col, dock, grid, row, stack};
     pub use sagui_core::animation::{
-        AnimatedValue, DiscreteKeyframeTrack, Easing, Keyframe, KeyframeTrack, Lerp, Transition,
+        AnimatedValue, DiscreteKeyframeTrack, Easing, FrameClock, Keyframe, KeyframeTrack, Lerp,
+        RevealFrame, RowReveal, Transition,
     };
     pub use sagui_core::app::App;
     pub use sagui_core::channel::{SendError, UiSender};
@@ -159,6 +160,7 @@ pub mod prelude {
     #[cfg(feature = "derive")]
     pub use sagui_derive::{Form, Store};
     pub use sagui_widgets::NumberValue;
+    pub use sagui_widgets::Reorder;
     pub use sagui_widgets::Row;
     pub use sagui_widgets::tabs::{TabStyle, keyed_tabs};
     pub use sagui_widgets::tooltip_view;

@@ -187,6 +187,7 @@ pub struct Remote<T: 'static> {
     page_size: usize,
     debounce: Duration,
     min_chars: usize,
+    preload: bool,
 }
 
 impl<T> Clone for Remote<T> {
@@ -196,6 +197,7 @@ impl<T> Clone for Remote<T> {
             page_size: self.page_size,
             debounce: self.debounce,
             min_chars: self.min_chars,
+            preload: self.preload,
         }
     }
 }
@@ -208,6 +210,10 @@ impl<T> Clone for Remote<T> {
 /// rows stay until the first answer arrives. The rows are shown as received,
 /// never filtered or sorted locally, and keys must be unique across pages.
 ///
+/// A `list`, `table` or `tree` asks for the first page when it is shown. A
+/// `select` and text suggestions wait until their list is first opened, or
+/// something is typed in them; see [`preload`](Remote::preload).
+///
 /// Defaults: pages of 50, a 250 ms delay after the search text changes, and no
 /// minimum text length.
 pub fn remote<T>(load: impl Fn(Query, Reply<T>) + 'static) -> Remote<T> {
@@ -216,6 +222,7 @@ pub fn remote<T>(load: impl Fn(Query, Reply<T>) + 'static) -> Remote<T> {
         page_size: 50,
         debounce: Duration::from_millis(250),
         min_chars: 0,
+        preload: false,
     }
 }
 
@@ -229,6 +236,14 @@ impl<T> Remote<T> {
     /// How long typing must pause before a search is sent (default 250 ms).
     pub fn debounce(mut self, delay: Duration) -> Self {
         self.debounce = delay;
+        self
+    }
+
+    /// Asks for the first page as soon as the widget is shown, also in a
+    /// `select` or text suggestions, which otherwise wait to be opened. For
+    /// short lists: the chosen item then shows its own label from the start.
+    pub fn preload(mut self) -> Self {
+        self.preload = true;
         self
     }
 
@@ -275,8 +290,15 @@ pub(crate) enum Delivery<T> {
 /// The engine's view of a remote source. A trait object, so that none of this
 /// is linked into an application that only has local items.
 pub(crate) trait Driver<T> {
-    /// Starts loading. Call once, inside the scope that owns the widget.
-    fn start(&self);
+    /// Starts loading. Call once, inside the scope that owns the widget. When
+    /// `lazy`, nothing is asked for until [`want`](Self::want), unless the
+    /// source preloads.
+    fn start(&self, lazy: bool);
+    /// The rows are about to be shown. Text still waiting for a pause is sent
+    /// with the first page once it comes, or right away when `now`.
+    fn want(&self, now: bool);
+    /// Forgets text that was not sent yet.
+    fn cancel_text(&self);
     fn set_text(&self, text: &str);
     fn set_sort(&self, sort: Vec<Sort>);
     /// A tracked counter of status and row changes.
@@ -307,6 +329,12 @@ struct State<T> {
     failed: Vec<Request>,
     error: String,
     idle: bool,
+    /// The rows were asked to be shown, at the start or later.
+    wanted: bool,
+    /// The loader was reached for the current or an earlier query.
+    sent: bool,
+    /// A first page is coming once typing pauses.
+    due: bool,
     deliveries: Vec<Delivery<T>>,
     total: Option<usize>,
     more: bool,
@@ -365,6 +393,11 @@ impl<T> Shared<T> {
     fn first_page(&self) {
         {
             let mut state = self.state.borrow_mut();
+            if !state.wanted {
+                return;
+            }
+            state.sent = true;
+            state.due = false;
             state.pending.clear();
             state.failed.clear();
             state.pages.clear();
@@ -473,6 +506,9 @@ impl<T: 'static> Controller<T> {
                 failed: Vec::new(),
                 error: String::new(),
                 idle: true,
+                wanted: false,
+                sent: false,
+                due: false,
                 deliveries: Vec::new(),
                 total: None,
                 more: false,
@@ -513,12 +549,45 @@ impl<T: 'static> Controller<T> {
 }
 
 impl<T: 'static> Driver<T> for Controller<T> {
-    fn start(&self) {
+    fn start(&self, lazy: bool) {
+        self.shared.state.borrow_mut().wanted = !lazy || self.shared.source.preload;
         let shared = self.shared.clone();
         Effect::new(move || {
             let _ = shared.reload.get();
             shared.first_page();
         });
+    }
+
+    fn want(&self, now: bool) {
+        let mut state = self.shared.state.borrow_mut();
+        let first = !std::mem::replace(&mut state.wanted, true);
+        if state.typed != state.text {
+            if now {
+                state.text = state.typed.clone();
+            } else {
+                // The pause under way sends it.
+                state.due = state.typed.chars().count() >= self.shared.source.min_chars;
+                drop(state);
+                self.shared.changed();
+                return;
+            }
+        } else if !first && state.sent {
+            return;
+        }
+        drop(state);
+        self.typing.cancel();
+        self.shared.reload.update(|n| *n += 1);
+    }
+
+    fn cancel_text(&self) {
+        let mut state = self.shared.state.borrow_mut();
+        state.typed = state.text.clone();
+        let due = std::mem::take(&mut state.due);
+        drop(state);
+        self.typing.cancel();
+        if due {
+            self.shared.changed();
+        }
     }
 
     fn set_text(&self, text: &str) {
@@ -573,6 +642,8 @@ impl<T: 'static> Driver<T> for Controller<T> {
         let state = self.shared.state.borrow();
         if !state.failed.is_empty() {
             Status::Failed(state.error.clone())
+        } else if state.due {
+            Status::Loading
         } else if state.idle {
             Status::Idle
         } else if Shared::loading_first(&state) {

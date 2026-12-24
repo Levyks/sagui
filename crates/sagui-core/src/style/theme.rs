@@ -119,7 +119,8 @@ pub struct Metrics {
 pub struct MotionTokens {
     /// A hover or press look fading out.
     pub fade: Duration,
-    /// A switch thumb, tab underline, segment or disclosure arrow moving.
+    /// A switch thumb, tab underline or segment moving, and an expander,
+    /// navigation pane or branch of rows opening and closing.
     pub slide: Duration,
 }
 
@@ -449,7 +450,7 @@ impl Theme {
             },
             motion: MotionTokens {
                 fade: Duration::from_millis(100),
-                slide: Duration::from_millis(170),
+                slide: Duration::from_millis(150),
             },
             preset,
             accent_colors: None,

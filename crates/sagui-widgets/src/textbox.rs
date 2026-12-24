@@ -4,7 +4,7 @@ use crate::mask::Mask;
 use crate::text_edit::Refocus;
 use crate::text_edit::SingleLineEditor;
 use rustc_hash::FxHashSet;
-use sagui_core::event::{Event, Propagation};
+use sagui_core::event::{Event, Key, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
@@ -16,6 +16,20 @@ use sagui_core::tree::{
 use std::cell::Cell;
 use std::rc::Rc;
 use unicode_segmentation::UnicodeSegmentation;
+
+/// The list of suggestions under a text input. Only `.suggestions(..)` links
+/// one, see `select::suggest`.
+pub(crate) trait Suggest {
+    /// The user changed the text.
+    fn edited(&mut self, cx: &mut Cx<'_>, text: &str);
+    /// Shows the list, if it is closed and has something. Returns whether it did.
+    fn open(&mut self, cx: &mut Cx<'_>, text: &str) -> bool;
+    fn close(&mut self, cx: &mut Cx<'_>);
+    /// The suggestion the user took since the last call. Tracked.
+    fn take(&mut self) -> Option<String>;
+}
+
+pub(crate) type SuggestFactory = Box<dyn FnOnce() -> Box<dyn Suggest>>;
 
 /// What the text and password inputs have in common.
 pub(crate) struct FieldSetup {
@@ -29,6 +43,7 @@ pub(crate) struct FieldSetup {
     pub max_length: Option<usize>,
     pub show_count: bool,
     pub accept: Option<Rc<dyn Fn(char) -> bool>>,
+    pub suggestions: Option<SuggestFactory>,
 }
 
 /// The default width of a text field; `.width(..)` overrides it.
@@ -47,6 +62,7 @@ impl FieldSetup {
             max_length: None,
             show_count: false,
             accept: None,
+            suggestions: None,
         }
     }
 
@@ -105,6 +121,7 @@ impl FieldSetup {
         };
         let widget = TextBoxWidget {
             editor,
+            suggest: self.suggestions.take().map(|make| make()),
             placeholder_source: self.placeholder,
             placeholder,
             placeholder_key: self.placeholder_key,
@@ -219,6 +236,35 @@ impl TextBox {
         self
     }
 
+    /// Offers the items of `source` while the user types: a `Vec` signal or
+    /// memo, or a [`remote`](crate::remote) loader, as for
+    /// [`select_of`](crate::select_of). The text stays free.
+    ///
+    /// Local items that contain the text are listed, ignoring case and accents;
+    /// a remote source gets the text in its query. Nothing is highlighted until
+    /// an arrow key is pressed, so Enter still submits. Enter or a click takes
+    /// a suggestion, Escape closes the list and keeps the text, Tab moves on.
+    /// Down opens a closed list. The items' labels must be unique.
+    ///
+    /// A remote source is asked once something is typed and typing pauses, and
+    /// for empty text only when Down opens the list. Reopening for the same
+    /// text shows what was loaded. [`preload`](crate::Remote::preload) asks at
+    /// mount instead.
+    ///
+    /// ```
+    /// use sagui_core::reactive::signal;
+    /// use sagui_widgets::text_box;
+    /// let city = signal(String::new());
+    /// let view = text_box(city).suggestions(signal(vec!["Porto", "Recife"]));
+    /// ```
+    pub fn suggestions<T: crate::Choice>(
+        mut self,
+        source: impl crate::IntoSource<T> + 'static,
+    ) -> Self {
+        self.field.suggestions = Some(crate::select::suggest::factory(source));
+        self
+    }
+
     /// Shows a button that empties the field.
     pub fn clearable(mut self, enabled: impl IntoReactive<bool>) -> Self {
         self.clearable = enabled.into_reactive();
@@ -252,9 +298,18 @@ impl View for TextBox {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
         let mask = self.mask.as_deref().map(Mask::new);
-        let id = self
-            .field
-            .build(self.options, tree, mask, self.clearable, None);
+        let Self {
+            field,
+            options,
+            clearable,
+            ..
+        } = self;
+        let id = if field.suggestions.is_some() {
+            // Its engine lives as long as the input.
+            tree.mount(move |tree| field.build(options, tree, mask, clearable, None))
+        } else {
+            field.build(options, tree, mask, clearable, None)
+        };
         modifiers.apply(tree, id)
     }
 }
@@ -268,6 +323,7 @@ struct Secret {
 
 struct TextBoxWidget {
     editor: SingleLineEditor,
+    suggest: Option<Box<dyn Suggest>>,
     placeholder_source: TextSource,
     placeholder: String,
     placeholder_key: Option<Message>,
@@ -344,7 +400,17 @@ impl Widget for TextBoxWidget {
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        let mut picked = FxHashSet::default();
+        if let Some(suggest) = &mut self.suggest {
+            let (text, read) = reactive::track_reads(|| suggest.take());
+            picked = read;
+            // As if typed: it can be undone and counts as the user's change.
+            if let Some(text) = text.filter(|_| !self.editor.read_only) {
+                (self.editor.buf.replacer())(&text);
+            }
+        }
         let (text_changed, mut deps) = self.editor.update_reactive();
+        deps.extend(picked);
         let (prop_changed, pdeps) = reactive::track_reads(|| {
             let mut any = false;
             if self.placeholder_key.is_none() {
@@ -433,7 +499,27 @@ impl Widget for TextBoxWidget {
             }
             _ => {}
         }
-        self.editor.handle_event(cx, event, bounds, state)
+        let Some(suggest) = &mut self.suggest else {
+            return self.editor.handle_event(cx, event, bounds, state);
+        };
+        let before = self.editor.buf.cached_text.clone();
+        let result = self.editor.handle_event(cx, event, bounds, state);
+        let text = &self.editor.buf.cached_text;
+        match *event {
+            Event::FocusLost => suggest.close(cx),
+            // An open list takes Enter itself once a row is highlighted.
+            Event::KeyDown {
+                key: Key::Enter, ..
+            } => suggest.close(cx),
+            Event::KeyDown { key: Key::Down, .. } if !self.editor.read_only => {
+                if suggest.open(cx, text) {
+                    return Propagation::Stop;
+                }
+            }
+            _ if *text != before => suggest.edited(cx, text),
+            _ => {}
+        }
+        result
     }
 
     #[cfg(feature = "a11y")]
@@ -450,6 +536,9 @@ impl Widget for TextBoxWidget {
         });
         if !self.placeholder.is_empty() {
             node.set_placeholder(self.placeholder.clone());
+        }
+        if self.suggest.is_some() {
+            node.set_has_popup(sagui_core::accesskit::HasPopup::Listbox);
         }
         if self.secret.is_none() {
             node.set_value(self.editor.display_text());
@@ -477,6 +566,10 @@ impl Widget for TextBoxWidget {
             && let Some(sagui_core::accesskit::ActionData::Value(val)) = &req.data
         {
             self.replace_all(cx, bounds, val);
+            // An open list would be about other text.
+            if let Some(suggest) = &mut self.suggest {
+                suggest.close(cx);
+            }
         }
     }
 }

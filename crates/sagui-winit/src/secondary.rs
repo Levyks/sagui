@@ -31,7 +31,6 @@ pub(crate) struct SecondaryWindow {
     pub(crate) clicks: ClickTracker,
     pub(crate) ime_area: Option<Rect>,
     pub(crate) touch: TouchGesture,
-    pub(crate) files: crate::files::FileDrag,
     pub(crate) schedule: FrameSchedule,
     #[cfg(feature = "a11y")]
     pub(crate) title: String,
@@ -100,7 +99,6 @@ impl WinitAppHandler {
             clicks: ClickTracker::default(),
             ime_area: None,
             touch: TouchGesture::new(),
-            files: Default::default(),
             schedule: FrameSchedule::default(),
             #[cfg(feature = "a11y")]
             title: req.title,
@@ -288,17 +286,19 @@ impl WinitAppHandler {
             }
             WindowEvent::HoveredFile(path) => {
                 if let Some(sec) = self.secondary_windows.get_mut(idx) {
-                    sec.files.hover(path);
+                    sec.tree.file_hovered(path);
                 }
             }
             WindowEvent::HoveredFileCancelled => {
                 if let Some(sec) = self.secondary_windows.get_mut(idx) {
-                    sec.files.cancel(&mut sec.tree);
+                    sec.tree.files_cancelled();
+                    sec.window.request_redraw();
                 }
             }
             WindowEvent::DroppedFile(path) => {
                 if let Some(sec) = self.secondary_windows.get_mut(idx) {
-                    sec.files.drop_file(path);
+                    sec.tree.file_dropped(path);
+                    sec.window.request_redraw();
                 }
             }
             _ => {}
