@@ -92,6 +92,8 @@ impl TreeWidget {
             let Some(frame) = frame else {
                 return;
             };
+            // The views in the rows move with them.
+            cx.move_children();
             let mut clip = b.inset(-1.);
             clip.y0 = clip.y0.max(self.moving_top(b, &frame));
             cx.with_clip(clip, |cx| {

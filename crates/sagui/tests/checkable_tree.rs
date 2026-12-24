@@ -1139,3 +1139,29 @@ fn a_lazy_branch_slides_in_its_loading_row() {
     assert_eq!(drawn(&ui, "Next")[0], before + 32.);
     assert!(at_rest(&mut ui));
 }
+
+#[test]
+fn a_view_in_a_row_slides_with_its_row() {
+    let expanded = signal(HashSet::from([1]));
+    let mut ui = TestApp::builder()
+        .size(400, 400)
+        .reduced_motion(false)
+        .mount(move || {
+            model(signal(items()))
+                .expanded(expanded)
+                .trailing(|row| text(format!("about {}", row.label)))
+        });
+    let gap = |ui: &sagui::headless::TestApp| {
+        drawn(ui, "about Diagnostics")[0] - drawn(ui, "Diagnostics")[0]
+    };
+    let before = gap(&ui);
+    ui.tree_item("Configuration").expand();
+    ui.advance_time(ms(60));
+    assert!(
+        (gap(&ui) - before).abs() < 0.01,
+        "{} and {before}",
+        gap(&ui)
+    );
+    ui.advance_time(ms(300));
+    assert!((gap(&ui) - before).abs() < 0.01);
+}
