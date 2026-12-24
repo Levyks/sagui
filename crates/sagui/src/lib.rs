@@ -123,6 +123,7 @@ pub mod prelude {
     pub use sagui_core::event::{
         DataObject, DragDropEffects, ImeEvent, Key, Modifiers, MouseButton,
     };
+    pub use sagui_core::event::{DragData, DragEvent, DropInfo};
     pub use sagui_core::field;
     pub use sagui_core::geometry::{Affine, Insets, Point, Rect, Size};
     pub use sagui_core::host::ui_dispatcher;
@@ -146,6 +147,7 @@ pub mod prelude {
         RowTokens, TextStyle, Theme, ThemeMode, ThemeSource, Typography, WindowBackdrop,
     };
     pub use sagui_core::timer::{Debounced, debounce};
+    pub use sagui_core::tree::DragSource;
     pub use sagui_core::tree::{
         Align, Anchor, CloseReason, Dismiss, PopupFocus, PopupHandle, PopupOptions, Side,
     };
@@ -186,8 +188,11 @@ pub mod prelude {
         CellEditor, Column, Table, TableSelection, TableState, table, table_state,
     };
     pub use sagui_widgets::{CheckBehavior, CheckSet, CheckState, Tree, TreeLoad, TreeRow, tree};
+    pub use sagui_widgets::{Choice, OptionState, Select, select, select_of};
     pub use sagui_widgets::{Dialog, dialog};
     pub use sagui_widgets::{DialogButtons, dialog_buttons};
+    pub use sagui_widgets::{DropEdge, drop_edge, paint_drop_mark};
+    pub use sagui_widgets::{DropZone, drop_zone};
     pub use sagui_widgets::{EmptyState, empty_state};
     pub use sagui_widgets::{
         Form, FormButton, FormField, FormState, field, reset_button, submit_button,
@@ -198,7 +203,6 @@ pub mod prelude {
     pub use sagui_widgets::{IntoSource, Query, Remote, Reply, Sort, remote};
     pub use sagui_widgets::{List, list};
     pub use sagui_widgets::{ScrollHandle, scroll_handle};
-    pub use sagui_widgets::{Select, select};
     pub use sagui_widgets::{Skeleton, skeleton, skeleton_text};
     pub use sagui_widgets::{ToastId, ToastRef, Toasts, toasts};
     pub use sagui_widgets::{VirtualGrid, VirtualList, virtual_grid, virtual_list};

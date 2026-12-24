@@ -31,6 +31,7 @@ pub(crate) struct SecondaryWindow {
     pub(crate) clicks: ClickTracker,
     pub(crate) ime_area: Option<Rect>,
     pub(crate) touch: TouchGesture,
+    pub(crate) files: crate::files::FileDrag,
     pub(crate) schedule: FrameSchedule,
     #[cfg(feature = "a11y")]
     pub(crate) title: String,
@@ -99,6 +100,7 @@ impl WinitAppHandler {
             clicks: ClickTracker::default(),
             ime_area: None,
             touch: TouchGesture::new(),
+            files: Default::default(),
             schedule: FrameSchedule::default(),
             #[cfg(feature = "a11y")]
             title: req.title,
@@ -185,6 +187,12 @@ impl WinitAppHandler {
                 sec.schedule.reset(&mut sec.tree, &sec.window, value);
             }
             WindowEvent::Focused(false) => {
+                if let Some(sec) = self.secondary_windows.get_mut(idx)
+                    && sec.tree.is_dragging()
+                {
+                    sec.tree.cancel_drag();
+                    sec.window.request_redraw();
+                }
                 if let Some(sec) = self.secondary_windows.get_mut(idx)
                     && sec.tree.has_open_popups()
                 {
@@ -278,9 +286,19 @@ impl WinitAppHandler {
                     sec.tree.dispatch_event(&Event::Ime(map_ime(ime)));
                 }
             }
+            WindowEvent::HoveredFile(path) => {
+                if let Some(sec) = self.secondary_windows.get_mut(idx) {
+                    sec.files.hover(path);
+                }
+            }
+            WindowEvent::HoveredFileCancelled => {
+                if let Some(sec) = self.secondary_windows.get_mut(idx) {
+                    sec.files.cancel(&mut sec.tree);
+                }
+            }
             WindowEvent::DroppedFile(path) => {
                 if let Some(sec) = self.secondary_windows.get_mut(idx) {
-                    sec.tree.dispatch_event(&Event::FileDropped(path));
+                    sec.files.drop_file(path);
                 }
             }
             _ => {}

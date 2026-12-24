@@ -4,14 +4,25 @@ use crate::chrome;
 use crate::label::{IntoTextSource, TextSource};
 use crate::menu::{IntoItemIcon, ItemIcon};
 use rustc_hash::{FxHashMap, FxHashSet};
-use sagui_core::event::{Event, MouseButton, Propagation};
+use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
+use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
 use sagui_core::style::Theme;
+use sagui_core::timer::{Debounced, debounce};
 use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+/// How long after a letter the next one still extends the same word.
+const TYPE_AHEAD_PAUSE: Duration = Duration::from_millis(1000);
+/// Names the pane button among the semantic children.
+#[cfg(feature = "a11y")]
+const TOGGLE_KEY: &str = "\u{0}toggle";
 
 type NavBuilder = dyn Fn(&mut UiTree) -> NodeId;
 
@@ -115,6 +126,10 @@ pub struct NavigationView {
 }
 
 /// Creates a collapsible `NavigationView` bound to `selected`.
+///
+/// The pane is one Tab stop: Up, Down, Home and End move through it (Up from the
+/// first destination reaches the pane button), typing goes to a destination by
+/// name, and Enter or Space opens it.
 pub fn navigation_view(
     selected: RwSignal<usize>,
     items: impl IntoReactive<Vec<NavItem>>,
@@ -167,6 +182,12 @@ struct NavigationViewWidget {
     display_mode: PaneDisplayMode,
     hovered_item: Option<usize>,
     hover_toggle: bool,
+    /// Where the arrow keys are: a destination, or `None` for the pane button.
+    active: Option<usize>,
+    toggle_name: String,
+    /// Letters typed for type-ahead, forgotten after a pause.
+    typed: Rc<RefCell<String>>,
+    forget: Debounced,
 }
 
 impl NavigationView {
@@ -180,27 +201,38 @@ impl View for NavigationView {
         let modifiers = std::mem::take(&mut self.modifiers);
         let id = {
             let initial_items = self.items.eval();
-            tree.insert_widget(
-                NavigationViewWidget {
-                    selected: self.selected,
-                    cached_selected: self.selected.get_untracked(),
-                    items_source: self.items,
-                    items: initial_items.clone(),
-                    mounted: FxHashMap::default(),
-                    pending_items: Some(initial_items),
-                    titles: Vec::new(),
-                    badges: Vec::new(),
-                    badge_widths: Vec::new(),
-                    look: NavLook::default(),
-                    enabled: Vec::new(),
-                    pane_width: self.pane_width,
-                    collapsed: self.collapsed,
-                    display_mode: self.display_mode,
-                    hovered_item: None,
-                    hover_toggle: false,
-                },
-                SmallVec::new(),
-            )
+            tree.mount(|tree| {
+                let typed = Rc::new(RefCell::new(String::new()));
+                let forget = debounce(TYPE_AHEAD_PAUSE, {
+                    let typed = typed.clone();
+                    move || typed.borrow_mut().clear()
+                });
+                tree.insert_widget(
+                    NavigationViewWidget {
+                        selected: self.selected,
+                        cached_selected: self.selected.get_untracked(),
+                        items_source: self.items,
+                        items: initial_items.clone(),
+                        mounted: FxHashMap::default(),
+                        pending_items: Some(initial_items),
+                        titles: Vec::new(),
+                        badges: Vec::new(),
+                        badge_widths: Vec::new(),
+                        look: NavLook::default(),
+                        enabled: Vec::new(),
+                        pane_width: self.pane_width,
+                        collapsed: self.collapsed,
+                        display_mode: self.display_mode,
+                        hovered_item: None,
+                        hover_toggle: false,
+                        active: None,
+                        toggle_name: String::new(),
+                        typed,
+                        forget,
+                    },
+                    SmallVec::new(),
+                )
+            })
         };
         modifiers.apply(tree, id)
     }
@@ -273,7 +305,79 @@ impl NavigationViewWidget {
     }
 }
 
+impl NavigationViewWidget {
+    fn select(&mut self, cx: &mut Cx<'_>, i: usize) {
+        if self.enabled.get(i).copied().unwrap_or(false) && i != self.cached_selected {
+            self.selected.set(i);
+            cx.request_layout();
+        }
+    }
+
+    fn toggle(&mut self, cx: &mut Cx<'_>) {
+        self.collapsed = !self.collapsed;
+        cx.request_layout();
+    }
+
+    fn key(&mut self, cx: &mut Cx<'_>, key: Key, modifiers: Modifiers) -> Propagation {
+        let count = self.titles.len();
+        let enabled = |i: &usize| self.enabled[*i];
+        let next = match key {
+            Key::Down => match self.active {
+                None => (0..count).find(enabled),
+                Some(at) => (at + 1..count).find(enabled).or(self.active),
+            },
+            Key::Up => self.active.and_then(|at| (0..at).rev().find(enabled)),
+            Key::Home => (0..count).find(enabled),
+            Key::End => (0..count).rev().find(enabled),
+            Key::Enter | Key::Space => {
+                match self.active {
+                    Some(i) => self.select(cx, i),
+                    None => self.toggle(cx),
+                }
+                return Propagation::Stop;
+            }
+            Key::Char(c) if !modifiers.intersects(Modifiers::CTRL | Modifiers::ALT) => {
+                let found = self.typed_ahead(c);
+                self.forget.call();
+                found.or(self.active)
+            }
+            _ => return Propagation::Continue,
+        };
+        self.active = next;
+        cx.request_paint();
+        Propagation::Stop
+    }
+
+    /// The destination whose name starts with what has been typed. One letter typed
+    /// again and again goes round the names that start with it.
+    fn typed_ahead(&self, c: char) -> Option<usize> {
+        let mut typed = self.typed.borrow_mut();
+        typed.extend(c.to_lowercase());
+        let first = typed.chars().next()?;
+        let repeated = typed.chars().all(|x| x == first);
+        let wanted = if repeated {
+            first.to_string()
+        } else {
+            typed.clone()
+        };
+        let count = self.titles.len();
+        // A longer word may still name where the highlight already is.
+        let from = self.active.map_or(0, |at| at + usize::from(repeated));
+        (0..count)
+            .map(|step| (from + step) % count)
+            .find(|&i| self.enabled[i] && self.titles[i].to_lowercase().starts_with(&wanted))
+    }
+}
+
 impl Widget for NavigationViewWidget {
+    fn initial_flags(&self) -> NodeFlags {
+        NodeFlags::FOCUSABLE
+    }
+
+    fn localization_changed(&mut self, localization: &Localization) {
+        self.toggle_name = localization.message(Message::ToggleNavigation).to_string();
+    }
+
     fn is_child_visible(&self, index: usize) -> bool {
         index == self.cached_selected
     }
@@ -333,6 +437,11 @@ impl Widget for NavigationViewWidget {
                     changed = true;
                 }
             }
+            // The highlighted destination may be gone.
+            self.active = self.active.and_then(|at| {
+                let last = self.items.len().checked_sub(1)?;
+                Some(at.min(last))
+            });
             if !self.items.is_empty() {
                 let requested = self.selected.get().min(self.items.len() - 1);
                 let clamped = if self.enabled[requested] {
@@ -348,6 +457,7 @@ impl Widget for NavigationViewWidget {
                 }
                 if clamped != self.cached_selected {
                     self.cached_selected = clamped;
+                    self.active = Some(clamped);
                     changed = true;
                 }
             } else if self.cached_selected != 0 {
@@ -445,7 +555,7 @@ impl Widget for NavigationViewWidget {
         }
     }
 
-    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let theme = *cx.theme();
         let c = theme.colors;
         let look = self.look;
@@ -460,7 +570,16 @@ impl Widget for NavigationViewWidget {
         );
 
         let toggle = self.toggle_rect(bounds);
-        chrome::row(cx, toggle, false, false, self.hover_toggle);
+        let keyboard = state.contains(NodeFlags::FOCUS_VISIBLE);
+        let highlight = |cx: &mut PaintCx<'_>, rect: Rect| {
+            cx.fill_rounded_rect(chrome::rounded(rect, theme.row.radius), c.pressed);
+        };
+        if self.hover_toggle {
+            highlight(cx, toggle);
+        }
+        if keyboard && self.active.is_none() {
+            chrome::focus_ring(cx, toggle, theme.row.radius);
+        }
         crate::icons::draw_hamburger(
             cx,
             toggle.x0 + look.pad_x,
@@ -476,7 +595,14 @@ impl Widget for NavigationViewWidget {
             let enabled = self.enabled.get(i).copied().unwrap_or(false);
             let selected = i == self.cached_selected;
             let hovered = enabled && self.hovered_item == Some(i);
-            chrome::row(cx, rect, true, selected, hovered);
+            // The row under the pointer shows as strongly as a menu row does.
+            if hovered && !selected {
+                highlight(cx, rect);
+            }
+            chrome::row(cx, rect, true, selected, false);
+            if keyboard && self.active == Some(i) {
+                chrome::focus_ring(cx, rect, theme.row.radius);
+            }
             let color = if !enabled { c.disabled_text } else { c.text };
             let mid = rect.center().y;
             let mut x = rect.x0 + look.pad_x;
@@ -538,9 +664,18 @@ impl Widget for NavigationViewWidget {
         cx: &mut Cx<'_>,
         event: &Event,
         bounds: Rect,
-        _state: NodeFlags,
+        state: NodeFlags,
     ) -> Propagation {
         match event {
+            // The arrows start from the page that is open.
+            Event::FocusGained => {
+                self.active = Some(self.cached_selected);
+                Propagation::Continue
+            }
+            // Keys from the page itself bubble through here and are not the pane's.
+            Event::KeyDown { key, modifiers } if state.contains(NodeFlags::FOCUSED) => {
+                self.key(cx, *key, *modifiers)
+            }
             Event::PointerMove { pos, .. } => {
                 let over_toggle = self.toggle_rect(bounds).contains(*pos);
                 let mut over_item = None;
@@ -571,17 +706,15 @@ impl Widget for NavigationViewWidget {
                 ..
             } => {
                 if self.toggle_rect(bounds).contains(*pos) {
-                    self.collapsed = !self.collapsed;
-                    cx.request_layout();
+                    self.active = None;
+                    self.toggle(cx);
                     return Propagation::Stop;
                 }
                 for i in 0..self.titles.len() {
                     if self.item_rect(bounds, i).contains(*pos) {
-                        if self.enabled.get(i).copied().unwrap_or(false)
-                            && i != self.cached_selected
-                        {
-                            self.selected.set(i);
-                            cx.request_layout();
+                        if self.enabled.get(i).copied().unwrap_or(false) {
+                            self.active = Some(i);
+                            self.select(cx, i);
                         }
                         return Propagation::Stop;
                     }
@@ -595,28 +728,32 @@ impl Widget for NavigationViewWidget {
     #[cfg(feature = "a11y")]
     fn semantic_children(&self, bounds: Rect) -> Vec<sagui_core::tree::SemanticChild> {
         use sagui_core::accesskit::{Action, Node, Role};
-        self.titles
-            .iter()
-            .enumerate()
-            .map(|(i, title)| {
-                let mut node = Node::new(Role::Button);
-                node.set_label(title.clone());
-                if !self.badges[i].is_empty() {
-                    node.set_description(self.badges[i].clone());
-                }
-                node.set_selected(i == self.cached_selected);
-                if self.enabled[i] {
-                    node.add_action(Action::Click);
-                } else {
-                    node.set_disabled();
-                }
-                let key = self.items[i].key.clone();
-                let rect = self.item_rect(bounds, i);
-                let mut item = sagui_core::tree::SemanticChild::new(key, rect, node);
-                item.current = i == self.cached_selected;
-                item
-            })
-            .collect()
+        let mut pane = Node::new(Role::Button);
+        pane.set_label(self.toggle_name.clone());
+        pane.set_expanded(!self.collapsed);
+        pane.add_action(Action::Click);
+        let rect = self.toggle_rect(bounds);
+        let mut pane = sagui_core::tree::SemanticChild::new(TOGGLE_KEY, rect, pane);
+        pane.current = self.active.is_none();
+        let items = self.titles.iter().enumerate().map(|(i, title)| {
+            let mut node = Node::new(Role::Link);
+            node.set_label(title.clone());
+            if !self.badges[i].is_empty() {
+                node.set_description(self.badges[i].clone());
+            }
+            node.set_selected(i == self.cached_selected);
+            if self.enabled[i] {
+                node.add_action(Action::Click);
+            } else {
+                node.set_disabled();
+            }
+            let key = self.items[i].key.clone();
+            let rect = self.item_rect(bounds, i);
+            let mut item = sagui_core::tree::SemanticChild::new(key, rect, node);
+            item.current = self.active == Some(i);
+            item
+        });
+        std::iter::once(pane).chain(items).collect()
     }
 
     #[cfg(feature = "a11y")]
@@ -626,12 +763,13 @@ impl Widget for NavigationViewWidget {
         key: &str,
         action: sagui_core::accesskit::Action,
     ) {
-        if action == sagui_core::accesskit::Action::Click
-            && let Some(i) = self.items.iter().position(|item| item.key == key)
-            && self.enabled[i]
-        {
-            self.selected.set(i);
-            cx.request_layout();
+        if action != sagui_core::accesskit::Action::Click {
+            return;
+        }
+        if key == TOGGLE_KEY {
+            self.toggle(cx);
+        } else if let Some(i) = self.items.iter().position(|item| item.key == key) {
+            self.select(cx, i);
         }
     }
 

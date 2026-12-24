@@ -109,6 +109,28 @@ impl UiTree {
         for overlay in &self.overlays[floor.unwrap_or(0)..] {
             self.collect_semantics(overlay.node, WINDOW_ROOT_ID, viewport, true, &mut nodes);
         }
+        // A live region is said when it appears, so each message gets the other id.
+        if let Some((count, text)) = &self.announcement
+            && let Some(root) = self.root
+        {
+            let mut node = A11yNode::new(Role::Status);
+            node.set_live(accesskit::Live::Polite);
+            node.set_label(text.clone());
+            let id = virtual_id(root, if count % 2 == 0 { "say-a" } else { "say-b" });
+            nodes.push(SemanticNode {
+                id,
+                parent: WINDOW_ROOT_ID,
+                owner: root,
+                key: Some("announcement".into()),
+                current: false,
+                test_id: None,
+                bounds: viewport,
+                clip: viewport,
+                check_bounds: None,
+                disclosure_bounds: None,
+                node,
+            });
+        }
         nodes
     }
 
@@ -171,6 +193,7 @@ impl UiTree {
             });
             parent = own;
         }
+        let virtual_start = out.len();
         for mut child in w.semantic_children(n.bounds) {
             if disabled {
                 child.node.set_disabled();
@@ -192,6 +215,7 @@ impl UiTree {
         if w.semantic_leaf() {
             return;
         }
+        let virtual_end = out.len();
         for (i, &child) in n.children.iter().enumerate() {
             if !w.is_child_visible(i) {
                 continue;
@@ -200,6 +224,12 @@ impl UiTree {
                 .child_clip(n.bounds, i)
                 .map(|c| c.rect)
                 .or(n.props.cached_clip_to_bounds.then_some(n.bounds));
+            // Only under a virtual node that exists now.
+            let parent = w
+                .semantic_parent(child)
+                .map(|key| virtual_id(id, &key))
+                .filter(|v| out[virtual_start..virtual_end].iter().any(|n| n.id == *v))
+                .unwrap_or(parent);
             self.collect_semantics(
                 child,
                 parent,
@@ -208,6 +238,14 @@ impl UiTree {
                 out,
             );
         }
+    }
+
+    /// The current virtual child of a widget, if it has one.
+    fn semantics_current(&self, owner: NodeId) -> Option<A11yId> {
+        let node = self.nodes.get(owner)?;
+        let child = node.widget.as_ref()?.semantic_children(node.bounds);
+        let current = child.into_iter().find(|child| child.current)?;
+        Some(virtual_id(owner, &current.key))
     }
 
     pub fn build_accessibility_update(&self, window_title: &str) -> TreeUpdate {
@@ -241,6 +279,20 @@ impl UiTree {
             }
             parents.entry(item.parent).or_default().push(item.id);
             nodes.push((item.id, item.node));
+        }
+        // A field that keeps the focus while its popup takes the arrows, such as
+        // a combo box, reports the highlighted item as its active descendant.
+        if let Some(focused) = self.focused
+            && let Some(popup) = self
+                .overlays
+                .iter()
+                .find(|o| o.opener() == Some(focused) && !o.is_passive())
+            && let Some(active) = self.semantics_current(popup.node)
+            && let Some((_, node)) = nodes
+                .iter_mut()
+                .find(|(id, _)| *id == node_id_to_a11y(focused))
+        {
+            node.set_active_descendant(active);
         }
         for (id, n) in &mut nodes {
             if let Some(children) = parents.remove(id) {

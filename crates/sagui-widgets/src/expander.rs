@@ -84,6 +84,10 @@ impl Widget for ExpanderWidget {
         NodeFlags::FOCUSABLE
     }
 
+    fn prefers_fill_width(&self) -> bool {
+        true
+    }
+
     fn is_child_visible(&self, _index: usize) -> bool {
         self.cached_expanded
     }

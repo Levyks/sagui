@@ -85,3 +85,29 @@ pub(crate) fn apply_win11_backdrop(window: &Window, backdrop: sagui_core::style:
         }
     }
 }
+
+// Declared here rather than enabling another `windows-sys` feature.
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn GetCursorPos(point: *mut windows_sys::Win32::Foundation::POINT) -> i32;
+    fn ScreenToClient(
+        window: windows_sys::Win32::Foundation::HWND,
+        point: *mut windows_sys::Win32::Foundation::POINT,
+    ) -> i32;
+}
+
+/// The pointer relative to the window's content, in physical pixels. winit reports no
+/// pointer movement while another application drags over the window.
+pub(crate) fn cursor_position(window: &Window) -> Option<winit::dpi::PhysicalPosition<f64>> {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let handle = window.window_handle().ok()?;
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return None;
+    };
+    let mut point = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+    // SAFETY: `point` is a valid, writable POINT and the handle is this live window.
+    let ok = unsafe {
+        GetCursorPos(&mut point) != 0 && ScreenToClient(win32.hwnd.get() as _, &mut point) != 0
+    };
+    ok.then(|| winit::dpi::PhysicalPosition::new(point.x.into(), point.y.into()))
+}

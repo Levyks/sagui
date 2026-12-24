@@ -108,6 +108,8 @@ pub(crate) struct VirtualRows {
     pub gap: f64,
     /// Space before and after an item view across the axis.
     pub padding: f64,
+    /// More space before a view, for what the owner paints there.
+    pub lead: f64,
     /// Item views take their own length, at least `min_extent`.
     pub measured: bool,
     pub min_extent: f64,
@@ -141,6 +143,7 @@ impl VirtualRows {
             lanes: 1,
             gap: 0.,
             padding: 0.,
+            lead: 0.,
             measured: false,
             min_extent: 0.,
             margin: 0.,
@@ -536,6 +539,14 @@ impl VirtualRows {
         ids
     }
 
+    /// The item whose view `node` is.
+    #[cfg(feature = "a11y")]
+    pub fn id_of(&self, node: NodeId) -> Option<u64> {
+        self.mounted
+            .iter()
+            .find_map(|(&id, slot)| (slot.node == node).then_some(id))
+    }
+
     fn view_constraints(&self, cell: Rect) -> BoxConstraints {
         let cross_padding = 2. * self.padding;
         let (width, height) = (cell.width(), cell.height());
@@ -544,14 +555,14 @@ impl VirtualRows {
                 let h = (height - cross_padding).max(0.);
                 BoxConstraints::new(Size::new(0., h), Size::new(f64::INFINITY, h))
             } else {
-                let w = (width - cross_padding).max(0.);
+                let w = (width - cross_padding - self.lead).max(0.);
                 BoxConstraints::new(Size::new(w, 0.), Size::new(w, f64::INFINITY))
             }
         } else if self.horizontal {
             let h = (height - cross_padding).max(0.);
             BoxConstraints::new(Size::new(width, 0.), Size::new(width, h))
         } else {
-            let w = (width - cross_padding).max(0.);
+            let w = (width - cross_padding - self.lead).max(0.);
             BoxConstraints::new(Size::new(w, 0.), Size::new(w, height))
         }
     }
@@ -608,7 +619,7 @@ impl VirtualRows {
             } else {
                 let y = cell.center().y - size.height.min(cell.height()) * 0.5;
                 Rect::new(
-                    cell.x0 + self.padding,
+                    cell.x0 + self.padding + self.lead,
                     y,
                     cell.x1 - self.padding,
                     y + size.height.min(cell.height()),

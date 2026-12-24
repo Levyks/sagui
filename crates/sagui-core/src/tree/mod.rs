@@ -2,16 +2,21 @@
 
 #[cfg(feature = "a11y")]
 mod a11y;
+mod drag;
 mod input;
 mod layout;
 mod overlay;
 mod paint;
+mod tooltip;
+pub(crate) use drag::DragProps;
+pub use drag::DragSource;
 pub use overlay::{
     Align, Anchor, CloseReason, Dismiss, ExternalPopupRequest, PopupBuilder, PopupFocus,
     PopupHandle, PopupOptions, PopupRequest, Side,
 };
 use overlay::{Interaction, Overlay};
 pub use paint::TextRun;
+pub use tooltip::{Tooltip, TooltipPlacement};
 pub mod props;
 
 #[cfg(feature = "a11y")]
@@ -78,6 +83,14 @@ pub enum PendingAction {
     ClosePopups,
     Window(WindowCommand),
     OpenWindow(NewWindowRequest),
+    /// [`Cx::start_drag`].
+    StartDrag(drag::LateStart),
+    /// [`Cx::allow_drop`].
+    AllowDrop(crate::event::DragDropEffects),
+    /// [`Cx::keep_pointer`].
+    KeepPointer,
+    /// [`Cx::announce`].
+    Announce(String),
 }
 
 /// Context passed into widget `event` and user event callbacks.
@@ -548,6 +561,14 @@ pub trait Widget: 'static {
         Vec::new()
     }
 
+    /// The key of the [semantic child](Self::semantic_children) that a real
+    /// child belongs to, such as the grid cell around a mounted view. The
+    /// child's semantics are nested under it.
+    #[cfg(feature = "a11y")]
+    fn semantic_parent(&self, _child: NodeId) -> Option<String> {
+        None
+    }
+
     #[cfg(feature = "a11y")]
     fn on_child_action(&mut self, _cx: &mut Cx<'_>, _key: &str, _action: accesskit::Action) {}
 
@@ -681,8 +702,23 @@ pub struct UiTree {
     viewport: Size,
     signal_subs: FxHashMap<SignalId, SmallVec<[SignalSubscriber; 4]>>,
     hovered: Option<NodeId>,
-    tooltip_ink: Option<Rect>,
+    tooltips: tooltip::TooltipDriver,
     pressed: Option<NodeId>,
+    /// Where the pointer was last seen.
+    pointer: Point,
+    /// A press that may become a drag, or a drag under way.
+    drag: Option<Box<dyn drag::Gesture>>,
+    /// What the widget just asked about a drag answered.
+    drop_allowed: Option<crate::event::DragDropEffects>,
+    keep_pointer: bool,
+    /// Where a finger rests and since when its long press is due.
+    long_press: Option<(Point, Option<web_time::Duration>)>,
+    /// The node files hovering over the window would go to.
+    file_target: Option<NodeId>,
+    drop_ink: Option<Rect>,
+    /// What screen readers were last told to say, and how many times they were told.
+    #[cfg(feature = "a11y")]
+    announcement: Option<(u32, String)>,
     focused: Option<NodeId>,
     /// Stack of `(scope_root, previous_focus)` for modal/toolbar focus scopes.
     focus_scopes: Vec<(NodeId, Option<NodeId>)>,
@@ -821,8 +857,17 @@ impl UiTree {
             viewport: Size::ZERO,
             signal_subs: FxHashMap::default(),
             hovered: None,
-            tooltip_ink: None,
+            tooltips: Default::default(),
             pressed: None,
+            pointer: Point::ORIGIN,
+            drag: None,
+            drop_allowed: None,
+            keep_pointer: false,
+            long_press: None,
+            file_target: None,
+            drop_ink: None,
+            #[cfg(feature = "a11y")]
+            announcement: None,
             focused: None,
             focus_scopes: Vec::new(),
             action_bindings: Vec::new(),
@@ -1261,6 +1306,13 @@ impl UiTree {
 
     /// Returns the OS cursor requested by the currently hovered node (or its nearest ancestor).
     pub fn active_cursor(&self) -> CursorType {
+        if let Some(drag) = self.drag.as_ref().and_then(|d| d.showing()) {
+            return if drag.allowed {
+                CursorType::Grabbing
+            } else {
+                CursorType::NotAllowed
+            };
+        }
         let mut cur = self.hovered;
         while let Some(id) = cur {
             let Some(node) = self.nodes.get(id) else {
@@ -1420,6 +1472,19 @@ impl UiTree {
         }
     }
 
+    /// Has screen readers say `text`. See [`Cx::announce`].
+    pub fn announce(&mut self, text: impl Into<String>) {
+        #[cfg(feature = "a11y")]
+        {
+            let count = self.announcement.as_ref().map_or(0, |(n, _)| *n);
+            self.announcement = Some((count.wrapping_add(1), text.into()));
+            self.needs_a11y = true;
+            self.needs_paint = true;
+        }
+        #[cfg(not(feature = "a11y"))]
+        let _ = text;
+    }
+
     fn cancel_pointer_capture(&mut self) {
         if let Some(id) = self.pressed.take() {
             if let Some(node) = self.nodes.get_mut(id) {
@@ -1452,6 +1517,7 @@ impl UiTree {
             self.set_focus(None);
         }
         self.close_orphaned_popups();
+        self.check_tooltip();
     }
 
     /// Re-evaluates any widget whose subscribed signals changed since this tree's last seen epoch.
@@ -1669,7 +1735,12 @@ impl UiTree {
         if !self.timers.is_idle() && reactive::current_epoch() > self.last_reactive_epoch {
             self.process_reactive_updates();
         }
-        self.timers.tick(now)
+        let next = self.timers.tick(now);
+        self.open_due_tooltip();
+        match self.tick_long_press(now) {
+            Some(at) => Some(next.map_or(at, |n| n.min(at))),
+            None => next,
+        }
     }
 
     pub fn tick_animations(&mut self, now: web_time::Duration) -> bool {
@@ -1684,7 +1755,7 @@ impl UiTree {
             .chain(self.overlays.iter().map(|o| o.node))
             .collect();
         self.active_animations.clear();
-        let mut any_active = false;
+        let mut any_active = self.gesture_tick(now);
         while let Some(id) = ids.pop() {
             let (changed, active) = {
                 let Some(node) = self.nodes.get_mut(id) else {

@@ -316,6 +316,7 @@ fn reactive_integer_modifiers_and_tooltip() {
     let b = ui.button("Send").bounds();
     assert_eq!(b.x0, 12.);
     ui.move_to(b.center());
+    ui.advance_time(std::time::Duration::from_millis(500));
     assert!(ui.drawn_texts().contains(&"Send the message"));
     ui.move_to(Point::new(290., 100.));
     assert!(!ui.drawn_texts().contains(&"Send the message"));
