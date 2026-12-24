@@ -100,6 +100,17 @@ pub(crate) fn check_box(
     disabled: bool,
     hovered: bool,
 ) {
+    check_box_lit(cx, center, state, disabled, f64::from(u8::from(hovered)));
+}
+
+/// [`check_box`] with the hover look partly there, from 0 to 1.
+pub(crate) fn check_box_lit(
+    cx: &mut PaintCx<'_>,
+    center: Point,
+    state: CheckState,
+    disabled: bool,
+    hover: f64,
+) {
     let theme = cx.theme();
     let (c, check) = (theme.colors, theme.check);
     let half = f64::from(check.size) * 0.5;
@@ -115,8 +126,10 @@ pub(crate) fn check_box(
     if state == CheckState::Unchecked {
         let (fill, edge) = match () {
             () if disabled => (c.disabled_fill, c.field),
-            () if hovered => (c.hover, c.text),
-            () => (c.surface, c.control),
+            () => (
+                mix(c.surface, c.hover, hover),
+                mix(c.control, c.text, hover),
+            ),
         };
         cx.fill_rounded_rect(shape, fill);
         cx.stroke_rounded_rect(shape, edge, 1.0);

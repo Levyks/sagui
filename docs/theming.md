@@ -132,8 +132,8 @@ changes. `.font_size`, `.font_weight` and `.color` override them.
 Hover and press looks appear at once and fade out. Switches, underline tabs,
 segmented controls and expander arrows move to their new place. Menu and list
 rows highlight at once. `App::reduced_motion(true)` turns all of it off; without
-that call Windows and the web follow the system setting, and macOS and Linux
-keep the motion on. A window at rest draws no frames and sets no timers.
+that call Windows, macOS and the web follow the system setting, and Linux
+keeps the motion on. A window at rest draws no frames and sets no timers.
 
 A custom widget keeps a `Transition` and asks it for the value while painting:
 

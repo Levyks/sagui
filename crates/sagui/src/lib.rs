@@ -107,7 +107,8 @@ pub mod prelude {
     pub use crate::form;
     pub use crate::{column as col, dock, grid, row, stack};
     pub use sagui_core::animation::{
-        AnimatedValue, DiscreteKeyframeTrack, Easing, Keyframe, KeyframeTrack, Lerp, Transition,
+        AnimatedValue, DiscreteKeyframeTrack, Easing, FrameClock, Keyframe, KeyframeTrack, Lerp,
+        RevealFrame, RowReveal, Transition,
     };
     pub use sagui_core::app::App;
     pub use sagui_core::channel::{SendError, UiSender};
