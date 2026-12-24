@@ -354,7 +354,12 @@ impl CanvasRenderer {
     }
 
     fn draw_text(&mut self, text: &str, x: f64, y: f64, size: f64, font: &FontSpec, color: Color) {
-        let Some((css, ascent)) = text::with_face(&font.family, font.weight, size, |_, face| {
+        let FontSpec {
+            family,
+            weight,
+            italic,
+        } = font;
+        let Some((css, ascent)) = text::with_face(family, *weight, *italic, size, |_, face| {
             (face.css.clone(), face.ascent)
         }) else {
             return;
