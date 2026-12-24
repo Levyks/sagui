@@ -112,14 +112,46 @@ impl MessageBox {
 
     /// Shows a native Yes/No confirmation dialog and returns `true` if the user clicked Yes.
     pub fn confirm_yes_no(title: impl Into<String>, message: impl Into<String>) -> bool {
-        matches!(
-            rfd::MessageDialog::new()
-                .set_level(rfd::MessageLevel::Info)
-                .set_title(title)
-                .set_description(message)
-                .set_buttons(rfd::MessageButtons::YesNo)
-                .show(),
-            rfd::MessageDialogResult::Yes
-        )
+        Self::confirm_with(title, message, |dialog| dialog.show())
+    }
+
+    fn confirm_with(
+        title: impl Into<String>,
+        message: impl Into<String>,
+        show: impl FnOnce(rfd::MessageDialog) -> rfd::MessageDialogResult,
+    ) -> bool {
+        let dialog = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Info)
+            .set_title(title)
+            .set_description(message)
+            .set_buttons(rfd::MessageButtons::YesNo);
+        matches!(show(dialog), rfd::MessageDialogResult::Yes)
+    }
+}
+
+#[test]
+fn native_dialog_builders_and_confirmation_results_without_display() {
+    let picker = FileDialog::new()
+        .title("Open report")
+        .directory(".")
+        .file_name("report.csv")
+        .filter("Spreadsheet", &["csv", "tsv"])
+        .filter("Text", &["txt"]);
+    assert_eq!(picker.filters.len(), 2);
+    assert_eq!(picker.filters[0].1, ["csv", "tsv"]);
+    let _native_builder = picker.build_rfd();
+    // Stop before the synchronous platform call. Only Yes counts as consent.
+    use rfd::MessageDialogResult::{Cancel, Custom, No, Ok, Yes};
+    for (result, expected) in [
+        (Yes, true),
+        (No, false),
+        (Ok, false),
+        (Cancel, false),
+        (Custom("No".into()), false),
+    ] {
+        assert_eq!(
+            MessageBox::confirm_with("Changes", "Keep changes?", |_dialog| result),
+            expected
+        );
     }
 }

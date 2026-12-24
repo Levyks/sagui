@@ -17,7 +17,10 @@ use winit::{
 
 #[derive(Clone, Copy)]
 enum Probe {
-    Main,
+    Main {
+        trigger: RwSignal<bool>,
+        remaining: u8,
+    },
     Secondary,
     Popup,
 }
@@ -32,6 +35,31 @@ impl Widget for Probe {
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
     }
+    fn update_reactive(
+        &mut self,
+    ) -> (
+        bool,
+        sagui_core::reactive::FxHashSet<sagui_core::id::SignalId>,
+    ) {
+        sagui_core::reactive::track_reads(|| {
+            if let Self::Main { trigger, remaining } = self
+                && trigger.get()
+            {
+                *remaining = 2;
+                return true;
+            }
+            false
+        })
+    }
+    fn tick(&mut self, _: Duration) -> (bool, bool) {
+        if let Self::Main { remaining, .. } = self
+            && *remaining > 0
+        {
+            *remaining -= 1;
+            return (true, *remaining > 0);
+        }
+        (false, false)
+    }
     fn measure(&mut self, _: &mut TreeLayoutCx<'_>, _: &[NodeId], c: BoxConstraints) -> Size {
         c.constrain(Size::new(128., 56.))
     }
@@ -40,7 +68,7 @@ impl Widget for Probe {
     }
     fn event(&mut self, cx: &mut Cx<'_>, event: &Event, _: Rect, _: NodeFlags) -> Propagation {
         match (self, event) {
-            (Self::Main, Event::PointerUp { .. }) => {
+            (Self::Main { .. }, Event::PointerUp { .. }) => {
                 cx.open_window("Detail", Size::new(240., 160.), Self::Secondary)
             }
             (_, Event::Ime(ImeEvent::Commit(command))) if command == "open" => {
@@ -82,6 +110,8 @@ impl WinitAppHandler {
 
 struct Fixture {
     app: WinitAppHandler,
+    scope: sagui_core::reactive::ReactiveScope,
+    trigger: RwSignal<bool>,
     #[cfg(all(feature = "locale-en", feature = "locale-pt-br"))]
     locale: RwSignal<sagui_core::localization::Localization>,
     dispatcher: Rc<std::cell::RefCell<Option<UiDispatcher>>>,
@@ -125,7 +155,8 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
 
         // Exercise a real EventLoopProxy wake from a different thread.
         let dispatcher = self.dispatcher.borrow_mut().take().expect("dispatcher");
-        std::thread::spawn(move || dispatcher.post(|| {}))
+        let sender = self.scope.run(|| self.trigger.sender(&dispatcher));
+        std::thread::spawn(move || sender.send(true).unwrap())
             .join()
             .unwrap();
     }
@@ -141,6 +172,18 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
         }
         let main = app.window.as_ref().unwrap().id();
         let child = app.secondary_windows[0].window.id();
+        assert!(self.trigger.get());
+        assert!(app.tree.needs_redraw());
+        app.window_event(el, main, WindowEvent::RedrawRequested);
+        assert!(
+            app.schedule.deadline.is_some(),
+            "new worker-driven animation must schedule its next frame"
+        );
+        app.window_event(el, main, WindowEvent::RedrawRequested);
+        assert!(
+            app.schedule.deadline.is_none(),
+            "completed animation must go idle"
+        );
         // Commands produced by IME input must be drained on the same event.
         app.send_ime(el, child, "open");
         assert_eq!(app.secondary_windows.len(), 2);
@@ -301,15 +344,25 @@ fn hidden_native_window_lifecycle() {
         ..AppConfig::default()
     };
     assert!(!config.benchmark && !config.console_shutdown && config.tray.is_none());
+    let mut scope = sagui_core::reactive::ReactiveScope::new();
+    let trigger = scope.signal(false);
     let mut app = WinitAppHandler::new(
         config,
-        Some(Box::new(|tree| Probe::Main.build(tree))),
+        Some(Box::new(move |tree| {
+            Probe::Main {
+                trigger,
+                remaining: 0,
+            }
+            .build(tree)
+        })),
         vec![RenderBackend::Software],
         event_loop.create_proxy(),
     );
     app.hidden = true;
     assert!(!app.bench_stress && !app.bench_profile && app.bench_out.is_none());
     let mut fixture = Fixture {
+        scope,
+        trigger,
         #[cfg(all(feature = "locale-en", feature = "locale-pt-br"))]
         locale,
         app,
@@ -332,7 +385,7 @@ fn hidden_native_window_lifecycle() {
                 })),
                 ..AppConfig::default()
             },
-            Some(Box::new(|tree| Probe::Main.build(tree))),
+            Some(Box::new(|tree| Probe::Secondary.build(tree))),
             vec![RenderBackend::Software],
             event_loop.create_proxy(),
         ),
