@@ -744,6 +744,25 @@ fn a_file_dialog_fits_360_dips_on_its_own_and_in_a_dialog() {
         .mount(move || col![dialog(open, view)]);
     inside.expect_no_overflow();
     assert!(inside.button("Open").bounds().x1 <= 360.0);
+
+    // Wider than it needs, the list ends where the path field does.
+    let edges = |mut ui: TestApp| {
+        let path = ui.by_role(Role::TextInput).bounds().x1;
+        let lists = ui.semantics();
+        let files = lists.iter().rfind(|n| n.node.role() == Role::ListBox).unwrap().bounds.x1;
+        assert_eq!(files, path);
+    };
+    edges(
+        TestApp::builder()
+            .size(800, 480)
+            .mount(move || col![view()]),
+    );
+    let open = signal(true);
+    edges(
+        TestApp::builder()
+            .size(800, 480)
+            .mount(move || col![dialog(open, view).width(560.0)]),
+    );
 }
 
 #[test]
