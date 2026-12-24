@@ -182,7 +182,9 @@ fn with_text() -> impl View {
     })
     .as_text(|f| f.name.clone())])
 }
-``` In a list's `.item`, the closure runs once per row and reads the item through `Row<T>`, so read it inside a closure to follow edits. Keep `.label(…)`: it names the row.
+```
+
+In a list's `.item`, the closure runs once per row and reads the item through `Row<T>`, so read it inside a closure to follow edits. Keep `.label(…)`: it names the row.
 
 ## Toasts
 
