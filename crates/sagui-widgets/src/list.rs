@@ -742,7 +742,12 @@ impl Widget for ListPane {
                 let selected = self.model.selected(row);
                 let enabled = self.model.enabled(row);
                 let check = self.model.check(row);
-                let highlighted = self.hover == Some(row) || picker && cursor == Some(row);
+                // A dropdown has one highlight, which the pointer also moves.
+                let highlighted = if picker {
+                    cursor == Some(row)
+                } else {
+                    self.hover == Some(row)
+                };
                 crate::chrome::row(
                     cx,
                     rect,
@@ -910,10 +915,15 @@ impl Widget for ListPane {
                 let hover = self.rows.item_at(pos);
                 if hover != self.hover {
                     self.hover = hover;
-                    if let Some(row) = hover.filter(|&row| picker && self.model.enabled(row)) {
-                        self.model.set_cursor(row);
-                        self.keyboard = false;
-                    }
+                    cx.request_paint();
+                }
+                // In a dropdown the pointer moves the highlight, but only by moving.
+                let row = hover.filter(|&row| picker && self.model.enabled(row));
+                if let Some(row) = row.filter(|_| !cx.pointer_rested())
+                    && self.model.cursor() != Some(row)
+                {
+                    self.model.set_cursor(row);
+                    self.keyboard = false;
                     cx.request_paint();
                 }
                 return Propagation::Continue;

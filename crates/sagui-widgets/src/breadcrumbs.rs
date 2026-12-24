@@ -27,6 +27,7 @@ pub struct Crumb {
     label: TextSource,
     icon: Option<ItemIcon>,
     press: Option<Press>,
+    enabled: ReactiveProp<bool>,
 }
 
 /// A step named `label`.
@@ -35,6 +36,7 @@ pub fn crumb(label: impl IntoTextSource) -> Crumb {
         label: label.into_text_source(),
         icon: None,
         press: None,
+        enabled: true.into_reactive(),
     }
 }
 
@@ -43,6 +45,12 @@ impl Crumb {
     /// is never pressed.
     pub fn on_click(mut self, f: impl FnMut() + 'static) -> Self {
         self.press = Some(Rc::new(RefCell::new(f)));
+        self
+    }
+
+    /// A step that is off is shown dimmed and cannot be pressed.
+    pub fn enabled(mut self, enabled: impl IntoReactive<bool>) -> Self {
+        self.enabled = enabled.into_reactive();
         self
     }
 
@@ -93,6 +101,7 @@ impl View for Breadcrumbs {
                 source: self.crumbs,
                 crumbs: Vec::new(),
                 labels: Vec::new(),
+                enabled: Vec::new(),
                 shown: Vec::new(),
                 hidden: 0..0,
                 look: Look::default(),
@@ -140,6 +149,7 @@ struct Trail {
     source: ReactiveProp<Vec<Crumb>>,
     crumbs: Vec<Crumb>,
     labels: Vec<String>,
+    enabled: Vec<bool>,
     shown: Vec<(Part, Rect)>,
     /// The steps standing behind the "…".
     hidden: std::ops::Range<usize>,
@@ -167,7 +177,9 @@ impl Trail {
     fn pressable(&self, part: Part) -> bool {
         match part {
             Part::More => true,
-            Part::Step(i) => i + 1 < self.crumbs.len() && self.crumbs[i].press.is_some(),
+            Part::Step(i) => {
+                i + 1 < self.crumbs.len() && self.crumbs[i].press.is_some() && self.enabled[i]
+            }
         }
     }
 
@@ -222,13 +234,15 @@ impl Widget for Trail {
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let ((crumbs, labels), deps) = reactive::track_reads(|| {
+        let ((crumbs, labels, enabled), deps) = reactive::track_reads(|| {
             let crumbs = self.source.eval();
             let labels: Vec<String> = crumbs.iter().map(|c| c.label.eval()).collect();
-            (crumbs, labels)
+            let enabled: Vec<bool> = crumbs.iter().map(|c| c.enabled.eval()).collect();
+            (crumbs, labels, enabled)
         });
         // The callbacks may have changed even where the names have not.
-        let changed = labels != self.labels;
+        let changed = labels != self.labels || enabled != self.enabled;
+        self.enabled = enabled;
         self.crumbs = crumbs;
         self.labels = labels;
         (changed, deps)
@@ -304,7 +318,12 @@ impl Widget for Trail {
                 crate::icons::disclosure(cx, center, false, c.muted);
             }
             let last = part == Part::Step(self.crumbs.len().saturating_sub(1));
-            let color = if last || hovered { c.text } else { c.muted };
+            let off = matches!(part, Part::Step(i) if !self.enabled[i]);
+            let color = match () {
+                () if off => c.disabled_text,
+                () if last || hovered => c.text,
+                () => c.muted,
+            };
             let mid = rect.center().y;
             cx.with_clip(rect, |cx| {
                 let mut x = rect.x0 + look.pad;
@@ -403,7 +422,8 @@ impl Widget for Trail {
         use sagui_core::accesskit::{Action, Node, Role};
         self.shown
             .iter()
-            .map(|&(part, rect)| {
+            .enumerate()
+            .map(|(position, &(part, rect))| {
                 let (key, mut node) = match part {
                     Part::More => {
                         let mut node = Node::new(Role::Button);
@@ -413,6 +433,12 @@ impl Widget for Trail {
                     Part::Step(i) => {
                         let mut node = Node::new(Role::Link);
                         node.set_label(self.labels[i].clone());
+                        if i + 1 == self.crumbs.len() {
+                            node.set_aria_current(sagui_core::accesskit::AriaCurrent::Page);
+                        }
+                        if !self.enabled[i] {
+                            node.set_disabled();
+                        }
                         (i.to_string(), node)
                     }
                 };
@@ -420,7 +446,8 @@ impl Widget for Trail {
                     node.add_action(Action::Click);
                 }
                 let mut child = sagui_core::tree::SemanticChild::new(key, rect, node);
-                child.current = part == Part::Step(self.crumbs.len().saturating_sub(1));
+                // Where the focus is, which is not where the user is.
+                child.current = position == self.active;
                 child
             })
             .collect()

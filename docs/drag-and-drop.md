@@ -133,6 +133,12 @@ Lists work the same way, with the same keys and `.reorder_in_any_view`, and do n
 move rows while filtered to fewer of them, grouped or remote. A list of your own views
 with no `.label` announces "the item" for a single one. Dropdowns do not reorder.
 
+With the opt-in on a grouped table or list, a drop into another group reports a row of
+that group as the target: give the moved items that row's group as well as its place.
+The edge between two groups can be crossed without passing a row. A group header takes
+no drop. With the opt-in on a remote source, only rows that have arrived can be moved
+or be a target, and a selection moves what of it has arrived.
+
 Trees also take drops *into* a node (`DropEdge::Into`): on branches, or on any node
 when `.can_drop` is set, which then decides every move.
 

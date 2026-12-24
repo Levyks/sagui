@@ -162,6 +162,14 @@ impl UiTree {
             if let Some(label) = &n.props.accessible_label {
                 node.set_label(label.clone());
             }
+            // What the tooltip would say, unless it only repeats the name.
+            if node.description().is_none()
+                && let Some(text) = n.props.tooltip_text.as_ref()
+                && !text.is_empty()
+                && node.label() != Some(text.as_str())
+            {
+                node.set_description(text.clone());
+            }
             if disabled {
                 node.set_disabled();
             } else if n.flags.contains(NodeFlags::FOCUSABLE) {

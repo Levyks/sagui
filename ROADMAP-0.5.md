@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 109/127 tasks. 0.4.1: 16/16, 0.5.0: 93/111 |
-| Next action | M07 gaps and M08, V13, M02, M05, I09, N05 and the size work; then M09. |
-| Last verified task | T13 |
+| Progress | 113/127 tasks. 0.4.1: 16/16, 0.5.0: 97/111 |
+| Next action | M07 gaps and M08, V13 for tree and list, E03, M09 and the size work; then B02 and the final checks. |
+| Last verified task | N05 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -57,6 +57,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24 / 0.5.0 | V06 I07 I08 I10 | tests/dates.rs, tests/field_focus.rs, tests/controls.rs, tests/inputs.rs. 770 tests pass on 533163f. | I09 stays open: the conversion for a common date crate is only a recipe in the docs. V13 (animated opening) added at the author's request. |
 | 2026-12-24 / 0.5.0 | I04 O05 O10 O11 | tests/inputs.rs suggestions, tests/select.rs, popup_layer_tests.rs, examples/select_async.rs. 786 tests pass on dd1b1ce. 100,000 items, repo release profile: 19.2 -> 4.2 ms per keystroke, first one still a full pass; open 3.7 ms. | Remote sources still load when the page appears; loading only on first open is in progress. O14 waits for the guides to leave combo_box. M02: tabs reorder (dc6285a, 805 tests); table, list and tree next. |
 | 2026-12-24 / 0.5.0 | T13 | tests/table.rs (a_date_column_follows_the_language_and_sorts_by_the_calendar). passed: 839 on 6e39fb9. | M07 stays open until multi-select lists work by touch and columns can be fixed; M08 follows it. V13: expander and navigation pane merged, tree and list next. Tree at 100,000 rows after profiling: build 17.2 ms (old 16.0), check 4.1 (2.6), 1000 selections 4.24 (3.72). |
+| 2026-12-24 / 0.5.0 | M02 M05 I09 N05 | tests/reorder_table.rs, reorder_list.rs, reorder_tree.rs, reorder_tabs.rs; tests/command_palette.rs; chrono feature tests; tests/theme_tokens.rs and theme_literals.rs. passed: 893 on 62fd8d5. | Reordering: grouped, remote and sliding cases are being tested. N05: exceptions listed in the test, plus the four old controls until M08. A resting pointer could make Enter run another command; fixed with tests. |
 
 ## Decisions already made
 
@@ -193,7 +194,7 @@ What each widget lacks, and whether an application could add it with today's pub
 - [x] **N02** Rebuild `Theme` around the tokens in the design specification. Separate the main button colour from the accent, and split the current `border` into `hairline`, `field` and `control`.
 - [x] **N03** Ship `Theme::indigo()` as the default and `Theme::windows()`, both in light and dark, with `.accent(…)`, `.radius(…)` and `.density(…)`. Changing the accent must recompute its text, selection and pill colours and keep them readable.
 - [x] **N04** Follow the system light/dark setting by default, with a clear way to force one. Following the Windows accent colour is optional.
-- [ ] **N05** Make every widget read corners, heights, gaps and text sizes from the theme. In 0.4.0 only the button reads `radius`, nothing reads `spacing`, and 71 corner sizes are written in the code. Finish with a test that sets extreme values and finds no widget ignoring them.
+- [x] **N05** Make every widget read corners, heights, gaps and text sizes from the theme. In 0.4.0 only the button reads `radius`, nothing reads `spacing`, and 71 corner sizes are written in the code. Finish with a test that sets extreme values and finds no widget ignoring them.
 - [x] **N06** Give each widget its own small set of overridable tokens, for example `theme.button.radius`. A `.style(…)` closure receives the finished default style, so an app can change one value.
 - [x] **N07** Add text presets for title, heading, label, description, caption and code, plus `.danger()`, `.warning()` and `.success()` that follow the theme. Give text blocks `.padding(…)`, which they lack.
 - [x] **N08** Test contrast for both themes, both modes, every built-in accent and a range of custom accents: 4.5:1 for text and 3:1 for control outlines, including on selected rows.
@@ -290,7 +291,7 @@ select_remote(|c: &Customer| c.id, |query, reply| {
 - [x] **I06** Let the multiline input grow between a minimum and maximum number of lines, and add `.max_length`.
 - [x] **I07** Make the calendar work with the keyboard: arrows, Page Up and Down, Home, End, Enter and Escape. It has no key handling today.
 - [x] **I08** Make `date_picker` accept a binding, an empty value, limits and disabled dates. Let the user type a date in the locale's format. Join forms.
-- [ ] **I09** Add date ranges and a time input. Keep the date type free of dependencies, with an optional conversion for a common date crate.
+- [x] **I09** Add date ranges and a time input. Keep the date type free of dependencies, with an optional conversion for a common date crate.
 - [x] **I10** Make every value control accept `Bind`, `.on_change`, label, hint and error, and join forms: radio, switch, toggle button, segmented, slider and color picker.
 - [x] **I11** Add a typed `radio_group` and typed segments, built from items like `select`. Arrow keys move the choice and Tab enters the group once.
 - [x] **I12** Add a slider with two handles, and value labels.
@@ -347,10 +348,10 @@ table(orders, |o| o.id)
 ### Drag, drop and commands
 
 - [x] **M01** Make drag and drop work between widgets. The core defines and routes the events, but nothing sends them. Add drag sources, drop targets, a preview, allowed effects, Escape to cancel, and scrolling near the edges.
-- [ ] **M02** Use it to reorder lists, tables, trees and tabs. A tree can refuse a drop. Every reorder has a keyboard equivalent.
+- [x] **M02** Use it to reorder lists, tables, trees and tabs. A tree can refuse a drop. Every reorder has a keyboard equivalent.
 - [ ] **M03** Give file drops a position and a target widget, several files at once, and a hover state. Add a `drop_zone`.
 - [x] **M04** Investigate dragging to and from other applications. Ship it only if it works on all supported systems. Otherwise document the limit.
-- [ ] **M05** Add a command palette built from existing `Action` values and the select's search.
+- [x] **M05** Add a command palette built from existing `Action` values and the select's search.
 - [x] **M06** Add breadcrumbs, a skeleton placeholder and an empty-state view.
 
 ### Consolidation

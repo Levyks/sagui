@@ -263,15 +263,17 @@ fn dragging_a_column_header_moves_no_row() {
 }
 
 #[test]
-fn a_press_on_the_scroll_bar_drags_nothing() {
+fn the_scroll_thumb_scrolls_and_drags_nothing() {
     let ends = Rc::new(RefCell::new(0));
     let seen = ends.clone();
     let mut a = app_with(60, false, |t| {
         t.draggable(|| 1u32)
             .on_drag_end(move |_| *seen.borrow_mut() += 1)
     });
-    // The track, below the thumb.
-    a.ui.drag(Point::new(391.0, 250.0), Point::new(200.0, 100.0));
-    assert_eq!(*ends.borrow(), 0);
-    assert!(a.moves.borrow().is_empty());
+    let top = a.cell("Ada").y;
+    // The thumb starts at the top of the bar, over the first rows.
+    a.ui.drag(Point::new(391.0, top), Point::new(391.0, top + 100.0));
+    a.ui.by_role(Role::GridCell).name("Ada").expect_count(0);
+    assert_eq!(*ends.borrow(), 0, "the table itself is not dragged");
+    assert!(a.moves.borrow().is_empty(), "nor a row");
 }

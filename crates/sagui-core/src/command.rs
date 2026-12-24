@@ -229,6 +229,7 @@ struct ActionSpec {
     handler: Option<std::rc::Rc<std::cell::RefCell<dyn FnMut()>>>,
     shortcut: Option<KeyChord>,
     icon: Option<ActionIcon>,
+    keywords: Option<crate::reactive::ReactiveProp<String>>,
 }
 pub fn action(label: impl crate::reactive::IntoReactive<String>) -> UiAction {
     UiAction(crate::reactive::signal(ActionSpec {
@@ -237,6 +238,7 @@ pub fn action(label: impl crate::reactive::IntoReactive<String>) -> UiAction {
         handler: None,
         shortcut: None,
         icon: None,
+        keywords: None,
     }))
 }
 impl UiAction {
@@ -254,6 +256,12 @@ impl UiAction {
         self.0.update(|a| a.icon = Some(icon.into()));
         self
     }
+    /// Other words a search finds this action by, separated by spaces, such as
+    /// "exit close" for Quit. They are not shown. The last call wins.
+    pub fn keywords(self, words: impl crate::reactive::IntoReactive<String>) -> Self {
+        self.0.update(|a| a.keywords = Some(words.into_reactive()));
+        self
+    }
     pub fn run(self, handler: impl FnMut() + 'static) -> Self {
         self.0
             .update(|a| a.handler = Some(std::rc::Rc::new(std::cell::RefCell::new(handler))));
@@ -261,6 +269,11 @@ impl UiAction {
     }
     pub fn label(self) -> String {
         self.0.with(|a| a.label.eval())
+    }
+    /// The words given to [`keywords`](Self::keywords).
+    pub fn keyword_text(self) -> Option<String> {
+        self.0
+            .with(|a| a.keywords.as_ref().map(|words| words.eval()))
     }
     /// The icon given as text, if it is one.
     pub fn icon_text(self) -> Option<String> {

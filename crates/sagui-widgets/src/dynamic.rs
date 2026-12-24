@@ -1095,6 +1095,25 @@ impl Widget for BusyIndicatorWidget {
 
     fn paint(&self, _cx: &mut PaintCx<'_>, _bounds: Rect, _state: NodeFlags) {}
 
+    #[cfg(feature = "a11y")]
+    fn accessibility(
+        &self,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) -> Option<sagui_core::accesskit::Node> {
+        use sagui_core::accesskit::{Live, Node, Role};
+        if !self.cached_busy {
+            return None;
+        }
+        let mut node = Node::new(Role::Group);
+        node.set_busy();
+        if let Some(message) = &self.message {
+            node.set_label(message.clone());
+            node.set_live(Live::Polite);
+        }
+        Some(node)
+    }
+
     fn paint_overlay(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         if !self.cached_busy {
             return;
