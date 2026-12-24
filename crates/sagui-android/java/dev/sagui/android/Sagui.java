@@ -72,6 +72,9 @@ final class Sagui {
 
     static native int clearColor();
 
+    /** What continues behind the bars. */
+    static native int edgeColor();
+
     static native void setDark(boolean dark);
 
     /** Returns whether the application may be left. */

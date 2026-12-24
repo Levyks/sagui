@@ -314,6 +314,19 @@ extern "system" fn Java_dev_sagui_android_Sagui_clearColor<'a>(
 }
 
 #[unsafe(no_mangle)]
+extern "system" fn Java_dev_sagui_android_Sagui_edgeColor<'a>(
+    env: EnvUnowned<'a>,
+    _: JClass<'a>,
+) -> jint {
+    enter(env, |_| {
+        Ok(with(|host| {
+            let c = host.edge_color();
+            i32::from_be_bytes([255, c.r, c.g, c.b])
+        }))
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "system" fn Java_dev_sagui_android_Sagui_setDark<'a>(
     env: EnvUnowned<'a>,
     _: JClass<'a>,

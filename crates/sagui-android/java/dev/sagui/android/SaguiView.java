@@ -117,7 +117,7 @@ public final class SaguiView extends View {
             keyboards.showSoftInput(this, 0);
         }
         if (listener != null) {
-            int now = Sagui.clearColor();
+            int now = Sagui.edgeColor();
             if (!told || now != color || (changed & Sagui.DARK) != 0) {
                 color = now;
                 listener.onLook((state & Sagui.DARK) != 0, now);

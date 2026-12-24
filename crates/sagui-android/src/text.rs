@@ -9,6 +9,10 @@ use std::rc::Rc;
 
 /// Widths kept for one font and size before they are forgotten.
 const CACHED_WIDTHS: usize = 4096;
+/// The least height of a line, in font sizes. Widgets place text as desktop fonts
+/// need, whose lines are about this high. Roboto's are lower, so without the same
+/// room above and below it would stand too high next to a check box.
+const LINE: f64 = 4.0 / 3.0;
 
 /// The system's fonts. Sizes and results are in physical pixels.
 pub trait Fonts {
@@ -54,9 +58,11 @@ impl Text {
         let fonts = &self.fonts;
         self.faces.entry((id, px.to_bits())).or_insert_with(|| {
             let (ascent, height) = fonts.metrics(id, px);
+            let height = f64::from(height);
+            let line = height.max(f64::from(px) * LINE);
             Face {
-                ascent: ascent.into(),
-                height: height.into(),
+                ascent: f64::from(ascent) + (line - height) * 0.5,
+                height: line,
                 widths: HashMap::new(),
             }
         })
@@ -129,5 +135,33 @@ impl TextMeasurer for SharedText {
     fn baseline(&self, font_size: f64, font: &FontSpec) -> Option<f64> {
         let scale = self.0.borrow().scale;
         Some(self.resolve(font, font_size, scale).2 / scale)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct LowFonts;
+
+    impl Fonts for LowFonts {
+        fn define(&self, _: u32, _: Option<&str>, _: bool, _: &FontSpec) {}
+        fn metrics(&self, _: u32, size: f32) -> (f32, f32) {
+            (size, size)
+        }
+        fn width(&self, _: u32, _: f32, _: &str) -> f32 {
+            10.0
+        }
+    }
+
+    #[test]
+    fn a_low_font_gets_the_same_room_above_and_below() {
+        let mut text = SharedText::new(LowFonts);
+        text.set_dpi_scale(2.0);
+        let height = text.measure_text("a", 12.0).height;
+        let baseline = text.baseline(12.0, &FontSpec::default()).unwrap();
+        assert!((height - 16.0).abs() < 1e-6);
+        assert!((baseline - 14.0).abs() < 1e-6);
+        assert_eq!(text.measure_text("a", 12.0).width, 5.0);
     }
 }

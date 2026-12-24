@@ -3,13 +3,13 @@
 
 use crate::encode::Encoder;
 use crate::text::{Fonts, SharedText};
-use sagui_core::color::Color;
+use sagui_core::color::{Brush, Color};
 use sagui_core::event::{ClickTracker, Event, Key, Modifiers, MouseButton};
 use sagui_core::geometry::{Point, Rect, Size};
 use sagui_core::id::NodeId;
 use sagui_core::platform::{AppConfig, Clipboard, RootBuilder, UiDispatcher};
 use sagui_core::reactive::{SignalObserver, observe_writes};
-use sagui_core::render::RenderList;
+use sagui_core::render::{RenderCommand, RenderList};
 use sagui_core::touch::{TouchGesture, TouchPhase};
 use sagui_core::tree::{TextInputKind, UiTree, WindowCommand};
 use std::ops::Range;
@@ -88,6 +88,7 @@ pub struct Host {
     list: RenderList,
     encoder: Encoder,
     background: Option<Color>,
+    edge: Color,
     on_closing: Option<Box<dyn FnMut() -> bool>>,
     pub(crate) title: String,
     /// Logical, without the parts under bars and the keyboard.
@@ -161,6 +162,7 @@ impl Host {
             list: RenderList::new(),
             encoder: Encoder::new(text),
             background: config.background,
+            edge: Color::TRANSPARENT,
             on_closing: config.on_closing,
             title: config.title,
             size: Size::ZERO,
@@ -190,7 +192,46 @@ impl Host {
         self.tree.set_system_dark(Some(dark));
     }
 
-    /// The colour behind the bars and the keyboard.
+    /// The colour to continue behind the bars: the window's own, under whatever
+    /// fills the whole window, such as what a dialog dims it with.
+    pub fn edge_color(&self) -> Color {
+        self.edge
+    }
+
+    fn find_edge(&self) -> Color {
+        let mut edge = self.clear_color();
+        let mut clips = 0;
+        for command in self.list.commands() {
+            match command {
+                RenderCommand::PushClip(_) => clips += 1,
+                RenderCommand::PopClip => clips -= 1,
+                RenderCommand::FillRect {
+                    rect,
+                    brush: Brush::Solid(over),
+                } if clips == 0
+                    && rect.x0 <= 0.0
+                    && rect.y0 <= 0.0
+                    && rect.x1 >= self.size.width
+                    && rect.y1 >= self.size.height =>
+                {
+                    let mix = |a: u8, b: u8| {
+                        let alpha = u32::from(over.a);
+                        ((u32::from(a) * (255 - alpha) + u32::from(b) * alpha + 127) / 255) as u8
+                    };
+                    edge = Color::rgba(
+                        mix(edge.r, over.r),
+                        mix(edge.g, over.g),
+                        mix(edge.b, over.b),
+                        255,
+                    );
+                }
+                _ => {}
+            }
+        }
+        edge
+    }
+
+    /// What the window is cleared to before a frame.
     pub fn clear_color(&self) -> Color {
         self.background
             .unwrap_or_else(|| self.tree.theme().colors.window)
@@ -213,6 +254,7 @@ impl Host {
             self.tree.layout(size);
         }
         self.tree.paint(&mut self.list);
+        self.edge = self.find_edge();
         self.tree.take_dirty_region();
         self.tree.finish_frame(Default::default());
         self.encoder.encode(&self.list, scale)
@@ -510,6 +552,24 @@ mod tests {
             after >> State::FIELD_AT & 0xff
         );
         assert_ne!(after & State::REDRAW, 0);
+    }
+
+    #[test]
+    fn what_dims_the_window_dims_its_edges() {
+        let open = signal(false);
+        let mut host = host(move || sagui_widgets::dialog(open, || button("Go")));
+        let window = host.clear_color();
+        assert_eq!(host.edge_color(), window);
+        open.set(true);
+        host.state(ms(10));
+        host.frame(ms(16), 800.0, 1600.0, 2.0);
+        assert!(host.edge_color().r < window.r);
+        assert_eq!(host.clear_color(), window);
+        // Back closes the dialog before it leaves the application.
+        assert_ne!(host.state(ms(20)).0 & State::TAKES_BACK, 0);
+        assert!(!host.back());
+        assert!(!open.get());
+        assert!(host.back());
     }
 
     #[test]

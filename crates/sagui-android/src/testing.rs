@@ -8,7 +8,7 @@ pub struct FakeFonts;
 impl Fonts for FakeFonts {
     fn define(&self, _: u32, _: Option<&str>, _: bool, _: &FontSpec) {}
     fn metrics(&self, _: u32, size: f32) -> (f32, f32) {
-        (size * 0.8, size * 1.2)
+        (size * 0.8, size * 1.4)
     }
     fn width(&self, _: u32, size: f32, text: &str) -> f32 {
         text.chars().count() as f32 * size * 0.5

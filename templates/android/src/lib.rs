@@ -31,14 +31,17 @@ fn view() -> impl View {
                 name => format!("Hello, {name}! 👋"),
             }),
             text_input(name).label("Name").placeholder("Ada"),
-            multi_line_text_box(notes).label("Notes").height(120.0),
+            multi_line_text_box(notes)
+                .label("Notes")
+                .height(120.0)
+                .fill_width(),
             checkbox("Send me news", news),
             row![
                 button("Count")
                     .primary()
                     .on_click(move || count.update(|n| *n += 1)),
                 button("Start over").on_click(move || asking.set(true)),
-                text(move || format!("{} times", count.get())),
+                text(move || format!("{} times", count.get())).v_align(Alignment::Center),
             ]
             .gap(12),
             dialog(asking, move || {
