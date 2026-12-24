@@ -311,9 +311,9 @@ impl Transition {
     /// interrupted one continues from where it was. While the key stays the
     /// same the value follows `target`, so a resize does not animate. The first
     /// call returns `target`.
-    pub fn toward(
+    pub fn toward<C: FrameClock>(
         &self,
-        cx: &mut dyn FrameClock,
+        cx: &mut C,
         key: u32,
         target: f64,
         duration: Duration,
@@ -476,12 +476,11 @@ impl RowReveal {
         let target = if opening { visible } else { 0.0 };
         let duration = cx.theme().motion.slide;
         let key = self.run.get().wrapping_add(1);
-        let shown = self.slide.toward(cx, key, target, duration);
+        self.slide.toward(cx, key, target, duration);
         if !self.slide.is_moving() {
             self.running.set(false);
             return None;
         }
-        let _ = shown;
         self.painted()
     }
 }

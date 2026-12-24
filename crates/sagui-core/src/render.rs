@@ -670,7 +670,11 @@ pub struct PaintCx<'a> {
     /// The tree's time, or `None` where nothing moves.
     clock: Option<web_time::Duration>,
     moving: bool,
+    move_children: Option<ShiftCommands>,
 }
+
+/// [`RenderList::shift_down`], reached only through [`PaintCx::move_children`].
+pub(crate) type ShiftCommands = fn(&mut RenderList, usize, f64);
 
 impl<'a> PaintCx<'a> {
     pub fn new(list: &'a mut RenderList, dpi_scale: f64) -> Self {
@@ -681,6 +685,7 @@ impl<'a> PaintCx<'a> {
             diagnostics: &EMPTY_STATS,
             clock: None,
             moving: false,
+            move_children: None,
         }
     }
 
@@ -693,6 +698,19 @@ impl<'a> PaintCx<'a> {
     /// Whether this paint asked for another frame.
     pub(crate) fn is_moving(&self) -> bool {
         self.moving
+    }
+
+    /// Says that some children are to be drawn away from where they were laid
+    /// out, so that [`Widget::child_paint_offset`](crate::tree::Widget) is asked
+    /// for each of them. Holds until the widget is painted again.
+    pub fn move_children(&mut self) {
+        // Handed over as a function, so that a program without such a widget
+        // does not carry the code that moves drawing commands.
+        self.move_children = Some(RenderList::shift_down);
+    }
+
+    pub(crate) fn moves_children(&self) -> Option<ShiftCommands> {
+        self.move_children
     }
 
     /// The time on the tree's clock. Zero with reduced motion.
@@ -721,6 +739,7 @@ impl<'a> PaintCx<'a> {
             diagnostics: &EMPTY_STATS,
             clock: None,
             moving: false,
+            move_children: None,
         }
     }
 

@@ -489,7 +489,6 @@ pub trait Widget: 'static {
         true
     }
 
-    /// Re-evaluates any reactive signal dependencies; returns `(changed, deps)`.
     /// Paint a child that [`Widget::is_child_visible`] reports as hidden, such
     /// as content that is closing. It stays out of input, focus and
     /// accessibility.
@@ -497,11 +496,13 @@ pub trait Widget: 'static {
         false
     }
     /// Draws a child and what is in it this far below where it was laid out,
-    /// without moving it for input or accessibility. Read after the widget's own
-    /// paint, inside [`Widget::child_clip`].
+    /// without moving it for input or accessibility. Only asked for when
+    /// [`Widget::paint`] last called [`PaintCx::move_children`], and applied
+    /// inside [`Widget::child_clip`].
     fn child_paint_offset(&self, _index: usize) -> f64 {
         0.0
     }
+    /// Re-evaluates any reactive signal dependencies; returns `(changed, deps)`.
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         (false, FxHashSet::default())
     }
@@ -731,6 +732,8 @@ struct Node {
     /// Per-node retained draw commands (regenerated only when `NEEDS_PAINT` is set).
     cached_paint: RenderList,
     cached_overlay: RenderList,
+    /// Set by the last paint of a widget that draws its children elsewhere.
+    move_children: Option<crate::render::ShiftCommands>,
     // Ink emitted by the last paint, including unclipped descendants.
     subtree_ink: Option<Rect>,
     scopes: Vec<ReactiveScope>,
@@ -1221,6 +1224,7 @@ impl UiTree {
             dependencies: Default::default(),
             cached_paint: RenderList::new(),
             cached_overlay: RenderList::new(),
+            move_children: None,
             subtree_ink: None,
             scopes: Vec::new(),
         });
@@ -1865,7 +1869,6 @@ impl UiTree {
             .any(|&id| self.nodes.contains_key(id))
     }
 
-    /// Advances all widget animations to `now`. Returns `true` if any animation is still active.
     /// Runs [`debounce`](crate::timer::debounce) callbacks that are due at `now`
     /// and returns the next deadline, on the same clock. A host that sleeps must
     /// call this before it does, and again at the returned time.
@@ -1883,6 +1886,7 @@ impl UiTree {
         }
     }
 
+    /// Advances all widget animations to `now`. Returns `true` if any animation is still active.
     pub fn tick_animations(&mut self, now: web_time::Duration) -> bool {
         self.tick_timers(now);
         // Worker writes may start or hide an animation while the host is asleep.
