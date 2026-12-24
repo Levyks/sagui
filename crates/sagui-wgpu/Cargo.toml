@@ -14,7 +14,7 @@ categories.workspace = true
 workspace = true
 
 [dependencies]
-sagui-core.workspace = true
+sagui-core = { workspace = true, features = ["swash-text"] }
 wgpu.workspace = true
 bytemuck.workspace = true
 pollster.workspace = true

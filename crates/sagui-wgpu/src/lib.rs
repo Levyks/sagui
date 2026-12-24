@@ -6,10 +6,8 @@
 use bytemuck::{Pod, Zeroable};
 use rustc_hash::FxHashMap;
 use sagui_core::color::Color;
-use sagui_core::geometry::{Rect, Size};
-use sagui_core::render::{
-    Frame, FrameError, FrameRenderer, ImageData, RenderCommand, RenderList, TextMeasurer,
-};
+use sagui_core::geometry::Rect;
+use sagui_core::render::{Frame, FrameError, FrameRenderer, ImageData, RenderCommand, RenderList};
 use std::sync::{Arc, Weak};
 use swash::FontRef;
 use swash::scale::{Render, ScaleContext, Source};
@@ -20,111 +18,10 @@ pub use wgpu;
 const ATLAS_SIZE: u32 = 1024;
 const ATLAS_PADDING: u32 = 1;
 
-/// Lightweight handle to raw TTF/OTF font bytes (parsed lazily on demand by `swash`).
-#[derive(Clone)]
-pub struct FontData {
-    bytes: Arc<[u8]>,
-    offset: u32,
-    key: swash::CacheKey,
-}
-
-impl FontData {
-    pub fn from_bytes(bytes: Vec<u8>) -> Option<Self> {
-        Self::from_arc(bytes.into())
-    }
-
-    pub fn from_arc(bytes: Arc<[u8]>) -> Option<Self> {
-        let font = FontRef::from_index(&bytes, 0)?;
-        let offset = font.offset;
-        let key = font.key;
-        Some(Self { bytes, offset, key })
-    }
-
-    #[inline]
-    pub fn as_ref(&self) -> FontRef<'_> {
-        FontRef {
-            data: &self.bytes,
-            offset: self.offset,
-            key: self.key,
-        }
-    }
-}
-
-/// Loads a default system sans-serif UI font (Windows/macOS/Linux).
-pub fn load_default_system_font() -> Option<FontData> {
-    #[cfg(target_os = "windows")]
-    let candidates = [
-        r"C:\Windows\Fonts\segoeui.ttf",
-        r"C:\Windows\Fonts\arial.ttf",
-        r"C:\Windows\Fonts\calibri.ttf",
-    ];
-    #[cfg(target_os = "macos")]
-    let candidates = [
-        "/System/Library/Fonts/SFNS.ttf",
-        "/System/Library/Fonts/Helvetica.ttc",
-        "/Library/Fonts/Arial.ttf",
-    ];
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let candidates = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans.ttf",
-        "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
-    ];
-
-    for path in candidates {
-        if let Ok(bytes) = std::fs::read(path)
-            && let Some(font) = FontData::from_bytes(bytes)
-        {
-            return Some(font);
-        }
-    }
-    None
-}
-
-/// `TextMeasurer` backed by `swash` (matching `sagui-sw` metrics).
-#[derive(Clone)]
-pub struct WgpuTextMeasurer {
-    font: Option<FontData>,
-}
-
-impl WgpuTextMeasurer {
-    pub fn new(font: Option<FontData>) -> Self {
-        Self { font }
-    }
-}
-
-impl TextMeasurer for WgpuTextMeasurer {
-    fn measure_text(&self, text: &str, font_size: f64) -> Size {
-        let Some(font_data) = &self.font else {
-            let char_count = text.chars().count() as f64;
-            return Size::new(char_count * font_size * 0.56, font_size * 1.25);
-        };
-        let font = font_data.as_ref();
-        let px = font_size as f32;
-        let metrics = font.metrics(&[]).scale(px);
-        let gm = font.glyph_metrics(&[]).scale(px);
-        let charmap = font.charmap();
-
-        let mut width = 0.0f32;
-        for ch in text.chars() {
-            let gid = charmap.map(ch);
-            width += gm.advance_width(gid);
-        }
-        let line_h = (metrics.ascent + metrics.descent + metrics.leading).max(px * 1.25) as f64;
-        Size::new(width as f64, line_h)
-    }
-
-    /// The wgpu renderer draws every family/weight with its single loaded font, so the
-    /// plain measurement is exact.
-    fn measure_text_styled(
-        &self,
-        text: &str,
-        font_size: f64,
-        _font: &sagui_core::style::FontSpec,
-    ) -> Size {
-        self.measure_text(text, font_size)
-    }
-}
+pub use sagui_core::render::text_service::{
+    FontData, SwashTextMeasurer as WgpuTextMeasurer, load_default_system_font,
+};
+use sagui_core::render::text_service::{char_advance, glyph_rows};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -190,7 +87,7 @@ struct GlyphAtlas {
     cursor_x: u32,
     cursor_y: u32,
     row_height: u32,
-    entries: FxHashMap<(u16, u16), CachedGlyph>,
+    entries: FxHashMap<(u64, u16, u16), CachedGlyph>,
     scale_cx: ScaleContext,
 }
 
@@ -254,7 +151,7 @@ impl GlyphAtlas {
         px_size: f32,
     ) -> Option<CachedGlyph> {
         let size_key = px_size.round().clamp(1.0, 512.0) as u16;
-        let key = (gid, size_key);
+        let key = (font.key.value(), gid, size_key);
         if let Some(&cached) = self.entries.get(&key) {
             return Some(cached);
         }
@@ -378,7 +275,7 @@ pub struct WgpuRenderer {
     atlas: GlyphAtlas,
     texture_layout: wgpu::BindGroupLayout,
     images: FxHashMap<(usize, u32, u32), ImageBinding>,
-    font: Option<FontData>,
+    text: WgpuTextMeasurer,
     instances: Vec<QuadInstance>,
     batches: Vec<DrawBatch>,
     clip_stack: Vec<Rect>,
@@ -457,7 +354,7 @@ impl WgpuRenderer {
             format,
         );
         if let Some(custom) = font_bytes.and_then(FontData::from_arc) {
-            renderer.font = Some(custom);
+            renderer.text = WgpuTextMeasurer::new(Some(custom));
         }
         Ok(renderer)
     }
@@ -630,7 +527,7 @@ impl WgpuRenderer {
             atlas,
             texture_layout: atlas_layout,
             images: FxHashMap::default(),
-            font,
+            text: WgpuTextMeasurer::new(font),
             instances: Vec::with_capacity(256),
             batches: Vec::with_capacity(16),
             clip_stack: Vec::new(),
@@ -638,7 +535,7 @@ impl WgpuRenderer {
     }
 
     pub fn text_measurer(&self) -> WgpuTextMeasurer {
-        WgpuTextMeasurer::new(self.font.clone())
+        self.text.clone()
     }
 
     fn validate_extent(device: &wgpu::Device, w: u32, h: u32) -> Result<(), FrameError> {
@@ -1084,27 +981,55 @@ impl WgpuRenderer {
                     text,
                     origin,
                     font_size,
-                    font: _,
+                    font: spec,
                     color,
                 } => {
                     if text.is_empty() || color.a == 0 {
                         continue;
                     }
-                    let Some(font_data) = self.font.clone() else {
+                    let Some(font_data) = self.text.resolve(spec).cloned() else {
+                        let clip = self.current_scissor(s, width, height);
+                        let adv = char_advance(*font_size) * dpi_scale;
+                        let cell = ((adv / 6.).floor() as f32).max(1.);
+                        let y = (origin.y * dpi_scale + (font_size * dpi_scale).max(7.) * 0.14)
+                            .round() as f32;
+                        for (i, ch) in text.chars().enumerate() {
+                            let x = (origin.x * dpi_scale + i as f64 * adv).round() as f32;
+                            if x > width as f32 {
+                                break;
+                            }
+                            for (row, mask) in glyph_rows(ch).into_iter().enumerate() {
+                                for col in 0..5 {
+                                    if mask & (1 << (4 - col)) != 0 {
+                                        self.push_instance(
+                                            QuadInstance {
+                                                rect: [
+                                                    x + col as f32 * cell,
+                                                    y + row as f32 * cell,
+                                                    cell,
+                                                    cell,
+                                                ],
+                                                uv: [0.; 4],
+                                                color: Self::color_f32(*color),
+                                                params: [0.; 4],
+                                            },
+                                            clip,
+                                        );
+                                    }
+                                }
+                            }
+                        }
                         continue;
                     };
                     let font = font_data.as_ref();
                     let px_size = (*font_size as f32 * s).max(1.0);
                     let metrics = font.metrics(&[]).scale(px_size);
-                    let gm = font.glyph_metrics(&[]).scale(px_size);
-                    let charmap = font.charmap();
                     let baseline_y = origin.y as f32 * s + metrics.ascent;
-                    let mut pen_x = origin.x as f32 * s;
+                    let mut pen_x = origin.x * dpi_scale;
                     let sc = self.current_scissor(s, width, height);
                     let col = Self::color_f32(*color);
 
-                    for ch in text.chars() {
-                        let gid = charmap.map(ch);
+                    for (gid, advance) in font_data.glyphs(text, *font_size) {
                         if let Some(glyph) = self.atlas.get_or_rasterize(
                             &self.device,
                             &self.texture_layout,
@@ -1115,7 +1040,7 @@ impl WgpuRenderer {
                         ) && glyph.width > 0
                             && glyph.height > 0
                         {
-                            let gx = pen_x.round() + glyph.left as f32;
+                            let gx = pen_x.round() as f32 + glyph.left as f32;
                             let gy = baseline_y.round() - glyph.top as f32;
                             self.push_instance(
                                 QuadInstance {
@@ -1127,7 +1052,7 @@ impl WgpuRenderer {
                                 sc,
                             );
                         }
-                        pen_x += gm.advance_width(gid);
+                        pen_x += advance * dpi_scale;
                     }
                 }
             }

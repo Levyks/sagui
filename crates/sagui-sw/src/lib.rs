@@ -4,11 +4,10 @@ mod fallback_font;
 
 use rustc_hash::FxHashMap;
 use sagui_core::color::{Brush, Color};
-use sagui_core::geometry::{Rect, RoundedRect, Size};
-use sagui_core::render::{RenderCommand, RenderList, Renderer, TextMeasurer};
-use sagui_core::style::{FontFamily, FontSpec, FontWeight};
+use sagui_core::geometry::{Rect, RoundedRect};
+use sagui_core::render::{RenderCommand, RenderList, Renderer};
+use sagui_core::style::FontSpec;
 use std::sync::Arc;
-use swash::FontRef;
 use swash::scale::{Render, ScaleContext, Source};
 use swash::zeno::Format;
 use tiny_skia::{
@@ -17,206 +16,10 @@ use tiny_skia::{
 
 pub use {softbuffer, tiny_skia};
 
-/// Lightweight handle to raw TTF/OTF font bytes (parsed lazily on demand by `swash`).
-#[derive(Clone)]
-pub struct FontData {
-    bytes: Arc<[u8]>,
-    offset: u32,
-    key: swash::CacheKey,
-}
-
-impl FontData {
-    pub fn from_bytes(bytes: Vec<u8>) -> Option<Self> {
-        Self::from_arc(bytes.into())
-    }
-
-    pub fn from_arc(bytes: Arc<[u8]>) -> Option<Self> {
-        let font = FontRef::from_index(&bytes, 0)?;
-        let offset = font.offset;
-        let key = font.key;
-        Some(Self { bytes, offset, key })
-    }
-
-    #[inline]
-    pub fn as_ref(&self) -> FontRef<'_> {
-        FontRef {
-            data: &self.bytes,
-            offset: self.offset,
-            key: self.key,
-        }
-    }
-}
-
-/// Loads a default system sans-serif UI font (Windows/macOS/Linux).
-#[cfg(not(target_arch = "wasm32"))]
-pub fn load_default_system_font() -> Option<FontData> {
-    #[cfg(target_os = "windows")]
-    let candidates = [
-        r"C:\Windows\Fonts\segoeui.ttf",
-        r"C:\Windows\Fonts\arial.ttf",
-        r"C:\Windows\Fonts\calibri.ttf",
-    ];
-    #[cfg(target_os = "macos")]
-    let candidates = [
-        "/System/Library/Fonts/SFNS.ttf",
-        "/System/Library/Fonts/Helvetica.ttc",
-        "/Library/Fonts/Arial.ttf",
-    ];
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let candidates = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans.ttf",
-        "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
-    ];
-
-    for path in candidates {
-        if let Ok(bytes) = std::fs::read(path)
-            && let Some(font) = FontData::from_bytes(bytes)
-        {
-            return Some(font);
-        }
-    }
-    None
-}
-
-/// On WebAssembly there is no local filesystem; pass a TTF via `App::font_bytes(...)`.
-#[cfg(target_arch = "wasm32")]
-pub fn load_default_system_font() -> Option<FontData> {
-    None
-}
-
-/// Loads a system bold sans-serif font (best effort).
-#[cfg(not(target_arch = "wasm32"))]
-pub fn load_bold_system_font() -> Option<FontData> {
-    #[cfg(target_os = "windows")]
-    let candidates = [
-        r"C:\Windows\Fonts\segoeuib.ttf",
-        r"C:\Windows\Fonts\arialbd.ttf",
-    ];
-    #[cfg(target_os = "macos")]
-    let candidates = [
-        "/System/Library/Fonts/SFNS.ttf",
-        "/Library/Fonts/Arial Bold.ttf",
-    ];
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let candidates = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
-    ];
-    for path in candidates {
-        if let Ok(bytes) = std::fs::read(path)
-            && let Some(font) = FontData::from_bytes(bytes)
-        {
-            return Some(font);
-        }
-    }
-    None
-}
-
-#[cfg(target_arch = "wasm32")]
-pub fn load_bold_system_font() -> Option<FontData> {
-    None
-}
-
-/// Loads a system monospace font (best effort).
-#[cfg(not(target_arch = "wasm32"))]
-pub fn load_monospace_system_font() -> Option<FontData> {
-    #[cfg(target_os = "windows")]
-    let candidates = [
-        r"C:\Windows\Fonts\consola.ttf",
-        r"C:\Windows\Fonts\cour.ttf",
-    ];
-    #[cfg(target_os = "macos")]
-    let candidates = [
-        "/System/Library/Fonts/Menlo.ttc",
-        "/System/Library/Fonts/Monaco.ttf",
-    ];
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let candidates = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-        "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
-    ];
-    for path in candidates {
-        if let Ok(bytes) = std::fs::read(path)
-            && let Some(font) = FontData::from_bytes(bytes)
-        {
-            return Some(font);
-        }
-    }
-    None
-}
-
-#[cfg(target_arch = "wasm32")]
-pub fn load_monospace_system_font() -> Option<FontData> {
-    None
-}
-
-/// `TextMeasurer` backed by `swash` (lazy per-glyph metrics, no eager whole-font expansion).
-#[derive(Clone)]
-pub struct SwashTextMeasurer {
-    font: Option<FontData>,
-    /// Lazily loaded system monospace font (same one `SoftwareRenderer` draws
-    /// `FontFamily::Monospace` with); `Some(None)` = not available.
-    mono: std::sync::Arc<std::sync::OnceLock<Option<FontData>>>,
-    /// Lazily loaded system bold font (same as `SoftwareRenderer` uses for bold).
-    bold: std::sync::Arc<std::sync::OnceLock<Option<FontData>>>,
-}
-
-impl SwashTextMeasurer {
-    pub fn new(font: Option<FontData>) -> Self {
-        Self {
-            font,
-            mono: Default::default(),
-            bold: Default::default(),
-        }
-    }
-
-    fn resolve(&self, spec: &FontSpec) -> Option<&FontData> {
-        match (&spec.family, spec.weight) {
-            (FontFamily::Monospace, _) => {
-                self.mono.get_or_init(load_monospace_system_font).as_ref()
-            }
-            (_, FontWeight::Bold) => self.bold.get_or_init(load_bold_system_font).as_ref(),
-            _ => None,
-        }
-        .or(self.font.as_ref())
-    }
-
-    fn measure_with(font: Option<&FontData>, text: &str, font_size: f64) -> Size {
-        let Some(font_data) = font else {
-            let char_count = text.chars().count() as f64;
-            return Size::new(
-                char_count * fallback_font::char_advance(font_size),
-                font_size * 1.25,
-            );
-        };
-
-        let font = font_data.as_ref();
-        let px = font_size as f32;
-        let charmap = font.charmap();
-        let glyph_metrics = font.glyph_metrics(&[]).scale(px);
-        let metrics = font.metrics(&[]).scale(px);
-
-        let mut width = 0.0_f64;
-        for ch in text.chars() {
-            let gid = charmap.map(ch);
-            width += f64::from(glyph_metrics.advance_width(gid));
-        }
-
-        let line_height = (metrics.ascent + metrics.descent + metrics.leading).max(px * 1.2);
-        Size::new(width, line_height as f64)
-    }
-}
-
-impl TextMeasurer for SwashTextMeasurer {
-    fn measure_text(&self, text: &str, font_size: f64) -> Size {
-        Self::measure_with(self.font.as_ref(), text, font_size)
-    }
-
-    fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
-        Self::measure_with(self.resolve(font), text, font_size)
-    }
-}
+pub use sagui_core::render::text_service::{
+    FontData, SwashTextMeasurer, load_bold_system_font, load_default_system_font,
+    load_monospace_system_font,
+};
 
 struct CachedGlyph {
     left: i32,
@@ -281,9 +84,8 @@ impl SoftwareRenderer {
     /// A single supplied face for every style. Avoids system font lookup
     /// for portable snapshots. Invalid font bytes are rejected by FontData.
     pub fn pinned(font: FontData) -> Self {
-        let renderer = Self::new(Some(font.clone()));
-        let _ = renderer.text.bold.set(Some(font.clone()));
-        let _ = renderer.text.mono.set(Some(font));
+        let mut renderer = Self::new(None);
+        renderer.text = SwashTextMeasurer::pinned(font);
         renderer
     }
 
@@ -531,12 +333,10 @@ impl SoftwareRenderer {
             return;
         };
         let font = font_data.as_ref();
-        let font_key = font_data.key.value();
+        let font_key = font.key.value();
         let scale = self.dpi_scale as f32;
         let px_size = (font_size as f32 * scale).max(1.0);
 
-        let charmap = font.charmap();
-        let glyph_metrics = font.glyph_metrics(&[]).scale(px_size);
         let ascent = font.metrics(&[]).scale(px_size).ascent;
 
         let pw = self.pixmap.width() as i32;
@@ -551,8 +351,7 @@ impl SoftwareRenderer {
         let baseline_y = y as f32 * scale + ascent;
         let pixels = self.pixmap.pixels_mut();
 
-        for ch in text.chars() {
-            let gid = charmap.map(ch);
+        for (gid, advance) in font_data.glyphs(text, font_size) {
             let key = (font_key, gid, size_key);
             if self.glyph_cache.len() >= 2048 || self.glyph_bytes >= 8 * 1024 * 1024 {
                 self.glyph_cache.clear();
@@ -588,14 +387,14 @@ impl SoftwareRenderer {
                     || gx0.saturating_add(gw as i32) <= clip_x0
                     || gy0.saturating_add(gh as i32) <= clip_y0
                 {
-                    cursor_x += f64::from(glyph_metrics.advance_width(gid));
+                    cursor_x += advance * self.dpi_scale;
                     continue;
                 }
 
                 let rows = (clip_y0 - gy0).clamp(0, gh as i32)..(clip_y1 - gy0).clamp(0, gh as i32);
                 let cols = (clip_x0 - gx0).clamp(0, gw as i32)..(clip_x1 - gx0).clamp(0, gw as i32);
                 if cols.is_empty() {
-                    cursor_x += f64::from(glyph_metrics.advance_width(gid));
+                    cursor_x += advance * self.dpi_scale;
                     continue;
                 }
                 for row in rows {
@@ -627,7 +426,7 @@ impl SoftwareRenderer {
                     }
                 }
             }
-            cursor_x += f64::from(glyph_metrics.advance_width(gid));
+            cursor_x += advance * self.dpi_scale;
         }
     }
 }

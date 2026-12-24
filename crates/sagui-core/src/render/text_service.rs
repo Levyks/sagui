@@ -1,0 +1,358 @@
+//! Shared portable font resolution and logical advances for software and wgpu.
+//! Draws one mapped glyph per Unicode scalar, without complex-script shaping.
+use super::{FontFamily, FontSpec, FontWeight, Size, TextMeasurer};
+use std::sync::Arc;
+use swash::FontRef;
+
+/// Lightweight handle to raw TTF/OTF font bytes (parsed lazily on demand by `swash`).
+#[derive(Clone)]
+pub struct FontData {
+    bytes: Arc<[u8]>,
+    offset: u32,
+    key: swash::CacheKey,
+}
+
+impl FontData {
+    /// Return glyph IDs and logical advances with identical mapping for
+    /// measuring, software glyphs and GPU quads, without building a glyph Vec.
+    pub fn glyphs<'a>(&'a self, text: &'a str, size: f64) -> impl Iterator<Item = (u16, f64)> + 'a {
+        let font = self.as_ref();
+        let cmap = font.charmap();
+        let metrics = font.glyph_metrics(&[]).scale(size as f32);
+        text.chars().map(move |ch| {
+            let id = cmap.map(ch);
+            (id, f64::from(metrics.advance_width(id)))
+        })
+    }
+
+    pub fn from_bytes(bytes: Vec<u8>) -> Option<Self> {
+        Self::from_arc(bytes.into())
+    }
+
+    pub fn from_arc(bytes: Arc<[u8]>) -> Option<Self> {
+        let font = FontRef::from_index(&bytes, 0)?;
+        let offset = font.offset;
+        let key = font.key;
+        Some(Self { bytes, offset, key })
+    }
+
+    #[inline]
+    pub fn as_ref(&self) -> FontRef<'_> {
+        FontRef {
+            data: &self.bytes,
+            offset: self.offset,
+            key: self.key,
+        }
+    }
+}
+
+/// Loads a default system sans-serif UI font (Windows/macOS/Linux).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_default_system_font() -> Option<FontData> {
+    #[cfg(target_os = "windows")]
+    let candidates = [
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+        r"C:\Windows\Fonts\calibri.ttf",
+    ];
+    #[cfg(target_os = "macos")]
+    let candidates = [
+        "/System/Library/Fonts/SFNS.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/Library/Fonts/Arial.ttf",
+    ];
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
+    ];
+
+    for path in candidates {
+        if let Ok(bytes) = std::fs::read(path)
+            && let Some(font) = FontData::from_bytes(bytes)
+        {
+            return Some(font);
+        }
+    }
+    None
+}
+
+/// On WebAssembly there is no local filesystem; pass a TTF via `App::font_bytes(...)`.
+#[cfg(target_arch = "wasm32")]
+pub fn load_default_system_font() -> Option<FontData> {
+    None
+}
+
+/// Loads a system bold sans-serif font (best effort).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_bold_system_font() -> Option<FontData> {
+    #[cfg(target_os = "windows")]
+    let candidates = [
+        r"C:\Windows\Fonts\segoeuib.ttf",
+        r"C:\Windows\Fonts\arialbd.ttf",
+    ];
+    #[cfg(target_os = "macos")]
+    let candidates = [
+        "/System/Library/Fonts/SFNS.ttf",
+        "/Library/Fonts/Arial Bold.ttf",
+    ];
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+    ];
+    for path in candidates {
+        if let Ok(bytes) = std::fs::read(path)
+            && let Some(font) = FontData::from_bytes(bytes)
+        {
+            return Some(font);
+        }
+    }
+    None
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn load_bold_system_font() -> Option<FontData> {
+    None
+}
+
+/// Loads a system monospace font (best effort).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_monospace_system_font() -> Option<FontData> {
+    #[cfg(target_os = "windows")]
+    let candidates = [
+        r"C:\Windows\Fonts\consola.ttf",
+        r"C:\Windows\Fonts\cour.ttf",
+    ];
+    #[cfg(target_os = "macos")]
+    let candidates = [
+        "/System/Library/Fonts/Menlo.ttc",
+        "/System/Library/Fonts/Monaco.ttf",
+    ];
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+    ];
+    for path in candidates {
+        if let Ok(bytes) = std::fs::read(path)
+            && let Some(font) = FontData::from_bytes(bytes)
+        {
+            return Some(font);
+        }
+    }
+    None
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn load_monospace_system_font() -> Option<FontData> {
+    None
+}
+
+/// `TextMeasurer` backed by `swash` (lazy per-glyph metrics, no eager whole-font expansion).
+#[derive(Clone)]
+pub struct SwashTextMeasurer {
+    font: Option<FontData>,
+    /// Lazily loaded system monospace font (same one `SoftwareRenderer` draws
+    /// `FontFamily::Monospace` with); `Some(None)` = not available.
+    mono: std::sync::Arc<std::sync::OnceLock<Option<FontData>>>,
+    /// Lazily loaded system bold font (same as `SoftwareRenderer` uses for bold).
+    bold: std::sync::Arc<std::sync::OnceLock<Option<FontData>>>,
+}
+
+impl SwashTextMeasurer {
+    pub fn new(font: Option<FontData>) -> Self {
+        Self {
+            font,
+            mono: Default::default(),
+            bold: Default::default(),
+        }
+    }
+
+    /// Use only the supplied face for every text style, including in CI.
+    pub fn pinned(font: FontData) -> Self {
+        let service = Self::new(Some(font.clone()));
+        let _ = service.bold.set(Some(font.clone()));
+        let _ = service.mono.set(Some(font));
+        service
+    }
+
+    /// Resolve the exact font used by both measurement and paint.
+    pub fn resolve(&self, spec: &FontSpec) -> Option<&FontData> {
+        match (&spec.family, spec.weight) {
+            (FontFamily::Monospace, _) => {
+                self.mono.get_or_init(load_monospace_system_font).as_ref()
+            }
+            (_, FontWeight::Bold) => self.bold.get_or_init(load_bold_system_font).as_ref(),
+            _ => None,
+        }
+        .or(self.font.as_ref())
+    }
+
+    fn measure_with(font: Option<&FontData>, text: &str, font_size: f64) -> Size {
+        let Some(font_data) = font else {
+            let char_count = text.chars().count() as f64;
+            return Size::new(char_count * char_advance(font_size), font_size * 1.25);
+        };
+
+        let px = font_size as f32;
+        let metrics = font_data.as_ref().metrics(&[]).scale(px);
+        let width = font_data
+            .glyphs(text, font_size)
+            .map(|(_, advance)| advance)
+            .sum();
+        let line_height = (metrics.ascent + metrics.descent + metrics.leading).max(px * 1.2);
+        Size::new(width, line_height as f64)
+    }
+}
+
+impl TextMeasurer for SwashTextMeasurer {
+    fn measure_text(&self, text: &str, font_size: f64) -> Size {
+        Self::measure_with(self.font.as_ref(), text, font_size)
+    }
+
+    fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
+        Self::measure_with(self.resolve(font), text, font_size)
+    }
+}
+
+/// Returns 7 row bitmasks (bits 4..0 = left..right) for printable ASCII `0x20..=0x7E`.
+pub fn glyph_rows(ch: char) -> [u8; 7] {
+    match ch {
+        ' ' => [0, 0, 0, 0, 0, 0, 0],
+        '!' => [0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04],
+        '"' => [0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00],
+        '#' => [0x0A, 0x1F, 0x0A, 0x0A, 0x1F, 0x0A, 0x00],
+        '$' => [0x04, 0x0F, 0x14, 0x0E, 0x05, 0x1E, 0x04],
+        '%' => [0x19, 0x1A, 0x04, 0x04, 0x0B, 0x13, 0x00],
+        '&' => [0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D],
+        '\'' => [0x04, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00],
+        '(' => [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
+        ')' => [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
+        '*' => [0x00, 0x0A, 0x04, 0x1F, 0x04, 0x0A, 0x00],
+        '+' => [0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00],
+        ',' => [0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08],
+        '-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+        '.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00],
+        '/' => [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
+        '0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+        '1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        '2' => [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
+        '3' => [0x1F, 0x02, 0x04, 0x06, 0x01, 0x11, 0x0E],
+        '4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+        '5' => [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+        '6' => [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+        '7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+        '8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+        '9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+        ':' => [0x00, 0x04, 0x00, 0x00, 0x00, 0x04, 0x00],
+        ';' => [0x00, 0x04, 0x00, 0x00, 0x04, 0x04, 0x08],
+        '<' => [0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02],
+        '=' => [0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00],
+        '>' => [0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08],
+        '?' => [0x0E, 0x11, 0x01, 0x06, 0x04, 0x00, 0x04],
+        '@' => [0x0E, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0E],
+        'A' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'B' => [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+        'C' => [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+        'D' => [0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C],
+        'E' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+        'F' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+        'G' => [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+        'H' => [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'I' => [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        'J' => [0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C],
+        'K' => [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+        'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+        'M' => [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+        'N' => [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+        'O' => [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'P' => [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+        'Q' => [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+        'R' => [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+        'S' => [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+        'T' => [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+        'U' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+        'W' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+        'X' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+        'Y' => [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+        'Z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+        '[' => [0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E],
+        '\\' => [0x10, 0x08, 0x08, 0x04, 0x02, 0x02, 0x01],
+        ']' => [0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E],
+        '^' => [0x04, 0x0A, 0x11, 0x00, 0x00, 0x00, 0x00],
+        '_' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F],
+        '`' => [0x08, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00],
+        'a' => [0x00, 0x00, 0x0E, 0x01, 0x0F, 0x11, 0x0F],
+        'b' => [0x10, 0x10, 0x1E, 0x11, 0x11, 0x11, 0x1E],
+        'c' => [0x00, 0x00, 0x0E, 0x10, 0x10, 0x11, 0x0E],
+        'd' => [0x01, 0x01, 0x0F, 0x11, 0x11, 0x11, 0x0F],
+        'e' => [0x00, 0x00, 0x0E, 0x11, 0x1F, 0x10, 0x0E],
+        'f' => [0x06, 0x08, 0x1E, 0x08, 0x08, 0x08, 0x08],
+        'g' => [0x00, 0x0F, 0x11, 0x11, 0x0F, 0x01, 0x0E],
+        'h' => [0x10, 0x10, 0x1E, 0x11, 0x11, 0x11, 0x11],
+        'i' => [0x04, 0x00, 0x0C, 0x04, 0x04, 0x04, 0x0E],
+        'j' => [0x02, 0x00, 0x06, 0x02, 0x02, 0x12, 0x0C],
+        'k' => [0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12],
+        'l' => [0x0C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        'm' => [0x00, 0x00, 0x1A, 0x15, 0x15, 0x15, 0x11],
+        'n' => [0x00, 0x00, 0x1E, 0x11, 0x11, 0x11, 0x11],
+        'o' => [0x00, 0x00, 0x0E, 0x11, 0x11, 0x11, 0x0E],
+        'p' => [0x00, 0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10],
+        'q' => [0x00, 0x0F, 0x11, 0x11, 0x0F, 0x01, 0x01],
+        'r' => [0x00, 0x00, 0x16, 0x19, 0x10, 0x10, 0x10],
+        's' => [0x00, 0x00, 0x0F, 0x10, 0x0E, 0x01, 0x1E],
+        't' => [0x08, 0x08, 0x1E, 0x08, 0x08, 0x09, 0x06],
+        'u' => [0x00, 0x00, 0x11, 0x11, 0x11, 0x13, 0x0D],
+        'v' => [0x00, 0x00, 0x11, 0x11, 0x11, 0x0A, 0x04],
+        'w' => [0x00, 0x00, 0x11, 0x11, 0x15, 0x15, 0x0A],
+        'x' => [0x00, 0x00, 0x11, 0x0A, 0x04, 0x0A, 0x11],
+        'y' => [0x00, 0x11, 0x11, 0x0F, 0x01, 0x11, 0x0E],
+        'z' => [0x00, 0x00, 0x1F, 0x02, 0x04, 0x08, 0x1F],
+        '{' => [0x02, 0x04, 0x04, 0x08, 0x04, 0x04, 0x02],
+        '|' => [0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+        '}' => [0x08, 0x04, 0x04, 0x02, 0x04, 0x04, 0x08],
+        '~' => [0x00, 0x08, 0x15, 0x02, 0x00, 0x00, 0x00],
+        '•' => [0x00, 0x00, 0x0E, 0x0E, 0x0E, 0x00, 0x00],
+        '▾' => [0x00, 0x00, 0x1F, 0x0E, 0x04, 0x00, 0x00],
+        '×' => [0x00, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x00],
+        '☰' => [0x00, 0x1F, 0x00, 0x1F, 0x00, 0x1F, 0x00],
+        _ => [0x0E, 0x11, 0x01, 0x06, 0x04, 0x00, 0x04],
+    }
+}
+
+/// Logical advance width per character for the fallback bitmap font (shared with `SwashTextMeasurer`).
+#[inline]
+pub fn char_advance(font_size: f64) -> f64 {
+    font_size * 0.65
+}
+
+#[test]
+fn long_and_localized_runs_match_their_logical_advances() {
+    let service = SwashTextMeasurer::new(load_default_system_font());
+    for spec in [
+        FontSpec::default(),
+        FontSpec::new(FontFamily::Monospace, FontWeight::Normal),
+        FontSpec::new(FontFamily::System, FontWeight::Bold),
+    ] {
+        for text in [
+            "São Paulo".to_owned(),
+            "árvore 🐒 東京".to_owned(),
+            "Wi".repeat(16000),
+        ] {
+            let measured = service.measure_text_styled(&text, 13.5, &spec);
+            let expected = service
+                .resolve(&spec)
+                .map(|font| {
+                    font.glyphs(&text, 13.5)
+                        .map(|(_, advance)| advance)
+                        .sum::<f64>()
+                })
+                .unwrap_or_else(|| char_advance(13.5) * text.chars().count() as f64);
+            assert!((expected - measured.width).abs() < 1e-6);
+            assert!(measured.height > 0.);
+        }
+    }
+}

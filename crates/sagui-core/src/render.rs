@@ -1,4 +1,6 @@
 use crate::color::{Brush, Color, StrokeStyle};
+#[cfg(feature = "swash-text")]
+pub mod text_service;
 mod vector;
 use crate::geometry::{Point, Rect, RoundedRect, Size};
 use crate::style::{FontFamily, FontSpec, FontWeight, Theme};

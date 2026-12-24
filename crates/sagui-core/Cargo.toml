@@ -14,6 +14,7 @@ categories.workspace = true
 workspace = true
 
 [features]
+swash-text = ["dep:swash"]
 default = ["locale-en"]
 locale-en = []
 locale-pt-br = []
@@ -25,6 +26,7 @@ locale-zh-cn = []
 a11y = ["dep:accesskit"]
 
 [dependencies]
+swash = {workspace=true, optional=true}
 bitflags.workspace = true
 kurbo.workspace = true
 rustc-hash.workspace = true

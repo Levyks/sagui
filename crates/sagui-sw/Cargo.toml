@@ -14,7 +14,7 @@ categories.workspace = true
 workspace = true
 
 [dependencies]
-sagui-core.workspace = true
+sagui-core = { workspace = true, features = ["swash-text"] }
 bytemuck.workspace = true
 rustc-hash.workspace = true
 softbuffer.workspace = true
