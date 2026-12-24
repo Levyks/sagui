@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # Feature = module and type, as their names appear in symbols.
 $symbols = [ordered]@{
     'code box'            = 'code_box', 'Code'
+    'code indenting'      = 'code_indent', 'Keys'
     'Rust highlighting'   = 'syntax', 'rust'
     'XML highlighting'    = 'syntax', 'xml'
     'keyword highlighting' = 'syntax', 'c_like'

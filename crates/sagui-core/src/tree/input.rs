@@ -303,6 +303,15 @@ impl UiTree {
     }
 
     fn route_key(&mut self, event: &Event, key: Key, modifiers: Modifiers) {
+        // A menu that has the keyboard comes before the widget still holding the focus.
+        if self.popup_owner_without_focus().is_none()
+            && let Some(id) = self.focused.filter(|&id| self.can_interact(id))
+            && let Some(widget) = self.nodes.get_mut(id).and_then(|n| n.widget.as_mut())
+            && widget.preview_key(key, modifiers)
+        {
+            self.hide_tooltip();
+            return;
+        }
         if key == Key::Escape {
             let closed = self.popups.is_some_and(|layer| (layer.escape)(self));
             self.hide_tooltip();

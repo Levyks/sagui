@@ -1243,9 +1243,14 @@ fn code_keyboard() {
     keys(&mut ui, &[Key::End, Key::Enter]);
     ui.type_text("b");
     assert_eq!(source.get(), "a\nb");
-    // Like the text area: Enter stays in it, Tab goes on.
+    // Enter stays in it and Tab indents; Escape, then Tab, goes on.
     key(&mut ui, Key::Tab);
+    assert_eq!(source.get(), "a\nb   ");
+    keys(&mut ui, &[Key::Escape, Key::Tab]);
     expect_focus(&ui, Role::MultilineTextInput, "Shown");
+    // A box that only shows never takes Tab.
+    key(&mut ui, Key::Tab);
+    expect_focus(&ui, Role::Button, "After");
     walk("code", &mut code(source));
 }
 
@@ -1253,10 +1258,48 @@ fn code_accessibility() {
     let source = signal(String::new());
     let mut ui = code(source);
     named("code", &ui);
+    let leave = Some("Press Escape, then Tab to leave");
+    let edited = get(&ui, Role::MultilineTextInput, "Source");
+    assert_eq!(edited.description(), leave);
+    assert_eq!(
+        get(&ui, Role::MultilineTextInput, "Shown").description(),
+        None
+    );
     set_text(&mut ui, Role::MultilineTextInput, "Source", "two\nlines");
     assert_eq!(source.get(), "two\nlines");
     let shown = get(&ui, Role::MultilineTextInput, "Shown");
     assert_eq!(shown.value(), Some("fn main() {}"));
+
+    // Only while Tab indents, after a field's own words, and in the app's language.
+    let indents = signal(true);
+    let ui = mount(move || {
+        code_box(signal(String::new()))
+            .tab_indents(indents)
+            .hint("SQL only")
+            .accessible_label("Query")
+    });
+    let described = |ui: &TestApp| {
+        get(ui, Role::MultilineTextInput, "Query")
+            .description()
+            .map(str::to_owned)
+    };
+    let both = "Press Escape, then Tab to leave. SQL only";
+    assert_eq!(described(&ui).as_deref(), Some(both));
+    let mut ui = ui;
+    indents.set(false);
+    ui.pump_frame();
+    assert_eq!(described(&ui).as_deref(), Some("SQL only"));
+    indents.set(true);
+
+    let ui = TestApp::builder()
+        .size(700, 400)
+        .theme(theme())
+        .locale(sagui::core::localization::packs::brazilian_portuguese())
+        .mount(|| code_box(signal(String::new())).accessible_label("Query"));
+    assert_eq!(
+        described(&ui).as_deref(),
+        Some("Pressione Escape e depois Tab para sair")
+    );
 }
 
 // forms

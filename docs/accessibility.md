@@ -71,6 +71,10 @@ fn notification_controls_are_reachable() {
 4. For virtualized widgets that can expose offscreen results, supply `find_virtual_items` and `reveal_virtual_item`. The test API can then request `.scroll_into_view()`. Collapsed descendants must be expanded before they can be addressed.
 5. Check keyboard behavior, focus restoration, names and assistive activation using [the tree example](tree.md) and [the AccessKit adapter](../crates/sagui-core/src/tree/a11y.rs) as references.
 
+## Where Tab does not move the focus
+
+An editable `code_box` uses Tab and Shift+Tab to indent. It keeps the keyboard from being trapped in two ways: Escape makes the next Tab or Shift+Tab move the focus, and so does Tab right after the focus came in by Tab. That Escape goes no further, so in a dialog a second one closes it. A screen reader reads "Press Escape, then Tab to leave" with the field, in the language of the app. A read-only or disabled box never takes Tab, and `.tab_indents(false)` turns indenting off.
+
 ## When the focused control goes away
 
 If the focused control is removed, nothing is focused: a second Enter does not reach

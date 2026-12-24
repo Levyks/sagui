@@ -1,11 +1,16 @@
 //! [`CodeBox`]: snippets, JSON, XML and other code, with highlighting and line numbers.
 
+use crate::code_indent::{Keys, Style};
 use crate::syntax::{Language, LineState, PLAIN, Token, TokenKind, token_color};
 use crate::text_area::{Area, CodeLayer, CodeSlot, area_methods};
+use crate::text_edit::{EditPolicy, Outcome, TextBuffer};
 use crate::text_lines::Span;
 use sagui_core::color::Color;
+use sagui_core::event::{Event, Key, Modifiers};
 use sagui_core::geometry::{Point, Rect, RoundedRect};
 use sagui_core::id::NodeId;
+#[cfg(feature = "a11y")]
+use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{
     Binding, IntoReactive, Memo, ReactiveProp, ReadSignal, RwSignal, SignalSlice, ValidatedSignal,
 };
@@ -151,6 +156,11 @@ pub fn code_box(text: impl IntoCode) -> CodeBox {
             numbers: false,
             marks_prop: None,
             marks: None,
+            indents_prop: ReactiveProp::Static(true),
+            indents: true,
+            keys: Default::default(),
+            #[cfg(feature = "a11y")]
+            leave_hint: String::new(),
         },
     }
 }
@@ -182,6 +192,14 @@ impl CodeBox {
     /// The columns between two tab stops, counted in spaces. The default is 4.
     pub fn tab_width(mut self, columns: usize) -> Self {
         self.area.tab_width = columns.max(1);
+        self
+    }
+
+    /// Whether Tab and Shift+Tab indent in an editable box, as they do by default. While
+    /// they do, Escape followed by Tab leaves the box, and so does Tab right after the
+    /// focus came in by Tab. With `false`, Tab always moves the focus.
+    pub fn tab_indents(mut self, indents: impl IntoReactive<bool>) -> Self {
+        self.code.indents_prop = indents.into_reactive();
         self
     }
 
@@ -226,6 +244,11 @@ struct Code {
     numbers: bool,
     marks_prop: Option<(ReactiveProp<bool>, Overlay)>,
     marks: Option<Overlay>,
+    indents_prop: ReactiveProp<bool>,
+    indents: bool,
+    keys: Keys,
+    #[cfg(feature = "a11y")]
+    leave_hint: String,
 }
 
 impl CodeLayer for Code {
@@ -237,7 +260,49 @@ impl CodeLayer for Code {
             self.marks = next;
         }
         let numbers = self.numbers_prop.update(&mut self.numbers);
-        (relines, relines || numbers)
+        let indents = self.indents_prop.update(&mut self.indents);
+        (relines, relines || numbers || indents)
+    }
+
+    fn preview_key(&mut self, key: Key, modifiers: Modifiers, editable: bool) -> bool {
+        self.keys.preview(key, modifiers, editable && self.indents)
+    }
+
+    fn focused_by_tab(&mut self) {
+        self.keys.focused_by_tab();
+    }
+
+    fn touched(&mut self) {
+        self.keys.touched();
+    }
+
+    fn event(
+        &mut self,
+        buf: &mut TextBuffer,
+        event: &Event,
+        policy: EditPolicy,
+        tab_width: usize,
+    ) -> Option<Outcome> {
+        let style = Style {
+            tab: self.indents,
+            tab_width,
+            after: self.language.opening(),
+        };
+        self.keys.event(buf, event, policy, style)
+    }
+
+    #[cfg(feature = "a11y")]
+    fn localize(&mut self, localization: &Localization) {
+        localization
+            .message(Message::CodeBoxLeave)
+            .clone_into(&mut self.leave_hint);
+    }
+
+    #[cfg(feature = "a11y")]
+    fn describe(&self, node: &mut sagui_core::accesskit::Node) {
+        if self.indents {
+            node.set_description(self.leave_hint.clone());
+        }
     }
 
     fn highlight(&self, line: &str, state: &mut LineState) -> Vec<Span> {

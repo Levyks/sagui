@@ -347,6 +347,7 @@ mod virtual_list;
 mod virtual_rows;
 pub use virtual_list::{VirtualGrid, VirtualItems, VirtualList, virtual_grid, virtual_list};
 mod code_box;
+mod code_indent;
 pub mod managed_dialogs;
 pub mod menu;
 pub mod misc;

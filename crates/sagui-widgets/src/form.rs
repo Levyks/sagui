@@ -1194,6 +1194,12 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
     fn set_disabled(&mut self, disabled: bool) {
         self.inner.set_disabled(disabled);
     }
+    fn preview_key(&mut self, key: Key, modifiers: sagui_core::event::Modifiers) -> bool {
+        self.inner.preview_key(key, modifiers)
+    }
+    fn focused_by_tab(&mut self) {
+        self.inner.focused_by_tab();
+    }
     fn wants_focus_on_press(&self) -> bool {
         self.inner.wants_focus_on_press()
     }
