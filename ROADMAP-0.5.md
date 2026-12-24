@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 36/126 tasks. 0.4.1: 16/16, 0.5.0: 20/110 |
-| Next action | 0.5.0: merge foundations (N, C, D), then widgets |
-| Last verified task | V10 |
+| Progress | 42/126 tasks. 0.4.1: 16/16, 0.5.0: 26/110 |
+| Next action | Widgets: look, select, inputs, table, tree and list, drag and drop, in parallel |
+| Last verified task | D05 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -44,6 +44,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24 / 0.5.0 | C01 C02 C03 C04 C05 C06 C07 | tree/overlay.rs, dialog.rs. popup_tests, popup_layer_tests, popup_placement_tests, dialog_tests. examples/custom_picker.rs uses only the prelude. docs/popups.md. Popups stay inside the window (C06 decision); tray menus keep their own windows. | Dialog scrim takes its theme token with the theme merge. Not tried in a real window yet: E03. |
 | 2026-12-24 / 0.5.0 | N02 N03 N04 N06 N07 N08 N09 | style/theme.rs, style/source_tests.rs, docs/theming.md. The contrast sweep covers both presets, both modes, 10 named and 200+ custom accents, and was seen failing with a broken derivation. Full gallery repaint unchanged: 12.7/6.5/10.8 µs before, 12.5/6.7/10.5 µs after. | N05: widgets still hold literal sizes. Following the Windows accent colour (optional in N04) not done. |
 | 2026-12-24 / 0.5.0 | V10 | crates/sagui-icons, 165 Lucide icons, 10 KB of data, optional feature. All 165 byte patterns searched in release binaries: only the icons used are present. Checked by eye at 100, 125, 150 and 200% (software). | GDI, Direct2D and wgpu pictures: E01. sagui-icons joins the publish order after sagui-core. |
+| 2026-12-24 / 0.5.0 | C08 D01 D02 D03 D04 D05 | crates/sagui-widgets/src/engine with 26 tests, driver_tests, hidden_windows. 100,000 rows, release: one changed item in a sorted view 8.6 ms (0.4 table 374 ms), re-sort 14 ms (217 ms), filter 2 ms (6 ms), select ~0. Two bugs found by its own tests and fixed. | Rough size of the engine is 100 KB before the old table code goes. Watch it as widgets move over. |
 
 ## Decisions already made
 
@@ -195,7 +196,7 @@ What each widget lacks, and whether an application could add it with today's pub
 - [x] **C05** Expose all of this publicly so an application can build its own picker. Rewrite `popup` on top of it and prove it with an example that uses only the public API.
 - [x] **C06** Decide whether popups may leave the window. Today they are limited to it, except in the tray. If separate popup windows are too risky for 0.5.0, record the limit and make small windows work well.
 - [x] **C07** Add `dialog(open, || view)`: dimmed background, trapped focus, default and cancel buttons, a close guard for unsaved changes, and correct semantics. Use the core's existing focus scopes.
-- [ ] **C08** Add a debounce helper based on the app clock, so tests control time and an idle app does no work.
+- [x] **C08** Add a debounce helper based on the app clock, so tests control time and an idle app does no work.
 - [ ] **C09** Give `scroll` and the data widgets a scroll handle: read, set, scroll to a key or view, and go to the top. Restore the position when a view comes back.
 - [x] **C10** Let a view choose its layout from its available width, for example `responsive(|size| …)`. Prevent layout loops and test sizes around the switching point.
 
@@ -203,11 +204,11 @@ What each widget lacks, and whether an application could add it with today's pub
 
 Build this once, before `select` and the table. Prove it with one small list before any widget depends on it.
 
-- [ ] **D01** Extract one engine from the 0.4.0 table: keyed items, visible order, filter, sort, and single or multiple selection. `select`, table, list and tree must not keep private copies of these rules.
-- [ ] **D02** Define item sources: a local signal, or a remote loader that receives the query, sort, filter and page. O10 and T06 are the two users and must fit the same contract. Write both as compile tests before fixing the API.
-- [ ] **D03** Define selection for items that are filtered out, not loaded, or deleted. The three cases differ. Today a key missing from the source is always dropped.
-- [ ] **D04** Update by key when the data changes: keep mounted views, focus and scroll position, and rebuild only what changed.
-- [ ] **D05** Test the engine alone at 100,000 items: change one item, select, filter, sort and load a page. Record the cost and the binary size it adds.
+- [x] **D01** Extract one engine from the 0.4.0 table: keyed items, visible order, filter, sort, and single or multiple selection. `select`, table, list and tree must not keep private copies of these rules.
+- [x] **D02** Define item sources: a local signal, or a remote loader that receives the query, sort, filter and page. O10 and T06 are the two users and must fit the same contract. Write both as compile tests before fixing the API.
+- [x] **D03** Define selection for items that are filtered out, not loaded, or deleted. The three cases differ. Today a key missing from the source is always dropped.
+- [x] **D04** Update by key when the data changes: keep mounted views, focus and scroll position, and rebuild only what changed.
+- [x] **D05** Test the engine alone at 100,000 items: change one item, select, filter, sort and load a page. Record the cost and the binary size it adds.
 
 ### Look of the widgets
 
