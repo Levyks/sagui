@@ -285,3 +285,126 @@ fn large_tree_measurements() {
         ui.smoke_capture().node_count
     );
 }
+
+#[test]
+fn external_collapse_invalidates_pending_and_restarts_on_reopen() {
+    let pending = Rc::new(RefCell::new(vec![]));
+    let out = pending.clone();
+    let expanded = signal(HashSet::from([1, 2]));
+    let mut ui = TestApp::builder().mount(|| {
+        model(signal(vec![Item(1, "Root", vec![Item(2, "Lazy", vec![])])]))
+            .expanded(expanded)
+            .lazy(|i| i.0 == 2, move |_, load| out.borrow_mut().push(load))
+    });
+    let stale = pending.borrow_mut().pop().unwrap();
+    expanded.set(HashSet::from([2]));
+    ui.pump_frame();
+    expanded.set(HashSet::from([1, 2]));
+    ui.pump_frame();
+    assert!(!stale.complete(vec![Item(3, "Stale", vec![])]));
+    let next = pending
+        .borrow_mut()
+        .pop()
+        .expect("reopened ancestor issues a fresh request");
+    expanded.set(HashSet::from([1]));
+    ui.pump_frame();
+    assert!(!next.fail());
+    expanded.set(HashSet::from([1, 2]));
+    ui.pump_frame();
+    assert!(
+        pending
+            .borrow_mut()
+            .pop()
+            .unwrap()
+            .complete(vec![Item(4, "Loaded", vec![])])
+    );
+    ui.tree_item("Loaded").expect_visible();
+    ui.tree_item("Stale").expect_hidden();
+}
+
+#[test]
+fn keyboard_skips_disabled_rows_and_returns_to_the_collapsed_parent() {
+    let source = signal(vec![
+        Item(6, "Locked", vec![]),
+        Item(1, "Group", vec![Item(2, "Inside", vec![])]),
+        Item(3, "Next", vec![]),
+    ]);
+    let expanded = signal(HashSet::from([1]));
+    let selection = signal(None);
+    let mut ui = TestApp::builder().mount(|| model(source).expanded(expanded).selected(selection));
+    ui.press_key(Key::Tab, Modifiers::empty());
+    ui.press_key(Key::Home, Modifiers::empty());
+    ui.press_key(Key::Enter, Modifiers::empty());
+    assert_eq!(selection.get(), Some(1));
+    ui.press_key(Key::Down, Modifiers::empty());
+    expanded.set(HashSet::new());
+    ui.pump_frame();
+    assert!(ui.tree_item("Group").resolve().current);
+    ui.press_key(Key::Up, Modifiers::empty());
+    assert!(ui.tree_item("Group").resolve().current);
+    ui.press_key(Key::Down, Modifiers::empty());
+    ui.press_key(Key::Enter, Modifiers::empty());
+    assert_eq!(selection.get(), Some(3));
+    selection.set(Some(404));
+    ui.pump_frame();
+    assert_eq!(selection.get(), None);
+}
+
+#[test]
+fn shared_checks_settle_across_two_representations() {
+    let roots = signal(items());
+    let checks = signal(CheckSet::default());
+    let mut ui = TestApp::builder().size(720, 320).mount(|| {
+        row![
+            model(roots).checked(checks).test_id("summary"),
+            model(roots).checked(checks).test_id("detail"),
+        ]
+    });
+    ui.by_test_id("detail").tree_item("Zeus NG").check();
+    ui.by_test_id("summary")
+        .tree_item("Zeus NG")
+        .expect_checked();
+    ui.run_until_idle();
+}
+
+#[test]
+fn toggling_a_leaf_touches_ancestors_and_realized_rows_only() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CLONES: AtomicUsize = AtomicUsize::new(0);
+    #[derive(PartialEq, Eq, Hash)]
+    struct Counted(u32);
+    impl Clone for Counted {
+        fn clone(&self) -> Self {
+            CLONES.fetch_add(1, Ordering::Relaxed);
+            Self(self.0)
+        }
+    }
+    let mut model = items();
+    model[0].2.push(Item(
+        10,
+        "Siblings",
+        (11..10_011).map(|i| Item(i, "Hidden", vec![])).collect(),
+    ));
+    let mut ui = TestApp::builder().mount(|| {
+        tree(signal(model), |i| Counted(i.0))
+            .children(|i| &i.2)
+            .label(|i| i.1)
+            .checkboxes()
+            .expanded(signal(HashSet::from([Counted(1), Counted(2)])))
+    });
+    CLONES.store(0, Ordering::Relaxed);
+    ui.tree_item("Write parameters").check();
+    ui.tree_item("Zeus NG").expect_mixed();
+    ui.tree_item("Configuration").expect_mixed();
+    assert!(
+        CLONES.load(Ordering::Relaxed) < 200,
+        "the hidden subtree was traversed on a leaf toggle"
+    );
+    ui.tree_item("Configuration").check();
+    ui.tree_item("Configuration").expect_checked();
+    ui.tree_item("Write parameters").uncheck();
+    ui.tree_item("Configuration").expect_mixed();
+    ui.tree_item("Zeus NG").uncheck();
+    ui.tree_item("Configuration").expect_unchecked();
+    ui.tree_item("Siblings").expect_unchecked();
+}

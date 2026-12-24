@@ -101,6 +101,7 @@ pub struct TreeLoad<T: 'static, K: 'static> {
     key: K,
     loads: Loads<T, K>,
     ticket: u64,
+    ancestors: Vec<K>,
     source: RwSignal<Vec<T>>,
     revision: u64,
     expanded: RwSignal<HashSet<K>>,
@@ -117,7 +118,9 @@ impl<T, K: Eq + Hash> TreeLoad<T, K> {
             || !self.source.is_alive()
             || !self.expanded.is_alive()
             || self.source.revision() != self.revision
-            || !self.expanded.with(|s| s.contains(&self.key))
+            || !self
+                .expanded
+                .with(|s| s.contains(&self.key) && self.ancestors.iter().all(|key| s.contains(key)))
             || !self
                 .loads
                 .with(|m| matches!(m.get(&self.key),Some(Load::Pending(t)) if *t==self.ticket))
@@ -243,7 +246,35 @@ impl<T, K: Clone + Eq + Hash> Tree<T, K> {
     }
 }
 
+/// Number of eligible checked and unchecked leaves below an entry. Keeping
+/// this on branches makes a leaf gesture proportional to its depth.
+#[derive(Clone, Copy, Default)]
+struct Counts {
+    on: usize,
+    off: usize,
+}
+impl Counts {
+    fn state(self) -> CheckState {
+        if self.on == 0 {
+            CheckState::Unchecked
+        } else if self.off == 0 {
+            CheckState::Checked
+        } else {
+            CheckState::Mixed
+        }
+    }
+    fn uniform(self, on: bool) -> Self {
+        let total = self.on + self.off;
+        if on {
+            Self { on: total, off: 0 }
+        } else {
+            Self { on: 0, off: total }
+        }
+    }
+}
+
 struct Entry<K> {
+    counts: Counts,
     key: K,
     parent: Option<usize>,
     depth: usize,
@@ -340,6 +371,7 @@ impl<T, K: Clone + Eq + Hash> TreeWidget<T, K> {
                 !(self.config.disabled)(item) && parent.is_none_or(|p| self.entries[p].enabled);
 
             self.entries.push(Entry {
+                counts: Counts::default(),
                 #[cfg(feature = "a11y")]
                 identity: {
                     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -363,12 +395,13 @@ impl<T, K: Clone + Eq + Hash> TreeWidget<T, K> {
             self.entries[index].end = self.entries.len();
         }
     }
-    fn refresh_checks(&self, c: &mut CheckSet<K>) {
+    fn refresh_checks(&mut self, c: &mut CheckSet<K>) {
         use CheckState::*;
         c.states.clear();
         let cascade = self.config.behavior == CheckBehavior::Cascade;
-        let mut totals = vec![(0usize, 0usize); self.entries.len()];
-        for e in &self.entries {
+        for i in 0..self.entries.len() {
+            self.entries[i].counts = Counts::default();
+            let e = &self.entries[i];
             let inherited = cascade
                 && e.enabled
                 && e.parent
@@ -377,37 +410,27 @@ impl<T, K: Clone + Eq + Hash> TreeWidget<T, K> {
             c.states
                 .insert(e.key.clone(), if on { Checked } else { Unchecked });
         }
-        if cascade {
-            for (i, e) in self.entries.iter().enumerate().rev() {
-                if !e.enabled {
-                    continue;
-                }
-                let (mut on, mut off) = totals[i];
-                if on + off > 0 {
-                    c.states.insert(
-                        e.key.clone(),
-                        if off == 0 {
-                            Checked
-                        } else if on == 0 {
-                            Unchecked
-                        } else {
-                            Mixed
-                        },
-                    );
-                } else if e.checkable {
-                    if c.state(&e.key) == Checked {
-                        on = 1;
-                    } else {
-                        off = 1;
-                    }
-                }
-                if let Some(p) = e.parent {
-                    totals[p].0 += on;
-                    totals[p].1 += off;
-                }
+        if !cascade {
+            return;
+        }
+        for i in (0..self.entries.len()).rev() {
+            let entry = &mut self.entries[i];
+            if !entry.enabled {
+                continue;
+            }
+            if entry.counts.on + entry.counts.off > 0 {
+                c.states.insert(entry.key.clone(), entry.counts.state());
+            } else if entry.checkable {
+                entry.counts = Counts { on: 1, off: 0 }.uniform(c.state(&entry.key) == Checked);
+            }
+            let counts = entry.counts;
+            if let Some(parent) = entry.parent {
+                self.entries[parent].counts.on += counts.on;
+                self.entries[parent].counts.off += counts.off;
             }
         }
     }
+
     fn toggle_check(&mut self, i: usize) {
         let Some(checks) = self.config.checked else {
             return;
@@ -418,26 +441,83 @@ impl<T, K: Clone + Eq + Hash> TreeWidget<T, K> {
         }
         let on = checks.with(|c| c.state(&row.key) != CheckState::Checked);
         if self.config.behavior != CheckBehavior::Custom {
+            let key = row.key.clone();
+            let end = row.end;
+            let before = row.counts;
             checks.update(|c| {
-                if self.config.behavior == CheckBehavior::Cascade {
-                    for child in &self.entries[i + 1..row.end] {
-                        if child.enabled {
-                            c.rules.remove(&child.key);
-                        }
-                    }
+                c.rules.insert(key.clone(), on);
+                let state = if on {
+                    CheckState::Checked
+                } else {
+                    CheckState::Unchecked
+                };
+                if self.config.behavior == CheckBehavior::Independent {
+                    c.states.insert(key, state);
+                    return;
                 }
-                c.set(row.key.clone(), on);
-                self.refresh_checks(c);
+                // A parent gesture supersedes old descendant exceptions, even
+                // under collapsed branches. Disabled branches remain untouched.
+                for (offset, e) in self.entries[i..end].iter_mut().enumerate() {
+                    if !e.enabled {
+                        continue;
+                    }
+                    if offset > 0 {
+                        c.rules.remove(&e.key);
+                    }
+                    e.counts = e.counts.uniform(on);
+                    c.states.insert(e.key.clone(), state);
+                }
+                let after = self.entries[i].counts;
+                let mut parent = self.entries[i].parent;
+                while let Some(idx) = parent {
+                    let e = &mut self.entries[idx];
+                    e.counts.on = e.counts.on - before.on + after.on;
+                    e.counts.off = e.counts.off - before.off + after.off;
+                    c.states.insert(e.key.clone(), e.counts.state());
+                    parent = e.parent;
+                }
             });
-        }
-        if let Some(ref mut versions) = self.revisions
-            && self.config.behavior != CheckBehavior::Custom
-        {
-            versions.3 = checks.revision();
+            if let Some(ref mut versions) = self.revisions {
+                versions.3 = checks.revision();
+            }
         }
         if let Some(cb) = &mut self.config.on_check {
-            cb(&row.key, on);
+            cb(&self.entries[i].key, on);
         }
+    }
+    fn row_position(&self, key: &K) -> Option<usize> {
+        // Flat indices are a sorted subsequence of the preorder traversal.
+        self.flat.binary_search(self.index.get(key)?).ok()
+    }
+    fn enabled_at(&self, pos: usize) -> bool {
+        self.entries[self.flat[pos]].enabled
+    }
+    fn reconcile_current(&mut self) {
+        let mut cursor = self
+            .current
+            .as_ref()
+            .and_then(|key| self.index.get(key))
+            .copied();
+        // An externally collapsed subtree transfers keyboard focus to the
+        // closest visible ancestor, just like clicking its disclosure.
+        while let Some(i) = cursor {
+            if self.entries[i].enabled && self.flat.binary_search(&i).is_ok() {
+                break;
+            }
+            cursor = self.entries[i].parent;
+        }
+        self.current = cursor
+            .or_else(|| self.flat.iter().copied().find(|&i| self.entries[i].enabled))
+            .map(|i| self.entries[i].key.clone());
+    }
+    fn ancestors(&self, key: &K) -> Vec<K> {
+        let mut ancestors = Vec::new();
+        let mut parent = self.entries[self.index[key]].parent;
+        while let Some(i) = parent {
+            ancestors.push(self.entries[i].key.clone());
+            parent = self.entries[i].parent;
+        }
+        ancestors
     }
     fn expand(&mut self, i: usize, open: bool) {
         let e = &self.entries[i];
@@ -556,12 +636,12 @@ impl<T, K: Clone + Eq + Hash> Widget for TreeWidget<T, K> {
                 self.config
                     .source
                     .with(|roots| self.loads.with(|loads| self.collect(roots, None, 0, loads)));
-                if self.selected.with(|sel| {
-                    sel.as_ref()
-                        .is_some_and(|key| !self.index.contains_key(key))
-                }) {
-                    self.selected.set(None);
-                }
+            }
+            if self.selected.with(|sel| {
+                sel.as_ref()
+                    .is_some_and(|key| !self.index.contains_key(key))
+            }) {
+                self.selected.set(None);
             }
             if changed || self.revisions.is_none_or(|r| r.1 != expanded) {
                 self.flat.clear();
@@ -573,12 +653,28 @@ impl<T, K: Clone + Eq + Hash> Widget for TreeWidget<T, K> {
                         i = if open.contains(&e.key) { i + 1 } else { e.end };
                     }
                 });
-                if self
-                    .current
-                    .as_ref()
-                    .is_none_or(|key| !self.flat.iter().any(|&i| &self.entries[i].key == key))
-                {
-                    self.current = self.flat.first().map(|&i| self.entries[i].key.clone());
+                self.hovered = None;
+                self.reconcile_current();
+                // Controlled expansion can bypass expand(). Drop inactive
+                // tickets as soon as either the row or an ancestor collapses.
+                let cancelled = self.loads.with(|loads| {
+                    self.expanded.with(|open| {
+                        loads
+                            .iter()
+                            .filter(|(k, v)| {
+                                !matches!(v, Load::Ready(_))
+                                    && (!open.contains(*k) || self.row_position(*k).is_none())
+                            })
+                            .map(|(k, _)| k.clone())
+                            .collect::<Vec<_>>()
+                    })
+                });
+                if !cancelled.is_empty() {
+                    self.loads.update(|loads| {
+                        for key in cancelled {
+                            loads.remove(&key);
+                        }
+                    });
                 }
                 let mut pending = Vec::new();
                 for &i in &self.flat {
@@ -598,12 +694,14 @@ impl<T, K: Clone + Eq + Hash> Widget for TreeWidget<T, K> {
                     self.loads.update(|m| {
                         m.insert(key.clone(), Load::Pending(ticket));
                     });
+                    let ancestors = self.ancestors(&key);
                     if let Some(loader) = &mut self.config.loader {
                         loader(
                             &key,
                             TreeLoad {
                                 key: key.clone(),
                                 ticket,
+                                ancestors,
                                 source: self.config.source,
                                 revision: model,
                                 loads: self.loads,
@@ -616,10 +714,17 @@ impl<T, K: Clone + Eq + Hash> Widget for TreeWidget<T, K> {
             if let Some(c) = self.config.checked
                 && (changed || self.revisions.is_none_or(|r| r.3 != checks))
             {
-                c.update(|set| {
-                    set.rules.retain(|k, _| self.index.contains_key(k));
-                    self.refresh_checks(set);
-                });
+                // Multiple views may share one checks signal. Publishing an
+                // equivalent cache would wake each view in a feedback loop.
+                let mut next = CheckSet {
+                    rules: c.with(|set| set.rules.clone()),
+                    states: HashMap::with_capacity(self.entries.len()),
+                };
+                next.rules.retain(|k, _| self.index.contains_key(k));
+                self.refresh_checks(&mut next);
+                if c.with(|set| set.rules != next.rules || set.states != next.states) {
+                    c.set(next);
+                }
             }
             self.revisions = Some((
                 model,
@@ -672,26 +777,7 @@ impl<T, K: Clone + Eq + Hash> Widget for TreeWidget<T, K> {
                 let (rect, arrow, check, label) = self.parts(b, pos);
                 let disabled = r.disabled || state.contains(NodeFlags::DISABLED);
                 let color = if disabled { t.muted_text } else { t.text };
-                if r.selected || self.hovered == Some(i) {
-                    let active = r.selected && state.contains(NodeFlags::FOCUSED);
-                    cx.fill_rounded_rect(
-                        RoundedRect::from_rect(rect, 4.),
-                        if active {
-                            t.accent.with_alpha(38)
-                        } else {
-                            t.surface_alt_bg
-                        },
-                    );
-                    if r.selected {
-                        cx.fill_rounded_rect(
-                            RoundedRect::from_rect(
-                                Rect::new(rect.x0, rect.y0 + 6., rect.x0 + 3., rect.y1 - 6.),
-                                1.5,
-                            ),
-                            if active { t.accent } else { t.muted_text },
-                        );
-                    }
-                }
+                crate::data::paint_row(cx, rect, state, r.selected, self.hovered == Some(i));
                 if state.contains(NodeFlags::FOCUS_VISIBLE)
                     && self.current.as_ref() == Some(&entry.key)
                 {
@@ -744,6 +830,7 @@ impl<T, K: Clone + Eq + Hash> Widget for TreeWidget<T, K> {
             ScrollbarOutcome::Consumed(value) => {
                 if let Some(y) = value {
                     self.scroll = y;
+                    self.hovered = None;
                     cx.request_layout();
                 }
                 cx.request_paint();
@@ -756,6 +843,7 @@ impl<T, K: Clone + Eq + Hash> Widget for TreeWidget<T, K> {
             let next = (self.scroll - dy).clamp(0., max);
             if next != self.scroll {
                 self.scroll = next;
+                self.hovered = None;
                 cx.request_layout();
                 return Propagation::Stop;
             }
@@ -806,35 +894,36 @@ impl<T, K: Clone + Eq + Hash> Widget for TreeWidget<T, K> {
             Event::KeyDown { key, .. }
                 if state.contains(NodeFlags::FOCUSED) && !self.flat.is_empty() =>
             {
-                let last = self.flat.len() - 1;
-                let mut p = self
-                    .current
-                    .as_ref()
-                    .and_then(|k| self.index.get(k))
-                    .and_then(|j| self.flat.iter().position(|i| i == j))
-                    .unwrap_or(0);
+                let Some(mut p) = self.current.as_ref().and_then(|k| self.row_position(k)) else {
+                    return Propagation::Continue;
+                };
                 let i = self.flat[p];
                 let r = self.row(i);
+                let last = self.flat.len();
                 match key {
-                    Key::Home => p = 0,
-                    Key::End => p = last,
-                    Key::Down => p = (p + 1).min(last),
-                    Key::Up => p = p.saturating_sub(1),
+                    Key::Home => p = (0..last).find(|&pos| self.enabled_at(pos)).unwrap_or(p),
+                    Key::End => {
+                        p = (0..last)
+                            .rev()
+                            .find(|&pos| self.enabled_at(pos))
+                            .unwrap_or(p)
+                    }
+                    Key::Down => p = (p + 1..last).find(|&pos| self.enabled_at(pos)).unwrap_or(p),
+                    Key::Up => p = (0..p).rev().find(|&pos| self.enabled_at(pos)).unwrap_or(p),
                     Key::Space => self.toggle_check(i),
                     Key::Enter => self.activate(i),
                     Key::Left if r.expanded => self.expand(i, false),
                     Key::Left => {
                         if let Some(parent) = self.entries[i].parent {
-                            p = self.flat.iter().position(|&i| i == parent).unwrap_or(p);
+                            p = self.flat.binary_search(&parent).unwrap_or(p);
                         }
                     }
-                    Key::Right if !r.expanded => self.expand(i, true),
-                    Key::Right
-                        if self.entries[i].branch(i)
-                            && p < last
-                            && self.entries[self.flat[p + 1]].parent == Some(i) =>
-                    {
-                        p += 1
+                    Key::Right if r.branch && !r.expanded => self.expand(i, true),
+                    Key::Right if r.branch => {
+                        p = (p + 1..last)
+                            .take_while(|&pos| self.flat[pos] < self.entries[i].end)
+                            .find(|&pos| self.enabled_at(pos))
+                            .unwrap_or(p);
                     }
                     _ => return Propagation::Continue,
                 }
@@ -917,7 +1006,11 @@ impl<T, K: Clone + Eq + Hash> Widget for TreeWidget<T, K> {
         let Ok(id) = key.parse::<u64>() else {
             return;
         };
-        if let Some(i) = self.entries.iter().position(|e| e.identity == id) {
+        if let Some(i) = self
+            .range()
+            .map(|p| self.flat[p])
+            .find(|&i| self.entries[i].identity == id)
+        {
             match action {
                 Action::Expand => self.expand(i, true),
                 Action::Collapse => self.expand(i, false),
