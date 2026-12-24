@@ -171,6 +171,17 @@ impl SwashTextMeasurer {
         }
     }
 
+    fn resolve(&self, spec: &FontSpec) -> Option<&FontData> {
+        match (&spec.family, spec.weight) {
+            (FontFamily::Monospace, _) => {
+                self.mono.get_or_init(load_monospace_system_font).as_ref()
+            }
+            (_, FontWeight::Bold) => self.bold.get_or_init(load_bold_system_font).as_ref(),
+            _ => None,
+        }
+        .or(self.font.as_ref())
+    }
+
     fn measure_with(font: Option<&FontData>, text: &str, font_size: f64) -> Size {
         let Some(font_data) = font else {
             let char_count = text.chars().count() as f64;
@@ -186,14 +197,14 @@ impl SwashTextMeasurer {
         let glyph_metrics = font.glyph_metrics(&[]).scale(px);
         let metrics = font.metrics(&[]).scale(px);
 
-        let mut width = 0.0_f32;
+        let mut width = 0.0_f64;
         for ch in text.chars() {
             let gid = charmap.map(ch);
-            width += glyph_metrics.advance_width(gid);
+            width += f64::from(glyph_metrics.advance_width(gid));
         }
 
         let line_height = (metrics.ascent + metrics.descent + metrics.leading).max(px * 1.2);
-        Size::new(width as f64, line_height as f64)
+        Size::new(width, line_height as f64)
     }
 }
 
@@ -203,16 +214,7 @@ impl TextMeasurer for SwashTextMeasurer {
     }
 
     fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
-        if font.family == FontFamily::Monospace {
-            let mono = self.mono.get_or_init(load_monospace_system_font);
-            // Same fallback as `SoftwareRenderer::resolve_font`.
-            return Self::measure_with(mono.as_ref().or(self.font.as_ref()), text, font_size);
-        }
-        if font.weight == FontWeight::Bold {
-            let bold = self.bold.get_or_init(load_bold_system_font);
-            return Self::measure_with(bold.as_ref().or(self.font.as_ref()), text, font_size);
-        }
-        self.measure_text(text, font_size)
+        Self::measure_with(self.resolve(font), text, font_size)
     }
 }
 
@@ -237,11 +239,10 @@ enum ClipEffect {
 pub struct SoftwareRenderer {
     pixmap: Pixmap,
     dpi_scale: f64,
-    font: Option<FontData>,
-    bold_font: Option<FontData>,
-    mono_font: Option<FontData>,
+    text: SwashTextMeasurer,
     scale_cx: ScaleContext,
     glyph_cache: FxHashMap<(u64, u16, u16), Option<CachedGlyph>>,
+    glyph_bytes: usize,
     clip_stack: Vec<Rect>,
     cached_clip_mask: Option<Mask>,
     cached_clip_mask_key: Option<ClipMaskKey>,
@@ -259,11 +260,10 @@ impl SoftwareRenderer {
         Self {
             pixmap: Pixmap::new(1, 1).expect("1x1 pixmap"),
             dpi_scale: 1.0,
-            font,
-            bold_font: None,
-            mono_font: None,
+            text: SwashTextMeasurer::new(font),
             scale_cx: ScaleContext::new(),
             glyph_cache: FxHashMap::default(),
+            glyph_bytes: 0,
             clip_stack: Vec::new(),
             cached_clip_mask: None,
             cached_clip_mask_key: None,
@@ -281,21 +281,14 @@ impl SoftwareRenderer {
     /// A single supplied face for every style. Avoids system font lookup
     /// for portable snapshots. Invalid font bytes are rejected by FontData.
     pub fn pinned(font: FontData) -> Self {
-        let mut renderer = Self::new(Some(font.clone()));
-        renderer.bold_font = Some(font.clone());
-        renderer.mono_font = Some(font);
+        let renderer = Self::new(Some(font.clone()));
+        let _ = renderer.text.bold.set(Some(font.clone()));
+        let _ = renderer.text.mono.set(Some(font));
         renderer
     }
 
     pub fn text_measurer(&self) -> SwashTextMeasurer {
-        let service = SwashTextMeasurer::new(self.font.clone());
-        if let Some(font) = &self.bold_font {
-            let _ = service.bold.set(Some(font.clone()));
-        }
-        if let Some(font) = &self.mono_font {
-            let _ = service.mono.set(Some(font.clone()));
-        }
-        service
+        self.text.clone()
     }
 
     pub fn pixmap(&self) -> &Pixmap {
@@ -506,22 +499,8 @@ impl SoftwareRenderer {
         }
     }
 
-    fn resolve_font(&mut self, spec: &FontSpec) -> Option<FontData> {
-        match (&spec.family, spec.weight) {
-            (FontFamily::Monospace, _) => {
-                if self.mono_font.is_none() {
-                    self.mono_font = load_monospace_system_font();
-                }
-                self.mono_font.clone().or_else(|| self.font.clone())
-            }
-            (_, FontWeight::Bold) => {
-                if self.bold_font.is_none() {
-                    self.bold_font = load_bold_system_font();
-                }
-                self.bold_font.clone().or_else(|| self.font.clone())
-            }
-            _ => self.font.clone(),
-        }
+    fn resolve_font(&self, spec: &FontSpec) -> Option<FontData> {
+        self.text.resolve(spec).cloned()
     }
 
     fn draw_text_cmd(
@@ -568,17 +547,17 @@ impl SoftwareRenderer {
         }
 
         let size_key = px_size.round().clamp(1.0, 512.0) as u16;
-        if self.glyph_cache.len() > 2048 {
-            self.glyph_cache.clear();
-        }
-
-        let mut cursor_x = x as f32 * scale;
+        let mut cursor_x = x * self.dpi_scale;
         let baseline_y = y as f32 * scale + ascent;
         let pixels = self.pixmap.pixels_mut();
 
         for ch in text.chars() {
             let gid = charmap.map(ch);
             let key = (font_key, gid, size_key);
+            if self.glyph_cache.len() >= 2048 || self.glyph_bytes >= 8 * 1024 * 1024 {
+                self.glyph_cache.clear();
+                self.glyph_bytes = 0;
+            }
             let glyph_opt = self.glyph_cache.entry(key).or_insert_with(|| {
                 let mut scaler = self
                     .scale_cx
@@ -589,6 +568,7 @@ impl SoftwareRenderer {
                 let image = Render::new(&[Source::Outline])
                     .format(Format::Alpha)
                     .render(&mut scaler, gid)?;
+                self.glyph_bytes += image.data.len();
                 Some(CachedGlyph {
                     left: image.placement.left,
                     top: image.placement.top,
@@ -601,13 +581,21 @@ impl SoftwareRenderer {
             if let Some(glyph) = glyph_opt {
                 let gw = glyph.width;
                 let gh = glyph.height;
-                let gx0 = cursor_x.round() as i32 + glyph.left;
-                let gy0 = baseline_y.round() as i32 - glyph.top;
+                let gx0 = (cursor_x.round() as i32).saturating_add(glyph.left);
+                let gy0 = (baseline_y.round() as i32).saturating_sub(glyph.top);
+                if gx0 >= clip_x1
+                    || gy0 >= clip_y1
+                    || gx0.saturating_add(gw as i32) <= clip_x0
+                    || gy0.saturating_add(gh as i32) <= clip_y0
+                {
+                    cursor_x += f64::from(glyph_metrics.advance_width(gid));
+                    continue;
+                }
 
                 let rows = (clip_y0 - gy0).clamp(0, gh as i32)..(clip_y1 - gy0).clamp(0, gh as i32);
                 let cols = (clip_x0 - gx0).clamp(0, gw as i32)..(clip_x1 - gx0).clamp(0, gw as i32);
                 if cols.is_empty() {
-                    cursor_x += glyph_metrics.advance_width(gid);
+                    cursor_x += f64::from(glyph_metrics.advance_width(gid));
                     continue;
                 }
                 for row in rows {
@@ -628,15 +616,18 @@ impl SoftwareRenderer {
                             blend(color.g, dst.green()),
                             blend(color.b, dst.blue()),
                         );
-                        if let Some(blended) =
-                            tiny_skia::PremultipliedColorU8::from_rgba(r, g, b, 255)
-                        {
+                        if let Some(blended) = tiny_skia::PremultipliedColorU8::from_rgba(
+                            r,
+                            g,
+                            b,
+                            blend(255, dst.alpha()),
+                        ) {
                             *dst = blended;
                         }
                     }
                 }
             }
-            cursor_x += glyph_metrics.advance_width(gid);
+            cursor_x += f64::from(glyph_metrics.advance_width(gid));
         }
     }
 }
@@ -911,16 +902,8 @@ impl Renderer for SoftwareRenderer {
                     font,
                     color,
                 } => {
-                    // Quick vertical band cull before touching swash
-                    let approx_rect = Rect::new(
-                        origin.x,
-                        origin.y - 4.0,
-                        origin.x + text.len() as f64 * font_size * 0.8 + 16.0,
-                        origin.y + font_size * 1.5,
-                    );
-                    if self.is_culled(approx_rect) {
-                        continue;
-                    }
+                    // The atlas bounds of each glyph are authoritative. A byte
+                    // count or cap-height estimate can erase trailing or tall ink.
                     self.draw_text_cmd(text, origin.x, origin.y, *font_size, font, *color);
                 }
             }
@@ -1215,5 +1198,57 @@ mod tests {
         assert_eq!(px[0].blue(), 255);
         assert_eq!(px[0].red(), 0);
         assert!(px[2 + 2 * 4].red() > 200);
+    }
+}
+
+#[cfg(test)]
+mod text_tests {
+    use super::*;
+    use sagui_core::geometry::Point;
+    fn render(text: &str, clip: Option<Rect>) -> SoftwareRenderer {
+        let mut renderer = SoftwareRenderer::default();
+        renderer.begin_frame(620, 70, 1., Color::TRANSPARENT);
+        let mut scene = RenderList::new();
+        if let Some(clip) = clip {
+            scene.push(RenderCommand::PushClip(clip));
+        }
+        scene.push(RenderCommand::DrawText {
+            text: text.into(),
+            origin: Point::ORIGIN,
+            font_size: 30.,
+            color: Color::rgba(192, 0, 0, 125),
+            font: Default::default(),
+        });
+        if clip.is_some() {
+            scene.push(RenderCommand::PopClip);
+        }
+        renderer.replay(&scene);
+        renderer
+    }
+    #[test]
+    fn glyphs_preserve_partial_alpha() {
+        let result = render("H", None);
+        let alpha = result
+            .pixmap()
+            .pixels()
+            .iter()
+            .map(|p| p.alpha())
+            .max()
+            .unwrap();
+        assert!(alpha > 0 && alpha <= 125, "alpha {alpha}");
+    }
+    #[test]
+    fn clipped_wide_glyphs_match_full_ink() {
+        let text = "WWWWWWWWWWWWWWWWWWWW";
+        let reference = render(text, None);
+        let clipped = render(text, Some(Rect::new(520., 0., 620., 70.)));
+        for (full, mask) in reference
+            .pixmap()
+            .pixels()
+            .chunks_exact(620)
+            .zip(clipped.pixmap().pixels().chunks_exact(620))
+        {
+            assert_eq!(mask[520..], full[520..]);
+        }
     }
 }

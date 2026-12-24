@@ -170,6 +170,9 @@ mod win32 {
                 } else if let Some(created) =
                     create_text_format(dwrite, family, font_size as f32, bold, &self.language_tag)
                 {
+                    if cache.len() >= 128 {
+                        cache.clear();
+                    }
                     cache.insert(key, created.clone());
                     created
                 } else {
@@ -322,6 +325,9 @@ mod win32 {
             }
             let created =
                 create_text_format(&self.dwrite, family, font_size, bold, &self.language_tag)?;
+            if self.formats.len() >= 128 {
+                self.formats.clear();
+            }
             self.formats.insert(key, created.clone());
             Some(created)
         }

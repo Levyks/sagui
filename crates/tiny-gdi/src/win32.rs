@@ -138,6 +138,18 @@ fn bitmap_layout(w: u32, h: u32) -> Option<(i32, usize)> {
     Some((i32::try_from(stride).ok()?, len))
 }
 
+fn bound_font_cache(cache: &mut HashMap<(String, i32, bool), HFONT>) {
+    if cache.len() >= 128 {
+        for (_, font) in cache.drain() {
+            if !font.is_null() {
+                unsafe {
+                    DeleteObject(font);
+                }
+            }
+        }
+    }
+}
+
 impl GdiCanvas {
     /// Creates a new offscreen GDI/GDI+ canvas with physical dimensions `(width, height)`.
     pub fn new(width: u32, height: u32, dpi_scale: f32) -> Result<Self, GdiError> {
@@ -604,6 +616,7 @@ impl GdiCanvas {
     }
 
     fn get_font(&mut self, family: &str, px_height: i32, bold: bool) -> HFONT {
+        bound_font_cache(&mut self.font_cache);
         let key = (family.to_owned(), px_height.max(1), bold);
         *self
             .font_cache
@@ -637,6 +650,64 @@ impl GdiCanvas {
         let px_x = (x * self.dpi_scale).round() as i32;
         let px_y = (y * self.dpi_scale).round() as i32;
 
+        if color.a < 255 {
+            // DrawTextW ignores the alpha channel. Render just the visible
+            // text area into a temporary mask, then source-over with GDI+.
+            let mut size = SIZE::default();
+            unsafe {
+                let old = SelectObject(self.mem_dc, font);
+                GetTextExtentPoint32W(self.mem_dc, wide.as_ptr(), wide.len() as i32, &mut size);
+                SelectObject(self.mem_dc, old);
+            }
+            let left = px_x.max(0);
+            let top = px_y.max(0);
+            let right = px_x
+                .saturating_add(size.cx)
+                .saturating_add(px_size)
+                .min(self.width as i32);
+            let bottom = px_y
+                .saturating_add(size.cy)
+                .saturating_add(px_size)
+                .min(self.height as i32);
+            if right <= left || bottom <= top {
+                return;
+            }
+            let w = (right - left) as u32;
+            let h = (bottom - top) as u32;
+            let Ok(mut mask) = Self::new(w, h, 1.) else {
+                return;
+            };
+            mask.clear(Rgba::BLACK);
+            mask.draw_text_styled(
+                text,
+                (px_x - left) as f32,
+                (px_y - top) as f32,
+                px_size as f32,
+                family,
+                bold,
+                Rgba::WHITE,
+            );
+            let pixels = mask.pixels_bgra();
+            let mut rgba = Vec::with_capacity(pixels.len());
+            for px in pixels.as_chunks::<4>().0 {
+                // Grayscale coverage avoids colored subpixel fringes on alpha.
+                let coverage = (px[0] as u32 + px[1] as u32 + px[2] as u32) / 3;
+                rgba.extend_from_slice(&[
+                    color.r,
+                    color.g,
+                    color.b,
+                    ((coverage * color.a as u32 + 127) / 255) as u8,
+                ]);
+            }
+            let s = self.dpi_scale;
+            self.draw_image_rgba(
+                RectF::new(left as f32 / s, top as f32 / s, w as f32 / s, h as f32 / s),
+                w,
+                h,
+                &rgba,
+            );
+            return;
+        }
         unsafe {
             GdipFlush(self.graphics, FlushIntentionSync);
             let old_font = SelectObject(self.mem_dc, font);
@@ -786,6 +857,7 @@ impl GdiTextMeasurer {
         let px = (font_size * scale).round().max(1.0) as i32;
         let font = {
             let mut cache = self.font_cache.borrow_mut();
+            bound_font_cache(&mut cache);
             *cache
                 .entry((family.to_owned(), px, bold))
                 .or_insert_with(|| create_gdi_font(family, px, bold))
@@ -836,4 +908,23 @@ fn checked_bitmap_extents_and_transactional_resize() {
     assert_eq!(canvas.pixels_bgra(), before);
     assert!(canvas.resize(20, 10, 2.).unwrap());
     assert_eq!(canvas.pixels_bgra().len(), 800);
+}
+
+#[test]
+fn text_uses_opacity() {
+    let mut canvas = GdiCanvas::new(80, 45, 1.).unwrap();
+    canvas.clear(Rgba::BLACK);
+    canvas.draw_text("H", 4., 4., 26., Rgba::new(255, 255, 255, 100));
+    let max = canvas
+        .pixels_bgra()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| p[0])
+        .max()
+        .unwrap();
+    assert!(
+        max > 0 && max <= 101,
+        "expected dimmer text, blue was {max}"
+    );
 }
