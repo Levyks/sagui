@@ -35,7 +35,7 @@ fn lazy(id: &'static str, label: &'static str) -> Node {
 
 #[test]
 fn permission_states() {
-    for (mode, t, scale) in [("light", Theme::indigo(), 1.), ("dark", Theme::indigo().dark(), 1.25)] {
+    for (mode, t, scale) in [("light", Theme::sagui(), 1.), ("dark", Theme::sagui().dark(), 1.25)] {
         let font =
             FontData::from_bytes(include_bytes!("../fonts/Inter-Regular.ttf").to_vec()).unwrap();
         let mut ui = TestApp::builder()

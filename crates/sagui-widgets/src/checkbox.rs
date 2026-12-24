@@ -23,6 +23,7 @@ pub struct CheckBox {
 }
 
 /// Creates a two-way reactive `CheckBox` bound to `checked`.
+#[inline(never)]
 pub fn checkbox(text: impl IntoTextSource, checked: impl Bind<bool>) -> CheckBox {
     CheckBox {
         modifiers: Default::default(),
@@ -161,7 +162,8 @@ impl Widget for CheckBoxWidget {
         let box_size = f64::from(theme.check.size);
         self.scale = cx.dpi_scale();
         self.text_size = cx.measure_text(&self.text, self.text_font(&theme));
-        let height = crate::chrome::choice_height(&theme, self.text_size.height.max(box_size));
+        let height =
+            crate::chrome::labelled_height(&theme, self.text_size.height.max(box_size), &self.text);
         // Leaf-control contract: never report desired size beyond the offered
         // constraints; paint clips text overflow to the arranged bounds.
         constraints.constrain(Size::new(

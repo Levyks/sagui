@@ -225,16 +225,16 @@ mod tests {
         let (mut tree, id) = mount(icon(DASH));
         let bounds = tree.bounds(id).unwrap();
         assert_eq!((bounds.width(), bounds.height()), (16.0, 16.0));
-        assert_eq!(painted(&mut tree), (Theme::indigo().colors.text, 1.5));
+        assert_eq!(painted(&mut tree), (Theme::sagui().colors.text, 1.5));
     }
 
     #[test]
     fn follows_the_theme_it_is_in() {
         let (mut tree, _) = mount(sagui_core::tree::props::theme_scope(
-            Theme::indigo().dark(),
+            Theme::sagui().dark(),
             icon(DASH).muted(),
         ));
-        assert_eq!(painted(&mut tree).0, Theme::indigo().dark().colors.muted);
+        assert_eq!(painted(&mut tree).0, Theme::sagui().dark().colors.muted);
     }
 
     #[test]
@@ -253,7 +253,7 @@ mod tests {
     #[test]
     fn a_disabled_icon_drops_its_own_colour() {
         let (mut tree, _) = mount(crate::vstack((icon(DASH).color(Color::WHITE),)).enabled(false));
-        assert_eq!(painted(&mut tree).0, Theme::indigo().colors.disabled_text);
+        assert_eq!(painted(&mut tree).0, Theme::sagui().colors.disabled_text);
     }
 
     #[cfg(feature = "a11y")]

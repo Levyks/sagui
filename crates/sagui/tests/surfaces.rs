@@ -37,7 +37,7 @@ fn text_origin(ui: &TestApp, wanted: &str) -> Option<(Point, Color)> {
 
 #[test]
 fn a_hovered_menu_row_keeps_its_text_colour_on_a_visible_fill() {
-    let theme = Theme::indigo();
+    let theme = Theme::sagui();
     let mut ui = TestApp::builder()
         .size(400, 300)
         .theme(theme)
@@ -108,7 +108,7 @@ fn a_splitter_is_one_dip_wide_but_easy_to_grab() {
 
 #[test]
 fn a_resting_scrollbar_thumb_is_thin_and_thickens_under_the_pointer() {
-    let theme = Theme::indigo();
+    let theme = Theme::sagui();
     let mut ui = TestApp::builder().size(200, 100).theme(theme).mount(|| {
         scroll_viewer(vstack(
             (0..40)
@@ -134,7 +134,7 @@ fn square_corners_reach_cards_menus_expanders_and_tabs() {
     let page = signal(0);
     let mut ui = TestApp::builder()
         .size(400, 500)
-        .theme(Theme::indigo().radius(0.0))
+        .theme(Theme::sagui().radius(0.0))
         .mount(move || {
             vstack((
                 menu_bar(vec![("File", vec![MenuItem::action("Open", |_| {})])]),
@@ -368,7 +368,7 @@ fn skeletons_and_empty_states_lay_out_from_the_theme() {
 
 #[test]
 fn surfaces_follow_oversized_metrics_and_type() {
-    let theme = Theme::indigo().configure(|t| {
+    let theme = Theme::sagui().configure(|t| {
         t.metrics.control_height = 60.0;
         t.metrics.row_height = 70.0;
         t.floating.row_height = 66.0;
@@ -488,7 +488,7 @@ fn typing_letters_goes_to_the_menu_item_and_a_pause_starts_over() {
 #[test]
 fn checked_items_toggle_and_show_a_mark_and_danger_items_are_red() {
     let (mut ui, _, checked) = menu_fixture();
-    let red = Theme::indigo().light().colors.danger;
+    let red = Theme::sagui().light().colors.danger;
     let colour_of = |ui: &TestApp, wanted: &str| {
         ui.commands().iter().find_map(|command| match command {
             RenderCommand::DrawText { text, color, .. } if text == wanted => Some(*color),

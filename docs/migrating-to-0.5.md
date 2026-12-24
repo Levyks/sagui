@@ -29,6 +29,7 @@ For an application on 0.4.1. Read the checklist, then search [the table](#compil
 | `Row<T>::with` with a type that is not `Default`, error E0277 | `row.try_with(f)`, which returns an `Option`; the item may be gone. Do not derive `Default` on your type, whatever rustc suggests. |
 | `Err("…".into())` in `.validate` or `ValidatedSignal::new`, error E0283 | drop `.into()`: `Err("…")` |
 | `Event`, `PendingAction`, `ExternalPopupRequest` exhaustive `match` | new variants; add a `_` arm. `ExternalPopupRequest::Open` lost `keep_depth`, `Trim` is gone |
+| `FontSpec { … }` literal | `FontSpec::new(family, weight)`; there is a new `italic` field |
 | `FontWeight` exhaustive `match` | new `Semibold` |
 | `grid_view`, `GridView`, `GridColumn`, `SortDirection` | [`table`](#grid_view-to-table) |
 | `ItemsSelectionMode`, `ItemsView`, `SelectionSet` | [signals you own](#shared-types) |
@@ -39,8 +40,13 @@ For an application on 0.4.1. Read the checklist, then search [the table](#compil
 | `MenuItem::Action { … }` pattern | add `..`; new `danger`, and `icon` is an `ItemIcon` |
 | `number_input(…).on_change` | the closure takes the value's own type |
 | `PaneDisplayMode::Top` | removed, it did nothing; use `Auto` or `Left` |
+| `multi_line_text_box(…).language(…)`, `.line_numbers(…)` | [`code_box`](#code) |
 | `sagui_widgets::metrics` | `theme.metrics`, `theme.typography` |
 | `segmented_control`, `SegmentedControl` | [`segmented`](#segmented) |
+| `syntax_viewer`, `SyntaxViewer` | [`code_box`](#code) |
+| `SyntaxLanguage` | the constants of [`syntax`](#code), such as `syntax::JSON` |
+| `Token::len`, `Token::end()`, char positions | `Token` has `start` and `end`, in bytes within the line |
+| `tokenize(language, text)` | `Language::highlight(line, state, &mut tokens)`, one line at a time |
 | `Select::selection` | `.selected` |
 | `Table::column(title, f)` | `.columns([Column::computed(title, f)])` |
 | `Table::column_text(title, f)` | `.columns([Column::text(title, f)])` |
@@ -48,7 +54,7 @@ For an application on 0.4.1. Read the checklist, then search [the table](#compil
 | `Table::column_width`, `sort_by`, `row` | `.width`, `.sort_by` and `Column::view` on a [`Column`](#table-list-and-select) |
 | `Table::multi_selection` | `.selected_many` |
 | `Table::selection(signal(Option<K>))` | `.selected`; `.selection` now takes a `TableSelection<K>` |
-| `Theme::dark()`, `Theme::light()` | `Theme::indigo().dark()`, `.light()` |
+| `Theme::dark()`, `Theme::light()` | `Theme::sagui().dark()`, `.light()` |
 | `Theme { … }` literal, `Theme: Eq` | a preset with `.configure(…)`; `Theme` is only `PartialEq` |
 | `Theme::from_seed`, `ThemeSeed`, `ThemeVariant` | [presets and modifiers](#theme) |
 | `toast_host(signal(None::<String>), …)` | [`toast_host(toasts(), …)`](#toasts) |
@@ -85,7 +91,7 @@ button("Flat").style(|theme, _flags| ButtonStyle {
 
 ```rust
 fn theming() {
-    let theme = signal(Theme::indigo().dark().accent(Accent::Teal));
+    let theme = signal(Theme::sagui().dark().accent(Accent::Teal));
     let _ = App::new().theme(theme);
     theme.update(|t| {
         t.colors.window = t.colors.hover;
@@ -94,8 +100,8 @@ fn theming() {
         t.typography.body.size = 16.0;
         t.metrics.control_height = 28.0;
     });
-    let _ = Theme::indigo().dark();
-    let _ = Theme::indigo().light();
+    let _ = Theme::sagui().dark();
+    let _ = Theme::sagui().light();
 }
 
 fn styled() -> impl View {
@@ -227,6 +233,58 @@ fn view_switch(period: Signal<usize>) -> impl View {
 
 The value is any `Clone + PartialEq + Default` type, not only a position. Without `.label(…)` the segments show no text.
 
+## Code
+
+`multi_line_text_box` is now a plain text field. Code, edited or only shown, is a `code_box`.
+
+```text
+syntax_viewer(source)
+```
+
+```rust
+fn viewer(source: Signal<String>) -> impl View {
+    // Read-only, because what a closure returns cannot be written back. The default
+    // language is now none, so name Rust.
+    code_box(move || source.get()).language(syntax::RUST)
+}
+```
+
+```text
+multi_line_text_box(source)
+    .language(SyntaxLanguage::Json)
+    .line_numbers(true)
+```
+
+```rust
+fn editor(source: Signal<String>) -> impl View {
+    // Line numbers are on unless you turn them off.
+    code_box(source).language(syntax::JSON)
+}
+```
+
+```text
+multi_line_text_box(source)
+    .language(SyntaxLanguage::Xml)
+    .read_only(true)
+```
+
+```rust
+fn read_only(source: Signal<String>) -> impl View {
+    code_box(source)
+        .language(syntax::XML)
+        .line_numbers(false)
+        .highlight_placeholders(true)
+        .read_only(true)
+}
+```
+
+What differs:
+
+- The default language is `syntax::PLAIN`. `syntax_viewer` defaulted to Rust.
+- `{{name}}` is coloured only with `.highlight_placeholders(true)`.
+- `.size(…)` and `.font_size(…)` take numbers. For a size that changes, use `.frame_width(…)` and `.frame_height(…)`.
+- A language is a value, and an application can write [its own](forms.md#your-own-language).
+
 ## Number input and validation
 
 ```text
@@ -262,10 +320,13 @@ A rule may return any error that converts into `ValidationError`: a `&str`, a `S
 
 | Area | 0.4.1 | 0.5 |
 | --- | --- | --- |
-| Look | blue accent | the indigo theme; `Theme::windows()` is the blue one. Sizes and fonts differ, so pixel snapshots fail. |
+| Look | blue accent | `Theme::sagui()`, with the indigo accent; `Theme::windows()` is the blue one. Sizes and fonts differ, so pixel snapshots fail. |
 | Theme mode | | `.dark()` or `.light()` keeps that mode on any system; see [theming](theming.md#applying-it). Colour edits made with `configure` are lost when the mode changes. |
 | Number input | range 0 to 100; a value outside was shown clamped | no range; a value outside a range you set is shown as it is, with an error. `.clamp(true)` clamps. Thousands are grouped. |
+| Checkbox, radio, switch | as tall as the mark or its text | with a label, as tall as the other controls of the density (26, 32 or 44 DIPs), the text centred and the whole row clickable, so a column or form of them is taller. The options of a `radio_group`, stacked or side by side, are rows of the same height. A box without a label is unchanged. |
 | Table cells | 8 DIP of padding on the left only | 8 on each side, so a column with a fixed width holds less text and may end in "…". Use `.auto_width()` or a wider `.width(…)`. |
+| `.required()` outside a form | error from the first frame | waits until the field was touched: focus left it, the user changed it, or Enter on one with `.on_submit(..)`. Other errors still show at once. Tests that read the message right after mounting must leave the field first. |
+| Right arrow in a popup menu | activated the highlighted item, like Enter | opens a submenu and does nothing on other items; in a menu of a menu bar it opens the next menu instead. Left goes to the previous one from the first level. Activate with Enter or Space. |
 | Required fields | `Name *` | `Name (required)`, in the app's language. If you replace a validator of your own with `.required()`, the label gains the marker too (remove a ` *` you typed yourself) and the message becomes the locale's, so tests that expect your wording change. |
 | Empty `table` and `list` | nothing was drawn | "No items", in the app's language. Remove an overlay of your own, or pass it to `.empty(..)`. Tests that look for your sentence need `.empty(..)`. |
 | Tooltips | `.tooltip()` appeared at once as an inverted box | a card after 500 ms, at once on a neighbour; also the node's description |
@@ -278,6 +339,7 @@ A rule may return any error that converts into `ValidationError`: a `&str`, a `S
 | Removed focus | Tab started again from the top | nothing is focused, and Tab goes on from where the control was |
 | Scrolling | | a `scroll_viewer` with nothing focusable inside is a Tab stop; arrows, Page keys, Home and End scroll it |
 | Closable tabs | | Delete closes the selected one |
+| Removing the selected tab | the first tab was selected | the tab that took its place is selected, or the last if it was at the end; a selection you set in the same update wins |
 | Popups | | Tab goes from the anchor into a popup that has something to focus; past its end the popup closes |
 | Tooltips on focus | pointer only | also shown when the control gets focus from the keyboard; Escape hides it |
 | Animation | | hover, switches, expanders and tree branches move. `App::reduced_motion(true)` stops it; Windows, macOS and the web follow the system. |
@@ -289,7 +351,7 @@ In tests:
 - A tooltip needs `advance_time(Duration::from_millis(500))` before it is visible.
 - Headless tests run with reduced motion; `TestApp::builder().reduced_motion(false)` to step through a transition.
 
-A custom `Locale` should translate the new messages too, among them the name of a splitter and the actions that move and resize (`SplitterName`, `MoveUp`, `MoveDown`, `MoveIntoAbove`, `MoveOut`, `MoveLeft`, `MoveRight`, `WidenColumn`, `NarrowColumn`).
+A custom `Locale` should translate the new messages too, among them the name of a splitter and the actions that move and resize (`SplitterName`, `MoveUp`, `MoveDown`, `MoveIntoAbove`, `MoveOut`, `MoveLeft`, `MoveRight`, `MoveToNextTabs`, `MoveToPreviousTabs`, `WidenColumn`, `NarrowColumn`).
 
 ## Worth adopting
 
@@ -301,9 +363,13 @@ A custom `Locale` should translate the new messages too, among them the name of 
 - `remote(…)` sources with loading, empty and failed states.
 - `table(…).filter_text(query)` for a search box over a table, and `sagui::search::matches_words` for a filter of your own that matches the way the built-in searches do.
 - `dialog`, `toasts` with actions, `command_palette`: [popups](popups.md).
-- Drag and drop between views and from the file manager: [drag and drop](drag-and-drop.md).
+- Drag and drop between views and from the file manager, and tabs that move between strips with `tab_link`: [drag and drop](drag-and-drop.md).
+- `.italic()` on labels, text blocks and markup runs, and `.max_width(…)` and its relatives on every view.
+- In the browser, the `canvas` feature in place of `sw`: a smaller download that uses the visitor's fonts. See [WebAssembly](wasm.md).
+- `sagui-webview` for a web page inside a layout. Its crate documentation lists what each platform can do.
 - `time_input`, `date_range_picker`, typed `date_picker` (optional `chrono` feature): [forms](forms.md).
 - Icons (`icons` feature), `badge`, `breadcrumbs`, `empty_state`, `skeleton`: [icons](icons.md).
+- `text_handle()` for the selection, edits and undo of a text box from your own buttons: [forms](forms.md#selection-edits-and-scrolling-from-the-application).
 - `ui_dispatcher` and `debounce` for work off the UI thread and typing delays.
 
 # The removed controls

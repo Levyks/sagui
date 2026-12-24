@@ -1207,7 +1207,7 @@ fn a_heading_that_closes_is_tall_enough_to_tap() {
     use sagui::core::style::{Density, Theme};
     let mut ui = TestApp::builder()
         .size(300, 300)
-        .theme(Theme::indigo().density(Density::Touch))
+        .theme(Theme::sagui().density(Density::Touch))
         .mount(|| {
             list(people(6), |p| p.id)
                 .label(|p| &p.name)

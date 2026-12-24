@@ -309,6 +309,15 @@ impl Core {
         self.lines.total()
     }
 
+    /// The right edge of a row's fill: before the thumb while the rows scroll.
+    pub fn rows_end(&self, theme: &sagui_core::style::Theme) -> f64 {
+        if self.height_of_content() > self.body.height() {
+            self.body.x1 - crate::chrome::scrollbar_gutter(theme)
+        } else {
+            self.body.x1
+        }
+    }
+
     /// The body with the horizontal scrollbar's strip, which is its track.
     pub fn with_bar(&self) -> Rect {
         let body = self.body;
@@ -1207,10 +1216,10 @@ impl Inner {
     /// Measures the texts painted outside the cells.
     fn measure_extras(&mut self, cx: &mut TreeLayoutCx<'_>) {
         let core = &mut self.core;
-        let font = sagui_core::style::FontSpec {
-            weight: sagui_core::style::FontWeight::Semibold,
-            ..Default::default()
-        };
+        let font = sagui_core::style::FontSpec::new(
+            Default::default(),
+            sagui_core::style::FontWeight::Semibold,
+        );
         let totals = core.footers.iter_mut();
         for (text, width) in totals
             .chain(core.group_footers.iter_mut().flatten())
@@ -1503,6 +1512,20 @@ impl Widget for TableWidget {
     }
 
     fn hit_test_overlay(&self, _: Rect, p: Point) -> bool {
+        let inner = &self.inner;
+        let body = inner.core.body;
+        inner
+            .vbar
+            .hit_track(body, p, inner.core.scroll.y, inner.core.height_of_content())
+            || inner.hbar.hit_track(
+                inner.core.with_bar(),
+                p,
+                inner.core.scroll.x,
+                body.width() + inner.core.columns.max_scroll(),
+            )
+    }
+
+    fn keeps_focus_on_press(&self, p: Point, _: Rect) -> bool {
         let inner = &self.inner;
         let body = inner.core.body;
         inner

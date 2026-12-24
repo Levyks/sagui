@@ -28,7 +28,7 @@ pub use column::Column;
 pub use edit::CellEditor;
 pub use state::{TableSelection, TableState, table_state};
 
-use crate::engine::{Engine, IntoSource, Row, SelectedKeys, Selection};
+use crate::engine::{Engine, Grouping, IntoSource, Row, SelectedKeys, Selection};
 use crate::scroll::{ScrollHandle, ScrollLink};
 use crate::{CheckState, MenuItem};
 use column::{Data, Kind, Spec};
@@ -43,7 +43,7 @@ use std::{cell::Cell, collections::HashSet, hash::Hash, rc::Rc};
 
 type Label<T> = Rc<dyn Fn(&T) -> String>;
 type RowMenuParts<T> = (model::Menu<T>, fn() -> Box<dyn Plugin>);
-type MakePicks<T, K> = Box<dyn FnOnce() -> Box<dyn picks::Picks<T, K>>>;
+type MakePicks<K> = Box<dyn FnOnce() -> Box<dyn picks::Picks<K>>>;
 type MakeEngine<T, K> = Box<dyn FnOnce() -> Engine<T, K>>;
 type Predicate<T> = Rc<dyn Fn(&T) -> bool>;
 type MakeSearch<T, K> =
@@ -59,12 +59,12 @@ pub struct Table<T: 'static, K: 'static> {
     single: Option<Binding<Option<K>>>,
     multi: Option<Selection<K>>,
     /// A function pointer, so that only `.selection()` links its code.
-    matching: Option<MakePicks<T, K>>,
+    matching: Option<MakePicks<K>>,
     filter: Option<Predicate<T>>,
     /// Only `.filter_text(..)` links the search.
     search: Option<MakeSearch<T, K>>,
     disabled_rows: Option<Predicate<T>>,
-    group: Option<Label<T>>,
+    group: Option<Grouping<T>>,
     label: Option<Label<T>>,
     on_activate: Option<Rc<dyn Fn(K)>>,
     height: Option<model::RowHeight<T>>,
@@ -303,7 +303,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
     /// remote source keeps its order and gets a header wherever the label
     /// changes.
     pub fn group_by(mut self, label: impl Fn(&T) -> String + 'static) -> Self {
-        self.group = Some(Rc::new(label));
+        self.group = Some(Grouping::new(Rc::new(label)));
         self
     }
 
@@ -531,7 +531,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
             });
 
             let engine = (self.engine)();
-            let picks: Box<dyn picks::Picks<T, K>> = match self.matching {
+            let picks: Box<dyn picks::Picks<K>> = match self.matching {
                 Some(matching) => matching(),
                 None => {
                     // Check boxes need somewhere to keep several rows.

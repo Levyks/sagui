@@ -5,9 +5,6 @@ use sagui_core::geometry::{Point, Rect};
 use sagui_core::render::{PathOp, RenderCommand};
 use sagui_core::style::{FontFamily, FontWeight};
 
-/// The family name under which the application's own font bytes are registered.
-pub const APP_FONT: &str = "sagui-app";
-
 const SANS: &str = "system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif";
 const MONO: &str = "ui-monospace,Consolas,Menlo,\"DejaVu Sans Mono\",monospace";
 
@@ -17,21 +14,30 @@ fn quoted(name: &str) -> String {
 
 /// The family list that `FontFamily::System` stands for: the application's font
 /// bytes, else its chosen family, always backed by the system UI font.
-pub fn system_families(family: Option<&str>, has_bytes: bool) -> String {
-    match (has_bytes, family) {
-        (true, _) => format!("{},{SANS}", quoted(APP_FONT)),
-        (false, Some(name)) => format!("{},{SANS}", quoted(name)),
-        (false, None) => SANS.to_owned(),
+/// `app_font` is the family the application's bytes are registered under.
+pub fn system_families(family: Option<&str>, app_font: Option<&str>) -> String {
+    match app_font.or(family) {
+        Some(name) => format!("{},{SANS}", quoted(name)),
+        None => SANS.to_owned(),
     }
 }
 
 /// A CSS `font` shorthand.
-pub fn font(system: &str, family: &FontFamily, weight: FontWeight, size: f64) -> String {
+pub fn font(
+    system: &str,
+    family: &FontFamily,
+    weight: FontWeight,
+    italic: bool,
+    size: f64,
+) -> String {
     let weight = match weight {
         FontWeight::Normal => 400,
         FontWeight::Semibold => 600,
         FontWeight::Bold => 700,
     };
+    // The browser slants a family with no italic face.
+    let style = if italic { "italic " } else { "" };
+    let weight = format_args!("{style}{weight}");
     match family {
         FontFamily::System => format!("{weight} {size}px {system}"),
         FontFamily::Monospace => format!("{weight} {size}px {MONO}"),
@@ -124,14 +130,14 @@ mod tests {
 
     #[test]
     fn font_bytes_win_over_a_family_and_system_fonts_back_both() {
-        assert_eq!(system_families(None, false), SANS);
-        assert!(system_families(Some("Inter"), false).starts_with("\"Inter\",system-ui"));
-        assert!(system_families(Some("Inter"), true).starts_with("\"sagui-app\",system-ui"));
+        assert_eq!(system_families(None, None), SANS);
+        assert!(system_families(Some("Inter"), None).starts_with("\"Inter\",system-ui"));
+        assert!(system_families(Some("Inter"), Some("mine")).starts_with("\"mine\",system-ui"));
     }
 
     #[test]
     fn font_shorthand_carries_weight_size_and_family() {
-        let shorthand = |family: &FontFamily, weight, size| font("x", family, weight, size);
+        let shorthand = |family: &FontFamily, weight, size| font("x", family, weight, false, size);
         assert_eq!(
             shorthand(&FontFamily::System, FontWeight::Semibold, 13.5),
             "600 13.5px x"
@@ -144,6 +150,13 @@ mod tests {
             shorthand(&FontFamily::named("A \"B\""), FontWeight::Normal, 10.0),
             "400 10px \"A \\\"B\\\"\",x"
         );
+    }
+
+    #[test]
+    fn italic_leads_the_shorthand_and_keeps_weight_and_family() {
+        let font = |italic| font("x", &FontFamily::System, FontWeight::Bold, italic, 12.0);
+        assert_eq!(font(true), "italic 700 12px x");
+        assert_eq!(font(false), "700 12px x");
     }
 
     #[test]

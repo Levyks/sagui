@@ -1,5 +1,5 @@
-//! A web page in a sagui layout, like an iframe, drawn by the system's own web
-//! engine (WebView2 on Windows). Nothing is shipped with the app.
+//! A web page in a sagui layout, drawn by the system's own web engine: WebView2
+//! on Windows, an `iframe` in the web build. Nothing is shipped with the app.
 //!
 //! ```no_run
 //! # use sagui_webview::{web_view, web_view_handle};
@@ -53,9 +53,52 @@
 //!   set for one page.
 //! - [`html`](WebView::html) takes up to 2 MB of markup.
 //!
-//! Only Windows shows pages so far. The engine keeps its cache and cookies in
+//! On Windows the engine keeps its cache and cookies in
 //! `%LOCALAPPDATA%\<program name>\WebView2`, unless
 //! [`data_folder`](WebView::data_folder) says otherwise.
+//!
+//! # In the web build
+//!
+//! The view is an `iframe` over the canvas, clipped around popups. The browser
+//! keeps the page apart from the app, which also means:
+//!
+//! - **A page can refuse to be framed** (`X-Frame-Options`, `frame-ancestors`).
+//!   The browser does not say so: the view counts as loaded and shows what the
+//!   browser shows. No load failure reaches
+//!   [`on_error`](WebView::on_error) and there is no Retry.
+//! - [`on_navigate`](WebView::on_navigate) is never asked: a browser does not
+//!   tell where a frame is going. The sandbox stops the page from taking the app
+//!   itself anywhere.
+//! - Markup given to [`html`](WebView::html) sends with `window.ipc.postMessage`
+//!   as elsewhere. Other pages use `window.parent.postMessage(text, "*")`, and
+//!   only texts arrive. [`WebMessage::url`] is then the sender's origin followed
+//!   by `/`, not the whole address, or `null` for a page without an origin, which
+//!   includes every page reached from markup of the app's own.
+//! - [`run_script`](WebViewHandle::run_script) only reaches markup of the app's
+//!   own. [`back`](WebViewHandle::back) and [`forward`](WebViewHandle::forward)
+//!   do nothing, and [`reload`](WebViewHandle::reload) loads what the app last
+//!   gave, not where the page has gone since.
+//! - Tab goes through the page and leaves it at either end, also for a page of
+//!   another origin, but cannot be told to start at its last control: it goes in
+//!   where the page last had the focus, or at its start.
+//! - A page cannot use alerts, downloads, the camera or the microphone, or move
+//!   the app's window. A page on the app's own origin is shut out of that origin,
+//!   so it has no cookies or storage.
+//! - New windows are up to the browser's popup blocker.
+//! - A canvas that the host page moves without resizing it takes the page along
+//!   at the next frame.
+//! - [`data_folder`](WebView::data_folder) does nothing.
+//!
+//! # macOS and Linux
+//!
+//! **Neither has been run.** On macOS pages show in a `WKWebView`, with less than
+//! on Windows: the view is hidden while it is partly scrolled out of sight or
+//! anything is drawn over it, a page that cannot be loaded is left blank, new
+//! windows do not open and [`data_folder`](WebView::data_folder) does nothing.
+//!
+//! Linux shows no pages yet, on X11 or Wayland: the view fails with
+//! [`WebViewError::Unsupported`] and, for a web address, offers to open it in the
+//! system's browser.
 //!
 //! # Tests
 //!
@@ -70,13 +113,19 @@ use sagui_widgets::{label, localized_button, vstack};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+#[cfg(any(test, target_arch = "wasm32"))]
+mod clip;
+#[cfg(target_os = "macos")]
+mod mac_view;
 mod page;
 #[cfg(feature = "headless")]
 pub mod testing;
+#[cfg(target_arch = "wasm32")]
+mod web;
 #[cfg(windows)]
 mod windows_view;
 
-use page::{Command, Handlers, Page, Source};
+use page::{Command, Handlers, Page, Source, open_in_system};
 
 /// Why a page could not be shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,9 +166,11 @@ pub struct WebMessage {
 
 /// The version of the installed web engine, or why there is none.
 pub fn runtime_version() -> Result<String, WebViewError> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     return wry::webview_version().map_err(|e| WebViewError::Engine(e.to_string()));
-    #[cfg(not(windows))]
+    #[cfg(target_arch = "wasm32")]
+    return Ok("the browser".to_owned());
+    #[cfg(not(any(windows, target_os = "macos", target_arch = "wasm32")))]
     Err(WebViewError::Unsupported)
 }
 
@@ -245,7 +296,7 @@ impl WebView {
 }
 
 /// What the slot shows while there is no page to show.
-fn cover(cx: &NativeCover<'_>) -> impl View + use<> {
+fn cover(cx: &NativeCover<'_>, handlers: &Rc<Handlers>) -> impl View + use<> {
     let failed = cx.status == NativeStatus::Failed;
     let text = cx.localization.message(if failed {
         Message::PageFailed
@@ -254,7 +305,19 @@ fn cover(cx: &NativeCover<'_>) -> impl View + use<> {
     });
     let text = text.to_owned();
     let retry = cx.retry.clone();
-    let button = failed.then(|| localized_button(Message::Retry).on_click(move || retry()));
+    let button = failed.then(|| {
+        if handlers.browser.borrow().is_some() {
+            // Trying again would not bring an engine.
+            let handlers = handlers.clone();
+            localized_button(Message::OpenInBrowser).on_click(move || {
+                if let Some(url) = handlers.browser.borrow().clone() {
+                    open_in_system(url);
+                }
+            })
+        } else {
+            localized_button(Message::Retry).on_click(move || retry())
+        }
+    });
     vstack((
         label(text),
         button.map(ViewExt::boxed).unwrap_or_else(|| ().boxed()),
@@ -265,12 +328,10 @@ fn cover(cx: &NativeCover<'_>) -> impl View + use<> {
 
 impl View for WebView {
     fn build(self, tree: &mut UiTree) -> sagui_core::id::NodeId {
-        let page = Page::new(
-            self.source,
-            Rc::new(self.handlers),
-            self.handle,
-            self.data_folder,
-        );
-        native_view(page).cover(cover).build(tree)
+        let handlers = Rc::new(self.handlers);
+        let page = Page::new(self.source, handlers.clone(), self.handle, self.data_folder);
+        native_view(page)
+            .cover(move |cx| cover(cx, &handlers))
+            .build(tree)
     }
 }

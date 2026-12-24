@@ -128,11 +128,7 @@ fn actions(toasts: Toasts, search: RwSignal<bool>) -> impl View {
             line![
                 toggle_button("Bold", bold),
                 toggle_button("Italic", italic),
-                button_group((
-                    button("Cut").quiet(),
-                    button("Copy").quiet(),
-                    button("Paste").quiet()
-                )),
+                button_group((button("Cut"), button("Copy"), button("Paste"))),
             ]
         ),
         section(
@@ -324,7 +320,8 @@ fn choices() -> impl View {
                     .accessible_label("Report"),
                 radio_button("Never", 4, pick),
             ]
-            .gap(4)
+            // The single one follows the group at the same pitch.
+            .gap(0)
         ),
         section(
             "Switches",
@@ -578,7 +575,8 @@ fn data() -> impl View {
                 text(format!("{i}")).caption()
             )
             .padding(Insets::uniform(8.0))
-            .margin(Insets::uniform(2.0)))
+            // More room on the right: the scrollbar lies over the last column.
+            .margin(Insets::new(2.0, 2.0, 8.0, 2.0)))
             .height(112.0)
             .accessible_label("Virtual grid")
         )
@@ -888,6 +886,7 @@ fn sample_image() -> ImageData {
 }
 
 fn drawing() -> impl View {
+    let inspect = signal(false);
     let roles = col![
         section(
             "Text roles",
@@ -922,8 +921,8 @@ fn drawing() -> impl View {
         ),
         section(
             "Code",
-            syntax_viewer("let count = signal(0);\ncount.update(|n| *n += 1);")
-                .language(SyntaxLanguage::Rust)
+            code_box("let count = signal(0);\ncount.update(|n| *n += 1);")
+                .language(syntax::RUST)
                 .size(360.0, 72.0)
         ),
         section(
@@ -984,15 +983,23 @@ fn drawing() -> impl View {
             })]
         ),
         section(
-            "Canvas, placed by hand",
-            card(
-                canvas(vec![
-                    badge("at 0, 0").canvas_pos(0.0, 0.0),
-                    badge("at 96, 24").accent().canvas_pos(96.0, 24.0),
-                    badge("bottom right").canvas_right(0.0).bottom(0.0),
-                ])
-                .size(320.0, 64.0)
-            )
+            "Canvas, placed by hand, under the developer overlay",
+            col![
+                toggle_switch("Show the frame rate and widget count", inspect),
+                dev_tools_overlay(
+                    inspect,
+                    card(
+                        canvas(vec![
+                            badge("at 0, 0").canvas_pos(0.0, 0.0),
+                            badge("at 96, 24").accent().canvas_pos(96.0, 24.0),
+                            badge("bottom right").canvas_right(0.0).bottom(0.0),
+                        ])
+                        .size(320.0, 64.0)
+                    )
+                ),
+            ]
+            .gap(8)
+            .stretch()
         ),
         section(
             "Image and viewbox",

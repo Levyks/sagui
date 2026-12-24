@@ -29,7 +29,7 @@ fn find(ui: &TestHarness, wanted: &str) -> (f64, FontWeight, Color) {
 
 #[test]
 fn text_presets_and_tones_follow_the_theme() {
-    let theme = signal(Theme::indigo());
+    let theme = signal(Theme::sagui());
     let mut ui = TestHarness::new(col![
         label("title").title(),
         text("heading").heading(),
@@ -56,10 +56,10 @@ fn text_presets_and_tones_follow_the_theme() {
         assert_eq!(find(ui, "good").2, c.success);
         assert_eq!(find(ui, "explicit").0, 30.0);
     };
-    check(&ui, Theme::indigo());
-    theme.set(Theme::indigo().dark());
+    check(&ui, Theme::sagui());
+    theme.set(Theme::sagui().dark());
     ui.pump_frame();
-    check(&ui, Theme::indigo().dark());
+    check(&ui, Theme::sagui().dark());
 
     theme.update(|t| t.typography.title.size = 40.0);
     ui.pump_frame();
@@ -101,15 +101,15 @@ fn a_theme_closure_restyles_when_its_signals_change() {
     let dark = signal(false);
     let mut ui = TestHarness::new(label("Live")).bind_theme(move || {
         if dark.get() {
-            Theme::indigo().dark()
+            Theme::sagui().dark()
         } else {
-            Theme::indigo()
+            Theme::sagui()
         }
     });
-    assert_eq!(find(&ui, "Live").2, Theme::indigo().colors.text);
+    assert_eq!(find(&ui, "Live").2, Theme::sagui().colors.text);
     dark.set(true);
     ui.pump_frame();
-    assert_eq!(find(&ui, "Live").2, Theme::indigo().dark().colors.text);
+    assert_eq!(find(&ui, "Live").2, Theme::sagui().dark().colors.text);
 }
 
 #[test]
@@ -121,11 +121,11 @@ fn app_theme_takes_a_theme_a_pair_or_a_live_source() {
     let mode = app.config().theme_mode.as_ref().map(|mode| mode.eval());
     assert_eq!(mode, Some(ThemeMode::Dark));
     assert!(App::new().config().theme_mode.is_none());
-    assert!(matches!(App::new().config().theme, ThemeSource::Fixed(t) if t == Theme::indigo()));
-    let pair = App::new().theme((Theme::indigo(), Theme::windows().dark()));
+    assert!(matches!(App::new().config().theme, ThemeSource::Fixed(t) if t == Theme::sagui()));
+    let pair = App::new().theme((Theme::sagui(), Theme::windows().dark()));
     assert!(matches!(pair.config().theme, ThemeSource::Pair(..)));
     let closure = App::new().theme(Theme::windows);
     assert!(matches!(closure.config().theme, ThemeSource::Live(_)));
-    let live = App::new().theme(signal(Theme::indigo()));
+    let live = App::new().theme(signal(Theme::sagui()));
     assert!(matches!(live.config().theme, ThemeSource::Live(_)));
 }

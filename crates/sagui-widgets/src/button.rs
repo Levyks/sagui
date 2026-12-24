@@ -60,6 +60,7 @@ pub struct Button {
 }
 
 /// Creates a focusable, clickable `Button` (activates via left-click, Enter, or Space).
+#[inline(never)]
 pub fn button(source: impl IntoButton) -> Button {
     source.into_button()
 }
@@ -221,7 +222,24 @@ impl Button {
     }
 }
 
+thread_local! {
+    /// How many outlined buttons the [`button_group`](crate::button_group) being
+    /// built has taken in; `None` outside one.
+    static GROUP: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `build` for the children of a button group. Outlined buttons among them
+/// give up their own outline to the group's; the second value says whether any did.
+pub(crate) fn joined<R>(build: impl FnOnce() -> R) -> (R, bool) {
+    let outer = GROUP.replace(Some(0));
+    let built = build();
+    let taken = GROUP.replace(outer).unwrap_or(0);
+    (built, taken > 0)
+}
+
 struct ButtonWidget {
+    /// An outlined button in a group, which draws the outline for it.
+    joined: bool,
     source: Button,
     custom_content: bool,
     text: String,
@@ -262,6 +280,13 @@ impl View for Button {
                 children.push(content.build(tree));
             }
             let view = ButtonWidget {
+                joined: self.variant == ButtonVariant::Secondary
+                    && self.style.is_none()
+                    && GROUP.with(|group| {
+                        let taken = group.get();
+                        group.set(taken.map(|n| n + 1));
+                        taken.is_some()
+                    }),
                 source: self,
                 custom_content: !children.is_empty(),
                 text,
@@ -450,6 +475,13 @@ impl Widget for ButtonWidget {
         });
         if state.contains(NodeFlags::DISABLED) {
             disable(&theme, &mut style);
+        }
+        if self.joined {
+            style.border = None;
+            // At rest the group's own surface shows through.
+            if style.background == theme.colors.surface {
+                style.background = Color::TRANSPARENT;
+            }
         }
         paint_surface(cx, bounds, &style);
         if state.contains(NodeFlags::FOCUS_VISIBLE) {

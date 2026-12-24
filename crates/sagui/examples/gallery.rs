@@ -17,7 +17,7 @@ pub const PAGES: [&str; 9] = [
 ];
 const SIZE: (f64, f64) = (1080., 800.);
 const ACCENTS: [(&str, Option<Accent>); 4] = [
-    ("Own accent", None),
+    ("Default accent", None),
     ("Blue", Some(Accent::Blue)),
     ("Green", Some(Accent::Green)),
     ("Orange", Some(Accent::Orange)),
@@ -49,7 +49,7 @@ impl Look {
         let theme = if self.windows.get() {
             Theme::windows()
         } else {
-            Theme::indigo()
+            Theme::sagui()
         };
         let theme = match ACCENTS[self.accent.get()].1 {
             Some(accent) => theme.accent(accent),
@@ -85,7 +85,7 @@ fn header(look: Look, search: RwSignal<bool>) -> impl View {
         text("sagui gallery").heading(),
         spacer(),
         segmented([false, true], look.windows)
-            .label(|w| if *w { "Windows" } else { "Indigo" })
+            .label(|w| if *w { "Windows" } else { "Sagui" })
             .accessible_label("Theme"),
         select(signal((0..ACCENTS.len()).collect()), |i| *i)
             .format_label(|i| ACCENTS[*i].0.to_owned())

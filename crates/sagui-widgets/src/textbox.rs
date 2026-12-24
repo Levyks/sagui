@@ -2,7 +2,8 @@ use crate::adornment::{Adornments, ButtonFace, FieldButton, Slots, adornment_met
 use crate::label::{IntoTextSource, TextSource};
 use crate::mask::Mask;
 use crate::text_edit::Refocus;
-use crate::text_edit::SingleLineEditor;
+use crate::text_edit::{SingleLineEditor, TextEffect, TextLink};
+use crate::text_handle::TextHandle;
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Rect, Size};
@@ -44,6 +45,7 @@ pub(crate) struct FieldSetup {
     pub show_count: bool,
     pub accept: Option<Rc<dyn Fn(char) -> bool>>,
     pub suggestions: Option<SuggestFactory>,
+    pub link: Option<Box<dyn TextLink>>,
 }
 
 /// The default width of a text field; `.width(..)` overrides it.
@@ -63,6 +65,7 @@ impl FieldSetup {
             show_count: false,
             accept: None,
             suggestions: None,
+            link: None,
         }
     }
 
@@ -79,6 +82,7 @@ impl FieldSetup {
         editor.buf.rules.accept = self.accept.take();
         editor.buf.rules.max_length = self.max_length;
         editor.buf.rules.mask = mask;
+        editor.buf.link = self.link.take();
         let invalid = Rc::new(Cell::new(false));
         editor.invalid = Some(invalid.clone());
         options.invalid = Some(invalid);
@@ -138,7 +142,9 @@ impl FieldSetup {
                 redact: false,
             }),
             layout_changed: false,
+            asked: None,
             over_child: false,
+            disabled: false,
         };
         let refocus = widget.editor.refocus.clone();
         let id = options.insert_with_children(tree, self.text, widget, children);
@@ -266,6 +272,13 @@ impl TextBox {
         self
     }
 
+    /// Attaches a [`TextHandle`]: the selection, edits and scrolling, from the
+    /// application.
+    pub fn text_handle(mut self, handle: TextHandle) -> Self {
+        self.field.link = Some(handle.link());
+        self
+    }
+
     /// Shows a button that empties the field.
     pub fn clearable(mut self, enabled: impl IntoReactive<bool>) -> Self {
         self.clearable = enabled.into_reactive();
@@ -337,8 +350,11 @@ struct TextBoxWidget {
     /// A password field.
     secret: Option<Secret>,
     layout_changed: bool,
+    /// What the handle asked to see, carried out at the next layout.
+    asked: Option<TextEffect>,
     /// The pointer is over a child outside of the text.
     over_child: bool,
+    disabled: bool,
 }
 
 impl TextBoxWidget {
@@ -433,7 +449,17 @@ impl Widget for TextBoxWidget {
         });
         self.apply_secret();
         deps.extend(pdeps);
-        (text_changed || prop_changed, deps)
+        // After the properties, so that the handle sees whether the field is read-only now.
+        // The handle acts for the user, who cannot edit a disabled field.
+        let mut policy = self.editor.policy();
+        policy.editable &= !self.disabled;
+        let (effect, handle_deps) = self.editor.buf.run_link(policy);
+        deps.extend(handle_deps);
+        if effect.changed {
+            self.layout_changed = true;
+            self.asked = Some(effect);
+        }
+        (text_changed || prop_changed || effect.changed, deps)
     }
 
     fn measure(
@@ -461,14 +487,27 @@ impl Widget for TextBoxWidget {
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
         self.slots.arrange(cx, children, bounds, 0.0);
         self.editor.arrange(bounds);
+        if let Some(effect) = self.asked.take() {
+            self.editor.scroll_as_asked(effect, bounds);
+        }
     }
 
     fn child_clip(&self, bounds: Rect, _: usize) -> Option<sagui_core::tree::ChildClip> {
         Some(sagui_core::tree::ChildClip::rect(bounds))
     }
 
+    fn set_disabled(&mut self, disabled: bool) {
+        self.disabled = disabled;
+        let editable = !self.editor.read_only && !disabled;
+        self.editor.buf.publish_link(editable);
+    }
+
     fn tick(&mut self, now: std::time::Duration) -> (bool, bool) {
-        self.editor.tick(now)
+        let result = self.editor.tick(now);
+        self.editor
+            .buf
+            .publish_link(!self.editor.read_only && !self.disabled);
+        result
     }
 
     fn ime_cursor_area(&self, bounds: Rect) -> Option<Rect> {

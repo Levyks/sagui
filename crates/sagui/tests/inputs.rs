@@ -43,6 +43,14 @@ fn description(ui: &mut TestApp, label: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Goes into the field and out again: "required" waits for that outside a form.
+#[cfg(feature = "locale-pt-br")]
+fn visit(ui: &mut TestApp, label: &str) {
+    ui.input(label).click();
+    // A press on the empty space under the fields.
+    ui.click_at(Point::new(5.0, 250.0));
+}
+
 fn is_invalid(ui: &mut TestApp, label: &str) -> bool {
     ui.input(label).resolve().node.invalid() == Some(Invalid::True)
 }
@@ -475,6 +483,7 @@ fn built_in_and_message_errors_follow_the_locale() {
                     }))),
             ]
         });
+    visit(&mut ui, "Nome");
     ui.expect_text("Este campo é obrigatório");
     ui.expect_text("locale pt-BR");
 }
@@ -553,7 +562,7 @@ fn an_async_check_is_debounced_blocks_submit_and_ignores_stale_answers() {
 
 #[test]
 fn inputs_take_their_sizes_from_the_theme() {
-    let theme = Theme::indigo().configure(|t| {
+    let theme = Theme::sagui().configure(|t| {
         t.input.height = 60.0;
         t.input.padding_x = 30.0;
         t.typography.body.size = 20.0;
@@ -594,6 +603,7 @@ fn the_derived_required_rule_follows_the_locale() {
                     .validation_error(move || account.with(|a| a.field_error("name")))
             ]
         });
+    visit(&mut ui, "Nome");
     ui.expect_text("Este campo é obrigatório");
 }
 
@@ -713,6 +723,7 @@ fn a_validated_signal_can_name_a_message() {
     let mut ui = TestApp::builder()
         .locale(packs::brazilian_portuguese())
         .mount(|| col![text_input(&name).label("Nome")]);
+    visit(&mut ui, "Nome");
     ui.expect_text("Este campo é obrigatório");
 }
 
@@ -751,13 +762,11 @@ fn prose_wraps_and_code_does_not() {
             multi_line_text_box(signal(long.clone()))
                 .rows(1, 20)
                 .accessible_label("Prose"),
-            multi_line_text_box(signal(long.clone()))
+            code_box(signal(long.clone()))
                 .rows(1, 20)
-                .line_numbers(true)
                 .accessible_label("Code"),
-            multi_line_text_box(signal(long.clone()))
+            code_box(signal(long.clone()))
                 .rows(1, 20)
-                .line_numbers(true)
                 .word_wrap(true)
                 .accessible_label("Wrapped code"),
         ]
@@ -1039,4 +1048,52 @@ mod suggestions {
             ui.pump_frame();
         }
     }
+}
+
+/// The reports of a change, whatever the value is.
+fn reports<T: 'static>() -> (
+    std::rc::Rc<std::cell::RefCell<Vec<T>>>,
+    impl FnMut(T) + 'static,
+) {
+    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = log.clone();
+    (log, move |value| seen.borrow_mut().push(value))
+}
+
+#[test]
+fn dragging_a_slider_reports_the_change() {
+    use sagui::core::geometry::Point;
+    let value = signal(0.0);
+    let (log, report) = reports();
+    let mut id = Default::default();
+    let mut app = sagui::headless::TestHarness::new(vstack((slider(value, 0.0, 100.0)
+        .on_change(report)
+        .capture_id(&mut id),)));
+    let b = app.bounds_of(id);
+    app.move_to(b.center());
+    assert!(log.borrow().is_empty(), "moving over it is no change");
+    app.drag(
+        Point::new(b.x0 + 8.0, b.center().y),
+        Point::new(b.x1 - 8.0, b.center().y),
+    );
+    assert_eq!(log.borrow().last(), Some(&value.get()));
+    assert_eq!(value.get(), 100.0);
+}
+
+#[test]
+fn dragging_a_range_slider_reports_the_change() {
+    use sagui::core::geometry::Point;
+    let value = signal((0.0, 100.0));
+    let (log, report) = reports();
+    let mut id = Default::default();
+    let mut app = sagui::headless::TestHarness::new(vstack((range_slider(value, 0.0, 100.0)
+        .on_change(report)
+        .capture_id(&mut id),)));
+    let b = app.bounds_of(id);
+    app.drag(
+        Point::new(b.x0 + 8.0, b.center().y),
+        Point::new(b.center().x, b.center().y),
+    );
+    assert!(value.get().0 > 20.0, "{:?}", value.get());
+    assert_eq!(log.borrow().last(), Some(&value.get()));
 }

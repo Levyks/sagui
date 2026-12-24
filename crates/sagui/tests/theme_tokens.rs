@@ -23,7 +23,7 @@ const GREEN: u8 = 7;
 const ICON: f64 = 40.0;
 
 fn theme() -> Theme {
-    Theme::indigo().configure(|t| {
+    Theme::sagui().configure(|t| {
         let mut n = 0u8;
         let mut next = || {
             n += 1;
@@ -337,9 +337,6 @@ fn cases() -> Vec<Case> {
                 access_text("_File"),
                 markup_text_block(vec![Run::new("some "), Run::new("bold").bold()]),
             ))
-        }),
-        plain("syntax_viewer (highlighting is its own palette)", || {
-            syntax_viewer("plain")
         }),
         plain("glyph, prompt_icon, icon", || {
             vstack((

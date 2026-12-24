@@ -16,12 +16,16 @@ struct Surface {
     pixels: SoftwareRenderer,
     list: RenderList,
     viewport: Size,
+    renderer: fn() -> SoftwareRenderer,
 }
 
 impl Surface {
     fn new(content: impl View) -> Self {
+        Self::with_renderer(content, || SoftwareRenderer::new(None))
+    }
+    fn with_renderer(content: impl View, renderer: fn() -> SoftwareRenderer) -> Self {
         let mut tree = UiTree::new();
-        let pixels = SoftwareRenderer::new(None);
+        let pixels = renderer();
         tree.set_text_measurer(pixels.text_measurer());
         let root = content.build(&mut tree);
         tree.set_root(root);
@@ -30,6 +34,7 @@ impl Surface {
             pixels,
             list: RenderList::new(),
             viewport: Size::new(360., 200.),
+            renderer,
         }
     }
     fn record(&mut self) {
@@ -55,7 +60,7 @@ impl Surface {
         };
         self.pixels.render(frame)?;
         present()?;
-        let mut reference = SoftwareRenderer::new(None);
+        let mut reference = (self.renderer)();
         reference
             .render(Frame {
                 damage: None,
@@ -168,7 +173,7 @@ fn focus_rings_and_scroll_match_full_replay_across_theme_size_and_scale() {
         modifiers: Modifiers::empty(),
     });
     surface.refresh();
-    surface.tree.set_theme(Theme::indigo().dark());
+    surface.tree.set_theme(Theme::sagui().dark());
     surface.record();
     assert_eq!(surface.tree.pending_damage(), None);
     surface.present();
@@ -193,6 +198,48 @@ fn changing_clip_or_visibility_retains_the_whole_shadow() {
     surface.refresh();
     visible.set(true);
     surface.refresh();
+}
+
+/// A slanted letter reaches past its advance; a repaint must still erase it.
+#[test]
+fn italic_text_leaves_nothing_behind() {
+    let text = signal(String::from("Wolf"));
+    let mut surface = Surface::with_renderer(
+        col![
+            row![label(move || text.get()).font_size(72).italic()],
+            row![text_block(move || text.get()).font_size(56).italic()],
+        ]
+        .padding(10),
+        SoftwareRenderer::default,
+    );
+    surface.refresh();
+    for next in ["Waff", "l", "Half", "", "jj", "ff"] {
+        text.set(next.into());
+        surface.refresh();
+    }
+}
+
+#[test]
+fn text_in_borrowed_faces_leaves_nothing_behind() {
+    for scale in [1.0, 1.25, 1.5] {
+        let text = signal("设置取消确定".to_owned());
+        let mut surface = Surface::with_renderer(
+            col![
+                label(move || text.get()).bold(),
+                text_input(text).label("姓名"),
+                button(move || text.get())
+            ],
+            SoftwareRenderer::default,
+        );
+        surface.tree.set_dpi_scale(scale);
+        surface.record();
+        surface.present();
+        for next in ["ぽ鬱설뷁", "ที่ผู้ฐู 😀🚀", "a", "直角骨"] {
+            text.set(next.to_owned());
+            surface.record();
+            surface.present();
+        }
+    }
 }
 
 /// Moves the pointer over rows, headers, boxes and out, comparing every

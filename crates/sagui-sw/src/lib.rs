@@ -9,7 +9,7 @@ use sagui_core::render::{RenderCommand, RenderList, Renderer};
 use sagui_core::style::FontSpec;
 use std::sync::Arc;
 use swash::scale::{Render, ScaleContext, Source};
-use swash::zeno::Format;
+use swash::zeno::{Angle, Format, Transform as GlyphTransform};
 use tiny_skia::{
     Color as SkColor, FillRule, Mask, Paint, Path, PathBuilder, Pixmap, Stroke, Transform,
 };
@@ -17,8 +17,8 @@ use tiny_skia::{
 pub use {softbuffer, tiny_skia};
 
 pub use sagui_core::render::text_service::{
-    FontData, SwashTextMeasurer, load_bold_system_font, load_default_system_font,
-    load_monospace_system_font,
+    FontData, ITALIC_SKEW_DEGREES, SwashTextMeasurer, load_bold_system_font,
+    load_default_system_font, load_monospace_system_font,
 };
 
 struct CachedGlyph {
@@ -95,6 +95,13 @@ impl SoftwareRenderer {
 
     pub fn text_measurer(&self) -> SwashTextMeasurer {
         self.text.clone()
+    }
+
+    /// The language of the text, which picks the Han forms of characters the
+    /// font lacks. The measurers from [`text_measurer`](Self::text_measurer)
+    /// share it.
+    pub fn set_language_tag(&mut self, language_tag: Option<&str>) {
+        sagui_core::render::TextMeasurer::set_language_tag(&mut self.text, language_tag);
     }
 
     pub fn pixmap(&self) -> &Pixmap {
@@ -412,12 +419,12 @@ impl SoftwareRenderer {
                     self.dpi_scale,
                     clip,
                     color,
+                    spec.italic,
                 );
             }
             return;
         };
         let font = font_data.as_ref();
-        let font_key = font.key.value();
         let scale = self.dpi_scale as f32;
         let px_size = (font_size as f32 * scale).max(1.0);
 
@@ -435,8 +442,13 @@ impl SoftwareRenderer {
         let baseline_y = y as f32 * scale + ascent;
         let pixels = self.pixmap.pixels_mut();
 
-        for (gid, advance) in font_data.glyphs(text, font_size) {
-            let key = (font_key, gid, size_key);
+        for drawn in self.text.glyphs(spec, &font_data, text, font_size) {
+            let (gid, advance) = (drawn.id, drawn.advance);
+            let key = (
+                drawn.face.as_ref().key.value(),
+                gid,
+                drawn.cache_size(px_size),
+            );
             if self.glyph_cache.len() >= 2048 || self.glyph_bytes >= 8 * 1024 * 1024 {
                 self.glyph_cache.clear();
                 self.glyph_bytes = 0;
@@ -444,12 +456,17 @@ impl SoftwareRenderer {
             let glyph_opt = self.glyph_cache.entry(key).or_insert_with(|| {
                 let mut scaler = self
                     .scale_cx
-                    .builder(font)
+                    .builder(drawn.face.as_ref())
                     .size(size_key as f32)
                     .hint(true)
                     .build();
                 let image = Render::new(&[Source::Outline])
                     .format(Format::Alpha)
+                    .transform(drawn.slant.then(|| {
+                        let angle = Angle::from_degrees(ITALIC_SKEW_DEGREES);
+                        GlyphTransform::skew(angle, Angle::ZERO)
+                    }))
+                    .embolden(drawn.strength(f32::from(size_key)))
                     .render(&mut scaler, gid)?;
                 self.glyph_bytes += image.data.len();
                 Some(CachedGlyph {

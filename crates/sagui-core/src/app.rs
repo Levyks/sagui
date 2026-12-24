@@ -65,12 +65,12 @@ impl App {
         self
     }
 
-    /// Sets the theme of every window. Defaults to `Theme::indigo()`.
+    /// Sets the theme of every window. Defaults to `Theme::sagui()`.
     ///
     /// - A [`Theme`](crate::style::Theme) follows the system's light/dark
     ///   setting, also while running: `App::theme(Theme::windows())`.
     /// - A theme whose mode was chosen keeps it:
-    ///   `App::theme(Theme::indigo().dark())` is dark on a light system.
+    ///   `App::theme(Theme::sagui().dark())` is dark on a light system.
     /// - A pair follows the system and uses each theme exactly as configured:
     ///   `App::theme((light, dark))`. The title bar follows the system here, so
     ///   the second theme should be a dark one.
@@ -137,6 +137,14 @@ impl App {
     /// Sets the default OS font family name (e.g. `"Inter"`, `"Arial"`, `"Consolas"`).
     pub fn font_family(mut self, family: impl Into<String>) -> Self {
         self.config.font_family = Some(family.into());
+        self
+    }
+
+    /// In the browser, appends the canvas to the element with this id instead of
+    /// `sagui-root`. The page body takes it if there is no such element. Ignored
+    /// elsewhere.
+    pub fn mount_id(mut self, id: impl Into<String>) -> Self {
+        self.config.mount_id = Some(id.into());
         self
     }
 

@@ -664,6 +664,13 @@ impl Widget for SearchBox {
     }
 }
 
+/// Width of the list under a search box `field` wide: the floating padding it
+/// insets its rows by on each side, and the half unit past the box that
+/// `ListPane` keeps for the thumb.
+fn list_width(theme: &Theme, field: f64) -> f64 {
+    field + 2. * f64::from(theme.floating.padding) + 0.5 * f64::from(theme.metrics.gap_label)
+}
+
 /// Fills the window: the palette near its top, and a press beside it closes it.
 struct Surface {
     #[cfg_attr(not(feature = "a11y"), allow(dead_code))]
@@ -696,14 +703,16 @@ impl Widget for Surface {
             BoxConstraints::loose(Size::new(inner, window.height)),
         );
         let room = (window.height - top - field.height - 3. * edge).max(0.);
+        let across = list_width(&theme, inner);
         let list = cx.measure_child(
             children[1],
-            BoxConstraints::new(Size::new(width, 0.), Size::new(width, room)),
+            BoxConstraints::new(Size::new(across, 0.), Size::new(across, room)),
         );
         self.field = field.height;
         self.panel = Rect::from_origin_size(
             Point::new(((window.width - width) * 0.5).max(0.), top),
-            Size::new(width, edge + field.height + list.height),
+            // The list pads itself by half the edge: the other half is here.
+            Size::new(width, edge * 1.5 + field.height + list.height),
         );
         window
     }
@@ -719,7 +728,16 @@ impl Widget for Surface {
             panel.y0 + edge + self.field,
         );
         cx.arrange_child(children[0], field);
-        let list = Rect::new(panel.x0, field.y1, panel.x1, panel.y1);
+        // The list insets its rows by the floating padding, to line up with
+        // the search box.
+        let padding = f64::from(theme.floating.padding);
+        let left = field.x0 - padding;
+        let list = Rect::new(
+            left,
+            field.y1,
+            left + list_width(&theme, field.width()),
+            panel.y1 - padding,
+        );
         cx.arrange_child(children[1], list);
         // The panel changes size inside bounds that do not.
         cx.request_paint();

@@ -1,0 +1,92 @@
+//! The control for `minimal`: the same controls with every optional feature, so that
+//! each symbol the check looks for is shown to exist when it should.
+
+use sagui::prelude::*;
+use std::collections::HashSet;
+
+#[derive(Clone)]
+struct Item {
+    id: u32,
+    name: String,
+    children: Vec<Item>,
+}
+
+struct Content;
+
+impl sagui::core::tree::NativeContent for Content {
+    fn attach(
+        &self,
+        _: &dyn std::any::Any,
+        _: sagui::core::tree::NativeEvents,
+        _: &sagui::core::tree::NativePlacement,
+    ) -> Result<Box<dyn sagui::core::tree::NativeView>, String> {
+        Err("none".into())
+    }
+}
+
+fn main() {
+    App::new().run(|| {
+        let items = signal(vec![Item {
+            id: 1,
+            name: "one".into(),
+            children: Vec::new(),
+        }]);
+        let text = signal(String::new());
+        let chosen = signal(None::<u32>);
+        let many = signal(HashSet::<u32>::new());
+        let picked = signal(Vec::<u32>::new());
+        let open = signal(Some(1u32));
+        let handle = text_handle();
+        let link = tab_link::<u32, u32>(|_| {});
+        let remote_items = remote(|_, reply: Reply<Item>| reply.page(Vec::new(), false));
+        // Two stacks: one takes at most twelve views.
+        vstack((
+            vstack((
+                label("label").tooltip("tip"),
+                button("drag").draggable(|| 1u32),
+                label("drop").on_drop(|_: u32, _| {}),
+                sagui::core::tree::native_view(Content).frame_height(20.0),
+                text_box(text)
+                    .suggestions(signal(vec!["a", "b"]))
+                    .text_handle(handle),
+                multi_line_text_box(text).text_handle(handle),
+                vstack((
+                    code_box(text).language(syntax::JSON),
+                    code_box(text).language(syntax::XML),
+                    code_box(text).language(syntax::RUST),
+                )),
+            )),
+            vstack((
+                list(items, |i| i.id)
+                    .label(|i| &i.name)
+                    .group_by(|i| i.name.clone())
+                    .collapsible_groups()
+                    .on_reorder(|_| {}),
+                list(remote_items, |i: &Item| i.id).label(|i| &i.name),
+                table(items, |i| i.id)
+                    .columns([Column::text("Name", |i: &Item| &i.name)
+                        .editor(|i| CellEditor::new(text_box(signal(i.name.clone()))))])
+                    .configurable_columns()
+                    .copyable()
+                    .row_menu(|_| Vec::new())
+                    .filter_text(text)
+                    .on_reorder(|_| {}),
+                tree(items, |i| i.id)
+                    .label(|i| &i.name)
+                    .children(|i| &i.children)
+                    .selected_many(many)
+                    .on_reorder(|_| {}),
+                select(items, |i| i.id)
+                    .label(|i| &i.name)
+                    .selected(chosen)
+                    .search(),
+                select(items, |i| i.id)
+                    .label(|i| &i.name)
+                    .selected_many(picked),
+                keyed_tabs(items, open, |i| i.id, |i| i.name.clone(), |_| label("page"))
+                    .on_reorder(|_| {})
+                    .linked(&link, 0),
+            )),
+        ))
+    });
+}

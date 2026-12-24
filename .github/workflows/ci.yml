@@ -152,6 +152,9 @@ jobs:
       - name: Release size limits
         shell: pwsh
         run: ./scripts/check-size.ps1
+      - name: Unused features stay out of the binary
+        shell: pwsh
+        run: ./benchmarks/minimal/check.ps1
 
   vulkan:
     name: wgpu / Linux software Vulkan
@@ -180,3 +183,4 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo
+      - run: cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo --no-default-features --features canvas

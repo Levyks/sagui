@@ -1,7 +1,7 @@
 //! Hit-testing, event routing, bubbling, and pending action execution for `UiTree`.
 
 use super::overlay::modal_floor;
-use super::{NodeFlags, PendingAction, UiTree, WindowCommand};
+use super::{FocusPlace, NodeFlags, PendingAction, UiTree, WindowCommand};
 use crate::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use crate::geometry::{Point, Rect};
 use crate::id::NodeId;
@@ -164,6 +164,9 @@ impl UiTree {
                     return;
                 }
                 let hit = self.hit_test(pos);
+                // Decided before the widgets hear of the press, which may move things.
+                let leaves = button == MouseButton::Left && self.press_leaves_focus(pos, hit);
+                self.focus_asked = false;
                 if button == MouseButton::Left {
                     if let Some(old) = self.pressed.take() {
                         if let Some(node) = self.nodes.get_mut(old) {
@@ -192,8 +195,10 @@ impl UiTree {
                     native.press(self, hit);
                 }
                 self.keep_pointer = false;
-                if let Some(target) = hit {
-                    self.bubble_event(target, event);
+                let taken = hit.is_some_and(|id| self.bubble_event(id, event) == Propagation::Stop);
+                // A widget that took the press or moved the focus has had its say.
+                if leaves && !taken && !self.focus_asked {
+                    self.blur_to(pos, hit);
                 }
                 if button == MouseButton::Left
                     && !self.keep_pointer
@@ -243,7 +248,8 @@ impl UiTree {
                 self.in_key_event = false;
             }
             Event::KeyUp { .. } | Event::TextInput(_) | Event::Ime(_) => {
-                if let Some(start) = self.focused.or(self.root) {
+                let start = self.menu_owner().or(self.focused).or(self.root);
+                if let Some(start) = start {
                     self.bubble_event(start, event);
                 }
             }
@@ -310,6 +316,7 @@ impl UiTree {
         {
             return;
         }
+        let menu = self.menu_owner();
         let (mut handled, inside_popup) = self
             .popups
             .map_or((false, false), |layer| (layer.key)(self, key, modifiers));
@@ -335,13 +342,26 @@ impl UiTree {
                 return;
             }
             // A widget focused inside the popup has already seen the key.
-            if !inside_popup && let Some(start) = self.focused.or(self.root) {
+            let start = menu.or(self.focused).or(self.root);
+            if !inside_popup && let Some(start) = start {
                 handled = self.bubble_event(start, event) == Propagation::Stop;
             }
         }
         if !handled && key == Key::Tab {
             self.tab_focus(modifiers.contains(Modifiers::SHIFT));
         }
+    }
+
+    /// The menu or tool bar whose open popup has the keyboard: the press that
+    /// opened it left the focus elsewhere, where the keys must not end up.
+    fn menu_owner(&self) -> Option<NodeId> {
+        let focused = self.focused?;
+        let mut owner = self.popup_owner_without_focus()?;
+        // Past the menus of submenus, to what opened the first of them.
+        while self.focus_keeper(owner).is_none() {
+            owner = self.opener_of_popup_around(owner)?;
+        }
+        (!self.is_descendant_of(focused, owner)).then_some(owner)
     }
 
     /// Moves the hover to `hit`, telling every node that lost it.
@@ -425,17 +445,109 @@ impl UiTree {
         path
     }
 
+    /// Whether a press that no widget takes should take the focus away: it hits
+    /// nothing focusable, and nothing that keeps the focus where it is.
+    fn press_leaves_focus(&self, pos: Point, hit: Option<NodeId>) -> bool {
+        let Some(target) = hit else {
+            // A disabled control under the pointer keeps it.
+            return self.visual_hit(pos).is_none_or(|id| self.can_interact(id));
+        };
+        self.nearest_focusable(target).is_none()
+            && self.focus_keeper(target).is_none()
+            // A tooltip, or a popup that leaves the focus on its opener.
+            && !self.in_popup_without_focus(target)
+    }
+
+    /// The nearest of `target` and its ancestors that keeps a press from taking
+    /// the focus from what has it.
+    fn focus_keeper(&self, target: NodeId) -> Option<NodeId> {
+        self.ancestor_path(target).into_iter().find(|&id| {
+            self.raised.contains(&id)
+                || self.nodes.get(id).is_some_and(|node| {
+                    node.widget
+                        .as_ref()
+                        .is_some_and(|w| w.keeps_focus_on_press(self.pointer, node.bounds))
+                })
+        })
+    }
+
+    /// Takes the focus away for a press at `pos`: Tab goes on from there.
+    fn blur_to(&mut self, pos: Point, hit: Option<NodeId>) {
+        let root = hit
+            .and_then(|id| self.ancestor_path(id).last().copied())
+            .or(self.root);
+        let popup = self.overlays.iter().find(|o| Some(o.node) == root);
+        // The opener of a popup pressed in is still in use.
+        let within = popup.and_then(|o| o.owner);
+        self.set_focus_within(None, false, within);
+        self.covered_focus = None;
+        self.focus_start = hit.or(root).and_then(|id| self.place_at(id, pos));
+    }
+
+    /// The place in the tree of the point `pos`, looking from `id` down.
+    fn place_at(&self, mut id: NodeId, pos: Point) -> Option<FocusPlace> {
+        let mut place = self.place_of(id)?;
+        while let Some(node) = self.nodes.get(id) {
+            let shown = |&child: &NodeId| {
+                self.nodes
+                    .get(child)
+                    .filter(|n| n.props.cached_visible)
+                    .map(|n| n.bounds)
+            };
+            let children = &node.children;
+            if let Some(at) = children
+                .iter()
+                .rposition(|c| shown(c).is_some_and(|b| b.contains(pos)))
+            {
+                place.path.push(at);
+                id = children[at];
+                continue;
+            }
+            // Between children: before the first that comes after the point.
+            if !children.is_empty() {
+                let next = children.iter().position(|c| {
+                    shown(c).is_some_and(|b| b.y0 > pos.y || (b.y1 > pos.y && b.x0 > pos.x))
+                });
+                place.path.push(next.unwrap_or(children.len()));
+            }
+            break;
+        }
+        Some(place)
+    }
+
     /// Where a press on `target` moves the focus to, if anywhere.
     ///
+    /// Next to a widget that [keeps the focus](super::Widget::keeps_focus_on_press),
+    /// such as a tool bar button or a scroll bar, it stays on what has it.
     /// Inside a [`PopupFocus::KeepOwner`](super::PopupFocus) popup it stays on the
     /// opener, so that pressing a button in a dropdown does not take the focus from
     /// its field. A widget that takes text (it reports an IME caret) still gets it,
     /// and so does anything once the focus is inside the popup.
     pub(super) fn press_focus(&self, target: NodeId) -> Option<NodeId> {
         let focusable = self.nearest_focusable(target)?;
+        let node = self.nodes.get(focusable)?;
+        let widget = node.widget.as_ref()?;
+        // The scroll bar or gutter of a text field is not its text.
+        if self.focused.is_some_and(|id| id != focusable)
+            && widget.keeps_focus_on_press(self.pointer, node.bounds)
+        {
+            return None;
+        }
+        if widget.ime_cursor_area(node.bounds).is_some() {
+            return Some(focusable);
+        }
         if self.popup_keeps_focus_from(target) {
-            let node = self.nodes.get(focusable)?;
-            node.widget.as_ref()?.ime_cursor_area(node.bounds)?;
+            return None;
+        }
+        if !widget.wants_focus_on_press()
+            && let Some(focused) = self.focused.filter(|&id| id != focusable)
+            && let Some(keeper) = self.focus_keeper(target)
+            // Within one tool bar the focus moves as anywhere.
+            && !(focusable != keeper
+                && self.is_descendant_of(focusable, keeper)
+                && self.is_descendant_of(focused, keeper))
+        {
+            return None;
         }
         Some(focusable)
     }

@@ -1,10 +1,10 @@
 //! Tests for syntax highlighting, read-only mode, word wrap and horizontal scrolling
-//! of `MultiLineTextBox` / `SyntaxViewer`.
+//! of `MultiLineTextBox` / `CodeBox`.
 
 use super::*;
 use sagui_core::color::Color;
 use sagui_core::style::FontFamily;
-use sagui_widgets::{SyntaxLanguage, syntax_viewer, vstack};
+use sagui_widgets::{code_box, syntax, vstack};
 
 /// All `(text, origin, color, font family)` draw-text commands of the last frame.
 fn texts(app: &TestHarness) -> Vec<(String, Point, Color, FontFamily)> {
@@ -34,8 +34,9 @@ fn find_text(app: &TestHarness, needle: &str) -> (String, Point, Color, FontFami
 fn syntax_viewer_highlights_xml_across_lines_and_placeholders() {
     let code = "<?xml version=\"1.0\"?>\n<!-- multi\nline -->\n<id attr=\"{{value}}\">&amp;</id>";
     let app = TestHarness::new(
-        vstack((syntax_viewer(code)
-            .language(SyntaxLanguage::Xml)
+        vstack((code_box(code)
+            .language(syntax::XML)
+            .highlight_placeholders(true)
             .size(380.0, 200.0),))
         .padding(4.0),
     );
@@ -66,6 +67,7 @@ use std::rc::Rc;
 
 const CTRL: Modifiers = Modifiers::CTRL;
 const NONE: Modifiers = Modifiers::empty();
+const SHIFT: Modifiers = Modifiers::SHIFT;
 
 /// `ApproximateTextMeasurer` metrics: proportional advance `0.56em`, monospace `0.6em`,
 /// line height `max(1.25em * 1.1, 1.3em)`.
@@ -92,6 +94,18 @@ fn editor(
     (app, id)
 }
 
+/// [`editor`] with a code box, without line numbers unless `build` turns them on.
+fn coder(
+    text: RwSignal<String>,
+    build: impl FnOnce(sagui_widgets::CodeBox) -> sagui_widgets::CodeBox,
+) -> (TestHarness, NodeId) {
+    let mut id = NodeId::default();
+    let field = code_box(text).line_numbers(false).size(320.0, 110.0);
+    let app = TestHarness::new(vstack((build(field).capture_id(&mut id),)).padding(10.0))
+        .with_size(600.0, 400.0);
+    (app, id)
+}
+
 fn focus(app: &mut TestHarness, id: NodeId) {
     app.press_key(Key::Tab, NONE);
     assert_eq!(app.focused(), Some(id));
@@ -113,7 +127,11 @@ fn carets(app: &TestHarness) -> Vec<Rect> {
 #[test]
 fn textbox_language_paints_token_runs_in_monospace_at_char_offsets() {
     let text = RwSignal::new("<a x=\"{{v}}\">t</a>".to_owned());
-    let (mut app, id) = editor(text, |b| b.language(SyntaxLanguage::Xml).size(400.0, 120.0));
+    let (mut app, id) = coder(text, |b| {
+        b.language(syntax::XML)
+            .highlight_placeholders(true)
+            .size(400.0, 120.0)
+    });
     let b = app.bounds_of(id);
     let tag = find_text(&app, "<a");
     let ph = find_text(&app, "{{v}}");
@@ -144,10 +162,10 @@ fn textbox_without_language_draws_whole_rows_in_system_font() {
 #[test]
 fn textbox_language_is_reactive() {
     let text = RwSignal::new("<a/>".to_owned());
-    let lang = RwSignal::new(SyntaxLanguage::Plain);
-    let (mut app, _id) = editor(text, |b| b.language(move || lang.get()));
+    let lang = RwSignal::new(syntax::PLAIN);
+    let (mut app, _id) = coder(text, |b| b.language(move || lang.get()));
     let before = find_text(&app, "<a/>");
-    lang.set(SyntaxLanguage::Xml);
+    lang.set(syntax::XML);
     app.pump_frame();
     let after = find_text(&app, "<a/>");
     assert_ne!(before.2, after.2);
@@ -279,7 +297,7 @@ fn textbox_long_line_measures_linearly_and_hit_tests_correctly() {
 fn textbox_word_wrap_rows_navigation_line_numbers_and_reflow() {
     // Proportional advance 7.84px; view width = 210 - 20 padding - 43 gutter = 147px ≈ 18 chars.
     let text = RwSignal::new("alpha beta gamma delta epsilon zeta eta theta\nshort".to_owned());
-    let (mut app, id) = editor(text, |b| {
+    let (mut app, id) = coder(text, |b| {
         b.word_wrap(true).line_numbers(true).size(210.0, 300.0)
     });
     let drawn: Vec<String> = app.drawn_texts().iter().map(|s| s.to_string()).collect();
@@ -360,7 +378,7 @@ fn textbox_char_breaks_words_longer_than_the_row() {
 fn textbox_horizontal_scroll_wheel_caret_and_fixed_gutter() {
     let long = format!("start{}end", "-".repeat(150));
     let text = RwSignal::new(format!("{long}\nline2"));
-    let (mut app, id) = editor(text, |b| b.line_numbers(true).size(300.0, 120.0));
+    let (mut app, id) = coder(text, |b| b.line_numbers(true).size(300.0, 120.0));
     let b = app.bounds_of(id);
     let x0 = find_text(&app, "  1").1.x;
     let start_x = texts(&app)
@@ -460,8 +478,9 @@ fn syntax_viewer_scrolls_horizontally_with_fixed_gutter() {
     let code = format!("<root>{}</root>\n<b/>", "x".repeat(200));
     let mut id = NodeId::default();
     let mut app = TestHarness::new(
-        vstack((syntax_viewer(code)
-            .language(SyntaxLanguage::Xml)
+        vstack((code_box(code)
+            .language(syntax::XML)
+            .highlight_placeholders(true)
             .size(300.0, 120.0)
             .capture_id(&mut id),))
         .padding(4.0),
@@ -542,16 +561,13 @@ fn gutter_and_border(app: &TestHarness, b: Rect) -> (usize, usize) {
 #[test]
 fn gutter_keeps_rounded_corners_and_border_paints_on_top() {
     let text = RwSignal::new("a\nb".to_owned());
-    let (app, id) = editor(text, |b| b.line_numbers(true));
+    let (app, id) = coder(text, |b| b.line_numbers(true));
     let (g, border) = gutter_and_border(&app, app.bounds_of(id));
     assert!(g < border, "border stroked after the gutter");
 
     let mut vid = NodeId::default();
     let app = TestHarness::new(
-        vstack((syntax_viewer("x\ny")
-            .size(300.0, 100.0)
-            .capture_id(&mut vid),))
-        .padding(4.0),
+        vstack((code_box("x\ny").size(300.0, 100.0).capture_id(&mut vid),)).padding(4.0),
     );
     let (g, border) = gutter_and_border(&app, app.bounds_of(vid));
     assert!(g < border, "border stroked after the gutter");
@@ -564,7 +580,7 @@ fn scrolled_text_is_clipped_to_the_content_rect() {
         .collect::<Vec<_>>()
         .join("\n");
     let text = RwSignal::new(body.clone());
-    let (mut app, id) = editor(text, |b| b.line_numbers(true).size(300.0, 150.0));
+    let (mut app, id) = coder(text, |b| b.line_numbers(true).size(300.0, 150.0));
     let b = app.bounds_of(id);
     app.wheel_at(b.center(), 0.0, -1.3);
     app.wheel_at_with_modifiers(b.center(), 0.0, -1.0, Modifiers::SHIFT);
@@ -586,7 +602,7 @@ fn scrolled_text_is_clipped_to_the_content_rect() {
 
     let mut vid = NodeId::default();
     let mut app = TestHarness::new(
-        vstack((syntax_viewer(body).size(300.0, 150.0).capture_id(&mut vid),)).padding(4.0),
+        vstack((code_box(body).size(300.0, 150.0).capture_id(&mut vid),)).padding(4.0),
     );
     let b = app.bounds_of(vid);
     app.wheel_at(b.center(), 0.0, -1.3);
@@ -664,7 +680,7 @@ fn button_and_text_inputs_share_default_height() {
             app.bounds_of(id)
         );
     }
-    let theme = sagui_core::style::Theme::indigo();
+    let theme = sagui_core::style::Theme::sagui();
     assert!((h - f64::from(theme.metrics.control_height)).abs() < 1e-6);
 }
 
@@ -816,4 +832,322 @@ fn tree_forwards_dpi_scale_to_the_text_measurer() {
     );
     tree.set_dpi_scale(1.25);
     assert_eq!(seen.get(), 1.25, "set_dpi_scale forwards to the measurer");
+}
+
+// ---------------------------------------------------------------------------
+// Columns: tabs and wide characters
+// ---------------------------------------------------------------------------
+
+/// Like the approximate measurer in the monospace font, with CJK and emoji twice as wide.
+#[derive(Clone, Copy)]
+struct WideMeasurer;
+
+fn wide_width(text: &str, font_size: f64) -> f64 {
+    text.chars()
+        .filter(|c| !('\u{300}'..'\u{370}').contains(c))
+        .map(|c| if c >= '\u{2e80}' { 2.0 } else { 1.0 })
+        .sum::<f64>()
+        * font_size
+        * 0.6
+}
+
+impl TextMeasurer for WideMeasurer {
+    fn measure_text(&self, text: &str, font_size: f64) -> Size {
+        Size::new(wide_width(text, font_size), font_size * 1.25)
+    }
+    fn measure_text_styled(&self, text: &str, font_size: f64, _font: &FontSpec) -> Size {
+        self.measure_text(text, font_size)
+    }
+}
+
+fn code_editor(content: &str, tab_width: Option<usize>) -> (TestHarness, NodeId, RwSignal<String>) {
+    let text = RwSignal::new(String::new());
+    let mut id = NodeId::default();
+    let mut field = code_box(text).line_numbers(false).size(400.0, 120.0);
+    if let Some(width) = tab_width {
+        field = field.tab_width(width);
+    }
+    let mut app = TestHarness::new(vstack((field.capture_id(&mut id),)).padding(10.0))
+        .with_size(600.0, 400.0)
+        .with_text_measurer(WideMeasurer);
+    // Written now, so the lines are built with this measurer.
+    text.set(content.to_owned());
+    app.pump_frame();
+    (app, id, text)
+}
+
+/// The x of the caret after `presses` Right arrows from the start, in monospace columns.
+fn caret_column(content: &str, tab_width: Option<usize>, presses: usize) -> f64 {
+    let (mut app, id, _) = code_editor(content, tab_width);
+    focus(&mut app, id);
+    app.press_key(Key::Home, CTRL);
+    for _ in 0..presses {
+        app.press_key(Key::Right, NONE);
+    }
+    let b = app.bounds_of(id);
+    (carets(&app)[0].x0 - b.x0 - PAD_X) / MONO_W
+}
+
+#[test]
+fn code_tabs_advance_to_the_next_tab_stop() {
+    let close = |got: f64, want: f64| assert!((got - want).abs() < 1e-6, "{got} != {want}");
+    close(caret_column("\ta", None, 1), 4.0);
+    close(caret_column("ab\tc", None, 3), 4.0);
+    close(caret_column("abcd\te", None, 5), 8.0);
+    close(caret_column("a\t\tb", None, 3), 8.0);
+    close(caret_column("a\tb", Some(8), 2), 8.0);
+    close(caret_column("a\tb", Some(2), 3), 3.0);
+}
+
+#[test]
+fn code_wide_characters_keep_caret_selection_and_tokens_in_place() {
+    let close = |got: f64, want: f64| assert!((got - want).abs() < 1e-6, "{got} != {want}");
+    close(caret_column("漢字ab", None, 2), 4.0);
+    close(caret_column("a😀b", None, 2), 3.0);
+    close(caret_column("e\u{301}x", None, 1), 1.0);
+
+    // Tokens and text after a wide character or a tab are drawn where the caret goes.
+    let (mut app, id, text) = code_editor("漢\tz = 1", None);
+    let b = app.bounds_of(id);
+    let z = texts(&app)
+        .into_iter()
+        .find(|(t, ..)| t.starts_with('z'))
+        .unwrap_or_else(|| panic!("{:?}", app.drawn_texts()));
+    close((z.1.x - b.x0 - PAD_X) / MONO_W, 4.0);
+    assert!(app.drawn_texts().iter().all(|t| !t.contains('\t')));
+
+    // Clicking on the drawn `z` puts the caret before it.
+    focus(&mut app, id);
+    app.click_at(Point::new(z.1.x + 1.0, z.1.y + 4.0));
+    app.type_text("|");
+    assert_eq!(text.get(), "漢\t|z = 1");
+
+    // A selection covers the same offsets.
+    app.press_key(Key::Home, NONE);
+    app.press_key(Key::Right, SHIFT);
+    app.press_key(Key::Right, SHIFT);
+    let selection = app
+        .commands()
+        .iter()
+        .find_map(|c| match c {
+            RenderCommand::FillRect { rect, .. }
+                if (rect.x0 - b.x0 - PAD_X).abs() < 1e-6 && rect.width() > 2.0 =>
+            {
+                Some(*rect)
+            }
+            _ => None,
+        })
+        .expect("selection");
+    close(selection.width() / MONO_W, 4.0);
+}
+
+#[test]
+fn prose_tabs_advance_to_tab_stops_and_word_wrap() {
+    let text = RwSignal::new("a\tb".to_owned());
+    let (mut app, id) = editor(text, |b| b);
+    let b = app.bounds_of(id);
+    focus(&mut app, id);
+    app.press_key(Key::Home, CTRL);
+    app.press_key(Key::Right, NONE);
+    app.press_key(Key::Right, NONE);
+    let column = (carets(&app)[0].x0 - b.x0 - PAD_X) / PROP_W;
+    assert!((column - 4.0).abs() < 1e-6, "{column}");
+}
+
+/// Redo is in the context menu, after Undo.
+#[test]
+fn context_menu_has_redo() {
+    let text = RwSignal::new("a".to_owned());
+    let (mut app, id) = editor(text, |b| b);
+    focus(&mut app, id);
+    app.type_text("b");
+    app.press_key(Key::Char('z'), CTRL);
+    assert_eq!(text.get(), "a");
+    let b = app.bounds_of(id);
+    app.right_click_at(Point::new(b.x0 + PAD_X, b.y0 + PAD_Y + 4.0));
+    let redo = find_text(&app, "Redo").1;
+    assert!(redo.y > find_text(&app, "Undo").1.y);
+    app.click_at(Point::new(redo.x + 2.0, redo.y + 4.0));
+    assert_eq!(text.get(), "ab");
+}
+
+// ---------------------------------------------------------------------------
+// The code box: shown text and languages
+// ---------------------------------------------------------------------------
+
+use sagui_widgets::syntax::{Language, LineState, Token, TokenKind};
+
+thread_local! {
+    /// The lines the counting language was asked to highlight.
+    static ASKED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// `%` alone on a line opens or closes a block of comments.
+fn counting(line: &str, state: LineState, out: &mut Vec<Token>) -> LineState {
+    ASKED.with(|asked| asked.borrow_mut().push(line.to_owned()));
+    let next = if line == "%" {
+        LineState(state.0 ^ 1)
+    } else {
+        state
+    };
+    if state.0 == 1 || line == "%" {
+        out.push(Token::new(0..line.len(), TokenKind::Comment));
+    }
+    next
+}
+
+const COUNTING: Language = Language::new("counting", counting);
+
+fn asked() -> Vec<String> {
+    ASKED.with(|asked| std::mem::take(&mut *asked.borrow_mut()))
+}
+
+#[test]
+fn code_box_highlights_the_edited_lines_and_on_until_the_state_is_the_same() {
+    let text = RwSignal::new("a\nb\nc\nd".to_owned());
+    let (mut app, id) = coder(text, |b| b.language(COUNTING));
+    focus(&mut app, id);
+    assert_eq!(asked(), ["a", "b", "c", "d"]);
+    let plain = find_text(&app, "c").2;
+
+    app.press_key(Key::Home, CTRL);
+    app.type_text("x");
+    assert_eq!(asked(), ["xa"], "one line");
+
+    // Opening a block of comments changes every line below it.
+    app.press_key(Key::Backspace, NONE);
+    app.press_key(Key::Delete, NONE);
+    asked();
+    app.type_text("%");
+    assert_eq!(asked(), ["%", "b", "c", "d"]);
+    assert_ne!(find_text(&app, "c").2, plain);
+
+    // Writing the same text again, or the same language, asks for nothing.
+    text.set(text.get_untracked());
+    app.pump_frame();
+    assert_eq!(asked(), Vec::<String>::new());
+
+    // A write by the application that adds a line highlights only that.
+    text.set(format!("{}\ne", text.get_untracked()));
+    app.pump_frame();
+    assert_eq!(asked(), ["d", "e"]);
+}
+
+#[test]
+fn code_box_takes_a_language_from_a_signal() {
+    let language = RwSignal::new(syntax::PLAIN);
+    let (mut app, _) = coder(RwSignal::new("a\nb".to_owned()), |b| {
+        b.language(move || language.get())
+    });
+    asked();
+    language.set(COUNTING);
+    app.pump_frame();
+    assert_eq!(asked(), ["a", "b"]);
+    language.set(COUNTING);
+    app.pump_frame();
+    assert_eq!(asked(), Vec::<String>::new(), "the same language");
+}
+
+#[test]
+fn code_box_survives_any_token_a_language_reports() {
+    fn hostile(line: &str, state: LineState, out: &mut Vec<Token>) -> LineState {
+        out.push(Token::new(1..2, TokenKind::Keyword));
+        let mut backwards = Token::new(0..0, TokenKind::Number);
+        backwards.start = usize::MAX;
+        out.push(backwards);
+        out.push(Token::new(0..usize::MAX, TokenKind::Comment));
+        out.push(Token::new(line.len()..line.len() + 9, TokenKind::Number));
+        LineState(state.0.wrapping_add(1))
+    }
+    let text = RwSignal::new("é漢x\n\ny".to_owned());
+    let (mut app, id) = coder(text, |b| b.language(Language::new("hostile", hostile)));
+    focus(&mut app, id);
+    app.press_key(Key::Home, CTRL);
+    app.type_text("z");
+    assert!(
+        app.drawn_texts().contains(&"zé漢x"),
+        "{:?}",
+        app.drawn_texts()
+    );
+}
+
+#[test]
+fn code_box_colours_placeholders_only_when_asked() {
+    let text = "a {{b}}";
+    let app = TestHarness::new(code_box(text).language(syntax::JSON));
+    assert!(!app.drawn_texts().contains(&"{{b}}"));
+    let app = TestHarness::new(code_box(text).highlight_placeholders(true));
+    assert!(
+        app.drawn_texts().contains(&"{{b}}"),
+        "{:?}",
+        app.drawn_texts()
+    );
+}
+
+#[test]
+fn code_box_shows_a_text_without_a_signal_to_write() {
+    let mut id = NodeId::default();
+    let mut app = TestHarness::new(
+        vstack((code_box("one\r\ntwo\n")
+            .read_only(false)
+            .capture_id(&mut id),))
+        .padding(10.0),
+    )
+    .with_size(600.0, 400.0);
+    assert!(app.drawn_texts().contains(&"one"));
+    assert!(
+        !app.drawn_texts().iter().any(|t| t.trim() == "3"),
+        "no empty line after the last line break"
+    );
+    focus(&mut app, id);
+    assert!(carets(&app).is_empty(), "read-only");
+    app.type_text("x");
+    app.press_key(Key::Enter, NONE);
+    // The caret starts at the top.
+    app.press_key(Key::End, SHIFT);
+    app.press_key(Key::Char('c'), CTRL);
+    assert_eq!(app.clipboard_text().as_deref(), Some("one"));
+    app.press_key(Key::Char('a'), CTRL);
+    app.press_key(Key::Char('c'), CTRL);
+    assert_eq!(app.clipboard_text().as_deref(), Some("one\ntwo"));
+}
+
+#[test]
+fn code_box_computes_a_shown_text_only_when_what_it_reads_changes() {
+    let count = RwSignal::new(1);
+    let other = RwSignal::new(0);
+    let runs = Rc::new(Cell::new(0));
+    let seen = runs.clone();
+    let handle = sagui_widgets::text_handle();
+    let mut app = TestHarness::new(
+        code_box(move || {
+            seen.set(seen.get() + 1);
+            format!("alpha\nvalue {}", count.get().min(5))
+        })
+        .language(COUNTING)
+        .text_handle(handle),
+    );
+    assert_eq!(runs.get(), 1);
+    asked();
+    other.set(1);
+    handle.select(6..11);
+    app.pump_frame();
+    assert_eq!(runs.get(), 1);
+    assert_eq!(handle.selection(), 6..11);
+
+    count.set(7);
+    app.pump_frame();
+    assert_eq!(runs.get(), 2);
+    assert_eq!(asked(), ["value 5"]);
+    assert_eq!(handle.selection(), 6..11, "the selection stays");
+
+    count.set(9);
+    app.pump_frame();
+    assert_eq!(runs.get(), 3);
+    assert_eq!(asked(), Vec::<String>::new(), "an equal result");
+
+    handle.replace_all("gone");
+    handle.insert("x");
+    app.pump_frame();
+    assert!(app.drawn_texts().contains(&"alpha"));
 }

@@ -365,6 +365,12 @@ impl<'a> TreeLayoutCx<'a> {
                 .fill_width
                 .unwrap_or_else(|| node.widget.as_ref().is_some_and(|w| w.prefers_fill_width()))
     }
+    /// The child's `h_align` and `v_align`, for a panel that places children by
+    /// their own alignment.
+    pub fn alignment(&self, child: NodeId) -> (crate::style::Alignment, crate::style::Alignment) {
+        let props = &self.tree.nodes[child].props;
+        (props.h_align, props.v_align)
+    }
     pub fn flex_limits(&self, child: NodeId, vertical: bool) -> (f64, f64) {
         let p = &self.tree.nodes[child].props;
         let (min, max, fixed, margin) = if vertical {
@@ -372,11 +378,8 @@ impl<'a> TreeLayoutCx<'a> {
         } else {
             (p.min_width, p.max_width, p.width, p.margin.x_value())
         };
-        let lower = fixed.or(min).unwrap_or(0.) + margin;
-        (
-            lower,
-            (fixed.or(max).unwrap_or(f64::INFINITY) + margin).max(lower),
-        )
+        let (lower, upper) = layout::resolve_axis(0., f64::INFINITY, fixed, min, max);
+        (lower + margin, upper + margin)
     }
 
     /// Whether the child contributes to layout, including gaps between siblings.
@@ -446,6 +449,11 @@ impl<'a> TreeLayoutCx<'a> {
         self.tree
             .text_measurer
             .measure_text_styled(text, font_size, font)
+    }
+
+    /// Where text of this font has its baseline, see [`TextMeasurer::baseline`].
+    pub fn text_baseline(&self, font_size: f64, font: &crate::style::FontSpec) -> Option<f64> {
+        self.tree.text_measurer.baseline(font_size, font)
     }
 
     pub fn dpi_scale(&self) -> f64 {
@@ -546,6 +554,12 @@ pub trait Widget: 'static {
     /// Redact sensitive content in recorded commands and pixel captures.
     fn set_sensitive_redaction(&mut self, _enabled: bool) {}
 
+    /// Called when the widget becomes disabled or enabled, by its own view or one that
+    /// holds it. Events say so through their flags; this is for a widget that also acts
+    /// without one. A wrapper forwards it.
+    #[doc(hidden)]
+    fn set_disabled(&mut self, _disabled: bool) {}
+
     /// Default width policy in a column without explicit alignment.
     fn prefers_fill_width(&self) -> bool {
         false
@@ -616,6 +630,26 @@ pub trait Widget: 'static {
     /// Optional hook for structural dynamic widgets (`dyn_view`, `for_each`, etc.) to mount or
     /// unmount child subtrees in `tree` after `update_reactive()` reports a change.
     fn update_dynamic_children(&mut self, _tree: &mut UiTree, _self_id: NodeId) -> bool {
+        false
+    }
+
+    /// Whether a press at `pos`, on this widget or inside it, leaves the focus on
+    /// what has it: true for the scroll bars, splitters, menu bars and tool bars of
+    /// the widgets here, which act on the focused view or only move things about.
+    ///
+    /// Text fields inside still take the focus, and so does anything while nothing
+    /// has it. A widget that returns [`Propagation::Stop`] for the press keeps the
+    /// focus too without this, unless something focusable was under the pointer.
+    /// Default: false.
+    fn keeps_focus_on_press(&self, _pos: Point, _bounds: Rect) -> bool {
+        false
+    }
+
+    /// Whether a press on this widget focuses it even next to a widget that
+    /// [keeps the focus](Self::keeps_focus_on_press): true for one that is no use
+    /// without the keyboard, such as a select in a tool bar. Text fields, which
+    /// report an [`ime_cursor_area`](Self::ime_cursor_area), need not. Default: false.
+    fn wants_focus_on_press(&self) -> bool {
         false
     }
 
@@ -908,9 +942,11 @@ pub struct UiTree {
     focus_scopes: Vec<(NodeId, Option<NodeId>)>,
     /// Where the focused node is, so that the place is known once it is gone.
     focus_place: Option<FocusPlace>,
-    /// Set while nothing has the focus because what had it is gone: Tab goes on
-    /// from here.
+    /// Set while nothing has the focus because what had it is gone, or a press
+    /// landed on nothing that takes it: Tab goes on from here.
     focus_start: Option<FocusPlace>,
+    /// Set by every request to move the focus, to see whether a press made one.
+    focus_asked: bool,
     /// What had the focus before it was covered, to give it back.
     covered_focus: Option<(NodeId, bool)>,
     /// Optional keyboard shortcut map + command router wired into `dispatch_event`.
@@ -1099,16 +1135,17 @@ impl UiTree {
             focus_scopes: Vec::new(),
             focus_place: None,
             focus_start: None,
+            focus_asked: false,
             covered_focus: None,
             action_bindings: Vec::new(),
             input_map: crate::command::InputMap::new(),
             command_router: crate::command::CommandRouter::new(),
             dpi_scale: 1.0,
-            theme: Theme::indigo(),
+            theme: Theme::sagui(),
             theme_source: None,
-            theme_base: ThemeSource::Fixed(Theme::indigo()),
+            theme_base: ThemeSource::Fixed(Theme::sagui()),
             theme_mode: None,
-            source_theme: Theme::indigo(),
+            source_theme: Theme::sagui(),
             system_dark,
             system_scope: Some(std::rc::Rc::new(system_scope)),
             localization,
@@ -1769,6 +1806,18 @@ impl UiTree {
     }
 
     fn set_focus_inner(&mut self, target: Option<NodeId>, keyboard_visible: bool) {
+        self.set_focus_within(target, keyboard_visible, None);
+    }
+
+    /// [`set_focus_inner`](Self::set_focus_inner). With no `target`, `within` and its
+    /// owners still count as holding the focus, and are not told they were left.
+    fn set_focus_within(
+        &mut self,
+        target: Option<NodeId>,
+        keyboard_visible: bool,
+        within: Option<NodeId>,
+    ) {
+        self.focus_asked = true;
         let target = target.filter(|&id| self.takes_focus(id) && self.can_interact(id));
         // Wherever the focus goes, or is sent, the old place no longer counts.
         self.focus_start = None;
@@ -1788,7 +1837,9 @@ impl UiTree {
         }
 
         // Taken before any handler runs, which may move focus again.
-        let chain = target.map_or_else(SmallVec::new, |id| self.owners(id));
+        let chain = target
+            .or(within)
+            .map_or_else(SmallVec::new, |id| self.owners(id));
         let mut left = std::mem::replace(&mut self.focus_chain, chain);
         left.retain(|id| !self.focus_chain.contains(id));
 
@@ -1872,6 +1923,9 @@ impl UiTree {
         let changed = node.flags.contains(NodeFlags::DISABLED) != disabled;
         node.flags.set(NodeFlags::DISABLED, disabled);
         let children = node.children.clone();
+        if changed && let Some(widget) = &mut node.widget {
+            widget.set_disabled(disabled);
+        }
         if changed {
             self.mark_node_paint_dirty(id);
         }

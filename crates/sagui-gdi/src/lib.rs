@@ -11,8 +11,8 @@ use sagui_core::render::{
 };
 use sagui_core::style::{FontFamily, FontSpec, FontWeight};
 use tiny_gdi::{
-    GdiCanvas, GdiTextMeasurer as NativeTextMeasurer, LineCap, LineJoin, Paint, PathSeg, RectF,
-    Rgba, Shape, Stroke,
+    GdiCanvas, GdiTextMeasurer as NativeTextMeasurer, ITALIC, LineCap, LineJoin, Paint, PathSeg,
+    RectF, Rgba, Shape, Stroke,
 };
 
 #[inline]
@@ -27,6 +27,11 @@ fn lf_weight(weight: FontWeight) -> u16 {
         FontWeight::Semibold => 600,
         FontWeight::Bold => 700,
     }
+}
+
+/// The weight as `tiny-gdi` takes it, which carries italic too.
+fn gdi_style(font: &FontSpec) -> u16 {
+    lf_weight(font.weight) | if font.italic { ITALIC } else { 0 }
 }
 
 #[inline]
@@ -70,6 +75,16 @@ impl GdiTextMeasurer {
     }
 }
 
+impl GdiTextMeasurer {
+    fn family<'a>(&'a self, font: &'a FontSpec) -> &'a str {
+        match &font.family {
+            FontFamily::System => &self.default_family,
+            FontFamily::Monospace => "Consolas",
+            FontFamily::Named(n) => n.as_ref(),
+        }
+    }
+}
+
 impl TextMeasurer for GdiTextMeasurer {
     fn set_dpi_scale(&mut self, dpi_scale: f64) {
         if let Some(m) = &self.inner {
@@ -99,13 +114,14 @@ impl TextMeasurer for GdiTextMeasurer {
                 font_size * 1.25,
             );
         };
-        let family = match &font.family {
-            FontFamily::System => self.default_family.as_str(),
-            FontFamily::Monospace => "Consolas",
-            FontFamily::Named(n) => n.as_ref(),
-        };
-        let sz = m.measure_text_styled(text, font_size as f32, family, lf_weight(font.weight));
+        let sz = m.measure_text_styled(text, font_size as f32, self.family(font), gdi_style(font));
         Size::new(sz.width as f64, sz.height as f64)
+    }
+
+    fn baseline(&self, font_size: f64, font: &FontSpec) -> Option<f64> {
+        let m = self.inner.as_ref()?;
+        m.baseline(font_size as f32, self.family(font), gdi_style(font))
+            .map(f64::from)
     }
 }
 
@@ -525,7 +541,7 @@ impl Renderer for GdiRenderer {
                         origin.y as f32,
                         *font_size as f32,
                         family,
-                        lf_weight(font.weight),
+                        gdi_style(font),
                         to_rgba(*color),
                     );
                 }

@@ -16,6 +16,7 @@ const CACHED_WIDTHS: usize = 4096;
 pub(crate) struct Face {
     family: FontFamily,
     weight: FontWeight,
+    italic: bool,
     size: f64,
     /// The CSS `font` shorthand that draws this face.
     pub css: Rc<str>,
@@ -64,7 +65,7 @@ fn with_text<R>(f: impl FnOnce(&mut Text) -> Option<R>) -> Option<R> {
         if text.is_none() {
             *text = Some(Text {
                 context: context_of(&new_canvas()?)?,
-                system: css::system_families(None, false),
+                system: css::system_families(None, None),
                 faces: Vec::new(),
                 generation: generation(),
             });
@@ -78,6 +79,7 @@ fn with_text<R>(f: impl FnOnce(&mut Text) -> Option<R>) -> Option<R> {
 pub(crate) fn with_face<R>(
     family: &FontFamily,
     weight: FontWeight,
+    italic: bool,
     size: f64,
     f: impl FnOnce(&CanvasRenderingContext2d, &mut Face) -> R,
 ) -> Option<R> {
@@ -86,14 +88,16 @@ pub(crate) fn with_face<R>(
             text.generation = generation();
             text.faces.clear();
         }
-        let found = text
-            .faces
-            .iter()
-            .position(|face| face.size == size && face.weight == weight && &face.family == family);
+        let found = text.faces.iter().position(|face| {
+            face.size == size
+                && face.weight == weight
+                && face.italic == italic
+                && &face.family == family
+        });
         let index = match found {
             Some(index) => index,
             None => {
-                let css = css::font(&text.system, family, weight, size);
+                let css = css::font(&text.system, family, weight, italic, size);
                 text.context.set_font(&css);
                 let metrics = text.context.measure_text("Mg").ok()?;
                 let ascent = metrics.font_bounding_box_ascent();
@@ -101,6 +105,7 @@ pub(crate) fn with_face<R>(
                 text.faces.push(Face {
                     family: family.clone(),
                     weight,
+                    italic,
                     size,
                     css: css.into(),
                     ascent,
@@ -115,7 +120,12 @@ pub(crate) fn with_face<R>(
 }
 
 fn measure(text: &str, size: f64, font: &FontSpec) -> Size {
-    with_face(&font.family, font.weight, size, |context, face| {
+    let FontSpec {
+        family,
+        weight,
+        italic,
+    } = font;
+    with_face(family, *weight, *italic, size, |context, face| {
         let width = match face.widths.get(text) {
             Some(&width) => width,
             None => {
@@ -138,13 +148,12 @@ pub struct CanvasTextMeasurer(());
 
 impl CanvasTextMeasurer {
     /// `family` replaces the system UI font, and `font_bytes` (TTF, OTF or WOFF)
-    /// replaces both. The bytes may load in the background: the renderer shows only
+    /// replaces both. The bytes serve every weight: a variable font varies, and a
+    /// single static face is drawn as it is, so semibold and bold look like it. The bytes may load in the background: the renderer shows only
     /// the window colour until they are ready. The choice is shared by the whole page.
     pub fn new(family: Option<&str>, font_bytes: Option<&[u8]>) -> Self {
-        if let Some(bytes) = font_bytes {
-            crate::renderer::load_font(bytes);
-        }
-        let system = css::system_families(family, font_bytes.is_some());
+        let app_font = font_bytes.map(crate::renderer::load_font);
+        let system = css::system_families(family, app_font.as_deref());
         with_text(|text| {
             if text.system != system {
                 text.system = system;
@@ -163,5 +172,14 @@ impl TextMeasurer for CanvasTextMeasurer {
 
     fn measure_text_styled(&self, text: &str, font_size: f64, font: &FontSpec) -> Size {
         measure(text, font_size, font)
+    }
+
+    fn baseline(&self, font_size: f64, font: &FontSpec) -> Option<f64> {
+        let FontSpec {
+            family,
+            weight,
+            italic,
+        } = font;
+        with_face(family, *weight, *italic, font_size, |_, face| face.ascent)
     }
 }
