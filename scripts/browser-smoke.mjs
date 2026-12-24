@@ -120,6 +120,15 @@ async function run(page, deviceScaleFactor) {
 
     await choose('/^TextBox/');
     await snap('textbox');
+    // Clicking a canvas that is partly out of view must not move the page.
+    await page.eval(`window.scrollBy({top: ${canvas}.getBoundingClientRect().top + 60, behavior: 'instant'})`);
+    await wait(200);
+    const scrolled = await page.eval('window.scrollY');
+    await page.click(...await at(400, 200));
+    await wait(500);
+    assert.equal(await page.eval('window.scrollY'), scrolled, 'clicking the canvas scrolled the page');
+    await page.eval(`(() => { document.activeElement.blur(); ${canvas}.scrollIntoView({block: 'center', behavior: 'instant'}); })()`);
+    await wait(300);
     await page.click(...await at(75, 85));
     await until(`${canvas} === document.activeElement`, 'focus');
     const before = await pixels();

@@ -33,8 +33,8 @@ Release builds of this repository's catalog and of the small [counter](../crates
 
 | | `canvas` | `sw` |
 | --- | --- | --- |
-| Catalog | 2,435,226 / 844,606 | 3,629,383 / 1,261,078 |
-| Counter and text field | 964,599 / 356,637 | 2,081,546 / 732,933 |
+| Catalog | 2,436,173 / 844,653 | 3,618,764 / 1,262,428 |
+| Counter and text field | 965,806 / 356,966 | 2,083,861 / 733,145 |
 | Font the page must also load | none | 310,252 / 146,635 (Inter Regular) |
 
 ## Build your own application
@@ -49,6 +49,14 @@ wasm-bindgen = "0.2"
 ```
 
 Export a startup function with `#[wasm_bindgen]`. With `sw`, supply font bytes to `App::font_bytes` before starting the application; see [fonts](#fonts) for `canvas`. See [the demo bridge](../crates/sagui-wasm-demo/src/lib.rs) and [its JavaScript caller](app.js). Set the CSS dimensions of the canvas explicitly. The backing bitmap follows the CSS size and device scale. A 680 × 320 canvas needs 850 × 400 physical pixels at 125% scaling.
+
+## Put it on a page
+
+The canvas is appended to the element with id `sagui-root`, or to the element named by `App::mount_id`, or else to the page body. Clicking it gives it the keyboard without scrolling the page.
+
+A WebAssembly instance runs one application. A second `App::run` panics. To show two applications on one page, load two instances, each with its own `mount_id`: two bundles, or one bundle imported twice under different URLs (`./pkg/app.js?first` and `./pkg/app.js?second`), each initialized with `init()`.
+
+While the pointer is over the canvas, the wheel goes to the application and does not scroll the page, even when the application has nothing to scroll. Browser shortcuts pressed while the canvas has focus go to the application too.
 
 ## Fonts
 
@@ -67,7 +75,7 @@ With `canvas`, text uses the system UI font and `FontFamily::Monospace` the syst
 
 Caret and selection positions come from measuring the text before them, so accents, emoji and CJK line up. sagui has no bidirectional layout: the browser draws Arabic and Hebrew correctly, but the caret and the selection inside a right-to-left run are in the wrong place.
 
-Mouse, wheel, keyboard and touch events use the shared tree. Browser clipboard permissions and input behavior may differ from desktop. Native OS dialogs, tray integration, desktop backends and a screen-reader DOM mirror are unavailable in this host. See [rendering](rendering.md) for text support and limitations.
+Mouse, wheel, keyboard and touch events use the shared tree. There is no input method or on-screen keyboard support: winit 0.30 does not implement either on the web. Chinese and Japanese composition does not work, and touching a text field on a phone or tablet does not open a keyboard. Browser clipboard permissions and input behavior may differ from desktop. Native OS dialogs, tray integration, desktop backends and a screen-reader DOM mirror are unavailable in this host. See [rendering](rendering.md) for text support and limitations.
 
 ## Check the browser integration
 
