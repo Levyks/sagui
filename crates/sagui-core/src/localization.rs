@@ -21,10 +21,12 @@ pub enum Message {
     Undo,
     Delete,
     SelectAll,
+    /// Shown by a dropdown that has nothing to list.
+    NoItems,
 }
 
 impl Message {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -40,6 +42,7 @@ impl Message {
         Self::Undo,
         Self::Delete,
         Self::SelectAll,
+        Self::NoItems,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -49,6 +52,7 @@ impl Message {
             Self::Undo => Some("Undo"),
             Self::Delete => Some("Delete"),
             Self::SelectAll => Some("Select all"),
+            Self::NoItems => Some("No items"),
             _ => None,
         }
     }
@@ -300,6 +304,7 @@ pub mod packs {
                 (FilePath, "Path..."),
                 (FileCancel, "Cancel"),
                 (FileOpen, "Open"),
+                (NoItems, "No items"),
             ],
             None,
         )
@@ -357,6 +362,7 @@ pub mod packs {
                 (FilePath, "Caminho..."),
                 (FileCancel, "Cancelar"),
                 (FileOpen, "Abrir"),
+                (NoItems, "Nenhum item"),
             ],
             None,
         )
@@ -414,6 +420,7 @@ pub mod packs {
                 (FilePath, "Ruta..."),
                 (FileCancel, "Cancelar"),
                 (FileOpen, "Abrir"),
+                (NoItems, "No hay elementos"),
             ],
             None,
         )
@@ -460,6 +467,7 @@ pub mod packs {
                 (FilePath, "路径..."),
                 (FileCancel, "取消"),
                 (FileOpen, "打开"),
+                (NoItems, "没有项目"),
             ],
             None,
         )
@@ -516,6 +524,7 @@ pub mod packs {
                 (FilePath, "Pfad..."),
                 (FileCancel, "Abbrechen"),
                 (FileOpen, "Öffnen"),
+                (NoItems, "Keine Elemente"),
             ],
             None,
         )
@@ -572,6 +581,7 @@ pub mod packs {
                 (FilePath, "Chemin d’accès..."),
                 (FileCancel, "Annuler"),
                 (FileOpen, "Ouvrir"),
+                (NoItems, "Aucun élément"),
             ],
             None,
         )
@@ -618,6 +628,7 @@ pub mod packs {
                 (FilePath, "パス..."),
                 (FileCancel, "キャンセル"),
                 (FileOpen, "開く"),
+                (NoItems, "項目がありません"),
             ],
             None,
         )
