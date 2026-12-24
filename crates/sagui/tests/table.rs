@@ -958,3 +958,61 @@ fn a_vec_of_selected_rows_keeps_the_order_of_choice() {
         .name("Select all")
         .expect_mixed();
 }
+
+type Cities = (RwSignal<Option<&'static str>>, TestApp);
+
+fn city_editor() -> Cities {
+    let saved = signal(Some("Recife"));
+    let ui = TestApp::builder().size(500, 400).mount(|| {
+        table(signal(vec![7u32]), |i| *i).columns([
+            Column::computed("Item", |i: &u32| format!("Item {i}")),
+            Column::computed("City", move |_: &u32| saved.get().unwrap_or("").to_owned()).editor(
+                move |_| {
+                    let value = signal(saved.get());
+                    let cities = signal(vec!["Recife", "Olinda", "Natal"]);
+                    CellEditor::new(select_of(cities).selected(value))
+                        .on_commit(move || saved.set(value.get()))
+                },
+            ),
+        ])
+    });
+    (saved, ui)
+}
+
+#[test]
+fn a_select_edits_a_cell_and_its_list_does_not_end_the_edit() {
+    let (saved, mut ui) = city_editor();
+    ui.row("Item 7").cell("Recife").double_click();
+    ui.pump_frame();
+    ui.by_role(Role::ComboBox).expect_focused();
+    ui.press_key(Key::Down, Modifiers::empty());
+    ui.by_role(Role::ListBoxOption).name("Natal").click();
+    ui.pump_frame();
+    // Choosing with the pointer leaves the cell in edit.
+    ui.by_role(Role::ComboBox).expect_value("Natal");
+    assert_eq!(saved.get(), Some("Recife"));
+    ui.press_key(Key::Tab, Modifiers::empty());
+    assert_eq!(saved.get(), Some("Natal"));
+    ui.by_role(Role::ComboBox).expect_count(0);
+}
+
+#[test]
+fn escape_closes_the_list_of_a_cell_editor_before_the_edit() {
+    let (saved, mut ui) = city_editor();
+    ui.row("Item 7").cell("Recife").double_click();
+    ui.pump_frame();
+    ui.press_key(Key::Down, Modifiers::empty());
+    ui.press_key(Key::Down, Modifiers::empty());
+    ui.press_key(Key::Enter, Modifiers::empty());
+    ui.pump_frame();
+    // Enter chose in the list, and the edit goes on.
+    ui.by_role(Role::ListBoxOption).expect_count(0);
+    ui.by_role(Role::ComboBox).expect_value("Olinda");
+    ui.press_key(Key::Down, Modifiers::empty());
+    ui.press_key(Key::Escape, Modifiers::empty());
+    ui.by_role(Role::ListBoxOption).expect_count(0);
+    ui.by_role(Role::ComboBox).expect_value("Olinda");
+    ui.press_key(Key::Escape, Modifiers::empty());
+    ui.by_role(Role::ComboBox).expect_count(0);
+    assert_eq!(saved.get(), Some("Recife"));
+}
