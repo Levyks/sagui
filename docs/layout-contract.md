@@ -123,6 +123,9 @@ second panes are *preserved*, a deliberate deviation from MewUI (which rewrites
 both). Capture loss (`PointerCancel`) ends drags. Each pane is clip-painted to its
 own rect, so content never bleeds across the divider.
 
+`wrap_panel` puts the items of each line at its top; `.align(..)` places them
+across the line as it does in a stack.
+
 ## The diagnostics contract (DevTools)
 
 DevTools are pull-based and compile-time gated (`devtools` Cargo feature, on by

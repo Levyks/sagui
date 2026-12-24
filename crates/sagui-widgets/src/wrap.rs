@@ -4,6 +4,7 @@ use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
+use sagui_core::style::Alignment;
 use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, ViewTuple, Widget};
 
 pub struct WrapPanel<C> {
@@ -12,6 +13,7 @@ pub struct WrapPanel<C> {
     v_spacing: ReactiveProp<f64>,
     padding: ReactiveProp<Insets>,
     background: ReactiveProp<Option<Color>>,
+    align: ReactiveProp<Alignment>,
     children: C,
 }
 
@@ -23,6 +25,7 @@ pub fn wrap_panel<C: ViewTuple>(children: C) -> WrapPanel<C> {
         v_spacing: ReactiveProp::Static(0.0),
         padding: ReactiveProp::Static(Insets::ZERO),
         background: ReactiveProp::Static(None),
+        align: ReactiveProp::Static(Alignment::Start),
         children,
     }
 }
@@ -48,6 +51,13 @@ impl<C> WrapPanel<C> {
         self
     }
 
+    /// Where the items of a line stand across it, as in a stack. Default
+    /// [`Alignment::Start`], at its top.
+    pub fn align(mut self, align: impl IntoReactive<Alignment>) -> Self {
+        self.align = align.into_reactive();
+        self
+    }
+
     pub fn background(mut self, color: impl IntoReactive<Color>) -> Self {
         self.background = color.into_reactive().map(Some);
         self
@@ -59,6 +69,8 @@ struct WrapPanelWidget {
     source_v_spacing: ReactiveProp<f64>,
     source_padding: ReactiveProp<Insets>,
     source_background: ReactiveProp<Option<Color>>,
+    source_align: ReactiveProp<Alignment>,
+    align: Alignment,
     h_spacing: f64,
     v_spacing: f64,
     padding: Insets,
@@ -83,6 +95,8 @@ impl<C: ViewTuple> View for WrapPanel<C> {
                     source_v_spacing: self.v_spacing,
                     source_padding: self.padding,
                     source_background: self.background,
+                    source_align: self.align,
+                    align: Alignment::Start,
                     h_spacing: 0.0,
                     v_spacing: 0.0,
                     padding: Insets::ZERO,
@@ -107,6 +121,7 @@ impl Widget for WrapPanelWidget {
                 | self.source_v_spacing.update(&mut self.v_spacing)
                 | self.source_padding.update(&mut self.padding)
                 | self.source_background.update(&mut self.background)
+                | self.source_align.update(&mut self.align)
         })
     }
 
@@ -162,33 +177,38 @@ impl Widget for WrapPanelWidget {
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
         let max_w = (bounds.width() - self.padding.x_value()).max(0.0);
+        let size = |i: usize| self.child_sizes.get(i).copied().unwrap_or(Size::ZERO);
         let origin_x = bounds.x0 + self.padding.x0;
-        let mut x = origin_x;
         let mut y = bounds.y0 + self.padding.y0;
-        let mut line_h = 0.0_f64;
-        let mut items_on_line = 0usize;
-
-        for (i, &child) in children.iter().enumerate() {
-            let size = self.child_sizes.get(i).copied().unwrap_or(Size::ZERO);
-            let next_x = if items_on_line > 0 {
-                x + self.h_spacing
-            } else {
-                x
-            };
-
-            if items_on_line > 0 && (next_x - origin_x) + size.width > max_w {
-                y += line_h + self.v_spacing;
-                x = origin_x;
-                line_h = 0.0;
-                items_on_line = 0;
-            } else {
-                x = next_x;
+        let mut start = 0;
+        while start < children.len() {
+            // A line is known whole before its items are placed in it.
+            let mut end = start + 1;
+            let mut width = size(start).width;
+            let mut line_h = size(start).height;
+            while end < children.len() && width + self.h_spacing + size(end).width <= max_w {
+                width += self.h_spacing + size(end).width;
+                line_h = line_h.max(size(end).height);
+                end += 1;
             }
-
-            cx.arrange_child(child, Rect::from_origin_size(Point::new(x, y), size));
-            x += size.width;
-            line_h = line_h.max(size.height);
-            items_on_line += 1;
+            let mut x = origin_x;
+            for (i, &child) in children.iter().enumerate().take(end).skip(start) {
+                let mut item = size(i);
+                let room = line_h - item.height;
+                let down = match self.align {
+                    Alignment::Start => 0.0,
+                    Alignment::Center => room * 0.5,
+                    Alignment::End => room,
+                    Alignment::Stretch => {
+                        item.height = line_h;
+                        0.0
+                    }
+                };
+                cx.arrange_child(child, Rect::from_origin_size(Point::new(x, y + down), item));
+                x += item.width + self.h_spacing;
+            }
+            y += line_h + self.v_spacing;
+            start = end;
         }
     }
 
