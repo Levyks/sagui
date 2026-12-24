@@ -137,6 +137,13 @@ impl<'a> Cx<'a> {
             .is_some_and(|cx| cx.can_interact(id))
     }
 
+    /// In [`Event::PointerMove`]: the pointer is where it was, so the user did
+    /// not move it. A list that opened or changed under a resting pointer must
+    /// not take that for a choice.
+    pub fn pointer_rested(&self) -> bool {
+        self.interaction.as_ref().is_some_and(|cx| cx.pointer_rested)
+    }
+
     pub fn request_layout(&mut self) {
         *self.needs_layout = true;
         *self.needs_paint = true;
@@ -765,6 +772,8 @@ pub struct UiTree {
     pressed: Option<NodeId>,
     /// Where the pointer was last seen.
     pointer: Point,
+    /// The last [`Event::PointerMove`] was where the pointer already was.
+    pointer_rested: bool,
     /// A press that may become a drag, or a drag under way.
     drag: Option<Box<dyn drag::Gesture>>,
     /// What the widget just asked about a drag answered.
@@ -938,6 +947,7 @@ impl UiTree {
             tooltips: Default::default(),
             pressed: None,
             pointer: Point::ORIGIN,
+            pointer_rested: false,
             drag: None,
             drop_allowed: None,
             keep_pointer: false,

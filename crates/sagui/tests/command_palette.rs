@@ -189,3 +189,46 @@ fn the_painted_panel_shrinks_with_the_list() {
     ui.type_text("Sav");
     assert_ne!(ink(&ui), panel, "the old panel is still painted");
 }
+
+#[test]
+fn a_pointer_that_rests_does_not_take_the_highlight() {
+    let log = Log::default();
+    // Where the third row will be.
+    let third = {
+        let mut ui = app(&log);
+        open(&mut ui);
+        ui.by_role(Role::ListBoxOption).name("Save").bounds().center()
+    };
+    let mut ui = app(&log);
+    ui.move_to(third);
+    open(&mut ui);
+    ui.type_text("arqui");
+    // A host may report the pointer again where it is.
+    ui.move_to(third);
+    ui.press_key(Key::Enter, Modifiers::empty());
+    assert_eq!(*log.borrow(), ["Abrir relatório"]);
+
+    open(&mut ui);
+    ui.move_to(third + sagui::core::geometry::Vec2::new(3.0, 0.0));
+    ui.press_key(Key::Enter, Modifiers::empty());
+    assert_eq!(*log.borrow(), ["Abrir relatório", "Save"]);
+}
+
+#[test]
+fn a_resting_pointer_does_not_move_the_highlight_of_a_select() {
+    let chosen = signal(None);
+    let mut ui = TestApp::builder().size(400, 400).mount(move || {
+        vstack((select(signal(vec!["One", "Two", "Three"]), |s| *s)
+            .label(|s| *s)
+            .selected(chosen),))
+    });
+    ui.press_key(Key::Tab, Modifiers::empty());
+    ui.press_key(Key::Enter, Modifiers::empty());
+    let third = ui.by_role(Role::ListBoxOption).name("Three").bounds().center();
+    ui.press_key(Key::Escape, Modifiers::empty());
+    ui.move_to(third);
+    ui.press_key(Key::Enter, Modifiers::empty());
+    ui.move_to(third);
+    ui.press_key(Key::Enter, Modifiers::empty());
+    assert_eq!(chosen.get_untracked(), Some("One"));
+}
