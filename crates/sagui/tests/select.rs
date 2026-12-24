@@ -628,3 +628,27 @@ fn a_form_sees_the_select_as_dirty_and_resets_it() {
     ui.select("Country").expect_value("Chile");
     ui.select("Countries").expect_values(&["Austria"]);
 }
+
+#[test]
+fn the_dropdown_takes_your_loading_and_empty_views() {
+    type Replies = Rc<RefCell<Vec<Reply<u32>>>>;
+    let replies: Replies = Rc::default();
+    let log = replies.clone();
+    let mut ui = TestApp::builder().size(320, 480).mount(|| {
+        let source = remote(move |_, reply| log.borrow_mut().push(reply));
+        select_of(source)
+            .field_label("Number")
+            .loading(|| label("Fetching"))
+            .empty(|| label("Nothing here"))
+            .selected(signal(None))
+    });
+    ui.select("Number").open();
+    ui.expect_text("Fetching");
+    replies
+        .borrow_mut()
+        .pop()
+        .expect("a request")
+        .page(vec![], false);
+    ui.run_tasks();
+    ui.expect_text("Nothing here");
+}

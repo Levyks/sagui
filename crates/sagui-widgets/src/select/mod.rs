@@ -41,6 +41,7 @@ use std::{
 /// Rows a dropdown shows before it scrolls.
 const MAX_ROWS: usize = 8;
 
+type Slot = Rc<dyn Fn() -> AnyView>;
 type Label<T> = Rc<dyn Fn(&T) -> String>;
 type Predicate<T> = Rc<dyn Fn(&T) -> bool>;
 type Group<T> = Rc<dyn Fn(&T) -> String>;
@@ -114,6 +115,8 @@ struct Config<T: 'static, K: 'static> {
     option: Option<OptionView<T>>,
     description: Option<Description<T>>,
     value_view: Option<ValueView<T>>,
+    empty: Option<Slot>,
+    loading: Option<Slot>,
     missing: Option<Missing<K>>,
     custom: Option<Custom<K>>,
     max: usize,
@@ -318,8 +321,9 @@ fn build_pane<T: 'static, K: Clone + Eq + Hash + 'static>(
         separators: false,
     };
     let views = StatusViews {
+        empty: config.empty.clone(),
+        loading: config.loading.clone(),
         failed: Some(Rc::new(retry::view)),
-        ..Default::default()
     };
     ListPane::insert(tree, model, style, views, None)
 }
@@ -508,6 +512,8 @@ pub fn select<T: 'static, K: Clone + Eq + Hash + 'static>(
             option: None,
             description: None,
             value_view: None,
+            empty: None,
+            loading: None,
             missing: None,
             custom: None,
             max: usize::MAX,
@@ -647,6 +653,20 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>> Select<T, K,
     /// for one item, and only while the item is among the items.
     pub fn value_view<W: View + 'static>(mut self, f: impl Fn(Row<T>) -> W + 'static) -> Self {
         self.config.value_view = Some(Rc::new(move |row| f(row).boxed()));
+        self
+    }
+
+    /// Shown in the dropdown when there is nothing to list, instead of "No
+    /// items". Do not put buttons in it: taking the focus closes the dropdown.
+    pub fn empty<W: View + 'static>(mut self, f: impl Fn() -> W + 'static) -> Self {
+        self.config.empty = Some(Rc::new(move || f().boxed()));
+        self
+    }
+
+    /// Shown in the dropdown while items load, instead of "Loading…". The same
+    /// rule about buttons applies as for [`empty`](Self::empty).
+    pub fn loading<W: View + 'static>(mut self, f: impl Fn() -> W + 'static) -> Self {
+        self.config.loading = Some(Rc::new(move || f().boxed()));
         self
     }
 

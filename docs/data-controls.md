@@ -154,6 +154,7 @@ fn address(countries: Signal<Vec<Country>>, chosen: Signal<Option<u32>>) -> impl
 - `.search()` types in the field itself and ignores case and accents. `.search_by` replaces the rule for local items.
 - `.clearable()` adds a button and the Delete key. `.disabled_if` lists items that cannot be chosen.
 - `.allow_custom(|text| Some(key))` offers "Create “text”". Add the item to your source in `.on_change`.
+- `.empty` and `.loading` replace the dropdown's default states. They must not hold buttons.
 - `.option(|row, state| ..)` draws the rows and `.value_view(|row| ..)` the closed field. Keep `.label` next to them: it is what typing, search and screen readers use.
 
 ### Keys
