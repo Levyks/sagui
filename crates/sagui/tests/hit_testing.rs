@@ -55,7 +55,7 @@ fn x() -> impl View {
 fn paintless_containers_pass_clicks_through() {
     assert!(click_through(|| show(true, x())), "show");
     assert!(click_through(|| either(true, x(), x())), "either");
-    assert!(click_through(|| when(true, || x())), "when");
+    assert!(click_through(|| when(true, x)), "when");
     assert!(click_through(|| switch(true, |_| x())), "switch");
     assert!(click_through(|| for_each(vec![1], |_, _| x())), "for_each");
     assert!(
