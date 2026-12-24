@@ -39,6 +39,8 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Left and Right move between the open menus of a menu bar. Right no longer activates an ordinary item. The bar lights the menu that is open, and pointing at another title opens that one.
 - Closing the selected tab selects the one that took its place, not the first. A middle click closes a closable tab.
 - Fixed and maximum sizes win over the minimum of a parent, and text is measured at the width it gets, so it no longer loses its last line.
+- A click is no longer lost when the press itself moves the button, for example because leaving a field showed an error above it.
+- Errors and hints under a check box, switch or other narrow control wrap in the width of the form instead of being cut.
 - In wrapped text, a word too long for a line is split wherever it stands, without leaving an empty line after it.
 
 **Breaking**
