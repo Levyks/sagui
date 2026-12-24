@@ -373,7 +373,10 @@ impl Widget for ComboBoxWidget {
             self.editor.measure(|s| cx.measure_text(s, font_size));
         }
         let h = cx.measure_text("Ag", CONTROL_FONT_SIZE).height + 2.0 * CONTROL_PADDING_Y;
-        Size::new(self.width.min(constraints.max.width), h)
+        constraints.constrain(Size::new(
+            self.width.min(constraints.max.width),
+            h.max(cx.theme().control_height as f64),
+        ))
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
@@ -452,9 +455,10 @@ impl Widget for ComboBoxWidget {
     ) -> Option<sagui_core::accesskit::Node> {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::ComboBox);
         if let Some(current) = self.items.get(self.cached_selected) {
-            node.set_value(current.clone());
+            node.set_value(self.format_item(self.cached_selected, current));
         }
         node.add_action(sagui_core::accesskit::Action::Click);
+        node.add_action(sagui_core::accesskit::Action::Expand);
         Some(node)
     }
 
@@ -466,7 +470,10 @@ impl Widget for ComboBoxWidget {
         bounds: Rect,
         _state: NodeFlags,
     ) {
-        if req.action == sagui_core::accesskit::Action::Click {
+        if matches!(
+            req.action,
+            sagui_core::accesskit::Action::Click | sagui_core::accesskit::Action::Expand
+        ) {
             self.open_dropdown(cx, bounds);
         }
     }

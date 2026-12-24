@@ -534,23 +534,8 @@ impl Widget for ListBoxWidget {
                     if let Some(ref custom) = self.row_painter {
                         custom(cx, idx, text.as_str(), row_rect, is_sel, is_hov);
                     } else {
-                        if is_sel {
-                            cx.fill_rounded_rect(
-                                RoundedRect::from_rect(row_rect, 4.0),
-                                theme.accent,
-                            );
-                        } else if is_hov {
-                            cx.fill_rounded_rect(
-                                RoundedRect::from_rect(row_rect, 4.0),
-                                theme.surface_alt_bg,
-                            );
-                        }
-
-                        let text_color = if is_sel {
-                            theme.accent_text
-                        } else {
-                            theme.text
-                        };
+                        crate::data::paint_row(cx, row_rect, state, is_sel, is_hov);
+                        let text_color = theme.text;
                         cx.draw_text(
                             text.clone(),
                             Point::new(row_rect.x0 + 10.0, row_rect.y0 + (row_height - 16.0) * 0.5),
@@ -682,6 +667,73 @@ impl Widget for ListBoxWidget {
                 Propagation::Continue
             }
             _ => Propagation::Continue,
+        }
+    }
+
+    #[cfg(feature = "a11y")]
+    fn semantic_children(&self, b: Rect) -> Vec<sagui_core::tree::SemanticChild> {
+        use sagui_core::{
+            accesskit::{Action, Node, Role},
+            tree::SemanticChild,
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut nodes = vec![];
+        self.items.with_slice(|rows| {
+            for i in self.first_visible_row()..self.visible_end_row().min(rows.len()) {
+                let y = b.y0 - self.scroll_y;
+                let bounds = Rect::new(
+                    b.x0 + 2.,
+                    y + self.row_top(i),
+                    b.x1 - 2.,
+                    y + self.row_bottom(i),
+                )
+                .intersect(b.inset(-1.));
+                if bounds.area() <= 0. {
+                    continue;
+                }
+                let mut node = Node::new(Role::ListBoxOption);
+                node.set_label(rows[i].clone());
+                node.set_selected(self.is_row_selected(i));
+                node.set_position_in_set(i + 1);
+                node.set_size_of_set(rows.len());
+                if self.selection_mode != ItemsSelectionMode::None {
+                    node.add_action(Action::Click);
+                }
+                let mut key = crate::data::semantic_key(&rows[i]);
+                // Only the typed list guarantees stable identity for duplicate labels.
+                if !seen.insert(key.clone()) {
+                    key.push_str(&format!("#{i}"));
+                }
+                let mut child = SemanticChild::new(key, bounds, node);
+                child.current = self.cached_selected == Some(i);
+                nodes.push(child);
+            }
+        });
+        nodes
+    }
+    #[cfg(feature = "a11y")]
+    fn on_child_action(
+        &mut self,
+        cx: &mut Cx<'_>,
+        key: &str,
+        action: sagui_core::accesskit::Action,
+    ) {
+        if action != sagui_core::accesskit::Action::Click {
+            return;
+        }
+        let target = self.items.with_slice(|rows| {
+            let mut seen = std::collections::HashSet::new();
+            (self.first_visible_row()..self.visible_end_row().min(rows.len())).find(|&i| {
+                let mut candidate = crate::data::semantic_key(&rows[i]);
+                if !seen.insert(candidate.clone()) {
+                    candidate.push_str(&format!("#{i}"));
+                }
+                candidate == key
+            })
+        });
+        if let Some(i) = target {
+            self.apply_click_selection(i, false, false);
+            cx.request_paint();
         }
     }
 
