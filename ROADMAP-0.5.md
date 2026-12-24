@@ -14,10 +14,10 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | Field | Current value |
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
-| Active release | 0.4.1, not started |
-| Progress | 0/126 tasks. 0.4.1: 0/16, 0.5.0: 0/110 |
-| Next action | F01 |
-| Last verified task | None |
+| Active release | 0.5.0, in progress on branch `release/0.5`. 0.4.1 is tagged locally on `main` |
+| Progress | 16/126 tasks. 0.4.1: 16/16, 0.5.0: 0/110 |
+| Next action | 0.5.0: merge foundations (N, C, D), then widgets |
+| Last verified task | F16 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -34,6 +34,11 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | Date / revision | Task IDs | Files, tests or artifacts and result | Remaining work |
 | --- | --- | --- | --- |
 | 2026-12-24 / `0a1853f` | Planning | Read the license generator report and its repros, all widget sources' public APIs, and the popup, input, table, select, form and theme code. Nothing was built or run. | F01 |
+| 2026-12-24 / 0.4.1 | F01 F02 F05 | hit_testing.rs (4 of 10 seen failing first), hidden_windows.rs startup theme. The signal half of F05 did not reproduce on 0.4.0 and stays as a regression test. | Native title bar follows the OS; N04 changes that. |
+| 2026-12-24 / 0.4.1 | F03 F04 F10 | input_layout.rs, required_message_follows_the_active_locale, range_warning unit test. The Form derive stays English because ValidationError cannot grow a field compatibly. | I14 localizes the derive. I05 changes the range. |
+| 2026-12-24 / 0.4.1 | F06 F07 F08 F09 | popup_tests.rs, 19 tests, 18 seen failing first. All four claims were real. | PopupPlacement::Top covers its anchor, initially open popups use empty bounds: C02. |
+| 2026-12-24 / 0.4.1 | F11 F12 F13 F14 | data_tests.rs, 10 of 11 seen failing first. guides.rs compiles the documentation examples. | None |
+| 2026-12-24 / 0.4.1 | F15 F16 | 370 tests in the merge gate. Matrix: four backends, all features, winit hidden windows, Direct2D conformance, tray, 100k tree, WASM release, isolated consumer, rustdoc. License generator repros: 9 pass, the 2 left are L02 and L04. Sizes with winit,gdi,locale-en: counter 1,022,464 (+5,632), permissions 1,290,752, form 1,702,400, data_table 1,453,056. Local tag v0.4.1. Removable in the license generator: registry theme read, .visible in place of show, row! in place of grid!, Portuguese required validators. | Not run: Linux and macOS, a real tray icon. Not published. |
 
 ## Decisions already made
 
@@ -128,28 +133,28 @@ What each widget lacks, and whether an application could add it with today's pub
 
 ### From the license generator
 
-- [ ] **F01** *(Ran)* Stop a hidden `show` inside `stack!` from taking clicks. `ShowWidget` never overrides `hit_test_visible`, which defaults to true. Test the report's repro, `either`, and a hidden layer with an explicit size over a tree.
-- [ ] **F02** *(Read)* Check the same flaw in other containers. Only `Layers`, the tooltip and DevTools opt out of hit testing, so a `col!` or `row!` with no background on an upper layer may block what is under it. Decide the rule, write it in `docs/layout-contract.md`, and test clicks, scrolling and clickable parents.
-- [ ] **F03** *(Ran)* Keep the height of an input when its grid neighbour is taller. `InputControl` gives all spare height to the editor. Label, box and message keep their sizes and the spare space goes below. A validation error must not resize the neighbour.
-- [ ] **F04** *(Ran)* Translate the `.required()` message, both in `form.rs:355` and in the `Form` derive (`sagui-derive/src/lib.rs:87`). Add it to every locale pack. Switching language updates a visible message.
-- [ ] **F05** *(Ran for the startup theme, Read for the signal)* Read the Windows light/dark setting at startup, not only when it changes. When the app passes its own theme signal, decide who wins and keep the signal and window in agreement. Cover the main window, secondary windows and popups.
+- [x] **F01** *(Ran)* Stop a hidden `show` inside `stack!` from taking clicks. `ShowWidget` never overrides `hit_test_visible`, which defaults to true. Test the report's repro, `either`, and a hidden layer with an explicit size over a tree.
+- [x] **F02** *(Read)* Check the same flaw in other containers. Only `Layers`, the tooltip and DevTools opt out of hit testing, so a `col!` or `row!` with no background on an upper layer may block what is under it. Decide the rule, write it in `docs/layout-contract.md`, and test clicks, scrolling and clickable parents.
+- [x] **F03** *(Ran)* Keep the height of an input when its grid neighbour is taller. `InputControl` gives all spare height to the editor. Label, box and message keep their sizes and the spare space goes below. A validation error must not resize the neighbour.
+- [x] **F04** *(Ran)* Translate the `.required()` message, both in `form.rs:355` and in the `Form` derive (`sagui-derive/src/lib.rs:87`). Add it to every locale pack. Switching language updates a visible message.
+- [x] **F05** *(Ran for the startup theme, Read for the signal)* Read the Windows light/dark setting at startup, not only when it changes. When the app passes its own theme signal, decide who wins and keep the signal and window in agreement. Cover the main window, secondary windows and popups.
 
 ### From the widget audit
 
-- [ ] **F06** *(Read)* Make long menus usable. `PopupMenu` is cut to the window height and has no scrolling, so the last items cannot be reached. This also affects `combo_box`. Test 200 items with wheel, touch, arrows, Home and End.
-- [ ] **F07** *(Read)* Keep a popup open when something inside it opens another. `open_popup` closes every popup first, so a `select`, date picker or tooltip inside a popup closes its container. Fix the common cases here. C01 does the full redesign.
-- [ ] **F08** *(Read)* Set the `is_open` signal of `popup` back to false when it is dismissed by Escape or an outside click. Today it looks as if it stays true, so the next open does nothing. Also stop one `popup` from closing unrelated ones.
-- [ ] **F09** *(Read)* Place popups using the real anchor height. The upward flip subtracts a fixed 38 DIP, which is wrong for touch density and tall inputs.
-- [ ] **F10** *(Read)* Document that `number_input` allows only 0 to 100 by default and add a diagnostic when a bound value starts outside its range. I05 changes the default.
-- [ ] **F11** *(Read)* Show a "no items" row when a `select` has nothing to list. Today the click does nothing.
-- [ ] **F12** *(Read)* Shorten long `column_text` values with an ellipsis, and align custom cells with plain cells and headers. The offsets are 6 and 8 DIP today.
-- [ ] **F13** *(Reported)* Make `by_text` in tests treat a row or cell and the label inside it as one match. Shorten failed-locator output to the nearest matches, with the full tree on request.
-- [ ] **F14** Add documentation for: `cell_view` helpers that need `+ use<>` in edition 2024, a search field inside `form!` that must not submit it, and the `show` and `stack!` behaviour. Compile the examples. Re-export `Role` from the headless module.
+- [x] **F06** *(Read)* Make long menus usable. `PopupMenu` is cut to the window height and has no scrolling, so the last items cannot be reached. This also affects `combo_box`. Test 200 items with wheel, touch, arrows, Home and End.
+- [x] **F07** *(Read)* Keep a popup open when something inside it opens another. `open_popup` closes every popup first, so a `select`, date picker or tooltip inside a popup closes its container. Fix the common cases here. C01 does the full redesign.
+- [x] **F08** *(Read)* Set the `is_open` signal of `popup` back to false when it is dismissed by Escape or an outside click. Today it looks as if it stays true, so the next open does nothing. Also stop one `popup` from closing unrelated ones.
+- [x] **F09** *(Read)* Place popups using the real anchor height. The upward flip subtracts a fixed 38 DIP, which is wrong for touch density and tall inputs.
+- [x] **F10** *(Read)* Document that `number_input` allows only 0 to 100 by default and add a diagnostic when a bound value starts outside its range. I05 changes the default.
+- [x] **F11** *(Read)* Show a "no items" row when a `select` has nothing to list. Today the click does nothing.
+- [x] **F12** *(Read)* Shorten long `column_text` values with an ellipsis, and align custom cells with plain cells and headers. The offsets are 6 and 8 DIP today.
+- [x] **F13** *(Reported)* Make `by_text` in tests treat a row or cell and the label inside it as one match. Shorten failed-locator output to the nearest matches, with the full tree on request.
+- [x] **F14** Add documentation for: `cell_view` helpers that need `+ use<>` in edition 2024, a search field inside `form!` that must not submit it, and the `show` and `stack!` behaviour. Compile the examples. Re-export `Role` from the headless module.
 
 ### Release
 
-- [ ] **F15** Run the 0.4.0 verification matrix from [ROADMAP.md](ROADMAP.md), and the repros from the license generator as permanent tests. Compare binary size with 0.4.0.
-- [ ] **F16** Update versions, changelog and guides. Tag locally. Tell the license generator session which workarounds it can remove: the registry read, `.visible` in place of `show`, `row!` in place of `grid!`, and the Portuguese "required" validators.
+- [x] **F15** Run the 0.4.0 verification matrix from [ROADMAP.md](ROADMAP.md), and the repros from the license generator as permanent tests. Compare binary size with 0.4.0.
+- [x] **F16** Update versions, changelog and guides. Tag locally. Tell the license generator session which workarounds it can remove: the registry read, `.visible` in place of `show`, `row!` in place of `grid!`, and the Portuguese "required" validators.
 
 ## 0.5.0: One complete release
 

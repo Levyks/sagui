@@ -184,9 +184,9 @@ docsThemeBtn.addEventListener("click", () => {
 });
 
 document.getElementById("qs-cargo").innerHTML = highlightRust(`[dependencies]
-sagui = "0.4.0"  # software renderer
+sagui = "0.4.1"  # software renderer
 # Minimal Windows configuration:
-# sagui = { version = "0.4.0", default-features = false, features = ["winit", "gdi", "locale-en"] }`);
+# sagui = { version = "0.4.1", default-features = false, features = ["winit", "gdi", "locale-en"] }`);
 
 document.getElementById("qs-main").innerHTML = highlightRust(`use sagui::prelude::*;
 
