@@ -1380,10 +1380,11 @@ impl Widget for MenuBarWidget {
         cx: &mut Cx<'_>,
         event: &Event,
         _bounds: Rect,
-        state: NodeFlags,
+        _state: NodeFlags,
     ) -> Propagation {
         match *event {
-            Event::KeyDown { key, .. } if state.contains(NodeFlags::FOCUSED) => {
+            // Also without the focus, while a menu opened by the pointer is up.
+            Event::KeyDown { key, .. } => {
                 let count = self.menus.len();
                 if count == 0 {
                     return Propagation::Continue;

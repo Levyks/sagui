@@ -242,3 +242,25 @@ fn a_press_in_a_popup_that_takes_focus_does_not_close_it_on_the_next_tab() {
     let inside = ui.button("In").resolve().owner;
     assert_eq!(ui.focused(), Some(inside));
 }
+
+#[test]
+fn keys_go_to_an_open_menu_and_not_to_the_field() {
+    let value = signal(String::new());
+    let mut ui = app(move || {
+        col![
+            text_input(value).label("Email"),
+            menu_bar(vec![("File", vec![MenuItem::action("Open", |_| {})])]),
+        ]
+    });
+    ui.input("Email").click();
+    ui.type_text("ab");
+    let field = ui.focused();
+    press_text(&mut ui, "File");
+    ui.press_key(Key::Backspace, Modifiers::empty());
+    ui.type_text("q");
+    assert_eq!(value.get(), "ab");
+    ui.press_key(Key::Escape, Modifiers::empty());
+    ui.type_text("c");
+    assert_eq!(value.get(), "abc");
+    assert_eq!(ui.focused(), field);
+}

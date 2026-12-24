@@ -1116,6 +1116,18 @@ impl UiTree {
             .is_some_and(|o| o.options.focus != PopupFocus::MoveInside)
     }
 
+    /// The opener of the topmost popup, if that popup leaves the focus outside and
+    /// nothing inside it has it.
+    pub(super) fn popup_owner_without_focus(&self) -> Option<NodeId> {
+        let popup = &self.overlays[self.top_popup()?];
+        let inside = self
+            .focused
+            .is_some_and(|id| self.is_descendant_of(id, popup.node));
+        popup
+            .owner
+            .filter(|_| popup.options.focus == PopupFocus::KeepOwner && !inside)
+    }
+
     fn top_popup(&self) -> Option<usize> {
         self.overlays.iter().rposition(|o| !o.is_passive())
     }

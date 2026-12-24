@@ -248,7 +248,8 @@ impl UiTree {
                 self.in_key_event = false;
             }
             Event::KeyUp { .. } | Event::TextInput(_) | Event::Ime(_) => {
-                if let Some(start) = self.focused.or(self.root) {
+                let start = self.menu_owner().or(self.focused).or(self.root);
+                if let Some(start) = start {
                     self.bubble_event(start, event);
                 }
             }
@@ -315,6 +316,7 @@ impl UiTree {
         {
             return;
         }
+        let menu = self.menu_owner();
         let (mut handled, inside_popup) = self
             .popups
             .map_or((false, false), |layer| (layer.key)(self, key, modifiers));
@@ -340,13 +342,23 @@ impl UiTree {
                 return;
             }
             // A widget focused inside the popup has already seen the key.
-            if !inside_popup && let Some(start) = self.focused.or(self.root) {
+            let start = menu.or(self.focused).or(self.root);
+            if !inside_popup && let Some(start) = start {
                 handled = self.bubble_event(start, event) == Propagation::Stop;
             }
         }
         if !handled && key == Key::Tab {
             self.tab_focus(modifiers.contains(Modifiers::SHIFT));
         }
+    }
+
+    /// The menu or tool bar whose open popup has the keyboard: the press that
+    /// opened it left the focus elsewhere, where the keys must not end up.
+    fn menu_owner(&self) -> Option<NodeId> {
+        let focused = self.focused?;
+        let owner = self.popup_owner_without_focus()?;
+        (self.focus_keeper(owner).is_some() && !self.is_descendant_of(focused, owner))
+            .then_some(owner)
     }
 
     /// Moves the hover to `hit`, telling every node that lost it.
