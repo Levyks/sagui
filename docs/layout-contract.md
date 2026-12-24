@@ -197,27 +197,31 @@ col![
   other; `offset()` reports whichever moved last.
 
 `scroll_to_key(key)` is for data widgets with keyed rows; a plain scroll view ignores it.
+The key must have the widget's key type exactly; debug builds warn when it does not.
+
+Both scrollbars of a `scroll` view can be dragged with the pointer or a finger, and a
+press on the track jumps there. With both, each track stops short of the corner.
 
 ## Layout by available width
 
 A view picks its layout from the size its parent **offers**, never from the size its
 content ends up with, so content cannot drive the choice in a loop.
 
-`breakpoints` switches between whole views:
+Use `breakpoints` first. It switches between whole views:
 
 ```rust
 breakpoints(|| col![list(), detail()])
     .at(700., || row![list().flex(1), detail().flex(2)])
 ```
 
-`responsive` hands the content a `Memo<Size>`. Its builder runs once, so read the size
-inside closures:
+To keep both layouts and their state across a change, use `responsive` with `either`:
 
 ```rust
-responsive(move |size| {
-    text(move || format!("{:.0} DIP", size.get().width))
-})
+responsive(|size| either(move || size.get().width >= 600., wide(), narrow()))
 ```
+
+`responsive` hands the content a `Memo<Size>`. Its builder runs once, so read the size
+inside closures; debug builds warn when it is read directly.
 
 What happens to state when the layout changes:
 
@@ -242,6 +246,22 @@ An axis with no limit is `f64::INFINITY`, so check `is_finite()` before doing ar
 
 In a row, give the view `.flex(1)` to make it follow the remaining width.
 
-A new size reaches the content on the next frame, and nothing is redrawn after that. In a
-splitter pane or a grid track the first frame can be laid out for an unlimited size.
+A new size or band is on screen in the same frame, including the first one.
 
+## The second layout pass
+
+Some widgets learn during layout something their content depends on. Such a widget calls
+`TreeLayoutCx::request_second_pass()`. `UiTree::layout` then:
+
+1. finishes the pass it is in;
+2. applies the pending reactive changes;
+3. lays out once more, in the same frame, if any of them needs layout.
+
+There is at most one extra pass per frame. A request made during the second pass is served
+by the next frame, so a widget that keeps asking cannot hang the window. Nothing is extra
+when nobody asks, and the overflow report and frame statistics describe only the pass that
+is painted. Signal writes made during layout without a request are applied on the next
+frame, as before.
+
+`responsive` asks when the size it publishes changes, and `breakpoints` when it has to
+change the view it mounted during layout.
