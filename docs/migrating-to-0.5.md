@@ -63,9 +63,23 @@ For an application on 0.4.1. Read the checklist, then search [the table](#compil
 | `TreeRow { … }` literal | new `checked_count`, `leaf_count` |
 | `ValidationError` pattern or literal | `#[non_exhaustive]`, no constant patterns |
 | `tiny_gdi` `draw_text_styled`, `measure_text_styled` | the weight is a `u16` (400, 700), not a `bool` |
+| default features on Windows draw with software | they draw with Direct2D; add `features = ["sw"]` and `run_with_backend(build, RenderBackend::Software)` for the old behaviour, see [renderers](#default-renderers) |
+| `default-features = false, features = ["winit"]` | a compile error: add `native`, or name a renderer |
 | exhaustive `match` on an enum of `sagui_core` that grows, such as `Event`, `Key`, `MouseButton` or `RenderCommand` | add a `_` arm; they are now `#[non_exhaustive]` |
 
 A widget of your own needs no new methods: every hook added to `Widget` has a default. For keyboard and assistive technology it can now use `blocks_children` (cover its children), `focus_to_scroll`, `decorates_content` with `decorate_content`, and `on_child_custom_action`. A text field of your own can say what it takes with `text_input_kind`, which the browser build uses to choose the on-screen keyboard. With `text_input_state` and `Event::ReplaceText` that keyboard can also suggest and correct in it. Drag events, `Event::LongPress` and file events reach it only after `tree.use_drag_and_drop()`, or once any view in the app uses drag and drop. A form field wrapper should forward the new hooks, such as `focus_left` and `child_paint_offset`, to the widget it wraps.
+
+## Default renderers
+
+The default features now pick the renderer by target, with the feature `native` in place of `sw`. On Linux and macOS nothing changes. In the browser a default build draws with Canvas 2D: its fonts and text shaping, and `App::font_bytes` is no longer needed.
+
+A default Windows application goes from the software renderer to Direct2D, with GDI behind it:
+
+- Text is drawn by DirectWrite with ClearType, so it looks different and wraps a little differently.
+- It uses more memory: about 30 to 45 MB of private memory for a small window, against 4 to 6 MB with GDI or software. Choose `gdi` if that matters.
+- The executable is smaller, about 1.7 MB against 3.3 MB for a counter, and `sagui::sw` needs the feature `sw`.
+
+To keep software drawing, take `default-features = false, features = ["winit", "sw", "a11y", "dialogs", "locale-en", "devtools"]`.
 
 ## Theme
 

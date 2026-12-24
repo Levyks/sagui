@@ -3,8 +3,8 @@
 //! `softbuffer` would convert every pixel to `0RGB` and back, through copies of
 //! the whole frame. The renderer already has the bytes that a canvas takes.
 
+use crate::renderers::sw::tiny_skia::Pixmap;
 use sagui_core::{geometry::Rect, render::FrameError};
-use sagui_sw::tiny_skia::Pixmap;
 use wasm_bindgen::{Clamped, JsCast};
 use web_sys::{CanvasRenderingContext2d, ContextAttributes2d, HtmlCanvasElement, ImageData};
 use winit::platform::web::WindowExtWebSys;
