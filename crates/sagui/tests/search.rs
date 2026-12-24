@@ -46,6 +46,7 @@ fn a_table_filters_by_the_text_of_its_columns_and_marks_it() {
         table(items, |p: &Part| p.id)
             .columns([
                 Column::text("Name", |p: &Part| p.name),
+                Column::number("Id", |p: &Part| p.id).hidden(),
                 Column::computed("Stock", |p: &Part| format!("{} un", p.stock)),
                 Column::view("Code", |_: Row<Part>| label("tag"))
                     .as_text(|p: &Part| format!("PC-{:03}", p.id)),
@@ -59,6 +60,9 @@ fn a_table_filters_by_the_text_of_its_columns_and_marks_it() {
     assert!(ui.drawn_texts().contains(&"aço"), "{:?}", ui.drawn_texts());
     query.set("40 porca".into());
     assert_eq!(shown(&mut ui), ["Porca sextavada"]);
+    // A hidden column is searched too.
+    query.set("3 arruela".into());
+    assert_eq!(shown(&mut ui), ["Arruela"]);
     query.set("pc-003".into());
     assert_eq!(shown(&mut ui), ["Arruela"]);
     query.set(String::new());
