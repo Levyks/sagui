@@ -762,6 +762,10 @@ impl Widget for NumericWidget {
         (!self.editor.read_only).then(|| self.editor.caret_rect(bounds))
     }
 
+    fn selection_ends(&self, bounds: Rect) -> Option<[Option<Rect>; 2]> {
+        self.editor.selection_ends(bounds)
+    }
+
     fn text_input_state(&self) -> Option<TextInputState<'_>> {
         self.editor.input_state()
     }
@@ -848,7 +852,7 @@ impl Widget for NumericWidget {
                     return Propagation::Stop;
                 }
             }
-            Event::PointerWheel { delta_y, .. } => {
+            Event::PointerWheel { delta_y, .. } if event.scroll_delta(1.0).is_some() => {
                 if delta_y.abs() > 0.01 && !self.editor.read_only {
                     self.bump(cx, if delta_y > 0.0 { 1 } else { -1 });
                     return Propagation::Stop;

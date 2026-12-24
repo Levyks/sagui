@@ -768,6 +768,7 @@ impl WgpuRenderer {
         for cmd in list.commands() {
             let lowered = cmd.raster_fallback(width, height, dpi_scale);
             let cmd = lowered.as_ref().unwrap_or(cmd);
+            // handles every RenderCommand
             match cmd {
                 RenderCommand::PushClip(rect) => {
                     let next = match self.clip_stack.last().copied() {
@@ -1075,6 +1076,7 @@ impl WgpuRenderer {
                         pen_x += drawn.advance * dpi_scale;
                     }
                 }
+                _ => debug_assert!(false, "a new RenderCommand is not handled here"),
             }
         }
         Ok(())

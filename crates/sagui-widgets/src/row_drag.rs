@@ -3,7 +3,7 @@
 //! drop mark and what is said afterwards. Only `on_reorder` creates it.
 
 use crate::drag::{DropEdge, drop_edge, paint_drop_mark};
-use crate::engine::Engine;
+use crate::engine::Keyed;
 use crate::reorder::{MoveWords, Reorder, landed, order, step};
 use sagui_core::{
     event::{DragDropEffects, DragEvent, Event, Key, Modifiers, MouseButton, Propagation},
@@ -114,12 +114,11 @@ pub(crate) trait Rows<K> {
 }
 
 /// Which of the engine's groups a row is in.
-pub(crate) fn group_of<T, K>(engine: &Engine<T, K>, row: usize) -> usize
+pub(crate) fn group_of<K>(engine: &Keyed<K>, row: usize) -> usize
 where
-    T: 'static,
     K: Clone + Eq + Hash + 'static,
 {
-    engine.with(|rows| rows.groups().partition_point(|&(first, _)| first <= row))
+    engine.with_groups(|groups| groups.partition_point(|&(first, _)| first <= row))
 }
 
 /// The rows being dragged. `owner` keeps one widget from taking another's.

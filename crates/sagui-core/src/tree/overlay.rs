@@ -113,6 +113,7 @@ pub enum Dismiss {
 
 /// Why a popup closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CloseReason {
     Escape,
     OutsidePress,
@@ -422,6 +423,7 @@ impl<'a> Cx<'a> {
 
 /// Request for the host, emitted when `UiTree::set_external_popups(true)` is enabled
 /// and each popup is its own window.
+#[non_exhaustive]
 pub enum ExternalPopupRequest {
     /// Open a window for this popup beside the one whose tree sent the request.
     Open {
@@ -525,6 +527,8 @@ impl UiTree {
 
 pub(super) struct Interaction<'a> {
     pub(super) pointer_rested: bool,
+    pub(super) finger: bool,
+    pub(super) fling: bool,
     pub(super) nodes: &'a SlotMap<NodeId, super::Node>,
     pub(super) root: Option<NodeId>,
     pub(super) overlays: &'a [Overlay],
@@ -601,6 +605,8 @@ impl UiTree {
             overlays: &self.overlays,
             raised: &self.raised,
             pointer_rested: self.pointer_rested,
+            finger: self.finger.touching,
+            fling: self.finger.fling,
             backend_name: self.backend_name,
         }
     }
@@ -1508,6 +1514,8 @@ impl UiTree {
                 overlays: &self.overlays,
                 raised: &self.raised,
                 pointer_rested: self.pointer_rested,
+                finger: self.finger.touching,
+                fling: self.finger.fling,
                 backend_name: self.backend_name,
             }),
             needs_layout: &mut requested_layout,

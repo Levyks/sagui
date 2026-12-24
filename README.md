@@ -29,7 +29,7 @@ cargo run -p sagui --example permissions -- --pt
 cargo test -p sagui --features headless --test checkable_tree
 ```
 
-For a new project, depend on `sagui = "0.4.1"` and copy the counter into `src/main.rs`. For an existing 0.3 application, start with the [migration guide](docs/migration-0.4.md) and [release notes](CHANGELOG.md).
+For a new project, run `cargo add sagui`, copy the counter into `src/main.rs` and `cargo run`: nothing else to choose. For an existing 0.3 application, start with the [migration guide](docs/migration-0.4.md) and [release notes](CHANGELOG.md).
 
 ## Test by role and name
 
@@ -73,19 +73,24 @@ fn increments() {
 
 ## Platform support
 
-| Platform | Status | Backends |
-| :--- | :--- | :--- |
-| Windows | primary, fully supported | GDI/GDI+ (`gdi`), Direct2D (`d2d`), Software (`sw`), wgpu (`wgpu`), UIA accessibility, tray, native dialogs |
-| Linux / macOS | software backend via `winit` + `softbuffer` (`sw`) | core rendering/input/a11y pipeline is cross-platform; native-integration features (tray, OS dialogs) are Windows-first |
-| Web (`wasm32`) | Canvas 2D (`canvas`) or Software (`sw`) | full widget/reactivity/layout stack, see [docs/wasm.md](docs/wasm.md) |
-| Headless | any platform, no window | `sagui-headless` harness for tests |
+| Platform | Status | What a default build draws with | Also selectable |
+| :--- | :--- | :--- | :--- |
+| Windows | primary, fully supported; UIA accessibility, tray, native dialogs | Direct2D, and GDI if it cannot | software (`sw`), wgpu (`wgpu`) |
+| Linux / macOS | core rendering, input and accessibility; native integration (tray, OS dialogs) is Windows-first | software (`winit` + `softbuffer`) | wgpu (`wgpu`) |
+| Web (`wasm32`) | full widget, reactivity and layout stack, see [docs/wasm.md](docs/wasm.md) | Canvas 2D | software (`sw`) |
+| Headless | any platform, no window | none: `sagui-headless` records commands | software pixels (`pixels`) |
+
+- Smallest Windows build: `default-features = false, features = ["winit", "gdi", "locale-en"]`.
+- Without a GPU: `gdi` on Windows, `sw` anywhere.
+- Browser: the same `cargo add sagui`, built for `wasm32-unknown-unknown`.
 
 ## Feature flags
 
 | Feature | Effect |
 | :--- | :--- |
 | `winit` | desktop windowing host (in default) |
-| `sw` / `gdi` / `d2d` / `wgpu` | renderer backends — pick what you ship (default: `sw`) |
+| `native` | the best renderers for the target (in default): Direct2D and GDI on Windows, Canvas 2D in the browser, software elsewhere |
+| `sw` / `gdi` / `d2d` / `wgpu` | one renderer each, in addition to `native` or instead of it |
 | `canvas` | browser builds only: the browser's own Canvas 2D draws shapes and text |
 | `a11y` | `accesskit` accessibility trees + UIA (in default) |
 | `dialogs` | native file/message dialogs (in default) |
@@ -100,10 +105,10 @@ fn increments() {
 Minimal footprint builds disable everything optional:
 
 ```toml
-sagui = { version = "0.4.1", default-features = false, features = ["winit", "gdi"] }
+sagui = { version = "0.5", default-features = false, features = ["winit", "gdi"] }
 ```
 
-Automatic desktop backend selection tries the compiled backends in order of Direct2D, GDI, wgpu and software. The default build includes only software.
+Without default features, `winit` needs `native` or a renderer named. Automatic backend selection tries the compiled ones in order of Canvas (in the browser), Direct2D, GDI, wgpu and software.
 
 ## Design and performance
 
@@ -119,6 +124,7 @@ Automatic desktop backend selection tries the compiled backends in order of Dire
 | `sagui` | Facade crate + `prelude` + examples |
 | `sagui-derive` | Optional field projection and form derives |
 | `sagui-d2d` | Windows Direct2D and DirectWrite |
+| `sagui-native` | Implementation detail of the `native` feature: the renderers of each target |
 | `sagui-wasm-demo` | Browser component catalog |
 | `sagui-core` | Reactive signals, `UiTree`, layout, retained paint cache, dirty regions, animations, `accesskit` |
 | `sagui-widgets` | The desktop control set and layout panels |

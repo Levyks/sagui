@@ -26,6 +26,11 @@ fn fields() -> impl View {
     let time = signal(None::<SimpleTime>);
     let date = signal(SimpleDate::new(2026, 1, 15));
     let signed = signal(0.0_f64);
+    let found = signal(0);
+    // A shortcut of the application's own that browsers use too.
+    let find = action("Find (Ctrl+K)")
+        .shortcut(KeyChord::new(Key::Char('k'), Modifiers::CTRL))
+        .run(move || found.update(|n| *n += 1));
     col![
         text_box(name).placeholder("Name").width(300.0),
         text_box(other).placeholder("Other").width(300.0),
@@ -41,16 +46,18 @@ fn fields() -> impl View {
         text_box(signal("Read only".to_owned()))
             .read_only(true)
             .width(300.0),
+        button(find),
         // An empty label whose text is rebuilt on every change, to tell the page.
         text(move || {
             let values = format!(
-                "name={:?}\nother={:?}\npassword={:?}\namount={}\nnotes={:?}\npresses={}",
+                "name={:?}\nother={:?}\npassword={:?}\namount={}\nnotes={:?}\npresses={}\nfound={}",
                 name.get(),
                 other.get(),
                 password.get(),
                 amount.get(),
                 notes.get(),
-                presses.get()
+                presses.get(),
+                found.get()
             );
             #[cfg(target_arch = "wasm32")]
             report(&values);

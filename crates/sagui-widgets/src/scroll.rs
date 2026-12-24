@@ -1107,6 +1107,11 @@ impl Widget for ScrollViewerWidget {
         }
     }
 
+    fn scroll_viewport(&self, bounds: Rect) -> Option<(Rect, bool, bool)> {
+        let max = self.max_offset();
+        Some((bounds, max.x > 0.5, max.y > 0.5))
+    }
+
     fn claims_touch_drag(&self, pos: Point, _dx: f64, _dy: f64, bounds: Rect) -> bool {
         self.on_scrollbar(bounds, pos, true)
     }

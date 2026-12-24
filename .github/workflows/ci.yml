@@ -81,6 +81,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
       - run: cargo fmt --manifest-path tests/consumer/Cargo.toml -- --check
+      - run: node scripts/check-tagged-matches.mjs
       - run: cargo clippy --workspace --all-targets --all-features
       - run: cargo doc --workspace --all-features --no-deps
       - run: cargo test --workspace --all-features --doc
@@ -108,6 +109,9 @@ jobs:
       - name: Default and minimal desktop applications
         run: |
           cargo check -p sagui --all-targets
+          # The default has no software renderer on Windows, and some examples need it.
+          cargo check -p sagui --features sw --all-targets
+          cargo test -p sagui-winit --lib chain
           cargo check -p sagui --no-default-features --features headless --all-targets
           cargo check -p sagui --no-default-features --features winit,sw,locale-en --examples
           # A browser application's own tests build it for the desktop.
@@ -144,16 +148,24 @@ jobs:
           cargo check -p sagui --no-default-features --features winit,gdi,locale-en --examples
           cargo check -p sagui --no-default-features --features winit,d2d,locale-en --examples
           cargo check -p sagui --no-default-features --features winit,wgpu,locale-en --examples
+          cargo check -p sagui --no-default-features --features winit,native,locale-en --examples
           cargo check -p sagui --all-features --all-targets
           cargo check --manifest-path tests/consumer/Cargo.toml --no-default-features --features gdi
       - run: cargo test -p sagui --features headless,tray --example tray
       - run: cargo test -p tiny-gdi -p sagui-gdi --lib
-      - run: cargo test -p sagui-winit --lib --features tray,dialogs,a11y,locale-pt-br,gdi,d2d
+      - run: cargo test -p sagui-winit --lib --features tray,dialogs,a11y,locale-pt-br,sw,gdi,d2d
       - run: cargo test --features conformance -p sagui-d2d --lib
       - run: cargo test -p sagui-wgpu --lib
       - name: Release size limits
         shell: pwsh
         run: ./scripts/check-size.ps1
+      - name: Release size limits, default features
+        shell: pwsh
+        run: ./scripts/check-size.ps1 -Limits benchmarks/size-limits-default.json
+      - name: A default build has no software renderer
+        run: |
+          tree=$(cargo tree -p sagui -e normal --prefix none)
+          ! grep -E "^(tiny-skia|swash|softbuffer) " <<< "$tree"
       - name: Unused features stay out of the binary
         shell: pwsh
         run: ./benchmarks/minimal/check.ps1
@@ -185,4 +197,4 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo
-      - run: cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo --no-default-features --features canvas
+      - run: cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo --no-default-features --features sw

@@ -44,11 +44,6 @@ jobs:
             --out-dir docs/pkg \
             target/wasm32-unknown-unknown/release/sagui_wasm_demo.wasm
 
-      - name: Stage pinned Inter face and license
-        run: |
-          cp tests/consumer/fonts/Inter-Regular.ttf docs/font.ttf
-          cp tests/consumer/fonts/Inter-LICENSE docs/pkg/Inter-LICENSE
-
       - name: Setup Pages
         uses: actions/configure-pages@v5
 

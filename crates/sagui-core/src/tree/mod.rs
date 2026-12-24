@@ -3,6 +3,7 @@
 #[cfg(feature = "a11y")]
 mod a11y;
 mod drag;
+mod finger;
 mod input;
 mod layout;
 mod native;
@@ -13,6 +14,7 @@ mod paint;
 mod tooltip;
 pub(crate) use drag::DragProps;
 pub use drag::DragSource;
+pub use finger::{Haptic, Overscroll};
 pub use native::{
     NativeContent, NativeCover, NativeEvents, NativeFocus, NativeHole, NativePlacement, NativeSlot,
     NativeStatus, NativeView, native_view,
@@ -73,6 +75,7 @@ const EVERYWHERE: Rect = Rect::new(
 
 /// Window-level chrome command requested by widgets (for custom title bars and window controls).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WindowCommand {
     Minimize,
     ToggleMaximize,
@@ -88,6 +91,7 @@ pub struct NewWindowRequest {
 }
 
 /// Deferred structural actions queued through `Cx` during event dispatch.
+#[non_exhaustive]
 pub enum PendingAction {
     Focus(Option<NodeId>),
     /// Scroll the focused node into view, however it got the focus.
@@ -108,6 +112,10 @@ pub enum PendingAction {
     KeepPointer,
     /// [`Cx::announce`].
     Announce(String),
+    /// [`Cx::haptic`].
+    Haptic(Haptic),
+    /// [`Cx::capture_pan`].
+    CapturePan,
 }
 
 /// Context passed into widget `event` and user event callbacks.
@@ -357,6 +365,40 @@ impl<'a> TreeLayoutCx<'a> {
 
     pub fn measure_child(&mut self, child: NodeId, constraints: BoxConstraints) -> Size {
         self.tree.measure_node(child, constraints)
+    }
+
+    /// [`Widget::control_box`] of a child that measured `size`, margins included.
+    pub fn control_box(&self, child: NodeId, size: Size) -> (f64, f64) {
+        let Some(node) = self.tree.nodes.get(child) else {
+            return (0.0, size.height);
+        };
+        let margin = node.props.margin;
+        let inner = Size::new(
+            (size.width - margin.x_value()).max(0.0),
+            (size.height - margin.y_value()).max(0.0),
+        );
+        let (top, height) = node
+            .widget
+            .as_ref()
+            .map_or((0.0, inner.height), |w| w.control_box(inner));
+        (margin.y0 + top, height)
+    }
+
+    /// [`measure_child`](Self::measure_child) for a child that shares its line
+    /// with others although it is offered the width of the whole line, as in a
+    /// wrapping panel. A view with an explicit width ends this for what is in it.
+    pub fn measure_in_line(&mut self, child: NodeId, constraints: BoxConstraints) -> Size {
+        let before = std::mem::replace(&mut self.tree.in_line, true);
+        let size = self.tree.measure_node(child, constraints);
+        self.tree.in_line = before;
+        size
+    }
+
+    /// Whether this widget was measured by
+    /// [`measure_in_line`](Self::measure_in_line): the width on offer is then not
+    /// all its own.
+    pub fn in_line(&self) -> bool {
+        self.tree.in_line
     }
 
     /// Mount one realized item, owned by this layout's tree.
@@ -618,6 +660,15 @@ pub trait Widget: 'static {
     #[doc(hidden)]
     fn focused_by_tab(&mut self) {}
 
+    /// Where the control is inside this widget when it is `size` large: its top and
+    /// height. Labels, hints and messages around the control are outside it. A row
+    /// with `align_controls` lines these up. Default: all of the widget.
+    ///
+    /// A wrapper answers for what it wraps, from what it learned while measuring.
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        (0.0, size.height)
+    }
+
     /// Default width policy in a column without explicit alignment.
     fn prefers_fill_width(&self) -> bool {
         false
@@ -854,6 +905,20 @@ pub trait Widget: 'static {
         None
     }
 
+    /// The caret at the start and at the end of the selection, in window coordinates,
+    /// both the same when nothing is selected, and `None` for one scrolled out of view.
+    /// Answering it means handling [`Event::MoveSelection`] and [`Event::TextTools`]:
+    /// a finger gets handles to change the selection with.
+    fn selection_ends(&self, _bounds: Rect) -> Option<[Option<Rect>; 2]> {
+        None
+    }
+
+    /// The part of the window whose content this widget scrolls, and whether there is
+    /// more than fits, sideways and downwards.
+    fn scroll_viewport(&self, _bounds: Rect) -> Option<(Rect, bool, bool)> {
+        None
+    }
+
     /// Advances any widget-local animations to `now`.
     /// Returns `(visual_changed, still_active)`.
     fn tick(&mut self, _now: web_time::Duration) -> (bool, bool) {
@@ -1014,6 +1079,9 @@ pub struct UiTree {
     /// What the widget just asked about a drag answered.
     drop_allowed: Option<crate::event::DragDropEffects>,
     keep_pointer: bool,
+    /// Whether what is being measured shares its line, see
+    /// [`TreeLayoutCx::measure_in_line`].
+    in_line: bool,
     /// Where a finger rests and since when its long press is due.
     long_press: Option<(press::Press, Option<web_time::Duration>)>,
     /// The node files hovering over the window would go to.
@@ -1022,6 +1090,7 @@ pub struct UiTree {
     dnd: Option<&'static drag::Driver>,
     files: Option<Box<drag::Files>>,
     drop_ink: Option<Rect>,
+    finger: finger::Finger,
     /// What screen readers were last told to say, and how many times they were told.
     #[cfg(feature = "a11y")]
     announcement: Option<(u32, String)>,
@@ -1051,6 +1120,8 @@ pub struct UiTree {
     /// What `theme_source` is made from: see `compose_theme`.
     theme_base: ThemeSource,
     theme_mode: Option<ReactiveProp<ThemeMode>>,
+    /// How large the user wants text, see `set_text_scale`.
+    text_scale: f32,
     /// What `theme_source` last gave.
     source_theme: Theme,
     /// The system's appearance, `None` where the host was not told, and the
@@ -1217,11 +1288,13 @@ impl UiTree {
             drag: None,
             drop_allowed: None,
             keep_pointer: false,
+            in_line: false,
             long_press: None,
             file_target: None,
             dnd: None,
             files: None,
             drop_ink: None,
+            finger: Default::default(),
             #[cfg(feature = "a11y")]
             announcement: None,
             focused: None,
@@ -1240,6 +1313,7 @@ impl UiTree {
             theme_source: None,
             theme_base: ThemeSource::Fixed(Theme::sagui()),
             theme_mode: None,
+            text_scale: 1.0,
             source_theme: Theme::sagui(),
             system_dark,
             system_scope: Some(std::rc::Rc::new(system_scope)),
@@ -1342,22 +1416,33 @@ impl UiTree {
         }
     }
 
+    /// The size of text the user chose in the system, 1 being the usual one. The theme
+    /// follows it; a size given to a single view does not.
+    pub fn set_text_scale(&mut self, scale: f32) {
+        if self.text_scale != scale {
+            self.text_scale = scale;
+            self.compose_theme();
+        }
+    }
+
     fn compose_theme(&mut self) {
         let (base, mode, system) = (
             self.theme_base.clone(),
             self.theme_mode.clone(),
             self.system_dark,
         );
+        let scale = self.text_scale;
         let compose = move || {
             let chosen = mode.as_ref().map(ReactiveProp::eval);
-            match &base {
+            let theme = match &base {
                 // A live theme owns itself unless a mode was given as well.
                 ThemeSource::Live(source) => match chosen {
                     None => source.eval(),
                     Some(chosen) => ThemeSource::Fixed(source.eval()).resolve(chosen, system.get()),
                 },
                 other => other.resolve(chosen.unwrap_or_default(), system.get()),
-            }
+            };
+            theme.scale_text(scale)
         };
         self.apply_theme_source(ReactiveProp::Dynamic(std::rc::Rc::new(compose)));
     }
@@ -2383,6 +2468,7 @@ impl UiTree {
             relayout(self, id);
         }
         let mut any_active = self.gesture_tick(now);
+        any_active |= self.tick_overscroll(now);
         while let Some(id) = ids.pop() {
             let (changed, active) = {
                 let Some(node) = self.nodes.get_mut(id) else {

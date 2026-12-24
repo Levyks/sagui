@@ -8,12 +8,16 @@ use crate::text::SharedText;
 use sagui_core::color::{Brush, Color, GradientStop, StrokeLineCap, StrokeLineJoin, StrokeStyle};
 use sagui_core::geometry::{Point, Rect, RoundedRect};
 use sagui_core::render::{FillRule, ImageData, PathGeometry, PathOp, RenderCommand, RenderList};
+use sagui_core::tree::Overscroll;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 /// Checked by the Java side when it starts.
-pub const FORMAT: i32 = 1;
+pub const FORMAT: i32 = 2;
+
+/// How much longer the content gets at most.
+const STRETCH: f64 = 0.14;
 
 mod op {
     pub const END: i32 = 0;
@@ -30,6 +34,7 @@ mod op {
     pub const TEXT: i32 = 11;
     pub const DEFINE_IMAGE: i32 = 12;
     pub const DROP_IMAGE: i32 = 13;
+    pub const STRETCH: i32 = 14;
 }
 
 struct Picture {
@@ -44,6 +49,8 @@ pub struct Encoder {
     text: SharedText,
     pictures: HashMap<(usize, u32, u32), Picture>,
     next_picture: i32,
+    /// Until the clip of what scrolls is found.
+    pull: Option<Overscroll>,
 }
 
 impl Encoder {
@@ -54,6 +61,7 @@ impl Encoder {
             text,
             pictures: HashMap::new(),
             next_picture: 0,
+            pull: None,
         }
     }
 
@@ -62,9 +70,10 @@ impl Encoder {
         self.pictures.clear();
     }
 
-    /// The frame, valid until the next call.
-    pub fn encode(&mut self, list: &RenderList, scale: f64) -> &[u32] {
+    /// The frame, valid until the next call. What scrolls in `pull` is drawn stretched.
+    pub fn encode(&mut self, list: &RenderList, scale: f64, pull: Option<Overscroll>) -> &[u32] {
         self.words.clear();
+        self.pull = pull;
         self.scale = scale;
         for command in list.commands() {
             self.command(command);
@@ -259,6 +268,21 @@ impl Encoder {
         self.rect(rect);
     }
 
+    /// After a clip, which its end undoes.
+    fn stretch(&mut self, pull: Overscroll) {
+        let view = pull.viewport;
+        // Approaches a limit, as pulling gets harder.
+        let grown = |pull: f64, room: f64| {
+            1.0 + STRETCH * (1.0 - (-pull.abs() / room.max(1.0) * 2.5).exp())
+        };
+        let at = |pull: f64, start: f64, end: f64| if pull > 0.0 { start } else { end };
+        self.int(op::STRETCH);
+        self.raw(grown(pull.x, view.width()));
+        self.raw(grown(pull.y, view.height()));
+        self.dip(at(pull.x, view.x0, view.x1));
+        self.dip(at(pull.y, view.y0, view.y1));
+    }
+
     fn command(&mut self, command: &RenderCommand) {
         match command {
             RenderCommand::PushClip(rect) => {
@@ -269,6 +293,16 @@ impl Encoder {
                 self.raw((rect.y0 * s).floor());
                 self.raw((rect.x1 * s).ceil());
                 self.raw((rect.y1 * s).ceil());
+                let same = |view: Rect| {
+                    let off = |a: f64, b: f64| (a - b).abs() > 1.0;
+                    !(off(view.x0, rect.x0)
+                        || off(view.y0, rect.y0)
+                        || off(view.x1, rect.x1)
+                        || off(view.y1, rect.y1))
+                };
+                if let Some(pull) = self.pull.take_if(|pull| same(pull.viewport)) {
+                    self.stretch(pull);
+                }
             }
             RenderCommand::PopClip => self.int(op::POP),
             RenderCommand::FillRect { rect, brush } => {
@@ -357,6 +391,8 @@ impl Encoder {
                 }
                 self.words[at] = count;
             }
+            // Commands are added in sagui-core before a renderer knows them.
+            _ => crate::warn("this drawing command is not supported on Android"),
         }
     }
 }
@@ -371,7 +407,7 @@ mod tests {
         let mut list = RenderList::new();
         commands.into_iter().for_each(|command| list.push(command));
         Encoder::new(SharedText::new(FakeFonts))
-            .encode(&list, scale)
+            .encode(&list, scale, None)
             .to_vec()
     }
 
@@ -422,14 +458,14 @@ mod tests {
         let mut list = RenderList::new();
         list.push(RenderCommand::DrawImage { rect, image });
         let mut encoder = Encoder::new(SharedText::new(FakeFonts));
-        let first = encoder.encode(&list, 1.0).to_vec();
+        let first = encoder.encode(&list, 1.0, None).to_vec();
         // Premultiplied.
         let pixel = u32::from_ne_bytes([128, 0, 50, 128]);
         assert_eq!(first[..5], [12, 0, 1, 1, pixel]);
-        assert_eq!(encoder.encode(&list, 1.0)[0], 10);
+        assert_eq!(encoder.encode(&list, 1.0, None)[0], 10);
         list.clear();
-        assert_eq!(encoder.encode(&list, 1.0), [13, 0, 0]);
-        assert_eq!(encoder.encode(&list, 1.0), [0]);
+        assert_eq!(encoder.encode(&list, 1.0, None), [13, 0, 0]);
+        assert_eq!(encoder.encode(&list, 1.0, None), [0]);
     }
 
     #[test]

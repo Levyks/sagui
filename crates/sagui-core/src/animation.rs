@@ -150,6 +150,7 @@ impl<T: Clone> DiscreteKeyframeTrack<T> {
 
 /// Easing curve for interpolated transitions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Easing {
     Linear,
     #[default]

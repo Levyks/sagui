@@ -194,7 +194,7 @@ fn time(nanos: jlong) -> Duration {
     Duration::from_nanos(nanos.max(0) as u64)
 }
 
-fn create(dark: bool, reduced_motion: bool) {
+fn create(dark: bool, reduced_motion: bool, text_scale: f32) {
     std::panic::set_hook(Box::new(|info| log(6, &info.to_string())));
     // SAFETY: the application defines it with `android_main!`, whose signature this is.
     unsafe { sagui_android_main() };
@@ -220,6 +220,7 @@ fn create(dark: bool, reduced_motion: bool) {
         }),
         dark,
         reduced_motion,
+        text_scale,
     };
     let host = Host::new(config, build, system);
     HOST.set(Some(host));
@@ -233,16 +234,17 @@ extern "system" fn Java_dev_sagui_android_Sagui_start<'a>(
     view: JObject<'a>,
     dark: jboolean,
     reduced_motion: jboolean,
+    text_scale: jfloat,
 ) -> jint {
     enter(env, |env| {
         if JAVA.get().is_none() {
             let _ = JAVA.set(env.new_global_ref(&class)?);
         }
         if HOST.with_borrow(Option::is_none) {
-            create(dark, reduced_motion);
+            create(dark, reduced_motion, text_scale);
         }
         with(|host| {
-            host.set_dark(dark);
+            host.set_look(dark, text_scale);
             host.attach();
         });
         #[cfg(feature = "a11y")]
@@ -329,14 +331,28 @@ extern "system" fn Java_dev_sagui_android_Sagui_edgeColor<'a>(
 }
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_sagui_android_Sagui_setDark<'a>(
+extern "system" fn Java_dev_sagui_android_Sagui_setLook<'a>(
     env: EnvUnowned<'a>,
     _: JClass<'a>,
     dark: jboolean,
+    text_scale: jfloat,
 ) {
     enter(env, |_| {
-        with(|host| host.set_dark(dark));
+        with(|host| host.set_look(dark, text_scale));
         Ok(())
+    })
+}
+
+/// Both halves are floats, in DIPs.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_sagui_android_Sagui_magnified<'a>(
+    env: EnvUnowned<'a>,
+    _: JClass<'a>,
+) -> jlong {
+    enter(env, |_| {
+        let at = with(|host| host.magnified());
+        let bits = |v: f64| u64::from((v as f32).to_bits());
+        Ok((bits(at.x) << 32 | bits(at.y)) as jlong)
     })
 }
 

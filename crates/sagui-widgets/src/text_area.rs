@@ -692,9 +692,13 @@ impl TextAreaWidget {
     }
 
     fn caret_rect(&self, bounds: Rect) -> Rect {
-        let x = self.text_left(bounds) - self.scroll_x + self.caret_x_in_row();
-        let y = bounds.y0 + self.padding.y0 - self.scroll_y
-            + self.caret_row() as f64 * self.line_height;
+        self.caret_at(self.caret_x_in_row(), self.caret_row(), bounds)
+    }
+
+    /// The caret at `x` in visual row `row`.
+    fn caret_at(&self, x: f64, row: usize, bounds: Rect) -> Rect {
+        let x = self.text_left(bounds) - self.scroll_x + x;
+        let y = bounds.y0 + self.padding.y0 - self.scroll_y + row as f64 * self.line_height;
         Rect::new(x, y + 1.0, x + 1.5, y + self.line_height - 2.0)
     }
 
@@ -880,6 +884,26 @@ impl TextAreaWidget {
                 cx.request_paint();
                 Propagation::Stop
             }
+            Event::LongPress { pos } => {
+                let (idx, _, under) = self.hit(*pos, bounds);
+                self.buf.pointer_down(idx, under, 2, false, false);
+                self.upstream = false;
+                self.goal_x = None;
+                cx.request_paint();
+                Propagation::Stop
+            }
+            Event::MoveSelection { end, pos } => {
+                let (idx, upstream, _) = self.hit(*pos, bounds);
+                self.buf.move_end(*end, idx);
+                self.upstream = upstream && self.buf.caret == idx;
+                self.goal_x = None;
+                self.after_move(cx, bounds);
+                Propagation::Stop
+            }
+            Event::TextTools { area } => {
+                self.buf.open_tools(cx, *area, policy);
+                Propagation::Stop
+            }
             Event::PointerMove { pos, .. } if self.buf.is_dragging() => {
                 self.drag_to(*pos, bounds);
                 self.goal_x = None;
@@ -896,7 +920,7 @@ impl TextAreaWidget {
                 delta_y,
                 modifiers,
                 ..
-            } => {
+            } if event.scroll_delta(1.0).is_some() => {
                 let (mut dx, mut dy) = (*delta_x, *delta_y);
                 if modifiers.contains(Modifiers::SHIFT) && dx.abs() < 1e-6 {
                     dx = dy;
@@ -1256,6 +1280,23 @@ impl Widget for TextAreaWidget {
 
     fn text_input_state(&self) -> Option<TextInputState<'_>> {
         (!self.read_only).then(|| self.buf.input_state())
+    }
+
+    fn selection_ends(&self, bounds: Rect) -> Option<[Option<Rect>; 2]> {
+        let (start, end) = self.buf.selection_or_caret();
+        Some([(start, false), (end, end > start)].map(|(idx, upstream)| {
+            let row = self.row_of(idx, upstream);
+            let caret = self.caret_at(self.x_in_row(idx, row), row, bounds);
+            bounds
+                .inflate(2.0, 0.0)
+                .contains(caret.center())
+                .then_some(caret)
+        }))
+    }
+
+    fn scroll_viewport(&self, bounds: Rect) -> Option<(Rect, bool, bool)> {
+        let (x, y) = (self.max_scroll_x(bounds), self.max_scroll_y(bounds));
+        Some((bounds, x > 0.5, y > 0.5))
     }
 
     fn text_input_kind(&self) -> TextInputKind {

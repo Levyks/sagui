@@ -14,7 +14,10 @@ categories.workspace = true
 workspace = true
 
 [features]
-default = ["sw", "locale-en"]
+default = ["native", "locale-en"]
+# The best renderers for the target: Direct2D and GDI on Windows, Canvas 2D in
+# the browser, software elsewhere. Each renderer also has a feature of its own.
+native = ["dep:sagui-native"]
 locale-en = ["sagui-core/locale-en"]
 locale-pt-br = ["sagui-core/locale-pt-br"]
 locale-de-de = ["sagui-core/locale-de-de"]
@@ -36,6 +39,7 @@ sagui-core.workspace = true
 sagui-sw = { workspace = true, optional = true }
 sagui-gdi = { workspace = true, optional = true }
 sagui-d2d = { workspace = true, optional = true }
+sagui-native = { workspace = true, optional = true }
 sagui-wgpu = { workspace = true, optional = true }
 sagui-widgets = { workspace = true, optional = true }
 winit.workspace = true
@@ -60,4 +64,4 @@ windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
 sagui-canvas = { workspace = true, optional = true }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["CanvasRenderingContext2d", "CompositionEvent", "ContextAttributes2d", "CssStyleDeclaration", "DataTransfer", "Document", "AddEventListenerOptions", "DomRect", "Element", "Event", "EventTarget", "FocusEvent", "HtmlCanvasElement", "HtmlElement", "ImageData", "InputEvent", "KeyboardEvent", "KeyboardEventInit", "MediaQueryList", "MouseEvent", "Node", "ScrollIntoViewOptions", "ScrollLogicalPosition", "WheelEvent", "WheelEventInit", "Window"] }
+web-sys = { version = "0.3", features = ["CanvasRenderingContext2d", "CompositionEvent", "ContextAttributes2d", "CssStyleDeclaration", "DataTransfer", "Document", "AddEventListenerOptions", "DomRect", "Element", "Event", "EventTarget", "FocusEvent", "HtmlCanvasElement", "HtmlElement", "ImageData", "InputEvent", "KeyboardEvent", "KeyboardEventInit", "MediaQueryList", "MouseEvent", "Node", "ScrollIntoViewOptions", "ScrollLogicalPosition", "TouchEvent", "TouchList", "WheelEvent", "WheelEventInit", "Window"] }

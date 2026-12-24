@@ -234,6 +234,7 @@ pub struct FloatingTokens {
 /// are derived so that text stays readable, which may darken (light mode) or
 /// lighten (dark mode) a custom colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Accent {
     Indigo,
     Blue,
@@ -567,6 +568,38 @@ impl Theme {
         self.input.padding_y = padding_y;
         self.row.height = height;
         self.floating.row_height = menu_row;
+        self
+    }
+
+    /// Text `factor` times as large, with the controls and rows around it grown by as
+    /// much as a line of text did. For the text size a user chose in the system.
+    pub fn scale_text(mut self, factor: f32) -> Self {
+        if factor == 1.0 {
+            return self;
+        }
+        let room = self.typography.body.line_height * (factor - 1.0);
+        let t = &mut self.typography;
+        for style in [
+            &mut t.title,
+            &mut t.heading,
+            &mut t.body,
+            &mut t.label,
+            &mut t.caption,
+            &mut t.code,
+        ] {
+            style.size *= factor;
+            style.line_height *= factor;
+        }
+        for height in [
+            &mut self.metrics.control_height,
+            &mut self.metrics.row_height,
+            &mut self.button.height,
+            &mut self.input.height,
+            &mut self.row.height,
+            &mut self.floating.row_height,
+        ] {
+            *height += room;
+        }
         self
     }
 

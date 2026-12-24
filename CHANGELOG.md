@@ -4,6 +4,17 @@
 
 A new look and new data controls, with breaking changes. Read [Migrating from 0.4](docs/migrating-to-0.5.md) before upgrading.
 
+**Browser**
+
+- Two fingers over the canvas now zoom the page, unless the application is already using the first one.
+- The component catalog draws with Canvas 2D.
+
+**Default renderers**
+
+- `cargo add sagui` gives the best setup of each platform, through the new default feature `native`: Direct2D with GDI behind it on Windows, Canvas 2D in the browser, software on Linux and macOS. A default Windows or browser build no longer compiles the software renderer.
+- **Breaking:** a default Windows application moves from software drawing to Direct2D, so text looks different and it uses more memory. See [default renderers](docs/migrating-to-0.5.md#default-renderers).
+- **Breaking:** `winit` without any renderer feature is now a compile error which names them.
+
 **New controls**
 
 - `select`: search that ignores case and accents, several choices as chips, groups, disabled items, items made from typed text, your own rows, and remote sources with paging, loading, errors and retry. `select_of` takes any type that implements `Choice`.
@@ -14,6 +25,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - `code_box` for code, JSON and XML, with highlighting, line numbers and a read-only form. Languages are values such as `syntax::JSON`, and you can define your own. Enter keeps the indentation, Tab and Shift+Tab indent, and Escape then Tab leaves the box.
 - `text_handle` reads and sets the selection of a text box, inserts, replaces, scrolls and undoes. Undo stores changes instead of copies, and typing in long texts is many times faster.
 - Tabs move between strips connected with `tab_link` and `.linked`, by dragging or with Ctrl+Alt+PageUp and PageDown.
+- `row![..].align_controls()` and the same on `wrap_panel` line views up on their inputs, so that a button sits level with the fields beside it whatever labels and messages they have.
 - `memo(..)`, short for `Memo::new(..)`.
 - `toast_host(..).placement(..)` and `.inset(..)`, `cx.clipboard_set_files(..)`, `wrap_panel(..).align(..)`, and readers such as `get_untracked` where `Memo`, `ReadSignal` and `Binding` lacked them.
 - Italic text: `.italic()` on labels, text blocks and markup runs, in every renderer.
@@ -45,10 +57,11 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Errors and hints under a check box, switch or other narrow control wrap in the width of the form instead of being cut.
 - Toasts wait instead of covering an open dialog. `segmented`, a row of radio buttons and `breadcrumbs` shorten their texts when there is little room instead of drawing outside. Suggestions no longer open only to repeat the text, and a text box of one row is as tall as an input.
 - Scroll views, `virtual_list` and `virtual_grid` lay their content out beside the scroll bar instead of under it. `.overlay_scrollbars(true)` is the old way.
-- `h_align` places a child across its column. It had no effect there. `for_each` and `for_each_keyed` have `.gap(..)`.
+- `h_align` places a child across its column, `v_align` across its row, and both within a grid cell. They had no effect there. `.centered(560.)` centres a view of limited width. `for_each` and `for_each_keyed` have `.gap(..)`.
+- The menu of tabs that do not fit can close them, by the cross, a middle click or Delete.
 - A double click does nothing if another row came under the pointer between the two clicks.
 - Toasts fade and slide in, and the others move over.
-- In wrapped text, a word too long for a line is split wherever it stands, without leaving an empty line after it.
+- In wrapped text, a word too long for a line is split wherever it stands, without leaving an empty line after it. Lines also break after hyphens, inside paths and web addresses, and between Chinese and Japanese characters.
 
 **Breaking**
 

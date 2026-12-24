@@ -17,10 +17,10 @@ import java.util.ArrayList;
 final class Sagui {
     /** What the bits of {@link #state} mean; the same as in host.rs. */
     static final int REDRAW = 1, TAKES_BACK = 1 << 1, DARK = 1 << 2, TYPING = 1 << 3,
-            MIRRORED = 1 << 4, SHOW_KEYBOARD = 1 << 5, CLOSE = 1 << 6;
+            MIRRORED = 1 << 4, SHOW_KEYBOARD = 1 << 5, CLOSE = 1 << 6, MAGNIFY = 1 << 7;
 
     /** The numbers that Painter reads; the same as in encode.rs. */
-    static final int FORMAT = 1;
+    static final int FORMAT = 2;
 
     static final class Font {
         final Typeface face;
@@ -54,16 +54,16 @@ final class Sagui {
         return paint;
     }
 
-    static void attach(SaguiView shown, boolean dark, boolean reducedMotion) {
+    static void attach(SaguiView shown, boolean dark, boolean reducedMotion, float textScale) {
         view = new WeakReference<>(shown);
-        int format = start(shown, dark, reducedMotion);
+        int format = start(shown, dark, reducedMotion, textScale);
         if (format != FORMAT) {
             throw new IllegalStateException("The Rust and Java halves of sagui-android are of "
                     + "different versions (" + format + " and " + FORMAT + "). Rebuild both.");
         }
     }
 
-    static native int start(SaguiView view, boolean dark, boolean reducedMotion);
+    static native int start(SaguiView view, boolean dark, boolean reducedMotion, float textScale);
 
     /** The commands of a frame, to be read before the next native call. */
     static native ByteBuffer frame(long nanos, int width, int height, float scale);
@@ -75,7 +75,10 @@ final class Sagui {
     /** What continues behind the bars. */
     static native int edgeColor();
 
-    static native void setDark(boolean dark);
+    static native void setLook(boolean dark, float textScale);
+
+    /** Where to show the magnifier, x and y as floats in the upper and lower half. */
+    static native long magnified();
 
     /** Returns whether the application may be left. */
     static native boolean back();

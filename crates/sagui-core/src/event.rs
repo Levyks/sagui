@@ -85,6 +85,7 @@ impl DataObject {
 
 /// IME text composition lifecycle event (CJK & dead-key input).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ImeEvent {
     Enabled,
     Preedit {
@@ -96,6 +97,7 @@ pub enum ImeEvent {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum MouseButton {
     Left,
     Right,
@@ -105,6 +107,7 @@ pub enum MouseButton {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Key {
     Tab,
     Enter,
@@ -129,6 +132,7 @@ pub enum Key {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Event {
     PointerMove {
         pos: Point,
@@ -226,9 +230,37 @@ pub enum Event {
         pos: Point,
         seconds: f64,
     },
-    /// A finger has rested in one place. A widget may start a drag from it.
+    /// A finger has rested in one place. A widget may start a drag from it. One that
+    /// takes it otherwise gets the finger's movement and release as those of a pointer.
     LongPress {
         pos: Point,
+    },
+    /// The finger of a pan that this widget captured
+    /// ([`Cx::capture_pan`](crate::tree::Cx::capture_pan)) lifted, moving at this many
+    /// DIPs per second.
+    PanEnd {
+        velocity_x: f64,
+        velocity_y: f64,
+    },
+    /// Two fingers around `pos` moved apart by the factor `scale` since the last such
+    /// event, and together by the deltas. The first one of a gesture changes nothing:
+    /// return [`Propagation::Stop`] to get the others.
+    Pinch {
+        pos: Point,
+        scale: f64,
+        delta_x: f64,
+        delta_y: f64,
+    },
+    /// A finger moves the handle at the start or the `end` of the selection to `pos`.
+    /// Sent to a widget that answers
+    /// [`Widget::selection_ends`](crate::tree::Widget::selection_ends).
+    MoveSelection {
+        end: bool,
+        pos: Point,
+    },
+    /// Show the bar with Cut, Copy and Paste next to `area`, the selected text.
+    TextTools {
+        area: Rect,
     },
 }
 
@@ -313,9 +345,16 @@ const EDGE_SPEED: (f64, f64) = (80.0, 900.0);
 impl Event {
     /// `(x, y)` in DIPs by which a wheel or pan event moves the content of a scrollable
     /// whose wheel step is `wheel_step`. Scroll offsets change by the opposite amount.
-    /// `None` for every other event.
+    /// `None` for every other event, and in the browser build for a wheel with Ctrl
+    /// held, which zooms the page (as does a pinch on a touchpad) unless a widget
+    /// reads the event itself and takes it.
     pub fn scroll_delta(&self, wheel_step: f64) -> Option<(f64, f64)> {
         match *self {
+            Event::PointerWheel { modifiers, .. }
+                if cfg!(target_arch = "wasm32") && modifiers.contains(Modifiers::CTRL) =>
+            {
+                None
+            }
             Event::PointerWheel {
                 delta_x, delta_y, ..
             } => Some((delta_x * wheel_step, delta_y * wheel_step)),

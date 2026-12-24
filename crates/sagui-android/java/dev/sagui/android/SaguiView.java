@@ -1,11 +1,13 @@
 package dev.sagui.android;
 
 import android.animation.ValueAnimator;
+import android.annotation.TargetApi;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.os.Build;
 import android.text.TextUtils;
+import android.view.HapticFeedbackConstants;
 import android.view.InputDevice;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
@@ -14,6 +16,7 @@ import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.Magnifier;
 
 import java.nio.ByteBuffer;
 
@@ -38,6 +41,7 @@ public final class SaguiView extends View {
     private final float scale;
     private final Runnable timer = this::sync;
     private Listener listener;
+    private Magnifier magnifier;
     private Keyboard keyboard;
     private long state;
     private int color;
@@ -51,7 +55,8 @@ public final class SaguiView extends View {
         keyboards = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
         scale = context.getResources().getDisplayMetrics().density;
         boolean still = Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled();
-        Sagui.attach(this, isDark(context.getResources().getConfiguration()), still);
+        Configuration config = context.getResources().getConfiguration();
+        Sagui.attach(this, isDark(config), still, config.fontScale);
     }
 
     public void setListener(Listener listener) {
@@ -74,7 +79,7 @@ public final class SaguiView extends View {
     @Override
     protected void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
-        Sagui.setDark(isDark(config));
+        Sagui.setLook(isDark(config), config.fontScale);
         sync();
     }
 
@@ -100,6 +105,8 @@ public final class SaguiView extends View {
         removeCallbacks(timer);
         long wait = state >>> 32;
         if (wait > 0) postDelayed(timer, wait);
+        vibrate((int) (state >> 24) & 7);
+        if (Build.VERSION.SDK_INT >= 28) magnify();
         syncing = false;
 
         boolean typing = (state & Sagui.TYPING) != 0;
@@ -127,6 +134,38 @@ public final class SaguiView extends View {
             }
             told = true;
             if ((state & Sagui.CLOSE) != 0) listener.onClose();
+        }
+    }
+
+    private void vibrate(int kind) {
+        if (kind == 0) return;
+        int effect = HapticFeedbackConstants.LONG_PRESS;
+        if (kind == 2) {
+            effect = Build.VERSION.SDK_INT >= 27 ? HapticFeedbackConstants.TEXT_HANDLE_MOVE
+                    : HapticFeedbackConstants.CLOCK_TICK;
+        } else if (kind == 3) {
+            effect = Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.CONFIRM
+                    : HapticFeedbackConstants.VIRTUAL_KEY;
+        } else if (kind == 4 && Build.VERSION.SDK_INT >= 30) {
+            effect = HapticFeedbackConstants.REJECT;
+        }
+        performHapticFeedback(effect);
+    }
+
+    /** The system's magnifier, over text that a finger hides while it selects. */
+    @TargetApi(28)
+    private void magnify() {
+        if ((state & Sagui.MAGNIFY) != 0) {
+            if (magnifier == null) {
+                magnifier = Build.VERSION.SDK_INT >= 29 ? new Magnifier.Builder(this).build()
+                        : new Magnifier(this);
+            }
+            long at = Sagui.magnified();
+            magnifier.show(Float.intBitsToFloat((int) (at >> 32)) * scale,
+                    Float.intBitsToFloat((int) at) * scale);
+        } else if (magnifier != null) {
+            magnifier.dismiss();
+            magnifier = null;
         }
     }
 
