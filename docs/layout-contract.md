@@ -173,6 +173,27 @@ col![
 
 Scrolling is vertical by default. Use `.horizontal()` for a single horizontal axis or `.both_axes()` for a canvas. Each enabled scroll axis offers unlimited space to its child.
 
+While a scrollbar is shown, `scroll`, `virtual_list` and `virtual_grid` give their content the width (or height) beside it, and the full size while nothing overflows. `.overlay_scrollbars(true)` draws the bar over the content instead.
+
+### Placing a child across a column
+
+`.h_align(Alignment::Center)` (or `End`, `Start`) on a child of a column places it in the width of the column at its own size, whatever `.align(…)` the column has. A child that fills the width, with `.fill_width()` or because controls of its kind do, is given all of it and places itself inside, up to its maximum.
+
+That is how to make a centred page of at most 560, which takes the whole window when that is narrower:
+
+```rust
+scroll(
+    col![
+        col![text("Settings").heading(), text_input(name).label("Name")]
+            .gap(12)
+            .fill_width()
+            .max_width(560.)
+            .h_align(Alignment::Center)
+    ]
+    .padding(16),
+)
+```
+
 ## Reading and moving a scroll position
 
 `scroll_handle()` returns a `Copy` handle. Give it to a view with
