@@ -277,6 +277,10 @@ The [runnable example](../crates/sagui/examples/select.rs) has all four shapes a
 
 `.suggestions(source)` on `text_input` lists matching items while the user types. The text stays free: the value is the text, not a key. The source is what `select_of` takes, so strings or a `Choice`, local or `remote`.
 
+The list stays closed when all it could offer is the text exactly as typed; Down
+opens it all the same. A text that differs only in case or accents is still
+offered, since taking it changes the text.
+
 ```rust
 use sagui::prelude::*;
 

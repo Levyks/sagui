@@ -7,6 +7,8 @@ mod input;
 mod layout;
 mod native;
 mod overlay;
+mod press;
+pub(crate) use press::Press;
 mod paint;
 mod tooltip;
 pub(crate) use drag::DragProps;
@@ -16,7 +18,7 @@ pub use native::{
     NativeStatus, NativeView, native_view,
 };
 pub use overlay::{
-    Align, Anchor, CloseReason, Dismiss, ExternalPopupRequest, PopupBuilder, PopupFocus,
+    Align, Anchor, CloseReason, Dismiss, ExternalPopupRequest, ModalArea, PopupBuilder, PopupFocus,
     PopupHandle, PopupOptions, PopupRequest, Side,
 };
 use overlay::{Interaction, Overlay, PopupLayer};
@@ -246,6 +248,13 @@ impl<'a> Cx<'a> {
         self.clipboard.set_text(text);
     }
 
+    /// Puts files on the clipboard, to be pasted in a file manager, a mail or a
+    /// chat. `false` if that could not be done, as in a browser, and for an empty
+    /// list.
+    pub fn clipboard_set_files(&mut self, paths: &[std::path::PathBuf]) -> bool {
+        !paths.is_empty() && self.clipboard.set_files(paths)
+    }
+
     pub fn measure_text(&self, text: &str, font_size: f64) -> Size {
         self.text_measurer.measure_text(text, font_size)
     }
@@ -266,6 +275,15 @@ impl<'a> Cx<'a> {
 pub struct TreeLayoutCx<'a> {
     current: NodeId,
     tree: &'a mut UiTree,
+}
+
+impl TreeLayoutCx<'_> {
+    /// The modal popup that is open, if any, for a widget kept above popups. Such
+    /// a widget is arranged again once the popups have their places.
+    #[doc(hidden)]
+    pub fn modal_area(&self) -> Option<ModalArea> {
+        self.tree.modal_area()
+    }
 }
 
 impl crate::animation::FrameClock for TreeLayoutCx<'_> {
@@ -502,6 +520,32 @@ struct FocusPlace {
     path: Vec<usize>,
 }
 
+/// See [`Widget::text_input_state`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextInputState<'a> {
+    pub text: &'a str,
+    /// Anchor and caret, in bytes of `text`.
+    pub selection: (usize, usize),
+}
+
+/// The kind of text a field takes. See [`Widget::text_input_kind`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TextInputKind {
+    /// Anything, on one line.
+    #[default]
+    Text,
+    /// Not to be shown, suggested or remembered by the keyboard, also while the
+    /// field itself shows it.
+    Password,
+    /// A number that can have a decimal separator and never a minus sign.
+    Decimal,
+    /// Several lines.
+    Multiline,
+    /// Several lines of code: no autocorrection and no capital at the start.
+    Code,
+}
+
 /// Core retained widget trait implemented by panels and controls.
 pub trait Widget: 'static {
     /// Refreshes widget-owned text and locale-sensitive state. Called on insertion and on
@@ -578,6 +622,13 @@ pub trait Widget: 'static {
     /// Default width policy in a column without explicit alignment.
     fn prefers_fill_width(&self) -> bool {
         false
+    }
+
+    /// How much wider the content is than the bounds, after the widget has
+    /// shrunk and cut it as far as it can. Above zero it is reported as a layout
+    /// overflow, like a child that leaves its parent.
+    fn unfit_width(&self) -> f64 {
+        0.0
     }
 
     /// A collapsed control takes no space, including sibling spacing.
@@ -783,6 +834,20 @@ pub trait Widget: 'static {
         None
     }
 
+    /// What the focused field takes, so that an on-screen keyboard can suit it. Only
+    /// asked while [`ime_cursor_area`](Self::ime_cursor_area) answers.
+    fn text_input_kind(&self) -> TextInputKind {
+        TextInputKind::Text
+    }
+
+    /// The text of the focused field and its selection, so that an on-screen keyboard
+    /// can correct, suggest and delete in it. Answering it means handling
+    /// [`Event::ReplaceText`]. `None`, the default, leaves the keyboard only typing
+    /// and deleting, which is right for passwords and read-only text.
+    fn text_input_state(&self) -> Option<TextInputState<'_>> {
+        None
+    }
+
     /// Advances any widget-local animations to `now`.
     /// Returns `(visual_changed, still_active)`.
     fn tick(&mut self, _now: web_time::Duration) -> (bool, bool) {
@@ -920,6 +985,8 @@ pub struct UiTree {
     /// A key press is being routed, so focus moved now is keyboard focus.
     in_key_event: bool,
     viewport: Size,
+    /// See [`UiTree::event_used`].
+    event_used: bool,
     signal_subs: FxHashMap<SignalId, SmallVec<[SignalSubscriber; 4]>>,
     hovered: Option<NodeId>,
     tooltips: tooltip::TooltipDriver,
@@ -928,6 +995,8 @@ pub struct UiTree {
     /// The last Tab went backwards.
     tab_back: bool,
     pressed: Option<NodeId>,
+    /// The last button pressed, until it is released.
+    press: Option<press::Press>,
     /// Where the pointer was last seen.
     pointer: Point,
     /// The last [`Event::PointerMove`] was where the pointer already was.
@@ -938,7 +1007,7 @@ pub struct UiTree {
     drop_allowed: Option<crate::event::DragDropEffects>,
     keep_pointer: bool,
     /// Where a finger rests and since when its long press is due.
-    long_press: Option<(Point, Option<web_time::Duration>)>,
+    long_press: Option<(press::Press, Option<web_time::Duration>)>,
     /// The node files hovering over the window would go to.
     file_target: Option<NodeId>,
     /// Set once something asks for drag and drop.
@@ -1126,12 +1195,14 @@ impl UiTree {
             queued_popups: Vec::new(),
             in_key_event: false,
             viewport: Size::ZERO,
+            event_used: false,
             signal_subs: FxHashMap::default(),
             hovered: None,
             tooltips: Default::default(),
             native: None,
             tab_back: false,
             pressed: None,
+            press: None,
             pointer: Point::ORIGIN,
             pointer_rested: false,
             drag: None,
@@ -1487,6 +1558,23 @@ impl UiTree {
     pub fn ime_cursor_area(&self) -> Option<Rect> {
         let node = self.nodes.get(self.focused?)?;
         node.widget.as_ref()?.ime_cursor_area(node.bounds)
+    }
+
+    /// The text and selection of the focused field (see [`Widget::text_input_state`]).
+    pub fn text_input_state(&self) -> Option<TextInputState<'_>> {
+        self.nodes
+            .get(self.focused?)?
+            .widget
+            .as_ref()?
+            .text_input_state()
+    }
+
+    /// What the focused text widget takes (see [`Widget::text_input_kind`]),
+    /// [`TextInputKind::Text`] when there is none.
+    pub fn text_input_kind(&self) -> TextInputKind {
+        self.focused
+            .and_then(|id| self.nodes.get(id)?.widget.as_ref())
+            .map_or(TextInputKind::Text, |widget| widget.text_input_kind())
     }
 
     pub fn set_redact_secrets(&mut self, enabled: bool) {
@@ -1963,6 +2051,7 @@ impl UiTree {
     }
 
     fn cancel_pointer_capture(&mut self) {
+        self.press = None;
         if let Some(id) = self.pressed.take() {
             if let Some(node) = self.nodes.get_mut(id) {
                 node.flags.remove(NodeFlags::PRESSED);
@@ -2212,6 +2301,10 @@ impl UiTree {
         self.overflow.iter().filter_map(|&(parent,child)|{
             let p=self.bounds(parent)?;
             let c=self.bounds(child)?;
+            if parent == child {
+                let short = self.nodes[child].widget.as_ref().map_or(0., |w| w.unfit_width());
+                return Some(format!("{} cannot show its content: it needs {short:.2} DIP more width than {c:?}.",self.node_path(child)));
+            }
             let x=(p.x0-c.x0).max(c.x1-p.x1).max(0.);
             let y=(p.y0-c.y0).max(c.y1-p.y1).max(0.);
             Some(format!("{} escapes by {x:.2} horizontal and {y:.2} vertical DIP. Parent {p:?}, child {c:?}. Try a bounded scroll viewport or flex(1).",self.node_path(child)))

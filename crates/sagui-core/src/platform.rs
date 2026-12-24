@@ -78,6 +78,12 @@ pub trait Clipboard {
     fn get_text(&mut self) -> Option<String>;
     fn set_text(&mut self, text: &str);
 
+    /// Replaces the clipboard with a list of files, as a file manager does.
+    /// `false` where that could not be done or the platform has no such thing.
+    fn set_files(&mut self, _paths: &[std::path::PathBuf]) -> bool {
+        false
+    }
+
     fn get_data(&mut self) -> crate::event::DataObject {
         let mut obj = crate::event::DataObject::new();
         if let Some(t) = self.get_text() {
