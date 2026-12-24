@@ -63,6 +63,8 @@ mod today;
 pub mod tray;
 #[cfg(windows)]
 mod win32;
+#[cfg(x11)]
+mod x11;
 
 pub use backend::RenderBackend;
 
