@@ -11,7 +11,9 @@ keywords.workspace = true
 categories.workspace = true
 
 [features]
-conformance = ["sagui-core/a11y"]
+# Rendering without a window, to read the pixels back.
+offscreen = ["windows/Win32_Graphics_Imaging", "windows/Win32_System_Com"]
+conformance = ["offscreen", "sagui-core/a11y"]
 
 [lints]
 workspace = true

@@ -504,7 +504,13 @@ fn hidden_native_window_lifecycle() {
     };
     services.app.hidden = true;
     event_loop.run_app_on_demand(&mut services).unwrap();
+
+    #[cfg(feature = "gdi")]
+    recovery::cases(&mut event_loop);
 }
+
+#[cfg(feature = "gdi")]
+mod recovery;
 
 struct ServicesCase {
     app: WinitAppHandler,
