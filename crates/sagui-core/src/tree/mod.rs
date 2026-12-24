@@ -241,6 +241,23 @@ impl crate::animation::FrameClock for TreeLayoutCx<'_> {
 }
 
 impl<'a> TreeLayoutCx<'a> {
+    /// Moves focus that is in `child`, a popup of its views included, to this
+    /// widget. For a child that is about to stop taking input, which would
+    /// otherwise leave nothing focused. Returns whether focus was in it.
+    pub fn take_focus_from(&mut self, child: NodeId) -> bool {
+        let Some(focused) = self.tree.focused else {
+            return false;
+        };
+        if !self.tree.focus_chain.contains(&child) {
+            return false;
+        }
+        let keyboard = self.tree.nodes[focused]
+            .flags
+            .contains(NodeFlags::FOCUS_VISIBLE);
+        self.tree.set_focus_inner(Some(self.current), keyboard);
+        true
+    }
+
     /// Invalidate cached ink when a layout-derived value changes at fixed bounds.
     pub fn request_paint(&mut self) {
         self.tree.mark_node_paint_dirty(self.current);
