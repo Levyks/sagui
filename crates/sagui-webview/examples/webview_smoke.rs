@@ -25,12 +25,17 @@ addEventListener('mousedown', () => window.ipc.postMessage('own mousedown'));
     }
 
     fn build() -> impl View {
-        // The server of the other origin, told by the address of this page.
-        let other = js_sys::eval("new URL(location.href).searchParams.get('other')")
+        // Told by the address of this page: the server of the other origin, and
+        // an address to show instead of its page.
+        let param = |name: &str| {
+            js_sys::eval(&format!(
+                "new URL(location.href).searchParams.get('{name}')"
+            ))
             .ok()
             .and_then(|v| v.as_string())
-            .unwrap_or_default();
-        let url = signal(format!("{other}/framed.html"));
+        };
+        let other = param("other").unwrap_or_default();
+        let url = signal(param("url").unwrap_or_else(|| format!("{other}/framed.html")));
         let next = format!("{other}/framed.html?second");
         let name = signal(String::new());
         let open = signal(false);

@@ -140,6 +140,13 @@ try {
     await click(455, 26);
     await until(async () => (await frames()).length === 1, 'a removed view takes its iframe');
     check(page.errors.length === 0, 'errors');
+
+    // An address that runs as whoever wrote the iframe must not get at the app.
+    await page.goto(`${server.url}/?url=${encodeURIComponent("javascript:void(parent.document.title='stolen')")}`);
+    await until(async () => (await frames()).length === 2, 'both again');
+    await wait(500);
+    check(await page.eval('document.title') !== 'stolen', 'a javascript address got at the app');
+    check(!(await frames())[0].sandbox.includes('allow-same-origin'), 'it has no origin');
     console.log(`webview smoke passed on ${page.name}: ${checks} checks`);
 } finally {
     await page.close();

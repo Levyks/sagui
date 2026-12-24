@@ -72,7 +72,8 @@
 //! - Markup given to [`html`](WebView::html) sends with `window.ipc.postMessage`
 //!   as elsewhere. Other pages use `window.parent.postMessage(text, "*")`, and
 //!   only texts arrive. [`WebMessage::url`] is then the sender's origin followed
-//!   by `/`, not the whole address, or `null` for a page without an origin.
+//!   by `/`, not the whole address, or `null` for a page without an origin, which
+//!   includes every page reached from markup of the app's own.
 //! - [`run_script`](WebViewHandle::run_script) only reaches markup of the app's
 //!   own. [`back`](WebViewHandle::back) and [`forward`](WebViewHandle::forward)
 //!   do nothing, and [`reload`](WebViewHandle::reload) loads what the app last

@@ -247,14 +247,16 @@ impl Frame {
         } else {
             // A page keeps its own origin, so that it works as it does elsewhere,
             // unless that origin is the app's: then it could undo the sandbox.
+            // Only a web address can be another's: `javascript:`, say, runs as
+            // whoever wrote the iframe.
             let own = self.window.location().origin()?;
-            let same = web_sys::Url::new_with_base(&self.source.text, &own)
-                .map(|url| url.origin() == own)
-                .unwrap_or(true);
-            let sandbox = if same {
-                SANDBOX.to_owned()
-            } else {
+            let other = web_sys::Url::new_with_base(&self.source.text, &own).is_ok_and(|url| {
+                matches!(url.protocol().as_str(), "http:" | "https:") && url.origin() != own
+            });
+            let sandbox = if other {
                 format!("{SANDBOX} allow-same-origin")
+            } else {
+                SANDBOX.to_owned()
             };
             frame.set_attribute("sandbox", &sandbox)?;
             frame.remove_attribute("srcdoc")?;
