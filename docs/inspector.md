@@ -16,7 +16,7 @@ Then run your application with the feature `inspect` in a debug build:
 cargo run --features sagui/inspect
 ```
 
-`sagui/inspect` works without a change in your `Cargo.toml`. A release build contains nothing of the inspector, even with the feature on.
+`sagui/inspect` works without a change in your `Cargo.toml`. A release build contains nothing of the inspector, even with the feature on. The feature also turns on `a11y`, which a release build keeps. It is on by default, but a small web build may leave it out.
 
 ## The window
 
