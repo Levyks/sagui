@@ -7,6 +7,8 @@ mod input;
 mod layout;
 mod native;
 mod overlay;
+mod press;
+pub(crate) use press::Press;
 mod paint;
 mod tooltip;
 pub(crate) use drag::DragProps;
@@ -928,6 +930,8 @@ pub struct UiTree {
     /// The last Tab went backwards.
     tab_back: bool,
     pressed: Option<NodeId>,
+    /// The last button pressed, until it is released.
+    press: Option<press::Press>,
     /// Where the pointer was last seen.
     pointer: Point,
     /// The last [`Event::PointerMove`] was where the pointer already was.
@@ -938,7 +942,7 @@ pub struct UiTree {
     drop_allowed: Option<crate::event::DragDropEffects>,
     keep_pointer: bool,
     /// Where a finger rests and since when its long press is due.
-    long_press: Option<(Point, Option<web_time::Duration>)>,
+    long_press: Option<(press::Press, Option<web_time::Duration>)>,
     /// The node files hovering over the window would go to.
     file_target: Option<NodeId>,
     /// Set once something asks for drag and drop.
@@ -1132,6 +1136,7 @@ impl UiTree {
             native: None,
             tab_back: false,
             pressed: None,
+            press: None,
             pointer: Point::ORIGIN,
             pointer_rested: false,
             drag: None,
@@ -1963,6 +1968,7 @@ impl UiTree {
     }
 
     fn cancel_pointer_capture(&mut self) {
+        self.press = None;
         if let Some(id) = self.pressed.take() {
             if let Some(node) = self.nodes.get_mut(id) {
                 node.flags.remove(NodeFlags::PRESSED);
