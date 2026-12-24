@@ -86,6 +86,8 @@ impl UiTree {
             }
             None => theme,
         };
+        let (now, motion) = (self.now, !self.reduced_motion);
+        let mut moving = false;
         let (children, child_clips, visible_mask, paint_deps, mut ink) = {
             let node = self.nodes.get_mut(id)?;
             if !node.props.cached_visible {
@@ -98,12 +100,15 @@ impl UiTree {
                     node.cached_overlay.clear();
                     if let Some(widget) = &node.widget {
                         let mut pcx = PaintCx::with_theme(&mut node.cached_paint, dpi_scale, theme)
-                            .with_diagnostics(diagnostics);
+                            .with_diagnostics(diagnostics)
+                            .with_clock(now, motion);
                         widget.paint(&mut pcx, node.bounds, node.flags);
                         let mut ocx =
                             PaintCx::with_theme(&mut node.cached_overlay, dpi_scale, theme)
-                                .with_diagnostics(diagnostics);
+                                .with_diagnostics(diagnostics)
+                                .with_clock(now, motion);
                         widget.paint_overlay(&mut ocx, node.bounds, node.flags);
+                        moving = pcx.is_moving() || ocx.is_moving();
                     }
                 });
                 node.flags.remove(NodeFlags::NEEDS_PAINT);
@@ -146,6 +151,9 @@ impl UiTree {
             )
         };
 
+        if moving && !self.moving.contains(&id) {
+            self.moving.push(id);
+        }
         let repainted = paint_deps.is_some();
         if let Some(deps) = paint_deps {
             self.replace_signal_dependencies(id, ReactivePhase::Paint, deps);

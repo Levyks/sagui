@@ -107,7 +107,7 @@ pub mod prelude {
     pub use crate::form;
     pub use crate::{column as col, dock, grid, row, stack};
     pub use sagui_core::animation::{
-        AnimatedValue, DiscreteKeyframeTrack, Easing, Keyframe, KeyframeTrack, Lerp,
+        AnimatedValue, DiscreteKeyframeTrack, Easing, Keyframe, KeyframeTrack, Lerp, Transition,
     };
     pub use sagui_core::app::App;
     pub use sagui_core::channel::{SendError, UiSender};
@@ -144,7 +144,8 @@ pub mod prelude {
     pub use sagui_core::style::{
         Accent, Alignment, ButtonTokens, CheckTokens, Colors, ContainerTokens, Density, Dock,
         FloatingTokens, FontFamily, FontSpec, FontWeight, InputTokens, IntoThemeSource, Metrics,
-        RowTokens, TextStyle, Theme, ThemeMode, ThemeSource, Typography, WindowBackdrop,
+        MotionTokens, RowTokens, TextStyle, Theme, ThemeMode, ThemeSource, Typography,
+        WindowBackdrop,
     };
     pub use sagui_core::timer::{Debounced, debounce};
     pub use sagui_core::tree::DragSource;
@@ -235,6 +236,9 @@ pub mod prelude {
     ))]
     pub use crate::AppRunExt as _;
     pub use sagui_widgets::ScrollBehavior;
+    pub use sagui_widgets::{DateRangePicker, date_range_picker};
+    pub use sagui_widgets::{DateValue, SimpleTime};
+    pub use sagui_widgets::{TimeInput, time_input};
     #[cfg(feature = "winit")]
     pub use sagui_winit::RenderBackend;
     #[cfg(all(feature = "winit", feature = "dialogs", not(target_arch = "wasm32")))]

@@ -13,6 +13,8 @@ pub struct TestBuilder {
 impl TestBuilder {
     pub(super) fn new(mut tree: UiTree) -> Self {
         tree.set_redact_secrets(true);
+        // Tests see where things end up, unless they ask to watch them move.
+        tree.set_reduced_motion(true);
         let tasks = TaskQueue::default();
         tree.set_dispatcher(tasks.dispatcher());
         Self {
@@ -26,6 +28,12 @@ impl TestBuilder {
     }
     pub fn size(mut self, w: impl Into<f64>, h: impl Into<f64>) -> Self {
         self.viewport = Size::new(w.into(), h.into());
+        self
+    }
+    /// Tests run with reduced motion, so that transitions are already over in
+    /// every frame. Pass `false` to step through them with `advance_time`.
+    pub fn reduced_motion(mut self, reduced: bool) -> Self {
+        self.tree.set_reduced_motion(reduced);
         self
     }
     pub fn scale(mut self, scale: f64) -> Self {
@@ -47,6 +55,11 @@ impl TestBuilder {
     /// Disable only with synthetic values when testing password reveal.
     pub fn redact_secrets(mut self, enabled: bool) -> Self {
         self.tree.set_redact_secrets(enabled);
+        self
+    }
+    /// Fixes the date that calendars and date fields take for today.
+    pub fn today(mut self, year: i32, month: u8, day: u8) -> Self {
+        self.tree.set_today_source(move || (year, month, day));
         self
     }
     pub fn clipboard(mut self, text: &str) -> Self {
@@ -101,6 +114,11 @@ impl TestBuilder {
 impl TestHarness {
     pub fn builder() -> TestBuilder {
         TestBuilder::new(UiTree::new())
+    }
+    /// Whether the last frame left a transition unfinished, so that a real
+    /// window would draw another.
+    pub fn is_animating(&self) -> bool {
+        self.tree.is_animating()
     }
     /// Mount pending secondary windows with their requested logical size,
     /// inheriting locale, scale and the current theme from the opener.
@@ -170,6 +188,7 @@ impl TestHarness {
             if !active
                 && !self.is_flinging()
                 && !self.tree.needs_redraw()
+                && !self.tree.is_animating()
                 && self.tasks.is_empty()
                 && !timer_due
             {

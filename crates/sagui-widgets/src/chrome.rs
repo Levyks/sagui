@@ -3,6 +3,7 @@
 //! paints through here follows `.radius(..)`, `.density(..)` and both presets.
 
 use crate::CheckState;
+use sagui_core::animation::Lerp;
 use sagui_core::color::Color;
 use sagui_core::geometry::{Point, Rect, RoundedRect, Size};
 use sagui_core::render::PaintCx;
@@ -248,4 +249,12 @@ pub(crate) fn choice_text(
     } else {
         paint(cx);
     }
+}
+
+/// `from` turning into `to`. A colour that is fully transparent takes the hue of
+/// the other, so that nothing passes through black.
+pub(crate) fn mix(from: Color, to: Color, t: f64) -> Color {
+    let from = if from.a == 0 { to.with_alpha(0) } else { from };
+    let to = if to.a == 0 { from.with_alpha(0) } else { to };
+    from.lerp(&to, t)
 }

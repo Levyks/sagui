@@ -1,6 +1,6 @@
 use crate::label::{IntoTextSource, TextSource};
 use rustc_hash::FxHashSet;
-use sagui_core::animation::{AnimatedValue, Easing};
+use sagui_core::animation::Transition;
 use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
@@ -51,8 +51,8 @@ struct ToggleSwitchWidget {
     scale: f64,
     layout_changed: bool,
     text_size: Size,
-    knob_anim: AnimatedValue,
-    initialized: bool,
+    knob: Transition,
+    hover: Transition,
     /// Set while there is an error to show.
     invalid: Rc<Cell<bool>>,
 }
@@ -79,12 +79,8 @@ impl View for ToggleSwitch {
                 scale: 1.0,
                 layout_changed: false,
                 text_size: Size::ZERO,
-                knob_anim: AnimatedValue::new(
-                    if initial { 1.0 } else { 0.0 },
-                    std::time::Duration::from_millis(140),
-                    Easing::EaseOutCubic,
-                ),
-                initialized: false,
+                knob: Default::default(),
+                hover: Default::default(),
                 invalid: Default::default(),
             };
             options.invalid = Some(view.invalid.clone());
@@ -155,13 +151,6 @@ impl Widget for ToggleSwitchWidget {
             let next = self.on.get();
             let state_changed = next != self.cached_on;
             self.cached_on = next;
-            let target = if next { 1.0 } else { 0.0 };
-            if !self.initialized {
-                self.initialized = true;
-                self.knob_anim.snap(target);
-            } else if state_changed {
-                self.knob_anim.animate_to(target);
-            }
             self.layout_changed || state_changed
         })
     }
@@ -192,7 +181,24 @@ impl Widget for ToggleSwitchWidget {
         let center = crate::chrome::mark_center(bounds, size.width, size.height, self.scale);
         let track = Rect::from_center_size(center, size);
         let radius = size.height * 0.5;
-        let (fill, knob) = colors(&theme, self.cached_on, state);
+        let on = self.cached_on;
+        let t = self.knob.toward(
+            cx,
+            u32::from(on),
+            f64::from(u8::from(on)),
+            theme.motion.slide,
+        );
+        // The track under the pointer is stronger while the switch is off.
+        let idle = state - NodeFlags::HOVERED;
+        let hover = self.hover.highlight(cx, state.contains(NodeFlags::HOVERED));
+        let off = crate::chrome::mix(
+            colors(&theme, false, idle).0,
+            colors(&theme, false, idle | NodeFlags::HOVERED).0,
+            hover,
+        );
+        let lit = colors(&theme, true, state);
+        let fill = crate::chrome::mix(off, lit.0, t);
+        let knob = crate::chrome::mix(colors(&theme, false, idle).1, lit.1, t);
         cx.fill_rounded_rect(RoundedRect::from_rect(track, radius), fill);
         if self.invalid.get() && !state.contains(NodeFlags::DISABLED) {
             cx.stroke_rounded_rect(
@@ -204,7 +210,6 @@ impl Widget for ToggleSwitchWidget {
 
         let inset = size.height / 6.0;
         let knob_d = size.height - inset * 2.0;
-        let t = self.knob_anim.value().clamp(0.0, 1.0);
         let knob_x = track.x0 + radius + (size.width - size.height) * t;
         cx.fill_circle(Point::new(knob_x, center.y), knob_d * 0.5, knob);
 
@@ -256,11 +261,6 @@ impl Widget for ToggleSwitchWidget {
             }
             _ => Propagation::Continue,
         }
-    }
-
-    fn tick(&mut self, now: std::time::Duration) -> (bool, bool) {
-        let changed = self.knob_anim.tick(now);
-        (changed, self.knob_anim.is_active())
     }
 
     #[cfg(feature = "a11y")]

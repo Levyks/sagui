@@ -793,6 +793,9 @@ pub(crate) struct SingleLineEditor {
     /// Shown instead of every character.
     pub mask: Option<char>,
     pub read_only: bool,
+    /// Paints a `read_only` editor like any other: it only refuses typing,
+    /// and its value is still chosen another way.
+    pub plain: bool,
     /// Width kept free at the edges for what surrounds the text.
     pub left_reserve: f64,
     pub right_reserve: f64,
@@ -818,6 +821,7 @@ impl SingleLineEditor {
             padding,
             mask: None,
             read_only: false,
+            plain: false,
             left_reserve: 0.0,
             right_reserve: 0.0,
             invalid: None,
@@ -946,7 +950,8 @@ impl SingleLineEditor {
             refocus.just_left.set(false);
         }
         let invalid = self.invalid.as_ref().is_some_and(|i| i.get());
-        crate::chrome::field_with(cx, bounds, state, invalid, self.read_only, |_| {});
+        let quiet = self.read_only && !self.plain;
+        crate::chrome::field_with(cx, bounds, state, invalid, quiet, |_| {});
         self.paint_text(cx, bounds, state, placeholder);
     }
 
