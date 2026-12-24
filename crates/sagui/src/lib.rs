@@ -182,6 +182,9 @@ pub mod prelude {
         tree_view, uniform_grid, viewbox, vseparator, vsplitter, vsplitter_lengths, vstack,
         window_drag_area, wrap_panel,
     };
+    pub use sagui_widgets::{
+        CellEditor, Column, Table, TableSelection, TableState, table, table_state,
+    };
     pub use sagui_widgets::{CheckBehavior, CheckSet, CheckState, Tree, TreeLoad, TreeRow, tree};
     pub use sagui_widgets::{Dialog, dialog};
     pub use sagui_widgets::{DialogButtons, dialog_buttons};
@@ -195,7 +198,7 @@ pub mod prelude {
     pub use sagui_widgets::{IntoSource, Query, Remote, Reply, Sort, remote};
     pub use sagui_widgets::{List, list};
     pub use sagui_widgets::{ScrollHandle, scroll_handle};
-    pub use sagui_widgets::{Select, Table, select, table};
+    pub use sagui_widgets::{Select, select};
     pub use sagui_widgets::{Skeleton, skeleton, skeleton_text};
     pub use sagui_widgets::{ToastId, ToastRef, Toasts, toasts};
     pub use sagui_widgets::{VirtualGrid, VirtualList, virtual_grid, virtual_list};
