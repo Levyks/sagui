@@ -966,7 +966,7 @@ pub struct UiTree {
     viewport: Size,
     /// The app's own theme mode, while the inspector shows another.
     #[cfg(feature = "inspect")]
-    own_mode: Option<Option<ReactiveProp<ThemeMode>>>,
+    own_mode: Option<(Option<ReactiveProp<ThemeMode>>, Option<bool>)>,
     /// See [`UiTree::event_used`].
     event_used: bool,
     signal_subs: FxHashMap<SignalId, SmallVec<[SignalSubscriber; 4]>>,

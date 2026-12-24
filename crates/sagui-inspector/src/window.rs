@@ -2,10 +2,13 @@
 
 use crate::session::Pick;
 use crate::watch::{self, News, Wish};
-use sagui::core::host::ui_dispatcher;
+use sagui::core::host::{system_dark, ui_dispatcher};
 use sagui::core::render::PaintCx;
+use sagui::core::style::{FontFamily, FontSpec, FontWeight};
 use sagui::icons;
 use sagui::prelude::*;
+use sagui::widgets::syntax::{TokenKind, token_color};
+use sagui::widgets::{Run, hstack, markup_text_block};
 use sagui_inspect::protocol::{Details, Item, Performance, Problem, Status};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -26,20 +29,146 @@ fn nest(items: &[Item]) -> Vec<Node> {
         let mut out = Vec::new();
         while let Some(item) = items.get(*at).filter(|i| i.depth >= depth) {
             *at += 1;
-            let name = if item.name.is_empty() {
-                String::new()
-            } else {
-                format!(" {:?}", item.name)
-            };
+            // All that the row shows and that does not change all the time, so that the
+            // search finds it.
+            let mut label = item.kind.clone();
+            if !item.name.is_empty() {
+                label += &format!(" {:?}", item.name);
+            }
+            label += &format!(" {}", item.id);
+            if let Some(source) = &item.source {
+                label += &format!(" {}", file_of(source));
+            }
             out.push(Node {
                 id: item.id.clone(),
-                label: format!("{}{name}", item.kind),
+                label,
                 children: take(items, at, item.depth + 1),
             });
         }
         out
     }
     take(items, &mut 0, 0)
+}
+
+/// The last part of a path.
+fn file_of(source: &str) -> &str {
+    source.rsplit(['/', '\\']).next().unwrap_or(source)
+}
+
+/// Small and tight, since a developer reads much at once and has a mouse.
+fn dense() -> Theme {
+    Theme::sagui()
+        .density(Density::Compact)
+        .radius(3.0)
+        .configure(|t| {
+            t.metrics.control_height = 22.0;
+            t.metrics.row_height = 19.0;
+            t.metrics.icon_size = 12.0;
+            t.metrics.check_size = 13.0;
+            t.metrics.gap_label = 4.0;
+            t.button.height = 22.0;
+            t.button.padding_x = 7.0;
+            t.button.padding_y = 2.0;
+            t.input.height = 22.0;
+            t.input.padding_x = 6.0;
+            t.input.padding_y = 2.0;
+            t.check.size = 13.0;
+            t.check.gap = 3.0;
+            t.container.radius = 0.0;
+            t.row.height = 19.0;
+            t.row.radius = 0.0;
+            t.row.padding_x = 4.0;
+            t.floating.padding = 2.0;
+            t.floating.row_height = 22.0;
+            for style in [
+                &mut t.typography.body,
+                &mut t.typography.label,
+                &mut t.typography.code,
+            ] {
+                style.size = 12.0;
+                style.line_height = 16.0;
+            }
+            t.typography.heading.size = 12.0;
+            t.typography.heading.line_height = 16.0;
+            t.typography.caption.size = 11.0;
+            t.typography.caption.line_height = 14.0;
+        })
+}
+
+const MONO: f64 = 12.0;
+
+/// Colours as in an editor, for the light or dark window.
+#[derive(Clone, Copy)]
+struct Ink(Memo<bool>);
+
+impl Ink {
+    fn theme(self) -> Theme {
+        if self.0.get() {
+            dense().dark()
+        } else {
+            dense().light()
+        }
+    }
+
+    fn of(self, kind: TokenKind) -> Color {
+        token_color(kind, &self.theme())
+    }
+
+    fn run(self, kind: TokenKind, text: impl Into<String>) -> Run {
+        Run::new(text).monospace().color(self.of(kind))
+    }
+
+    fn muted(self, text: impl Into<String>) -> Run {
+        Run::new(text).monospace().color(self.theme().colors.muted)
+    }
+
+    fn runs(self, words: Vec<(Option<TokenKind>, String)>) -> Vec<Run> {
+        words
+            .into_iter()
+            .map(|(kind, word)| match kind {
+                Some(kind) => self.run(kind, word),
+                None => self.muted(word),
+            })
+            .collect()
+    }
+}
+
+/// A widget as one line of code, `input "Name" = "Ada"`, with a colour for each part.
+fn words(item: &Item) -> Vec<(Option<TokenKind>, String)> {
+    let mut words = vec![(Some(TokenKind::Tag), item.kind.clone())];
+    if !item.name.is_empty() {
+        words.push((Some(TokenKind::StringLit), format!(" {:?}", item.name)));
+    }
+    if let Some(value) = &item.value {
+        words.push((None, " =".into()));
+        words.push((Some(TokenKind::AttrValue), format!(" {value:?}")));
+    }
+    words
+}
+
+/// The same with size, id and states. What does not fit in the row is cut, and shown in
+/// full beside the tree.
+fn line(ink: Ink, item: &Item) -> impl View + use<> {
+    let [x0, y0, x1, y1] = item.bounds;
+    let mut words = words(item);
+    words.push((
+        None,
+        format!("  {:.0}x{:.0} {} ", x1 - x0, y1 - y0, item.id),
+    ));
+    for state in &item.state {
+        words.push((Some(TokenKind::AttrName), format!(" {state}")));
+    }
+    let labels: Vec<AnyView> = words
+        .into_iter()
+        .map(|(kind, word)| {
+            label(word)
+                .monospace()
+                .font_size(MONO)
+                .color(move || kind.map_or_else(|| ink.theme().colors.muted, |k| ink.of(k)))
+                .boxed()
+        })
+        .collect();
+    hstack(labels).clip_to_bounds(true)
 }
 
 /// What the window shows, and the way to the thread that watches the application.
@@ -49,6 +178,11 @@ struct State {
     trouble: RwSignal<Option<String>>,
     dir: RwSignal<String>,
     nodes: RwSignal<Vec<Node>>,
+    /// The same widgets by id, with what changes often.
+    items: RwSignal<HashMap<String, Item>>,
+    /// Headings that are folded.
+    folded: RwSignal<HashSet<String>>,
+    ink: Ink,
     details: RwSignal<Option<Details>>,
     problems: RwSignal<Vec<Problem>>,
     performance: RwSignal<Performance>,
@@ -80,6 +214,9 @@ impl State {
             trouble: signal(None),
             dir: signal(String::new()),
             nodes: signal(Vec::new()),
+            items: signal(HashMap::new()),
+            folded: signal(HashSet::new()),
+            ink: Ink(system_dark()),
             details: signal(None),
             problems: signal(Vec::new()),
             performance: signal(Performance::default()),
@@ -154,6 +291,8 @@ impl State {
 
     fn show_items(&self, items: &[Item]) {
         let first = self.nodes.with_untracked(Vec::is_empty);
+        self.items
+            .set_if_changed(items.iter().map(|i| (i.id.clone(), i.clone())).collect());
         self.nodes.set_if_changed(nest(items));
         // Rows of long lists stay closed.
         let mut inside: HashMap<usize, (String, usize)> = HashMap::new();
@@ -196,6 +335,7 @@ impl State {
 pub fn open(pick: Pick) {
     App::new()
         .title("sagui inspector")
+        .theme(dense())
         .size(1000, 680)
         .run(move || view(pick));
 }
@@ -280,7 +420,7 @@ fn top(state: State) -> impl View {
         } else {
             "Pick".to_owned()
         })
-        .icon(icons::SEARCH)
+        .tooltip("Then click a widget in the app")
         .on_click({
             let state = state.clone();
             move || state.wish(Wish::Pick(!picking.with_untracked(|p| *p)))
@@ -300,6 +440,16 @@ fn top(state: State) -> impl View {
             badge(move || count.with(|p| p.len().to_string())).tone(BadgeTone::Danger)
         ),
         spacer(),
+        button("Show app")
+            .quiet()
+            .enabled({
+                let status = state.status;
+                move || status.with(Option::is_some)
+            })
+            .on_click({
+                let state = state.clone();
+                move || state.wish(Wish::Raise)
+            }),
         checkbox("Outline in app", outline).on_change({
             let state = state.clone();
             move |on| state.wish(Wish::Outline(on))
@@ -310,11 +460,11 @@ fn top(state: State) -> impl View {
                 move || Some(theme.get()),
                 move |t| theme.set(t.unwrap_or("App's own"))
             ))
-            .width(130),
+            .width(96),
     ]
-    .gap(10)
+    .gap(6)
     .align(Alignment::Center)
-    .padding(Insets::new(12.0, 8.0, 12.0, 8.0))
+    .padding(Insets::new(4.0, 3.0, 4.0, 3.0))
     .fill_width()
 }
 
@@ -374,38 +524,22 @@ fn bottom(state: State) -> impl View {
                     .boxed()
             }
         }),
-        button("Show app")
-            .quiet()
-            .enabled(move || count.get() > 0)
-            .on_click(move || state.wish(Wish::Raise)),
     ]
-    .gap(10)
+    .gap(6)
     .align(Alignment::Center)
-    .padding(Insets::new(12.0, 2.0, 12.0, 2.0))
+    .padding(Insets::new(6.0, 1.0, 6.0, 1.0))
     .fill_width()
 }
 
 /// In place of the page while there is no application.
 fn waiting(state: State) -> impl View {
     let trouble = state.trouble;
-    col![
-        spacer(),
-        card(
-            col![
-                text("Waiting for the application").heading(),
-                text(move || trouble.get().unwrap_or_default()).wrap(),
-                text("This window connects by itself once it runs.")
-                    .muted()
-                    .wrap(),
-            ]
-            .gap(8),
+    empty_state("Waiting for the application").description(move || {
+        format!(
+            "{} This window connects by itself once it runs.",
+            trouble.get().unwrap_or_default()
         )
-        .padding(20)
-        .max_width(460.0),
-        spacer(),
-    ]
-    .align(Alignment::Center)
-    .fill_width()
+    })
 }
 
 fn widgets(state: State) -> impl View {
@@ -426,23 +560,25 @@ fn widgets(state: State) -> impl View {
             chosen.set_if_changed(Some(id));
         }
     });
+    let (items, ink) = (state.items, state.ink);
     let left = col![
         row![
             text_input(query)
                 .accessible_label("Search widgets")
-                .placeholder("Search widgets")
-                .icon(icons::SEARCH)
+                .placeholder("Search by name, kind, id or file")
                 .flex(1),
             checkbox("All", full)
-                .tooltip("Also layout containers")
+                .tooltip("Also what widgets are made of")
                 .on_change({
                     let state = state.clone();
                     move |on| state.wish(Wish::Full(on))
                 }),
         ]
-        .gap(10)
+        .gap(8)
         .align(Alignment::Center)
+        .padding(Insets::new(4.0, 3.0, 6.0, 3.0))
         .fill_width(),
+        separator(),
         tree(state.nodes, |n: &Node| n.id.clone())
             .children(|n| &n.children)
             .label(|n| &n.label)
@@ -450,20 +586,74 @@ fn widgets(state: State) -> impl View {
             .expanded(state.expanded)
             .filter_text(query)
             .scroll_handle(state.scroll)
-            .trailing(move |row| {
+            .row(move |row| {
                 let key = row.key;
-                show(
-                    move || bad.with(|b| b.contains(&key)),
-                    icon(icons::TRIANGLE_ALERT).accessible_label("Has a problem"),
-                )
+                let item = memo(move || items.with(|items| items.get(&key).cloned()));
+                switch(item, move |item| match item {
+                    Some(item) => line(ink, item).boxed(),
+                    None => spacer().boxed(),
+                })
+            })
+            .trailing(move |row| {
+                let (key, id) = (row.key.clone(), row.key);
+                row![
+                    show(
+                        move || bad.with(|b| b.contains(&key)),
+                        icon(icons::TRIANGLE_ALERT).accessible_label("Has a problem"),
+                    ),
+                    label(move || items.with(|items| {
+                        items
+                            .get(&id)
+                            .and_then(|i| i.source.as_deref())
+                            .map_or(String::new(), |s| file_of(s).to_owned())
+                    }))
+                    .monospace()
+                    .font_size(MONO)
+                    .muted(),
+                ]
+                .gap(4)
+                .padding(Insets::new(8.0, 0.0, 0.0, 0.0))
+                .align(Alignment::Center)
             })
             .empty(|| text("No widgets").muted())
             .accessible_label("Widgets")
             .flex(1),
-    ]
-    .gap(8)
-    .padding(12);
-    hsplitter(signal(0.5), left, side(state))
+        separator(),
+        path(&state),
+    ];
+    hsplitter(signal(0.6), left, side(state))
+}
+
+/// From the window down to the selected widget. Each part selects.
+fn path(state: &State) -> impl View + use<> {
+    let (details, selected, ink) = (state.details, state.selected, state.ink);
+    markup_text_block(move || {
+        details.with(|d| {
+            let Some(d) = d else {
+                return vec![ink.muted("Nothing selected")];
+            };
+            let mut runs = Vec::new();
+            let last = d.path.len().saturating_sub(1);
+            for (i, (id, name)) in d.path.iter().enumerate() {
+                if i > 0 {
+                    runs.push(ink.muted(" > "));
+                }
+                if i == last {
+                    runs.push(ink.run(TokenKind::Tag, name.clone()).bold());
+                } else {
+                    let id = id.clone();
+                    runs.push(
+                        ink.run(TokenKind::Tag, name.clone())
+                            .link(move |_| selected.set(Some(id.clone()))),
+                    );
+                }
+            }
+            runs
+        })
+    })
+    .font_size(MONO - 1.0)
+    .padding(Insets::new(6.0, 3.0, 6.0, 3.0))
+    .fill_width()
 }
 
 /// Everything about the selected widget.
@@ -472,13 +662,13 @@ fn side(state: State) -> impl View {
     switch(details, move |d| match d {
         Some(d) => facts(&state, d).boxed(),
         None => empty_state("No widget selected")
-            .icon(icons::SEARCH)
             .description("Choose one in the tree, or press Pick and click it in the app.")
             .boxed(),
     })
 }
 
 fn facts(state: &State, d: &Details) -> impl View + use<> {
+    let ink = state.ink;
     let place = d.item.source.clone();
     let mention = {
         let at = place
@@ -486,102 +676,200 @@ fn facts(state: &State, d: &Details) -> impl View + use<> {
             .map_or(String::new(), |s| format!(" made at {s}"));
         format!("the {} ({}){at}", d.item.line(), d.item.id)
     };
-    let heading = if d.item.name.is_empty() {
-        d.item.kind.clone()
-    } else {
-        format!("{} {:?}", d.item.kind, d.item.name)
-    };
     let file = place
         .as_ref()
         .map(|s| absolute(&state.dir.get_untracked(), s));
-    let sections = d
-        .sections
-        .iter()
-        .map(|(title, facts)| {
-            let rows: Vec<AnyView> = facts
+    let mut parts: Vec<AnyView> = Vec::new();
+    if !d.problems.is_empty() {
+        let found = d.problems.iter().map(|p| finding(ink, p).boxed()).collect();
+        parts.push(fold(state, "Problems", many(found).gap(4)).boxed());
+    }
+    for (title, facts) in &d.sections {
+        let mut rows: Vec<AnyView> = Vec::new();
+        if title == "Layout" {
+            rows.push(boxes(ink, d).boxed());
+        }
+        rows.extend(
+            facts
                 .iter()
-                .map(|(name, value)| fact(name, value).boxed())
-                .collect();
-            col![text(title.clone()).heading(), many(rows).gap(4)]
-                .gap(6)
-                .boxed()
+                .map(|(name, value)| fact(ink, name, value).boxed()),
+        );
+        parts.push(fold(state, title, many(rows)).boxed());
+    }
+    let head = {
+        let mut item = d.item.clone();
+        // Said in full below.
+        item.value = None;
+        let id = item.id.clone();
+        markup_text_block(move || {
+            let mut runs = ink.runs(words(&item));
+            runs.push(ink.muted(format!(" {id}")));
+            runs
         })
-        .collect::<Vec<_>>();
-    let problems = d
-        .problems
-        .iter()
-        .map(|p| finding(p).boxed())
-        .collect::<Vec<_>>();
-    let inside: Vec<AnyView> = d
-        .path
-        .iter()
-        .rev()
-        .skip(1)
-        .take(8)
-        .map(|(id, name)| {
-            let (id, selected) = (id.clone(), state.selected);
-            button(name.clone())
-                .link()
-                .on_click(move || selected.set(Some(id.clone())))
-                .boxed()
-        })
-        .collect();
-    scroll(
-        col![
-            text(heading).title().wrap(),
-            text(place.clone().unwrap_or_else(|| "made inside sagui".into()))
-                .muted()
-                .wrap()
-                .selectable(true),
-            wrap_panel((
-                button("Open source")
-                    .icon(icons::CODE)
-                    .enabled(file.is_some())
-                    .on_click(move || {
-                        if let Some(file) = &file {
-                            edit(file);
-                        }
-                    }),
-                button("Copy for AI")
-                    .icon(icons::COPY)
-                    .tooltip("Copies which widget this is, to paste into a request")
-                    .on_click_with(move |cx| cx.clipboard_set(&mention)),
-            ))
-            .spacing(8),
-            many(problems).gap(8),
-            many(sections).gap(16),
-            text("Inside").heading(),
-            many(inside).gap(2),
+        .font_size(MONO)
+    };
+    col![
+        row![
+            head.flex(1),
+            icon_button(icons::COPY, "Copy for AI")
+                .quiet()
+                .tooltip("Copies which widget this is, to paste into a request")
+                .on_click_with(move |cx| cx.clipboard_set(&mention)),
         ]
-        .gap(12)
-        .padding(16),
-    )
+        .align(Alignment::Center)
+        .padding(Insets::new(8.0, 2.0, 4.0, 0.0))
+        .fill_width(),
+        button(place.unwrap_or_else(|| "made inside sagui".into()))
+            .link()
+            .tooltip("Open source")
+            .enabled(file.is_some())
+            .padding(Insets::new(8.0, 0.0, 8.0, 0.0))
+            .on_click(move || {
+                if let Some(file) = &file {
+                    edit(file);
+                }
+            }),
+        separator(),
+        scroll(many(parts)).flex(1),
+    ]
 }
 
 fn many(views: Vec<AnyView>) -> sagui::widgets::StackPanel<Vec<AnyView>> {
     sagui::widgets::vstack(views)
 }
 
-fn fact(name: &str, value: &str) -> impl View + use<> {
-    row![
-        text(name.to_owned()).muted().width(110),
-        text(value.to_owned()).wrap().selectable(true).flex(1),
+/// A heading that hides what is below it, for this and every other widget.
+fn fold(
+    state: &State,
+    title: &str,
+    content: sagui::widgets::StackPanel<Vec<AnyView>>,
+) -> impl View + use<> {
+    let (folded, key, title) = (state.folded, title.to_owned(), title.to_owned());
+    let open = {
+        let key = key.clone();
+        memo(move || folded.with(|f| !f.contains(&key)))
+    };
+    col![
+        row![switch(open, move |open| {
+            let key = key.clone();
+            button(title.clone())
+                .quiet()
+                .icon(if *open {
+                    icons::CHEVRON_DOWN
+                } else {
+                    icons::CHEVRON_RIGHT
+                })
+                .padding(Insets::new(4.0, 1.0, 6.0, 1.0))
+                .on_click(move || {
+                    folded.update(|f| {
+                        if !f.remove(&key) {
+                            f.insert(key.clone());
+                        }
+                    });
+                })
+        })],
+        show(open, content.padding(Insets::new(8.0, 0.0, 8.0, 4.0))),
+        separator(),
     ]
-    .gap(8)
     .fill_width()
 }
 
-fn finding(p: &Problem) -> impl View + use<> {
+/// The widget and its content, drawn as boxes with their sizes.
+fn boxes(ink: Ink, d: &Details) -> impl View + use<> {
+    let size = {
+        let [x0, y0, x1, y1] = d.item.bounds;
+        (x1 - x0, y1 - y0)
+    };
+    // "10 left, 30 top, 394 right, 8 bottom"
+    let around: Vec<f64> = d
+        .sections
+        .iter()
+        .flat_map(|(_, facts)| facts)
+        .find(|(name, _)| name == "around content")
+        .map(|(_, value)| {
+            value
+                .split(", ")
+                .filter_map(|part| part.split(' ').next()?.parse().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    custom_paint(240.0, 92.0, move |cx: &mut PaintCx<'_>, area: Rect| {
+        let theme = *cx.theme();
+        let font = FontSpec::new(FontFamily::Monospace, FontWeight::Normal);
+        let say = |cx: &mut PaintCx<'_>, text: String, at: Point| {
+            // Every character of the font is as wide.
+            let wide = text.chars().count() as f64 * 11.0 * 0.55;
+            cx.draw_text_styled(
+                text,
+                Point::new(at.x - wide / 2.0, at.y - 7.0),
+                11.0,
+                font.clone(),
+                theme.colors.text,
+            );
+        };
+        let outer = Rect::new(area.x0 + 0.5, area.y0 + 4.5, area.x0 + 239.5, area.y1 - 4.5);
+        let line = ink.of(TokenKind::Tag);
+        cx.fill_rect(outer, line.with_alpha(28));
+        cx.stroke_rect(outer, line, 1.0);
+        let what = format!("{:.0} x {:.0}", size.0, size.1);
+        let [left, top, right, bottom] = around[..] else {
+            say(cx, what, outer.center());
+            return;
+        };
+        let inner = Rect::new(
+            outer.x0 + 44.0,
+            outer.y0 + 20.0,
+            outer.x1 - 44.0,
+            outer.y1 - 20.0,
+        );
+        let content = ink.of(TokenKind::StringLit);
+        cx.fill_rect(inner, content.with_alpha(28));
+        cx.stroke_rect(inner, content, 1.0);
+        let middle = inner.center();
+        say(cx, what, middle);
+        say(cx, format!("{left}"), Point::new(outer.x0 + 22.0, middle.y));
+        say(
+            cx,
+            format!("{right}"),
+            Point::new(outer.x1 - 22.0, middle.y),
+        );
+        say(cx, format!("{top}"), Point::new(middle.x, outer.y0 + 10.0));
+        say(
+            cx,
+            format!("{bottom}"),
+            Point::new(middle.x, outer.y1 - 10.0),
+        );
+    })
+    .accessible_label("Size of the widget and room around its content")
+}
+
+fn fact(ink: Ink, name: &str, value: &str) -> impl View + use<> {
     row![
-        icon(icons::TRIANGLE_ALERT).accessible_label("Problem"),
-        col![
-            text(format!("{} {}", p.widget, p.what)).wrap(),
-            text(p.fix.clone()).muted().wrap(),
-        ]
-        .gap(2)
-        .flex(1),
+        text(format!("{name}:"))
+            .monospace()
+            .font_size(MONO)
+            .color(move || ink.of(TokenKind::AttrName)),
+        text(value.to_owned())
+            .monospace()
+            .font_size(MONO)
+            .wrap()
+            .selectable(true)
+            .flex(1),
     ]
-    .gap(10)
+    .gap(7)
+    .fill_width()
+}
+
+fn finding(ink: Ink, p: &Problem) -> impl View + use<> {
+    let (widget, what, fix) = (p.widget.clone(), p.what.clone(), p.fix.clone());
+    col![
+        text(format!("{widget} {what}"))
+            .font_size(MONO)
+            .color(move || ink.theme().colors.danger)
+            .selectable(true)
+            .wrap(),
+        text(fix).font_size(MONO).muted().wrap(),
+    ]
     .fill_width()
 }
 
@@ -605,13 +893,11 @@ fn problems(state: State) -> impl View {
         col![
             table(all, move |p: &Problem| key(p))
                 .columns([
-                    Column::computed("Problem", |p: &Problem| format!("{} {}", p.widget, p.what))
-                        .wrap()
-                        .flex(3),
+                    Column::text("Kind", |p: &Problem| p.kind.as_str()).width(80.0),
+                    Column::text("Widget", |p: &Problem| p.widget.as_str()).flex(3),
+                    Column::text("What", |p: &Problem| p.what.as_str()).flex(4),
                     Column::computed("Source", |p: &Problem| {
-                        // The folder is in the details beside it.
-                        let source = p.source.as_deref().unwrap_or("");
-                        source.rsplit('/').next().unwrap_or(source).to_owned()
+                        file_of(p.source.as_deref().unwrap_or("")).to_owned()
                     })
                     .flex(2),
                 ])
@@ -625,8 +911,7 @@ fn problems(state: State) -> impl View {
                 })
                 .accessible_label("Problems")
                 .flex(1),
-        ]
-        .padding(12),
+        ],
         side(state),
     )
 }
@@ -635,8 +920,8 @@ fn performance(state: State) -> impl View {
     let (p, history) = (state.performance, state.history);
     let line = move |name: &'static str, value: fn(&Performance) -> String| {
         row![
-            text(name).muted().width(150),
-            text(move || p.with(value)).flex(1)
+            text(name).monospace().muted().width(130),
+            text(move || p.with(value)).monospace().flex(1)
         ]
         .gap(8)
         .fill_width()
@@ -655,7 +940,7 @@ fn performance(state: State) -> impl View {
             line("Widgets", |p| p.widgets.to_string()),
             line("Drawing commands", |p| format!("{}, {} of them text", p.commands, p.texts)),
             text("Time of recent frames").heading(),
-            custom_paint(480.0, 80.0, move |cx: &mut PaintCx<'_>, area: Rect| {
+            custom_paint(600.0, 120.0, move |cx: &mut PaintCx<'_>, area: Rect| {
                 let theme = *cx.theme();
                 history.with(|h| {
                     let top = h.iter().copied().fold(16.7, f64::max);
@@ -669,8 +954,8 @@ fn performance(state: State) -> impl View {
             }),
             text("Red is over 16.7 ms, too slow for 60 frames a second. A debug build is much slower than a release.").muted().wrap(),
         ]
-        .gap(8)
-        .padding(20),
+        .gap(2)
+        .padding(8),
     )
 }
 

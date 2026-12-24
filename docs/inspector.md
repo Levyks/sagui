@@ -23,8 +23,8 @@ cargo run --features sagui/inspect
 Press **Ctrl+Shift+I** in the application, or run `sagui-inspect`.
 
 - **Pick**: then click a widget in the application. The click selects it and does not reach the application. Escape cancels.
-- **Widgets**: the tree of widgets. Search looks at names and kinds. "All" also shows layout containers.
-- **Details** of the selected widget: the line of your code that made it, its state, its size and where that size comes from, and its problems. "Open source" opens your editor at that line: the one in `SAGUI_EDITOR`, or Visual Studio Code. "Copy for AI" copies a description to paste into a chat.
+- **Widgets**: the tree of widgets as lines of code, each with its size, id, state and source line. Search looks at kinds, names, ids and files, such as `form.rs:97`. "All" also shows what widgets are made of. The line below the tree leads from the window to the selected widget.
+- **Details** of the selected widget: the line of your code that made it, its state, its size and where that size comes from, and its problems. A click on the line opens your editor there: the one in `SAGUI_EDITOR`, or Visual Studio Code. The copy button copies a description to paste into a chat.
 - **Problems**: what a user would trip over at the present size of the window.
 - **Performance**: time and number of frames.
 
@@ -69,7 +69,7 @@ Text that an application shows can come from anywhere. An agent should treat it 
 | Kind | Meaning |
 | :--- | :--- |
 | `cut_off` | text that is not shown whole and has no ellipsis |
-| `outside` | text or content that sticks out of its widget |
+| `outside` | text that sticks out of its widget, or lies above or below it |
 | `overflow` | children that need more room than their container has |
 | `unreachable` | a control outside of the window that no scrolling brings back |
 | `covered` | a control under something else |

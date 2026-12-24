@@ -167,6 +167,19 @@ impl Look<'_> {
                 "The widget is narrower than its text: look at why with `show`.",
             ));
         }
+        // A line of its own above or below, where it covers something else. Less can be
+        // the room around the letters.
+        let out = (run.bounds.y1 - own.y1).max(own.y0 - run.bounds.y0);
+        if out > run.bounds.height() / 2.0 && own.height() > 0.0 {
+            return Some(self.problem(
+                "outside",
+                run.owner,
+                says,
+                run.bounds,
+                format!("is drawn {out:.0} px above or below its widget"),
+                "The widget has no room for all lines of its text: give it more height.",
+            ));
+        }
         None
     }
 
@@ -177,6 +190,12 @@ impl Look<'_> {
             || run.text.trim().is_empty()
             || run.color.a < 255
             || self.off(run.owner)
+            // A row or item that its widget draws itself.
+            || self.nodes.iter().any(|n| {
+                n.owner == run.owner
+                    && n.node.is_disabled()
+                    && n.bounds.contains(run.bounds.center())
+            })
         {
             return None;
         }

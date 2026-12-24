@@ -117,17 +117,20 @@ impl UiTree {
     }
 
     /// Shows the app in light or dark whatever it asks for, until called with `None`.
+    /// Views that look at the system see the same, or their own colours would not fit.
     pub fn try_dark(&mut self, dark: Option<bool>) {
         if let Some(dark) = dark {
             if self.own_mode.is_none() {
-                self.own_mode = Some(self.theme_mode.clone());
+                self.own_mode = Some((self.theme_mode.clone(), self.system_dark.get_untracked()));
             }
+            self.system_dark.set_if_changed(Some(dark));
             self.set_theme_mode(if dark {
                 ThemeMode::Dark
             } else {
                 ThemeMode::Light
             });
-        } else if let Some(own) = self.own_mode.take() {
+        } else if let Some((own, system)) = self.own_mode.take() {
+            self.system_dark.set_if_changed(system);
             self.theme_mode = own;
             self.compose_theme();
         }

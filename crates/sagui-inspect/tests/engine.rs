@@ -214,6 +214,21 @@ fn text_that_is_wider_than_its_widget_is_a_problem() {
 }
 
 #[test]
+fn text_with_more_lines_than_its_widget_has_room_for_is_a_problem() {
+    let ui = app(600., 400., || {
+        col![
+            text("A sentence that needs several lines here")
+                .wrap()
+                .width(100)
+                .frame_height(16),
+            text("Next"),
+        ]
+    });
+    let found = problems::all(&ui.tree, None);
+    assert!(kinds(&found).contains(&"outside"), "{found:#?}");
+}
+
+#[test]
 fn text_that_the_window_cuts_off_is_a_problem() {
     let ui = app(200., 400., || {
         col![text("A sentence that is far too long for so little room")]
@@ -250,6 +265,31 @@ fn ground(r: u8, g: u8, b: u8) -> Pixels {
         scale: 1.0,
         rgba: [r, g, b, 255].repeat(600 * 400),
     }
+}
+
+/// An application that picks its own colours by the system must not be shown in the wrong
+/// ones.
+#[test]
+fn the_tried_mode_is_what_the_system_says() {
+    let seen = signal(false);
+    let mut ui = app(300., 200., move || {
+        let dark = sagui::core::host::system_dark();
+        Effect::new(move || seen.set(dark.get()));
+        text("Hello")
+    });
+    // As an application does that did not choose a mode.
+    ui.tree.set_theme_mode(ThemeMode::System);
+    ui.tree.set_system_dark(Some(true));
+    settle(&mut ui.tree);
+    let own = ui.tree.theme().dark;
+    assert!(seen.get());
+    ui.tree.try_dark(Some(false));
+    settle(&mut ui.tree);
+    assert!(!seen.get() && !ui.tree.theme().dark);
+    ui.tree.try_dark(None);
+    settle(&mut ui.tree);
+    assert!(seen.get());
+    assert_eq!(ui.tree.theme().dark, own);
 }
 
 #[test]
