@@ -1291,15 +1291,18 @@ fn code_accessibility() {
     assert_eq!(described(&ui).as_deref(), Some("SQL only"));
     indents.set(true);
 
-    let ui = TestApp::builder()
-        .size(700, 400)
-        .theme(theme())
-        .locale(sagui::core::localization::packs::brazilian_portuguese())
-        .mount(|| code_box(signal(String::new())).accessible_label("Query"));
-    assert_eq!(
-        described(&ui).as_deref(),
-        Some("Pressione Escape e depois Tab para sair")
-    );
+    #[cfg(feature = "locale-pt-br")]
+    {
+        let ui = TestApp::builder()
+            .size(700, 400)
+            .theme(theme())
+            .locale(sagui::core::localization::packs::brazilian_portuguese())
+            .mount(|| code_box(signal(String::new())).accessible_label("Query"));
+        assert_eq!(
+            described(&ui).as_deref(),
+            Some("Pressione Escape e depois Tab para sair")
+        );
+    }
 }
 
 // forms
