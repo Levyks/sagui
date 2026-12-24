@@ -51,10 +51,26 @@ pub enum Message {
     RangeMinimum,
     /// Accessible name of the upper handle of a range slider.
     RangeMaximum,
+    /// The Control key as written in a shortcut.
+    KeyCtrl,
+    /// The Shift key as written in a shortcut.
+    KeyShift,
+    /// The Delete key as written in a shortcut.
+    KeyDelete,
+    /// The Insert key as written in a shortcut.
+    KeyInsert,
+    /// The Escape key as written in a shortcut.
+    KeyEscape,
+    /// The Page Up key as written in a shortcut.
+    KeyPageUp,
+    /// The Page Down key as written in a shortcut.
+    KeyPageDown,
+    /// Names the button that folds and unfolds a navigation pane.
+    ToggleNavigation,
 }
 
 impl Message {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 38] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -85,6 +101,14 @@ impl Message {
         Self::ClearText,
         Self::RangeMinimum,
         Self::RangeMaximum,
+        Self::KeyCtrl,
+        Self::KeyShift,
+        Self::KeyDelete,
+        Self::KeyInsert,
+        Self::KeyEscape,
+        Self::KeyPageUp,
+        Self::KeyPageDown,
+        Self::ToggleNavigation,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -109,6 +133,14 @@ impl Message {
             Self::ClearText => Some("Clear"),
             Self::RangeMinimum => Some("Minimum"),
             Self::RangeMaximum => Some("Maximum"),
+            Self::KeyCtrl => Some("Ctrl"),
+            Self::KeyShift => Some("Shift"),
+            Self::KeyDelete => Some("Del"),
+            Self::KeyInsert => Some("Ins"),
+            Self::KeyEscape => Some("Esc"),
+            Self::KeyPageUp => Some("PgUp"),
+            Self::KeyPageDown => Some("PgDn"),
+            Self::ToggleNavigation => Some("Toggle navigation"),
             _ => None,
         }
     }
@@ -368,6 +400,7 @@ pub mod packs {
                 (MoreItems, "More"),
                 (RangeMinimum, "Minimum"),
                 (RangeMaximum, "Maximum"),
+                (ToggleNavigation, "Toggle navigation"),
                 (PasswordShow, "Show"),
                 (PasswordHide, "Hide"),
                 (FileHome, "Home"),
@@ -440,6 +473,7 @@ pub mod packs {
                 (MoreItems, "Mais"),
                 (RangeMinimum, "Mínimo"),
                 (RangeMaximum, "Máximo"),
+                (ToggleNavigation, "Alternar navegação"),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Início"),
@@ -509,9 +543,14 @@ pub mod packs {
                 (SelectAll, "Seleccionar todo"),
                 (Required, "Este campo es obligatorio"),
                 (Close, "Cerrar"),
+                (KeyShift, "Mayús"),
+                (KeyDelete, "Supr"),
+                (KeyPageUp, "RePág"),
+                (KeyPageDown, "AvPág"),
                 (MoreItems, "Más"),
                 (RangeMinimum, "Mínimo"),
                 (RangeMaximum, "Máximo"),
+                (ToggleNavigation, "Mostrar u ocultar navegación"),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Inicio"),
@@ -573,6 +612,7 @@ pub mod packs {
                 (MoreItems, "更多"),
                 (RangeMinimum, "最小值"),
                 (RangeMaximum, "最大值"),
+                (ToggleNavigation, "切换导航"),
                 (PasswordShow, "显示"),
                 (PasswordHide, "隐藏"),
                 (FileHome, "主目录"),
@@ -641,9 +681,16 @@ pub mod packs {
                 (SelectAll, "Alles auswählen"),
                 (Required, "Dieses Feld ist erforderlich"),
                 (Close, "Schließen"),
+                (KeyCtrl, "Strg"),
+                (KeyShift, "Umschalt"),
+                (KeyDelete, "Entf"),
+                (KeyInsert, "Einfg"),
+                (KeyPageUp, "Bild auf"),
+                (KeyPageDown, "Bild ab"),
                 (MoreItems, "Mehr"),
                 (RangeMinimum, "Minimum"),
                 (RangeMaximum, "Maximum"),
+                (ToggleNavigation, "Navigation ein- oder ausblenden"),
                 (PasswordShow, "Anzeigen"),
                 (PasswordHide, "Ausblenden"),
                 (FileHome, "Persönlicher Ordner"),
@@ -712,9 +759,16 @@ pub mod packs {
                 (SelectAll, "Tout sélectionner"),
                 (Required, "Ce champ est obligatoire"),
                 (Close, "Fermer"),
+                (KeyShift, "Maj"),
+                (KeyDelete, "Suppr"),
+                (KeyInsert, "Inser"),
+                (KeyEscape, "Échap"),
+                (KeyPageUp, "Pg préc"),
+                (KeyPageDown, "Pg suiv"),
                 (MoreItems, "Plus"),
                 (RangeMinimum, "Minimum"),
                 (RangeMaximum, "Maximum"),
+                (ToggleNavigation, "Afficher ou masquer la navigation"),
                 (PasswordShow, "Afficher"),
                 (PasswordHide, "Masquer"),
                 (FileHome, "Dossier personnel"),
@@ -776,6 +830,7 @@ pub mod packs {
                 (MoreItems, "その他"),
                 (RangeMinimum, "最小値"),
                 (RangeMaximum, "最大値"),
+                (ToggleNavigation, "ナビゲーションの切り替え"),
                 (PasswordShow, "表示"),
                 (PasswordHide, "非表示"),
                 (FileHome, "ホーム"),

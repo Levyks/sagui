@@ -6,12 +6,14 @@ mod input;
 mod layout;
 mod overlay;
 mod paint;
+mod tooltip;
 pub use overlay::{
     Align, Anchor, CloseReason, Dismiss, ExternalPopupRequest, PopupBuilder, PopupFocus,
     PopupHandle, PopupOptions, PopupRequest, Side,
 };
 use overlay::{Interaction, Overlay};
 pub use paint::TextRun;
+pub use tooltip::{Tooltip, TooltipPlacement};
 pub mod props;
 
 #[cfg(feature = "a11y")]
@@ -681,7 +683,7 @@ pub struct UiTree {
     viewport: Size,
     signal_subs: FxHashMap<SignalId, SmallVec<[SignalSubscriber; 4]>>,
     hovered: Option<NodeId>,
-    tooltip_ink: Option<Rect>,
+    tooltips: tooltip::TooltipDriver,
     pressed: Option<NodeId>,
     focused: Option<NodeId>,
     /// Stack of `(scope_root, previous_focus)` for modal/toolbar focus scopes.
@@ -821,7 +823,7 @@ impl UiTree {
             viewport: Size::ZERO,
             signal_subs: FxHashMap::default(),
             hovered: None,
-            tooltip_ink: None,
+            tooltips: Default::default(),
             pressed: None,
             focused: None,
             focus_scopes: Vec::new(),
@@ -1452,6 +1454,7 @@ impl UiTree {
             self.set_focus(None);
         }
         self.close_orphaned_popups();
+        self.check_tooltip();
     }
 
     /// Re-evaluates any widget whose subscribed signals changed since this tree's last seen epoch.
@@ -1669,7 +1672,9 @@ impl UiTree {
         if !self.timers.is_idle() && reactive::current_epoch() > self.last_reactive_epoch {
             self.process_reactive_updates();
         }
-        self.timers.tick(now)
+        let next = self.timers.tick(now);
+        self.open_due_tooltip();
+        next
     }
 
     pub fn tick_animations(&mut self, now: web_time::Duration) -> bool {
