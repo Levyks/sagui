@@ -521,9 +521,7 @@ mod centred_page {
             col![
                 col![text("Settings").heading(), text_input(name).label("Name")]
                     .gap(12)
-                    .fill_width()
-                    .max_width(560.)
-                    .h_align(Alignment::Center)
+                    .centered(560.)
             ]
             .padding(16),
         )

@@ -1,7 +1,7 @@
 use crate::chrome;
 use crate::drag::{DropEdge, drop_edge, paint_drop_mark};
 use crate::label::{IntoTextSource, TextSource};
-use crate::menu::{IntoItemIcon, ItemIcon, MenuItem, popup_menu};
+use crate::menu::{Entries, IntoItemIcon, ItemIcon, MenuItem, popup_menu};
 use crate::reorder::{MoveWords, Reorder, landed, order, step};
 use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::event::{
@@ -15,6 +15,7 @@ use sagui_core::render::PaintCx;
 use sagui_core::style::Theme;
 use sagui_core::tree::{Cx, DragSource, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
+use std::{cell::RefCell, rc::Rc};
 
 mod link;
 pub use link::{TabDrag, TabLink, TabMove, tab_link};
@@ -279,7 +280,8 @@ impl<K: 'static> TabControl<K> {
 
     /// Shows a cross on each tab. The cross, Delete on the selected tab and a click
     /// with the middle button anywhere on a header ask [`on_close`](Self::on_close)
-    /// to close it.
+    /// to close it. In the menu of the tabs that do not fit, the cross, Delete on the
+    /// highlighted entry and a middle click do the same.
     pub fn closable(mut self, closable: bool) -> Self {
         self.closable = closable;
         self
@@ -344,8 +346,13 @@ struct TabControlWidget {
     style: TabStyle,
     placement: TabPlacement,
     closable: bool,
-    on_close: Option<Box<dyn FnMut(usize)>>,
+    /// Shared with the menu of the tabs that do not fit.
+    on_close: Option<Close>,
+    /// The keys of the tabs as they are now, for an open menu to find its own.
+    menu_keys: Rc<RefCell<Vec<String>>>,
 }
+
+type Close = Rc<RefCell<Box<dyn FnMut(usize)>>>;
 
 impl<K> TabControl<K> {
     /// Space around the strip and the page, as on a stack. Default: none.
@@ -400,7 +407,8 @@ impl<K: 'static> View for TabControl<K> {
                     style: self.style,
                     placement: self.placement,
                     closable: self.closable,
-                    on_close: self.on_close,
+                    on_close: self.on_close.map(|f| Rc::new(RefCell::new(f))),
+                    menu_keys: Rc::default(),
                 },
                 SmallVec::new(),
             )
@@ -450,10 +458,10 @@ impl TabControlWidget {
         if !self.closable || !self.enabled.get(index).copied().unwrap_or(false) {
             return false;
         }
-        let Some(close) = self.on_close.as_mut() else {
+        let Some(close) = &self.on_close else {
             return false;
         };
-        close(index);
+        (close.borrow_mut())(index);
         cx.request_layout();
         true
     }
@@ -510,11 +518,20 @@ impl TabControlWidget {
     fn open_hidden(&mut self, cx: &mut Cx<'_>) {
         let Some(anchor) = self.more else { return };
         let inside = self.viewport.inflate(0.5, 0.5);
-        let items: Vec<MenuItem> = (0..self.headers.len())
+        let hidden: Vec<usize> = (0..self.headers.len())
             .filter(|&i| {
                 let full = self.full_rects[i];
                 !(inside.contains(full.origin()) && inside.contains(Point::new(full.x1, full.y1)))
             })
+            .collect();
+        self.note_keys();
+        let entries = Entries {
+            close: hidden.iter().map(|&i| self.closer(i)).collect(),
+            current: hidden.iter().position(|&i| i == self.cached_selected),
+            close_name: self.close_name.clone(),
+        };
+        let items: Vec<MenuItem> = hidden
+            .into_iter()
             .map(|i| {
                 let selected = self.selected.clone();
                 let item = MenuItem::action(self.headers[i].clone(), move |_| selected.set(i))
@@ -525,7 +542,30 @@ impl TabControlWidget {
                 }
             })
             .collect();
-        cx.popup(popup_menu(items)).anchor(anchor).open();
+        cx.popup(popup_menu(items).entries(entries))
+            .anchor(anchor)
+            .open();
+    }
+
+    fn note_keys(&self) {
+        *self.menu_keys.borrow_mut() = self.items.iter().map(|item| item.key.clone()).collect();
+    }
+
+    /// What closes the tab at `index` from the menu. It finds the tab by its key
+    /// then, as the application may have moved it while the menu was open.
+    fn closer(&self, index: usize) -> Option<Rc<dyn Fn()>> {
+        let close = self.on_close.clone()?;
+        if !self.closable || !self.enabled[index] {
+            return None;
+        }
+        let key = self.items[index].key.clone();
+        let keys = self.menu_keys.clone();
+        Some(Rc::new(move || {
+            let at = keys.borrow().iter().position(|k| *k == key);
+            if let Some(at) = at {
+                (close.borrow_mut())(at);
+            }
+        }))
     }
 
     fn paint_header(&self, cx: &mut PaintCx<'_>, i: usize, rect: Rect) {
@@ -669,6 +709,9 @@ impl Widget for TabControlWidget {
                 changed = true;
             }
             self.items = next_items;
+            if Rc::strong_count(&self.menu_keys) > 1 {
+                self.note_keys();
+            }
             self.headers.resize(self.items.len(), String::new());
             self.badges.resize(self.items.len(), String::new());
             self.enabled.resize(self.items.len(), true);
@@ -1037,7 +1080,9 @@ impl Widget for TabControlWidget {
         }
         match *event {
             Event::PointerWheel { pos, delta_y, .. }
-                if self.strip.contains(pos) && delta_y != 0. =>
+                if self.strip.contains(pos)
+                    && delta_y != 0.
+                    && event.scroll_delta(1.0).is_some() =>
             {
                 let range = if delta_y < 0. {
                     self.cached_selected + 1..self.headers.len()

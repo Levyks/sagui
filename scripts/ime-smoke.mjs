@@ -442,6 +442,34 @@ async function share(page, phone, {press, check, wait, origin, active, value}) {
         await page.key('Control+a');
         await check('an unused shortcut is left to the browser', [false, true],
             () => page.eval('window.keys.filter(e => e.isTrusted && e.key !== "Control").map(e => e.defaultPrevented)'));
+        // One the application does use stays with it, from the canvas and from a field.
+        for (const [where, at, count] of [['the canvas', BUTTON, 1], ['a field', NAME, 2]]) {
+            await press(at);
+            await page.eval('window.keys.length = 0');
+            await page.key('Control+k');
+            await check(`a shortcut the application uses, pressed on ${where}`, [count, [true]], async () => [
+                await value('found'),
+                await page.eval('window.keys.filter(e => e.isTrusted && e.key === "k").map(e => e.defaultPrevented)')]);
+        }
+
+        // Ctrl and the wheel, which is also a pinch on a touchpad, zooms the page.
+        await top();
+        await page.eval(`(() => { window.wheels = [];
+            addEventListener('wheel', e => window.wheels.push(e), true); })()`);
+        await page.hold('Control');
+        for (const at of [BLANK, NOTES]) await gesture(at, 120);
+        await wait(200);
+        await page.release('Control');
+        await check('a zoom the application has no use for is left to the browser', [false, false],
+            () => page.eval('window.wheels.filter(e => e.isTrusted).map(e => e.defaultPrevented)'));
+
+        // Firefox does zoom: take the steps back.
+        await page.hold('Control');
+        for (const at of [BLANK, NOTES]) await gesture(at, -120);
+        await wait(300);
+        await page.release('Control');
+        await check('and the reader can take it back', 500, () => page.eval('innerWidth'));
+        await top();
     }
 
     // A field below what shows of the page is brought up as it takes the keyboard,

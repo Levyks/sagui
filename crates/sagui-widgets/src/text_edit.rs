@@ -918,6 +918,7 @@ impl TextBuffer {
         if !policy.editable {
             return Outcome::Ignored;
         }
+        // handles every ImeEvent
         match event {
             ImeEvent::Enabled => Outcome::Ignored,
             ImeEvent::Commit(text) => self.insert_typed(text, policy),
@@ -954,6 +955,10 @@ impl TextBuffer {
                 } else {
                     Outcome::Ignored
                 }
+            }
+            _ => {
+                debug_assert!(false, "a new ImeEvent is not handled here");
+                Outcome::Ignored
             }
         }
     }

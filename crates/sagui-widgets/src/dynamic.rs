@@ -38,6 +38,7 @@ pub fn show<V: View>(cond: impl IntoReactive<bool>, child: V) -> Show<V> {
 struct ShowWidget {
     cond: ReactiveProp<bool>,
     cached: bool,
+    control: Option<(f64, f64)>,
 }
 
 impl<V: View> Show<V> {
@@ -55,6 +56,7 @@ impl<V: View> View for Show<V> {
                 ShowWidget {
                     cond: self.cond,
                     cached: true,
+                    control: None,
                 },
                 smallvec![child_id],
             )
@@ -91,10 +93,15 @@ impl Widget for ShowWidget {
         if !self.cached {
             return Size::ZERO;
         }
-        children
-            .first()
-            .map(|&c| cx.measure_child(c, constraints))
-            .unwrap_or(Size::ZERO)
+        let Some(&child) = children.first() else {
+            return Size::ZERO;
+        };
+        let size = cx.measure_child(child, constraints);
+        self.control = Some(cx.control_box(child, size));
+        size
+    }
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        self.control.unwrap_or((0.0, size.height))
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
@@ -137,6 +144,7 @@ pub fn either<A: View, B: View>(
 struct EitherWidget {
     cond: ReactiveProp<bool>,
     cached: bool,
+    control: Option<(f64, f64)>,
 }
 
 impl<A: View, B: View> Either<A, B> {
@@ -155,6 +163,7 @@ impl<A: View, B: View> View for Either<A, B> {
                 EitherWidget {
                     cond: self.cond,
                     cached: true,
+                    control: None,
                 },
                 smallvec![a, b],
             )
@@ -186,10 +195,15 @@ impl Widget for EitherWidget {
         constraints: BoxConstraints,
     ) -> Size {
         let idx = if self.cached { 0 } else { 1 };
-        children
-            .get(idx)
-            .map(|&c| cx.measure_child(c, constraints))
-            .unwrap_or(Size::ZERO)
+        let Some(&child) = children.get(idx) else {
+            return Size::ZERO;
+        };
+        let size = cx.measure_child(child, constraints);
+        self.control = Some(cx.control_box(child, size));
+        size
+    }
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        self.control.unwrap_or((0.0, size.height))
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
@@ -230,6 +244,7 @@ struct DynViewWidget<K, V> {
     builder: Box<dyn Fn(&K) -> V>,
     cached_key: Option<K>,
     needs_rebuild: bool,
+    control: Option<(f64, f64)>,
 }
 
 impl<K: PartialEq + 'static, V: View + 'static> DynView<K, V> {
@@ -248,6 +263,7 @@ impl<K: PartialEq + 'static, V: View + 'static> View for DynView<K, V> {
                     builder: self.builder,
                     cached_key: None,
                     needs_rebuild: true,
+                    control: None,
                 },
                 SmallVec::new(),
             )
@@ -290,10 +306,15 @@ impl<K: PartialEq + 'static, V: View + 'static> Widget for DynViewWidget<K, V> {
         children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        children
-            .first()
-            .map(|&c| cx.measure_child(c, constraints))
-            .unwrap_or(Size::ZERO)
+        let Some(&child) = children.first() else {
+            return Size::ZERO;
+        };
+        let size = cx.measure_child(child, constraints);
+        self.control = Some(cx.control_box(child, size));
+        size
+    }
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        self.control.unwrap_or((0.0, size.height))
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
