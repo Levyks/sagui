@@ -2,7 +2,7 @@
 
 mod shape;
 
-use crate::{GdiError, RectF, Rgba, SizeF};
+use crate::{GdiError, ITALIC, RectF, Rgba, SizeF};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -12,9 +12,9 @@ use windows_sys::Win32::Foundation::{HWND, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
     CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateRectRgn, DIB_RGB_COLORS, DT_LEFT,
-    DT_NOPREFIX, DT_SINGLELINE, DT_TOP, DeleteDC, DeleteObject, DrawTextW, FF_SWISS, FW_BOLD,
-    FW_SEMIBOLD, GdiFlush, GetDC, GetTextExtentPoint32W, GetTextFaceW, HBITMAP, HDC, HFONT,
-    HGDIOBJ, OUT_DEFAULT_PRECIS, RGBQUAD, ReleaseDC, SRCCOPY, SelectClipRgn, SelectObject,
+    DT_NOCLIP, DT_NOPREFIX, DT_SINGLELINE, DT_TOP, DeleteDC, DeleteObject, DrawTextW, FF_SWISS,
+    FW_BOLD, FW_SEMIBOLD, GdiFlush, GetDC, GetTextExtentPoint32W, GetTextFaceW, HBITMAP, HDC,
+    HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, RGBQUAD, ReleaseDC, SRCCOPY, SelectClipRgn, SelectObject,
     SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::Graphics::GdiPlus::{
@@ -58,7 +58,7 @@ fn ensure_gdiplus() -> Result<(), GdiError> {
 /// under their own family name ("Segoe UI Semibold"). So weight 600 selects that
 /// face when it is installed and otherwise asks for Bold.
 fn resolve_gdi_font(dc: HDC, family: &str, pixel_height: i32, weight: u16) -> HFONT {
-    if i32::from(weight) != FW_SEMIBOLD as i32 {
+    if i32::from(weight & !ITALIC) != FW_SEMIBOLD as i32 {
         return create_gdi_font(family, pixel_height, weight);
     }
     let name = if family.ends_with(" Semibold") {
@@ -80,7 +80,7 @@ fn resolve_gdi_font(dc: HDC, family: &str, pixel_height: i32, weight: u16) -> HF
         return font;
     }
     unsafe { DeleteObject(font) };
-    create_gdi_font(family, pixel_height, FW_BOLD as u16)
+    create_gdi_font(family, pixel_height, FW_BOLD as u16 | (weight & ITALIC))
 }
 
 fn create_gdi_font(family: &str, pixel_height: i32, weight: u16) -> HFONT {
@@ -94,8 +94,8 @@ fn create_gdi_font(family: &str, pixel_height: i32, weight: u16) -> HFONT {
             0,
             0,
             0,
-            i32::from(weight),
-            0,
+            i32::from(weight & !ITALIC),
+            u32::from(weight & ITALIC != 0),
             0,
             0,
             1, // DEFAULT_CHARSET
@@ -659,7 +659,8 @@ impl GdiCanvas {
 
     /// Draws crisp native ClearType text with an explicit font family and weight
     /// (a Win32 `lfWeight`: 400 normal, 600 semibold, 700 bold). A family without
-    /// an installed Semibold face draws 600 in Bold.
+    /// an installed Semibold face draws 600 in Bold. Add [`ITALIC`](crate::ITALIC)
+    /// to the weight for italic.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_text_styled(
         &mut self,
@@ -679,6 +680,10 @@ impl GdiCanvas {
         let wide = encode_utf16(text);
         let px_x = (x * self.dpi_scale).round() as i32;
         let px_y = (y * self.dpi_scale).round() as i32;
+        // A leaning letter can start a little left of the origin and end past
+        // its advance.
+        let italic = weight & ITALIC != 0;
+        let lead = if italic { px_size / 4 } else { 0 };
 
         if color.a < 255 {
             // DrawTextW ignores the alpha channel. Render just the visible
@@ -689,7 +694,7 @@ impl GdiCanvas {
                 GetTextExtentPoint32W(self.mem_dc, wide.as_ptr(), wide.len() as i32, &mut size);
                 SelectObject(self.mem_dc, old);
             }
-            let left = px_x.max(0);
+            let left = px_x.saturating_sub(lead).max(0);
             let top = px_y.max(0);
             let right = px_x
                 .saturating_add(size.cx)
@@ -754,7 +759,7 @@ impl GdiCanvas {
                 wide.as_ptr(),
                 wide.len() as i32,
                 &mut rc,
-                DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX,
+                DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | if italic { DT_NOCLIP } else { 0 },
             );
             SelectObject(self.mem_dc, old_font);
         }
