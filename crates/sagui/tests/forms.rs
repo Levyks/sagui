@@ -246,3 +246,30 @@ fn reveal_still_hides_password_from_headless_capture() {
     assert!(!ui.dump().contains("placeholder_secret"));
     assert!(!format!("{:?}", ui.smoke_capture()).contains("placeholder_secret"));
 }
+
+#[test]
+fn edit_callbacks_cover_clear_paste_history_and_context_commands() {
+    let changes = signal(Vec::new());
+    let mut ui = TestApp::builder().size(460, 450).mount(|| {
+        col![
+            text_input(signal(String::new()))
+                .label("Name")
+                .clearable(true)
+                .on_change(move |value| changes.update(|v| v.push(value)))
+        ]
+    });
+    ui.input("Name").fill("First");
+    let b = ui.input("Name").bounds();
+    ui.click_at(Point::new(b.x1 - 10., b.y1 - 12.));
+    ui.set_clipboard_text("Keyboard");
+    ui.press_key(Key::Char('v'), Modifiers::CTRL);
+    ui.press_key(Key::Char('z'), Modifiers::CTRL);
+    ui.press_key(Key::Char('y'), Modifiers::CTRL);
+    assert_eq!(changes.get(), ["First", "", "Keyboard", "", "Keyboard"]);
+    ui.press_key(Key::Char('a'), Modifiers::CTRL);
+    ui.set_clipboard_text("Popup");
+    ui.right_click_at(b.center());
+    ui.menu_item("Paste").click();
+    ui.input("Name").expect_value("Popup");
+    assert_eq!(changes.get().last().unwrap(), "Popup");
+}

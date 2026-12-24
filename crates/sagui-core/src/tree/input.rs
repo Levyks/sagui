@@ -248,7 +248,7 @@ impl UiTree {
             Event::PointerCancel => self.cancel_pointer_capture(),
             // The pointer left the window, or a finger was lifted.
             Event::PointerLeave => self.set_hovered(None),
-            Event::FocusGained | Event::FocusLost | Event::DragLeave => {}
+            Event::PendingChange | Event::FocusGained | Event::FocusLost | Event::DragLeave => {}
             Event::DragStart { pos, .. }
             | Event::DragOver { pos, .. }
             | Event::Drop { pos, .. } => {

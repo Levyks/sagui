@@ -166,6 +166,9 @@ pub enum Event {
         key: Key,
         modifiers: Modifiers,
     },
+    /// Internal notification for an edit committed while processing reactive
+    /// updates. Only the owning widget receives it. Hosts should never send it.
+    PendingChange,
     TextInput(String),
     Ime(ImeEvent),
     FocusGained,

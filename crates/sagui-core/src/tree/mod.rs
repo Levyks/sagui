@@ -422,6 +422,12 @@ pub trait Widget: 'static {
         (false, FxHashSet::default())
     }
 
+    /// Request a direct [Event::PendingChange] with a live event context after
+    /// this update pass. Consume the queued change in the event handler.
+    fn has_pending_change(&self) -> bool {
+        false
+    }
+
     /// Hint indicating whether reactive changes on this widget require relayout or only repaint.
     fn reactive_invalidation(&self) -> ReactiveInvalidation {
         ReactiveInvalidation::Layout
@@ -1562,6 +1568,7 @@ impl UiTree {
             }
         }
 
+        let mut notifications = SmallVec::<[NodeId; 4]>::new();
         for (node_id, [props, widget, paint]) in affected {
             if paint {
                 self.mark_node_paint_dirty(node_id);
@@ -1631,6 +1638,9 @@ impl UiTree {
                 let (changed, new_deps) = widget.update_reactive();
                 let invalidation = widget.reactive_invalidation();
                 let dynamic_changed = changed && widget.update_dynamic_children(self, node_id);
+                if widget.has_pending_change() {
+                    notifications.push(node_id);
+                }
                 (changed, new_deps, invalidation, dynamic_changed)
             }));
             if let Some(node) = self.nodes.get_mut(node_id) {
@@ -1668,6 +1678,13 @@ impl UiTree {
             self.replace_signal_dependencies(node_id, ReactivePhase::Widget, new_deps);
         }
         self.reconcile_input_state();
+        // A popup can live in a different window. Execute its queued edit
+        // callback here, with this editor's focus, clipboard and commands.
+        for id in notifications {
+            if self.can_interact(id) {
+                self.dispatch_direct(id, &Event::PendingChange);
+            }
+        }
     }
 
     pub fn animation_owners(&self) -> &[NodeId] {

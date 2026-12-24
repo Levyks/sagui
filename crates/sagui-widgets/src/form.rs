@@ -434,6 +434,7 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
                 hint: String::new(),
                 message: None,
                 composing: false,
+                pending_change: false,
                 top: 0.,
                 bottom: 0.,
                 decoration_changed: false,
@@ -459,6 +460,7 @@ struct InputControl<T: 'static, W> {
     hint: String,
     message: Option<ValidationError>,
     composing: bool,
+    pending_change: bool,
     top: f64,
     bottom: f64,
     decoration_changed: bool,
@@ -516,8 +518,17 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
             self.inner.reactive_invalidation()
         }
     }
+    fn has_pending_change(&self) -> bool {
+        self.pending_change
+    }
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        // Direct user edits and application writes have already changed the
+        // binding before this pass. Context-menu edits are applied inside it.
+        let before = reactive::untracked(|| self.value_before());
         let (changed, mut deps) = self.inner.update_reactive();
+        self.pending_change = changed
+            && before
+                .is_some_and(|old| reactive::untracked(|| self.binding.with(|new| *new != old)));
         let ((label, hint, message), more) = reactive::track_reads(|| {
             let label = self
                 .options
@@ -604,6 +615,15 @@ impl<T: Clone + PartialEq, W: Widget> Widget for InputControl<T, W> {
         });
     }
     fn event(&mut self, cx: &mut Cx<'_>, event: &Event, b: Rect, state: NodeFlags) -> Propagation {
+        if matches!(event, Event::PendingChange) {
+            if std::mem::take(&mut self.pending_change) {
+                self.touch();
+                if let Some(change) = &mut self.options.change {
+                    change(self.binding.get(), cx);
+                }
+            }
+            return Propagation::Stop;
+        }
         let enter = matches!(event,Event::KeyDown{key:Key::Enter,modifiers} if modifiers.is_empty()&&state.contains(NodeFlags::FOCUSED));
         if enter && self.composing {
             return Propagation::Stop;
