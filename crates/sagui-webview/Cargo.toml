@@ -1,0 +1,34 @@
+[package]
+name = "sagui-webview"
+description = "A web page in a sagui layout, drawn by the system's own web engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sagui-core.workspace = true
+sagui-widgets.workspace = true
+
+# `os-webview` is wry itself; its GTK crates are dependencies of Linux targets only.
+# The default `x11` feature is left for Linux.
+[target.'cfg(windows)'.dependencies]
+wry = { version = "0.58", default-features = false, features = ["os-webview"] }
+# The versions wry links, for the focus events it does not expose.
+webview2-com = "0.39"
+windows = "0.62"
+winit.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(windows)'.dev-dependencies]
+sagui = { path = "../sagui", default-features = false, features = ["winit", "gdi", "d2d", "a11y", "locale-en"] }

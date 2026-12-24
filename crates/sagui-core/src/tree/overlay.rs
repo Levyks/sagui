@@ -445,6 +445,14 @@ impl Overlay {
         self.options.focus == PopupFocus::None
     }
 
+    pub(super) fn is_modal(&self) -> bool {
+        self.options.modal
+    }
+
+    pub(super) fn dismiss(&self) -> Dismiss {
+        self.options.dismiss
+    }
+
     /// The widget that accessibility reports as having opened this popup.
     #[cfg(feature = "a11y")]
     pub(super) fn opener(&self) -> Option<NodeId> {
@@ -1157,6 +1165,7 @@ impl UiTree {
 
     /// Tab: popups that do not keep focus close, then focus moves.
     pub(super) fn tab_focus(&mut self, back: bool) {
+        self.tab_back = back;
         if let Some(layer) = self.popups
             && (layer.tab)(self, back)
         {
