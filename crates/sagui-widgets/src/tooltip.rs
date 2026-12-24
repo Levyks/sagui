@@ -213,7 +213,8 @@ impl Widget for ToolTipWidget {
         if self.handle.is_some_and(|h| tree.is_popup_open(h)) {
             return false;
         }
-        let options = PopupOptions::new().focus(PopupFocus::None).gap(6.0);
+        let gap = f64::from(tree.theme().metrics.gap_label) * 1.5;
+        let options = PopupOptions::new().focus(PopupFocus::None).gap(gap);
         let (anchor, options) = match self.placement {
             ToolTipPlacement::Bottom => (None, options.side(Side::Bottom)),
             ToolTipPlacement::Top => (None, options.side(Side::Top)),

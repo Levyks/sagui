@@ -26,7 +26,8 @@ type KeyHandler = Rc<RefCell<dyn FnMut(&mut Cx<'_>, Key, Modifiers) -> bool>>;
 struct Settings {
     side: Side,
     align: Align,
-    offset: (f64, f64),
+    /// The theme's label gap away from the anchor until set.
+    offset: Option<(f64, f64)>,
     match_width: bool,
     max_height: Option<f64>,
     focus: PopupFocus,
@@ -37,8 +38,12 @@ struct Settings {
 }
 
 impl Settings {
-    fn options(&self) -> PopupOptions {
-        let (dx, dy) = self.offset;
+    fn options(&self, default_gap: f64) -> PopupOptions {
+        let default = match self.side {
+            Side::Top | Side::Bottom => (0.0, default_gap),
+            Side::Left | Side::Right => (default_gap, 0.0),
+        };
+        let (dx, dy) = self.offset.unwrap_or(default);
         let (gap, shift) = match self.side {
             Side::Top | Side::Bottom => (dy, dx),
             Side::Left | Side::Right => (dx, dy),
@@ -82,7 +87,8 @@ pub struct Popup<A, C> {
 /// It follows the anchor, and closes when the anchor is scrolled out of view.
 /// Dismissing it any other way (Escape, an outside click, a sibling popup replacing
 /// it) sets `is_open` to false. Opening it closes other popups, except those
-/// containing it. Defaults: below the anchor, 4 DIP away, focus stays where it is.
+/// containing it. Defaults: below the anchor, a label gap away, focus stays where
+/// it is.
 pub fn popup<A: View, C: View + 'static>(
     is_open: RwSignal<bool>,
     anchor: A,
@@ -94,7 +100,7 @@ pub fn popup<A: View, C: View + 'static>(
         settings: Settings {
             side: Side::Bottom,
             align: Align::Start,
-            offset: (0.0, 4.0),
+            offset: None,
             match_width: false,
             max_height: None,
             focus: PopupFocus::KeepOwner,
@@ -121,9 +127,10 @@ impl<A, C> Popup<A, C> {
     }
 
     /// Offset from the placed position. The part pointing away from the anchor is the
-    /// gap to it and follows the popup when it flips. Default: `(0, 4)`.
+    /// gap to it and follows the popup when it flips. Default: the theme's
+    /// `gap_label` away from the anchor.
     pub fn offset(mut self, dx: f64, dy: f64) -> Self {
-        self.settings.offset = (dx, dy);
+        self.settings.offset = Some((dx, dy));
         self
     }
 
@@ -245,10 +252,11 @@ impl<C: View + 'static> Widget for PopupWidget<C> {
             return false;
         }
         let view = Dismissible(self.content_builder.clone(), self.is_open);
+        let gap = f64::from(tree.theme().metrics.gap_label);
         self.handle = Some(tree.show_popup(
             Some(self_id),
             Anchor::Node(self.anchor),
-            self.settings.options(),
+            self.settings.options(gap),
             view,
         ));
         true
