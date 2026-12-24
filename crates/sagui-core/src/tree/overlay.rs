@@ -113,6 +113,7 @@ pub enum Dismiss {
 
 /// Why a popup closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CloseReason {
     Escape,
     OutsidePress,
@@ -415,6 +416,7 @@ impl<'a> Cx<'a> {
 
 /// Request for the host, emitted when `UiTree::set_external_popups(true)` is enabled
 /// and each popup is its own window.
+#[non_exhaustive]
 pub enum ExternalPopupRequest {
     /// Open a window for this popup beside the one whose tree sent the request.
     Open {

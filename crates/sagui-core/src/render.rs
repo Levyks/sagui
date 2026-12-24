@@ -159,6 +159,7 @@ impl PathGeometry {
 
 /// CPU-portable image filter pipeline (equivalent to MewUI's `Rendering/Filters/`).
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum ImageFilter {
     Blur {
         radius: usize,
@@ -389,6 +390,7 @@ impl PartialEq for ImageData {
 
 /// Retained immediate-mode draw command recorded per widget and replayed by backends.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum RenderCommand {
     PushClip(Rect),
     PopClip,
@@ -938,6 +940,7 @@ pub struct Frame<'a> {
 
 /// Only a successful frame acknowledges damage. On target loss, retry with a full frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FrameError {
     Invalid(&'static str),
     Unsupported(&'static str),

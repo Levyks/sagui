@@ -73,6 +73,7 @@ const EVERYWHERE: Rect = Rect::new(
 
 /// Window-level chrome command requested by widgets (for custom title bars and window controls).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WindowCommand {
     Minimize,
     ToggleMaximize,
@@ -88,6 +89,7 @@ pub struct NewWindowRequest {
 }
 
 /// Deferred structural actions queued through `Cx` during event dispatch.
+#[non_exhaustive]
 pub enum PendingAction {
     Focus(Option<NodeId>),
     /// Scroll the focused node into view, however it got the focus.

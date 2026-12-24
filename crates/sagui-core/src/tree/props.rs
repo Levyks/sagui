@@ -14,6 +14,7 @@ use std::rc::Rc;
 
 /// OS mouse cursor shape requested by a hovered widget or node modifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum CursorType {
     #[default]
     Default,

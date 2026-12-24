@@ -128,6 +128,7 @@ impl StrokeStyle {
 
 /// Fill or stroke paint source (solid color, linear gradient, or radial gradient).
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Brush {
     Solid(Color),
     LinearGradient(LinearGradient),

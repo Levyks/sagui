@@ -85,6 +85,7 @@ impl DataObject {
 
 /// IME text composition lifecycle event (CJK & dead-key input).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ImeEvent {
     Enabled,
     Preedit {
@@ -96,6 +97,7 @@ pub enum ImeEvent {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum MouseButton {
     Left,
     Right,
@@ -105,6 +107,7 @@ pub enum MouseButton {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Key {
     Tab,
     Enter,
@@ -129,6 +132,7 @@ pub enum Key {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Event {
     PointerMove {
         pos: Point,

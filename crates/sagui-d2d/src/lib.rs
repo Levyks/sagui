@@ -80,10 +80,15 @@ mod win32 {
         let family = HSTRING::from(family_name);
         let locale = HSTRING::from(language_tag);
         // DirectWrite picks Bold itself when a family has no Semibold face.
+        // handles every FontWeight
         let weight = match weight {
             FontWeight::Normal => DWRITE_FONT_WEIGHT_NORMAL,
             FontWeight::Semibold => DWRITE_FONT_WEIGHT_SEMI_BOLD,
             FontWeight::Bold => DWRITE_FONT_WEIGHT_BOLD,
+            _ => {
+                debug_assert!(false, "a new FontWeight is not handled here");
+                DWRITE_FONT_WEIGHT_NORMAL
+            }
         };
         let fmt = unsafe {
             dwrite
@@ -446,6 +451,7 @@ mod win32 {
             solid: &ID2D1SolidColorBrush,
             paint: &Brush,
         ) -> Option<ID2D1Brush> {
+            // handles every Brush
             let stops = match paint {
                 Brush::Solid(color) => {
                     if color.a == 0 {
@@ -456,6 +462,10 @@ mod win32 {
                 }
                 Brush::LinearGradient(g) => &g.stops,
                 Brush::RadialGradient(g) => &g.stops,
+                _ => {
+                    debug_assert!(false, "a new Brush is not handled here");
+                    return None;
+                }
             };
             if stops.is_empty() {
                 return None;
@@ -473,6 +483,7 @@ mod win32 {
             };
             let made: windows::core::Result<ID2D1Brush> = unsafe {
                 rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                    // handles every Brush
                     .and_then(|stops| match paint {
                         Brush::RadialGradient(g) => rt
                             .CreateRadialGradientBrush(
@@ -497,6 +508,10 @@ mod win32 {
                             )?
                             .cast(),
                         Brush::Solid(_) => solid.cast(),
+                        _ => {
+                            debug_assert!(false, "a new Brush is not handled here");
+                            solid.cast()
+                        }
                     })
             };
             if made.is_err() {
@@ -689,6 +704,7 @@ mod win32 {
                 return;
             };
             for cmd in list.commands() {
+                // handles every RenderCommand
                 match cmd {
                     RenderCommand::PushClip(rect) => unsafe {
                         rt.PushAxisAlignedClip(&to_d2d_rect(*rect), D2D1_ANTIALIAS_MODE_ALIASED);
@@ -959,6 +975,7 @@ mod win32 {
                             );
                         }
                     }
+                    _ => debug_assert!(false, "a new RenderCommand is not handled here"),
                 }
             }
         }
