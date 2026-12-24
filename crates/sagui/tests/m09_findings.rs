@@ -50,20 +50,60 @@ fn a_popup_lets_the_outside_press_through_only_when_asked() {
 }
 
 #[test]
-#[ignore = "M09: a toast is painted over an open dialog but screen readers do not get it"]
 fn a_toast_shown_while_a_dialog_is_open_is_accessible() {
     let open = signal(true);
+    let (behind, undone) = (signal(0), signal(0));
     let mut notes = None;
     let mut ui = TestApp::builder().size(600, 500).mount(|| {
         let toasts = toasts();
         notes = Some(toasts);
-        toast_host(toasts, dialog(open, || button("Inside")))
+        let page = col![
+            button("Behind").on_click(move || behind.update(|n| *n += 1)),
+            dialog(open, || button("Inside")),
+        ];
+        toast_host(toasts, page)
     });
     ui.pump_frame();
-    notes.expect("mounted").danger("Not saved").persistent();
+    notes
+        .expect("mounted")
+        .danger("Not saved")
+        .action("Retry", move || undone.update(|n| *n += 1))
+        .persistent();
     ui.pump_frame();
     assert!(ui.drawn_texts().contains(&"Not saved"), "it is painted");
     assert!(ui.dump().contains("Not saved"), "{}", ui.dump());
+    assert!(
+        !ui.dump().contains("Behind"),
+        "nothing else of the page: {}",
+        ui.dump()
+    );
+
+    // Tab goes from the dialog to the toast and back, never to the page.
+    let mut reached = false;
+    for _ in 0..6 {
+        ui.press_key(Key::Tab, Default::default());
+        ui.press_key(Key::Enter, Default::default());
+        reached |= undone.get() > 0;
+        if reached {
+            break;
+        }
+    }
+    assert!(reached, "the toast action by keyboard");
+    assert_eq!(behind.get(), 0);
+    assert!(open.get());
+
+    notes
+        .expect("mounted")
+        .danger("Again")
+        .action("Retry", move || undone.update(|n| *n += 1))
+        .persistent();
+    ui.pump_frame();
+    ui.button("Retry").click();
+    assert_eq!(undone.get(), 2);
+    assert!(
+        open.get(),
+        "a press on a toast is not a press beside the dialog"
+    );
 }
 
 #[test]

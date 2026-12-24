@@ -421,6 +421,7 @@ pub(super) struct Interaction<'a> {
     pub(super) nodes: &'a SlotMap<NodeId, super::Node>,
     pub(super) root: Option<NodeId>,
     pub(super) overlays: &'a [Overlay],
+    pub(super) raised: &'a [NodeId],
 }
 
 impl Interaction<'_> {
@@ -438,12 +439,14 @@ impl Interaction<'_> {
         }
 
         let mut id = id;
+        let mut raised = false;
         while let Some(node) = self.nodes.get(id) {
+            raised |= self.raised.contains(&id);
             if !node.props.cached_visible {
                 return false;
             }
             let Some(parent_id) = node.parent else {
-                return (floor.is_none() && self.root == Some(id))
+                return ((floor.is_none() || raised) && self.root == Some(id))
                     || self.overlays[floor.unwrap_or(0)..]
                         .iter()
                         .any(|overlay| overlay.node == id);
@@ -468,6 +471,17 @@ impl Interaction<'_> {
 }
 
 impl UiTree {
+    /// Draws `id` and what is in it over every popup, and keeps it in reach of
+    /// the pointer, the keyboard and assistive technology while a modal popup
+    /// is open. For messages that must get through, such as toasts. It stays
+    /// where it is in the tree and in the layout.
+    #[doc(hidden)]
+    pub fn keep_above_popups(&mut self, id: NodeId) {
+        let nodes = &self.nodes;
+        self.raised.retain(|raised| nodes.contains_key(*raised));
+        self.raised.push(id);
+    }
+
     pub fn can_interact(&self, id: NodeId) -> bool {
         self.interaction().can_interact(id)
     }
@@ -477,6 +491,7 @@ impl UiTree {
             nodes: &self.nodes,
             root: self.root,
             overlays: &self.overlays,
+            raised: &self.raised,
             pointer_rested: self.pointer_rested,
         }
     }
@@ -962,6 +977,10 @@ impl UiTree {
     /// Closes the popups a press at `pos` is outside of. Returns whether the press
     /// was used up doing so.
     pub(super) fn dismiss_popups_outside(&mut self, pos: Point) -> bool {
+        // A press on what is above the popups is not a press beside them.
+        if self.hit_test_raised(pos).is_some() {
+            return false;
+        }
         let mut outside: SmallVec<[PopupHandle; 4]> = SmallVec::new();
         let mut lowest = None;
         let mut inside = None;
@@ -1157,7 +1176,18 @@ impl UiTree {
             .or_else(|| modal_floor(&self.overlays).map(|i| self.overlays[i].node))
             .or_else(|| self.focus_scopes.last().map(|(root, _)| *root))
             .or(self.root);
-        self.focusable_in(scope)
+        let mut order = self.focusable_in(scope);
+        // Behind a modal, what is kept above it comes after it in the Tab order.
+        if modal_floor(&self.overlays).is_some() {
+            for &raised in &self.raised {
+                for id in self.focusable_in(Some(raised)) {
+                    if !order.contains(&id) {
+                        order.push(id);
+                    }
+                }
+            }
+        }
+        order
     }
 
     fn focusable_in(&self, scope: Option<NodeId>) -> Vec<NodeId> {
@@ -1201,6 +1231,7 @@ impl UiTree {
                 nodes: &self.nodes,
                 root: self.root,
                 overlays: &self.overlays,
+                raised: &self.raised,
                 pointer_rested: self.pointer_rested,
             }),
             needs_layout: &mut requested_layout,

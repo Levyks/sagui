@@ -788,6 +788,8 @@ pub struct UiTree {
     nodes: SlotMap<NodeId, Node>,
     root: Option<NodeId>,
     overlays: Vec<Overlay>,
+    /// See [`keep_above_popups`](Self::keep_above_popups).
+    raised: SmallVec<[NodeId; 1]>,
     external_popups: bool,
     external_popup_requests: Vec<ExternalPopupRequest>,
     /// Popups waiting for their owner to join the tree.
@@ -979,6 +981,7 @@ impl UiTree {
             moving_layout: Vec::new(),
             root: None,
             overlays: Vec::new(),
+            raised: SmallVec::new(),
             external_popups: false,
             external_popup_requests: Vec::new(),
             queued_popups: Vec::new(),

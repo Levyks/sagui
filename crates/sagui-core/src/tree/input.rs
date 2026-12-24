@@ -16,7 +16,8 @@ impl UiTree {
     // Disabled widgets occlude anything behind them. Only passive events such
     // as scrolling or tooltip movement can continue to an enabled ancestor.
     pub(super) fn visual_hit(&self, point: Point) -> Option<NodeId> {
-        self.hit_test_overlays(point).or_else(|| {
+        let top = self.hit_test_raised(point);
+        top.or_else(|| self.hit_test_overlays(point)).or_else(|| {
             // Nothing behind a modal popup is under the pointer.
             match modal_floor(&self.overlays) {
                 Some(_) => None,
@@ -31,6 +32,14 @@ impl UiTree {
             hit = self.nodes[hit].parent?;
         }
         Some(hit)
+    }
+
+    pub(super) fn hit_test_raised(&self, point: Point) -> Option<NodeId> {
+        self.raised
+            .iter()
+            .rev()
+            .filter(|&&id| self.is_shown(id))
+            .find_map(|&id| self.hit_test_node(id, point))
     }
 
     fn hit_test_overlays(&self, point: Point) -> Option<NodeId> {

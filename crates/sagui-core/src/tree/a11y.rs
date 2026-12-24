@@ -109,6 +109,13 @@ impl UiTree {
         for overlay in &self.overlays[floor.unwrap_or(0)..] {
             self.collect_semantics(overlay.node, WINDOW_ROOT_ID, viewport, true, &mut nodes);
         }
+        if floor.is_some() {
+            for &id in &self.raised {
+                if self.is_shown(id) {
+                    self.collect_semantics(id, WINDOW_ROOT_ID, viewport, false, &mut nodes);
+                }
+            }
+        }
         // A live region is said when it appears, so each message gets the other id.
         if let Some((count, text)) = &self.announcement
             && let Some(root) = self.root
