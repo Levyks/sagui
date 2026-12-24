@@ -47,10 +47,14 @@ pub enum Message {
     NumberTooLarge,
     /// Accessible name of the clear button.
     ClearText,
+    /// Accessible name of the lower handle of a range slider.
+    RangeMinimum,
+    /// Accessible name of the upper handle of a range slider.
+    RangeMaximum,
 }
 
 impl Message {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 30] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -79,6 +83,8 @@ impl Message {
         Self::NumberTooSmall,
         Self::NumberTooLarge,
         Self::ClearText,
+        Self::RangeMinimum,
+        Self::RangeMaximum,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -101,6 +107,8 @@ impl Message {
             Self::NumberTooSmall => Some("Must be at least {value}"),
             Self::NumberTooLarge => Some("Must be at most {value}"),
             Self::ClearText => Some("Clear"),
+            Self::RangeMinimum => Some("Minimum"),
+            Self::RangeMaximum => Some("Maximum"),
             _ => None,
         }
     }
@@ -358,6 +366,8 @@ pub mod packs {
                 (Required, "This field is required"),
                 (Close, "Close"),
                 (MoreItems, "More"),
+                (RangeMinimum, "Minimum"),
+                (RangeMaximum, "Maximum"),
                 (PasswordShow, "Show"),
                 (PasswordHide, "Hide"),
                 (FileHome, "Home"),
@@ -428,6 +438,8 @@ pub mod packs {
                 (Required, "Este campo é obrigatório"),
                 (Close, "Fechar"),
                 (MoreItems, "Mais"),
+                (RangeMinimum, "Mínimo"),
+                (RangeMaximum, "Máximo"),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Início"),
@@ -498,6 +510,8 @@ pub mod packs {
                 (Required, "Este campo es obligatorio"),
                 (Close, "Cerrar"),
                 (MoreItems, "Más"),
+                (RangeMinimum, "Mínimo"),
+                (RangeMaximum, "Máximo"),
                 (PasswordShow, "Mostrar"),
                 (PasswordHide, "Ocultar"),
                 (FileHome, "Inicio"),
@@ -557,6 +571,8 @@ pub mod packs {
                 (Required, "此字段为必填项"),
                 (Close, "关闭"),
                 (MoreItems, "更多"),
+                (RangeMinimum, "最小值"),
+                (RangeMaximum, "最大值"),
                 (PasswordShow, "显示"),
                 (PasswordHide, "隐藏"),
                 (FileHome, "主目录"),
@@ -626,6 +642,8 @@ pub mod packs {
                 (Required, "Dieses Feld ist erforderlich"),
                 (Close, "Schließen"),
                 (MoreItems, "Mehr"),
+                (RangeMinimum, "Minimum"),
+                (RangeMaximum, "Maximum"),
                 (PasswordShow, "Anzeigen"),
                 (PasswordHide, "Ausblenden"),
                 (FileHome, "Persönlicher Ordner"),
@@ -695,6 +713,8 @@ pub mod packs {
                 (Required, "Ce champ est obligatoire"),
                 (Close, "Fermer"),
                 (MoreItems, "Plus"),
+                (RangeMinimum, "Minimum"),
+                (RangeMaximum, "Maximum"),
                 (PasswordShow, "Afficher"),
                 (PasswordHide, "Masquer"),
                 (FileHome, "Dossier personnel"),
@@ -754,6 +774,8 @@ pub mod packs {
                 (Required, "この項目は必須です"),
                 (Close, "閉じる"),
                 (MoreItems, "その他"),
+                (RangeMinimum, "最小値"),
+                (RangeMaximum, "最大値"),
                 (PasswordShow, "表示"),
                 (PasswordHide, "非表示"),
                 (FileHome, "ホーム"),

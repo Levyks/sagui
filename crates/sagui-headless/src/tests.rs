@@ -11,9 +11,9 @@ use sagui_widgets::{
     drop_down_button, expander, grid, grid_view, group_box, hseparator, hsplitter, hstack,
     image_view, label, list_box, menu_bar, multi_line_text_box, nav_factory_item, nav_item,
     navigation_view, numeric_up_down, password_box, progress_bar, progress_ring, radio_button,
-    scroll_viewer, segmented_control, slider, split_button, tab_control, tab_factory_item,
-    tab_item, text_box, toast_host, toasts, toggle_button, toggle_switch, tool_bar, tooltip,
-    tree_view, uniform_grid, vseparator, vstack, window_drag_area, wrap_panel,
+    scroll_viewer, segmented, slider, split_button, tab_control, tab_factory_item, tab_item,
+    text_box, toast_host, toasts, toggle_button, toggle_switch, tool_bar, tooltip, tree_view,
+    uniform_grid, vseparator, vstack, window_drag_area, wrap_panel,
 };
 
 #[test]
@@ -1447,17 +1447,14 @@ fn toggle_switch_animates_smoothly_with_virtual_clock() {
         .with_size(240.0, 60.0);
 
     let knob_x = |app: &TestHarness| -> f64 {
-        // The white circular knob is the FillRoundedRect with Color::WHITE.
+        // The knob is the only circle the switch fills.
         app.commands()
             .iter()
             .find_map(|cmd| match cmd {
-                RenderCommand::FillRoundedRect {
-                    rect,
-                    brush: sagui_core::color::Brush::Solid(c),
-                } if *c == Color::WHITE => Some(rect.rect().x0),
+                RenderCommand::FillCircle { center, .. } => Some(center.x),
                 _ => None,
             })
-            .expect("toggle knob rect")
+            .expect("toggle knob")
     };
 
     let x_off = knob_x(&app);
@@ -2113,7 +2110,7 @@ fn image_and_canvas_emit_2d_primitives() {
 #[test]
 fn separator_group_box_toggle_button_and_segmented_control() {
     let latched = RwSignal::new(false);
-    let seg = RwSignal::new(0usize);
+    let seg = RwSignal::new("Day");
     let mut tb_id = NodeId::default();
     let mut seg_id = NodeId::default();
 
@@ -2122,7 +2119,9 @@ fn separator_group_box_toggle_button_and_segmented_control() {
         vstack((
             toggle_button("Bold", latched).capture_id(&mut tb_id),
             hseparator(),
-            segmented_control(seg, ["Day", "Week", "Month"]).capture_id(&mut seg_id),
+            segmented(["Day", "Week", "Month"], seg)
+                .label(|p| p)
+                .capture_id(&mut seg_id),
         ))
         .spacing(8.0),
     ))
@@ -2135,7 +2134,7 @@ fn separator_group_box_toggle_button_and_segmented_control() {
     // Click near the right side of SegmentedControl ("Month")
     let sb = app.bounds_of(seg_id);
     app.click_at(Point::new(sb.x1 - 16.0, sb.y0 + sb.height() * 0.5));
-    assert_eq!(seg.get(), 2);
+    assert_eq!(seg.get(), "Month");
 }
 
 #[test]
@@ -2147,7 +2146,7 @@ fn progress_ring_animates_with_virtual_clock() {
     assert!(
         app.commands()
             .iter()
-            .any(|c| matches!(c, RenderCommand::FillCircle { .. }))
+            .any(|c| matches!(c, RenderCommand::StrokePath { .. }))
     );
 
     active.set(false);
@@ -2155,7 +2154,7 @@ fn progress_ring_animates_with_virtual_clock() {
     assert!(
         !app.commands()
             .iter()
-            .any(|c| matches!(c, RenderCommand::FillCircle { .. }))
+            .any(|c| matches!(c, RenderCommand::StrokePath { .. }))
     );
 }
 

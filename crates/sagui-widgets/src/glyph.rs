@@ -28,7 +28,8 @@ pub enum GlyphKind {
 pub struct Glyph {
     modifiers: sagui_core::tree::Modifiers,
     kind: GlyphKind,
-    size: f64,
+    /// `None` is the theme's icon size.
+    size: Option<f64>,
     color: Option<Color>,
 }
 
@@ -36,7 +37,7 @@ pub fn glyph(kind: GlyphKind) -> Glyph {
     Glyph {
         modifiers: Default::default(),
         kind,
-        size: 16.0,
+        size: None,
         color: None,
     }
 }
@@ -44,7 +45,7 @@ pub fn glyph(kind: GlyphKind) -> Glyph {
 impl Glyph {
     pub fn size(mut self, size: impl Into<f64>) -> Self {
         let size = size.into();
-        self.size = size.max(8.0);
+        self.size = Some(size.max(8.0));
         self
     }
 
@@ -56,7 +57,7 @@ impl Glyph {
 
 struct GlyphWidget {
     kind: GlyphKind,
-    size: f64,
+    size: Option<f64>,
     color: Option<Color>,
 }
 
@@ -85,18 +86,21 @@ impl View for Glyph {
 impl Widget for GlyphWidget {
     fn measure(
         &mut self,
-        _cx: &mut TreeLayoutCx<'_>,
+        cx: &mut TreeLayoutCx<'_>,
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        constraints.constrain(Size::new(self.size, self.size))
+        let side = self
+            .size
+            .unwrap_or_else(|| cx.theme().metrics.icon_size.into());
+        constraints.constrain(Size::new(side, side))
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let color = self.color.unwrap_or_else(|| cx.theme().colors.text);
         let c = bounds.center();
         let s = (bounds.width().min(bounds.height()) * 0.35).max(3.0);
-        let stroke = (self.size * 0.11).clamp(1.25, 2.5);
+        let stroke = (bounds.width().min(bounds.height()) * 0.11).clamp(1.25, 2.5);
         match self.kind {
             GlyphKind::ChevronDown => {
                 crate::icons::draw_chevron_down(cx, c, color);
@@ -229,28 +233,29 @@ pub enum PromptIconKind {
 pub struct PromptIcon {
     modifiers: sagui_core::tree::Modifiers,
     kind: PromptIconKind,
-    size: f64,
+    /// `None` is one and three quarters of the theme's icon size.
+    size: Option<f64>,
 }
 
 pub fn prompt_icon(kind: PromptIconKind) -> PromptIcon {
     PromptIcon {
         modifiers: Default::default(),
         kind,
-        size: 28.0,
+        size: None,
     }
 }
 
 impl PromptIcon {
     pub fn size(mut self, size: impl Into<f64>) -> Self {
         let size = size.into();
-        self.size = size.max(16.0);
+        self.size = Some(size.max(16.0));
         self
     }
 }
 
 struct PromptIconWidget {
     kind: PromptIconKind,
-    size: f64,
+    size: Option<f64>,
 }
 
 impl PromptIcon {
@@ -277,68 +282,75 @@ impl View for PromptIcon {
 impl Widget for PromptIconWidget {
     fn measure(
         &mut self,
-        _cx: &mut TreeLayoutCx<'_>,
+        cx: &mut TreeLayoutCx<'_>,
         _children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
-        constraints.constrain(Size::new(self.size, self.size))
+        let side = self
+            .size
+            .unwrap_or_else(|| f64::from(cx.theme().metrics.icon_size) * 1.75);
+        constraints.constrain(Size::new(side, side))
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let c = bounds.center();
         let r = bounds.width().min(bounds.height()) * 0.46;
+        let colors = cx.theme().colors;
         let (bg, symbol) = match self.kind {
-            PromptIconKind::Info => (Color::from_hex(0x3B82F6), "i"),
-            PromptIconKind::Success => (Color::from_hex(0x22C55E), "ok"),
-            PromptIconKind::Warning => (Color::from_hex(0xF59E0B), "!"),
-            PromptIconKind::Error => (Color::from_hex(0xEF4444), "x"),
-            PromptIconKind::Question => (Color::from_hex(0x8B5CF6), "?"),
+            PromptIconKind::Info => (colors.accent, "i"),
+            PromptIconKind::Success => (colors.success, "ok"),
+            PromptIconKind::Warning => (colors.warning, "!"),
+            PromptIconKind::Error => (colors.danger, "x"),
+            PromptIconKind::Question => (colors.accent, "?"),
         };
+        let ink = sagui_core::style::Theme::foreground_on(bg);
+        let size = r / 0.46;
         cx.fill_circle(c, r, bg);
         let s = r * 0.45;
-        let stroke = (self.size * 0.09).clamp(1.5, 3.0);
+        let stroke = (size * 0.09).clamp(1.5, 3.0);
         match symbol {
             "ok" => {
                 cx.draw_line(
                     Point::new(c.x - s, c.y),
                     Point::new(c.x - s * 0.15, c.y + s * 0.8),
-                    Color::WHITE,
+                    ink,
                     stroke,
                 );
                 cx.draw_line(
                     Point::new(c.x - s * 0.15, c.y + s * 0.8),
                     Point::new(c.x + s, c.y - s * 0.7),
-                    Color::WHITE,
+                    ink,
                     stroke,
                 );
             }
             "x" => {
-                crate::icons::draw_close_x(cx, c, s, Color::WHITE);
+                crate::icons::draw_close_x(cx, c, s, ink);
             }
             "!" => {
                 cx.draw_line(
                     Point::new(c.x, c.y - s),
                     Point::new(c.x, c.y + s * 0.2),
-                    Color::WHITE,
+                    ink,
                     stroke,
                 );
-                cx.fill_circle(Point::new(c.x, c.y + s * 0.75), stroke * 0.7, Color::WHITE);
+                cx.fill_circle(Point::new(c.x, c.y + s * 0.75), stroke * 0.7, ink);
             }
             "i" => {
-                cx.fill_circle(Point::new(c.x, c.y - s * 0.75), stroke * 0.7, Color::WHITE);
+                cx.fill_circle(Point::new(c.x, c.y - s * 0.75), stroke * 0.7, ink);
                 cx.draw_line(
                     Point::new(c.x, c.y - s * 0.2),
                     Point::new(c.x, c.y + s),
-                    Color::WHITE,
+                    ink,
                     stroke,
                 );
             }
             _ => {
+                let font = size * 0.55;
                 cx.draw_text(
                     "?",
-                    Point::new(c.x - 4.0, c.y - 8.0),
-                    self.size * 0.55,
-                    Color::WHITE,
+                    Point::new(c.x - font * 0.26, c.y - font * 0.55),
+                    font,
+                    ink,
                 );
             }
         }
