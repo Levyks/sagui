@@ -681,3 +681,82 @@ fn a_hundred_thousand_rows_and_fifty_columns_build_only_what_shows() {
     assert_eq!(grid.row_count(), Some(100_001));
     assert_eq!(grid.column_count(), Some(50));
 }
+
+#[test]
+fn a_title_that_is_a_signal_keeps_up() {
+    let rows = orders(2);
+    let title = signal("Name".to_owned());
+    let mut ui = TestApp::builder().size(400, 200).mount(|| {
+        table(rows, |o: &Order| o.id).columns([Column::text(title, |o: &Order| &o.customer)])
+    });
+    title.set("Nome".into());
+    ui.pump_frame();
+    ui.by_role(Role::ColumnHeader).name("Nome").expect_visible();
+}
+
+#[test]
+fn an_unknown_total_asks_for_more_at_the_end() {
+    let (source, pending) = server();
+    let handle = scroll_handle();
+    let mut ui = TestApp::builder().size(400, 300).mount(|| {
+        table(source, |o: &Order| o.id)
+            .columns([customer()])
+            .scroll_handle(handle)
+    });
+    ui.pump_frame();
+    take(&pending).1.page(page(0, 50), true);
+    ui.run_until_idle();
+    handle.scroll_to_bottom();
+    ui.run_until_idle();
+    ui.pump_frame();
+    let (query, reply) = take(&pending);
+    assert_eq!(query.offset, 50);
+    reply.page(page(50, 10), false);
+    ui.run_until_idle();
+    handle.scroll_to_bottom();
+    ui.run_until_idle();
+    ui.pump_frame();
+    ui.row("C59").expect_visible();
+    assert!(pending.borrow().is_empty(), "asked past the end");
+}
+
+#[test]
+fn a_height_that_changes_above_does_not_move_what_is_read() {
+    let rows = orders(100);
+    let tall = signal(false);
+    let handle = scroll_handle();
+    let mut ui = TestApp::builder().size(400, 200).mount(|| {
+        table(rows, |o: &Order| o.id)
+            .columns([customer()])
+            .row_heights(move |o: &Order| if o.id == 3 && tall.get() { 90. } else { 30. })
+            .scroll_handle(handle)
+    });
+    handle.set(Point::new(0., 900.));
+    ui.pump_frame();
+    let before = ui.row("Customer 31").bounds().y0;
+    tall.set(true);
+    ui.pump_frame();
+    assert_eq!(ui.row("Customer 31").bounds().y0, before);
+}
+
+#[test]
+fn the_position_survives_the_view_being_built_again() {
+    let rows = orders(200);
+    let handle = scroll_handle();
+    let shown = signal(true);
+    let mut ui = TestApp::builder().size(400, 200).mount(|| {
+        sagui::widgets::dynamic::when(shown, move || {
+            table(rows, |o: &Order| o.id)
+                .columns([customer()])
+                .scroll_handle(handle)
+                .height(180)
+        })
+    });
+    handle.set(Point::new(0., 1_000.));
+    ui.pump_frame();
+    shown.set(false);
+    ui.pump_frame();
+    shown.set(true);
+    ui.pump_frame();
+    assert_eq!(handle.offset().y, 1_000.);
+}
