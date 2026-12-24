@@ -993,6 +993,7 @@ impl WinitAppHandler {
             return;
         }
         for req in requests {
+            // handles every ExternalPopupRequest
             match req {
                 ExternalPopupRequest::CloseAll => {
                     self.tray_popups.clear();
@@ -1034,6 +1035,7 @@ impl WinitAppHandler {
                     };
                     self.spawn_popup_window(event_loop, builder, anchor, open_left, false, false);
                 }
+                _ => debug_assert!(false, "a new ExternalPopupRequest is not handled here"),
             }
         }
     }
@@ -1056,6 +1058,7 @@ impl WinitAppHandler {
         fn convert_tray_items(items: Vec<sagui_core::platform::TrayMenuItem>) -> Vec<MenuItem> {
             items
                 .into_iter()
+                // handles every TrayMenuItem
                 .map(|item| match item {
                     sagui_core::platform::TrayMenuItem::Separator => MenuItem::separator(),
                     sagui_core::platform::TrayMenuItem::Action {
@@ -1077,6 +1080,10 @@ impl WinitAppHandler {
                         enabled,
                         items,
                     } => MenuItem::submenu(label, convert_tray_items(items)).enabled(enabled),
+                    _ => {
+                        debug_assert!(false, "a new TrayMenuItem is not handled here");
+                        MenuItem::separator()
+                    }
                 })
                 .collect()
         }
@@ -1915,6 +1922,7 @@ fn drain_window_commands(
     let mut close = tree.close_requested();
     tree.cancel_close_request();
     for command in tree.take_window_commands() {
+        // handles every WindowCommand
         match command {
             WindowCommand::Close => close = true,
             WindowCommand::Minimize => {
@@ -1936,6 +1944,7 @@ fn drain_window_commands(
                     let _ = w.drag_window();
                 }
             }
+            _ => debug_assert!(false, "a new WindowCommand is not handled here"),
         }
     }
     close
@@ -1943,6 +1952,7 @@ fn drain_window_commands(
 
 fn map_cursor_type(c: sagui_core::tree::CursorType) -> CursorIcon {
     use sagui_core::tree::CursorType;
+    // handles every CursorType
     match c {
         CursorType::Default => CursorIcon::Default,
         CursorType::Pointer => CursorIcon::Pointer,
@@ -1958,6 +1968,10 @@ fn map_cursor_type(c: sagui_core::tree::CursorType) -> CursorIcon {
         CursorType::ResizeNWSE => CursorIcon::NwseResize,
         CursorType::Grab => CursorIcon::Grab,
         CursorType::Grabbing => CursorIcon::Grabbing,
+        _ => {
+            debug_assert!(false, "a new CursorType is not handled here");
+            CursorIcon::Default
+        }
     }
 }
 

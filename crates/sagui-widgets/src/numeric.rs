@@ -848,7 +848,7 @@ impl Widget for NumericWidget {
                     return Propagation::Stop;
                 }
             }
-            Event::PointerWheel { delta_y, .. } => {
+            Event::PointerWheel { delta_y, .. } if event.scroll_delta(1.0).is_some() => {
                 if delta_y.abs() > 0.01 && !self.editor.read_only {
                     self.bump(cx, if delta_y > 0.0 { 1 } else { -1 });
                     return Propagation::Stop;

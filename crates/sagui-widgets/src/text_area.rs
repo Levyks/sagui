@@ -896,7 +896,7 @@ impl TextAreaWidget {
                 delta_y,
                 modifiers,
                 ..
-            } => {
+            } if event.scroll_delta(1.0).is_some() => {
                 let (mut dx, mut dy) = (*delta_x, *delta_y);
                 if modifiers.contains(Modifiers::SHIFT) && dx.abs() < 1e-6 {
                     dx = dy;

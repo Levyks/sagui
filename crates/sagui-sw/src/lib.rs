@@ -568,6 +568,7 @@ impl Renderer for SoftwareRenderer {
     fn replay(&mut self, list: &RenderList) {
         let s = self.dpi_scale as f32;
         for cmd in list.commands() {
+            // handles every RenderCommand
             match cmd {
                 RenderCommand::PushClip(rect) => {
                     self.clip_stack.push(*rect);
@@ -784,6 +785,7 @@ impl Renderer for SoftwareRenderer {
                     // count or cap-height estimate can erase trailing or tall ink.
                     self.draw_text_cmd(text, origin.x, origin.y, *font_size, font, *color);
                 }
+                _ => debug_assert!(false, "a new RenderCommand is not handled here"),
             }
         }
     }
@@ -823,6 +825,7 @@ fn brush_paint(brush: &Brush, s: f32) -> Paint<'static> {
         anti_alias: true,
         ..Paint::default()
     };
+    // handles every Brush
     match brush {
         Brush::Solid(c) => paint.set_color(to_sk_color(*c)),
         Brush::LinearGradient(g) => {
@@ -863,6 +866,10 @@ fn brush_paint(brush: &Brush, s: f32) -> Paint<'static> {
             } else {
                 paint.set_color(to_sk_color(brush.primary_color()));
             }
+        }
+        _ => {
+            debug_assert!(false, "a new Brush is not handled here");
+            paint.set_color(to_sk_color(brush.primary_color()))
         }
     }
     paint

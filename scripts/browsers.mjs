@@ -49,6 +49,8 @@ async function chrome({deviceScaleFactor, width, height, preload, touch}) {
         // What an input method or an on-screen keyboard does, as the browser sees it.
         cdp: (method, params) => cdp.send(method, params),
         key: chord => page.keyboard.press(chord),
+        hold: key => page.keyboard.down(key),
+        release: key => page.keyboard.up(key),
         resize: (width, height) => page.setViewportSize({width, height}),
         close: () => browser.close(),
     };
@@ -135,6 +137,8 @@ async function firefox({deviceScaleFactor, width, height, preload}) {
         tap: (x, y) => act({type: 'pointer', id: 'finger', parameters: {pointerType: 'touch'},
             actions: [move(x, y), {type: 'pointerDown', button: 0}, {type: 'pointerUp', button: 0}]}),
         key: chord => press(chord.split('+').map(k => KEYS[k] || k)),
+        hold: key => act({type: 'key', id: 'keyboard', actions: [{type: 'keyDown', value: KEYS[key] || key}]}),
+        release: key => act({type: 'key', id: 'keyboard', actions: [{type: 'keyUp', value: KEYS[key] || key}]}),
         resize: (width, height) => send('browsingContext.setViewport', {context, viewport: {width, height}}),
         close: async () => {
             await send('browser.close').catch(() => {});

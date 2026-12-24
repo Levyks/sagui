@@ -234,6 +234,7 @@ pub struct FloatingTokens {
 /// are derived so that text stays readable, which may darken (light mode) or
 /// lighten (dark mode) a custom colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Accent {
     Indigo,
     Blue,

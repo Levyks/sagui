@@ -126,6 +126,7 @@ fn leaks(ui: &TestApp) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     for command in ui.commands() {
         let mut colors: Vec<Color> = Vec::new();
+        // handles every Brush
         let mut brush = |b: &sagui::core::color::Brush| match b {
             sagui::core::color::Brush::Solid(c) => colors.push(*c),
             sagui::core::color::Brush::LinearGradient(g) => {
@@ -134,6 +135,7 @@ fn leaks(ui: &TestApp) -> BTreeSet<String> {
             sagui::core::color::Brush::RadialGradient(g) => {
                 colors.extend(g.stops.iter().map(|s| s.color))
             }
+            _ => panic!("a new Brush is not handled here"),
         };
         match command {
             RenderCommand::FillRect { brush: b, .. }
