@@ -1141,3 +1141,55 @@ fn enter_commits_a_date_and_a_click_on_a_day_does_not() {
     assert_eq!(saved.get(), SimpleDate::new(2026, 12, 29));
     ui.row("Item 7").cell("12/29/2026").expect_visible();
 }
+
+#[test]
+fn a_column_that_does_not_move_is_a_wall_for_the_others() {
+    let state = table_state();
+    let mut ui = TestApp::builder().size(600, 300).mount(|| {
+        table(orders(3), |o: &Order| o.id)
+            .columns([customer(), total().movable(false), city()])
+            .state(state)
+            .configurable_columns()
+    });
+    // Dragging City across Total leaves it where it was.
+    let from = header(&mut ui, "City").center();
+    let to = header(&mut ui, "Customer");
+    ui.drag(from, Point::new(to.x0 + 10., from.y));
+    let shown = |ui: &mut TestApp| {
+        let mut names = ["Customer", "Total", "City"];
+        names.sort_by(|a, b| header(ui, a).x0.total_cmp(&header(ui, b).x0));
+        names
+    };
+    assert_eq!(shown(&mut ui), ["Customer", "Total", "City"]);
+    // Neither does the fixed column itself move.
+    let from = header(&mut ui, "Total").center();
+    let to = header(&mut ui, "City");
+    ui.drag(from, Point::new(to.x1 - 10., from.y));
+    assert_eq!(shown(&mut ui), ["Customer", "Total", "City"]);
+    // Keys obey the same rule.
+    ui.row("Ada").select();
+    ui.press_key(Key::Up, Modifiers::empty());
+    ui.press_key(Key::Right, ctrl());
+    ui.pump_frame();
+    assert_eq!(shown(&mut ui), ["Customer", "Total", "City"]);
+}
+
+#[test]
+fn a_column_that_is_not_resizable_keeps_its_width() {
+    let state = table_state();
+    let mut ui = TestApp::builder().size(600, 300).mount(|| {
+        table(orders(3), |o: &Order| o.id)
+            .columns([customer().width(200).resizable(false), city()])
+            .state(state)
+    });
+    let edge = header(&mut ui, "Customer");
+    let grip = Point::new(edge.x1, edge.center().y);
+    ui.drag(grip, Point::new(grip.x + 60., grip.y));
+    ui.double_click_at(grip);
+    ui.row("Ada").select();
+    ui.press_key(Key::Up, Modifiers::empty());
+    ui.press_key(Key::Right, Modifiers::SHIFT);
+    ui.pump_frame();
+    assert_eq!(state.width("Customer"), None);
+    assert_eq!(header(&mut ui, "Customer").width(), edge.width());
+}

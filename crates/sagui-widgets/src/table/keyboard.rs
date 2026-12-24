@@ -67,7 +67,8 @@ fn header_key(
             if let Some(placed) = table.core.columns.find(column) {
                 let wider = (key == Key::Right) != (placed.zone == Zone::Right);
                 let by = table.core.look.pad * if wider { 1. } else { -1. };
-                if table.core.specs[column].kind == Kind::Data {
+                let spec = &table.core.specs[column];
+                if spec.kind == Kind::Data && spec.resizable {
                     header::resize(&table.core, column, placed.width + by);
                 }
             }
