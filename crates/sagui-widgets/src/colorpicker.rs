@@ -99,6 +99,7 @@ impl View for ColorPicker {
             width: 0.0,
             pick: signal(None),
             invalid,
+            fade: Default::default(),
         };
         let id = self.options.insert(tree, self.color, widget);
         modifiers.apply(tree, id)
@@ -116,6 +117,7 @@ struct ColorField {
     /// counts as an edit.
     pick: RwSignal<Option<Color>>,
     invalid: Rc<Cell<bool>>,
+    fade: crate::button::Fade,
 }
 
 impl ColorField {
@@ -205,7 +207,12 @@ impl Widget for ColorField {
         Size::new(self.width.min(constraints.max.width), height)
     }
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
-        chrome::field(cx, bounds, state, self.invalid.get());
+        let invalid = self.invalid.get();
+        chrome::field_with(cx, bounds, state, invalid, false, |cx| {
+            let radius = f64::from(cx.theme().input.radius);
+            let fill = self.fade.fill(cx, state, radius);
+            crate::button::paint_surface(cx, bounds, &fill);
+        });
         let theme = cx.theme();
         let c = theme.colors;
         let inset = f64::from(theme.input.padding_y);
@@ -235,6 +242,11 @@ impl Widget for ColorField {
     ) -> Propagation {
         match *event {
             Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } if bounds.contains(pos) => Propagation::Stop,
+            Event::PointerUp {
                 pos,
                 button: MouseButton::Left,
                 ..
