@@ -316,6 +316,7 @@ struct Panel<T: 'static, K: Eq + Hash + 'static> {
     selected: RwSignal<Option<K>>,
     multi: Option<RwSignal<HashSet<K>>>,
     anchor: Option<K>,
+    #[cfg(feature = "a11y")]
     label: Option<Formatter<T>>,
     columns: Rc<Vec<Column<T>>>,
     headers: bool,
@@ -400,6 +401,7 @@ impl<T, K: Clone + Eq + Hash> View for Table<T, K> {
                     selected: self.selection.unwrap_or_else(|| signal(None)),
                     multi: self.multi,
                     anchor: None,
+                    #[cfg(feature = "a11y")]
                     label: self.label,
                     resized: columns.iter().map(|c| c.width).collect(),
                     columns,
@@ -871,6 +873,34 @@ impl<T, K: Clone + Eq + Hash> Widget for Panel<T, K> {
             node.set_multiselectable();
         }
         Some(node)
+    }
+    #[cfg(feature = "a11y")]
+    fn find_virtual_items(&self, role: sagui_core::accesskit::Role, name: &str) -> Vec<usize> {
+        use sagui_core::accesskit::Role;
+        if role
+            != if self.headers {
+                Role::Row
+            } else {
+                Role::ListBoxOption
+            }
+        {
+            return Vec::new();
+        }
+        let caption = self.label.as_ref().unwrap_or(&self.columns[0].format);
+        self.order.with(|order| {
+            self.items.with(|rows| {
+                order
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(pos, &i)| (caption(&rows[i]) == name).then_some(pos))
+                    .collect()
+            })
+        })
+    }
+    #[cfg(feature = "a11y")]
+    fn reveal_virtual_item(&mut self, i: usize) {
+        self.ensure_visible(i);
     }
     #[cfg(feature = "a11y")]
     fn semantic_children(&self, b: Rect) -> Vec<sagui_core::tree::SemanticChild> {

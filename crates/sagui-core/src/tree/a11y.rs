@@ -361,3 +361,50 @@ impl UiTree {
         self.process_reactive_updates();
     }
 }
+
+impl UiTree {
+    /// Reveal a unique virtual item. Returns the match count and never picks
+    /// one arbitrarily when multiple rows have the same name.
+    pub fn reveal_virtual(&mut self, role: Role, name: &str, within: Option<NodeId>) -> usize {
+        let mut hits = Vec::new();
+        for (id, n) in self.nodes.iter() {
+            if !self.can_interact(id) || within.is_some_and(|root| !self.is_descendant_of(id, root))
+            {
+                continue;
+            }
+            if let Some(w) = &n.widget {
+                hits.extend(
+                    w.find_virtual_items(role, name)
+                        .into_iter()
+                        .map(|pos| (id, pos)),
+                );
+            }
+        }
+        if let [(id, index)] = hits[..] {
+            self.nodes[id]
+                .widget
+                .as_mut()
+                .unwrap()
+                .reveal_virtual_item(index);
+            self.mark_layout_dirty(id);
+            self.mark_node_paint_dirty(id);
+        }
+        hits.len()
+    }
+
+    pub fn reveal(&mut self, owner: NodeId, bounds: crate::geometry::Rect) {
+        let mut cursor = owner;
+        while let Some(parent) = self.nodes.get(cursor).and_then(|n| n.parent) {
+            let n = &mut self.nodes[parent];
+            if n.widget
+                .as_mut()
+                .is_some_and(|w| w.scroll_to_rect(n.bounds, bounds))
+            {
+                self.mark_layout_dirty(parent);
+                self.mark_node_paint_dirty(parent);
+                break;
+            }
+            cursor = parent;
+        }
+    }
+}

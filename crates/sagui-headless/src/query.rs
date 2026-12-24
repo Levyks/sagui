@@ -112,6 +112,7 @@ impl TestHarness {
     named!(tab, Tab);
     named!(tree_item, TreeItem);
     named!(dialog, Dialog);
+    named!(option, ListBoxOption);
     named!(row, Row);
     named!(cell, GridCell);
     named!(menu_item, MenuItem);
@@ -226,6 +227,23 @@ impl<'a> Locator<'a> {
     #[track_caller]
     pub fn resolve(&mut self) -> SemanticNode {
         let mut found = self.matches();
+        if found.is_empty()
+            && let Some(label) = self.filter.label.as_ref().or(self.filter.text.as_ref())
+        {
+            let items = self.ui.semantics();
+            let mut choices: Vec<_> = items
+                .iter()
+                .filter(|n| !n.name().is_empty())
+                .map(|n| n.name())
+                .collect();
+            choices.sort_by_key(|name| distance(label, name));
+            choices.truncate(3);
+            panic!(
+                "No match for {:?}. Closest names {choices:?}\n{}",
+                self.filter,
+                self.ui.dump()
+            );
+        }
         assert_eq!(
             found.len(),
             1,
@@ -256,6 +274,33 @@ impl<'a> Locator<'a> {
         );
         p
     }
+    #[track_caller]
+    pub fn scroll_into_view(&mut self) {
+        if self.matches().is_empty()
+            && let (Some(role), Some(label)) = (self.filter.role, &self.filter.label)
+        {
+            let scope = self.parents.last().map(|filter| {
+                let nodes = self.ui.semantics();
+                let candidates: Vec<_> = nodes.iter().filter(|n| filter.matches(n)).collect();
+                assert_eq!(candidates.len(), 1, "expected a unique parent");
+                candidates[0].owner
+            });
+            let n = self.ui.tree.reveal_virtual(role, label, scope);
+            assert_eq!(n, 1, "expected one virtual item named {label:?}, found {n}");
+        }
+        for _ in 0..16 {
+            let n = self.resolve();
+            if n.visible_bounds() == n.bounds {
+                break;
+            }
+            self.ui.tree.reveal(n.owner, n.bounds);
+            if !self.ui.tree.needs_redraw() {
+                break;
+            }
+        }
+        self.expect_visible();
+    }
+
     #[track_caller]
     pub fn click(&mut self) {
         let p = self.point(|n| n.bounds);
@@ -418,4 +463,19 @@ impl<'a> Locator<'a> {
         let n = self.resolve();
         assert_eq!(n.bounds, n.visible_bounds());
     }
+}
+
+fn distance(a: &str, b: &str) -> usize {
+    let mut row: Vec<usize> = (0..=b.chars().take(100).count()).collect();
+    for (i, x) in a.chars().take(100).enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.chars().take(100).enumerate() {
+            let next = (row[j] + 1)
+                .min(row[j + 1] + 1)
+                .min(prev + usize::from(x != y));
+            prev = std::mem::replace(&mut row[j + 1], next);
+        }
+    }
+    *row.last().unwrap()
 }

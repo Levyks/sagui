@@ -491,6 +491,19 @@ pub trait Widget: 'static {
         None
     }
 
+    /// Adjust scrolling to bring a descendant in logical window coordinates into view.
+    fn scroll_to_rect(&mut self, _viewport: Rect, _target: Rect) -> bool {
+        false
+    }
+
+    /// Resolve offscreen virtual items only on explicit request.
+    #[cfg(feature = "a11y")]
+    fn find_virtual_items(&self, _role: accesskit::Role, _name: &str) -> Vec<usize> {
+        Vec::new()
+    }
+    #[cfg(feature = "a11y")]
+    fn reveal_virtual_item(&mut self, _index: usize) {}
+
     /// Logical items painted by this widget without allocating a retained child per row.
     #[cfg(feature = "a11y")]
     fn semantic_children(&self, _bounds: Rect) -> Vec<SemanticChild> {
@@ -629,6 +642,7 @@ struct Overlay {
 
 /// Arena-backed widget tree that owns all nodes, bounds, focus, overlays, signal subscriptions, and input state.
 pub struct UiTree {
+    backend_name: Option<&'static str>,
     redact_secrets: bool,
     overflow: Vec<(NodeId, NodeId)>,
     active_animations: Vec<NodeId>,
@@ -754,6 +768,7 @@ impl UiTree {
     fn new_with_locale(localization: Option<Localization>) -> Self {
         Self {
             nodes: SlotMap::with_key(),
+            backend_name: None,
             redact_secrets: false,
             overflow: Vec::new(),
             active_animations: Vec::new(),
@@ -1687,6 +1702,12 @@ impl UiTree {
         }
     }
 
+    pub fn set_backend_name(&mut self, name: &'static str) {
+        self.backend_name = Some(name);
+    }
+    pub fn backend_name(&self) -> Option<&'static str> {
+        self.backend_name
+    }
     pub fn animation_owners(&self) -> &[NodeId] {
         &self.active_animations
     }

@@ -445,6 +445,25 @@ impl WinitAppHandler {
         let (Some(window), Some(renderer)) = (&self.window, &mut self.renderer) else {
             return;
         };
+        // Some browsers expose CSS pixel extents to ResizeObserver, even
+        // with fractional device scaling. Match the physical backing store
+        // to the canvas's actual CSS box and the scale used by pointer input.
+        #[cfg(target_arch = "wasm32")]
+        let phys = {
+            use winit::platform::web::WindowExtWebSys;
+            window
+                .canvas()
+                .map(|canvas| {
+                    let scale = window.scale_factor();
+                    winit::dpi::LogicalSize::new(
+                        canvas.client_width() as f64,
+                        canvas.client_height() as f64,
+                    )
+                    .to_physical::<u32>(scale)
+                })
+                .unwrap_or_else(|| window.inner_size())
+        };
+        #[cfg(not(target_arch = "wasm32"))]
         let phys = window.inner_size();
         if phys.width == 0 || phys.height == 0 {
             return;
@@ -684,6 +703,10 @@ impl WinitAppHandler {
                 backend.create_text_measurer(self.font_family.as_deref(), font_bytes),
             );
         }
+        if self.bench_profile {
+            eprintln!("sagui: selected renderer {}", backend.name());
+        }
+        self.tree.set_backend_name(backend.name());
         self.resolved_backend = Some(backend);
         Some(renderer)
     }

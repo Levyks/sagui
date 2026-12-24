@@ -131,7 +131,7 @@ pub mod prelude {
     };
     #[cfg(feature = "derive")]
     pub use sagui_derive::{Form, Store};
-    pub use sagui_widgets::tabs::TabStyle;
+    pub use sagui_widgets::tabs::{TabStyle, keyed_tabs};
     pub use sagui_widgets::{
         CalendarMode, CanvasExt, CanvasItem, ContentTransitionKind, ControlTemplate, DockExt,
         GlyphKind, GridCellExt, GridColumn, GridLength, ImageFit, ImageOrientation,

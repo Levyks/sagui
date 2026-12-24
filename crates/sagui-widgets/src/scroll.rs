@@ -389,6 +389,24 @@ impl ScrollViewerWidget {
 }
 
 impl Widget for ScrollViewerWidget {
+    fn scroll_to_rect(&mut self, viewport: Rect, target: Rect) -> bool {
+        fn delta(lo: f64, hi: f64, start: f64, end: f64) -> f64 {
+            if start < lo {
+                start - lo
+            } else if end > hi {
+                (end - hi).min(start - lo)
+            } else {
+                0.
+            }
+        }
+        let old = (self.offset_x, self.offset_y);
+        self.offset_x = (old.0 + delta(viewport.x0, viewport.x1, target.x0, target.x1))
+            .clamp(0., self.max_scroll_x());
+        self.offset_y = (old.1 + delta(viewport.y0, viewport.y1, target.y0, target.y1))
+            .clamp(0., self.max_scroll_y());
+        old != (self.offset_x, self.offset_y)
+    }
+
     fn prefers_fill_width(&self) -> bool {
         true
     }

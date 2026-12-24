@@ -125,3 +125,25 @@ fn software_baselines_and_diff_artifacts() {
     }
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn reveal_offscreen_and_virtual_targets() {
+    let mut ui = TestHarness::new(scroll_viewer(vstack((
+        label("first").frame_height(500),
+        button("last"),
+    ))));
+    ui.button("last").expect_hidden();
+    ui.button("last").scroll_into_view();
+    ui.button("last").click();
+    ui.button("last").expect_focused();
+    let mut ui = TestHarness::new(
+        tree(signal((0..1000).collect()), |v| *v)
+            .format_label(|i| format!("Node {i}"))
+            .checkboxes(),
+    );
+    ui.tree_item("Node 999").scroll_into_view();
+    ui.tree_item("Node 999").check();
+    ui.tree_item("Node 999").expect_checked();
+    ui.tree_item("Node 0").scroll_into_view();
+    ui.tree_item("Node 0").expect_visible();
+}

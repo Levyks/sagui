@@ -948,6 +948,26 @@ impl<T, K: Clone + Eq + Hash> Widget for TreeWidget<T, K> {
         ))
     }
     #[cfg(feature = "a11y")]
+    fn find_virtual_items(&self, role: sagui_core::accesskit::Role, name: &str) -> Vec<usize> {
+        if role != sagui_core::accesskit::Role::TreeItem {
+            return Vec::new();
+        }
+        self.flat
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &key)| (self.entries[key].label == name).then_some(i))
+            .collect()
+    }
+    #[cfg(feature = "a11y")]
+    fn reveal_virtual_item(&mut self, i: usize) {
+        let top = i as f64 * self.config.row_height;
+        self.scroll = self
+            .scroll
+            .min(top)
+            .max(top + self.config.row_height - self.height)
+            .max(0.);
+    }
+    #[cfg(feature = "a11y")]
     fn semantic_children(&self, b: Rect) -> Vec<sagui_core::tree::SemanticChild> {
         use sagui_core::accesskit::{Action, Node, Role, Toggled};
         let range = self.range();

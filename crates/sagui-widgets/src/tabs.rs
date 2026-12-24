@@ -3,7 +3,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, RoundedRect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive::{self, IntoReactive, ReactiveProp, RwSignal};
+use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal};
 use sagui_core::render::PaintCx;
 use sagui_core::tree::{Cx, NodeFlags, TreeLayoutCx, UiTree, View, Widget};
 use smallvec::SmallVec;
@@ -95,7 +95,8 @@ pub enum TabStyle {
 
 pub struct TabControl {
     modifiers: sagui_core::tree::Modifiers,
-    selected: RwSignal<usize>,
+    selected: Binding<usize>,
+    keyed: bool,
     tabs: ReactiveProp<Vec<TabItem>>,
     style: TabStyle,
     placement: TabPlacement,
@@ -107,8 +108,70 @@ pub struct TabControl {
 pub fn tab_control(selected: RwSignal<usize>, tabs: impl IntoReactive<Vec<TabItem>>) -> TabControl {
     TabControl {
         modifiers: Default::default(),
-        selected,
+        selected: selected.bind(),
+        keyed: false,
         tabs: tabs.into_reactive(),
+        style: TabStyle::Underline,
+        placement: TabPlacement::Top,
+        closable: false,
+        on_close: None,
+    }
+}
+
+/// Dynamic pages selected by application key. Page builders are called once per
+/// live key. The selected key is preserved through reorder, and removal selects
+/// the first remaining page. A page may read the source by key for live details.
+pub fn keyed_tabs<T: 'static, K: Clone + Eq + std::hash::Hash + 'static, V: View + 'static>(
+    items: RwSignal<Vec<T>>,
+    selected: RwSignal<Option<K>>,
+    key: impl Fn(&T) -> K + 'static,
+    title: impl Fn(&T) -> String + 'static,
+    page: impl Fn(K) -> V + 'static,
+) -> TabControl {
+    use std::hash::Hasher;
+    use std::rc::Rc;
+    let key = Rc::new(key);
+    let read = key.clone();
+    let write = key.clone();
+    let page = Rc::new(page);
+    let selected = Binding::new(
+        move || {
+            selected.with(|sel| {
+                items.with(|rows| {
+                    rows.iter()
+                        .position(|r| Some(&read(r)) == sel.as_ref())
+                        .unwrap_or(if rows.is_empty() && sel.is_some() {
+                            0
+                        } else {
+                            usize::MAX
+                        })
+                })
+            })
+        },
+        move |i| selected.set(items.with(|rows| rows.get(i).map(|r| write(r)))),
+    );
+    let tabs = ReactiveProp::Dynamic(Rc::new(move || {
+        items.with(|rows| {
+            let mut keys = FxHashSet::default();
+            rows.iter()
+                .map(|item| {
+                    let k = key(item);
+                    assert!(keys.insert(k.clone()), "duplicate tab key");
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    k.hash(&mut hasher);
+                    let page = page.clone();
+                    tab_factory_item(hasher.finish().to_string(), title(item), move |tree| {
+                        page(k.clone()).build(tree)
+                    })
+                })
+                .collect()
+        })
+    }));
+    TabControl {
+        modifiers: Default::default(),
+        selected,
+        keyed: true,
+        tabs,
         style: TabStyle::Underline,
         placement: TabPlacement::Top,
         closable: false,
@@ -139,7 +202,8 @@ impl TabControl {
 }
 
 struct TabControlWidget {
-    selected: RwSignal<usize>,
+    selected: Binding<usize>,
+    keyed: bool,
     cached_selected: usize,
     items_source: ReactiveProp<Vec<TabItem>>,
     items: Vec<TabItem>,
@@ -170,8 +234,9 @@ impl View for TabControl {
             let initial_items = self.tabs.eval();
             tree.insert_widget(
                 TabControlWidget {
+                    cached_selected: self.selected.get(),
                     selected: self.selected,
-                    cached_selected: self.selected.get_untracked(),
+                    keyed: self.keyed,
                     items_source: self.tabs,
                     items: initial_items.clone(),
                     mounted: FxHashMap::default(),
@@ -226,7 +291,7 @@ impl Widget for TabControlWidget {
                 if next_items.is_empty() {
                     self.cached_selected = 0;
                 } else {
-                    if next_selected != self.cached_selected {
+                    if !self.keyed && next_selected != self.cached_selected {
                         self.selected.set(next_selected);
                     }
                     self.cached_selected = next_selected;
@@ -250,7 +315,12 @@ impl Widget for TabControlWidget {
             }
             if !self.items.is_empty() {
                 let max_idx = self.items.len() - 1;
-                let requested = self.selected.get().min(max_idx);
+                let raw = self.selected.get();
+                let requested = if self.keyed && raw > max_idx {
+                    0
+                } else {
+                    raw.min(max_idx)
+                };
                 let next = if self.enabled[requested] {
                     requested
                 } else {
@@ -266,6 +336,10 @@ impl Widget for TabControlWidget {
                     self.cached_selected = next;
                     changed = true;
                 }
+            } else if self.keyed && self.selected.get() != usize::MAX {
+                self.selected.set(usize::MAX);
+                self.cached_selected = 0;
+                changed = true;
             } else if self.cached_selected != 0 {
                 self.cached_selected = 0;
                 changed = true;
@@ -394,7 +468,29 @@ impl Widget for TabControlWidget {
                 cursor += 34.;
                 rect
             };
-            self.header_rects.push(rect.intersect(strip));
+            self.header_rects.push(rect);
+        }
+        if let Some(active) = self.header_rects.get(self.cached_selected).copied() {
+            // Keep keyboard selection reachable even in a very narrow strip.
+            let offset = if horizontal {
+                (active.x1 - strip.x1 + 4.)
+                    .max(0.)
+                    .min(active.x0 - strip.x0)
+            } else {
+                (active.y1 - strip.y1 + 4.)
+                    .max(0.)
+                    .min(active.y0 - strip.y0)
+            };
+            for rect in &mut self.header_rects {
+                if horizontal {
+                    rect.x0 -= offset;
+                    rect.x1 -= offset;
+                } else {
+                    rect.y0 -= offset;
+                    rect.y1 -= offset;
+                }
+                *rect = rect.intersect(strip);
+            }
         }
         if let Some(&child) = children.get(self.cached_selected) {
             cx.arrange_child(child, page);
@@ -508,6 +604,26 @@ impl Widget for TabControlWidget {
         state: NodeFlags,
     ) -> Propagation {
         match *event {
+            Event::PointerWheel { pos, delta_y, .. }
+                if self.strip.contains(pos) && delta_y != 0. =>
+            {
+                let range = if delta_y < 0. {
+                    self.cached_selected + 1..self.headers.len()
+                } else {
+                    0..self.cached_selected
+                };
+                let next = if delta_y < 0. {
+                    range.into_iter().find(|&i| self.enabled[i])
+                } else {
+                    range.rev().find(|&i| self.enabled[i])
+                };
+                if let Some(i) = next {
+                    self.selected.set(i);
+                    cx.request_layout();
+                    return Propagation::Stop;
+                }
+                Propagation::Continue
+            }
             Event::PointerMove { pos, .. } => {
                 let next = self
                     .header_rects

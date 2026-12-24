@@ -234,3 +234,61 @@ fn scoped_theme_updates_do_not_change_siblings() {
     assert_eq!(colors(&ui), [Theme::LIGHT.accent; 2]);
     assert_eq!(ui.button("Two").bounds().height(), 44.);
 }
+
+#[test]
+fn dynamic_keyed_tabs_keep_visible_selection_and_live_pages() {
+    let rows = signal(vec![1, 2, 3]);
+    let selected = signal(Some(2));
+    let builds = signal(0);
+    let mut ui = TestHarness::builder().size(165, 180).mount(|| {
+        keyed_tabs(
+            rows,
+            selected,
+            |id| *id,
+            |id| format!("Document number {id}"),
+            move |id| {
+                builds.update(|n| *n += 1);
+                text(format!("Contents {id}"))
+            },
+        )
+        .closable(true)
+    });
+    ui.tab("Document number 2").expect_visible();
+    ui.tab("Document number 2").expect_selected();
+    rows.set(vec![3, 1, 2]);
+    ui.pump_frame();
+    assert_eq!(builds.get(), 3);
+    ui.expect_text("Contents 2");
+    assert_eq!(selected.get(), Some(2));
+    rows.set(vec![3, 1]);
+    ui.pump_frame();
+    assert_eq!(selected.get(), Some(3));
+    rows.set(Vec::new());
+    ui.pump_frame();
+    assert_eq!(selected.get(), None);
+    rows.set(vec![2]);
+    ui.pump_frame();
+    assert_eq!(selected.get(), Some(2));
+    assert_eq!(builds.get(), 4);
+}
+#[test]
+fn custom_content_and_styled_buttons_route_as_one_action() {
+    let n = signal(0);
+    let mut ui = TestHarness::new(
+        button("Save")
+            .content(row![text("+"), text("Save")].gap(4))
+            .margin(4)
+            .primary()
+            .danger()
+            .on_click(move || n.update(|n| *n += 1))
+            .style(|t, _| ButtonStyle {
+                background: t.success,
+                foreground: t.surface_bg,
+                border: None,
+                radius: 6.,
+            }),
+    );
+    ui.button("Save").click();
+    ui.press_key(Key::Enter, Modifiers::empty());
+    assert_eq!(n.get(), 2);
+}
