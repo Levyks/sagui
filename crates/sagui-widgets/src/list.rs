@@ -1046,6 +1046,9 @@ impl Widget for ListPane {
             .filter(|_| self.current_header().is_none());
         let motion = self.motion();
         let frame = motion.and_then(|m| m.reveal.frame(cx));
+        if frame.is_some() {
+            cx.move_children();
+        }
         let clip = self.rows.clip();
         cx.with_clip(clip, |cx| {
             let Some((motion, frame)) = motion.zip(frame) else {
