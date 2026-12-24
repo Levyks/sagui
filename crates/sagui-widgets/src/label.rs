@@ -112,6 +112,15 @@ pub struct Label {
     color: ReactiveProp<Option<Color>>,
     muted: ReactiveProp<bool>,
     trimming: ReactiveProp<crate::rich_text::TextTrimming>,
+    /// A built-in text that follows the language.
+    message: Option<sagui_core::localization::Message>,
+}
+
+/// A label with one of the built-in texts.
+pub(crate) fn localized_label(message: sagui_core::localization::Message) -> Label {
+    let mut view = label("");
+    view.message = Some(message);
+    view
 }
 
 /// Creates a `Label` from static text or a reactive closure (`move || format!(...)`).
@@ -127,6 +136,7 @@ pub fn label(text: impl IntoTextSource) -> Label {
         color: ReactiveProp::Static(None),
         muted: ReactiveProp::Static(false),
         trimming: ReactiveProp::Static(crate::rich_text::TextTrimming::None),
+        message: None,
     }
 }
 
@@ -232,6 +242,15 @@ impl View for Label {
 }
 
 impl Widget for LabelWidget {
+    fn localization_changed(&mut self, localization: &sagui_core::localization::Localization) {
+        if let Some(message) = self.source.message {
+            let text = localization.message(message).to_owned();
+            self.cached_text.clone_from(&text);
+            self.source.source = TextSource::Static(text);
+            self.trimmed = None;
+        }
+    }
+
     fn reactive_invalidation(&self) -> sagui_core::tree::ReactiveInvalidation {
         if self.layout_changed {
             sagui_core::tree::ReactiveInvalidation::Layout

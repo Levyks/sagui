@@ -4,7 +4,7 @@ use super::*;
 use sagui_core::accesskit::Role;
 use sagui_core::reactive::signal;
 use sagui_widgets::{
-    MenuItem, PopupPlacement, breakpoints, button, combo_box, context_menu, popup, vstack,
+    MenuItem, PopupPlacement, breakpoints, button, context_menu, popup, select, vstack,
 };
 
 fn bounds(ui: &mut TestHarness, name: &str) -> Rect {
@@ -70,19 +70,21 @@ fn long_dropdown_shrinks_instead_of_covering_its_field() {
     let items: Vec<String> = (0..50).map(|i| format!("Item {i}")).collect();
     let mut ui = TestHarness::new(vstack((
         button("spacer").frame_height(100.),
-        combo_box(signal(0usize), items).test_id("combo"),
+        select(signal(items), |s| s.clone())
+            .label(|s| s)
+            .test_id("combo"),
     )))
     .with_size(300., 300.);
     let field = ui.by_test_id("combo").bounds();
     ui.click_at(field.center());
-    let menu = ui.by_role(Role::Menu).bounds();
+    let menu = ui.by_role(Role::ListBox).bounds();
     assert!(
         menu.y0 >= field.y1 || menu.y1 <= field.y0,
         "{menu:?} covers {field:?}"
     );
     assert!(menu.y0 >= 0. && menu.y1 <= 300.);
     ui.press_key(Key::End, Modifiers::empty());
-    let last = ui.by_role(Role::MenuItem).name("Item 49").bounds();
+    let last = ui.by_role(Role::ListBoxOption).name("Item 49").bounds();
     assert!(
         last.y0 >= menu.y0 && last.y1 <= menu.y1,
         "{last:?} {menu:?}"

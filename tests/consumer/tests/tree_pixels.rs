@@ -5,6 +5,34 @@ use sagui::{
     sw::{FontData, SoftwareRenderer},
 };
 use std::collections::HashSet;
+
+struct Node {
+    id: &'static str,
+    label: &'static str,
+    children: Vec<Node>,
+    lazy: bool,
+}
+
+fn group(id: &'static str, label: &'static str, children: Vec<Node>) -> Node {
+    Node {
+        id,
+        label,
+        children,
+        lazy: false,
+    }
+}
+
+fn leaf(id: &'static str, label: &'static str) -> Node {
+    group(id, label, Vec::new())
+}
+
+fn lazy(id: &'static str, label: &'static str) -> Node {
+    Node {
+        lazy: true,
+        ..leaf(id, label)
+    }
+}
+
 #[test]
 fn permission_states() {
     for (mode, t, scale) in [("light", Theme::indigo(), 1.), ("dark", Theme::indigo().dark(), 1.25)] {
@@ -17,31 +45,31 @@ fn permission_states() {
             .software(SoftwareRenderer::pinned(font))
             .mount(|| {
                 let nodes = signal(vec![
-                    TreeNode::group(
+                    group(
                         "zeus",
                         "Zeus NG",
                         vec![
-                            TreeNode::leaf("read", "Read parameters"),
-                            TreeNode::leaf("write", "Write parameters"),
-                            TreeNode::leaf("lock", "Firmware update"),
-                            TreeNode::lazy("busy", "Advanced settings"),
+                            leaf("read", "Read parameters"),
+                            leaf("write", "Write parameters"),
+                            leaf("lock", "Firmware update"),
+                            lazy("busy", "Advanced settings"),
                         ],
                     ),
-                    TreeNode::group(
+                    group(
                         "odin",
                         "Odin F40",
-                        vec![TreeNode::leaf("logs", "Read logs")],
+                        vec![leaf("logs", "Read logs")],
                     ),
-                    TreeNode::leaf(
+                    leaf(
                         "long",
                         "Long label cropped at the edge of the scroll viewport",
                     ),
-                    TreeNode::leaf("end", "End of list"),
+                    leaf("end", "End of list"),
                 ]);
                 col![
-                    tree(nodes, |n| n.id.clone())
+                    tree(nodes, |n: &Node| n.id.to_owned())
                         .children(|n| &n.children)
-                        .label(|n| &n.label)
+                        .label(|n| n.label)
                         .disabled_if(|n| n.id == "lock")
                         .lazy(|n| n.lazy, |_, _| {})
                         .selected(signal(Some("read".to_string())))

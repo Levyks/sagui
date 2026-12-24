@@ -199,6 +199,30 @@ impl TestHarness {
         self
     }
 
+    /// Light, dark or the system's, as [`App::theme_mode`] does for a window.
+    /// The system is what [`set_system_dark`](Self::set_system_dark) says.
+    ///
+    /// [`App::theme_mode`]: sagui_core::app::App::theme_mode
+    pub fn theme_mode(
+        mut self,
+        mode: impl sagui_core::reactive::IntoReactive<sagui_core::style::ThemeMode>,
+    ) -> Self {
+        self.tree.set_theme_mode(mode);
+        self.pump_frame();
+        self
+    }
+
+    /// Stands for the system switching between light and dark.
+    pub fn set_system_dark(&mut self, dark: bool) {
+        self.tree.set_system_dark(Some(dark));
+        self.pump_frame();
+    }
+
+    /// The theme in effect.
+    pub fn theme(&self) -> sagui_core::style::Theme {
+        self.tree.theme()
+    }
+
     pub fn clock(&self) -> &VirtualClock {
         &self.clock
     }

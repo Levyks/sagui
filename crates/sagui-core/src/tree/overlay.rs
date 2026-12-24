@@ -146,6 +146,8 @@ pub struct PopupOptions {
     dismiss: Dismiss,
     modal: bool,
     fill_window: bool,
+    press_through: bool,
+    tab_into: bool,
     on_close: Option<CloseHandler>,
     on_key: Option<KeyHandler>,
 }
@@ -163,6 +165,8 @@ impl Default for PopupOptions {
             dismiss: Dismiss::Light,
             modal: false,
             fill_window: false,
+            press_through: false,
+            tab_into: false,
             on_close: None,
             on_key: None,
         }
@@ -211,10 +215,25 @@ macro_rules! option_setters {
             self.options_mut().dismiss = dismiss;
             self
         }
+        /// For a popup that keeps the focus on its anchor: Tab from the anchor goes
+        /// into the content, if something there takes the focus, Tab past its end
+        /// goes on after the anchor, and Shift+Tab goes back.
+        pub fn tab_into(mut self) -> Self {
+            self.options_mut().tab_into = true;
+            self
+        }
         /// Block everything behind the popup from the pointer, the keyboard and
         /// accessibility until it closes.
         pub fn modal(mut self) -> Self {
             self.options_mut().modal = true;
+            self
+        }
+        /// The outside press that closes the popup also reaches what is under it,
+        /// so that one click does both. For lists of suggestions and other popups
+        /// that help with what is around them. Default: the press is used up,
+        /// which a menu or a select wants. A modal popup underneath still keeps it.
+        pub fn press_through(mut self) -> Self {
+            self.options_mut().press_through = true;
             self
         }
         /// Cover the whole window and ignore the anchor's position, for content that
@@ -419,6 +438,7 @@ pub(super) struct Interaction<'a> {
     pub(super) nodes: &'a SlotMap<NodeId, super::Node>,
     pub(super) root: Option<NodeId>,
     pub(super) overlays: &'a [Overlay],
+    pub(super) raised: &'a [NodeId],
 }
 
 impl Interaction<'_> {
@@ -436,12 +456,14 @@ impl Interaction<'_> {
         }
 
         let mut id = id;
+        let mut raised = false;
         while let Some(node) = self.nodes.get(id) {
+            raised |= self.raised.contains(&id);
             if !node.props.cached_visible {
                 return false;
             }
             let Some(parent_id) = node.parent else {
-                return (floor.is_none() && self.root == Some(id))
+                return ((floor.is_none() || raised) && self.root == Some(id))
                     || self.overlays[floor.unwrap_or(0)..]
                         .iter()
                         .any(|overlay| overlay.node == id);
@@ -455,7 +477,7 @@ impl Interaction<'_> {
             if parent
                 .widget
                 .as_ref()
-                .is_some_and(|widget| !widget.is_child_visible(index))
+                .is_some_and(|widget| widget.blocks_children() || !widget.is_child_visible(index))
             {
                 return false;
             }
@@ -466,6 +488,17 @@ impl Interaction<'_> {
 }
 
 impl UiTree {
+    /// Draws `id` and what is in it over every popup, and keeps it in reach of
+    /// the pointer, the keyboard and assistive technology while a modal popup
+    /// is open. For messages that must get through, such as toasts. It stays
+    /// where it is in the tree and in the layout.
+    #[doc(hidden)]
+    pub fn keep_above_popups(&mut self, id: NodeId) {
+        let nodes = &self.nodes;
+        self.raised.retain(|raised| nodes.contains_key(*raised));
+        self.raised.push(id);
+    }
+
     pub fn can_interact(&self, id: NodeId) -> bool {
         self.interaction().can_interact(id)
     }
@@ -475,6 +508,7 @@ impl UiTree {
             nodes: &self.nodes,
             root: self.root,
             overlays: &self.overlays,
+            raised: &self.raised,
             pointer_rested: self.pointer_rested,
         }
     }
@@ -960,6 +994,10 @@ impl UiTree {
     /// Closes the popups a press at `pos` is outside of. Returns whether the press
     /// was used up doing so.
     pub(super) fn dismiss_popups_outside(&mut self, pos: Point) -> bool {
+        // A press on what is above the popups is not a press beside them.
+        if self.hit_test_raised(pos).is_some() {
+            return false;
+        }
         let mut outside: SmallVec<[PopupHandle; 4]> = SmallVec::new();
         let mut lowest = None;
         let mut inside = None;
@@ -977,10 +1015,11 @@ impl UiTree {
             if o.options.dismiss == Dismiss::Light {
                 outside.push(o.handle);
                 lowest = Some(i);
-                blocking |= self.nodes[o.node]
-                    .widget
-                    .as_ref()
-                    .is_some_and(|w| w.blocks_outside_press());
+                blocking |= !o.options.press_through
+                    && self.nodes[o.node]
+                        .widget
+                        .as_ref()
+                        .is_some_and(|w| w.blocks_outside_press());
             }
             if o.options.modal {
                 behind_modal = true;
@@ -1069,6 +1108,9 @@ impl UiTree {
 
     /// Tab: popups that do not keep focus close, then focus moves.
     pub(super) fn tab_focus(&mut self, back: bool) {
+        if self.tab_through_popup(back) {
+            return;
+        }
         while let Some(top) = self.top_popup() {
             let o = &self.overlays[top];
             let inside = self
@@ -1106,6 +1148,44 @@ impl UiTree {
         }
     }
 
+    /// Tab between the anchor and the content of a popup made with
+    /// [`PopupOptions::tab_into`], which stands right after its anchor.
+    fn tab_through_popup(&mut self, back: bool) -> bool {
+        let Some(top) = self.top_popup() else {
+            return false;
+        };
+        let o = &self.overlays[top];
+        let (Anchor::Node(anchor), Some(focused)) = (o.anchor, self.focused) else {
+            return false;
+        };
+        if !o.options.tab_into || o.options.focus != PopupFocus::KeepOwner {
+            return false;
+        }
+        let (node, handle) = (o.node, o.handle);
+        let stays = o.options.modal || o.options.dismiss == Dismiss::Manual;
+        let inside = self.focusable_in(Some(node));
+        let at_anchor = self.focusable_in(Some(anchor));
+        let (Some(&first), Some(&last), Some(&opener)) =
+            (inside.first(), inside.last(), at_anchor.last())
+        else {
+            return false;
+        };
+        if !back && focused == opener {
+            self.set_focus_inner(Some(first), true);
+        } else if back && focused == first {
+            self.set_focus_inner(Some(opener), true);
+        } else if !back && focused == last && !o.options.modal {
+            if !stays {
+                self.close_overlays(&[handle], CloseReason::Closed);
+            }
+            self.set_focus_inner(Some(opener), true);
+            self.focus_next();
+        } else {
+            return false;
+        }
+        true
+    }
+
     /// Moves focus to the next focusable widget in tree order (wrapping around).
     pub fn focus_next(&mut self) {
         self.step_focus(false);
@@ -1117,9 +1197,31 @@ impl UiTree {
     }
 
     fn step_focus(&mut self, back: bool) {
-        let order = self.focusable_nodes();
+        // From where something was removed, in the popup it was in if that stays.
+        let start = self.focus_start.take().filter(|_| self.focused.is_none());
+        let order = match &start {
+            Some(place) if self.overlays.iter().any(|o| o.node == place.root) => {
+                self.focusable_in(Some(place.root))
+            }
+            _ => self.focusable_nodes(),
+        };
         if order.is_empty() {
             return;
+        }
+        if let Some(place) = &start {
+            let side = |id: &NodeId| {
+                let other = self.place_of(*id)?;
+                (other.root == place.root).then(|| other.path >= place.path)
+            };
+            let next = if back {
+                order.iter().rev().find(|id| side(id) == Some(false))
+            } else {
+                order.iter().find(|id| side(id) == Some(true))
+            };
+            if let Some(&next) = next {
+                self.set_focus_inner(Some(next), true);
+                return;
+            }
         }
         let len = order.len();
         let next = match self
@@ -1157,7 +1259,18 @@ impl UiTree {
             .or_else(|| modal_floor(&self.overlays).map(|i| self.overlays[i].node))
             .or_else(|| self.focus_scopes.last().map(|(root, _)| *root))
             .or(self.root);
-        self.focusable_in(scope)
+        let mut order = self.focusable_in(scope);
+        // Behind a modal, what is kept above it comes after it in the Tab order.
+        if modal_floor(&self.overlays).is_some() {
+            for &raised in &self.raised {
+                for id in self.focusable_in(Some(raised)) {
+                    if !order.contains(&id) {
+                        order.push(id);
+                    }
+                }
+            }
+        }
+        order
     }
 
     fn focusable_in(&self, scope: Option<NodeId>) -> Vec<NodeId> {
@@ -1178,11 +1291,36 @@ impl UiTree {
         if node.flags.contains(NodeFlags::FOCUSABLE) {
             out.push(id);
         }
+        let before = out.len();
         for (idx, &child) in node.children.iter().enumerate() {
             if node.widget.as_ref().is_none_or(|w| w.is_child_visible(idx)) {
                 self.collect_focusable(child, out);
             }
         }
+        if out.len() == before
+            && !node.flags.contains(NodeFlags::FOCUSABLE)
+            && node.widget.as_ref().is_some_and(|w| w.focus_to_scroll())
+        {
+            out.push(id);
+        }
+    }
+
+    /// Whether the node is one that can have the focus.
+    pub(super) fn takes_focus(&self, id: NodeId) -> bool {
+        let Some(node) = self.nodes.get(id) else {
+            return false;
+        };
+        if node.flags.contains(NodeFlags::FOCUSABLE) {
+            return true;
+        }
+        if !node.widget.as_ref().is_some_and(|w| w.focus_to_scroll()) {
+            return false;
+        }
+        let mut inside = Vec::new();
+        for &child in &node.children {
+            self.collect_focusable(child, &mut inside);
+        }
+        inside.is_empty()
     }
 
     /// Runs `f` with the context a widget at `id` gets. The caller passes the rest of
@@ -1201,6 +1339,7 @@ impl UiTree {
                 nodes: &self.nodes,
                 root: self.root,
                 overlays: &self.overlays,
+                raised: &self.raised,
                 pointer_rested: self.pointer_rested,
             }),
             needs_layout: &mut requested_layout,

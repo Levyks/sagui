@@ -129,17 +129,13 @@ fn by_name(calls: &Rc<Cell<usize>>) -> SortBy<Item> {
 }
 
 #[test]
-fn text_sort_matches_the_0_4_cell_order() {
-    let cells = ["10", " 2 ", "1a", "b", "A", "-1.5", "", "nan", "Ábc", "a b"];
-    for a in cells {
-        for b in cells {
-            assert_eq!(
-                SortValue::from_cell(a).compare(&SortValue::from_cell(b)),
-                crate::gridview::compare_cells(a, b),
-                "{a:?} against {b:?}"
-            );
-        }
-    }
+fn text_sorts_numbers_first_by_value_then_text_without_case() {
+    let mut cells = ["10", " 2 ", "1a", "b", "A", "-1.5", "", "nan", "Ábc", "a b"];
+    cells.sort_by(|a, b| SortValue::from_cell(a).compare(&SortValue::from_cell(b)));
+    assert_eq!(
+        cells,
+        ["-1.5", " 2 ", "10", "nan", "", "1a", "A", "a b", "b", "Ábc"]
+    );
 }
 
 #[test]
@@ -1041,4 +1037,20 @@ fn a_row_handle_follows_its_item_and_survives_its_removal() {
     assert_eq!(name(), "");
     assert_eq!(row.try_with(|item| item.id), None);
     drop(engine);
+}
+
+#[test]
+fn mixed_numbers_and_text_have_no_sort_cycles() {
+    let values = ["10", "2", "1a", "02", "NaN", "inf", "", "a", "A", "-0", "0"];
+    let compare = |a: &str, b: &str| SortValue::from_cell(a).compare(&SortValue::from_cell(b));
+    for a in values {
+        for b in values {
+            assert_eq!(compare(a, b), compare(b, a).reverse());
+            for c in values {
+                if !compare(a, b).is_gt() && !compare(b, c).is_gt() {
+                    assert!(!compare(a, c).is_gt(), "{a:?} <= {b:?} <= {c:?}");
+                }
+            }
+        }
+    }
 }

@@ -171,7 +171,7 @@ pub fn build_full_app_demo() -> impl View {
     // Form signals
     let svc_name = RwSignal::new("billing-api".to_owned());
     let api_token = RwSignal::new("sk_live_9f8a7b6c".to_owned());
-    let env_idx = RwSignal::new(1usize);
+    let env = RwSignal::new(Some("Production".to_owned()));
     let release_date = RwSignal::new(SimpleDate::new(2026, 12, 15));
     let replicas = RwSignal::new(4.0f64);
     let cpu_pct = RwSignal::new(65.0f64);
@@ -180,8 +180,8 @@ pub fn build_full_app_demo() -> impl View {
     let tag_color = RwSignal::new(Color::rgb(224, 90, 43));
 
     // Services table signals
-    let svc_sel = RwSignal::new(Some(0usize));
-    let svc_rows = RwSignal::new(vec![
+    let svc_sel = RwSignal::new(Some("billing-api".to_owned()));
+    let svc_rows: RwSignal<Vec<Vec<String>>> = RwSignal::new(vec![
         vec![
             "billing-api".into(),
             "Production".into(),
@@ -304,15 +304,13 @@ pub fn build_full_app_demo() -> impl View {
                     hstack((
                         vstack((
                             label("Environment").font_size(12.0).muted(),
-                            combo_box(
-                                env_idx,
-                                vec![
-                                    "Development".into(),
-                                    "Production".into(),
-                                    "Staging".into(),
-                                    "Canary".into(),
-                                ],
-                            )
+                            select_of(RwSignal::new(vec![
+                                "Development".to_owned(),
+                                "Production".to_owned(),
+                                "Staging".to_owned(),
+                                "Canary".to_owned(),
+                            ]))
+                            .selected(env)
                             .width(170.0),
                         ))
                         .spacing(4.0),
@@ -388,17 +386,15 @@ pub fn build_full_app_demo() -> impl View {
     let services_page = scroll_viewer(
         vstack((
             label("Active Cluster Services").font_size(16.0).bold(),
-            grid_view(
-                vec![
-                    GridColumn::new("Service", 160.0),
-                    GridColumn::new("Env", 110.0),
-                    GridColumn::new("Pods", 75.0),
-                    GridColumn::new("P95", 85.0),
-                ],
-                svc_rows,
-                svc_sel,
-            )
-            .size(560.0, 170.0),
+            table(svc_rows, |row| row[0].clone())
+                .columns([
+                    Column::text("Service", |row: &Vec<String>| &row[0]).width(160),
+                    Column::text("Env", |row: &Vec<String>| &row[1]).width(110),
+                    Column::text("Pods", |row: &Vec<String>| &row[2]).width(75),
+                    Column::text("P95", |row: &Vec<String>| &row[3]).width(85),
+                ])
+                .selected(svc_sel)
+                .size(560.0, 170.0),
             group_box(
                 "Request Latency Trend (Custom 2D Canvas)",
                 custom_paint(530.0, 100.0, |cx, bounds| {

@@ -1471,6 +1471,16 @@ impl Widget for ContextMenuWidget {
 
     fn paint(&self, _cx: &mut PaintCx<'_>, _bounds: Rect, _state: NodeFlags) {}
 
+    #[cfg(feature = "a11y")]
+    fn decorates_content(&self) -> bool {
+        true
+    }
+
+    #[cfg(feature = "a11y")]
+    fn decorate_content(&self, node: &mut sagui_core::accesskit::Node, _first: bool) {
+        node.add_action(sagui_core::accesskit::Action::ShowContextMenu);
+    }
+
     fn event(
         &mut self,
         cx: &mut Cx<'_>,

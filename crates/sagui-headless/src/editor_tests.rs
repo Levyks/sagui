@@ -642,13 +642,15 @@ fn segmented_control_stretches_segments_across_its_bounds() {
 
 #[test]
 fn button_and_text_inputs_share_default_height() {
-    use sagui_widgets::{button, combo_box, hstack, password_box, text_box};
+    use sagui_widgets::{button, hstack, password_box, select, text_box};
     let (mut a, mut b, mut c, mut d) = Default::default();
     let app = TestHarness::new(
         hstack((
             button("Send").capture_id(&mut a),
             text_box(RwSignal::new(String::new())).capture_id(&mut b),
-            combo_box(RwSignal::new(0), vec!["x".to_owned()]).capture_id(&mut c),
+            select(RwSignal::new(vec![0]), |n| *n)
+                .format_label(|n| n.to_string())
+                .capture_id(&mut c),
             password_box(RwSignal::new(String::new())).capture_id(&mut d),
         ))
         .spacing(8.0),
@@ -662,14 +664,8 @@ fn button_and_text_inputs_share_default_height() {
             app.bounds_of(id)
         );
     }
-    let expected = ApproximateTextMeasurer
-        .measure_text("Ag", sagui_widgets::metrics::CONTROL_FONT_SIZE)
-        .height
-        + 2.0 * sagui_widgets::metrics::CONTROL_PADDING_Y;
-    assert!(
-        (h - expected.max(sagui_core::style::Theme::indigo().metrics.control_height as f64)).abs()
-            < 1e-6
-    );
+    let theme = sagui_core::style::Theme::indigo();
+    assert!((h - f64::from(theme.metrics.control_height)).abs() < 1e-6);
 }
 
 #[test]

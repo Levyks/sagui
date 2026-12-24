@@ -8,14 +8,14 @@ export const CATALOG = [
     name: "Full App Demo",
     category: "Showcase",
     expanded: true,
-    description: "Realistic multi-page desktop application (Service Deployment Studio) combining MenuBar, ToolBar, NavigationView, forms, GridView, custom 2D Canvas sparkline, ToastHost, and clock-driven animations.",
+    description: "Realistic multi-page desktop application (Service Deployment Studio) combining MenuBar, ToolBar, NavigationView, forms, a table, custom 2D Canvas sparkline, ToastHost, and clock-driven animations.",
     variants: [
       {
         label: "Service Deployment Studio",
         slot: 57,
         code: `// Composing a realistic multi-page desktop app with sagui:
 toast_host(
-    toast_msg,
+    messages,
     dock_panel((
         vstack((top_menu, top_toolbar)).dock_top(),
         navigation_view(
@@ -360,16 +360,16 @@ toggle_switch("Auto-save documents", auto_save)`
   },
   {
     id: "segmented-control",
-    name: "SegmentedControl",
+    name: "Segmented",
     category: "Selection & Pickers",
-    description: "Horizontal multi-option pill selector with Left/Right keyboard navigation.",
+    description: "A strip of segments for one typed value, with Left/Right keyboard navigation.",
     variants: [
       {
         label: "Default",
         slot: 20,
-        code: `let range = signal(1usize);
+        code: `let range = signal("Week");
 
-segmented_control(range, ["Day", "Week", "Month", "Year"])`
+segmented(["Day", "Week", "Month", "Year"], range).label(|p| p)`
       }
     ]
   },
@@ -398,20 +398,22 @@ slider(quality, 0.0, 100.0)
     ]
   },
   {
-    id: "combobox",
-    name: "ComboBox",
+    id: "select",
+    name: "Select",
     category: "Selection & Pickers",
-    description: "Dropdown selector that opens a floating popup list and supports Escape dismissal.",
+    description: "Keyed dropdown that opens a floating list, with optional search, several choices and remote items.",
     variants: [
       {
         label: "Default",
         slot: 23,
-        code: `let selected = signal(0usize);
+        code: `let selected = signal(Some("Rust 2024".to_owned()));
 
-combo_box(
-    selected,
-    vec!["Rust 2024".into(), "WebAssembly".into(), "Win32 GDI+".into()],
-)
+select_of(signal(vec![
+    "Rust 2024".to_owned(),
+    "WebAssembly".to_owned(),
+    "Win32 GDI+".to_owned(),
+]))
+.selected(selected)
 .width(240.0)`
       }
     ]
@@ -614,17 +616,24 @@ image_view(img)
     id: "toast-host",
     name: "ToastHost",
     category: "Display & Feedback",
-    description: "Wraps a root view to display a dismissible floating bottom-right notification banner whenever its signal is Some(text).",
+    description: "Wraps a root view and shows queued notifications in its corner, with levels, actions and timeouts.",
     variants: [
       {
         label: "Default",
         slot: 35,
-        code: `let toast = signal(Some("File saved successfully!".to_owned()));
+        code: `let messages = toasts();
+messages.success("File saved successfully!").persistent();
 
 toast_host(
-    toast,
-    button("Show Toast")
-        .on_click(move || toast.set(Some("Hello from sagui!".into()))),
+    messages,
+    hstack((
+        button("Show Toast").on_click(move || {
+            messages.show("New notification from sagui!");
+        }),
+        button("With undo").on_click(move || {
+            messages.show("Deleted").action("Undo", || {});
+        }),
+    )),
 )`
       }
     ]
@@ -645,23 +654,26 @@ toast_host(
 
   // ---- Data & Navigation ----
   {
-    id: "listbox",
-    name: "ListBox",
+    id: "list",
+    name: "List",
     category: "Data & Navigation",
-    description: "O(visible) virtualized list box supporting tens of thousands of rows, keyboard navigation, and a draggable scrollbar.",
+    description: "O(visible) virtualized list supporting tens of thousands of rows, keyboard navigation, and a draggable scrollbar.",
     variants: [
       {
         label: "10,000 Rows",
         slot: 37,
-        code: `let selected = signal(Some(2usize));
-let items = signal((0..10_000).map(|i| format!("Row #{i}")).collect());
+        code: `let selected = signal(Some("Row #2".to_owned()));
+let items = signal((0..10_000).map(|i| format!("Row #{i}")).collect::<Vec<_>>());
 
-list_box(selected, items).size(340.0, 170.0)`
+list(items, String::clone)
+    .label(|row| row)
+    .selected(selected)
+    .size(340.0, 170.0)`
       }
     ]
   },
   {
-    id: "treeview",
+    id: "tree",
     name: "Checkable tree",
     category: "Data & Navigation",
     description: "Select rows or check entire groups. Space toggles checks, Enter selects, and arrows navigate.",
@@ -669,17 +681,23 @@ list_box(selected, items).size(340.0, 170.0)`
       {
         label: "Default",
         slot: 38,
-        code: `let selected = signal(Some("sagui-core".to_owned()));
-let roots = signal(vec![
-    TreeNode::branch("crates", "crates", true, vec![
-        TreeNode::leaf("sagui-core", "sagui-core"),
-        TreeNode::leaf("sagui-widgets", "sagui-widgets"),
-    ]),
-]);
+        code: `struct Package {
+    name: &'static str,
+    children: Vec<Package>,
+}
 
-tree(roots, |node| node.id.clone())
+let selected = signal(Some("sagui-core".to_owned()));
+let roots = signal(vec![Package {
+    name: "crates",
+    children: vec![
+        Package { name: "sagui-core", children: vec![] },
+        Package { name: "sagui-widgets", children: vec![] },
+    ],
+}]);
+
+tree(roots, |node: &Package| node.name.to_owned())
     .children(|node| &node.children)
-    .label(|node| &node.label)
+    .label(|node| node.name)
     .expanded(signal(std::collections::HashSet::from(["crates".to_owned()])))
     .selected(selected)
     .checkboxes()
@@ -688,30 +706,28 @@ tree(roots, |node| node.id.clone())
     ]
   },
   {
-    id: "gridview",
-    name: "GridView",
+    id: "table",
+    name: "Table",
     category: "Data & Navigation",
     description: "Virtualized multi-column data table with clickable column sorting and draggable header column dividers.",
     variants: [
       {
         label: "Default",
         slot: 39,
-        code: `let selected = signal(Some(0usize));
-let rows = signal(vec![
+        code: `let selected = signal(Some("sagui (GDI)".to_owned()));
+let rows: Signal<Vec<Vec<String>>> = signal(vec![
     vec!["sagui (GDI)".into(), "1.16 MB".into(), "8.8 MB".into()],
     vec!["MewUI (GDI)".into(), "6.25 MB".into(), "17.1 MB".into()],
 ]);
 
-grid_view(
-    vec![
-        GridColumn::new("Framework", 160.0),
-        GridColumn::new("Binary", 110.0),
-        GridColumn::new("RAM", 110.0),
-    ],
-    rows,
-    selected,
-)
-.size(420.0, 175.0)`
+table(rows, |row| row[0].clone())
+    .columns([
+        Column::text("Framework", |row: &Vec<String>| &row[0]).width(160),
+        Column::text("Binary", |row: &Vec<String>| &row[1]).width(110),
+        Column::text("RAM", |row: &Vec<String>| &row[2]).width(110),
+    ])
+    .selected(selected)
+    .size(420.0, 175.0)`
       }
     ]
   },

@@ -89,7 +89,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Rows<K> for TableRows<'_, T, K>
             .vbar
             .hit_track(body, pos, core.scroll.y, core.height_of_content())
             || self.table.hbar.hit_track(
-                body,
+                core.with_bar(),
                 pos,
                 core.scroll.x,
                 body.width() + core.columns.max_scroll(),
@@ -166,6 +166,18 @@ macro_rules! rows {
 impl<T: 'static, K: Clone + Eq + Hash + 'static> Plugin for TableReorder<T, K> {
     fn localize(&mut self, localization: &Localization) {
         self.drag.localize(localization);
+    }
+
+    #[cfg(feature = "a11y")]
+    fn semantics(&self, _table: &Inner, nodes: &mut Vec<sagui_core::tree::SemanticChild>) {
+        if self.any_view || self.engine.in_source_order() {
+            // Rows, not their cells.
+            for child in nodes {
+                if child.key.starts_with("r:") && !child.key.contains('/') {
+                    self.drag.offer(&mut child.node, false);
+                }
+            }
+        }
     }
 
     fn sync(&mut self, table: &mut Inner) {

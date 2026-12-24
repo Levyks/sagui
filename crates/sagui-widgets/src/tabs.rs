@@ -302,6 +302,7 @@ struct TabControlWidget {
     /// The button that lists the headers that do not fit, when some do not.
     more: Option<Rect>,
     more_name: String,
+    close_name: String,
     hovered_more: bool,
     /// Both ends of the underline, along the strip.
     marker: [sagui_core::animation::Transition; 2],
@@ -350,6 +351,7 @@ impl<K: 'static> View for TabControl<K> {
                     viewport: Rect::ZERO,
                     more: None,
                     more_name: String::new(),
+                    close_name: String::new(),
                     hovered_more: false,
                     marker: Default::default(),
                     hovered_close: false,
@@ -403,6 +405,19 @@ impl TabLook {
 }
 
 impl TabControlWidget {
+    /// Asks the application to close a tab. `false` if closing is not set up.
+    fn close(&mut self, cx: &mut Cx<'_>, index: usize) -> bool {
+        if !self.closable || !self.enabled.get(index).copied().unwrap_or(false) {
+            return false;
+        }
+        let Some(close) = self.on_close.as_mut() else {
+            return false;
+        };
+        close(index);
+        cx.request_layout();
+        true
+    }
+
     fn vertical(&self) -> bool {
         matches!(self.placement, TabPlacement::Left | TabPlacement::Right)
     }
@@ -557,6 +572,7 @@ impl Widget for TabControlWidget {
 
     fn localization_changed(&mut self, localization: &Localization) {
         self.more_name = localization.message(Message::MoreItems).to_string();
+        self.close_name = localization.message(Message::Close).to_string();
         if let Some(reorder) = &mut self.reorder {
             reorder.localize(localization);
         }
@@ -1020,10 +1036,8 @@ impl Widget for TabControlWidget {
                     }
                     if self.closable
                         && self.close_rect(self.full_rects[idx]).contains(pos)
-                        && let Some(cb) = self.on_close.as_mut()
+                        && self.close(cx, idx)
                     {
-                        cb(idx);
-                        cx.request_layout();
                         return Propagation::Stop;
                     }
                     if self.enabled.get(idx).copied().unwrap_or(false) {
@@ -1038,6 +1052,9 @@ impl Widget for TabControlWidget {
                 let count = self.headers.len();
                 if count == 0 {
                     return Propagation::Continue;
+                }
+                if key == Key::Delete && self.close(cx, self.cached_selected) {
+                    return Propagation::Stop;
                 }
                 let vertical = matches!(self.placement, TabPlacement::Left | TabPlacement::Right);
                 match (vertical, key) {
@@ -1086,6 +1103,13 @@ impl Widget for TabControlWidget {
                 node.set_selected(i == self.cached_selected);
                 if self.enabled[i] {
                     node.add_action(Action::Click);
+                    if self.closable && self.on_close.is_some() {
+                        use crate::reorder::actions::{CLOSE, offer};
+                        offer(&mut node, CLOSE, &self.close_name);
+                    }
+                    if let Some(reorder) = &self.reorder {
+                        reorder.offer(&mut node, self.vertical());
+                    }
                 } else {
                     node.set_disabled();
                 }
@@ -1099,6 +1123,24 @@ impl Widget for TabControlWidget {
             .chain(more)
             .collect()
     }
+    #[cfg(feature = "a11y")]
+    fn on_child_custom_action(&mut self, cx: &mut Cx<'_>, key: &str, id: i32) {
+        use crate::reorder::actions;
+        let Some(i) = self.items.iter().position(|item| item.key == key) else {
+            return;
+        };
+        if !self.enabled[i] {
+            return;
+        }
+        let forward = matches!(id, actions::RIGHT | actions::DOWN);
+        if id == actions::CLOSE {
+            self.close(cx, i);
+        } else if let Some(mut reorder) = self.reorder.take() {
+            reorder.nudge(self, cx, i, forward);
+            self.reorder = Some(reorder);
+        }
+    }
+
     #[cfg(feature = "a11y")]
     fn on_child_action(
         &mut self,
@@ -1150,6 +1192,11 @@ trait Reordering {
     fn to_say(&mut self) -> Option<String>;
     /// How far a drag has scrolled an overflowing strip.
     fn shift(&self) -> Option<f64>;
+    /// The moves of Ctrl+Shift+PageUp and PageDown, as custom actions.
+    #[cfg(feature = "a11y")]
+    fn offer(&self, node: &mut sagui_core::accesskit::Node, vertical: bool);
+    #[cfg(feature = "a11y")]
+    fn nudge(&mut self, tabs: &TabControlWidget, cx: &mut Cx<'_>, from: usize, forward: bool);
 }
 
 /// A move handed to the application and not yet seen in the tabs.
@@ -1283,6 +1330,18 @@ impl TabReorder {
 impl Reordering for TabReorder {
     fn install(&self, tree: &mut UiTree) {
         tree.use_drag_and_drop();
+    }
+
+    #[cfg(feature = "a11y")]
+    fn offer(&self, node: &mut sagui_core::accesskit::Node, vertical: bool) {
+        self.words.offer_tab(node, vertical);
+    }
+
+    #[cfg(feature = "a11y")]
+    fn nudge(&mut self, tabs: &TabControlWidget, cx: &mut Cx<'_>, from: usize, forward: bool) {
+        if let Some((target, edge)) = step(tabs.items.len(), &[from], forward) {
+            self.move_tab(tabs, cx, (from, target, edge));
+        }
     }
 
     fn localize(&mut self, localization: &Localization) {

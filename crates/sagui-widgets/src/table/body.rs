@@ -318,7 +318,7 @@ pub(crate) fn paint_overlay(table: &Inner, cx: &mut PaintCx<'_>, _state: NodeFla
         .paint(cx, core.body, core.scroll.y, core.height_of_content());
     table.hbar.paint(
         cx,
-        core.body,
+        core.with_bar(),
         core.scroll.x,
         core.body.width() + columns.max_scroll(),
     );

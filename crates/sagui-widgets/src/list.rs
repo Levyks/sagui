@@ -81,6 +81,12 @@ pub(crate) trait ListModel: RowViews {
     /// The row the keyboard is on.
     fn cursor(&self) -> Option<usize>;
     fn set_cursor(&mut self, row: usize);
+    /// Remembers the item at the top of the view, to find it after a change.
+    fn hold(&mut self, _row: usize) {}
+    /// Where that item is now.
+    fn held(&self) -> Option<usize> {
+        None
+    }
     /// A click or key on a row, with Ctrl (`toggle`) and Shift (`range`).
     fn choose(&mut self, row: usize, toggle: bool, range: bool);
     fn select_all(&mut self) {}
@@ -221,9 +227,37 @@ pub(crate) struct ListPane {
     /// Sequence number of the last typed character handled.
     typed_seen: u32,
     opened: bool,
+    /// Where the held item starts, from the top of the view.
+    held_at: f64,
+    /// The items changed: put the held item back where it was.
+    reanchor: bool,
 }
 
 impl ListPane {
+    /// Items added or removed above the view do not move what is being read.
+    /// Returns whether it scrolled.
+    fn hold_position(&mut self, viewport: Rect) -> bool {
+        let top = |rows: &VirtualRows, row| rows.item_rect(row).y0 - viewport.y0;
+        let moved = std::mem::take(&mut self.reanchor)
+            && self.rows.offset() > 0.
+            && self.model.held().is_some_and(|row| {
+                let shift = top(&self.rows, row) - self.held_at;
+                self.rows.scroll_to(self.rows.offset() + shift)
+            });
+        if !moved {
+            let first = self
+                .rows
+                .realized
+                .clone()
+                .find(|&row| self.rows.item_rect(row).y1 > viewport.y0);
+            if let Some(row) = first {
+                self.model.hold(row);
+                self.held_at = top(&self.rows, row);
+            }
+        }
+        moved
+    }
+
     /// Inserts the pane. Call inside a mounted view, which owns the type-ahead.
     pub fn insert(
         tree: &mut UiTree,
@@ -243,6 +277,8 @@ impl ListPane {
             sized: None,
             version: 1,
             hover: None,
+            held_at: 0.,
+            reanchor: false,
             keyboard: false,
             type_ahead: TypeAhead::new(),
             fitted: FxHashMap::default(),
@@ -361,12 +397,19 @@ impl ListPane {
     fn go(&mut self, row: usize, modifiers: Modifiers) {
         let range = modifiers.contains(Modifiers::SHIFT);
         let keep = modifiers.intersects(Modifiers::CTRL | Modifiers::META);
-        if self.style.picker.is_none() && !(self.model.multiple() && keep && !range) {
-            self.model.choose(row, keep, range);
+        // With check boxes the keys only move; Shift still takes a range.
+        let ticks = self.ticks();
+        if self.style.picker.is_none() && !((ticks || self.model.multiple() && keep) && !range) {
+            self.model.choose(row, keep || ticks, range);
         }
         self.model.set_cursor(row);
         self.keyboard = true;
         self.rows.reveal(row);
+    }
+
+    /// Whether a plain click ticks a row, and keys leave the selection alone.
+    fn ticks(&self) -> bool {
+        self.style.picker.is_none() && self.model.checks()
     }
 
     /// The row a dropdown highlights when nothing else does.
@@ -533,6 +576,8 @@ impl Widget for ListPane {
                 self.groups = self.model.groups();
                 self.rows.groups = self.groups.iter().map(|(row, _)| *row).collect();
                 self.hover = self.hover.filter(|&row| row < self.model.len());
+                // A new search starts where the list was, not at an item.
+                self.reanchor = !synced.requery;
             }
             // A dropdown highlights a row for Enter to take, and opens at it.
             // Rows arriving later do not move the view.
@@ -611,6 +656,11 @@ impl Widget for ListPane {
         );
         let model: &mut dyn ListModel = &mut *self.model;
         let mut ids = self.rows.layout(cx, viewport, model);
+        // Not where the user moves rows: the view would go along with a row
+        // taken from the top.
+        if self.style.picker.is_none() && self.reorder.is_none() && self.hold_position(viewport) {
+            ids = self.rows.layout(cx, viewport, &mut *self.model);
+        }
         self.status.place(cx, &self.rows, &mut ids);
         cx.realize(ids);
         if let Some(picker) = &self.style.picker {
@@ -898,15 +948,17 @@ impl Widget for ListPane {
                 self.keyboard = false;
                 self.model.set_cursor(row);
                 if button == MouseButton::Right {
-                    if !self.model.selected(row) {
+                    // The menu of a ticked list leaves the ticks alone.
+                    if !self.ticks() && !self.model.selected(row) {
                         self.model.choose(row, false, false);
                     }
                     self.model.menu(cx, row, pos);
                 } else {
                     let multiple = self.model.multiple();
                     let toggle = modifiers.intersects(Modifiers::CTRL | Modifiers::META)
-                        // Ticking several in a dropdown needs no Ctrl.
-                        || picker && multiple;
+                        // Ticking several needs no Ctrl.
+                        || picker && multiple
+                        || self.ticks();
                     self.model
                         .choose(row, toggle, modifiers.contains(Modifiers::SHIFT));
                     if picker || click_count == 2 {
@@ -997,6 +1049,13 @@ impl Widget for ListPane {
             let mut node = Node::new(Role::ListBoxOption);
             node.set_label(self.model.label(row).unwrap_or_default());
             node.set_selected(self.model.selected(row));
+            if let Some(check) = self.model.check(row) {
+                node.set_toggled(match check {
+                    CheckState::Checked => sagui_core::accesskit::Toggled::True,
+                    CheckState::Unchecked => sagui_core::accesskit::Toggled::False,
+                    CheckState::Mixed => sagui_core::accesskit::Toggled::Mixed,
+                });
+            }
             node.set_position_in_set(row + 1);
             node.set_size_of_set(total);
             if let Some(keys) = self.model.keys(row) {
@@ -1007,12 +1066,25 @@ impl Widget for ListPane {
             } else {
                 node.set_disabled();
             }
+            if let Some(reorder) = &self.reorder {
+                reorder.offer(&mut node);
+            }
             let mut child = SemanticChild::new(format!("row:{}", self.model.id(row)), rect, node);
             child.current = cursor == Some(row);
             child.parent = group.map(|group| format!("group:{group}"));
             nodes.push(child);
         }
         nodes
+    }
+
+    #[cfg(feature = "a11y")]
+    fn on_child_custom_action(&mut self, cx: &mut Cx<'_>, key: &str, id: i32) {
+        let row =
+            (self.rows.realized.clone()).find(|&row| key == format!("row:{}", self.model.id(row)));
+        if let (Some(row), Some(chord)) = (row, crate::reorder::actions::key(id)) {
+            self.model.set_cursor(row);
+            self.event(cx, &chord, Rect::ZERO, NodeFlags::FOCUSED);
+        }
     }
 
     #[cfg(feature = "a11y")]
@@ -1082,6 +1154,8 @@ pub(crate) struct ListData<T: 'static, K: 'static> {
     pub(crate) asked: String,
     pub(crate) mark: Option<Mark>,
     pub(crate) reorder: Option<Box<dyn PaneReorder>>,
+    /// The item at the top of the view.
+    top: Option<K>,
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> ListData<T, K> {
@@ -1108,6 +1182,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> ListData<T, K> {
             asked: String::new(),
             mark: None,
             reorder: None,
+            top: None,
         }
     }
 
@@ -1159,6 +1234,15 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> RowViews for ListData<T, K> {
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> ListModel for ListData<T, K> {
+    fn hold(&mut self, row: usize) {
+        self.top = self.key(row);
+    }
+
+    fn held(&self) -> Option<usize> {
+        let top = self.top.as_ref()?;
+        self.engine.with(|rows| rows.position(top))
+    }
+
     fn sync(&mut self) -> Synced {
         let mut synced = Synced::default();
         let revision = self.engine.revision();
@@ -1352,6 +1436,7 @@ pub struct List<T: 'static, K: 'static> {
     filter: Option<Predicate<T>>,
     group: Option<Group<T>>,
     separators: bool,
+    checkboxes: bool,
     on_activate: Option<Activate<K>>,
     menu: Option<Menu<T>>,
     status: StatusViews,
@@ -1397,6 +1482,7 @@ pub fn list<T: 'static, K: Clone + Eq + Hash + 'static>(
         filter: None,
         group: None,
         separators: false,
+        checkboxes: false,
         on_activate: None,
         menu: None,
         status: StatusViews::default(),
@@ -1459,6 +1545,15 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// [`selected`](Self::selected) too, that one follows the last chosen row.
     pub fn selected_many<C: SelectedKeys<K>>(mut self, value: impl Bind<C>) -> Self {
         self.many = Some(C::selection(value.bind()));
+        self
+    }
+
+    /// A check box on every row, for [`selected_many`](Self::selected_many):
+    /// a click, a tap or Space ticks or unticks the row without a modifier, and
+    /// Shift adds a range. The keyboard moves without changing the selection.
+    /// Without `selected_many` there are no boxes.
+    pub fn checkboxes(mut self) -> Self {
+        self.checkboxes = true;
         self
     }
 
@@ -1566,12 +1661,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
             engine.set_disabled(self.disabled.clone());
             engine.set_group(self.group);
             engine.start();
+            let checks = self.checkboxes && self.many.is_some();
             let (selection, last) = match (self.many, self.selected) {
                 (Some(many), last) => (Some(many), last),
                 (None, single) => (single.map(Selection::Single), None),
             };
             let mut data = ListData::new(engine, selection);
             data.last = last;
+            data.checks = checks;
             data.label = self.label;
             data.view = self
                 .view

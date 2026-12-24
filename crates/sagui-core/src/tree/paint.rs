@@ -33,11 +33,20 @@ impl UiTree {
             .as_ref()
             .and_then(|d| d.showing())
             .and_then(|s| s.preview);
-        for node_id in overlay_nodes {
+        let passive = self.overlays.iter().filter(|o| o.is_passive()).count();
+        // Tooltips go over what is kept above the popups; those are last.
+        let split = overlay_nodes.len() - passive.min(overlay_nodes.len());
+        for (i, node_id) in overlay_nodes.iter().copied().enumerate() {
+            if i == split {
+                self.paint_raised(list, dpi_scale, &theme, &diagnostics);
+            }
             if preview == Some(node_id) {
                 self.paint_dnd(list, &theme);
             }
             self.paint_node_cached(node_id, list, dpi_scale, &theme, &diagnostics);
+        }
+        if split == overlay_nodes.len() {
+            self.paint_raised(list, dpi_scale, &theme, &diagnostics);
         }
         if preview.is_none() {
             self.paint_dnd(list, &theme);
@@ -62,6 +71,21 @@ impl UiTree {
             .and_then(|node| node.subtree_ink.take())
         {
             self.add_dirty_rect(old);
+        }
+    }
+
+    fn paint_raised(
+        &mut self,
+        list: &mut RenderList,
+        dpi_scale: f64,
+        theme: &Theme,
+        diagnostics: &crate::diagnostics::FramePerformanceStats,
+    ) {
+        for i in 0..self.raised.len() {
+            let id = self.raised[i];
+            if self.is_shown(id) {
+                self.paint_node_cached(id, list, dpi_scale, theme, diagnostics);
+            }
         }
     }
 
@@ -176,6 +200,10 @@ impl UiTree {
         for (idx, child) in children.into_iter().enumerate() {
             if !visible_mask[idx] {
                 self.hide_subtree(child);
+                continue;
+            }
+            // Painted after the popups.
+            if self.raised.contains(&child) {
                 continue;
             }
             let want = child_clips.get(idx).copied().flatten();

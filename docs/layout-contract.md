@@ -34,7 +34,7 @@ own additions where MewUI is silent (notably overflow diagnostics).
 3. **Leaf controls respect their constraints.** `measure` never reports a desired
    size larger than the offered constraints, and painting never inks outside the
    arranged bounds. Implemented for: button, label, checkbox, radio, toggle switch,
-   segmented control, menu, combo box, tab headers, text inputs (via the shared
+   segmented control, menu, select, tab headers, text inputs (via the shared
    editor), image. Text that doesn't fit is hard-clipped by default; labels can opt
    into `CharacterEllipsis`/`WordEllipsis` via `.trimming(...)`, which ellipsizes
    using the measured average char width of the actual string.

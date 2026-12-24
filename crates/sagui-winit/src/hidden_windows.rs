@@ -6,6 +6,7 @@ use sagui_core::{
     event::{ImeEvent, Propagation},
     geometry::BoxConstraints,
     id::NodeId,
+    reactive::IntoReactive,
     render::PaintCx,
     style::{IntoThemeSource, Theme, ThemeMode},
     tree::{Cx, NodeFlags, TreeLayoutCx, View, Widget},
@@ -412,7 +413,7 @@ fn hidden_native_window_lifecycle() {
     // trees and on the title bar.
     for config in [
         AppConfig {
-            theme_mode: ThemeMode::Dark,
+            theme_mode: Some(ThemeMode::Dark.into_reactive()),
             ..AppConfig::default()
         },
         AppConfig {
@@ -596,11 +597,13 @@ impl ApplicationHandler<TrayUserEvent> for BoundThemeCase {
         use winit::window::Theme as Native;
         let window = app.window.as_ref().unwrap();
         assert_eq!(window.theme(), Some(Native::Light));
-        assert!(!app.title_dark && !app.secondary_windows[0].title_dark);
+        assert_eq!(app.title_theme, Some(Native::Light));
+        assert_eq!(app.secondary_windows[0].title_theme, Some(Native::Light));
         self.theme.set(marked().dark());
         app.request_reactive_redraws();
         check(app, marked().dark());
-        assert!(app.title_dark && app.secondary_windows[0].title_dark);
+        assert_eq!(app.title_theme, Some(Native::Dark));
+        assert_eq!(app.secondary_windows[0].title_theme, Some(Native::Dark));
         self.completed = true;
         el.exit();
     }

@@ -4,6 +4,16 @@ use sagui::prelude::*;
 #[cfg(feature = "sw")]
 mod support;
 
+struct Entry {
+    id: &'static str,
+    name: &'static str,
+    children: Vec<Entry>,
+}
+
+fn entry(id: &'static str, name: &'static str, children: Vec<Entry>) -> Entry {
+    Entry { id, name, children }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Density {
     Compact,
@@ -20,7 +30,7 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
     let notifications = RwSignal::new(true);
     let density = RwSignal::new(Density::Comfortable);
     let volume = RwSignal::new(65.0);
-    let backend_idx = RwSignal::new(0usize);
+    let backend = RwSignal::new(Some("Software (tiny-skia)".to_owned()));
     let quantity = RwSignal::new(12.0);
     let picked_date = RwSignal::new(SimpleDate::new(2026, 12, 1));
     let picked_color = RwSignal::new(Color::rgb(37, 99, 235));
@@ -35,31 +45,30 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
             .map(|i| format!("Virtualized Item #{i:04}"))
             .collect::<Vec<_>>(),
     );
-    let list_selected = RwSignal::new(Some(0usize));
+    let list_selected = RwSignal::new(Some("Virtualized Item #0000".to_owned()));
     let tree_roots = RwSignal::new(vec![
-        TreeNode::branch(
+        entry(
             "sagui",
             "sagui",
-            true,
             vec![
-                TreeNode::branch(
+                entry(
                     "crates",
                     "crates",
-                    true,
                     vec![
-                        TreeNode::leaf("core", "sagui-core"),
-                        TreeNode::leaf("widgets", "sagui-widgets"),
-                        TreeNode::leaf("sw", "sagui-sw"),
-                        TreeNode::leaf("gdi", "tiny-gdi"),
+                        entry("core", "sagui-core", vec![]),
+                        entry("widgets", "sagui-widgets", vec![]),
+                        entry("sw", "sagui-sw", vec![]),
+                        entry("gdi", "tiny-gdi", vec![]),
                     ],
                 ),
-                TreeNode::leaf("cargo", "Cargo.toml"),
+                entry("cargo", "Cargo.toml", vec![]),
             ],
         ),
-        TreeNode::leaf("readme", "README.md"),
+        entry("readme", "README.md", vec![]),
     ]);
-    let tree_selected = RwSignal::new(Some("widgets".to_owned()));
-    let grid_rows = RwSignal::new(vec![
+    let tree_selected = RwSignal::new(Some("widgets"));
+    let tree_open = RwSignal::new(std::collections::HashSet::from(["sagui", "crates"]));
+    let grid_rows: RwSignal<Vec<Vec<String>>> = RwSignal::new(vec![
         vec!["sagui-core".into(), "Core".into(), "14".into()],
         vec!["sagui-widgets".into(), "Widgets".into(), "22".into()],
         vec!["sagui-headless".into(), "Testing".into(), "27".into()],
@@ -67,7 +76,7 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
         vec!["sagui-sw".into(), "Backend".into(), "1".into()],
         vec!["tiny-gdi".into(), "Win32".into(), "1".into()],
     ]);
-    let grid_selected = RwSignal::new(Some(1usize));
+    let grid_selected = RwSignal::new(Some("sagui-widgets".to_owned()));
 
     let top_menu = menu_bar(vec![
         (
@@ -147,14 +156,12 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
             .spacing(14.0),
             hstack((
                 label("Backend:").font_size(14.0),
-                combo_box(
-                    backend_idx,
-                    vec![
-                        "Software (tiny-skia)".into(),
-                        "Native GDI (tiny-gdi)".into(),
-                        "GPU (wgpu)".into(),
-                    ],
-                )
+                select_of(RwSignal::new(vec![
+                    "Software (tiny-skia)".to_owned(),
+                    "Native GDI (tiny-gdi)".to_owned(),
+                    "GPU (wgpu)".to_owned(),
+                ]))
+                .selected(backend)
                 .width(210.0),
             ))
             .align(Alignment::Center)
@@ -292,35 +299,41 @@ fn build_gallery(theme_sig: RwSignal<Theme>, initial_tab: usize) -> impl View {
     let data_page = hsplitter(
         split_ratio,
         vstack((
-            label("TreeView (click > or arrows)")
+            label("Tree (click a chevron or use the arrows)")
                 .font_size(13.5)
                 .muted(),
-            tree_view(tree_selected, tree_roots).size(260.0, 210.0),
+            tree(tree_roots, |e: &Entry| e.id)
+                .label(|e| e.name)
+                .children(|e| &e.children)
+                .expanded(tree_open)
+                .selected(tree_selected)
+                .size(260.0, 210.0),
             expander(
-                "Virtualized ListBox (10,000 items)",
+                "Virtualized list (10,000 items)",
                 exp_open,
-                list_box(list_selected, list_items).size(240.0, 140.0),
+                list(list_items, String::clone)
+                    .label(|item| item)
+                    .selected(list_selected)
+                    .size(240.0, 140.0),
             ),
         ))
         .spacing(10.0)
         .padding(Insets::uniform(12.0)),
         vstack((
-            label("GridView (click headers to sort, drag dividers to resize)")
+            label("Table (click headers to sort, drag dividers to resize)")
                 .font_size(13.5)
                 .muted(),
-            grid_view(
-                vec![
-                    GridColumn::new("Crate", 150.0),
-                    GridColumn::new("Role", 100.0),
-                    GridColumn::new("Files", 80.0),
-                ],
-                grid_rows,
-                grid_selected,
-            )
-            .size(440.0, 230.0),
+            table(grid_rows, |row| row[0].clone())
+                .columns([
+                    Column::text("Crate", |row: &Vec<String>| &row[0]).width(150),
+                    Column::text("Role", |row: &Vec<String>| &row[1]).width(100),
+                    Column::text("Files", |row: &Vec<String>| &row[2]).width(80),
+                ])
+                .selected(grid_selected)
+                .size(440.0, 230.0),
             label(move || {
                 format!(
-                    "Tree: {:?}  |  List: {:?}  |  Grid row: {:?}",
+                    "Tree: {:?}  |  List: {:?}  |  Table row: {:?}",
                     tree_selected.get(),
                     list_selected.get(),
                     grid_selected.get()
