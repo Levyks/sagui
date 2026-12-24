@@ -1,0 +1,476 @@
+//! The one part of the tree that knows the item and key types. It walks the
+//! source into the model and reads and writes what is keyed, so that everything
+//! else is compiled once, whatever the items are.
+
+use super::{
+    CheckSet, CheckState, Load, Loads, Tree, TreeLoad, TreeRow,
+    model::{Item, LoadState, Model, RowData},
+};
+use crate::{
+    engine::{Engine, Selection, Selector, Status},
+    scroll::RowKey,
+};
+use sagui_core::{
+    id::NodeId,
+    platform::UiDispatcher,
+    reactive::{self, RwSignal, signal},
+    tree::{TreeLayoutCx, ViewExt},
+};
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    hash::Hash,
+    rc::Rc,
+};
+
+/// Items by their place in the model. An index is valid until the next
+/// [`collect`](Self::collect), and [`moved`](Self::moved) translates it.
+pub(super) trait TreeItems {
+    /// Changes when the source does. Tracked.
+    fn revision(&self) -> u64;
+    fn is_remote(&self) -> bool;
+    /// Whether rows were replaced, not just added. Call once per new revision.
+    fn replaced(&mut self) -> bool;
+    fn status(&self) -> Status;
+    fn has_more(&self) -> bool;
+    fn load_more(&self);
+    fn retry(&self);
+    fn search(&self, text: &str);
+
+    /// Walks every item into `model`.
+    fn collect(&mut self, model: &mut Model);
+    /// Where the item at `old` before the last walk is now.
+    fn moved(&self, old: usize) -> Option<usize>;
+    fn position(&self, key: RowKey<'_>) -> Option<usize>;
+
+    fn expanded_revision(&self) -> u64;
+    fn with_expanded(&self, f: &mut dyn FnMut(&dyn Fn(usize) -> bool));
+    fn set_expanded(&self, i: usize, open: bool);
+
+    fn loads_revision(&self) -> u64;
+    fn clear_loads(&self);
+    fn drop_load(&self, i: usize);
+    /// Drops unfinished loads of items that `open` rejects.
+    fn cancel_loads(&self, open: &dyn Fn(usize) -> bool);
+    fn start_load(
+        &mut self,
+        i: usize,
+        ticket: u64,
+        ancestors: &[usize],
+        filtering: Rc<Cell<bool>>,
+        dispatcher: Option<&UiDispatcher>,
+    );
+
+    /// Subscribes to the selection.
+    fn watch_selection(&self);
+    fn is_multiple(&self) -> bool;
+    fn is_selected(&self, i: usize) -> bool;
+    fn prune_selection(&self);
+    /// Selects `i`: added or removed with `toggle`, together with `range` when
+    /// one is given.
+    fn select(&mut self, i: usize, toggle: bool, range: Option<&[usize]>);
+
+    fn checks_revision(&self) -> u64;
+    /// What the application set for each item.
+    fn rules(&self, len: usize) -> Vec<Option<bool>>;
+    fn custom_mark(&self, i: usize) -> Option<CheckState>;
+    /// Writes the marks of the model to the check set, if they differ.
+    fn publish_checks(&self, model: &Model);
+    /// Adds or removes rules and marks, and returns the new revision.
+    fn apply_checks(&self, rules: &[(usize, Option<bool>)], marks: &[(usize, CheckState)]) -> u64;
+
+    fn on_check(&mut self, i: usize, on: bool);
+    fn activate(&mut self, i: usize);
+    /// Mounts the custom and trailing views of a row.
+    fn views(
+        &self,
+        cx: &mut TreeLayoutCx<'_>,
+        i: usize,
+        row: &RowData,
+    ) -> (Option<NodeId>, Option<NodeId>);
+}
+
+pub(super) struct Keyed<T: 'static, K: 'static> {
+    config: Tree<T, K>,
+    engine: Rc<Engine<T, K>>,
+    selected: RwSignal<Option<K>>,
+    multi: Option<Selector<K>>,
+    expanded: RwSignal<HashSet<K>>,
+    loads: Loads<T, K>,
+    /// The key of each entry of the model. Notes have none.
+    keys: Vec<Option<K>>,
+    index: HashMap<K, usize>,
+    /// The keys before the last walk.
+    old: Vec<Option<K>>,
+}
+
+impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
+    pub(super) fn new(mut config: Tree<T, K>, engine: Engine<T, K>) -> Self {
+        Self {
+            selected: config.selected.unwrap_or_else(|| signal(None)),
+            multi: config
+                .selected_many
+                .take()
+                .map(|set| Selector::new(Selection::Set(set))),
+            expanded: config.expanded.unwrap_or_else(|| signal(HashSet::new())),
+            loads: signal(HashMap::new()),
+            keys: Vec::new(),
+            index: HashMap::new(),
+            old: Vec::new(),
+            engine: Rc::new(engine),
+            config,
+        }
+    }
+
+    fn key(&self, i: usize) -> Option<&K> {
+        self.keys.get(i)?.as_ref()
+    }
+
+    fn walk(
+        &mut self,
+        model: &mut Model,
+        loads: &HashMap<K, Load<T>>,
+        item: &T,
+        key: K,
+        parent: Option<usize>,
+    ) {
+        let index = self.keys.len();
+        assert!(
+            self.index.insert(key.clone(), index).is_none(),
+            "duplicate tree key at position {index}"
+        );
+        let load = loads.get(&key);
+        let children = match load {
+            Some(Load::Ready(children)) => children.as_slice(),
+            _ => (self.config.children)(item),
+        };
+        let config = &self.config;
+        model.open(
+            parent,
+            Item {
+                label: (config.label)(item),
+                icon: config.icon.as_ref().and_then(|icon| icon(item)),
+                disabled: (config.disabled)(item),
+                checkable: (config.checkable)(item),
+                accepted: config.filter.as_ref().is_none_or(|keep| keep(item)),
+                lazy: (config.lazy)(item) && children.is_empty(),
+                load: match load {
+                    None => LoadState::None,
+                    Some(Load::Pending(_)) => LoadState::Pending,
+                    Some(Load::Ready(_)) => LoadState::Ready,
+                    Some(Load::Failed(message)) => LoadState::Failed(message.clone()),
+                },
+                #[cfg(feature = "a11y")]
+                identity: {
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    key.hash(&mut h);
+                    std::hash::Hasher::finish(&h)
+                },
+            },
+        );
+        self.keys.push(Some(key));
+        for child in children {
+            let key = (self.config.key)(child);
+            self.walk(model, loads, child, key, Some(index));
+        }
+        if model.close(index) {
+            self.keys.push(None);
+        }
+    }
+}
+
+impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
+    fn revision(&self) -> u64 {
+        self.engine.revision()
+    }
+    fn is_remote(&self) -> bool {
+        self.engine.is_remote()
+    }
+    fn replaced(&mut self) -> bool {
+        let changed = self.engine.take_changes();
+        // Another page of a remote source only inserts.
+        !self.engine.is_remote() || changed.updated || !changed.removed.is_empty()
+    }
+    fn status(&self) -> Status {
+        self.engine.status()
+    }
+    fn has_more(&self) -> bool {
+        self.engine.has_more()
+    }
+    fn load_more(&self) {
+        self.engine.load_more();
+    }
+    fn retry(&self) {
+        self.engine.retry();
+    }
+    fn search(&self, text: &str) {
+        self.engine.set_text(text);
+    }
+
+    fn collect(&mut self, model: &mut Model) {
+        self.old = std::mem::take(&mut self.keys);
+        self.index.clear();
+        let loads = self.loads;
+        // A second handle leaves `self` free to write during the walk.
+        let engine = self.engine.clone();
+        engine.with(|rows| {
+            loads.with(|loads| {
+                for row in 0..rows.len() {
+                    if let (Some(item), Some(key)) = (rows.item(row), rows.key(row)) {
+                        self.walk(model, loads, item, key.clone(), None);
+                    }
+                }
+            })
+        });
+    }
+    fn moved(&self, old: usize) -> Option<usize> {
+        self.index.get(self.old.get(old)?.as_ref()?).copied()
+    }
+    fn position(&self, key: RowKey<'_>) -> Option<usize> {
+        self.index.get(key.get::<K>()?).copied()
+    }
+
+    fn expanded_revision(&self) -> u64 {
+        self.expanded.revision()
+    }
+    fn with_expanded(&self, f: &mut dyn FnMut(&dyn Fn(usize) -> bool)) {
+        self.expanded
+            .with(|open| f(&|i| self.key(i).is_some_and(|key| open.contains(key))));
+    }
+    fn set_expanded(&self, i: usize, open: bool) {
+        if let Some(key) = self.key(i) {
+            self.expanded.update(|s| {
+                if open {
+                    s.insert(key.clone());
+                } else {
+                    s.remove(key);
+                }
+            });
+        }
+    }
+
+    fn loads_revision(&self) -> u64 {
+        self.loads.revision()
+    }
+    fn clear_loads(&self) {
+        self.loads.update(HashMap::clear);
+    }
+    fn drop_load(&self, i: usize) {
+        if let Some(key) = self.key(i) {
+            self.loads.update(|m| {
+                m.remove(key);
+            });
+        }
+    }
+    fn cancel_loads(&self, open: &dyn Fn(usize) -> bool) {
+        let cancelled: Vec<K> = self.loads.with(|loads| {
+            loads
+                .iter()
+                .filter(|(key, load)| {
+                    !matches!(load, Load::Ready(_))
+                        && self.index.get(*key).is_none_or(|&i| !open(i))
+                })
+                .map(|(key, _)| key.clone())
+                .collect()
+        });
+        if !cancelled.is_empty() {
+            self.loads.update(|loads| {
+                for key in cancelled {
+                    loads.remove(&key);
+                }
+            });
+        }
+    }
+    fn start_load(
+        &mut self,
+        i: usize,
+        ticket: u64,
+        ancestors: &[usize],
+        filtering: Rc<Cell<bool>>,
+        dispatcher: Option<&UiDispatcher>,
+    ) {
+        let Some(key) = self.key(i).cloned() else {
+            return;
+        };
+        self.loads.update(|m| {
+            m.insert(key.clone(), Load::Pending(ticket));
+        });
+        let request = TreeLoad {
+            key: key.clone(),
+            ticket,
+            ancestors: ancestors
+                .iter()
+                .filter_map(|&a| self.key(a).cloned())
+                .collect(),
+            source: self.engine.source_id(),
+            epoch: reactive::current_epoch(),
+            loads: self.loads,
+            expanded: self.expanded,
+            filtering,
+        };
+        if let Some(loader) = &mut self.config.loader {
+            loader(&key, request, dispatcher);
+        }
+    }
+
+    fn watch_selection(&self) {
+        let _ = self.selected.revision();
+        if let Some(multi) = &self.multi
+            && let Selection::Set(set) = &multi.selection
+        {
+            set.with(|_| {});
+        }
+    }
+    fn is_multiple(&self) -> bool {
+        self.multi.is_some()
+    }
+    fn is_selected(&self, i: usize) -> bool {
+        let Some(key) = self.key(i) else {
+            return false;
+        };
+        match &self.multi {
+            Some(multi) => multi.contains(key),
+            None => self.selected.with(|s| s.as_ref() == Some(key)),
+        }
+    }
+    fn prune_selection(&self) {
+        if self.engine.is_remote() {
+            return;
+        }
+        let index = &self.index;
+        if self
+            .selected
+            .with(|s| s.as_ref().is_some_and(|key| !index.contains_key(key)))
+        {
+            self.selected.set(None);
+        }
+        if let Some(multi) = &self.multi
+            && let Selection::Set(set) = &multi.selection
+            && set.with(|s| s.iter().any(|key| !index.contains_key(key)))
+        {
+            set.update(|s| s.retain(|key| index.contains_key(key)));
+        }
+    }
+    fn select(&mut self, i: usize, toggle: bool, range: Option<&[usize]>) {
+        let Some(key) = self.key(i).cloned() else {
+            return;
+        };
+        if let Some(multi) = &mut self.multi {
+            if let Some(range) = range {
+                let keys = &self.keys;
+                multi.extend(range.iter().filter_map(|&i| keys[i].clone()), !toggle);
+            } else if toggle {
+                multi.toggle(key.clone());
+            } else {
+                multi.set_only(key.clone());
+            }
+        }
+        self.selected.set(Some(key));
+    }
+
+    fn checks_revision(&self) -> u64 {
+        self.config.checked.map_or(0, |c| c.revision())
+    }
+    fn rules(&self, len: usize) -> Vec<Option<bool>> {
+        let mut rules = vec![None; len];
+        if let Some(checks) = self.config.checked {
+            checks.with(|c| {
+                for (rule, key) in rules.iter_mut().zip(&self.keys) {
+                    *rule = key.as_ref().and_then(|key| c.rules.get(key).copied());
+                }
+            });
+        }
+        rules
+    }
+    fn custom_mark(&self, i: usize) -> Option<CheckState> {
+        Some(self.config.check_state.as_ref()?(self.key(i)?))
+    }
+    fn publish_checks(&self, model: &Model) {
+        let Some(checks) = self.config.checked else {
+            return;
+        };
+        // Multiple views may share one checks signal. Publishing an equivalent
+        // cache would wake each view in a feedback loop.
+        let mut next = CheckSet {
+            rules: checks.with(|set| set.rules.clone()),
+            states: HashMap::with_capacity(self.index.len()),
+        };
+        if !self.config.keep_missing && !self.engine.is_remote() {
+            next.rules.retain(|k, _| self.index.contains_key(k));
+        }
+        for (entry, key) in model.entries.iter().zip(&self.keys) {
+            if let Some(key) = key {
+                next.states.insert(key.clone(), entry.mark);
+            }
+        }
+        if checks.with(|set| set.rules != next.rules || set.states != next.states) {
+            checks.set(next);
+        }
+    }
+    fn apply_checks(&self, rules: &[(usize, Option<bool>)], marks: &[(usize, CheckState)]) -> u64 {
+        let Some(checks) = self.config.checked else {
+            return 0;
+        };
+        checks.update(|c| {
+            for &(i, rule) in rules {
+                if let Some(key) = self.key(i) {
+                    match rule {
+                        Some(on) => c.rules.insert(key.clone(), on),
+                        None => c.rules.remove(key),
+                    };
+                }
+            }
+            for &(i, mark) in marks {
+                if let Some(key) = self.key(i) {
+                    c.states.insert(key.clone(), mark);
+                }
+            }
+        });
+        checks.revision()
+    }
+
+    fn on_check(&mut self, i: usize, on: bool) {
+        if let Some(Some(key)) = self.keys.get(i)
+            && let Some(f) = &mut self.config.on_check
+        {
+            f(key, on);
+        }
+    }
+    fn activate(&mut self, i: usize) {
+        if let Some(Some(key)) = self.keys.get(i)
+            && let Some(f) = &mut self.config.on_activate
+        {
+            f(key);
+        }
+    }
+    fn views(
+        &self,
+        cx: &mut TreeLayoutCx<'_>,
+        i: usize,
+        data: &RowData,
+    ) -> (Option<NodeId>, Option<NodeId>) {
+        let Some(key) = self.key(i) else {
+            return (None, None);
+        };
+        let row = TreeRow {
+            key: key.clone(),
+            label: data.label.clone(),
+            depth: data.depth,
+            branch: data.branch,
+            expanded: data.expanded,
+            selected: data.selected,
+            current: data.current,
+            disabled: data.disabled,
+            loading: data.loading,
+            checked: data.checked,
+            checked_count: data.checked_count,
+            leaf_count: data.leaf_count,
+        };
+        let mut mount = |render: &Option<super::RowBuilder<K>>| {
+            render
+                .as_ref()
+                .map(|render| cx.mount_child(|| render(row.clone()).enabled(!row.disabled)))
+        };
+        (mount(&self.config.render), mount(&self.config.trailing))
+    }
+}

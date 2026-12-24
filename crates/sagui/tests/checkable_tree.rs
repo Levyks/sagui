@@ -455,6 +455,24 @@ fn filter_shows_matches_and_ancestors_and_restores_what_was_open() {
 }
 
 #[test]
+fn a_match_with_no_match_below_it_starts_closed_and_opens_to_all_it_holds() {
+    let query = signal(String::new());
+    let expanded = signal(HashSet::from([1]));
+    let mut ui = TestApp::builder()
+        .size(400, 400)
+        .mount(|| model(signal(items())).expanded(expanded).filter_text(query));
+    query.set("configuration".into());
+    ui.pump_frame();
+    assert_eq!(labels(&mut ui), ["Zeus NG", "Configuration"]);
+    ui.tree_item("Configuration").expand();
+    assert_eq!(
+        labels(&mut ui),
+        ["Zeus NG", "Configuration", "Write parameters", "Read"]
+    );
+    assert_eq!(expanded.get(), HashSet::from([1]));
+}
+
+#[test]
 fn filter_text_ignores_case_and_accents() {
     let query = signal("configuracao".to_string());
     let mut ui = TestApp::builder().mount(|| {

@@ -13,13 +13,12 @@ use sagui_core::{
     style::FontSpec,
     tree::NodeFlags,
 };
-use std::hash::Hash;
 
 // Chevrons on the 24 unit icon grid, in tenths.
 const CLOSED: Icon = Icon::from_data(&[0, 90, 60, 1, 150, 120, 1, 90, 180]);
 const OPEN: Icon = Icon::from_data(&[0, 60, 90, 1, 120, 150, 1, 180, 90]);
 
-impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
+impl TreeWidget {
     pub(super) fn paint_rows(&self, cx: &mut PaintCx<'_>, b: Rect, state: NodeFlags) {
         let t = *cx.theme();
         let frame = crate::chrome::rounded(b, t.container.radius);
@@ -44,7 +43,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
                     );
                 }
                 let disabled = !entry.enabled || state.contains(NodeFlags::DISABLED);
-                let selected = entry.note.is_none() && self.is_selected(&entry.key);
+                let selected = entry.note.is_none() && self.items.is_selected(i);
                 let hovered = self.hovered.filter(|h| h.0 == pos);
                 crate::chrome::row(
                     cx,
@@ -53,16 +52,14 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
                     selected,
                     hovered.is_some() && entry.enabled,
                 );
-                if self.config.lines {
+                if self.options.lines {
                     self.paint_lines(cx, &parts, i);
                 }
                 if let Some(note) = &entry.note {
                     self.paint_note(cx, parts, note);
                     continue;
                 }
-                if state.contains(NodeFlags::FOCUS_VISIBLE)
-                    && self.current.as_ref() == Some(&entry.key)
-                {
+                if state.contains(NodeFlags::FOCUS_VISIBLE) && self.current == Some(i) {
                     let width = f64::from(t.button.focus_width);
                     cx.stroke_rounded_rect(
                         crate::chrome::rounded(parts.row.inset(-width / 2.), t.row.radius),
@@ -86,7 +83,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeWidget<T, K> {
                 if let Some(icon) = entry.icon {
                     cx.draw_icon(icon, self.square(parts.icon), ink);
                 }
-                if self.config.render.is_none() {
+                if !self.options.has_row {
                     // A label that changed without a layout is drawn whole.
                     let text = self
                         .fitted

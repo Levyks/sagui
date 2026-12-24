@@ -223,6 +223,7 @@ mod engine;
 pub mod expander;
 pub mod extra_buttons;
 pub mod form;
+mod text_fold;
 pub use form::{Form, FormButton, FormField, FormState, field, form, reset_button, submit_button};
 pub mod glyph;
 pub mod grid;
