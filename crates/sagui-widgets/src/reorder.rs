@@ -66,6 +66,26 @@ pub(crate) fn order(
     (!order.iter().copied().eq(0..len)).then_some(order)
 }
 
+/// Whether the source now shows a reported move: the positions of the moved items,
+/// in the order reported, and of the target. Returns the position of the first.
+pub(crate) fn landed(
+    moved: &[Option<usize>],
+    target: Option<usize>,
+    edge: DropEdge,
+) -> Option<usize> {
+    let target = target?;
+    let first = match edge {
+        DropEdge::Before => target.checked_sub(moved.len())?,
+        DropEdge::After => target + 1,
+        DropEdge::Into => return None,
+    };
+    let there = moved
+        .iter()
+        .enumerate()
+        .all(|(i, at)| *at == Some(first + i));
+    (there && !moved.is_empty()).then_some(first)
+}
+
 /// Where one step of the keyboard takes `moved` (ascending): before the item above
 /// them, or after the one below. Rows that are apart are gathered together.
 pub(crate) fn step(len: usize, moved: &[usize], forward: bool) -> Option<(usize, DropEdge)> {
@@ -176,6 +196,19 @@ mod tests {
         assert_eq!(order(3, &[], 1, After), None);
         assert_eq!(order(3, &[0], 3, After), None);
         assert_eq!(order(3, &[0], 1, Into), None);
+    }
+
+    #[test]
+    fn a_move_has_landed_when_the_items_sit_next_to_the_target() {
+        assert_eq!(landed(&[Some(3)], Some(2), After), Some(3));
+        assert_eq!(landed(&[Some(0), Some(1)], Some(2), Before), Some(0));
+        assert_eq!(landed(&[Some(3), Some(4)], Some(2), After), Some(3));
+        // Ignored, applied elsewhere, gathered in another order, or gone.
+        assert_eq!(landed(&[Some(0)], Some(2), After), None);
+        assert_eq!(landed(&[Some(4), Some(3)], Some(2), After), None);
+        assert_eq!(landed(&[None], Some(2), After), None);
+        assert_eq!(landed(&[Some(1)], None, Before), None);
+        assert_eq!(landed(&[Some(0)], Some(0), Before), None);
     }
 
     #[test]

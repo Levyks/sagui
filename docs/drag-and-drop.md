@@ -105,9 +105,11 @@ reactive list the widget reads, so a fixed `vec![tab_item(..)]` cannot be reorde
 
 Tabs move by dragging a header, after a long press with a finger, or with
 Ctrl+Shift+PageUp and PageDown on the selected tab. The selection stays on the moved
-tab, and screen readers are told its new position in the app's language. A strip does
-not take headers from another, and tabs scrolled out of an overflowing strip can only be
-reached with the keyboard.
+tab, and a strip that overflows scrolls while a header is held near one of its ends.
+A strip does not take headers from another.
+
+Screen readers are told the new position, in the app's language, once the list shows
+it. A move your code ignores says nothing.
 
 ## Widgets that handle their own rows
 
