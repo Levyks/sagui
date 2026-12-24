@@ -786,3 +786,44 @@ fn every_view_takes_one_sided_limits_and_forms_and_tabs_take_padding() {
     let on = ui.button("On the page").bounds();
     assert!(on.x0 >= tabs.x0 + 16.0 && on.y1 <= tabs.y1 - 16.0, "{on:?}");
 }
+
+#[test]
+fn a_labelled_box_takes_the_control_height_and_a_bare_one_does_not() {
+    for (density, control) in [
+        (Density::Compact, 26.0),
+        (Density::Comfortable, 32.0),
+        (Density::Touch, 44.0),
+    ] {
+        let on = signal(false);
+        let picked = signal(0);
+        let lit = signal(false);
+        let bare = signal(false);
+        let mut ui = TestApp::builder()
+            .size(300.0, 300.0)
+            .theme(Theme::indigo().density(density))
+            .mount(move || {
+                vstack((
+                    checkbox("Check", on),
+                    radio_button("Radio", 1, picked),
+                    toggle_switch("Switch", lit),
+                    checkbox("", bare).test_id("bare"),
+                ))
+                .spacing(0.0)
+            });
+        for (role, name) in [
+            (Role::CheckBox, "Check"),
+            (Role::RadioButton, "Radio"),
+            (Role::Switch, "Switch"),
+        ] {
+            let row = ui.by_role(role).name(name).bounds();
+            assert_eq!(row.height(), control, "{role:?} at {density:?}");
+        }
+        // The whole row is the target, not only the box.
+        let row = ui.by_role(Role::Switch).name("Switch").bounds();
+        ui.click_at(Point::new(row.x0 + 2.0, row.y1 - 1.0));
+        assert!(lit.get());
+        if density != Density::Touch {
+            assert!(ui.by_test_id("bare").bounds().height() < control);
+        }
+    }
+}
