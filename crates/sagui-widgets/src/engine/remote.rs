@@ -218,6 +218,7 @@ impl<T> Clone for Remote<T> {
 /// Defaults: pages of 50, a 250 ms delay after the search text changes, and no
 /// minimum text length.
 pub fn remote<T>(load: impl Fn(Query, Reply<T>) + 'static) -> Remote<T> {
+    crate::status::install_default_failed();
     Remote {
         load: Rc::new(load),
         page_size: 50,
