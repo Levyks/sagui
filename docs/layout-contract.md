@@ -190,16 +190,14 @@ While a scrollbar is shown, `scroll`, `virtual_list` and `virtual_grid` give the
 
 In a row and in a line of a `wrap_panel`, `.v_align(…)` does the same up and down, and in a cell of a `grid` or `uniform_grid` both do.
 
-That is how to make a centred page of at most 560, which takes the whole window when that is narrower:
+`.centered(560.)` is short for `.fill_width().max_width(560.).h_align(Alignment::Center)`: a centred page of at most 560, which takes the whole window when that is narrower.
 
 ```rust
 scroll(
     col![
         col![text("Settings").heading(), text_input(name).label("Name")]
             .gap(12)
-            .fill_width()
-            .max_width(560.)
-            .h_align(Alignment::Center)
+            .centered(560.)
     ]
     .padding(16),
 )

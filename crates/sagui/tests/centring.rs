@@ -147,3 +147,25 @@ fn a_child_of_a_grid_cell_is_placed_at_its_own_size_where_it_asks() {
         }
     }
 }
+
+#[test]
+fn centered_is_the_width_up_to_a_maximum_in_the_middle() {
+    for (window, expected) in [(480., (90., 390.)), (200., (0., 200.))] {
+        for row in [false, true] {
+            let mut ui = TestApp::builder().size(window, 100).mount(move || {
+                if row {
+                    // A builder's own method, and the one every view has.
+                    col![row![text("A")].centered(300.)].boxed()
+                } else {
+                    col![col![text("A").fill_width()].boxed().centered(300.)].boxed()
+                }
+            });
+            ui.run_until_idle();
+            let bounds = ui.by_text("A").bounds();
+            assert_eq!(bounds.x0, expected.0, "window {window}");
+            if !row {
+                assert_eq!(bounds.x1, expected.1, "window {window}");
+            }
+        }
+    }
+}

@@ -360,6 +360,7 @@ A custom `Locale` should translate the new messages too, among them the name of 
 ## Worth adopting
 
 - `splitter(…).label("Sidebar width")` names a divider for screen readers.
+- `.centered(560.)` for a page of at most that width in the middle of the window.
 - `App::theme_mode` takes a signal, so light, dark or the system's can be a setting that applies while running.
 - While text suggestions are open, one click on another control, such as Save, both closes them and acts. A popup of your own can ask for the same in its options.
 - `App::theme((light, dark))`, `Accent` and `.density(…)`: [theming](theming.md).
