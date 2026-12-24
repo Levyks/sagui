@@ -456,6 +456,7 @@ impl<T: NumberValue> View for NumericUpDown<T> {
             focused,
             stepper: 0.0,
             inset: 0.0,
+            target: None,
             layout_changed: false,
             hover: None,
         };
@@ -495,6 +496,9 @@ struct NumericWidget {
     stepper: f64,
     /// Space between the buttons and the edge of the field.
     inset: f64,
+    /// Touch density: the width of the area that presses each button, which
+    /// is then as tall as the field and wider than what is drawn.
+    target: Option<f64>,
     layout_changed: bool,
     /// The hovered button: true for plus.
     hover: Option<bool>,
@@ -609,8 +613,16 @@ impl NumericWidget {
     }
 
     fn hit_stepper(&self, bounds: Rect, pos: Point) -> Option<bool> {
+        if self.editor.read_only {
+            return None;
+        }
         [false, true].into_iter().find(|&plus| {
-            let r = self.stepper_rect(bounds, plus);
+            let mut r = self.stepper_rect(bounds, plus);
+            if let Some(width) = self.target {
+                // Side by side from the right edge, so they never overlap.
+                let right = bounds.x1 - if plus { 0.0 } else { width };
+                r = Rect::new(right - width, bounds.y0, right, bounds.y1);
+            }
             pos.x >= r.x0 && pos.x < r.x1 && pos.y >= bounds.y0 && pos.y <= bounds.y1
         })
     }
@@ -677,8 +689,9 @@ impl Widget for NumericWidget {
             if value_changed || format_changed {
                 self.show_value();
             }
-            self.layout_changed = width || text_changed || value_changed || format_changed;
-            self.layout_changed || range_changed || step_changed || read_only
+            self.layout_changed =
+                width || text_changed || value_changed || format_changed || read_only;
+            self.layout_changed || range_changed || step_changed
         });
         deps.extend(text_deps);
         (changed, deps)
@@ -712,14 +725,26 @@ impl Widget for NumericWidget {
         );
         self.stepper = (f64::from(input.height) * 0.75).round();
         self.inset = (f64::from(input.height) - self.stepper) * 0.5;
+        // The touch density has 44 DIP controls.
+        self.target = (input.height >= 44.0).then_some(44.0);
         let (left, right) = self.slots.measure(cx, children, size);
         self.editor.left_reserve = left;
-        self.editor.right_reserve = right.max(gap) + self.stepper * 2.0 + gap;
+        let buttons = match self.target {
+            _ if self.editor.read_only => 0.0,
+            Some(width) => width * 2.0,
+            None => self.stepper * 2.0 + gap,
+        };
+        self.editor.right_reserve = right.max(gap) + buttons;
         size
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
-        self.slots.arrange(cx, children, bounds, self.stepper * 2.0);
+        let buttons = if self.editor.read_only {
+            0.0
+        } else {
+            self.stepper * 2.0
+        };
+        self.slots.arrange(cx, children, bounds, buttons);
         self.editor.arrange(bounds);
     }
 
@@ -741,10 +766,14 @@ impl Widget for NumericWidget {
         let c = theme.colors;
         let icon = f64::from(theme.metrics.icon_size);
         let radius = theme.input.radius;
-        for plus in [false, true] {
+        let buttons: &[bool] = if self.editor.read_only {
+            &[]
+        } else {
+            &[false, true]
+        };
+        for &plus in buttons {
             let rect = self.stepper_rect(bounds, plus);
-            let off =
-                state.contains(NodeFlags::DISABLED) || self.editor.read_only || self.at_limit(plus);
+            let off = state.contains(NodeFlags::DISABLED) || self.at_limit(plus);
             if self.hover == Some(plus) && !off {
                 cx.fill_rounded_rect(crate::chrome::rounded(rect, radius), c.hover);
             }

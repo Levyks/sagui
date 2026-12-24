@@ -30,15 +30,17 @@ pub(crate) fn focus_ring(cx: &mut PaintCx<'_>, bounds: Rect, radius: f32) {
 /// The box of an input, select or date field: background, outline, the stronger
 /// bottom edge of the Windows theme, and the focused, invalid and disabled looks.
 pub(crate) fn field(cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags, invalid: bool) {
-    field_with(cx, bounds, state, invalid, |_| {});
+    field_with(cx, bounds, state, invalid, false, |_| {});
 }
 
 /// [`field`], with `inside` painting over the background and under the outline.
+/// A `read_only` field has a hairline around it until it is focused.
 pub(crate) fn field_with(
     cx: &mut PaintCx<'_>,
     bounds: Rect,
     state: NodeFlags,
     invalid: bool,
+    read_only: bool,
     inside: impl FnOnce(&mut PaintCx<'_>),
 ) {
     let theme = cx.theme();
@@ -49,7 +51,12 @@ pub(crate) fn field_with(
         let ring = f64::from(input.ring_width);
         cx.stroke_rounded_rect(
             rounded(bounds.inflate(ring, ring), input.radius + input.ring_width),
-            c.focus_soft,
+            // The ring agrees with the edge inside it.
+            if invalid {
+                c.danger.with_alpha(c.focus_soft.a)
+            } else {
+                c.focus_soft
+            },
             ring,
         );
     }
@@ -58,13 +65,14 @@ pub(crate) fn field_with(
         () if disabled => (c.disabled_fill, c.hairline),
         () if invalid => (c.surface, c.danger),
         () if focused => (c.surface, c.focus_ring),
+        () if read_only => (c.surface, c.hairline),
         () if state.contains(NodeFlags::HOVERED) => (c.surface, c.control),
         () => (c.surface, c.field),
     };
     cx.fill_rounded_rect(shape, fill);
     inside(cx);
     cx.stroke_rounded_rect(shape, edge, 1.0);
-    if c.field_bottom != c.field && !disabled && !invalid {
+    if c.field_bottom != c.field && !disabled && !invalid && (focused || !read_only) {
         let inset = f64::from(input.radius) * 0.5;
         let (color, height) = if focused {
             (c.focus_ring, 2.0)

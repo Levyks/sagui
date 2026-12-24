@@ -11,6 +11,7 @@ use crate::text_boundary::{self as boundary, char_to_byte};
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, ImeEvent, MouseButton, Propagation};
 use sagui_core::geometry::{Insets, Point, Rect, Size};
+use sagui_core::id::NodeId;
 use sagui_core::id::SignalId;
 use sagui_core::localization::Message;
 use sagui_core::reactive::{self, Bind, Binding, RwSignal};
@@ -772,6 +773,18 @@ impl DragScroll {
     }
 }
 
+/// Lets a button inside a field hand the focus back to the editor.
+#[derive(Default)]
+pub(crate) struct Refocus {
+    pub editor: Cell<NodeId>,
+    /// The editor lost the focus and has not been painted since, so whatever
+    /// is happening now is what took it.
+    pub just_left: Cell<bool>,
+    /// Set when the focus is being handed back: whether the caret goes to the
+    /// end, as opposed to staying where it was.
+    pub back: Cell<Option<bool>>,
+}
+
 /// A one-line text field without its frame.
 pub(crate) struct SingleLineEditor {
     pub buf: TextBuffer,
@@ -785,6 +798,8 @@ pub(crate) struct SingleLineEditor {
     pub right_reserve: f64,
     /// Set when the field holds an error, for the frame.
     pub invalid: Option<Rc<Cell<bool>>>,
+    /// Set when a button inside the field can take the focus from it.
+    pub refocus: Option<Rc<Refocus>>,
     pub line_height: f64,
     /// x offset of the caret before each char (`len + 1` entries).
     char_x: Vec<f64>,
@@ -806,6 +821,7 @@ impl SingleLineEditor {
             left_reserve: 0.0,
             right_reserve: 0.0,
             invalid: None,
+            refocus: None,
             line_height: font_size * 1.25,
             char_x: vec![0.0],
             scroll_x: 0.0,
@@ -926,8 +942,11 @@ impl SingleLineEditor {
 
     /// Paints the standard frame and the text.
     pub fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags, placeholder: &str) {
+        if let Some(refocus) = &self.refocus {
+            refocus.just_left.set(false);
+        }
         let invalid = self.invalid.as_ref().is_some_and(|i| i.get());
-        crate::chrome::field(cx, bounds, state, invalid);
+        crate::chrome::field_with(cx, bounds, state, invalid, self.read_only, |_| {});
         self.paint_text(cx, bounds, state, placeholder);
     }
 
@@ -1043,12 +1062,26 @@ impl SingleLineEditor {
         };
         match event {
             Event::FocusGained => {
-                self.fresh_focus = true;
-                self.buf.select_all();
+                match self.refocus.as_ref().and_then(|r| r.back.take()) {
+                    Some(to_end) => {
+                        if to_end {
+                            let end = self.buf.char_len();
+                            self.buf.select(end, end);
+                        }
+                        self.reveal_caret(bounds);
+                    }
+                    None => {
+                        self.fresh_focus = true;
+                        self.buf.select_all();
+                    }
+                }
                 cx.request_paint();
                 Propagation::Continue
             }
             Event::FocusLost => {
+                if let Some(refocus) = &self.refocus {
+                    refocus.just_left.set(true);
+                }
                 self.buf.end_drag();
                 self.drag_scroll.set(None);
                 if self.buf.handle_ime(&ImeEvent::Disabled, policy) == Outcome::Edited {
