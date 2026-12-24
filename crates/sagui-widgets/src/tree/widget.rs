@@ -1138,6 +1138,9 @@ impl Widget for TreeWidget {
     fn hit_test_overlay(&self, b: Rect, p: Point) -> bool {
         self.bar.hit_track(b, p, self.scroll, self.content_height())
     }
+    fn keeps_focus_on_press(&self, p: Point, b: Rect) -> bool {
+        self.bar.hit_track(b, p, self.scroll, self.content_height())
+    }
     fn claims_touch_drag(&self, p: Point, _: f64, _: f64, b: Rect) -> bool {
         self.bar.hit_thumb(b, p, self.scroll, self.content_height())
     }

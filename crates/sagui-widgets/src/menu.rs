@@ -1256,6 +1256,10 @@ impl MenuBarWidget {
 }
 
 impl Widget for MenuBarWidget {
+    fn keeps_focus_on_press(&self, _pos: Point, _bounds: Rect) -> bool {
+        true
+    }
+
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
     }
@@ -1393,10 +1397,11 @@ impl Widget for MenuBarWidget {
         cx: &mut Cx<'_>,
         event: &Event,
         _bounds: Rect,
-        state: NodeFlags,
+        _state: NodeFlags,
     ) -> Propagation {
         match *event {
-            Event::KeyDown { key, .. } if state.contains(NodeFlags::FOCUSED) => {
+            // Also without the focus, while a menu opened by the pointer is up.
+            Event::KeyDown { key, .. } => {
                 let count = self.menus.len();
                 if count == 0 {
                     return Propagation::Continue;
