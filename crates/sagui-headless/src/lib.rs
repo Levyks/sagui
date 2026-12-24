@@ -167,6 +167,8 @@ impl TestHarness {
     fn force_frame(&mut self) {
         self.tree.layout(self.viewport);
         self.tree.paint(&mut self.render_list);
+        // As a window host does, for the stand-in of a native view.
+        self.tree.sync_native_views(&());
         let scale = self.tree.dpi_scale();
         let extent = |logical: f64| {
             let pixels = (logical * scale).round();
