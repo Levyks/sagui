@@ -279,43 +279,41 @@ fn wrap_lines(
             words.push(start..joined.len());
         }
 
+        if words.is_empty() {
+            lines.push(String::new());
+        }
         let mut next = 0;
-        // Only a word opening the paragraph (or following a broken word) is broken up.
-        let mut can_break_word = true;
         while next < words.len() {
             let start = words[next].start;
             let count = largest_fit(words.len() - next, words_guess, |n| {
                 fits(&joined[start..words[next + n - 1].end])
             });
             let word = &joined[words[next].clone()];
-            if count == 0
-                && can_break_word
-                && wrapping == TextWrapping::Wrap
-                && word.chars().nth(1).is_some()
-            {
+            if count == 0 && wrapping == TextWrapping::Wrap && word.chars().nth(1).is_some() {
+                // Too long for a line: it fills lines of its own, and what is left of it
+                // is laid out like a word that starts the next.
                 let ends = char_ends(word);
                 let (mut done, mut from) = (0, 0);
-                while done < ends.len() {
+                loop {
                     let n = largest_fit(ends.len() - done, chars_guess, |n| {
                         fits(&word[from..ends[done + n - 1]])
                     })
                     .max(1);
                     chars_guess = n;
                     done += n;
+                    if done == ends.len() {
+                        break;
+                    }
                     lines.push(word[from..ends[done - 1]].to_string());
                     from = ends[done - 1];
                 }
-                next += 1;
+                words[next].start += from;
                 continue;
             }
             let count = count.max(1);
             words_guess = count;
             lines.push(joined[start..words[next + count - 1].end].to_string());
             next += count;
-            can_break_word = false;
-        }
-        if can_break_word {
-            lines.push(String::new());
         }
     }
     lines
@@ -957,5 +955,57 @@ impl Widget for MarkupTextBlockWidget {
             }
         }
         Propagation::Continue
+    }
+}
+
+#[cfg(test)]
+mod wrap_tests {
+    use super::{TextWrapping, wrap_lines};
+
+    /// Every char is one wide.
+    fn wrap(text: &str, width: usize, how: TextWrapping) -> Vec<String> {
+        wrap_lines(text, width as f64, how, &|s| s.chars().count() as f64)
+    }
+
+    #[test]
+    fn a_word_too_long_for_a_line_is_split_wherever_it_stands() {
+        let wrap = |text| wrap(text, 5, TextWrapping::Wrap);
+        assert_eq!(wrap("abcdefgh"), ["abcde", "fgh"]);
+        assert_eq!(wrap("abcdefghij"), ["abcde", "fghij"]);
+        assert_eq!(wrap("ab cdefghij k"), ["ab", "cdefg", "hij k"]);
+        assert_eq!(wrap("abcdef g\nh"), ["abcde", "f g", "h"]);
+    }
+
+    #[test]
+    fn only_an_empty_paragraph_is_an_empty_line() {
+        let wrap = |text| wrap(text, 5, TextWrapping::Wrap);
+        assert_eq!(wrap(""), [""]);
+        assert_eq!(wrap("ab\n\ncd"), ["ab", "", "cd"]);
+        assert_eq!(wrap("abcdefgh\n\nij"), ["abcde", "fgh", "", "ij"]);
+    }
+
+    #[test]
+    fn random_text_keeps_every_letter_and_stays_within_the_width() {
+        let mut state = 7u64;
+        let mut below = |n: u64| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            (state >> 33) % n
+        };
+        for _ in 0..5_000 {
+            let text: String = (0..below(40))
+                .map(|_| ['a', 'é', '漢', 'b', ' '][below(5) as usize])
+                .collect();
+            let width = 1 + below(12) as usize;
+            let lines = wrap(&text, width, TextWrapping::Wrap);
+            assert!(
+                lines.iter().all(|l| l.chars().count() <= width),
+                "{text:?} {width}: {lines:?}"
+            );
+            let bare = |s: &str| s.split_whitespace().collect::<String>();
+            assert_eq!(bare(&lines.concat()), bare(&text));
+            assert!(bare(&text).is_empty() || lines.iter().all(|l| !l.is_empty()));
+        }
     }
 }

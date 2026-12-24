@@ -84,7 +84,7 @@ pub mod widget_prelude {
         event::{Event, Propagation},
         geometry::{BoxConstraints, RoundedRect},
         render::{PaintCx, RenderCommand, RenderList, Renderer, TextMeasurer},
-        tree::{NodeFlags, TreeLayoutCx, UiTree, ViewTuple, Widget},
+        tree::{NodeFlags, TextInputKind, TextInputState, TreeLayoutCx, UiTree, ViewTuple, Widget},
     };
 }
 
@@ -121,7 +121,8 @@ pub mod prelude {
     pub use sagui_core::reactive::{Bind, Binding, FormModel, Store, store};
     pub use sagui_core::reactive::{
         Effect, IntoReactive, Memo, ReactiveProp, ReactiveScope, ReadSignal, RwSignal, Signal,
-        SignalSlice, ValidatedSignal, ValidationError, WriteSignal, batch, on_cleanup, signal,
+        SignalSlice, ValidatedSignal, ValidationError, WriteSignal, batch, memo, on_cleanup,
+        signal,
     };
     pub use sagui_core::render::{
         BitmapCache, FillRule, Icon, ImageData, ImageFilter, PathGeometry, PathOp,

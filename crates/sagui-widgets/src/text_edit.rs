@@ -16,8 +16,10 @@ use sagui_core::id::SignalId;
 use sagui_core::localization::Message;
 use sagui_core::reactive::{self, Bind, Binding, RwSignal};
 use sagui_core::render::PaintCx;
+use sagui_core::tree::TextInputState;
 use sagui_core::tree::{Cx, NodeFlags};
 use std::cell::{Cell, RefCell};
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 use unicode_segmentation::UnicodeSegmentation;
@@ -54,6 +56,17 @@ pub(crate) enum Outcome {
     Moved,
     /// The text changed.
     Edited,
+}
+
+impl Outcome {
+    /// At least a change of what is shown.
+    fn or_moved(self) -> Self {
+        if self == Self::Edited {
+            self
+        } else {
+            Self::Moved
+        }
+    }
 }
 
 /// One step of the history: `removed` became `inserted` at byte `at`.
@@ -277,6 +290,8 @@ pub(crate) struct TextBuffer {
     damage: Option<Damage>,
     last_edit: Option<EditKind>,
     preedit: Option<Preedit>,
+    /// The characters an on-screen keyboard is composing. They are part of the text.
+    underline: Option<(usize, usize)>,
     drag: Option<Drag>,
     menu: MenuQueue,
     pub rules: Rules,
@@ -297,6 +312,7 @@ impl TextBuffer {
             damage: None,
             last_edit: None,
             preedit: None,
+            underline: None,
             drag: None,
             menu: MenuQueue {
                 edits: Rc::default(),
@@ -332,7 +348,10 @@ impl TextBuffer {
     }
 
     pub fn preedit_chars(&self) -> Option<(usize, usize)> {
-        self.preedit.as_ref().map(|p| (p.start, p.end))
+        self.preedit
+            .as_ref()
+            .map(|p| (p.start, p.end))
+            .or(self.underline)
     }
 
     /// The selection as shown, with the literals of a mask.
@@ -368,6 +387,7 @@ impl TextBuffer {
 
     /// Every change of the text goes through here.
     fn splice(&mut self, from: usize, to: usize, with: &str) {
+        self.underline = None;
         self.damage = Some(Damage::add(self.damage, from, to, with.len()));
         self.cached_text.replace_range(from..to, with);
     }
@@ -576,6 +596,69 @@ impl TextBuffer {
             EditKind::Typing
         };
         self.replace(kind, self.selection_or_caret(), &text)
+    }
+
+    /// The text and the selection for [`Widget::text_input_state`](sagui_core::tree::Widget::text_input_state).
+    pub fn input_state(&self) -> TextInputState<'_> {
+        TextInputState {
+            text: &self.cached_text,
+            selection: (
+                char_to_byte(&self.cached_text, self.anchor),
+                char_to_byte(&self.cached_text, self.caret),
+            ),
+        }
+    }
+
+    /// An on-screen keyboard's edit, [`Event::ReplaceText`](sagui_core::event::Event::ReplaceText).
+    /// The rules of typing apply, and if they change the edit, the caret stays where
+    /// they put it.
+    pub fn replace_text(
+        &mut self,
+        policy: EditPolicy,
+        range: &Range<usize>,
+        text: &str,
+        (anchor, caret): (usize, usize),
+        composing: Option<&Range<usize>>,
+    ) -> Outcome {
+        if !policy.editable {
+            return Outcome::Handled;
+        }
+        let underlined = self.underline.take().is_some();
+        let chars =
+            |text: &str, byte: usize| text.char_indices().take_while(|(at, _)| *at < byte).count();
+        let with = policy.filter(text);
+        let start = chars(&self.cached_text, range.start);
+        let end = chars(&self.cached_text, range.end).max(start);
+        let mut expected = self.cached_text.clone();
+        expected.replace_range(
+            char_to_byte(&expected, start)..char_to_byte(&expected, end),
+            &with,
+        );
+        let mut outcome = Outcome::Handled;
+        if start != end || !with.is_empty() {
+            let kind = if start == end && !with.contains('\n') {
+                EditKind::Typing
+            } else if with.is_empty() && end - start == 1 {
+                EditKind::Backspace
+            } else {
+                EditKind::Other
+            };
+            outcome = self.replace(kind, (start, end), &with);
+        }
+        if self.cached_text == expected {
+            let selection = (chars(&expected, anchor), chars(&expected, caret));
+            if selection != (self.anchor, self.caret) {
+                self.select(selection.0, selection.1);
+                outcome = outcome.or_moved();
+            }
+            self.underline = composing
+                .map(|c| (chars(&expected, c.start), chars(&expected, c.end)))
+                .filter(|(from, to)| from < to);
+        }
+        if underlined || self.underline.is_some() {
+            outcome = outcome.or_moved();
+        }
+        outcome
     }
 
     /// Replaces the whole text as one undoable step (clear button, assistive technology).
@@ -866,6 +949,8 @@ impl TextBuffer {
                 if self.cancel_preedit() {
                     self.publish();
                     Outcome::Edited
+                } else if self.underline.take().is_some() {
+                    Outcome::Moved
                 } else {
                     Outcome::Ignored
                 }
@@ -1113,6 +1198,11 @@ impl SingleLineEditor {
 
     pub fn cached_text(&self) -> &str {
         &self.buf.cached_text
+    }
+
+    /// `None` while read-only: such a field takes no keyboard.
+    pub fn input_state(&self) -> Option<TextInputState<'_>> {
+        (!self.read_only).then(|| self.buf.input_state())
     }
 
     pub fn policy(&self) -> EditPolicy {
@@ -1449,6 +1539,17 @@ impl SingleLineEditor {
             }
             Event::Ime(ime) if focused => {
                 let outcome = self.buf.handle_ime(ime, policy);
+                self.finish(cx, bounds, outcome)
+            }
+            Event::ReplaceText {
+                range,
+                text,
+                selection,
+                composing,
+            } if focused => {
+                let outcome =
+                    self.buf
+                        .replace_text(policy, range, text, *selection, composing.as_ref());
                 self.finish(cx, bounds, outcome)
             }
             Event::KeyDown { key, modifiers } if focused => {
