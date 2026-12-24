@@ -330,7 +330,6 @@ impl ListPane {
         }
     }
 
-    #[cfg(feature = "a11y")]
     fn reveal_cursor(&mut self) {
         if let Some(row) = self.model.cursor() {
             self.rows.reveal(row);
@@ -471,6 +470,15 @@ impl Widget for ListPane {
                 self.groups = self.model.groups();
                 self.rows.groups = self.groups.iter().map(|(row, _)| *row).collect();
                 self.hover = self.hover.filter(|&row| row < self.model.len());
+            }
+            // A dropdown highlights a row for Enter to take, and opens at it.
+            if synced.data && self.style.picker.is_some() {
+                if self.model.cursor().is_none()
+                    && let Some(row) = self.step_to(Move::Home)
+                {
+                    self.model.set_cursor(row);
+                }
+                self.reveal_cursor();
             }
             // A formatter may read other signals. Reading one row makes a change
             // to them lay out again, so the text is shortened again.
@@ -912,20 +920,20 @@ impl Widget for ListPane {
 
 /// The items of a [`List`]: the engine, the selection and the row callbacks.
 pub(crate) struct ListData<T: 'static, K: 'static> {
-    engine: Engine<T, K>,
-    selector: Selector<K>,
+    pub(crate) engine: Engine<T, K>,
+    pub(crate) selector: Selector<K>,
     /// Follows the last chosen row next to a multiple selection.
-    last: Option<Binding<Option<K>>>,
-    label: Option<Label<T>>,
-    view: Option<ItemView<T>>,
-    heights: Option<Height<T>>,
-    disabled: Option<Predicate<T>>,
-    on_activate: Option<Activate<K>>,
-    menu: Option<Menu<T>>,
-    cursor: Option<K>,
+    pub(crate) last: Option<Binding<Option<K>>>,
+    pub(crate) label: Option<Label<T>>,
+    pub(crate) view: Option<ItemView<T>>,
+    pub(crate) heights: Option<Height<T>>,
+    pub(crate) disabled: Option<Predicate<T>>,
+    pub(crate) on_activate: Option<Activate<K>>,
+    pub(crate) menu: Option<Menu<T>>,
+    pub(crate) cursor: Option<K>,
     /// The single selection the cursor last followed.
-    followed: Option<K>,
-    revision: u64,
+    pub(crate) followed: Option<K>,
+    pub(crate) revision: u64,
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> ListData<T, K> {
@@ -1225,6 +1233,11 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
         self
     }
 
+    /// Same as [`selected`](Self::selected).
+    pub fn selection(self, value: impl Bind<Option<K>>) -> Self {
+        self.selected(value)
+    }
+
     /// The chosen key. Removing the item from a local source clears it; a
     /// filter does not.
     pub fn selected(mut self, value: impl Bind<Option<K>>) -> Self {
@@ -1391,6 +1404,11 @@ mod tests {
             });
             tree.layout(Size::new(300., height));
         };
+        #[cfg(feature = "a11y")]
+        assert!(
+            tree.semantics().iter().any(|n| n.name() == "40"),
+            "it opens at the selection"
+        );
         // Keys work without the focus, which stays with the field.
         press(&mut tree, Key::Down);
         press(&mut tree, Key::Down);
@@ -1409,5 +1427,11 @@ mod tests {
             assert!(shown.len() <= 11, "{}", shown.len());
         }
         assert_eq!(tree.focused(), None);
+        // A search that drops the highlighted row highlights the first match.
+        source.update(|rows| rows.retain(|n| *n < 10));
+        tree.process_reactive_updates();
+        tree.layout(Size::new(300., height));
+        press(&mut tree, Key::Enter);
+        assert_eq!(selected.get(), Some(0));
     }
 }
