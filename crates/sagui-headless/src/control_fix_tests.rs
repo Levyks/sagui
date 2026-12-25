@@ -421,3 +421,20 @@ fn a_write_from_outside_leaves_the_caret_between_characters() {
         }
     }
 }
+
+#[test]
+fn a_splitter_in_a_column_is_as_tall_as_its_panes() {
+    use sagui_widgets::{hsplitter, label};
+    let ratio = signal(0.5);
+    let mut ui = TestHarness::new(vstack((
+        hsplitter(ratio, label("a"), label("b")),
+        label("below"),
+    )))
+    .with_size(300.0, 300.0);
+    for node in ui.semantics() {
+        assert!(node.bounds.y1 < 100.0, "{:?}", node.bounds);
+    }
+    ratio.set(f64::NAN);
+    ui.pump_frame();
+    ui.expect_text("below");
+}

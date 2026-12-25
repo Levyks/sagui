@@ -537,7 +537,9 @@ impl Widget for SplitterWidget {
             let name = self.label.as_ref().map(TextSource::eval);
             match &self.sizing {
                 SplitterSizing::Ratio(ratio) => {
-                    let t = ratio.get().clamp(self.min_ratio, self.max_ratio);
+                    // A ratio worked out as 0/0 halves the room.
+                    let t = Some(ratio.get()).filter(|t| !t.is_nan()).unwrap_or(0.5);
+                    let t = t.clamp(self.min_ratio, self.max_ratio);
                     let rest = (1.0 - t).max(0.0);
                     (GridLength::Star(t), GridLength::Star(rest), name)
                 }
@@ -602,12 +604,19 @@ impl Widget for SplitterWidget {
         if main_max.is_finite() {
             let avail = (main_max - self.bar_thickness).max(0.0);
             let (s1, s2) = self.resolve_sizes(avail, horizontal);
+            // An unbounded cross axis stays loose: tight would make it infinite.
+            let least = if cross_max.is_finite() {
+                cross_max
+            } else {
+                0.0
+            };
             let tight = |main: f64| {
-                if horizontal {
-                    BoxConstraints::tight(Size::new(main, cross_max))
+                let (min, max) = if horizontal {
+                    (Size::new(main, least), Size::new(main, cross_max))
                 } else {
-                    BoxConstraints::tight(Size::new(cross_max, main))
-                }
+                    (Size::new(least, main), Size::new(cross_max, main))
+                };
+                BoxConstraints { min, max }
             };
             if let Some(&a) = children.first()
                 && !matches!(self.cached_first, GridLength::Auto)
