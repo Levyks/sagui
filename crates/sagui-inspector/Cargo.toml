@@ -23,7 +23,7 @@ path = "src/main.rs"
 inspect = ["sagui/inspect"]
 
 [dependencies]
-sagui-inspect = { workspace = true, features = ["listen"] }
+sagui-inspect = { workspace = true, features = ["listen", "proof"] }
 sagui = { path = "../sagui", version = "0.4.1", default-features = false, features = ["winit", "sw", "a11y", "icons", "locale-en"] }
 base64 = "0.23"
 serde = "1"

@@ -13,15 +13,19 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 #[cfg(not(target_os = "android"))]
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel, sync_channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A line longer than this is not a request.
 const LONGEST: u64 = 4 << 20;
+/// A greeting is not longer than this, and does not take longer.
+const GREETING: u64 = 512;
+pub const GREETING_TIME: Duration = Duration::from_secs(3);
 
 /// A connection of an inspector.
-trait Stream: Read + Write + Send + Sized {
+pub trait Stream: Read + Write + Send + Sized {
     fn twin(&self) -> std::io::Result<Self>;
     fn patience(&self, time: Option<Duration>) -> std::io::Result<()>;
 }
@@ -34,6 +38,99 @@ impl Stream for TcpStream {
     fn patience(&self, time: Option<Duration>) -> std::io::Result<()> {
         self.set_read_timeout(time)
     }
+}
+
+/// Reads until a moment, however slowly the bytes come in.
+pub struct Timed<S> {
+    pub stream: S,
+    pub until: Option<Instant>,
+}
+
+impl<S: Stream> Read for Timed<S> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(until) = self.until {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            self.stream.patience(Some(left))?;
+        }
+        self.stream.read(buf)
+    }
+}
+
+impl<S: Write> Write for Timed<S> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.stream.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+/// Counts connections, so that nobody can open threads without end. Those that have not
+/// shown yet who they are have few places of their own.
+#[derive(Default)]
+pub struct Door {
+    strangers: AtomicUsize,
+    known: AtomicUsize,
+}
+
+/// One place, free again when dropped.
+pub struct Place {
+    door: Arc<Door>,
+    known: bool,
+}
+
+impl Door {
+    const STRANGERS: usize = 16;
+    const KNOWN: usize = 64;
+
+    /// `None` if there is no place.
+    pub fn enter(self: &Arc<Self>) -> Option<Place> {
+        let place = Place {
+            door: self.clone(),
+            known: false,
+        };
+        (self.strangers.fetch_add(1, Ordering::Relaxed) < Self::STRANGERS).then_some(place)
+    }
+}
+
+impl Place {
+    /// It has shown who it is. `false` if there are too many of those.
+    pub fn is_known(&mut self) -> bool {
+        self.known = true;
+        self.door.strangers.fetch_sub(1, Ordering::Relaxed);
+        self.door.known.fetch_add(1, Ordering::Relaxed) < Door::KNOWN
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let count = if self.known {
+            &self.door.known
+        } else {
+            &self.door.strangers
+        };
+        count.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// A thread for each connection that there is a place for.
+fn welcome<S: Stream + 'static>(
+    stream: S,
+    door: &Arc<Door>,
+    token: impl Fn() -> Option<String> + Send + 'static,
+    jobs: &Sender<Job>,
+    wake: &Arc<dyn Fn() + Send + Sync>,
+) {
+    let Some(place) = door.enter() else {
+        return;
+    };
+    let (jobs, wake) = (jobs.clone(), wake.clone());
+    let _ = std::thread::Builder::new()
+        .name("sagui-inspect".into())
+        .spawn(move || serve(stream, place, &token, &jobs, &*wake));
 }
 
 #[cfg(not(target_os = "android"))]
@@ -81,6 +178,7 @@ pub fn listen(
     let (send, jobs) = channel();
     let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
     let over = Arc::new(AtomicBool::new(false));
+    let door = Arc::new(Door::default());
     std::thread::Builder::new()
         .name("sagui-inspect".into())
         .spawn({
@@ -90,10 +188,8 @@ pub fn listen(
                     if over.load(Ordering::Relaxed) {
                         return;
                     }
-                    let (send, wake, token) = (send.clone(), wake.clone(), token.clone());
-                    let _ = std::thread::Builder::new()
-                        .name("sagui-inspect".into())
-                        .spawn(move || serve(stream, &token, &send, &*wake));
+                    let token = token.clone();
+                    welcome(stream, &door, move || Some(token.clone()), &send, &wake);
                 }
             }
         })?;
@@ -124,8 +220,22 @@ mod device {
     /// The system closes the socket with the process.
     pub struct Open;
 
-    /// Whether adb connects, and not another application on the device. The system says
-    /// who it is, so there is no token.
+    /// The token of the inspector, which it writes into the private folder of this
+    /// application. The system lets it do that for debuggable applications only.
+    fn token() -> Option<String> {
+        use std::os::unix::fs::MetadataExt;
+        let line = std::fs::read("/proc/self/cmdline").ok()?;
+        let process = String::from_utf8(line.split(|b| *b == 0).next()?.to_vec()).ok()?;
+        let package = process.split(':').next()?;
+        // Each user of the device has 100,000 numbers.
+        let user = std::fs::metadata("/proc/self").ok()?.uid() / 100_000;
+        let file = format!("/data/user/{user}/{package}/{}", protocol::DEVICE_TOKEN);
+        let token = std::fs::read_to_string(file).ok()?;
+        Some(token.trim().to_owned()).filter(|t| t.len() == 48)
+    }
+
+    /// Whether adb connects, and not another application on the device. On the computer
+    /// any program can use the port of adb, so there is a token as well.
     fn is_adb(stream: &UnixStream) -> bool {
         const ROOT: libc::uid_t = 0;
         const SHELL: libc::uid_t = 2000;
@@ -160,6 +270,7 @@ mod device {
         let listener = UnixListener::bind_addr(&SocketAddr::from_abstract_name(name)?)?;
         let (send, jobs) = channel();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
+        let door = Arc::new(Door::default());
         std::thread::Builder::new()
             .name("sagui-inspect".into())
             .spawn(move || {
@@ -167,10 +278,7 @@ mod device {
                     if !is_adb(&stream) {
                         continue;
                     }
-                    let (send, wake) = (send.clone(), wake.clone());
-                    let _ = std::thread::Builder::new()
-                        .name("sagui-inspect".into())
-                        .spawn(move || serve(stream, "", &send, &*wake));
+                    welcome(stream, &door, token, &send, &wake);
                 }
             })?;
         Ok((jobs, Open))
@@ -222,36 +330,69 @@ pub fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-fn serve(stream: impl Stream, token: &str, jobs: &Sender<Job>, wake: &dyn Fn()) {
-    let mut marked = false;
-    talk(stream, token, jobs, wake, &mut marked);
-    if marked {
-        // An inspector that is gone leaves nothing drawn in the application.
-        for op in [Op::Highlight { target: None }, Op::Pick { on: false }] {
-            let _ = jobs.send(Job {
-                request: Request {
-                    id: 0,
-                    window: None,
-                    op,
-                },
-                answer: Box::new(|_| {}),
-            });
-        }
-        wake();
-    }
+/// What an inspector did that must not stay when it is gone.
+#[derive(Default)]
+struct Left {
+    marks: bool,
+    theme: bool,
 }
 
-fn talk(stream: impl Stream, token: &str, jobs: &Sender<Job>, wake: &dyn Fn(), marked: &mut bool) {
+fn serve(
+    stream: impl Stream,
+    place: Place,
+    token: &dyn Fn() -> Option<String>,
+    jobs: &Sender<Job>,
+    wake: &dyn Fn(),
+) {
+    let mut left = Left::default();
+    talk(stream, place, token, jobs, wake, &mut left);
+    let mut undo = Vec::new();
+    if left.marks {
+        undo.extend([Op::Highlight { target: None }, Op::Pick { on: false }]);
+    }
+    if left.theme {
+        undo.push(Op::Theme {
+            dark: None,
+            keep: false,
+        });
+    }
+    if undo.is_empty() {
+        return;
+    }
+    for op in undo {
+        let _ = jobs.send(Job {
+            request: Request {
+                id: 0,
+                window: None,
+                op,
+            },
+            answer: Box::new(|_| {}),
+        });
+    }
+    wake();
+}
+
+fn talk(
+    stream: impl Stream,
+    mut place: Place,
+    token: &dyn Fn() -> Option<String>,
+    jobs: &Sender<Job>,
+    wake: &dyn Fn(),
+    left: &mut Left,
+) {
     let Ok(mut out) = stream.twin() else {
         return;
     };
-    let mut lines = BufReader::new(stream);
-    let mut known = false;
     // Whoever does not know the token soon is not an inspector.
-    let _ = out.patience(Some(Duration::from_secs(5)));
+    let mut lines = BufReader::new(Timed {
+        stream,
+        until: Some(Instant::now() + GREETING_TIME),
+    });
+    let mut known = false;
     loop {
         let mut line = String::new();
-        match (&mut lines).take(LONGEST).read_line(&mut line) {
+        let longest = if known { LONGEST } else { GREETING };
+        match (&mut lines).take(longest).read_line(&mut line) {
             Ok(n) if n > 0 && line.ends_with('\n') => {}
             _ => return,
         }
@@ -267,7 +408,7 @@ fn talk(stream: impl Stream, token: &str, jobs: &Sender<Job>, wake: &dyn Fn(), m
             else {
                 return;
             };
-            if !same(given, token) {
+            if !token().is_some_and(|token| !token.is_empty() && same(given, &token)) {
                 return;
             }
             if *version != VERSION {
@@ -284,10 +425,18 @@ fn talk(stream: impl Stream, token: &str, jobs: &Sender<Job>, wake: &dyn Fn(), m
                 );
                 return;
             }
-            known = true;
+            known = place.is_known();
+            if !known {
+                return;
+            }
+            lines.get_mut().until = None;
             let _ = out.patience(None);
         }
-        *marked |= matches!(request.op, Op::Highlight { .. } | Op::Pick { .. });
+        match request.op {
+            Op::Highlight { .. } | Op::Pick { .. } => left.marks = true,
+            Op::Theme { dark, keep } => left.theme = dark.is_some() && !keep,
+            _ => {}
+        }
         let (send, answer) = sync_channel(1);
         if jobs
             .send(Job {

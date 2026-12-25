@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Both sides must have the same one.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Request {
@@ -68,6 +68,9 @@ pub enum Op {
     /// Shows the application in light or dark. `None` is its own choice.
     Theme {
         dark: Option<bool>,
+        /// Also when this inspector is gone. If not, the application is then as before.
+        #[serde(default)]
+        keep: bool,
     },
     Performance,
     /// Brings the window to the front.
@@ -280,7 +283,8 @@ pub struct Card {
     /// Where the application was started, which its source lines are often relative to.
     #[serde(default)]
     pub dir: String,
-    /// The Android device it runs on. The port leads there through adb.
+    /// The Android device it runs on. There is no port then: each inspector has adb open
+    /// one for as long as it is connected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device: Option<Device>,
 }
@@ -294,19 +298,43 @@ pub struct Device {
 }
 
 /// The first message of a page in a browser, to the bridge that `sagui-inspect web` starts.
-/// After it the page answers [`Request`]s like any application.
+///
+/// Both know a key, and neither sends it: each proves with an HMAC over two random words,
+/// one from either side, that it knows it. Whatever else listens at that port learns
+/// nothing, and a page that was not opened by the inspector gets no answer.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Page {
-    pub token: String,
+pub struct PageHello {
     pub version: u32,
+    /// Which key: that of a link, or of a page that was connected before.
+    pub key: String,
+    pub nonce: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BridgeProof {
+    pub nonce: String,
+    pub proof: String,
+}
+
+/// After it the bridge says [`WELCOME`], and the page answers [`Request`]s like any
+/// application.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PageProof {
+    pub proof: String,
     /// The title of the application.
     pub app: String,
 }
 
+pub const WELCOME: &str = "welcome";
+
 /// The name of the socket of an application on an Android device, before its process id.
 pub const DEVICE_SOCKET: &str = "sagui-inspect-";
 
-/// What the address of a page carries after `#`, before the port, a dot and the token.
+/// Where an application on Android looks for the token, in its private folder.
+pub const DEVICE_TOKEN: &str = "files/.sagui-inspect";
+
+/// What the address of a page carries after `#`, before the port, the name of a
+/// key and the key, with dots between them.
 pub const PAGE_KEY: &str = "sagui-inspect=";
 
 /// Where the cards are.

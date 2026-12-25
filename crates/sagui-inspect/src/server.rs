@@ -348,7 +348,7 @@ impl Connector {
                 after.resize = Some((index, width, height));
                 Reply::Done
             }
-            Op::Theme { dark } => {
+            Op::Theme { dark, .. } => {
                 for w in windows.iter_mut() {
                     w.tree.try_dark(dark);
                 }

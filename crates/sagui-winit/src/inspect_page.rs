@@ -1,8 +1,12 @@
 //! A page cannot listen, so it connects to the bridge of `sagui-inspect web`. That puts the
-//! port and a token behind the `#` of the address, where no server sees them.
+//! port and a key behind the `#` of the address, where no server sees them. The key is
+//! never sent, and works once: page and bridge make the next one from it.
 
 use sagui_inspect::job::Job;
-use sagui_inspect::protocol::{Answer, PAGE_KEY, Page, Reply, Request, VERSION};
+use sagui_inspect::proof::{next_key, prove};
+use sagui_inspect::protocol::{
+    Answer, BridgeProof, PAGE_KEY, PageHello, PageProof, Reply, Request, VERSION, WELCOME,
+};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -15,7 +19,8 @@ const TRIES: u32 = 8;
 
 struct Link {
     port: u16,
-    token: String,
+    /// Its name, and the key itself.
+    key: RefCell<(String, String)>,
     app: String,
     jobs: Sender<Job>,
     wake: Box<dyn Fn()>,
@@ -31,11 +36,12 @@ thread_local! {
 /// Connects if the address says where, or did before the page was loaded again.
 pub(crate) fn connect(app: &str, wake: impl Fn() + 'static) -> Option<Receiver<Job>> {
     let place = place()?;
-    let (port, token) = place.split_once('.')?;
+    let mut parts = place.split('.');
+    let (port, name, key) = (parts.next()?, parts.next()?, parts.next()?);
     let (send, jobs) = channel();
     open(Rc::new(Link {
         port: port.parse().ok()?,
-        token: token.to_owned(),
+        key: RefCell::new((name.to_owned(), key.to_owned())),
         app: app.to_owned(),
         jobs: send,
         wake: Box::new(wake),
@@ -44,11 +50,11 @@ pub(crate) fn connect(app: &str, wake: impl Fn() + 'static) -> Option<Receiver<J
     Some(jobs)
 }
 
-/// Port and token. They are taken out of the address, so that it can be shared, and kept
+/// Port, name and key. They are taken out of the address, so that it can be shared, and kept
 /// for this tab.
 fn place() -> Option<String> {
     let window = web_sys::window()?;
-    let kept = window.session_storage().ok().flatten();
+    let kept = kept();
     let hash = window.location().hash().unwrap_or_default();
     let parts = hash.trim_start_matches('#').split('&');
     let (ours, others): (Vec<&str>, Vec<&str>) = parts.partition(|p| p.starts_with(PAGE_KEY));
@@ -72,15 +78,38 @@ fn place() -> Option<String> {
     Some(place.to_owned())
 }
 
+/// What this tab remembers.
+fn kept() -> Option<web_sys::Storage> {
+    web_sys::window()?.session_storage().ok()?
+}
+
+/// A word that nobody can guess.
+fn random() -> String {
+    let mut bytes = [0u8; 24];
+    if let Some(crypto) = web_sys::window().and_then(|w| w.crypto().ok()) {
+        let _ = crypto.get_random_values_with_u8_array(&mut bytes);
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// How far a connection has come.
+enum Step {
+    Hello,
+    /// We have shown that we know the key. With the word of the bridge.
+    Proved(String),
+    Known,
+}
+
 fn open(link: Rc<Link>) {
     // Never another computer, whatever the address says.
     let Ok(socket) = WebSocket::new(&format!("ws://127.0.0.1:{}/", link.port)) else {
         return;
     };
-    let hello = serde_json::to_string(&Page {
-        token: link.token.clone(),
+    let mine = random();
+    let hello = serde_json::to_string(&PageHello {
         version: VERSION,
-        app: link.app.clone(),
+        key: link.key.borrow().0.clone(),
+        nonce: mine.clone(),
     })
     .unwrap_or_default();
     let opened = Closure::<dyn FnMut()>::new({
@@ -90,23 +119,58 @@ fn open(link: Rc<Link>) {
         }
     });
     let asked = Closure::<dyn FnMut(MessageEvent)>::new({
-        let link = link.clone();
+        let (link, socket) = (link.clone(), socket.clone());
+        let mut step = Step::Hello;
         move |event: MessageEvent| {
             let Some(text) = event.data().as_string() else {
                 return;
             };
-            link.failed.set(0);
-            let Ok(request) = serde_json::from_str::<Request>(&text) else {
-                // The bridge says in words why it will not talk to us.
-                web_sys::console::warn_1(&format!("sagui-inspect: {text}").into());
-                return;
-            };
-            let id = request.id;
-            let _ = link.jobs.send(Job {
-                request,
-                answer: Box::new(move |reply| answer(id, reply)),
-            });
-            (link.wake)();
+            match std::mem::replace(&mut step, Step::Known) {
+                Step::Hello => {
+                    let Ok(bridge) = serde_json::from_str::<BridgeProof>(&text) else {
+                        // The bridge says in words why it will not talk to us.
+                        web_sys::console::warn_1(&format!("sagui-inspect: {text}").into());
+                        let _ = socket.close();
+                        return;
+                    };
+                    let key = link.key.borrow().1.clone();
+                    // Something else listens there. It is told nothing.
+                    if bridge.proof != prove(&key, &["bridge", &mine, &bridge.nonce]) {
+                        let _ = socket.close();
+                        return;
+                    }
+                    let proof = PageProof {
+                        proof: prove(&key, &["page", &mine, &bridge.nonce]),
+                        app: link.app.clone(),
+                    };
+                    let _ =
+                        socket.send_with_str(&serde_json::to_string(&proof).unwrap_or_default());
+                    step = Step::Proved(bridge.nonce);
+                }
+                Step::Proved(theirs) if text == WELCOME => {
+                    link.failed.set(0);
+                    let next = next_key(&link.key.borrow().1, &mine, &theirs);
+                    if let Some(kept) = kept() {
+                        let place = format!("{}.{}.{}", link.port, next.0, next.1);
+                        let _ = kept.set_item(PAGE_KEY, &place);
+                    }
+                    link.key.replace(next);
+                }
+                Step::Proved(_) => {
+                    let _ = socket.close();
+                }
+                Step::Known => {
+                    let Ok(request) = serde_json::from_str::<Request>(&text) else {
+                        return;
+                    };
+                    let id = request.id;
+                    let _ = link.jobs.send(Job {
+                        request,
+                        answer: Box::new(move |reply| answer(id, reply)),
+                    });
+                    (link.wake)();
+                }
+            }
         }
     });
     let closed = Closure::<dyn FnMut()>::new(move || {
@@ -114,7 +178,7 @@ fn open(link: Rc<Link>) {
         let failed = link.failed.get() + 1;
         link.failed.set(failed);
         if failed > TRIES {
-            if let Some(Ok(Some(kept))) = web_sys::window().map(|w| w.session_storage()) {
+            if let Some(kept) = kept() {
                 let _ = kept.remove_item(PAGE_KEY);
             }
             return;

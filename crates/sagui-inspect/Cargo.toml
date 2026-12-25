@@ -20,11 +20,15 @@ default = ["engine", "listen"]
 engine = ["dep:sagui-core", "dep:png"]
 # Listens for inspectors. An application in a browser cannot.
 listen = ["dep:getrandom", "dep:libc"]
+# How a page in a browser and the inspector know each other.
+proof = ["dep:hmac", "dep:sha2"]
 
 [dependencies]
 sagui-core = { workspace = true, optional = true, features = ["inspect", "locale-en"] }
 base64 = "0.23"
 png = { version = "0.18", optional = true }
+hmac = { version = "0.13", optional = true }
+sha2 = { version = "0.11", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

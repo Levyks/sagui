@@ -485,7 +485,7 @@ fn execute(command: &str, args: Vec<String>) -> Result<String, String> {
                 "own" => None,
                 other => return Err(format!("{other:?} is not light, dark or own")),
             };
-            session(&words)?.ask(Op::Theme { dark })?;
+            session(&words)?.ask(Op::Theme { dark, keep: true })?;
             Ok("Done\n".into())
         }
         other => Err(format!(

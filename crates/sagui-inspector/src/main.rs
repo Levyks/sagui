@@ -9,5 +9,7 @@ mod web;
 mod window;
 
 fn main() -> std::process::ExitCode {
-    cli::run(std::env::args().skip(1).collect())
+    let code = cli::run(std::env::args().skip(1).collect());
+    sagui_inspect::adb::close_all();
+    code
 }

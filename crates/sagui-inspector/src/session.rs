@@ -265,7 +265,10 @@ pub fn sheet(
             sizes.push(size);
             let mut row = Vec::new();
             for dark in [false, true] {
-                session.ask(Op::Theme { dark: Some(dark) })?;
+                session.ask(Op::Theme {
+                    dark: Some(dark),
+                    keep: false,
+                })?;
                 std::thread::sleep(Duration::from_millis(80));
                 row.push(decode(&session.picture(None, false)?.bytes()?)?);
             }
@@ -273,7 +276,10 @@ pub fn sheet(
         }
         Ok::<(), String>(())
     })();
-    session.ask(Op::Theme { dark: None })?;
+    session.ask(Op::Theme {
+        dark: None,
+        keep: false,
+    })?;
     session.resize(now.width, now.height)?;
     made?;
     let gap = 12;

@@ -293,7 +293,7 @@ fn call(pick: &Pick, name: &str, a: &Value) -> Result<Vec<Value>, String> {
                     "dark" => Some(true),
                     _ => None,
                 };
-                s.ask(Op::Theme { dark })?;
+                s.ask(Op::Theme { dark, keep: true })?;
             }
             match (a["width"].as_f64(), a["height"].as_f64()) {
                 (Some(w), Some(h)) => {

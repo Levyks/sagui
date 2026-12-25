@@ -159,7 +159,7 @@ impl Watch {
                 self.try_ask(Op::Pick { on })?;
             }
             Wish::Theme(dark) => {
-                self.try_ask(Op::Theme { dark })?;
+                self.try_ask(Op::Theme { dark, keep: false })?;
             }
             Wish::Full(on) => {
                 self.full = on;

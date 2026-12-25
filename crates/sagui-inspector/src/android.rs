@@ -1,12 +1,13 @@
 //! Applications on Android devices and emulators. They listen on a socket that only adb
-//! may connect to, and adb leads a port of this computer there.
+//! may connect to. Each inspector has adb open a port there while it is connected, and
+//! shows the application a token, which adb first writes into its private folder.
 
-use sagui_inspect::client::apps;
-use sagui_inspect::listen::write_private;
-use sagui_inspect::protocol::{Card, DEVICE_SOCKET, Device, VERSION, cards_dir};
+use sagui_inspect::adb;
+use sagui_inspect::client::{Client, apps};
+use sagui_inspect::listen::{secret, write_private};
+use sagui_inspect::protocol::{Card, DEVICE_TOKEN, Device, VERSION, cards_dir};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// What was connected before, to be found again after a build.
@@ -37,46 +38,6 @@ fn remember(it: Known) {
     all.truncate(20);
     if let Ok(text) = serde_json::to_string(&all) {
         let _ = write_private(&known_file(), &text);
-    }
-}
-
-fn program() -> PathBuf {
-    let name = if cfg!(windows) { "adb.exe" } else { "adb" };
-    if let Some(own) = std::env::var_os("ADB") {
-        return own.into();
-    }
-    let sdk = |key: &str| std::env::var_os(key).map(PathBuf::from);
-    let usual = if cfg!(windows) {
-        sdk("LOCALAPPDATA").map(|p| p.join("Android/Sdk"))
-    } else if cfg!(target_os = "macos") {
-        sdk("HOME").map(|p| p.join("Library/Android/sdk"))
-    } else {
-        sdk("HOME").map(|p| p.join("Android/Sdk"))
-    };
-    [sdk("ANDROID_HOME"), sdk("ANDROID_SDK_ROOT"), usual]
-        .into_iter()
-        .flatten()
-        .map(|sdk| sdk.join("platform-tools").join(name))
-        .find(|p| p.is_file())
-        // Then the one of the PATH.
-        .unwrap_or_else(|| name.into())
-}
-
-fn adb(args: &[&str]) -> Result<String, String> {
-    let out = Command::new(program())
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| {
-            format!(
-                "cannot start adb: {e}. Install the Android SDK platform tools, or set ANDROID_HOME."
-            )
-        })?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        let said = String::from_utf8_lossy(&out.stderr);
-        Err(format!("adb: {}", said.trim().trim_start_matches("adb: ")))
     }
 }
 
@@ -122,19 +83,6 @@ fn choose(all: &[(String, String)], wanted: Option<&str>) -> Result<String, Stri
     }
 }
 
-/// Process ids in the list of sockets of a device.
-fn listening(sockets: &str) -> Vec<u32> {
-    let start = format!("@{DEVICE_SOCKET}");
-    let mut pids: Vec<u32> = sockets
-        .lines()
-        .filter_map(|line| line.split_whitespace().last()?.strip_prefix(&start))
-        .filter_map(|pid| pid.parse().ok())
-        .collect();
-    pids.sort_unstable();
-    pids.dedup();
-    pids
-}
-
 /// Whether it can be part of a command on the device.
 fn is_package(name: &str) -> bool {
     !name.is_empty()
@@ -145,14 +93,12 @@ fn is_package(name: &str) -> bool {
 
 impl Phone {
     fn adb(&self, args: &[&str]) -> Result<String, String> {
-        let mut all = vec!["-s", &self.serial];
-        all.extend(args);
-        adb(&all)
+        adb::on(&self.serial, args)
     }
 
     /// Applications that can be inspected, with their process ids.
     fn apps(&self) -> Result<Vec<(u32, String)>, String> {
-        let pids = listening(&self.adb(&["shell", "cat /proc/net/unix"])?);
+        let pids = adb::listening(&self.serial)?;
         Ok(pids
             .into_iter()
             .filter_map(|pid| {
@@ -160,38 +106,42 @@ impl Phone {
                     .adb(&["shell", &format!("cat /proc/{pid}/cmdline")])
                     .ok()?;
                 let name = line.split('\0').next()?.trim().to_owned();
-                (!name.is_empty()).then_some((pid, name))
+                is_package(&name).then_some((pid, name))
             })
             .collect())
     }
 
-    /// Gives an application a port and a card here, unless it has one.
+    /// Gives an application a token and a card here, unless it has a good one.
     fn connect(&self, pid: u32, package: &str, dir: &str) -> Result<Card, String> {
         let device = Device {
             serial: self.serial.clone(),
             pid,
         };
         let all = apps();
-        if let Some(card) = all.iter().find(|c| c.device.as_ref() == Some(&device)) {
+        if let Some(card) = all.iter().find(|c| c.device.as_ref() == Some(&device))
+            && Client::connect(card).is_ok()
+        {
             return Ok(card.clone());
         }
-        let socket = format!("localabstract:{DEVICE_SOCKET}{pid}");
-        let port = self.adb(&["forward", "tcp:0", &socket])?;
-        let port = port
-            .trim()
-            .parse()
-            .map_err(|_| format!("adb gave no port but {port:?}"))?;
+        let token = secret().map_err(|e| e.to_string())?;
+        let write =
+            format!("run-as {package} sh -c 'umask 077 && mkdir -p files && cat > {DEVICE_TOKEN}'");
+        adb::run(&["-s", &self.serial, "shell", &write], Some(&token)).map_err(|e| {
+            format!("{package} cannot be given a token. Is it a debuggable build? {e}")
+        })?;
         // Odd numbers are never those of a process on Windows.
-        let number = (1..)
-            .step_by(2)
-            .find(|n| all.iter().all(|c| c.pid != *n))
+        let number = all
+            .iter()
+            .find(|c| c.device.as_ref() == Some(&device))
+            .map(|c| c.pid)
+            .or_else(|| (1..).step_by(2).find(|n| all.iter().all(|c| c.pid != *n)))
             .unwrap_or(1);
         let card = Card {
             version: VERSION,
             app: package.to_owned(),
             pid: number,
-            port,
-            token: String::new(),
+            port: 0,
+            token,
             started: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),
@@ -209,28 +159,10 @@ impl Phone {
         Ok(card)
     }
 
-    /// Takes back our ports to applications that ended.
+    /// Takes back ports to applications that ended.
     fn tidy(&self, running: &[(u32, String)]) {
-        let Ok(list) = self.adb(&["forward", "--list"]) else {
-            return;
-        };
-        for line in list.lines() {
-            let mut words = line.split_whitespace();
-            let (Some(serial), Some(port), Some(socket)) =
-                (words.next(), words.next(), words.next())
-            else {
-                continue;
-            };
-            let ours = socket
-                .strip_prefix("localabstract:")
-                .and_then(|s| s.strip_prefix(DEVICE_SOCKET))
-                .and_then(|pid| pid.parse::<u32>().ok());
-            if serial == self.serial
-                && ours.is_some_and(|pid| running.iter().all(|(p, _)| *p != pid))
-            {
-                let _ = self.adb(&["forward", "--remove", port]);
-            }
-        }
+        let pids: Vec<u32> = running.iter().map(|(pid, _)| *pid).collect();
+        adb::tidy(&self.serial, &pids);
     }
 
     /// Starts an application, or brings it to the front.
@@ -268,7 +200,7 @@ pub fn open(package: Option<&str>, device: Option<&str>) -> Result<String, Strin
             .ok()
             .filter(|s| !s.is_empty())
     });
-    let all = devices(&adb(&["devices", "-l"])?);
+    let all = devices(&adb::run(&["devices", "-l"], None)?);
     let phone = Phone {
         serial: choose(&all, wanted.as_deref())?,
     };
@@ -351,16 +283,6 @@ mod tests {
         assert!(choose(&all, Some("abc")).is_err());
         assert_eq!(choose(&all[1..], None).unwrap(), "emulator-5560");
         assert!(choose(&[], None).is_err());
-    }
-
-    #[test]
-    fn sockets_of_applications_are_found() {
-        let sockets = "Num RefCount Protocol Flags Type St Inode Path\n\
-            0000: 00000002 00000000 00010000 0001 01 99 @sagui-inspect-4711\n\
-            0000: 00000003 00000000 00000000 0001 03 98 @sagui-inspect-4711\n\
-            0000: 00000002 00000000 00010000 0001 01 97 @chrome_devtools_remote\n\
-            0000: 00000002 00000000 00010000 0001 01 96\n";
-        assert_eq!(listening(sockets), [4711]);
     }
 
     #[test]

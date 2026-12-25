@@ -1,6 +1,7 @@
 //! The side of the inspector.
 
 use crate::protocol::{Answer, Card, Op, Reply, Request, VERSION, cards_dir};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::time::Duration;
@@ -11,12 +12,16 @@ pub struct Client {
     lines: BufReader<TcpStream>,
     out: TcpStream,
     next: u64,
+    /// Closed last.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    _forward: Option<crate::adb::Forward>,
 }
 
 /// Applications that can be inspected, the newest first. Cards of applications that
 /// ended without removing them are deleted.
 pub fn apps() -> Vec<Card> {
     let mut cards = Vec::new();
+    let mut devices: HashMap<String, Vec<u32>> = HashMap::new();
     for entry in std::fs::read_dir(cards_dir())
         .into_iter()
         .flatten()
@@ -27,9 +32,16 @@ pub fn apps() -> Vec<Card> {
             .ok()
             .and_then(|text| serde_json::from_str::<Card>(&text).ok());
         let Some(card) = card else { continue };
-        let at = SocketAddr::from((Ipv4Addr::LOCALHOST, card.port));
-        let there = TcpStream::connect_timeout(&at, Duration::from_millis(300))
-            .is_ok_and(|stream| card.device.is_none() || reaches(&stream));
+        let there = match &card.device {
+            Some(device) => devices
+                .entry(device.serial.clone())
+                .or_insert_with(|| on_device(&device.serial))
+                .contains(&device.pid),
+            None => {
+                let at = SocketAddr::from((Ipv4Addr::LOCALHOST, card.port));
+                TcpStream::connect_timeout(&at, Duration::from_millis(300)).is_ok()
+            }
+        };
         if there {
             cards.push(card);
         } else {
@@ -40,20 +52,28 @@ pub fn apps() -> Vec<Card> {
     cards
 }
 
-/// adb takes every connection, and closes it if nothing listens on the device.
-fn reaches(stream: &TcpStream) -> bool {
-    use std::io::{ErrorKind, Read};
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
-    let mut stream = stream;
-    match stream.read(&mut [0]) {
-        Ok(read) => read > 0,
-        Err(e) => matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
-    }
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+fn on_device(serial: &str) -> Vec<u32> {
+    crate::adb::listening(serial).unwrap_or_default()
+}
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+fn on_device(_: &str) -> Vec<u32> {
+    Vec::new()
 }
 
 impl Client {
     pub fn connect(card: &Card) -> Result<Self, String> {
-        let at = SocketAddr::from((Ipv4Addr::LOCALHOST, card.port));
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        let forward = card
+            .device
+            .as_ref()
+            .map(|d| crate::adb::Forward::open(&d.serial, d.pid))
+            .transpose()?;
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        let port = forward.as_ref().map_or(card.port, |f| f.port);
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        let port = card.port;
+        let at = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
         let out = TcpStream::connect_timeout(&at, Duration::from_secs(2))
             .map_err(|_| format!("{} is no longer running.", card.app))?;
         let _ = out.set_nodelay(true);
@@ -64,6 +84,8 @@ impl Client {
             lines,
             out,
             next: 0,
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            _forward: forward,
         };
         client.ask(
             None,
