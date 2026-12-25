@@ -336,7 +336,12 @@ impl Widget for Bar {
             BadgeTone::Success => (c.success_soft, c.success, Level::Success),
             BadgeTone::Warning => (c.warning_soft, c.warning, Level::Warning),
             BadgeTone::Danger => (c.danger_soft, c.danger, Level::Danger),
-            BadgeTone::Neutral | BadgeTone::Accent => (c.pill, c.accent_ink, Level::Info),
+            // No theme colour is as soft as the other three, so the accent is
+            // thinned, more over a dark window to weigh as much.
+            BadgeTone::Neutral | BadgeTone::Accent => {
+                let alpha = if c.window.r < 128 { 42 } else { 22 };
+                (c.accent.with_alpha(alpha), c.accent_ink, Level::Info)
+            }
         };
         let shape = crate::chrome::rounded(bounds, theme.container.radius);
         cx.fill_rounded_rect(shape, fill);

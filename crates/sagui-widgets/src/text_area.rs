@@ -173,6 +173,7 @@ impl Area {
                 grow: self.rows,
                 padding: Insets::ZERO,
                 digit_width: 0.0,
+                digit_center: 0.0,
                 gutter_space: 0.0,
                 invalid,
                 word_wrap_prop: self.word_wrap,
@@ -295,6 +296,8 @@ pub(crate) struct TextAreaWidget {
     padding: Insets,
     /// Width of a digit of the line numbers, and the space beside them.
     digit_width: f64,
+    /// From the top of a line of code to the middle of its digits.
+    digit_center: f64,
     gutter_space: f64,
     invalid: Rc<Cell<bool>>,
     word_wrap_prop: Option<ReactiveProp<bool>>,
@@ -1229,8 +1232,9 @@ impl Widget for TextAreaWidget {
         };
         let font_size = self.source_font_size.unwrap_or_else(|| style.size.into());
         self.code_leading = f64::from(code.line_height / code.size);
+        // Bare text starts where the things around it do.
         let side = if self.bare {
-            2.0
+            0.0
         } else {
             f64::from(input.padding_x)
         };
@@ -1240,6 +1244,10 @@ impl Widget for TextAreaWidget {
         if self.code.is_some() {
             let mono = FontSpec::new(FontFamily::Monospace, FontWeight::Normal);
             self.digit_width = cx.measure_text_styled("0000000000", font_size, &mono).width / 10.0;
+            // Digits are about 0.7 of the size over the baseline.
+            self.digit_center = cx
+                .text_baseline(font_size, &mono)
+                .map_or(font_size * 0.55, |at| at - font_size * 0.35);
         }
         let probe = cx.measure_text_styled("Ag... 0123456789", font_size, &self.font());
         if self.measured_scale != cx.dpi_scale()
@@ -1351,8 +1359,8 @@ impl Widget for TextAreaWidget {
                     if let Some(marks) = code.marks() {
                         // In the room right of the numbers.
                         let x = bounds.x0 + gutter_w - self.padding.x0 * 0.6;
-                        // Level with the digits, which sit high in a line with leading.
-                        let center = Point::new(x, y + self.font_size * 0.55);
+                        // Level with the middle of the digits.
+                        let center = Point::new(x, y + self.digit_center);
                         let size = (self.padding.x0 * 0.7).min(self.line_height * 0.4);
                         marks
                             .0

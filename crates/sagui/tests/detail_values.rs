@@ -1,5 +1,7 @@
 //! Values of `details` cut to one line, and copying a view value.
 use sagui::{headless::TestApp, prelude::*};
+use sagui_core::render::{RenderCommand, TextMeasurer};
+use sagui_core::style::FontSpec;
 
 const KEY: &str = "9f2c41d7a0b35e6812c4f7d9a1b0e3c5d8f60214b7a9c3e1f5d2087a6b4c9e10";
 
@@ -43,4 +45,64 @@ fn a_view_value_copies_the_text_it_was_given() {
     ui.press_key(Key::Tab, Modifiers::empty());
     ui.press_key(Key::Enter, Modifiers::empty());
     assert_eq!(ui.clipboard_text().as_deref(), Some("online since May"));
+}
+
+/// A monospace face that stands high in a short line, as Consolas can.
+struct HighMono;
+
+impl TextMeasurer for HighMono {
+    fn measure_text(&self, text: &str, _: f64) -> Size {
+        Size::new(text.chars().count() as f64 * 8.0, 20.0)
+    }
+    fn measure_text_styled(&self, text: &str, size: f64, font: &FontSpec) -> Size {
+        let measured = self.measure_text(text, size);
+        match font.family {
+            FontFamily::Monospace => Size::new(measured.width, 16.0),
+            _ => measured,
+        }
+    }
+    fn baseline(&self, _: f64, font: &FontSpec) -> Option<f64> {
+        Some(match font.family {
+            FontFamily::Monospace => 9.0,
+            _ => 16.0,
+        })
+    }
+}
+
+#[test]
+fn names_and_values_share_a_baseline_and_a_left_edge() {
+    let ui = TestApp::builder()
+        .size(500, 300)
+        .text_measurer(HighMono)
+        .mount(|| {
+            col![
+                details()
+                    .item(detail("Plain", "one"))
+                    .item(detail("Fixed", "two").monospace())
+                    .item(
+                        detail("Cut", "three")
+                            .monospace()
+                            .trimming(TextTrimming::MiddleEllipsis)
+                    )
+            ]
+        });
+    let at = |wanted: &str| {
+        ui.commands()
+            .iter()
+            .find_map(|command| match command {
+                RenderCommand::DrawText {
+                    text, origin, font, ..
+                } if text == wanted => {
+                    let below = HighMono.baseline(14.0, font).unwrap();
+                    Some((origin.x, origin.y + below))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{wanted} is not drawn"))
+    };
+    for (name, value) in [("Plain", "one"), ("Fixed", "two"), ("Cut", "three")] {
+        assert_eq!(at(name).1, at(value).1, "{name}");
+    }
+    assert_eq!(at("one").0, at("two").0);
+    assert_eq!(at("one").0, at("three").0);
 }

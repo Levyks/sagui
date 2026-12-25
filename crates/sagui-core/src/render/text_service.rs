@@ -704,12 +704,11 @@ impl TextMeasurer for SwashTextMeasurer {
 
     fn baseline(&self, font_size: f64, font: &FontSpec) -> Option<f64> {
         let data = self.resolve(font)?;
-        Some(f64::from(
-            data.as_ref()
-                .metrics(data.coords())
-                .scale(font_size as f32)
-                .ascent,
-        ))
+        let metrics = data.as_ref().metrics(data.coords());
+        let metrics = metrics.scale(font_size as f32);
+        // A face's line gap goes over the line, where GDI and DirectWrite put
+        // it: under it, Consolas and the like would sit high.
+        Some(f64::from(metrics.ascent + metrics.leading))
     }
 }
 

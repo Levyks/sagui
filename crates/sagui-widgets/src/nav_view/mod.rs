@@ -340,7 +340,7 @@ impl NavigationView {
     /// use sagui_widgets::{either, label, nav_item, navigation_view};
     /// use sagui_core::reactive::signal;
     /// navigation_view(signal(0), vec![nav_item("Home", label("..."))])
-    ///     .header(|folded| either(move || folded.get(), label("R"), label("Meters")));
+    ///     .header(|folded| either(move || folded.get(), label("M"), label("Meters")));
     /// ```
     pub fn header<V: View + 'static>(
         mut self,

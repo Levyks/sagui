@@ -1108,7 +1108,8 @@ impl WgpuRenderer {
                     let font = font_data.as_ref();
                     let px_size = (*font_size as f32 * s).max(1.0);
                     let metrics = font.metrics(font_data.coords()).scale(px_size);
-                    let baseline_y = origin.y as f32 * s + metrics.ascent;
+                    // The line gap goes over the line, as `TextMeasurer::baseline` says.
+                    let baseline_y = origin.y as f32 * s + metrics.ascent + metrics.leading;
                     let mut pen_x = origin.x * dpi_scale;
                     let sc = self.current_scissor(s, width, height);
                     let col = Self::color_f32(*color);

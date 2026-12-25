@@ -343,6 +343,7 @@ impl Widget for Both {
         } else {
             0.0
         };
+        let aside = f64::from(cx.theme().metrics.gap_label);
         let tight = |width: f64, taken: f64| BoxConstraints {
             min: Size::new(width, (least - taken).max(0.0)),
             max: Size::new(width, (max.height - taken).max(0.0)),
@@ -353,7 +354,8 @@ impl Widget for Both {
                 continue;
             }
             let own = match index {
-                LIST => cx.measure_child(child, tight(list, 0.0)),
+                LIST if self.narrow.get() => cx.measure_child(child, tight(list, 0.0)),
+                LIST => cx.measure_child(child, tight((list - aside).max(0.0), 0.0)),
                 DETAIL if self.narrow.get() => {
                     let own = cx.measure_child(child, tight(total, self.bar));
                     Size::new(own.width, own.height + self.bar)
@@ -409,9 +411,16 @@ impl Widget for Both {
                 .min(total),
         });
         let split = bounds.x0 + width;
+        // The list keeps a little off the divider.
+        let aside = f64::from(cx.theme().metrics.gap_label);
         cx.arrange_child(
             children[LIST],
-            Rect::new(bounds.x0, bounds.y0, split, bounds.y1),
+            Rect::new(
+                bounds.x0,
+                bounds.y0,
+                (split - aside).max(bounds.x0),
+                bounds.y1,
+            ),
         );
         let rest = Rect::new(
             (split + 1.0).min(bounds.x1),

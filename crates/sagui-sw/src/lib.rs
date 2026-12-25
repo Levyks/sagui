@@ -431,7 +431,9 @@ impl SoftwareRenderer {
         let scale = self.dpi_scale as f32;
         let px_size = (font_size as f32 * scale).max(1.0);
 
-        let ascent = font.metrics(font_data.coords()).scale(px_size).ascent;
+        // The line gap goes over the line, as `TextMeasurer::baseline` says.
+        let metrics = font.metrics(font_data.coords()).scale(px_size);
+        let ascent = metrics.ascent + metrics.leading;
 
         let pw = self.pixmap.width() as i32;
         let ph = self.pixmap.height() as i32;
