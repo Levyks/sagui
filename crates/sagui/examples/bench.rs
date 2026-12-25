@@ -156,7 +156,7 @@ fn main() {
         let mut dirty = Vec::with_capacity(ITERS);
         for _ in 0..ITERS {
             let t0 = Instant::now();
-            sw.begin_frame_dirty(PHYS_W, PHYS_H, SCALE, clear, Some(dirty_btn));
+            sw.begin_frame_dirty(PHYS_W, PHYS_H, SCALE, clear, Some(dirty_btn.into()));
             sw.replay(&list);
             sw.end_frame();
             dirty.push(t0.elapsed().as_secs_f64() * 1e6);
@@ -187,7 +187,7 @@ fn main() {
         let mut dirty = Vec::with_capacity(ITERS);
         for _ in 0..ITERS {
             let t0 = Instant::now();
-            gdi.begin_frame_dirty(PHYS_W, PHYS_H, SCALE, clear, Some(dirty_btn));
+            gdi.begin_frame_dirty(PHYS_W, PHYS_H, SCALE, clear, Some(dirty_btn.into()));
             gdi.replay(&list);
             gdi.end_frame();
             dirty.push(t0.elapsed().as_secs_f64() * 1e6);

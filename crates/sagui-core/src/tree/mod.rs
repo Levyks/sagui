@@ -45,7 +45,7 @@ use crate::id::{NodeId, SignalId};
 use crate::localization::Localization;
 use crate::platform::{Clipboard, MemoryClipboard, UiDispatcher};
 use crate::reactive::{self, IntoReactive, ReactiveProp, ReactiveScope, ReadSignal, RwSignal};
-use crate::render::{ApproximateTextMeasurer, PaintCx, RenderList, TextMeasurer};
+use crate::render::{Damage, ApproximateTextMeasurer, PaintCx, RenderList, TextMeasurer};
 use crate::style::{Theme, ThemeMode, ThemeSource};
 use crate::timer::Timers;
 use bitflags::bitflags;
@@ -1297,7 +1297,7 @@ pub struct UiTree {
     needs_paint: bool,
     needs_a11y: bool,
     full_repaint: bool,
-    dirty_rect: Option<Rect>,
+    dirty: Damage,
     close_requested: bool,
     window_commands: Vec<WindowCommand>,
     new_window_requests: Vec<NewWindowRequest>,
@@ -1547,7 +1547,7 @@ impl UiTree {
             needs_paint: true,
             needs_a11y: true,
             full_repaint: true,
-            dirty_rect: None,
+            dirty: Damage::default(),
             close_requested: false,
             window_commands: Vec::new(),
             new_window_requests: Vec::new(),
@@ -1615,6 +1615,10 @@ impl UiTree {
     /// again. Hosts call it; views read it through
     /// [`window_hidden`](crate::host::window_hidden).
     pub fn set_window_hidden(&mut self, hidden: bool) {
+        // What moved while nobody looked is drawn again with all the rest.
+        if self.window_hidden.1.get_untracked() && !hidden {
+            self.invalidate_all_paint();
+        }
         self.window_hidden.1.set_if_changed(hidden);
     }
 
@@ -1693,7 +1697,7 @@ impl UiTree {
             node.flags.insert(NodeFlags::NEEDS_PAINT);
         }
         self.full_repaint = true;
-        self.dirty_rect = None;
+        self.dirty = Damage::default();
         self.needs_paint = true;
     }
 
@@ -1724,27 +1728,22 @@ impl UiTree {
         if self.full_repaint {
             return;
         }
-        self.dirty_rect = Some(match self.dirty_rect {
-            Some(acc) => acc.union(rect),
-            None => rect,
-        });
+        self.dirty.add(rect);
     }
 
     /// Inspect damage without consuming it. A presenter acknowledges only successful submissions.
-    pub fn pending_damage(&self) -> Option<Rect> {
-        if self.full_repaint {
-            None
-        } else {
-            self.dirty_rect
-        }
+    /// `None` means a whole frame.
+    pub fn pending_damage(&self) -> Option<Damage> {
+        (!self.full_repaint && !self.dirty.is_empty()).then_some(self.dirty)
     }
 
-    /// Returns the dirty region for the upcoming frame (`None` means full-frame repaint),
+    /// Returns the damage of the upcoming frame (`None` means full-frame repaint),
     /// and resets the dirty accumulator.
-    pub fn take_dirty_region(&mut self) -> Option<Rect> {
-        let full = std::mem::replace(&mut self.full_repaint, false);
-        let rect = self.dirty_rect.take();
-        if full { None } else { rect }
+    pub fn take_dirty_region(&mut self) -> Option<Damage> {
+        let damage = self.pending_damage();
+        self.full_repaint = false;
+        self.dirty = Damage::default();
+        damage
     }
 
     /// Marks `id` and all of its ancestors layout-dirty so incremental layout re-measures the dirty path
@@ -2824,9 +2823,6 @@ impl UiTree {
     /// for longer, by
     /// [`PaintCx::repaint_after`](crate::render::PaintCx::repaint_after).
     pub fn next_frame_in(&self) -> Option<web_time::Duration> {
-        if self.window_hidden.1.get_untracked() {
-            return None;
-        }
         let ticking = self.active_animations.iter();
         if ticking.copied().any(|id| self.is_in_view(id)) {
             return Some(web_time::Duration::ZERO);
@@ -2847,7 +2843,8 @@ impl UiTree {
     /// Whether any of what the node paints is inside the window and the clips
     /// around it: something scrolled away needs no frames.
     fn is_in_view(&self, id: NodeId) -> bool {
-        let Some(node) = self.nodes.get(id).filter(|node| node.props.cached_visible) else {
+        let shown = !self.window_hidden.1.get_untracked();
+        let Some(node) = self.nodes.get(id).filter(|node| shown && node.props.cached_visible) else {
             return false;
         };
         let mut area = node

@@ -3,7 +3,7 @@
 use sagui_core::{
     color::{Brush, Color, GradientStop, StrokeStyle},
     geometry::{Point, Rect, RoundedRect},
-    render::{ImageData, PathGeometry, RenderCommand as Cmd, RenderList, Renderer},
+    render::{Damage, ImageData, PathGeometry, RenderCommand as Cmd, RenderList, Renderer},
     style::FontSpec,
 };
 use sagui_sw::SoftwareRenderer;
@@ -195,7 +195,19 @@ fn a_partial_redraw_matches_a_full_one() {
             if random.below(3) == 0 {
                 (damage.x0, damage.x1) = (-20., SIDE + 20.);
             }
-            partial.begin_frame_dirty(side, side, scale, clear, Some(damage));
+            // Half the time in several places at once.
+            let mut parts = Damage::from(damage);
+            if random.below(2) == 0 {
+                for _ in 0..1 + random.below(4) {
+                    let at = random.point();
+                    let size = (
+                        1. + random.below(300) as f64 / 10.,
+                        1. + random.below(200) as f64 / 10.,
+                    );
+                    parts.add(Rect::from_origin_size(at, size));
+                }
+            }
+            partial.begin_frame_dirty(side, side, scale, clear, Some(parts));
             partial.replay(&list);
             let differs = full
                 .pixmap()
@@ -206,7 +218,7 @@ fn a_partial_redraw_matches_a_full_one() {
             if let Some(i) = differs {
                 let (x, y) = (i as u32 % side, i as u32 / side);
                 panic!(
-                    "seed {seed} at {scale}: pixel {x},{y} is {:?}, not {:?}, after {damage:?}\n{:#?}",
+                    "seed {seed} at {scale}: pixel {x},{y} is {:?}, not {:?}, after {parts:?}\n{:#?}",
                     partial.pixmap().pixels()[i],
                     full.pixmap().pixels()[i],
                     list.commands()

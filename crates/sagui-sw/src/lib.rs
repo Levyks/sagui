@@ -5,7 +5,7 @@ mod fallback_font;
 use rustc_hash::FxHashMap;
 use sagui_core::color::{Brush, Color};
 use sagui_core::geometry::{Rect, RoundedRect};
-use sagui_core::render::{RenderCommand, RenderList, Renderer};
+use sagui_core::render::{Damage, RenderCommand, RenderList, Renderer};
 use sagui_core::style::FontSpec;
 use std::sync::Arc;
 use swash::scale::ScaleContext;
@@ -54,6 +54,9 @@ pub struct SoftwareRenderer {
     /// The area of a partial redraw. It is kept apart from the clips because it
     /// is rounded to pixels on its own: what it cleared has to be drawn again.
     damage: Option<ClipPx>,
+    /// The parts of a frame that redraws no more, what they are cleared to,
+    /// and whether something was drawn into them.
+    parts: Option<(Damage, Color, bool)>,
     /// As large as the pixmap, as tiny-skia wants it, and set inside `masked`.
     clip_mask: Option<Mask>,
     masked: ClipPx,
@@ -76,6 +79,7 @@ impl SoftwareRenderer {
             glyph_bytes: 0,
             clip_stack: Vec::new(),
             damage: None,
+            parts: None,
             clip_mask: None,
             masked: (0, 0, 0, 0),
         }
@@ -559,7 +563,7 @@ impl Renderer for SoftwareRenderer {
         height: u32,
         dpi_scale: f64,
         clear: Color,
-        dirty: Option<Rect>,
+        dirty: Option<Damage>,
     ) {
         let w = width.max(1);
         let h = height.max(1);
@@ -571,18 +575,47 @@ impl Renderer for SoftwareRenderer {
         self.dpi_scale = dpi_scale;
         self.clip_stack.clear();
         self.damage = None;
+        self.parts = dirty
+            .filter(|_| !resized && !dpi_changed)
+            .map(|d| (d.snapped(dpi_scale), clear, false));
 
-        if resized || dpi_changed || dirty.is_none() {
+        let Some((parts, ..)) = self.parts else {
             self.pixmap.fill(to_sk_color(clear));
-        } else if let Some(d) = dirty {
-            let area = self.pixels_of(d, w as i32, h as i32);
+            return;
+        };
+        for &part in parts.rects() {
+            let area = self.pixels_of(part, w as i32, h as i32);
             self.damage = Some(area);
             self.write_pixels(area, clear);
         }
     }
 
     fn replay(&mut self, list: &RenderList) {
+        let Some((parts, clear, drawn)) = self.parts else {
+            return self.draw(list);
+        };
+        for &part in parts.rects() {
+            let (pw, ph) = (self.pixmap.width() as i32, self.pixmap.height() as i32);
+            let area = self.pixels_of(part, pw, ph);
+            self.damage = Some(area);
+            // Parts which share a pixel do not draw over each other.
+            if !drawn {
+                self.write_pixels(area, clear);
+            }
+            self.clip_stack.clear();
+            self.draw(list);
+        }
+        self.parts = Some((parts, clear, true));
+    }
+
+    fn end_frame(&mut self) {}
+}
+
+impl SoftwareRenderer {
+    /// Draws the list inside the clip.
+    fn draw(&mut self, list: &RenderList) {
         let s = self.dpi_scale as f32;
+
         for cmd in list.commands() {
             // handles every RenderCommand
             match cmd {
@@ -805,8 +838,6 @@ impl Renderer for SoftwareRenderer {
             }
         }
     }
-
-    fn end_frame(&mut self) {}
 }
 
 /// The pixel boundary at `at`, unless it falls between two.
@@ -1118,7 +1149,7 @@ mod tests {
         let mut renderer = SoftwareRenderer::new(None);
         renderer.begin_frame(4, 4, 1.0, Color::rgb(255, 0, 0));
         let clear = Color::rgb(0, 0, 255).with_alpha(0);
-        renderer.begin_frame_dirty(4, 4, 1.0, clear, Some(Rect::new(1.0, 1.0, 3.0, 3.0)));
+        renderer.begin_frame_dirty(4, 4, 1.0, clear, Some(Rect::new(1.0, 1.0, 3.0, 3.0).into()));
         let px = renderer.pixmap().pixels();
         assert_eq!((px[0].red(), px[0].alpha()), (255, 255));
         assert_eq!((px[5].red(), px[5].alpha()), (0, 0));

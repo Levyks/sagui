@@ -34,26 +34,38 @@ impl CanvasSurface {
         self.canvas.set_height(height);
     }
 
-    /// Shows the frame, or only `damage`, which is in physical pixels.
-    pub(crate) fn present(&self, frame: &Pixmap, damage: Option<Rect>) -> Result<(), FrameError> {
+    /// Shows the frame, or only `damage`, which `scale` turns into pixels.
+    pub(crate) fn present(
+        &self,
+        frame: &Pixmap,
+        damage: Option<Damage>,
+        scale: f64,
+    ) -> Result<(), FrameError> {
         // Borrow the frame straight from WebAssembly memory.
         let image = ImageData::new_with_u8_clamped_array(Clamped(frame.data()), frame.width())
             .map_err(|_| FrameError::Failed("canvas image allocation"))?;
         let full = Rect::new(0.0, 0.0, frame.width().into(), frame.height().into());
-        let area = damage.map_or(full, |damage| damage.expand().intersect(full));
-        if area.width() <= 0.0 || area.height() <= 0.0 {
-            return Ok(());
+        let parts = damage.unwrap_or(full.into());
+        for part in parts.rects() {
+            let area = match damage {
+                Some(_) => part.scale_from_origin(scale).expand().intersect(full),
+                None => full,
+            };
+            if area.width() <= 0.0 || area.height() <= 0.0 {
+                continue;
+            }
+            self.context
+                .put_image_data_with_dirty_x_and_dirty_y_and_dirty_width_and_dirty_height(
+                    &image,
+                    0.0,
+                    0.0,
+                    area.x0,
+                    area.y0,
+                    area.width(),
+                    area.height(),
+                )
+                .map_err(|_| FrameError::Retry("canvas presentation"))?;
         }
-        self.context
-            .put_image_data_with_dirty_x_and_dirty_y_and_dirty_width_and_dirty_height(
-                &image,
-                0.0,
-                0.0,
-                area.x0,
-                area.y0,
-                area.width(),
-                area.height(),
-            )
-            .map_err(|_| FrameError::Retry("canvas presentation"))
+        Ok(())
     }
 }

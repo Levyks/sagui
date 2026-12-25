@@ -1,4 +1,5 @@
 use crate::color::{Brush, Color, StrokeStyle};
+mod damage;
 mod emoji_presentation;
 mod icon;
 #[cfg(feature = "swash-text")]
@@ -9,6 +10,7 @@ use crate::geometry::{Point, Rect, RoundedRect, Size};
 use crate::style::FontWeight;
 use crate::style::{FontFamily, FontSpec, Theme};
 use crate::tree::Widget;
+pub use damage::Damage;
 pub use emoji_presentation::{emoji_sequence, is_emoji_presentation};
 pub use icon::Icon;
 use std::sync::Arc;
@@ -1115,7 +1117,8 @@ pub struct Frame<'a> {
     pub height: u32,
     pub scale: f64,
     pub clear: Color,
-    pub damage: Option<Rect>,
+    /// What changed since the last frame, or `None` for all of it.
+    pub damage: Option<Damage>,
     pub list: &'a RenderList,
 }
 
@@ -1175,7 +1178,10 @@ impl Frame<'_> {
                 "frame exceeds 32-bit byte capacity",
             ));
         }
-        if self.damage.is_some_and(|r| !r.is_finite()) {
+        if self
+            .damage
+            .is_some_and(|d| !d.rects().iter().all(|r| r.is_finite()))
+        {
             return Err(FrameError::Invalid("damage"));
         }
         let mut depth = 0usize;
@@ -1241,14 +1247,14 @@ pub trait Renderer {
 
     /// Optional partial-frame start clipped to `dirty` (in logical DIPs).
     /// Backends that preserve their backbuffer (e.g. `sagui-sw`, `sagui-gdi`) override this to
-    /// clear and rasterize only pixels inside `dirty`; swapchain GPU backends default to full frame.
+    /// clear and rasterize only pixels inside its rectangles; swapchain GPU backends default to full frame.
     fn begin_frame_dirty(
         &mut self,
         width: u32,
         height: u32,
         dpi_scale: f64,
         clear: Color,
-        _dirty: Option<Rect>,
+        _dirty: Option<Damage>,
     ) {
         self.begin_frame(width, height, dpi_scale, clear);
     }

@@ -1,5 +1,5 @@
 //! What an application of several screens lacked.
-#![cfg(feature = "headless")]
+#![cfg(all(feature = "headless", feature = "locale-pt-br"))]
 
 use sagui::headless::{Role, TestApp};
 use sagui::localization::packs;
