@@ -42,9 +42,26 @@ impl IntoReactive<SimpleDate> for SimpleDate {
     }
 }
 
+impl IntoReactive<SimpleTime> for SimpleTime {
+    fn into_reactive(self) -> sagui_core::reactive::ReactiveProp<SimpleTime> {
+        sagui_core::reactive::ReactiveProp::Static(self)
+    }
+}
+
 impl SimpleDate {
+    /// Keeps what it is given, also a day that does not exist:
+    /// [`is_valid`](Self::is_valid) says whether it does. To refuse such a date
+    /// at once use [`try_new`](Self::try_new).
     pub const fn new(year: i32, month: u8, day: u8) -> Self {
         Self { year, month, day }
+    }
+
+    /// The date, if the month and the day exist.
+    pub const fn try_new(year: i32, month: u8, day: u8) -> Option<Self> {
+        if month < 1 || month > 12 || day < 1 || day > Self::days_in_month(year, month) {
+            return None;
+        }
+        Some(Self::new(year, month, day))
     }
 
     /// Today, from the source of the tree that is mounting the current view (see
@@ -55,11 +72,11 @@ impl SimpleDate {
         Self::new(year, month, day)
     }
 
-    pub fn is_leap_year(year: i32) -> bool {
+    pub const fn is_leap_year(year: i32) -> bool {
         (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
     }
 
-    pub fn days_in_month(year: i32, month: u8) -> u8 {
+    pub const fn days_in_month(year: i32, month: u8) -> u8 {
         match month {
             2 if Self::is_leap_year(year) => 29,
             2 => 28,
@@ -213,6 +230,14 @@ impl SimpleTime {
             minute: if minute > 59 { 59 } else { minute },
             second: 0,
         }
+    }
+
+    /// The time, if the hour and the minute exist.
+    pub const fn try_new(hour: u8, minute: u8) -> Option<Self> {
+        if hour > 23 || minute > 59 {
+            return None;
+        }
+        Some(Self::new(hour, minute))
     }
 
     /// The same time at another second; a value above 59 counts as 59.

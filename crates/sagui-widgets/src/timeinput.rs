@@ -2,6 +2,8 @@
 
 use crate::chrome;
 use crate::date::SimpleTime;
+use crate::edit_command::{EditCommand, command_for};
+use crate::label::TextSource;
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, ImeEvent, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
@@ -35,6 +37,11 @@ pub struct TimeInput {
     seconds: bool,
     step_minutes: u8,
     width: Option<ReactiveProp<f64>>,
+    read_only: ReactiveProp<bool>,
+    clearable: bool,
+    placeholder: Option<TextSource>,
+    min: Option<ReactiveProp<SimpleTime>>,
+    max: Option<ReactiveProp<SimpleTime>>,
 }
 
 /// A time of day typed segment by segment, on a 12 or 24 hour clock as the
@@ -53,6 +60,11 @@ pub fn time_input(value: impl Bind<Option<SimpleTime>>) -> TimeInput {
         seconds: false,
         step_minutes: 1,
         width: None,
+        read_only: ReactiveProp::Static(false),
+        clearable: false,
+        placeholder: None,
+        min: None,
+        max: None,
     }
 }
 
@@ -75,6 +87,36 @@ impl TimeInput {
     /// Any minute can still be typed.
     pub fn step_minutes(mut self, step: u8) -> Self {
         self.step_minutes = step.clamp(1, 30);
+        self
+    }
+
+    /// The time can be focused and copied, but not changed.
+    pub fn read_only(mut self, read_only: impl IntoReactive<bool>) -> Self {
+        self.read_only = read_only.into_reactive();
+        self
+    }
+
+    /// Shows a button that empties the field.
+    pub fn clearable(mut self) -> Self {
+        self.clearable = true;
+        self
+    }
+
+    /// Shown while the field is empty and not focused.
+    pub fn placeholder(mut self, text: impl crate::label::IntoTextSource) -> Self {
+        self.placeholder = Some(text.into_text_source());
+        self
+    }
+
+    /// The earliest time accepted. An earlier one is kept and shown as an error.
+    pub fn min(mut self, time: impl IntoReactive<SimpleTime>) -> Self {
+        self.min = Some(time.into_reactive());
+        self
+    }
+
+    /// The latest time accepted. A later one is kept and shown as an error.
+    pub fn max(mut self, time: impl IntoReactive<SimpleTime>) -> Self {
+        self.max = Some(time.into_reactive());
         self
     }
 
@@ -102,23 +144,35 @@ impl View for TimeInput {
         })));
         let invalid = Rc::new(Cell::new(false));
         self.options.invalid = Some(invalid.clone());
+        if self.min.is_some() || self.max.is_some() {
+            let (min, max, seconds) = (self.min.take(), self.max.take(), self.seconds);
+            let check = move |value: &Option<SimpleTime>| {
+                let Some(time) = *value else {
+                    return Ok(());
+                };
+                let below = min.as_ref().map(ReactiveProp::eval).filter(|&m| time < m);
+                let above = max.as_ref().map(ReactiveProp::eval).filter(|&m| time > m);
+                let (key, limit) = match (below, above) {
+                    (Some(limit), _) => (Message::NumberTooSmall, limit),
+                    (None, Some(limit)) => (Message::NumberTooLarge, limit),
+                    (None, None) => return Ok(()),
+                };
+                Err(ValidationError::localized(move |locale| {
+                    let second = seconds.then_some(limit.second);
+                    let limit = locale
+                        .formats()
+                        .format_time(limit.hour, limit.minute, second);
+                    locale.message(key).replace("{value}", &limit)
+                }))
+            };
+            self.options.validator.insert(0, Box::new(check));
+        }
         // A form reset drops a half filled time, even if the value stays.
         let written = signal(0u32);
-        let value = if self.value.error_signal().is_none() {
-            let (read, write) = (self.value.clone(), self.value.clone());
-            Binding::new(
-                move || read.get(),
-                move |next| {
-                    written.update(|n| *n = n.wrapping_add(1));
-                    write.set(next);
-                },
-            )
-        } else {
-            self.value.clone()
-        };
+        self.options.resets = Some(written);
         let widget = TimeWidget {
             locale: tree.localization().clone(),
-            value: self.value,
+            value: self.value.clone(),
             cached: None,
             shown: false,
             written,
@@ -135,8 +189,16 @@ impl View for TimeInput {
             invalid,
             widths: [0.0; 4],
             theme: tree.theme(),
+            read_only_prop: self.read_only,
+            read_only: false,
+            clearable: self.clearable,
+            placeholder_source: self.placeholder,
+            placeholder: String::new(),
+            button: Rect::ZERO,
+            armed: false,
+            focused: false,
         };
-        let id = self.options.insert(tree, value, widget);
+        let id = self.options.insert(tree, self.value, widget);
         modifiers.apply(tree, id)
     }
 }
@@ -185,6 +247,16 @@ struct TimeWidget {
     widths: [f64; 4],
     /// The theme of the last layout, to place segments while handling events.
     theme: Theme,
+    read_only_prop: ReactiveProp<bool>,
+    read_only: bool,
+    clearable: bool,
+    placeholder_source: Option<TextSource>,
+    placeholder: String,
+    /// The clear button, from the left top corner of the field.
+    button: Rect,
+    /// A press landed on the clear button.
+    armed: bool,
+    focused: bool,
 }
 
 impl TimeWidget {
@@ -278,8 +350,9 @@ impl TimeWidget {
             self.text_error.set_if_changed(None);
         }
         if time != self.cached {
-            self.cached = time;
             self.value.set(time);
+            // What the model kept, which is shown when the field is left.
+            self.cached = self.value.get_untracked();
         }
         cx.request_paint();
     }
@@ -295,6 +368,33 @@ impl TimeWidget {
         self.pending = None;
         self.shown = true;
         self.text_error.set_if_changed(None);
+    }
+
+    fn has_clear(&self) -> bool {
+        self.clearable && !self.read_only && self.parts.iter().any(Option::is_some)
+    }
+
+    fn clear_rect(&self, bounds: Rect) -> Rect {
+        self.button + bounds.origin().to_vec2()
+    }
+
+    fn clear_all(&mut self, cx: &mut Cx<'_>) {
+        self.parts = [None; 3];
+        self.pending = None;
+        self.active = 0;
+        self.text_error.set_if_changed(None);
+        self.publish(cx);
+    }
+
+    fn placeheld(&self) -> bool {
+        !self.focused && !self.placeholder.is_empty() && self.parts.iter().all(Option::is_none)
+    }
+
+    /// Shows what the model kept, if it is not what was typed.
+    fn show_stored(&mut self) {
+        if self.assembled().is_some() && self.assembled() != self.cached {
+            self.load();
+        }
     }
 
     fn move_to(&mut self, segment: isize) {
@@ -431,10 +531,13 @@ impl Widget for TimeWidget {
             let value = self.value.get();
             let written = std::mem::replace(&mut self.seen_written, written) != written;
             let width = self.width_prop.as_ref().map(ReactiveProp::eval);
-            let resized = std::mem::replace(&mut self.width, width) != width;
-            // A reset writes the value it already had; its own writes match `cached`.
-            let reload =
-                !self.shown || value != self.cached || written && value != self.assembled();
+            let mut resized = std::mem::replace(&mut self.width, width) != width;
+            resized |= self.read_only_prop.update(&mut self.read_only);
+            let hint = self.placeholder_source.as_ref().map(TextSource::eval);
+            let hint = hint.unwrap_or_default();
+            resized |= hint != self.placeholder;
+            self.placeholder = hint;
+            let reload = !self.shown || value != self.cached || written;
             if reload {
                 self.cached = value;
                 self.load();
@@ -463,29 +566,49 @@ impl Widget for TimeWidget {
         let height = f64::from(theme.input.height)
             .max(f64::from(body.line_height) + f64::from(theme.input.padding_y) * 2.0);
         let last = self.segments().len() - 1;
-        let natural = self
+        let mut natural = self
             .segment_rect(&theme, Rect::new(0.0, 0.0, 0.0, height), last)
-            .x1
-            + f64::from(theme.input.padding_x);
-        Size::new(
-            self.width.unwrap_or(natural).min(constraints.max.width),
-            height,
-        )
+            .x1;
+        if !self.placeholder.is_empty() {
+            let hint = wide(&self.placeholder) + f64::from(theme.input.padding_x);
+            natural = natural.max(hint);
+        }
+        natural += f64::from(theme.input.padding_x);
+        let side = (f64::from(theme.input.height) * 0.75).round();
+        if self.clearable {
+            natural += side;
+        }
+        let width = self.width.unwrap_or(natural).min(constraints.max.width);
+        let inset = (f64::from(theme.input.height) - side) * 0.5;
+        let top = (height - side) * 0.5;
+        self.button = Rect::new(width - inset - side, top, width - inset, top + side);
+        Size::new(width, height)
     }
 
     // Digits are typed here, so a phone has to show its keyboard.
     fn ime_cursor_area(&self, bounds: Rect) -> Option<Rect> {
-        Some(bounds)
+        (!self.read_only).then_some(bounds)
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
-        chrome::field(cx, bounds, state, self.invalid.get());
+        let quiet = self.read_only;
+        chrome::field_with(cx, bounds, state, self.invalid.get(), quiet, &None, |_| {});
         let theme = cx.theme();
         let c = theme.colors;
         let body = theme.typography.body;
         let disabled = state.contains(NodeFlags::DISABLED);
         let focused = state.contains(NodeFlags::FOCUSED) && !disabled;
         cx.with_clip(bounds, |cx| {
+            if self.has_clear() {
+                let ink = if disabled { c.disabled_text } else { c.muted };
+                let arm = f64::from(theme.metrics.icon_size) * 0.25;
+                crate::icons::draw_close_x(cx, self.clear_rect(bounds).center(), arm, ink);
+            }
+            if self.placeheld() {
+                let x = bounds.x0 + f64::from(theme.input.padding_x);
+                chrome::text(cx, &self.placeholder, x, bounds.center().y, body, c.muted);
+                return;
+            }
             for (i, &part) in self.segments().iter().enumerate() {
                 let rect = self.segment_rect(theme, bounds, i);
                 if focused && i == self.active {
@@ -522,6 +645,25 @@ impl Widget for TimeWidget {
                 pos,
                 button: MouseButton::Left,
                 ..
+            } if self.has_clear() && self.clear_rect(bounds).contains(*pos) => {
+                self.armed = true;
+                Propagation::Stop
+            }
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } if self.armed => {
+                self.armed = false;
+                if self.clear_rect(bounds).contains(*pos) {
+                    self.clear_all(cx);
+                }
+                Propagation::Stop
+            }
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
             } => {
                 let segment = self.hit(bounds, *pos);
                 self.move_to(segment as isize);
@@ -529,7 +671,8 @@ impl Widget for TimeWidget {
                 Propagation::Stop
             }
             Event::PointerWheel { delta_y, .. }
-                if state.contains(NodeFlags::FOCUSED)
+                if !self.read_only
+                    && state.contains(NodeFlags::FOCUSED)
                     && delta_y.abs() > 0.01
                     && event.scroll_delta(1.0).is_some() =>
             {
@@ -538,20 +681,34 @@ impl Widget for TimeWidget {
                 Propagation::Stop
             }
             Event::TextInput(text) | Event::Ime(ImeEvent::Commit(text))
-                if state.contains(NodeFlags::FOCUSED) =>
+                if state.contains(NodeFlags::FOCUSED) && !self.read_only =>
             {
                 self.typed(cx, text);
                 Propagation::Stop
             }
+            Event::KeyDown { key, modifiers }
+                if state.contains(NodeFlags::FOCUSED)
+                    && command_for(*key, *modifiers) == Some(EditCommand::Copy) =>
+            {
+                if let Some(t) = self.assembled() {
+                    let second = self.seconds.then_some(t.second);
+                    let time = self.locale.formats().format_time(t.hour, t.minute, second);
+                    cx.clipboard_set(&time);
+                }
+                Propagation::Stop
+            }
             Event::FocusGained => {
+                self.focused = true;
                 cx.request_paint();
                 Propagation::Continue
             }
             Event::FocusLost => {
+                self.focused = false;
                 // Coming back starts at the hour again.
                 self.active = 0;
                 self.pending = None;
                 let partial = self.assembled().is_none() && self.parts.iter().any(Option::is_some);
+                self.show_stored();
                 if partial {
                     let error = ValidationError::keyed(Message::InvalidTime);
                     self.text_error.set_if_changed(Some(error));
@@ -568,9 +725,15 @@ impl Widget for TimeWidget {
                     Key::Right => self.move_to(active + 1),
                     Key::Home => self.move_to(0),
                     Key::End => self.move_to(isize::MAX),
-                    Key::Up => self.step(true),
-                    Key::Down => self.step(false),
-                    Key::Backspace | Key::Delete => self.clear(),
+                    Key::Up if !self.read_only => self.step(true),
+                    Key::Down if !self.read_only => self.step(false),
+                    Key::Backspace | Key::Delete if !self.read_only => self.clear(),
+                    // Not consumed: Enter may also submit a form.
+                    Key::Enter => {
+                        self.show_stored();
+                        cx.request_paint();
+                        return Propagation::Continue;
+                    }
                     _ => return Propagation::Continue,
                 }
                 self.publish(cx);
@@ -592,13 +755,26 @@ impl Widget for TimeWidget {
             let second = self.seconds.then_some(t.second);
             node.set_value(self.locale.formats().format_time(t.hour, t.minute, second));
         }
-        node.add_action(Action::SetValue);
+        if !self.placeholder.is_empty() {
+            node.set_placeholder(self.placeholder.clone());
+        }
+        if self.read_only {
+            node.set_read_only();
+        } else {
+            node.add_action(Action::SetValue);
+        }
         Some(node)
     }
 
     #[cfg(feature = "a11y")]
     fn semantic_children(&self, bounds: Rect) -> Vec<sagui_core::tree::SemanticChild> {
         use sagui_core::accesskit::{Action, Node, Role};
+        let clear = self.has_clear().then(|| {
+            let mut node = Node::new(Role::Button);
+            node.set_label(self.locale.message(Message::ClearText));
+            node.add_action(Action::Click);
+            sagui_core::tree::SemanticChild::new("clear", self.clear_rect(bounds), node)
+        });
         self.segments()
             .iter()
             .enumerate()
@@ -617,13 +793,18 @@ impl Widget for TimeWidget {
                     node.set_numeric_value(number.into());
                     node.set_value(self.text(part));
                 }
-                node.add_action(Action::Increment);
-                node.add_action(Action::Decrement);
+                if self.read_only {
+                    node.set_read_only();
+                } else {
+                    node.add_action(Action::Increment);
+                    node.add_action(Action::Decrement);
+                }
                 let rect = self.segment_rect(&self.theme, bounds, i);
                 let mut child = sagui_core::tree::SemanticChild::new(part.key(), rect, node);
                 child.current = i == self.active;
                 child
             })
+            .chain(clear)
             .collect()
     }
 
@@ -635,6 +816,12 @@ impl Widget for TimeWidget {
         action: sagui_core::accesskit::Action,
     ) {
         use sagui_core::accesskit::Action;
+        if self.read_only {
+            return;
+        }
+        if key == "clear" && action == Action::Click {
+            return self.clear_all(cx);
+        }
         let Some(index) = self.segments().iter().position(|p| p.key() == key) else {
             return;
         };
@@ -656,7 +843,7 @@ impl Widget for TimeWidget {
         state: NodeFlags,
     ) {
         use sagui_core::accesskit::{Action, ActionData};
-        if state.contains(NodeFlags::DISABLED) || req.action != Action::SetValue {
+        if state.contains(NodeFlags::DISABLED) || self.read_only || req.action != Action::SetValue {
             return;
         }
         let Some(ActionData::Value(text)) = &req.data else {

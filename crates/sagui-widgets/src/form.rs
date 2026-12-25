@@ -126,6 +126,8 @@ struct Registration {
     invalid: Box<dyn Fn() -> bool>,
     dirty: Box<dyn Fn() -> bool>,
     reset: Box<dyn Fn()>,
+    /// Told of every reset, see [`InputOptions::resets`].
+    resets: Option<RwSignal<u32>>,
     /// The asynchronous check that is waiting or running, if any.
     check: Option<(RwSignal<CheckState>, Debounced)>,
     /// What takes the focus instead of the field's own node.
@@ -217,6 +219,9 @@ impl FormState {
         reactive::batch(|| {
             for field in self.fields() {
                 (field.reset)();
+                if let Some(resets) = field.resets {
+                    resets.set(resets.get_untracked().wrapping_add(1));
+                }
                 field.touched.set_if_changed(false);
             }
         });
@@ -650,6 +655,9 @@ pub(crate) struct InputOptions<T: 'static> {
     focus: Option<NodeRef>,
     /// Set by single-line editors, which keep their own height when given more.
     natural_height: bool,
+    /// Counts the resets, for editors that hold text or segments which never
+    /// reached the value, and have to drop them.
+    pub resets: Option<RwSignal<u32>>,
 }
 
 impl<T: 'static> Default for InputOptions<T> {
@@ -671,6 +679,7 @@ impl<T: 'static> Default for InputOptions<T> {
             custom: false,
             focus: None,
             natural_height: false,
+            resets: None,
         }
     }
 }
@@ -957,6 +966,7 @@ impl<T: Clone + PartialEq + 'static> InputOptions<T> {
             custom: self.custom,
             focus: self.focus,
             natural_height: self.natural_height,
+            resets: self.resets,
         };
         let touched = self.touched.take().unwrap_or_else(|| signal(false));
         assemble(
@@ -1105,6 +1115,7 @@ struct Shown {
     custom: bool,
     focus: Option<NodeRef>,
     natural_height: bool,
+    resets: Option<RwSignal<u32>>,
 }
 
 /// Decorate the actual leaf. Its node ID, focus, hit testing and semantics
@@ -1174,6 +1185,7 @@ impl<I: Widget + ?Sized> InputControl<I> {
             touched: self.touched,
             invalid: Box::new(move || invalid().is_some()),
             reset,
+            resets: self.options.resets,
             dirty,
             check: self.check.clone(),
             focus: self.options.focus.clone(),

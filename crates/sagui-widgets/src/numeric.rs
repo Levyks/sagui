@@ -1,4 +1,5 @@
 use crate::adornment::{Adornments, Slots, adornment_methods};
+use crate::label::TextSource;
 use crate::text_edit::SingleLineEditor;
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
@@ -118,6 +119,21 @@ impl Number {
             }
             (Self::Float(a), Self::Float(b)) => Self::Float(a + b * f64::from(times)),
             _ => self,
+        }
+    }
+
+    /// The value a step down from `self`, on the steps counted from `origin`.
+    fn below(self, step: Self, origin: Self) -> Self {
+        match (self, step, origin) {
+            (Self::Int(a), Self::Int(b), Self::Int(o)) if b > 0 => {
+                Self::Int(o + (a - o - 1).div_euclid(b) * b)
+            }
+            (Self::Float(a), Self::Float(b), Self::Float(o)) if b > 0.0 => {
+                let at = (a - o) / b;
+                let k = (at - 1e-9 * at.abs().max(1.0)).ceil() - 1.0;
+                Self::Float(o + k * b)
+            }
+            _ => self.add(step, -1),
         }
     }
 
@@ -277,6 +293,7 @@ pub struct NumericUpDown<T: NumberValue = f64> {
     grouping: bool,
     around: Adornments,
     restyle: crate::textbox::InputRestyle,
+    placeholder: Option<TextSource>,
 }
 
 /// The default width; `.width(..)` overrides it.
@@ -316,6 +333,7 @@ pub fn numeric_up_down<T: NumberValue>(value: impl Bind<T>) -> NumericUpDown<T> 
         grouping: true,
         around: Adornments::default(),
         restyle: None,
+        placeholder: None,
     }
 }
 
@@ -372,6 +390,12 @@ impl<T: NumberValue> NumericUpDown<T> {
     /// years, ports and other numbers that are names.
     pub fn grouping(mut self, grouping: bool) -> Self {
         self.grouping = grouping;
+        self
+    }
+
+    /// A hint shown while the field is empty.
+    pub fn placeholder(mut self, text: impl crate::label::IntoTextSource) -> Self {
+        self.placeholder = Some(text.into_text_source());
         self
     }
 
@@ -438,6 +462,9 @@ impl<T: NumberValue> View for NumericUpDown<T> {
         let invalid = Rc::new(Cell::new(false));
         self.options.invalid = Some(invalid.clone());
 
+        // A form reset drops text the value never took.
+        let resets = signal(0u32);
+        self.options.resets = Some(resets);
         let mut editor = SingleLineEditor::new(RwSignal::new(String::new()), 0.0, Insets::ZERO);
         editor.invalid = Some(invalid);
         editor.restyle = self.restyle;
@@ -447,6 +474,12 @@ impl<T: NumberValue> View for NumericUpDown<T> {
         let focused = signal(false);
         let (children, slots) = self.around.build(tree, focused, None);
         let widget = NumericWidget {
+            narrow: narrowed::<T>,
+            placeholder_source: self.placeholder,
+            placeholder: String::new(),
+            resets,
+            seen_resets: 0,
+            before: None,
             locale: tree.localization().clone(),
             editor,
             typed: false,
@@ -483,7 +516,26 @@ impl<T: NumberValue> View for NumericUpDown<T> {
     }
 }
 
+/// `number` as the value's type keeps it. An `f32` holds 1.1 as a slightly
+/// different `f64`, which the field has to compare with. Integers are exact.
+fn narrowed<T: NumberValue>(number: Number) -> Number {
+    if T::INTEGER {
+        return number;
+    }
+    T::from_number(Some(number))
+        .and_then(|value| value.number())
+        .unwrap_or(number)
+}
+
 struct NumericWidget {
+    narrow: fn(Number) -> Number,
+    placeholder_source: Option<TextSource>,
+    placeholder: String,
+    resets: RwSignal<u32>,
+    seen_resets: u32,
+    /// What the value was when typing began, to go back to if the text is
+    /// more than the type holds.
+    before: Option<Number>,
     locale: Localization,
     editor: SingleLineEditor,
     /// The text was typed and may differ from the formatted value.
@@ -550,10 +602,16 @@ impl NumericWidget {
         self.editor.measure(|s| cx.measure_text(s, font_size));
     }
 
-    /// Sets the value and shows it formatted.
-    fn set_value(&mut self, cx: &mut Cx<'_>, value: Option<Number>) {
-        self.cached = value;
+    /// Writes the value and notes what the model made of it, which may round,
+    /// clamp or refuse. So that is not taken for a change from outside.
+    fn store(&mut self, value: Option<Number>) {
         self.value.set(value);
+        self.cached = self.value.get_untracked();
+    }
+
+    /// Sets the value and shows what is stored, formatted.
+    fn set_value(&mut self, cx: &mut Cx<'_>, value: Option<Number>) {
+        self.store(value);
         self.show_value();
         self.measure_text(cx);
         cx.request_layout();
@@ -565,15 +623,28 @@ impl NumericWidget {
         }
         // An empty value starts at zero, or the limit nearest to it.
         let next = match self.cached {
+            // The maximum may lie between two steps: the way down goes back to them.
+            Some(v) if times < 0 && v == self.range.1 => {
+                let origin = match () {
+                    () if self.min_prop.is_some() => self.range.0,
+                    () if self.integer => Number::Int(0),
+                    () => Number::Float(0.0),
+                };
+                v.below(self.step, origin).add(self.step, times + 1)
+            }
             Some(v) => v.add(self.step, times),
             None if self.integer => Number::Int(0),
             None => Number::Float(0.0),
         };
-        self.set_value(cx, Some(next.clamp(self.range).rounded(self.decimals)));
+        let next = (self.narrow)(next.clamp(self.range).rounded(self.decimals));
+        self.set_value(cx, Some(next));
     }
 
     /// Applies a number while it is being typed, leaving the text alone.
     fn apply_typed(&mut self) {
+        if !self.typed {
+            self.before = self.cached;
+        }
         self.typed = true;
         self.text_error.set_if_changed(None);
         let text = self.editor.cached_text();
@@ -584,12 +655,13 @@ impl NumericWidget {
             None
         } else {
             match parse(text, self.integer, &self.locale) {
-                Some(v) if v.within(self.range) => Some(v.rounded(self.decimals)),
+                Some(v) if (self.narrow)(v).within(self.range) => {
+                    Some((self.narrow)(v.rounded(self.decimals)))
+                }
                 _ => return,
             }
         };
-        self.cached = next;
-        self.value.set(next);
+        self.store(next);
     }
 
     fn commit(&mut self, cx: &mut Cx<'_>) {
@@ -604,7 +676,7 @@ impl NumericWidget {
         let Some(number) = parse(text, self.integer, &self.locale) else {
             return self.set_value(cx, self.cached);
         };
-        let number = number.rounded(self.decimals);
+        let number = (self.narrow)(number.rounded(self.decimals));
         if number.within(self.range) {
             self.set_value(cx, Some(number));
         } else if self.clamp {
@@ -612,6 +684,8 @@ impl NumericWidget {
         } else if number.within(self.limits) {
             self.set_value(cx, Some(number));
         } else {
+            // Not what was typed up to the digit that was too much either.
+            self.store(self.before);
             self.typed = false;
             let style = Style {
                 decimals: self.decimals,
@@ -702,12 +776,18 @@ impl Widget for NumericWidget {
             let format_changed = self.decimals_prop.update(&mut self.decimals);
             let step_changed = self.step_prop.update(&mut self.step);
             let read_only = self.read_only_prop.update(&mut self.editor.read_only);
-            if value_changed || format_changed {
+            let hint = self.placeholder_source.as_ref().map(TextSource::eval);
+            let hint = hint.unwrap_or_default();
+            let hinted = hint != self.placeholder;
+            self.placeholder = hint;
+            let resets = self.resets.get();
+            let reset = std::mem::replace(&mut self.seen_resets, resets) != resets;
+            if value_changed || format_changed || reset {
                 self.show_value();
             }
             self.layout_changed =
-                width || text_changed || value_changed || format_changed || read_only;
-            self.layout_changed || range_changed || step_changed
+                width || text_changed || value_changed || format_changed || read_only || reset;
+            self.layout_changed || range_changed || step_changed || hinted
         });
         deps.extend(text_deps);
         (changed, deps)
@@ -798,7 +878,7 @@ impl Widget for NumericWidget {
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
-        self.editor.paint(cx, bounds, state, "");
+        self.editor.paint(cx, bounds, state, &self.placeholder);
         let theme = cx.theme();
         let c = theme.colors;
         let icon = f64::from(theme.metrics.icon_size);
@@ -930,6 +1010,9 @@ impl Widget for NumericWidget {
             Number::Float(v) => v,
         };
         let mut node = Node::new(Role::SpinButton);
+        if !self.placeholder.is_empty() {
+            node.set_placeholder(self.placeholder.clone());
+        }
         if let Some(value) = self.cached {
             node.set_numeric_value(float(value));
         }
@@ -978,7 +1061,8 @@ impl Widget for NumericWidget {
                     _ => None,
                 };
                 if let Some(number) = number {
-                    self.set_value(cx, Some(number.clamp(self.range)));
+                    let number = (self.narrow)(number).clamp(self.range);
+                    self.set_value(cx, Some(number));
                 }
             }
             _ => {}

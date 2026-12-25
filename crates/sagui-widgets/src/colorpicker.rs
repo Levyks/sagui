@@ -92,6 +92,7 @@ impl View for ColorPicker {
         let invalid = Rc::new(Cell::new(false));
         self.options.invalid = Some(invalid.clone());
         let widget = ColorField {
+            typed: Default::default(),
             color: self.color.clone(),
             cached: reactive::untracked(|| self.color.get()),
             alpha: self.alpha,
@@ -107,7 +108,18 @@ impl View for ColorPicker {
     }
 }
 
+/// Tells the hex field a colour that came out of its own text, which it is not
+/// to rewrite even if the model kept another.
+#[derive(Default)]
+struct Typed {
+    /// The next pick was typed.
+    pick: Cell<bool>,
+    writing: Cell<bool>,
+    kept: Cell<Option<Color>>,
+}
+
 struct ColorField {
+    typed: Rc<Typed>,
     color: Binding<Color>,
     cached: Color,
     alpha: bool,
@@ -126,6 +138,7 @@ impl ColorField {
         let popup = Popup {
             color: self.color.clone(),
             pick: self.pick,
+            typed: self.typed.clone(),
             alpha: self.alpha,
             swatches: self.swatches.clone(),
         };
@@ -193,7 +206,12 @@ impl Widget for ColorField {
         reactive::track_reads(|| {
             if let Some(picked) = self.pick.get() {
                 self.pick.set(None);
+                let typed = self.typed.pick.take();
+                self.typed.writing.set(typed);
                 self.color.set(picked);
+                self.typed.writing.set(false);
+                let kept = typed.then(|| reactive::untracked(|| self.color.get()));
+                self.typed.kept.set(kept);
             }
             let color = self.color.get();
             let recolored = std::mem::replace(&mut self.cached, color) != color;
@@ -386,6 +404,7 @@ fn gradient(start: Point, end: Point, colors: &[Color]) -> Brush {
 }
 
 struct Popup {
+    typed: Rc<Typed>,
     color: Binding<Color>,
     pick: RwSignal<Option<Color>>,
     alpha: bool,
@@ -395,6 +414,7 @@ struct Popup {
 impl View for Popup {
     fn build(self, tree: &mut UiTree) -> NodeId {
         let Self {
+            typed: echo,
             color,
             pick,
             alpha,
@@ -427,8 +447,12 @@ impl View for Popup {
         let hex = signal(format_hex(start, alpha));
         // Follows the colour, leaving alone what is being typed for it.
         let model = color.clone();
+        let echo_of = echo.clone();
         Effect::new(move || {
             let now = model.get();
+            if echo_of.writing.get() || echo_of.kept.take() == Some(now) {
+                return;
+            }
             let typed = reactive::untracked(|| parse_hex(&hex.get(), alpha));
             let same = typed.is_some_and(|t| {
                 (t.r, t.g, t.b) == (now.r, now.g, now.b) && (!alpha || t.a == now.a)
@@ -439,6 +463,7 @@ impl View for Popup {
         });
         let name = tree.localization().message(Message::HexColor).to_owned();
         let kept = color.clone();
+        let stored = color.clone();
         let input = crate::textbox::text_box(hex)
             .accessible_label(name)
             .max_length(if alpha { 9 } else { 7 })
@@ -447,11 +472,19 @@ impl View for Popup {
                     .map(drop)
                     .ok_or(Message::InvalidColor)
             })
+            // Enter shows what the model kept of the text.
+            .on_submit(move || {
+                let now = reactive::untracked(|| stored.get());
+                if parse_hex(&reactive::untracked(|| hex.get()), alpha).is_some() {
+                    hex.set(format_hex(now, alpha));
+                }
+            })
             .on_change(move |text| {
                 if let Some(mut typed) = parse_hex(&text, alpha) {
                     if !alpha {
                         typed.a = reactive::untracked(|| kept.get()).a;
                     }
+                    echo.pick.set(true);
                     pick.set(Some(typed));
                 }
             });
