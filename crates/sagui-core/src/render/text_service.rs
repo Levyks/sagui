@@ -10,6 +10,12 @@ use swash::scale::image::Image;
 use swash::scale::{Render, Scaler, Source};
 use swash::zeno::Transform;
 
+// COLRv1 emoji, for the desktops which ship such a font.
+#[cfg(any(
+    test,
+    all(unix, not(target_os = "android"), not(target_vendor = "apple"))
+))]
+mod colr;
 #[cfg(not(target_arch = "wasm32"))]
 mod emoji;
 mod fallback;

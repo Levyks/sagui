@@ -74,6 +74,8 @@ pollster = "0.4"
 tiny-skia = "0.12"
 softbuffer = "0.4"
 swash = "0.2"
+# Only the oracle of the COLRv1 tests; the version swash has.
+skrifa = { version = "0.50", default-features = false, features = ["std"] }
 tray-icon = "0.27"
 muda = "0.22"
 arboard = { version = "3", default-features = false }

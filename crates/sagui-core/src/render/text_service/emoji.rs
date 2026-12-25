@@ -30,6 +30,13 @@ pub(super) fn is_colour(face: &FontData) -> bool {
 /// The colour image of a glyph at `size` pixels to the em, 4 bytes a pixel with
 /// straight alpha. `None` when the glyph has no colour.
 pub fn color_glyph(scale: &mut ScaleContext, face: &FontData, id: u16, size: f32) -> Option<Image> {
+    #[cfg(any(
+        test,
+        all(unix, not(target_os = "android"), not(target_vendor = "apple"))
+    ))]
+    if let Some(image) = super::colr::image(scale, face, id, size) {
+        return Some(image);
+    }
     let mut scaler = scale.builder(face.as_ref()).size(size).build();
     layered(&mut scaler, face, id).or_else(|| bitmap(&mut scaler, id))
 }

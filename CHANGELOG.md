@@ -53,7 +53,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Every control works from the keyboard and through accessibility actions, and a test keeps it that way. Focus scrolls into view, and stays in place when the focused control goes away.
 - Dates, times and numbers follow the app's locale.
 - The software and wgpu renderers draw Chinese, Japanese, Korean, Thai, symbols and emoji with system fonts, loaded when first needed. They showed empty boxes before. Arabic and Hebrew still need GDI, Direct2D or the browser canvas.
-- Emoji are in colour in the software, wgpu and Direct2D renderers, and the first two join flags, skin tones and most other sequences. Text symbols such as ✔ and ❤ stay in the text colour unless U+FE0F follows. `Glyph` has a new `color` field. Not yet drawn: `COLR` version 1 fonts, as Fedora ships.
+- Emoji are in colour in the software, wgpu and Direct2D renderers, and the first two join flags, skin tones and most other sequences. Text symbols such as ✔ and ❤ stay in the text colour unless U+FE0F follows. `Glyph` has a new `color` field. `COLR` version 1 fonts, as Fedora ships, are drawn on Linux and the BSDs.
 - Bold monospace text is bold in the software and wgpu renderers.
 - When a renderer fails for good while the window is open, the application moves to the next one and keeps its state. `App::on_backend` and `Cx::backend_name` tell which is in use. The feature `d2d-offscreen` draws with Direct2D without a window.
 - Semibold Chinese, Japanese and Korean text looks semibold in GDI. Table headings stay inside their column.
