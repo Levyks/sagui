@@ -22,6 +22,14 @@ pub fn system_families(family: Option<&str>, app_font: Option<&str>) -> String {
     }
 }
 
+/// The family list that `FontFamily::Monospace` stands for.
+pub fn mono_families(family: Option<&str>) -> String {
+    match family {
+        Some(name) => format!("{},{MONO}", quoted(name)),
+        None => MONO.to_owned(),
+    }
+}
+
 /// A CSS `font` shorthand.
 pub fn font(
     system: &str,
@@ -30,22 +38,16 @@ pub fn font(
     italic: bool,
     size: f64,
 ) -> String {
-    // handles every FontWeight
-    let weight = match weight {
-        FontWeight::Normal => 400,
-        FontWeight::Semibold => 600,
-        FontWeight::Bold => 700,
-        _ => {
-            debug_assert!(false, "a new FontWeight is not handled here");
-            400
-        }
-    };
+    let weight = weight.value();
     // The browser slants a family with no italic face.
     let style = if italic { "italic " } else { "" };
     let weight = format_args!("{style}{weight}");
     match family {
         FontFamily::System => format!("{weight} {size}px {system}"),
-        FontFamily::Monospace => format!("{weight} {size}px {MONO}"),
+        FontFamily::Monospace => {
+            let mono = mono_families(sagui_core::fonts::mono_family().as_deref());
+            format!("{weight} {size}px {mono}")
+        }
         FontFamily::Named(name) => format!("{weight} {size}px {},{system}", quoted(name)),
     }
 }

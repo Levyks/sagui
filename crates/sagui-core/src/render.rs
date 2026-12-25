@@ -5,7 +5,9 @@ mod icon;
 pub mod text_service;
 mod vector;
 use crate::geometry::{Point, Rect, RoundedRect, Size};
-use crate::style::{FontFamily, FontSpec, FontWeight, Theme};
+#[cfg(test)]
+use crate::style::FontWeight;
+use crate::style::{FontFamily, FontSpec, Theme};
 use crate::tree::Widget;
 pub use emoji_presentation::{emoji_sequence, is_emoji_presentation};
 pub use icon::Icon;
@@ -648,13 +650,14 @@ pub trait TextMeasurer {
             ),
             _ => self.measure_text(text, font_size),
         };
-        let widen = match font.weight {
+        let widen = match font.weight.value() {
             _ if font.family == FontFamily::Monospace => 1.0,
-            FontWeight::Normal => 1.0,
-            FontWeight::Semibold => 1.03,
-            FontWeight::Bold => 1.06,
+            ..550 => 1.0,
+            550..650 => 1.03,
+            _ => 1.06,
         };
-        Size::new(size.width * widen, size.height)
+        let spacing = text.chars().count() as f64 * font.spacing_at(font_size);
+        Size::new(size.width * widen + spacing, size.height)
     }
 
     /// How far below the top that [`PaintCx::draw_text_styled`] draws at the
