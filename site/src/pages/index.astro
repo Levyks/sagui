@@ -83,10 +83,14 @@ const platforms = [
         <p>The inspector is to a sagui application what developer tools are to a web page. Pick a widget to see the line that made it, and why it has its size.</p>
         <p>An AI agent gets the same through commands or an MCP server: it can use your app, and check its own work.</p>
         <p><a href={url('inspector/')}>Inspector and AI agents</a></p>
+        <figure class="app">
+          <div class="picture"><img src={url('inspected/before.webp')} width="520" height="400" loading="lazy" alt="The application: a narrow settings page. Red outlines show how far its labels should reach. The first check box reads “Play a sound for new”, and the word “messages” is missing." /></div>
+          <figcaption>The app. The first label has lost its last word, “messages”. Red outlines show the room the labels need.</figcaption>
+        </figure>
       </div>
       <figure>
         <a class="picture" href={url('inspector/')}><img src={url('inspected/window.webp')} width="980" height="640" loading="lazy" alt="The inspector window: the widgets of a page as a tree with their source lines, three marked with a problem, and the details of a check box whose text is cut off by 59 pixels." /></a>
-        <figcaption>A check box in this application says “Play a sound for new”. Its last word, “messages”, does not fit, and the inspector says so.</figcaption>
+        <figcaption>The inspector, looking at that app. Its tree lists each label in full, as the code has it, and marks the ones that do not fit on screen.</figcaption>
       </figure>
     </section>
 
@@ -145,6 +149,9 @@ const platforms = [
   figcaption { margin-top: 10px; font-size: 0.9rem; color: var(--muted); }
   .picture { display: block; border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; background: #18181d; }
   .picture img { display: block; width: 100%; height: auto; }
+  /* The middle of the application's window, at its own size. */
+  .app { max-width: 300px; margin-top: 28px; }
+  .app .picture img { height: 320px; object-fit: none; object-position: 70% 20%; }
   .box { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; align-self: start; }
   .facts { width: 100%; border-collapse: collapse; align-self: start; }
   .facts th, .facts td { padding: 12px 20px 12px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: baseline; font-weight: 400; }
