@@ -65,11 +65,13 @@ pub enum TokenKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Token {
     pub start: usize,
+    /// The byte after the last one of the token.
     pub end: usize,
     pub kind: TokenKind,
 }
 
 impl Token {
+    /// A token of `kind` over the bytes in `range`.
     pub const fn new(range: Range<usize>, kind: TokenKind) -> Self {
         Self {
             start: range.start,
@@ -150,6 +152,7 @@ impl Language {
         self.indent_after
     }
 
+    /// The name of the language, as shown to the user.
     pub const fn name(&self) -> &'static str {
         self.name
     }

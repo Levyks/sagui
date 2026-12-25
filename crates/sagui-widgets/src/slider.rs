@@ -1,5 +1,6 @@
 //! [`Slider`] and the two-handled [`RangeSlider`].
 
+use crate::chrome::Restyle;
 use crate::form::InputOptions;
 use rustc_hash::FxHashSet;
 use sagui_core::animation::Transition;
@@ -17,6 +18,26 @@ use sagui_core::tree::{
 use smallvec::{SmallVec, smallvec};
 use std::cell::Cell;
 use std::rc::Rc;
+
+/// What a slider paints, for [`Slider::style`] and [`RangeSlider::style`].
+///
+/// Each call gets the style that the theme gives for the state and returns the
+/// one to paint. Later releases may add fields, so write a style from the given
+/// one, with `..s`:
+/// `SliderStyle { track_height: 6.0, ..s }`.
+#[derive(Clone, Copy, Debug)]
+pub struct SliderStyle {
+    /// The part of the track that is not filled.
+    pub track: Color,
+    pub fill: Color,
+    pub thumb: Color,
+    /// The ring of a thumb.
+    pub border: Color,
+    /// Thickness of the track, at most that of the thumb.
+    pub track_height: f64,
+}
+
+type Custom = dyn Fn(SliderStyle, &Theme, NodeFlags) -> SliderStyle;
 
 /// Length of a slider that was given no width.
 const DEFAULT_LENGTH: f64 = 200.0;
@@ -61,9 +82,8 @@ impl Track {
     }
 
     /// The bar with the part from `from` to `to` filled.
-    fn paint(self, cx: &mut PaintCx<'_>, from: f64, to: f64, disabled: bool) {
-        let colors = cx.theme().colors;
-        let width = self.thumb * 0.25;
+    fn paint(self, cx: &mut PaintCx<'_>, from: f64, to: f64, style: SliderStyle) {
+        let width = style.track_height.max(0.0).min(self.thumb);
         let bar = |a: Point, b: Point| {
             if self.vertical {
                 Rect::new(a.x - width * 0.5, b.y, a.x + width * 0.5, a.y)
@@ -73,36 +93,70 @@ impl Track {
         };
         let radius = width as f32 * 0.5;
         let track = bar(self.point(0.0), self.point(1.0));
-        cx.fill_rounded_rect(crate::chrome::rounded(track, radius), colors.track);
+        cx.fill_rounded_rect(crate::chrome::rounded(track, radius), style.track);
         if (to - from) * self.length > 0.5 {
             let fill = bar(self.point(from), self.point(to));
-            let color = if disabled {
-                colors.field
-            } else {
-                colors.accent
-            };
-            cx.fill_rounded_rect(crate::chrome::rounded(fill, radius), color);
+            cx.fill_rounded_rect(crate::chrome::rounded(fill, radius), style.fill);
         }
     }
 }
 
-/// Fill and outline of a thumb.
-fn thumb_colors(theme: &Theme, state: NodeFlags) -> (Color, Color) {
+/// The style of the theme in `state`, as `custom` changes it. A disabled
+/// slider keeps the disabled colours.
+fn look(theme: &Theme, state: NodeFlags, custom: &Restyle<Custom>) -> SliderStyle {
     let c = theme.colors;
-    match () {
-        () if state.contains(NodeFlags::DISABLED) => (c.surface, c.field),
+    let disabled = state.contains(NodeFlags::DISABLED);
+    let (thumb, border) = match () {
+        () if disabled => (c.surface, c.field),
         () if state.intersects(NodeFlags::HOVERED | NodeFlags::PRESSED) => (c.hover, c.accent),
         () => (c.surface, c.accent),
+    };
+    let style = SliderStyle {
+        track: c.track,
+        fill: if disabled { c.field } else { c.accent },
+        thumb,
+        border,
+        track_height: theme.slider.track.into(),
+    };
+    match custom {
+        Some(custom) => custom(style, theme, state),
+        None => style,
     }
 }
 
-fn paint_thumb(cx: &mut PaintCx<'_>, rect: Rect, state: NodeFlags, hover: &Transition) {
+/// `f` with what a slider asks of a style on top.
+fn restyle(f: impl Fn(SliderStyle, &Theme, NodeFlags) -> SliderStyle + 'static) -> Restyle<Custom> {
+    Some(Rc::new(Box::new(
+        move |style: SliderStyle, theme: &Theme, state: NodeFlags| {
+            let custom = f(style, theme, state);
+            if state.contains(NodeFlags::DISABLED) {
+                SliderStyle {
+                    track_height: custom.track_height,
+                    ..style
+                }
+            } else {
+                custom
+            }
+        },
+    )))
+}
+
+fn paint_thumb(
+    cx: &mut PaintCx<'_>,
+    rect: Rect,
+    state: NodeFlags,
+    hover: &Transition,
+    custom: &Restyle<Custom>,
+) {
     let theme = *cx.theme();
     let over = state.intersects(NodeFlags::HOVERED | NodeFlags::PRESSED);
     let lit = hover.highlight(cx, over);
     let idle = state - (NodeFlags::HOVERED | NodeFlags::PRESSED);
-    let (rest, edge) = thumb_colors(&theme, idle);
-    let fill = crate::chrome::mix(rest, thumb_colors(&theme, idle | NodeFlags::HOVERED).0, lit);
+    let rest = look(&theme, idle, custom);
+    let hovered = idle | NodeFlags::HOVERED | (state & NodeFlags::PRESSED);
+    let over = look(&theme, hovered, custom);
+    let fill = crate::chrome::mix(rest.thumb, over.thumb, lit);
+    let edge = crate::chrome::mix(rest.border, over.border, lit);
     let radius = rect.width() * 0.5;
     cx.fill_circle(rect.center(), radius, fill);
     cx.stroke_circle(rect.center(), radius - 1.0, edge, 2.0);
@@ -132,7 +186,7 @@ fn measure_track(
     text_size: Size,
     constraints: BoxConstraints,
 ) -> (Size, Layout) {
-    let thumb = f64::from(theme.check.size);
+    let thumb = f64::from(theme.slider.thumb);
     let gap = f64::from(theme.metrics.gap_label);
     let across = crate::chrome::choice_height(theme, thumb + gap * 2.0);
     let mut track = Track {
@@ -277,6 +331,7 @@ pub struct Slider {
     snap_to_ticks: ReactiveProp<bool>,
     value_text: Option<ValueText>,
     options: InputOptions<f64>,
+    style: Restyle<Custom>,
 }
 
 /// Creates a Slider bound to value with live minimum and maximum bounds.
@@ -298,11 +353,24 @@ pub fn slider(
         snap_to_ticks: ReactiveProp::Static(false),
         value_text: None,
         options: Default::default(),
+        style: None,
     }
 }
 
 impl Slider {
     crate::form::input_methods!(f64);
+
+    /// Adjusts the look. `f` receives the style of the theme and the state and
+    /// returns the style to paint. The thumbs are painted with the style of the
+    /// hovered and of the resting state, blended while the pointer comes over.
+    /// A disabled slider keeps the disabled colours.
+    pub fn style(
+        mut self,
+        f: impl Fn(SliderStyle, &Theme, NodeFlags) -> SliderStyle + 'static,
+    ) -> Self {
+        self.style = restyle(f);
+        self
+    }
 
     pub fn step(mut self, step: impl IntoReactive<f64>) -> Self {
         self.step = step.into_reactive().map(|step| step.max(0.0));
@@ -508,7 +576,7 @@ impl Widget for SliderWidget {
         let track = self.layout.track_in(bounds);
         let t = fraction(self.cached_value, self.min, self.max);
         let disabled = state.contains(NodeFlags::DISABLED);
-        track.paint(cx, 0.0, t, disabled);
+        track.paint(cx, 0.0, t, look(cx.theme(), state, &self.source.style));
 
         if let Some(freq) = self.tick_frequency
             && !track.vertical
@@ -531,7 +599,13 @@ impl Widget for SliderWidget {
             }
         }
 
-        paint_thumb(cx, track.thumb_rect(t), state, &self.hover);
+        paint_thumb(
+            cx,
+            track.thumb_rect(t),
+            state,
+            &self.hover,
+            &self.source.style,
+        );
         self.layout.paint_text(cx, bounds, &self.text, disabled);
     }
 
@@ -652,6 +726,7 @@ pub struct RangeSlider {
     width: ReactiveProp<f64>,
     value_text: Option<ValueText>,
     options: InputOptions<(f64, f64)>,
+    style: Restyle<Custom>,
 }
 
 /// A slider with a lower and an upper handle, bound to `(low, high)`.
@@ -678,6 +753,7 @@ pub fn range_slider(
         width: ReactiveProp::Static(DEFAULT_LENGTH),
         value_text: None,
         options: Default::default(),
+        style: None,
     }
 }
 
@@ -686,6 +762,18 @@ impl RangeSlider {
     common_height!();
     common_size!();
     crate::form::input_methods!((f64, f64));
+
+    /// Adjusts the look. `f` receives the style of the theme and the state and
+    /// returns the style to paint. The thumbs are painted with the style of the
+    /// hovered and of the resting state, blended while the pointer comes over.
+    /// A disabled slider keeps the disabled colours.
+    pub fn style(
+        mut self,
+        f: impl Fn(SliderStyle, &Theme, NodeFlags) -> SliderStyle + 'static,
+    ) -> Self {
+        self.style = restyle(f);
+        self
+    }
 
     pub fn step(mut self, step: impl IntoReactive<f64>) -> Self {
         self.step = step.into_reactive().map(|step| step.max(0.0));
@@ -751,6 +839,7 @@ struct ThumbWidget {
     handles: Rc<Handles>,
     name: String,
     touched: RwSignal<bool>,
+    style: Restyle<Custom>,
 }
 
 impl View for RangeSlider {
@@ -782,6 +871,7 @@ impl View for RangeSlider {
                     handles: handles.clone(),
                     name,
                     touched,
+                    style: self.style.clone(),
                 },
                 SmallVec::new(),
             )
@@ -931,7 +1021,8 @@ impl Widget for RangeWidget {
         let (min, max) = self.handles.range.get();
         let [low, high] = self.handles.values.get().map(|v| fraction(v, min, max));
         let disabled = state.contains(NodeFlags::DISABLED);
-        self.layout.track_in(bounds).paint(cx, low, high, disabled);
+        let style = look(cx.theme(), state, &self.source.style);
+        self.layout.track_in(bounds).paint(cx, low, high, style);
         self.layout.paint_text(cx, bounds, &self.text, disabled);
     }
 
@@ -1030,7 +1121,7 @@ impl Widget for ThumbWidget {
         bounds.inflate(crate::button::RING_ROOM, crate::button::RING_ROOM)
     }
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
-        paint_thumb(cx, bounds, state, &self.hover);
+        paint_thumb(cx, bounds, state, &self.hover, &self.style);
     }
     fn event(&mut self, _: &mut Cx<'_>, event: &Event, _: Rect, _: NodeFlags) -> Propagation {
         if matches!(event, Event::FocusGained | Event::KeyDown { .. }) {

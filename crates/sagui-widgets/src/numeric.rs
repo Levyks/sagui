@@ -254,6 +254,15 @@ fn bounds(min: &Limit, max: &Limit, (low, high): (Number, Number)) -> (Number, N
     (min, if max >= min { max } else { min })
 }
 
+/// A numeric field with minus and plus buttons. Made by [`numeric_up_down`].
+///
+/// ```
+/// use sagui_core::reactive::signal;
+/// use sagui_widgets::numeric_up_down;
+///
+/// let copies = signal(1u32);
+/// let field = numeric_up_down(copies).label("Copies").range(1, 99);
+/// ```
 pub struct NumericUpDown<T: NumberValue = f64> {
     modifiers: sagui_core::tree::Modifiers,
     options: crate::form::InputOptions<T>,

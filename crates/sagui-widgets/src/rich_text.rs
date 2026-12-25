@@ -5,10 +5,11 @@ use crate::label::{IntoTextSource, TextSource};
 use crate::text_role::{TextRole, Tone, text_color};
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
-use sagui_core::event::{Event, MouseButton, Propagation};
+use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::line_break::{self, LineBreaks, is_break_space, largest_fit};
+use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
 use sagui_core::style::{FontFamily, FontSpec, FontWeight};
@@ -78,8 +79,12 @@ pub struct TextBlock {
     mnemonic: ReactiveProp<bool>,
     underline: ReactiveProp<bool>,
     strikethrough: ReactiveProp<bool>,
-    selectable: ReactiveProp<bool>,
+    /// Set by [`selectable`](TextBlock::selectable), so that an application which
+    /// copies no text block links none of that.
+    selectable: Option<(ReactiveProp<bool>, MountSelectable)>,
 }
+
+type MountSelectable = fn(&mut UiTree, TextBlockWidget, ReactiveProp<bool>) -> NodeId;
 
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn text_block(text: impl IntoTextSource) -> TextBlock {
@@ -102,7 +107,7 @@ pub fn text_block(text: impl IntoTextSource) -> TextBlock {
         mnemonic: ReactiveProp::Static(false),
         underline: ReactiveProp::Static(false),
         strikethrough: ReactiveProp::Static(false),
-        selectable: ReactiveProp::Static(false),
+        selectable: None,
     }
 }
 
@@ -198,8 +203,23 @@ impl TextBlock {
         self
     }
 
+    /// Lets the user copy the whole text while `enabled`: a click copies it and
+    /// marks it, a second click removes the mark, and from the keyboard the block
+    /// is a Tab stop where Ctrl+C (Cmd+C) copies. Screen readers are offered a
+    /// Copy action. Parts of the text cannot be selected. Off by default.
     pub fn selectable(mut self, enabled: impl IntoReactive<bool>) -> Self {
-        self.selectable = enabled.into_reactive();
+        self.selectable = Some((enabled.into_reactive(), |tree, text, on| {
+            tree.insert_widget(
+                Selectable {
+                    text,
+                    source: on,
+                    on: false,
+                    marked: false,
+                    copy_name: String::new(),
+                },
+                SmallVec::new(),
+            )
+        }));
         self
     }
 }
@@ -358,8 +378,6 @@ struct TextBlockWidget {
     mnemonic: bool,
     underline: bool,
     strikethrough: bool,
-    selectable: bool,
-    selected_all: bool,
     layout_changed: bool,
     cached_lines: Vec<TextLine>,
     /// Offset and width of the mnemonic underline within the first line.
@@ -379,34 +397,34 @@ impl View for TextBlock {
             italic: self.italic,
             ..Default::default()
         };
+        let selectable = self.selectable.take();
         let id = {
-            tree.insert_widget(
-                TextBlockWidget {
-                    muted: false,
-                    padding: Insets::ZERO,
-                    line_height: 0.0,
-                    glyph_height: 0.0,
-                    source: self,
-                    raw_text: String::new(),
-                    display_text: String::new(),
-                    mnemonic_idx: None,
-                    font_size: 0.0,
-                    font,
-                    color: None,
-                    wrapping: TextWrapping::NoWrap,
-                    trimming: TextTrimming::None,
-                    alignment: TextAlignment::Left,
-                    mnemonic: false,
-                    underline: false,
-                    strikethrough: false,
-                    selectable: false,
-                    selected_all: false,
-                    layout_changed: false,
-                    cached_lines: Vec::new(),
-                    mnemonic_span: None,
-                },
-                SmallVec::new(),
-            )
+            let widget = TextBlockWidget {
+                muted: false,
+                padding: Insets::ZERO,
+                line_height: 0.0,
+                glyph_height: 0.0,
+                source: self,
+                raw_text: String::new(),
+                display_text: String::new(),
+                mnemonic_idx: None,
+                font_size: 0.0,
+                font,
+                color: None,
+                wrapping: TextWrapping::NoWrap,
+                trimming: TextTrimming::None,
+                alignment: TextAlignment::Left,
+                mnemonic: false,
+                underline: false,
+                strikethrough: false,
+                layout_changed: false,
+                cached_lines: Vec::new(),
+                mnemonic_span: None,
+            };
+            match selectable {
+                Some((on, mount)) => mount(tree, widget, on),
+                None => tree.insert_widget(widget, SmallVec::new()),
+            }
         };
         modifiers.apply(tree, id)
     }
@@ -458,12 +476,7 @@ impl Widget for TextBlockWidget {
                 | self.source.color.update(&mut self.color)
                 | self.source.underline.update(&mut self.underline)
                 | self.source.strikethrough.update(&mut self.strikethrough)
-                | self.source.selectable.update(&mut self.selectable)
         })
-    }
-
-    fn cursor(&self) -> Option<CursorType> {
-        self.selectable.then_some(CursorType::Text)
     }
 
     fn measure(
@@ -533,11 +546,6 @@ impl Widget for TextBlockWidget {
         // Centred as `label` and the table centre theirs, so that they line up.
         let leading = (line_h - self.glyph_height) * 0.5;
 
-        if self.selected_all {
-            let sel_bg = theme.colors.accent.with_alpha(60);
-            cx.fill_rect(bounds, sel_bg);
-        }
-
         let bounds = Rect::new(
             bounds.x0 + self.padding.x0,
             bounds.y0 + self.padding.y0,
@@ -590,31 +598,6 @@ impl Widget for TextBlockWidget {
         }
     }
 
-    fn event(
-        &mut self,
-        cx: &mut Cx<'_>,
-        event: &Event,
-        _bounds: Rect,
-        _state: NodeFlags,
-    ) -> Propagation {
-        if !self.selectable {
-            return Propagation::Continue;
-        }
-        if let Event::PointerDown {
-            button: MouseButton::Left,
-            ..
-        } = *event
-        {
-            self.selected_all = !self.selected_all;
-            if self.selected_all {
-                cx.clipboard_set(&self.display_text);
-            }
-            cx.request_paint();
-            return Propagation::Stop;
-        }
-        Propagation::Continue
-    }
-
     #[cfg(feature = "a11y")]
     fn accessibility(
         &self,
@@ -624,6 +607,138 @@ impl Widget for TextBlockWidget {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Label);
         node.set_value(self.display_text.clone());
         Some(node)
+    }
+}
+
+/// A [`TextBlock`] whose text can be copied.
+struct Selectable {
+    text: TextBlockWidget,
+    source: ReactiveProp<bool>,
+    on: bool,
+    marked: bool,
+    /// The name of the action for screen readers.
+    copy_name: String,
+}
+
+impl Selectable {
+    fn copy(&self, cx: &mut Cx<'_>) {
+        cx.clipboard_set(&self.text.display_text);
+    }
+}
+
+impl Widget for Selectable {
+    fn localization_changed(&mut self, localization: &Localization) {
+        localization
+            .message(Message::Copy)
+            .clone_into(&mut self.copy_name);
+    }
+
+    // A Tab stop only while it can be copied, which may change.
+    fn focus_to_scroll(&self) -> bool {
+        self.on
+    }
+
+    fn cursor(&self) -> Option<CursorType> {
+        self.on.then_some(CursorType::Text)
+    }
+
+    fn reactive_invalidation(&self) -> ReactiveInvalidation {
+        self.text.reactive_invalidation()
+    }
+
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        let (text_changed, mut read) = self.text.update_reactive();
+        let (on_changed, more) = reactive::track_reads(|| self.source.update(&mut self.on));
+        read.extend(more);
+        (text_changed | on_changed, read)
+    }
+
+    fn measure(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        children: &[NodeId],
+        constraints: BoxConstraints,
+    ) -> Size {
+        self.text.measure(cx, children, constraints)
+    }
+
+    fn paint_bounds(&self, bounds: Rect) -> Rect {
+        let ring = bounds.inflate(crate::button::RING_ROOM, crate::button::RING_ROOM);
+        self.text.paint_bounds(bounds).union(ring)
+    }
+
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
+        if self.marked {
+            let mark = cx.theme().colors.accent.with_alpha(60);
+            cx.fill_rect(bounds, mark);
+        }
+        self.text.paint(cx, bounds, state);
+        if state.contains(NodeFlags::FOCUS_VISIBLE) {
+            let radius = cx.theme().row.radius;
+            crate::chrome::focus_ring(cx, bounds, radius);
+        }
+    }
+
+    fn event(
+        &mut self,
+        cx: &mut Cx<'_>,
+        event: &Event,
+        _bounds: Rect,
+        state: NodeFlags,
+    ) -> Propagation {
+        if !self.on {
+            return Propagation::Continue;
+        }
+        match *event {
+            Event::PointerDown {
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.marked = !self.marked;
+                if self.marked {
+                    self.copy(cx);
+                }
+                cx.request_paint();
+                Propagation::Stop
+            }
+            Event::KeyDown {
+                key: Key::Char('c' | 'C'),
+                modifiers,
+            } if state.contains(NodeFlags::FOCUSED)
+                && modifiers.intersects(Modifiers::CTRL | Modifiers::META) =>
+            {
+                self.copy(cx);
+                Propagation::Stop
+            }
+            _ => Propagation::Continue,
+        }
+    }
+
+    #[cfg(feature = "a11y")]
+    fn accessibility(&self, bounds: Rect, state: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+        use sagui_core::accesskit::{Action, CustomAction};
+        let mut node = self.text.accessibility(bounds, state)?;
+        if self.on {
+            node.set_custom_actions(vec![CustomAction {
+                id: 0,
+                description: self.copy_name.as_str().into(),
+            }]);
+            node.add_action(Action::CustomAction);
+        }
+        Some(node)
+    }
+
+    #[cfg(feature = "a11y")]
+    fn on_accessibility_action(
+        &mut self,
+        cx: &mut Cx<'_>,
+        req: &sagui_core::accesskit::ActionRequest,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) {
+        if self.on && req.action == sagui_core::accesskit::Action::CustomAction {
+            self.copy(cx);
+        }
     }
 }
 
@@ -638,7 +753,7 @@ pub struct Run {
     pub color: Option<Color>,
     pub underline: bool,
     pub strikethrough: bool,
-    pub on_click: Option<crate::button::ClickHandler>,
+    link: Option<crate::markup_link::Link>,
 }
 
 impl Run {
@@ -649,7 +764,7 @@ impl Run {
             color: None,
             underline: false,
             strikethrough: false,
-            on_click: None,
+            link: None,
         }
     }
 
@@ -663,6 +778,7 @@ impl Run {
         self
     }
 
+    /// Slants the run, in the family's italic face if it has one.
     pub fn italic(mut self) -> Self {
         self.font.italic = true;
         self
@@ -683,9 +799,13 @@ impl Run {
         self
     }
 
+    /// Makes the run a link: underlined and in the accent colour, a Tab stop, and
+    /// a link to screen readers, named by its text. `on_click` runs on Enter, on
+    /// the screen reader's click, and when the mouse is released over the link it
+    /// was pressed on.
     pub fn link(mut self, on_click: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
         self.underline = true;
-        self.on_click = Some(Box::new(on_click));
+        self.link = Some(crate::markup_link::Link::new(Box::new(on_click)));
         self
     }
 }
@@ -753,6 +873,18 @@ struct MarkupTextBlockWidget {
     run_rects: Vec<(usize, Range<usize>, Rect)>,
     /// How far down each run is drawn to reach the shared baseline.
     drops: Vec<f64>,
+    /// The nodes of the links, in the order of their runs.
+    links: Vec<MountedLink>,
+    /// The runs were read again since the nodes of the links were last matched.
+    runs_changed: bool,
+}
+
+struct MountedLink {
+    run: usize,
+    node: NodeId,
+    place: std::rc::Rc<crate::markup_link::LinkPlace>,
+    /// Where the node is, from the block's corner.
+    area: Rect,
 }
 
 impl MarkupTextBlock {
@@ -780,6 +912,8 @@ impl View for MarkupTextBlock {
                     layout_changed: false,
                     run_rects: Vec::new(),
                     drops: Vec::new(),
+                    links: Vec::new(),
+                    runs_changed: true,
                 },
                 SmallVec::new(),
             )
@@ -793,6 +927,7 @@ impl Widget for MarkupTextBlockWidget {
         reactive::track_reads(|| {
             let runs_changed = if let Some(read) = &self.source_runs {
                 self.runs = read();
+                self.runs_changed = true;
                 true
             } else {
                 false
@@ -807,10 +942,48 @@ impl Widget for MarkupTextBlockWidget {
         })
     }
 
+    fn update_dynamic_children(&mut self, tree: &mut UiTree, self_id: NodeId) -> bool {
+        if !std::mem::take(&mut self.runs_changed) {
+            return false;
+        }
+        let before = self.links.len();
+        let mut count = 0;
+        for (run, link) in self
+            .runs
+            .iter()
+            .enumerate()
+            .filter_map(|(run, r)| r.link.as_ref().map(|link| (run, link)))
+        {
+            // A node stays for as long as there is a link in its place, so that
+            // the focus stays on it.
+            if count == self.links.len() {
+                let place = std::rc::Rc::default();
+                let node = (link.mount)(tree, std::rc::Rc::clone(&place));
+                self.links.push(MountedLink {
+                    run,
+                    node,
+                    place,
+                    area: Rect::ZERO,
+                });
+            }
+            let mounted = &mut self.links[count];
+            mounted.run = run;
+            *mounted.place.name.borrow_mut() = self.runs[run].text.clone();
+            *mounted.place.on_click.borrow_mut() = Some(link.on_click.clone());
+            count += 1;
+        }
+        self.links.truncate(count);
+        if count == before {
+            return false;
+        }
+        tree.replace_children(self_id, self.links.iter().map(|l| l.node).collect());
+        true
+    }
+
     fn measure(
         &mut self,
         cx: &mut TreeLayoutCx<'_>,
-        _children: &[NodeId],
+        children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
         if self.source_font_size.is_none() {
@@ -898,10 +1071,28 @@ impl Widget for MarkupTextBlockWidget {
             guess = end - start;
             start = end;
         }
+        for (link, &child) in self.links.iter_mut().zip(children) {
+            let pieces = || {
+                self.run_rects
+                    .iter()
+                    .filter(|(run, ..)| *run == link.run)
+                    .map(|&(.., rect)| rect)
+            };
+            link.area = pieces().reduce(|a, b| a.union(b)).unwrap_or(Rect::ZERO);
+            let origin = link.area.origin().to_vec2();
+            *link.place.pieces.borrow_mut() = pieces().map(|piece| piece - origin).collect();
+            cx.measure_child(child, BoxConstraints::tight(link.area.size()));
+        }
         constraints.constrain(Size::new(
             used_w + self.padding.x_value(),
             y + line_h + self.padding.y_value(),
         ))
+    }
+
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        for (link, &child) in self.links.iter().zip(children) {
+            cx.arrange_child(child, link.area + bounds.origin().to_vec2());
+        }
     }
 
     fn paint_bounds(&self, bounds: Rect) -> Rect {
@@ -919,7 +1110,7 @@ impl Widget for MarkupTextBlockWidget {
             let run = &self.runs[idx];
             let pos = Point::new(bounds.x0 + rel.x0, bounds.y0 + rel.y0);
             let col = run.color.unwrap_or_else(|| {
-                if run.on_click.is_some() {
+                if run.link.is_some() {
                     theme.colors.accent
                 } else {
                     theme.colors.text
@@ -954,31 +1145,20 @@ impl Widget for MarkupTextBlockWidget {
         }
     }
 
-    fn event(
-        &mut self,
-        cx: &mut Cx<'_>,
-        event: &Event,
-        bounds: Rect,
+    #[cfg(feature = "a11y")]
+    fn accessibility(
+        &self,
+        _bounds: Rect,
         _state: NodeFlags,
-    ) -> Propagation {
-        if let Event::PointerDown {
-            pos,
-            button: MouseButton::Left,
-            ..
-        } = *event
-        {
-            let local = Point::new(pos.x - bounds.x0, pos.y - bounds.y0);
-            for &(idx, _, rel) in &self.run_rects {
-                if rel.contains(local)
-                    && let Some(cb) = self.runs[idx].on_click.as_mut()
-                {
-                    cb(cx);
-                    cx.request_paint();
-                    return Propagation::Stop;
-                }
-            }
-        }
-        Propagation::Continue
+    ) -> Option<sagui_core::accesskit::Node> {
+        let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Label);
+        node.set_value(
+            self.runs
+                .iter()
+                .map(|r| r.text.as_str())
+                .collect::<String>(),
+        );
+        Some(node)
     }
 }
 

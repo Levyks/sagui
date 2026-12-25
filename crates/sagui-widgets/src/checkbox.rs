@@ -1,7 +1,11 @@
+use crate::CheckState;
+use crate::chrome::{Restyle, check_style, mix, paint_check};
 use crate::label::{IntoTextSource, TextSource};
 use rustc_hash::FxHashSet;
 use sagui_core::animation::Transition;
+use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
+use sagui_core::geometry::RoundedRect;
 use sagui_core::geometry::{BoxConstraints, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{self, Bind, Binding, IntoReactive, ReactiveProp, RwSignal};
@@ -12,6 +16,25 @@ use sagui_core::tree::{
 use std::cell::Cell;
 use std::rc::Rc;
 
+/// What a check box paints, for [`CheckBox::style`].
+///
+/// Each call gets the style that the theme gives for the state and returns the
+/// one to paint. Later releases may add fields, so write a style from the given
+/// one, with `..s`:
+/// `CheckStyle { radius: 0.0, ..s }`.
+#[derive(Clone, Copy, Debug)]
+pub struct CheckStyle {
+    /// Fill of the box.
+    pub background: Color,
+    pub border: Option<Color>,
+    /// The tick, or the dash of a mixed box.
+    pub mark: Color,
+    pub radius: f64,
+}
+
+/// The style with the pointer `hover` of the way over the box.
+type Custom = dyn Fn(&sagui_core::style::Theme, NodeFlags, CheckState, f64) -> CheckStyle;
+
 pub struct CheckBox {
     modifiers: sagui_core::tree::Modifiers,
     text: TextSource,
@@ -20,6 +43,7 @@ pub struct CheckBox {
     /// `None` follows the theme.
     font_size: Option<ReactiveProp<f64>>,
     options: crate::form::InputOptions<bool>,
+    style: Restyle<Custom>,
 }
 
 /// Creates a two-way reactive `CheckBox` bound to `checked`.
@@ -33,11 +57,27 @@ pub fn checkbox(text: impl IntoTextSource, checked: impl Bind<bool>) -> CheckBox
         indeterminate: None,
         font_size: None,
         options: Default::default(),
+        style: None,
     }
 }
 
 impl CheckBox {
     crate::form::input_methods!(bool);
+
+    /// Adjusts the look of the box. `f` receives the style of the theme, the
+    /// state of the widget and whether the box is checked or mixed, and returns
+    /// the style to paint. Under the pointer it is called for the hovered and
+    /// the resting state and the two are blended. A disabled box keeps the
+    /// disabled colours.
+    pub fn style(
+        mut self,
+        f: impl Fn(CheckStyle, &sagui_core::style::Theme, NodeFlags, CheckState) -> CheckStyle + 'static,
+    ) -> Self {
+        self.style = Some(Rc::new(Box::new(move |theme: &_, state, check, hover| {
+            restyled(&f, theme, state, check, hover)
+        })));
+        self
+    }
 
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
         self.font_size = Some(size.into_reactive());
@@ -66,6 +106,7 @@ struct CheckBoxWidget {
     hover: Transition,
     /// Set while there is an error to show.
     invalid: Rc<Cell<bool>>,
+    style: Restyle<Custom>,
 }
 
 impl CheckBox {
@@ -93,6 +134,7 @@ impl View for CheckBox {
                 scale: 1.0,
                 hover: Default::default(),
                 invalid: Default::default(),
+                style: self.style,
             };
             options.invalid = Some(view.invalid.clone());
             options.insert(tree, view.checked.clone(), view)
@@ -118,6 +160,54 @@ impl CheckBoxWidget {
         }
     }
 }
+/// What `f` makes of the style of the theme, blended between resting and
+/// hovered. A disabled box keeps the disabled colours.
+fn restyled(
+    f: &impl Fn(CheckStyle, &sagui_core::style::Theme, NodeFlags, CheckState) -> CheckStyle,
+    theme: &sagui_core::style::Theme,
+    state: NodeFlags,
+    check: CheckState,
+    hover: f64,
+) -> CheckStyle {
+    let disabled = state.contains(NodeFlags::DISABLED);
+    let call = |state, hover| {
+        let mut style = f(
+            check_style(theme, check, disabled, hover),
+            theme,
+            state,
+            check,
+        );
+        style.radius = style.radius.max(0.0);
+        style
+    };
+    if disabled {
+        let radius = call(state, 0.0).radius;
+        return CheckStyle {
+            radius,
+            ..check_style(theme, check, true, 0.0)
+        };
+    }
+    let rest = call(state - NodeFlags::HOVERED, 0.0);
+    if hover <= 0.0 {
+        return rest;
+    }
+    let over = call(state | NodeFlags::HOVERED, 1.0);
+    let border = (rest.border.is_some() || over.border.is_some()).then(|| {
+        let none = Color::TRANSPARENT;
+        mix(
+            rest.border.unwrap_or(none),
+            over.border.unwrap_or(none),
+            hover,
+        )
+    });
+    CheckStyle {
+        background: mix(rest.background, over.background, hover),
+        border,
+        mark: mix(rest.mark, over.mark, hover),
+        radius: rest.radius + (over.radius - rest.radius) * hover,
+    }
+}
+
 impl Widget for CheckBoxWidget {
     fn initial_flags(&self) -> NodeFlags {
         NodeFlags::FOCUSABLE
@@ -182,22 +272,26 @@ impl Widget for CheckBoxWidget {
         let box_size = f64::from(theme.check.size);
         let center = crate::chrome::mark_center(bounds, box_size, box_size, self.scale);
         let check = if self.cached_indeterminate {
-            crate::CheckState::Mixed
+            CheckState::Mixed
         } else if self.cached_checked {
-            crate::CheckState::Checked
+            CheckState::Checked
         } else {
-            crate::CheckState::Unchecked
+            CheckState::Unchecked
         };
         let disabled = state.contains(NodeFlags::DISABLED);
         let hover = self.hover.highlight(cx, state.contains(NodeFlags::HOVERED));
-        crate::chrome::check_box_lit(cx, center, check, disabled, hover);
+        let style = match &self.style {
+            Some(custom) => custom(&theme, state, check, hover),
+            None => check_style(&theme, check, disabled, hover),
+        };
+        paint_check(cx, center, check, style);
         let square = Rect::from_center_size(center, Size::new(box_size, box_size));
         if self.invalid.get() && !disabled {
-            let outline = crate::chrome::rounded(square, theme.check.radius);
+            let outline = RoundedRect::from_rect(square, style.radius);
             cx.stroke_rounded_rect(outline, theme.colors.danger, 1.0);
         }
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
-            crate::chrome::focus_ring(cx, square, theme.check.radius);
+            crate::chrome::focus_ring(cx, square, style.radius as f32);
         }
         let color = if disabled {
             theme.colors.disabled_text

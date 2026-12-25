@@ -5,39 +5,78 @@
 //! is hidden while anything would have to be cut from it.
 
 use super::WebViewError;
+use super::bridge::{Bridge, HANDLER};
 use super::page::{Backend, Command, Handlers, Loaded, Start};
+use objc2::rc::Retained;
+use objc2::runtime::{NSObject, ProtocolObject};
+use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send};
+use objc2_foundation::{MainThreadMarker, NSObjectProtocol, NSString};
+use objc2_web_kit::{WKScriptMessage, WKScriptMessageHandler, WKUserContentController};
 use sagui_core::geometry::Rect;
 use sagui_core::tree::{NativeEvents, NativeFocus, NativePlacement, NativeView};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use wry::dpi::{PhysicalPosition, PhysicalSize};
-use wry::{NewWindowResponse, WebView, WebViewBuilder, WebViewBuilderExtDarwin};
+use wry::{NewWindowResponse, WebView, WebViewBuilder, WebViewBuilderExtDarwin, WebViewExtMacOS};
 
 /// The slot's focus ring, which `NativePlacement::bounds` includes and which may
 /// be cut without cutting the page.
 const RING: f64 = 2.0;
 
-/// Tells the slot when the page takes the keyboard and when Tab goes past either
-/// end of it. `TOKEN` sets these apart from the page's own messages.
-const BRIDGE: &str = r#"(() => {
-  const post = window.ipc.postMessage.bind(window.ipc), say = t => post('TOKEN' + t);
-  const list = () => [...document.querySelectorAll(
-    'a[href],button,input,select,textarea,iframe,[tabindex],[contenteditable=true]')]
-    .filter(e => !e.disabled && e.tabIndex >= 0 && e.getClientRects().length);
-  addEventListener('mousedown', () => say('focus'), true);
-  addEventListener('keydown', e => {
-    if (e.key !== 'Tab') return;
-    const all = list(), end = e.shiftKey ? all[0] : all[all.length - 1];
-    if (all.length && document.activeElement !== end) return;
-    e.preventDefault();
-    say(e.shiftKey ? 'back' : 'next');
-  }, true);
-  Object.defineProperty(window, 'saguiFocus', {value: last => {
-    const all = list();
-    (last ? all[all.length - 1] : all[0])?.focus();
-  }});
-})()"#;
+/// What the script's handler is made of.
+struct Heard {
+    bridge: Bridge,
+    handlers: Rc<Handlers>,
+    events: NativeEvents,
+}
+
+define_class!(
+    // SAFETY: `NSObject` asks nothing of a subclass, and this one has no `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Heard]
+    struct Listener;
+
+    // SAFETY: no requirements.
+    unsafe impl NSObjectProtocol for Listener {}
+
+    // SAFETY: the method's signature is the protocol's.
+    unsafe impl WKScriptMessageHandler for Listener {
+        #[unsafe(method(userContentController:didReceiveScriptMessage:))]
+        fn received(&self, _from: &WKUserContentController, message: &WKScriptMessage) {
+            // SAFETY: getters of the message WebKit hands over, on its thread.
+            let (body, url) = unsafe {
+                let url = message.frameInfo().request().URL();
+                (message.body(), url.and_then(|url| url.absoluteString()))
+            };
+            let Ok(said) = body.downcast::<NSString>() else {
+                return;
+            };
+            let url = url.map(|url| url.to_string()).unwrap_or_default();
+            let heard = self.ivars();
+            heard
+                .bridge
+                .heard(&said.to_string(), url, &heard.handlers, &heard.events);
+        }
+    }
+);
+
+/// Registers `heard` for what the view's script posts.
+fn listen(view: &WebView, heard: Heard) -> Option<()> {
+    let thread = MainThreadMarker::new()?;
+    let listener = Listener::alloc(thread).set_ivars(heard);
+    // SAFETY: the initializer of `NSObject`.
+    let listener: Retained<Listener> = unsafe { msg_send![super(listener), init] };
+    // SAFETY: on the main thread; the controller keeps the handler it is given.
+    unsafe {
+        view.manager().addScriptMessageHandler_name(
+            ProtocolObject::from_ref(&*listener),
+            &NSString::from_str(HANDLER),
+        );
+    }
+    Some(())
+}
 
 struct Frame {
     view: WebView,
@@ -63,30 +102,24 @@ fn build(
     events: NativeEvents,
     handlers: Rc<Handlers>,
 ) -> wry::Result<Frame> {
-    let token = format!("sagui{:p}:", Rc::as_ptr(&handlers));
+    let bridge = Bridge::new();
+    let script = bridge.script(handlers.message.is_some(), true);
     let asked = Rc::new(RefCell::new(String::new()));
     let (navigate, app) = (handlers.clone(), asked.clone());
-    let (message, leave, secret) = (handlers.clone(), events.clone(), token.clone());
+    let heard = Heard {
+        bridge,
+        handlers: handlers.clone(),
+        events: events.clone(),
+    };
     let (crash, lost) = (handlers, events.clone());
     let builder = WebViewBuilder::new()
         .with_visible(false)
         .with_focused(false)
-        .with_initialization_script(BRIDGE.replace("TOKEN", &token))
+        // Into the top frame only, which keeps the token from the others.
+        .with_initialization_script(script)
         .with_navigation_handler(move |url| {
             let by_app = url.trim_end_matches('/') == app.borrow().trim_end_matches('/');
             navigate.allows(&url, by_app)
-        })
-        .with_ipc_handler(move |request| {
-            let url = request.uri().to_string();
-            let text = request.into_body();
-            match text.strip_prefix(&secret) {
-                Some("focus") => leave.focused(),
-                Some("next") => leave.leave(false),
-                Some("back") => leave.leave(true),
-                _ => {
-                    message.deliver(text, url);
-                }
-            }
         })
         // A page could open the system's browser at will: wry does not say
         // whether the user asked.
@@ -95,13 +128,16 @@ fn build(
             let ended = "the web content process ended".to_owned();
             crash.fail(&WebViewError::Crashed(ended), &lost);
         });
-    let builder = if source.html {
-        builder.with_html(source.text)
+    // Loaded after the handler is there for the script to find.
+    let view = builder.build_as_child(host)?;
+    // Without it the page would have no `window.ipc` and Tab would not leave it.
+    let _ = listen(&view, heard);
+    if source.html {
+        view.load_html(&source.text)?;
     } else {
         source.text.clone_into(&mut asked.borrow_mut());
-        builder.with_url(source.text)
-    };
-    let view = builder.build_as_child(host)?;
+        view.load_url(&source.text)?;
+    }
     // wry does not say when a page cannot be loaded, so a view that waited for it
     // could load for ever.
     events.ready();

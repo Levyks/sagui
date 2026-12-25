@@ -371,10 +371,10 @@ pub mod prelude {
         RenderPrimitiveStats, apply_image_filter,
     };
     pub use sagui_core::style::{
-        Accent, Alignment, ButtonTokens, CheckTokens, Colors, ContainerTokens, Density, Dock,
-        FloatingTokens, FontFamily, FontSpec, FontWeight, InputTokens, IntoThemeSource, Metrics,
-        MotionTokens, RowTokens, TextStyle, Theme, ThemeMode, ThemeSource, Typography,
-        WindowBackdrop,
+        Accent, Alignment, BadgeTokens, ButtonTokens, CheckTokens, Colors, ContainerTokens,
+        Density, Dock, FloatingTokens, FontFamily, FontSpec, FontWeight, InputTokens,
+        IntoThemeSource, Metrics, MotionTokens, ProgressTokens, RowTokens, SliderTokens, TextStyle,
+        Theme, ThemeMode, ThemeSource, ToastTokens, ToggleTokens, Typography, WindowBackdrop,
     };
     pub use sagui_core::timer::{Debounced, debounce};
     pub use sagui_core::tree::DragSource;
@@ -442,11 +442,16 @@ pub mod prelude {
     pub use sagui_widgets::{ToastId, ToastPlacement, ToastRef, Toasts, toasts};
     pub use sagui_widgets::{VirtualGrid, VirtualList, virtual_grid, virtual_list};
     pub use sagui_widgets::{badge, count_pill, icon_button, radio_group, range_slider};
-    pub use sagui_widgets::{breakpoints, responsive};
     pub use sagui_widgets::{
+        badge::BadgeStyle,
         button::{ButtonStyle, ButtonVariant},
+        checkbox::CheckStyle,
         menu::menu_item,
+        progress::ProgressStyle,
+        slider::SliderStyle,
+        toggle::ToggleStyle,
     };
+    pub use sagui_widgets::{breakpoints, responsive};
     pub use sagui_widgets::{
         dynamic::{switch, when},
         hseparator as separator, hstack as row, numeric_up_down as number_input,

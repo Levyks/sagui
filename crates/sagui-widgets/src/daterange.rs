@@ -11,6 +11,7 @@ use sagui_core::tree::{UiTree, View};
 /// The first and last day of a range, or nothing.
 type Range = Option<(SimpleDate, SimpleDate)>;
 
+/// A field for the first and last day of a range. Made by [`date_range_picker`].
 pub struct DateRangePicker {
     modifiers: sagui_core::tree::Modifiers,
     options: crate::form::InputOptions<Range>,

@@ -164,6 +164,7 @@ impl FieldSetup {
 /// Builder methods shared by the text and password inputs, over `self.field`.
 macro_rules! text_field_methods {
     () => {
+        /// A hint shown while the field is empty.
         pub fn placeholder(mut self, text: impl crate::label::IntoTextSource) -> Self {
             self.field.placeholder = text.into_text_source();
             self.field.placeholder_key = None;

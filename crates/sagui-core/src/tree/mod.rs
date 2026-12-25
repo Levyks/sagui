@@ -99,9 +99,13 @@ pub enum PendingAction {
     Focus(Option<NodeId>),
     /// Scroll the focused node into view, however it got the focus.
     Reveal(NodeId),
+    /// Opens a popup.
     OpenPopup(Box<PopupRequest>),
+    /// Closes one popup and the popups opened from it.
     ClosePopup {
+        /// The popup to close; `None` is the popup whose own window this tree is.
         target: Option<PopupHandle>,
+        /// What the popup is told closed it.
         reason: CloseReason,
     },
     ClosePopups,
@@ -567,6 +571,7 @@ struct FocusPlace {
 /// See [`Widget::text_input_state`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextInputState<'a> {
+    /// The whole text being edited.
     pub text: &'a str,
     /// Anchor and caret, in bytes of `text`.
     pub selection: (usize, usize),
@@ -734,6 +739,8 @@ pub trait Widget: 'static {
         1.0
     }
 
+    /// How far below its place, in DIPs, the child at `index` is drawn. Asked
+    /// only after [`PaintCx::move_children`](crate::render::PaintCx::move_children).
     fn child_paint_offset(&self, _index: usize) -> f64 {
         0.0
     }
@@ -2425,6 +2432,7 @@ impl UiTree {
         }
     }
 
+    /// Whether movement is turned off, as set by [`set_reduced_motion`](Self::set_reduced_motion).
     pub fn reduced_motion(&self) -> bool {
         self.reduced_motion
     }

@@ -61,6 +61,7 @@ pub struct CellEditor {
 }
 
 impl CellEditor {
+    /// Edits a cell with `input`, which takes the focus when editing starts.
     pub fn new(input: impl View + 'static) -> Self {
         Self {
             view: input.boxed(),

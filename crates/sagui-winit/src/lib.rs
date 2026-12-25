@@ -281,10 +281,13 @@ impl PlatformHost for WinitPlatformHost {
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut handler = WinitAppHandler::new(config, build_root, backend_chain, proxy);
 
+        // An error here is the display going away, a compositor or a server
+        // that stopped: nothing is left to draw on, and it is no bug to panic
+        // about. The application's code after `run` still gets to run.
         #[cfg(not(target_arch = "wasm32"))]
-        event_loop
-            .run_app(&mut handler)
-            .unwrap_or_else(|error| panic!("run winit event loop: {error}"));
+        if let Err(error) = event_loop.run_app(&mut handler) {
+            eprintln!("sagui: the window system ended the application: {error}");
+        }
 
         #[cfg(target_arch = "wasm32")]
         {
