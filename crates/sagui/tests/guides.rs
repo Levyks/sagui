@@ -654,7 +654,7 @@ mod phone {
             || println!("deleted"),
         )
         .danger()]);
-        pull_to_refresh(scroll_viewer(row), busy, move || busy.set(true))
+        pull_to_refresh(busy, move || busy.set(true), scroll_viewer(row))
     }
 
     fn phone(view: impl View) -> TestHarness {

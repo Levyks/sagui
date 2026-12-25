@@ -224,9 +224,9 @@ fn a_gesture_that_is_given_up_does_nothing() {
 
         let loads = signal(0);
         let mut ui = phone(zoomable(pull_to_refresh(
-            scroll_viewer(label("Rows").height(2000.0)),
             false,
             move || loads.update(|n| *n += 1),
+            scroll_viewer(label("Rows").height(2000.0)),
         )));
         let (from, to) = (Point::new(180.0, 50.0), Point::new(180.0, 400.0));
         pull(&mut ui, from, to);
@@ -609,7 +609,7 @@ fn what_is_disabled_does_nothing() {
     assert!(!shows(&ui, "Delete") && !ui.has_open_popups());
 
     let list = scroll_viewer(label("Rows").height(2000.0));
-    let mut ui = phone(pull_to_refresh(list, false, add).enabled(false));
+    let mut ui = phone(pull_to_refresh(false, add, list).enabled(false));
     swipe(&mut ui, from, from + Vec2::new(0.0, 400.0));
     assert_eq!(count.get(), 0);
 
@@ -640,7 +640,7 @@ fn with_reduced_motion_rows_and_pulls_do_not_glide() {
         .size(360.0, 720.0)
         .theme(Theme::sagui().density(Density::Touch))
         .reduced_motion(true)
-        .mount(|| pull_to_refresh(list, false, || {}));
+        .mount(|| pull_to_refresh(false, || {}, list));
     let from = Point::new(300.0, 40.0);
     swipe(&mut ui, from, from - Vec2::new(100.0, 0.0));
     ui.pump_frame();

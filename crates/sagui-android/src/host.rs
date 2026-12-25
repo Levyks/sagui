@@ -708,7 +708,7 @@ pub(crate) mod tests {
             )));
             vstack((
                 label("top").height(50.0),
-                pull_to_refresh(list, false, || {}).flex(1.0),
+                pull_to_refresh(false, || {}, list).flex(1.0),
             ))
         };
         let mut host = host(rows);

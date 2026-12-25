@@ -1188,7 +1188,7 @@ fn swipe_accessibility() {
 
 fn pulled(log: &Log) -> TestApp {
     let log = log.clone();
-    mount(move || pull_to_refresh(button("Row"), false, move || log.say("load")))
+    mount(move || pull_to_refresh(false, move || log.say("load"), button("Row")))
 }
 
 fn refresh_keyboard() {
