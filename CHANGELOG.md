@@ -34,6 +34,10 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - The browser build can draw with the browser itself: feature `canvas`.
 - In the browser, input methods and on-screen keyboards type into text fields, with suggestions and correction, and the page around the application keeps the scrolling and the shortcuts the application does not use. Tried on Android, never on iPhone or Safari.
 
+**System services**
+
+- `sagui::system` opens links, shares text and files, picks and saves files, asks for permissions and shows notifications, on Android, on the desktop and in the browser. What a platform cannot do it says. The headless harness records the calls. See [system services](docs/system.md).
+
 **Look and behaviour**
 
 - `Theme::sagui()` is the default and `Theme::windows()` the Windows look, each in light and dark, with accent, corner and density options. Every control reads its colours, corners, sizes and text from the theme. `App::theme_mode` switches between system, light and dark while the app runs.

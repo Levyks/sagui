@@ -66,6 +66,8 @@ fn increments() {
 | [Reactivity matrix](docs/reactivity.md) | binding API reference and invalidation contracts |
 | [Headless testing](docs/headless-testing.md) | deterministic windowless UI tests with `TestHarness` + `VirtualClock` |
 | [WebAssembly](docs/wasm.md) | build and run sagui in the browser |
+| [Android](docs/android.md) | run the same application in an Android view |
+| [System services](docs/system.md) | links, sharing, files, permissions and notifications on each platform |
 | [Accessibility](docs/accessibility.md) | UIA/screen-reader integration — what works, what doesn't yet |
 | [Localization](docs/localization.md) | live locale switching, custom catalogs, formatting rules |
 | [Benchmarks](docs/benchmarks.md) | full tables + measurement methodology |

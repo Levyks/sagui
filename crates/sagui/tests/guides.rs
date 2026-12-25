@@ -539,3 +539,50 @@ mod centred_page {
         }
     }
 }
+
+/// docs/system.md
+mod system_services {
+    use sagui::headless::TestHarness;
+    use sagui::prelude::*;
+
+    fn view() -> impl View {
+        let said = signal(String::new());
+        col![
+            button("Open the website").on_click(move || {
+                if let Err(error) = system::open_url("https://example.com") {
+                    said.set(error.to_string());
+                }
+            }),
+            button("Choose a picture").on_click(move || {
+                let picker = system::FilePicker::new().images();
+                let asked = system::pick_files(picker, move |files| {
+                    said.set(match files.first() {
+                        Some(file) => file.name().to_owned(),
+                        None => "Nothing chosen".to_owned(),
+                    });
+                });
+                if let Err(error) = asked {
+                    said.set(error.to_string());
+                }
+            }),
+            text(move || said.get()),
+        ]
+    }
+
+    #[test]
+    fn links_and_pictures_work_and_say_when_they_cannot() {
+        let mut app = TestHarness::new(view());
+        let system = app.system();
+        app.button("Open the website").click();
+        assert_eq!(system.opened(), ["https://example.com"]);
+        app.button("Choose a picture").click();
+        app.run_tasks();
+        assert!(app.drawn_texts().contains(&"Nothing chosen"));
+        system.fail_with(system::SystemError::Unsupported);
+        app.button("Choose a picture").click();
+        assert!(
+            app.drawn_texts()
+                .contains(&"not supported on this platform")
+        );
+    }
+}
