@@ -73,7 +73,7 @@ A `FilePicker` takes MIME types and extensions: `.kinds(["application/pdf", ".cs
 
 "No" means the call answers `Unsupported`.
 
-- **Desktop:** the file dialogs need the `dialogs` feature, which is on by default. The system does not say whether a dialog was cancelled or could not be shown, so both look cancelled. macOS and Linux are only compiled, never tried.
+- **Desktop:** the file dialogs need the `dialogs` feature, which is on by default. A dialog belongs to the window that has the focus, and its filter is named after the patterns, such as `*.png, *.jpg`. The system does not say whether a dialog was cancelled or could not be shown, so both look cancelled. macOS and Linux are only compiled, never tried.
 - **Browser:** most of these only work from a click or a key press. `open_url` says `Ok` also when a popup blocker stopped it. A download cannot be followed, so saving always ends in `Ok`. An old browser does not report a cancelled file field; its callback then gets no files when the next picker opens. Picked files are read into memory before the callback. Chrome on Android shows notifications only from a service worker, so `notify` fails there.
 - **Android:** a picked file can be read while the application lives. If Android ends the process while a picker is open, the answer is lost.
 

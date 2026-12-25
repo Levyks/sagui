@@ -394,7 +394,6 @@ impl TestHarness {
         self.touch(TouchPhase::Ended, 0, pos);
     }
 
-    /// Whether a released pan is still scrolling by momentum.
     /// Behaves as a touch screen does: holding opens menus, and text selected with a
     /// finger gets handles. Its bar with Copy needs `sagui_widgets::use_text_tools`.
     pub fn with_touch_screen(mut self) -> Self {
@@ -410,6 +409,7 @@ impl TestHarness {
         handled
     }
 
+    /// Whether a released pan is still scrolling by momentum.
     pub fn is_flinging(&self) -> bool {
         self.touch.is_flinging()
     }
