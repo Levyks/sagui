@@ -44,14 +44,6 @@ thread_local! {
     static PAGE: RefCell<Option<Page>> = const { RefCell::new(None) };
 }
 
-/// Whether the page is dark now. An application has a signal of its own for this:
-/// a theme made for `theme_scope` does not know the one around it.
-pub fn is_dark() -> bool {
-    PAGE.with(|page| {
-        page.borrow().as_ref().is_some_and(|page| page.theme.with(|t| t.dark))
-    })
-}
-
 /// Runs one demo in the element with this id.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 fn run(name: &str, id: &str, dark: bool) -> bool {

@@ -17,20 +17,20 @@ const START: [f64; 8] = [16.0, 20.0, 3.0, 40.0, 3.0, 44.0, 20.0, 10.0];
 
 pub fn view() -> impl View {
     let values = START.map(signal);
-    let theme = Memo::new(move || {
-        let base = if crate::is_dark() { Theme::sagui().dark() } else { Theme::sagui() };
-        base.configure(|t| {
+    // Starts from the theme around it, and runs again when a slider moves.
+    let look = move |theme: Theme| {
+        theme.configure(|t| {
             for ((_, _, _, set), value) in TOKENS.iter().zip(values) {
                 set(t, value.get() as f32);
             }
         })
-    });
+    };
     let code = move || {
         let lines = TOKENS
             .iter()
             .zip(values)
             .map(|((name, ..), value)| format!("    t.{name} = {:.1};\n", value.get()));
-        format!("Theme::sagui().configure(|t| {{\n{}}})", lines.collect::<String>())
+        format!("theme.configure(|t| {{\n{}}})", lines.collect::<String>())
     };
     let sliders = TOKENS.iter().zip(values).map(|((name, least, most, _), value)| {
         slider(value, *least, *most)
@@ -45,7 +45,7 @@ pub fn view() -> impl View {
     wrap_panel((
         sliders.width(230.0),
         col![
-            theme_scope(theme, card(controls())),
+            theme_scope_with(look, card(controls())),
             code_box(code).language(syntax::RUST).line_numbers(false).frame_height(222.0),
         ]
         .gap(16)
