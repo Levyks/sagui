@@ -420,7 +420,7 @@ In tests:
 - `expect_text` fails for text that is only painted, as by `custom_paint`, and carried by no semantic node.
 - Headless tests run with reduced motion; `TestApp::builder().reduced_motion(false)` to step through a transition.
 
-A custom `Locale` should translate the new messages too, among them the name of a splitter and the actions that move and resize (`SplitterName`, `MoveUp`, `MoveDown`, `MoveIntoAbove`, `MoveOut`, `MoveLeft`, `MoveRight`, `MoveToNextTabs`, `MoveToPreviousTabs`, `WidenColumn`, `NarrowColumn`).
+**A custom `Localization` made for 0.4 still builds, and shows two languages.** `Message` has 71 more keys, all with an English default, so nothing fails: a new message is just in English among yours. See [localization](localization.md#custom-catalogs-and-overrides) for finding them. Translate them all; among them are the name of a splitter and the actions that move and resize (`SplitterName`, `MoveUp`, `MoveDown`, `MoveIntoAbove`, `MoveOut`, `MoveLeft`, `MoveRight`, `MoveToNextTabs`, `MoveToPreviousTabs`, `WidenColumn`, `NarrowColumn`).
 
 ## Coming from 0.4.0
 
@@ -433,7 +433,7 @@ A custom `Locale` should translate the new messages too, among them the name of 
 - `.required()` messages follow the app's language.
 - An empty `select` opens a "No items" row, and long table and list text ends in an ellipsis.
 
-The [release notes](../../../CHANGELOG.md#041) have the rest.
+The [release notes](https://github.com/Levyks/sagui/blob/main/CHANGELOG.md#041) have the rest.
 
 ## Worth adopting
 

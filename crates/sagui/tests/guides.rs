@@ -146,6 +146,38 @@ mod locate {
         assert_eq!(selected.get(), Some(1));
         ui.by_role(Role::GridCell).name("Ada").expect_visible();
     }
+
+    #[test]
+    fn a_row_menu_and_a_form_error() {
+        let name = signal(String::new());
+        let rows = signal(vec![(1u32, "Ada")]);
+        let mut ui = TestApp::builder().size(400, 400).mount(move || {
+            col![
+                text_input(name).label("Name").required(),
+                button("Go"),
+                table(rows, |r| r.0)
+                    .columns([Column::check(), Column::text("Name", |r: &(u32, &str)| r.1),])
+                    .row_menu(move |r| {
+                        let id = r.0;
+                        vec![MenuItem::action("Delete", move |_| {
+                            rows.update(|rows| rows.retain(|r| r.0 != id))
+                        })]
+                    }),
+            ]
+        });
+
+        // A required field says so once it was visited.
+        ui.input("Name").click();
+        ui.button("Go").click();
+        ui.by_text("This field is required").expect_visible();
+
+        // The check box of the row has its name too, so ask for the cell.
+        ui.by_text("Ada").expect_count(2);
+        let at = ui.cell("Ada").bounds().center();
+        ui.right_click_at(at);
+        ui.menu_item("Delete").click();
+        assert!(rows.get_untracked().is_empty());
+    }
 }
 
 /// crates/sagui/docs/popups.md
@@ -821,5 +853,371 @@ mod desktop {
         let identity = app.config().identity.as_ref().unwrap();
         assert_eq!(identity.app_id.as_deref(), Some("dev.example.notes"));
         assert!(identity.extension.is_some());
+    }
+}
+
+/// crates/sagui/docs/controls.md
+mod controls {
+    use sagui::prelude::*;
+
+    fn note(title: RwSignal<String>, pinned: RwSignal<bool>) -> impl View {
+        context_menu(
+            button(move || title.get()),
+            vec![
+                MenuItem::checkable("Pinned", pinned),
+                MenuItem::separator(),
+                MenuItem::action("Delete", move |_| title.set("Deleted".into())).danger(),
+            ],
+        )
+    }
+
+    fn bar(saved: RwSignal<bool>) -> impl View {
+        menu_bar(vec![
+            (
+                "File",
+                vec![MenuItem::action("Save", move |_| saved.set(true))],
+            ),
+            ("Help", vec![MenuItem::disabled("About")]),
+        ])
+    }
+
+    fn export(format: RwSignal<&'static str>) -> impl View {
+        let choose = move |name: &'static str| MenuItem::action(name, move |_| format.set(name));
+        row![
+            split_button("Export", move |_| format.set("PDF"), vec![choose("CSV")]),
+            drop_down_button("Export as", vec![choose("HTML"), choose("Text")]),
+        ]
+        .gap(8)
+    }
+
+    fn advanced(open: RwSignal<bool>, proxy: RwSignal<String>) -> impl View {
+        expander("Advanced", open, text_input(proxy).label("Proxy"))
+    }
+
+    fn address(city: RwSignal<String>, street: RwSignal<String>) -> impl View {
+        group_box(
+            "Address",
+            col![
+                text_input(street).label("Street"),
+                text_input(city).label("City"),
+            ]
+            .gap(8),
+        )
+    }
+
+    fn tools(count: RwSignal<u32>) -> impl View {
+        tool_bar((
+            button("New").on_click(move || count.update(|n| *n += 1)),
+            button("Reset").on_click(move || count.set(0)),
+        ))
+    }
+
+    fn ink(color: RwSignal<Color>) -> impl View {
+        color_picker(color)
+            .label("Ink")
+            .alpha()
+            .swatches([Color::rgb(236, 72, 153), Color::rgb(15, 23, 42)])
+    }
+
+    fn meter(level: RwSignal<f64>) -> impl View {
+        custom_paint(120.0, 8.0, move |cx, bounds| {
+            let theme = cx.theme();
+            cx.fill_rect(bounds, theme.colors.hairline);
+            let filled = bounds.width() * level.get().clamp(0.0, 1.0);
+            let bar = Rect::new(bounds.x0, bounds.y0, bounds.x0 + filled, bounds.y1);
+            cx.fill_rect(bar, theme.colors.accent);
+        })
+        .accessible_label("Disk usage")
+    }
+
+    fn swatch() -> impl View {
+        let pixels = [220, 40, 40, 255].repeat(16 * 16);
+        image_view(ImageData::from_rgba(16, 16, pixels))
+            .size(64.0, 64.0)
+            .fit(ImageFit::Cover)
+            .accessible_label("Red square")
+    }
+
+    #[test]
+    fn the_controls_build() {
+        let text = signal(String::new());
+        let off = signal(false);
+        let view = col![
+            note(signal(String::from("Note")), off),
+            bar(off),
+            export(signal("PDF")),
+            advanced(off, text),
+            address(text, text),
+            tools(signal(0)),
+            ink(signal(Color::rgb(236, 72, 153))),
+            meter(signal(0.5)),
+            swatch(),
+        ];
+        let ui = sagui::headless::TestApp::new(scroll(view));
+        ui.assert_accessible();
+    }
+
+    #[test]
+    fn a_note_has_a_menu() {
+        let title = signal(String::from("Call Ada"));
+        let pinned = signal(false);
+        let mut ui = sagui::headless::TestApp::new(col![note(title, pinned)]);
+        let at = ui.button("Call Ada").bounds().center();
+        ui.right_click_at(at);
+        ui.menu_item("Delete").click();
+        assert_eq!(title.get(), "Deleted");
+        ui.button("Deleted").click();
+        ui.press_key(Key::F(10), sagui::core::event::Modifiers::SHIFT);
+        ui.menu_item("Delete").expect_visible();
+    }
+}
+
+/// crates/sagui/docs/custom-widgets.md
+mod own_widget {
+    use sagui::core::accesskit::{Action, ActionData, ActionRequest, Node, Role};
+    use sagui::widget_prelude::*;
+
+    const DOT: f64 = 24.0;
+
+    struct Rating(RwSignal<u8>);
+
+    impl View for Rating {
+        fn build(self, tree: &mut UiTree) -> NodeId {
+            tree.insert_widget(self, Default::default())
+        }
+    }
+
+    impl Widget for Rating {
+        fn initial_flags(&self) -> NodeFlags {
+            NodeFlags::FOCUSABLE
+        }
+
+        fn measure(
+            &mut self,
+            _: &mut TreeLayoutCx<'_>,
+            _: &[NodeId],
+            limits: BoxConstraints,
+        ) -> Size {
+            limits.constrain(Size::new(DOT * 5.0, DOT))
+        }
+
+        fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
+            let theme = cx.theme();
+            let value = self.0.get();
+            for i in 0..5 {
+                let center = Point::new(bounds.x0 + DOT * (f64::from(i) + 0.5), bounds.center().y);
+                let color = if i < value {
+                    theme.colors.accent
+                } else {
+                    theme.colors.hairline
+                };
+                cx.fill_circle(center, DOT * 0.35, color);
+            }
+            if state.contains(NodeFlags::FOCUS_VISIBLE) {
+                let ring = RoundedRect::from_rect(bounds.inflate(2.0, 2.0), 4.0);
+                cx.stroke_rounded_rect(ring, theme.colors.focus_ring, 2.0);
+            }
+        }
+
+        fn event(
+            &mut self,
+            _: &mut Cx<'_>,
+            event: &Event,
+            bounds: Rect,
+            state: NodeFlags,
+        ) -> Propagation {
+            if state.contains(NodeFlags::DISABLED) {
+                return Propagation::Continue;
+            }
+            let value = self.0.get_untracked();
+            let next = match event {
+                Event::PointerUp { pos, .. } if bounds.contains(*pos) => {
+                    ((pos.x - bounds.x0) / DOT) as u8 + 1
+                }
+                Event::KeyDown {
+                    key: Key::Right, ..
+                } => value + 1,
+                Event::KeyDown { key: Key::Left, .. } => value.saturating_sub(1),
+                _ => return Propagation::Continue,
+            };
+            self.0.set(next.min(5));
+            Propagation::Stop
+        }
+
+        fn accessibility(&self, _: Rect, _: NodeFlags) -> Option<Node> {
+            let mut node = Node::new(Role::Slider);
+            node.set_numeric_value(f64::from(self.0.get_untracked()));
+            node.set_min_numeric_value(0.0);
+            node.set_max_numeric_value(5.0);
+            node.add_action(Action::SetValue);
+            Some(node)
+        }
+
+        fn on_accessibility_action(
+            &mut self,
+            _: &mut Cx<'_>,
+            request: &ActionRequest,
+            _: Rect,
+            state: NodeFlags,
+        ) {
+            if let (false, Some(ActionData::NumericValue(value))) =
+                (state.contains(NodeFlags::DISABLED), &request.data)
+            {
+                self.0.set(value.clamp(0.0, 5.0) as u8);
+            }
+        }
+    }
+
+    #[test]
+    fn keys_and_clicks_set_the_rating() {
+        let stars = signal(0);
+        let mut ui = sagui::headless::TestApp::new(col![Rating(stars).accessible_label("Rating")]);
+        let mut rating = ui.by_role(sagui::headless::Role::Slider).name("Rating");
+        let bounds = rating.bounds();
+        rating.click();
+        assert_eq!(stars.get(), 3);
+        ui.press_key(Key::Right, Default::default());
+        assert_eq!(stars.get(), 4);
+        ui.click_at(Point::new(bounds.x0 + 1.0, bounds.center().y));
+        assert_eq!(stars.get(), 1);
+        ui.expect_no_overflow();
+        ui.assert_accessible();
+    }
+}
+
+/// crates/sagui/docs/navigation-and-feedback.md
+mod tabs {
+    use sagui::prelude::*;
+
+    fn files(open: RwSignal<Vec<u32>>, current: RwSignal<Option<u32>>) -> impl View {
+        keyed_tabs(
+            open,
+            current,
+            |id| *id,
+            |id| format!("File {id}"),
+            |id| text(format!("Contents of file {id}")),
+        )
+        .on_close(move |index| {
+            open.update(|files| {
+                files.remove(index);
+            })
+        })
+    }
+
+    #[test]
+    fn a_tab_closes() {
+        let open = signal(vec![1, 2]);
+        let mut ui = sagui::headless::TestApp::new(files(open, signal(Some(1))));
+        ui.tab("File 1").click();
+        ui.press_key(Key::Delete, Default::default());
+        assert_eq!(open.get(), [2]);
+        ui.expect_text("Contents of file 2");
+    }
+}
+
+/// crates/sagui/docs/localization.md
+mod catalog {
+    use sagui::localization::Message;
+
+    fn untranslated(mine: &[(Message, &str)]) -> Vec<Message> {
+        Message::ALL
+            .into_iter()
+            .filter(|key| !mine.iter().any(|(listed, _)| listed == key))
+            .collect()
+    }
+
+    #[test]
+    fn every_key_left_out_is_listed() {
+        let missing = untranslated(&[(Message::Required, "Obrigatorio")]);
+        assert_eq!(missing.len(), Message::ALL.len() - 1);
+    }
+}
+
+/// README.md. Its programs open windows, so they are only compiled.
+#[cfg(all(feature = "native", feature = "locale-pt-br"))]
+#[allow(dead_code)]
+mod readme {
+    use sagui::prelude::*;
+
+    fn counter() -> impl View {
+        let count = signal(0);
+        col![
+            text(move || format!("Count: {}", count.get())).heading(),
+            row![
+                button("Increment")
+                    .primary()
+                    .on_click(move || count.update(|n| *n += 1)),
+                button("Reset").on_click(move || count.set(0)),
+            ]
+            .gap(8),
+        ]
+        .gap(12)
+        .padding(20)
+    }
+
+    fn main() {
+        App::new().title("Counter").size(360, 160).run(counter);
+    }
+
+    #[test]
+    fn increments() {
+        let mut ui = sagui::headless::TestApp::builder()
+            .size(360, 160)
+            .scale(1.25)
+            .mount(counter);
+        ui.button("Increment").click();
+        ui.expect_text("Count: 1");
+        ui.expect_no_overflow();
+    }
+
+    mod languages {
+        use sagui::{localization::packs, prelude::*};
+
+        fn main() {
+            let locale = RwSignal::new(packs::english());
+            App::new().localization_signal(locale).run(move || {
+                vstack((
+                    hstack((
+                        button("English").on_click(move || locale.set(packs::english())),
+                        button("Português")
+                            .on_click(move || locale.set(packs::brazilian_portuguese())),
+                    )),
+                    date_picker(RwSignal::new(SimpleDate::new(2026, 12, 31))),
+                ))
+            });
+        }
+    }
+}
+
+/// The Rust in these files is copied above, so that it compiles. A change to one
+/// of the two without the other fails here. Spaces and line breaks do not count.
+#[test]
+fn the_snippets_are_the_ones_compiled() {
+    let squeeze = |s: &str| {
+        let s = s.split_whitespace().collect::<String>();
+        // rustfmt adds a comma where it breaks a list.
+        s.replace(",)", ")").replace(",]", "]").replace(",}", "}")
+    };
+    let here = squeeze(include_str!("guides.rs"));
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for file in [
+        "../../README.md",
+        "docs/controls.md",
+        "docs/custom-widgets.md",
+    ] {
+        // The README is outside the package.
+        let Ok(text) = std::fs::read_to_string(root.join(file)) else {
+            continue;
+        };
+        let mut rest = text.replace('\r', "");
+        while let Some(start) = rest.find("```rust\n") {
+            let code = rest.split_off(start + 8);
+            let (code, after) = code.split_once("```").expect("a closed block");
+            assert!(
+                here.contains(&squeeze(code)),
+                "{file}: not in tests/guides.rs:\n{code}"
+            );
+            rest = after.to_owned();
+        }
     }
 }
