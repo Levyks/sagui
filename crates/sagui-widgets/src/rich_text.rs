@@ -1075,7 +1075,9 @@ impl Widget for MarkupTextBlockWidget {
                     .filter(|(run, ..)| *run == link.run)
                     .map(|&(.., rect)| rect)
             };
-            link.area = pieces().reduce(|a, b| a.union(b)).unwrap_or(Rect::ZERO);
+            // The node is on the first piece, so that a click at its middle, such
+            // as some screen readers send, lands on the words.
+            link.area = pieces().next().unwrap_or(Rect::ZERO);
             let origin = link.area.origin().to_vec2();
             *link.place.pieces.borrow_mut() = pieces().map(|piece| piece - origin).collect();
             cx.measure_child(child, BoxConstraints::tight(link.area.size()));

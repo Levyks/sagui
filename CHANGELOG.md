@@ -64,6 +64,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - A link of a `markup_text_block` is a Tab stop and a link to screen readers, with a focus ring, Enter and the screen reader's click. It is followed when the mouse is released over it, not when pressed. The block's text is read, which it was not before.
 - A `selectable` text block can be copied from the keyboard with Ctrl+C and by a screen reader's Copy action.
 - `radio_button` has `on_change` and `on_change_with`.
+- `calendar` and the splitters have `on_change` and `on_change_with`: the day the user chooses, and the size of the first pane when a drag ends or a key or screen reader moves the divider.
 - Check boxes, switches and radio buttons with a label are as tall as buttons and inputs, so they line up and are easier to hit. Row highlights stop before the scroll bar.
 - Pressing empty space or plain text takes the focus from a field, as in a browser. Tab goes on from there.
 - Outside a form, "required" shows only after the field was visited or changed.
