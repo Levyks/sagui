@@ -202,6 +202,8 @@ pub struct WindowInfo {
     pub focused: bool,
     #[serde(default)]
     pub maximized: bool,
+    #[serde(default)]
+    pub minimized: bool,
     pub renderer: String,
 }
 
@@ -385,8 +387,20 @@ pub const PAGE_KEY: &str = "sagui-inspect=";
 /// The id of the last line of a tree that is not whole.
 pub const MORE: &str = "#more";
 
+static ELSEWHERE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Keeps the cards of this process in another folder, so that what a test starts is not in
+/// the list of a developer who works at the same time.
+#[doc(hidden)]
+pub fn keep_cards_in(dir: std::path::PathBuf) {
+    let _ = ELSEWHERE.set(dir);
+}
+
 /// Where the cards are.
 pub fn cards_dir() -> std::path::PathBuf {
+    if let Some(dir) = ELSEWHERE.get() {
+        return dir.clone();
+    }
     let base = if cfg!(windows) {
         std::env::var_os("LOCALAPPDATA")
     } else {

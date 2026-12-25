@@ -1,6 +1,7 @@
 //! What the command line, the MCP server and the window all do with an application.
 
 use sagui_inspect::client::{Client, apps};
+use sagui_inspect::limits::clean;
 use sagui_inspect::protocol::{
     Action, Card, Item, MORE, Op, Performance, Picture, Problem, Reply, Status,
 };
@@ -122,17 +123,21 @@ impl Session {
     }
 
     pub fn picture(&mut self, target: Option<String>, mark: bool) -> Result<Picture, String> {
+        let picture = self.shot(target, mark)?;
+        // It goes on to others, who may trust it more than it deserves.
+        whole(&picture.bytes()?)?;
+        Ok(picture)
+    }
+
+    /// A picture that nobody has checked yet.
+    fn shot(&mut self, target: Option<String>, mark: bool) -> Result<Picture, String> {
         let shot = Op::Shot {
             target,
             mark,
             still: self.look,
         };
         match self.ask(shot)? {
-            Reply::Picture(p) => {
-                // It goes on to others, who may trust it more than it deserves.
-                header(&p.bytes()?)?;
-                Ok(p)
-            }
+            Reply::Picture(p) => Ok(p),
             other => odd(other),
         }
     }
@@ -159,11 +164,14 @@ impl Session {
 
     pub fn wait(&mut self, text: &str, gone: bool, seconds: f64) -> Result<(), String> {
         let until = Instant::now() + Duration::from_secs_f64(seconds);
+        // What the application says has been cleaned as well.
+        let mut wanted = text.to_owned();
+        clean(&mut wanted, usize::MAX);
         loop {
             let items = self.tree(None, false)?;
             let there = items
                 .iter()
-                .any(|i| i.id != MORE && i.line().contains(text));
+                .any(|i| i.id != MORE && i.line().contains(&wanted));
             let whole = items.last().is_none_or(|i| i.id != MORE);
             // What is left out may still be there.
             if there != gone && (there || whole) {
@@ -272,6 +280,8 @@ pub fn sheet(
     let large = large.unwrap_or((now.width * 1.4, now.height * 1.2));
     let mut shots: Vec<Vec<(usize, usize, Vec<u8>)>> = Vec::new();
     let mut sizes: Vec<String> = Vec::new();
+    // For all pictures together, before there is memory for the next one.
+    let mut room = SHEET;
     let made = (|| {
         for (width, height) in [small, (now.width, now.height), large] {
             let got = session.resize(width, height)?;
@@ -287,7 +297,7 @@ pub fn sheet(
                     keep: false,
                 })?;
                 std::thread::sleep(Duration::from_millis(80));
-                row.push(decode(&session.picture(None, false)?.bytes()?)?);
+                row.push(decode(&session.shot(None, false)?.bytes()?, &mut room)?);
             }
             shots.push(row);
         }
@@ -315,7 +325,7 @@ pub fn sheet(
         .map(|r| r.iter().map(|s| s.1).max().unwrap_or(0) + gap)
         .sum::<usize>()
         + gap;
-    if width.saturating_mul(height) > 100_000_000 {
+    if width.saturating_mul(height) > 2 * SHEET {
         return Err("The pictures are too large for one sheet.".into());
     }
     let mut data = vec![0x88u8; width * height * 4];
@@ -342,11 +352,17 @@ pub fn sheet(
     if sizes.len() == 1 {
         says += ". The window does not take another size";
     }
+    if now.minimized {
+        says += ". The window was minimized, and is open now";
+    }
     Ok((out, says))
 }
 
 /// The most pixels of a picture each way.
 const SIDE: u32 = 8000;
+
+/// The most pixels of all pictures on one sheet together, which take 200 MB.
+const SHEET: usize = 50_000_000;
 
 /// Reads the beginning of a picture and refuses what an application of ours does not send,
 /// before there is any memory for the rest.
@@ -370,9 +386,27 @@ fn header(bytes: &[u8]) -> Result<png::Reader<std::io::Cursor<&[u8]>>, String> {
     Ok(reader)
 }
 
-fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
+/// Whether all of a picture is there. Reads it row by row, with memory for one.
+fn whole(bytes: &[u8]) -> Result<(), String> {
+    let mut reader = header(bytes)?;
+    let height = reader.info().height;
+    let mut rows = 0;
+    while reader.next_row().map_err(|e| e.to_string())?.is_some() {
+        rows += 1;
+    }
+    if rows != height {
+        return Err("The picture is broken.".into());
+    }
+    reader.finish().map_err(|e| e.to_string())
+}
+
+/// `room` is how many pixels there may still be, and is less afterwards.
+fn decode(bytes: &[u8], room: &mut usize) -> Result<(usize, usize, Vec<u8>), String> {
     let mut reader = header(bytes)?;
     let (width, height) = (reader.info().width as usize, reader.info().height as usize);
+    *room = room
+        .checked_sub(width * height)
+        .ok_or("The pictures are too large for one sheet.")?;
     let mut data = vec![0; width * height * 4];
     if reader.output_buffer_size() != Some(data.len()) {
         return Err("The picture is broken.".into());
@@ -412,17 +446,39 @@ mod tests {
         png
     }
 
+    fn decoded(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
+        decode(bytes, &mut SHEET.clone())
+    }
+
     #[test]
     fn a_picture_is_checked_before_there_is_memory_for_it() {
         let good = png(2, 3, png::ColorType::Rgba, &[7; 24]);
-        assert_eq!(decode(&good).unwrap(), (2, 3, vec![7; 24]));
-        assert!(decode(&claims(good.clone(), 2, 3)).is_ok());
+        assert_eq!(decoded(&good).unwrap(), (2, 3, vec![7; 24]));
+        assert!(decoded(&claims(good.clone(), 2, 3)).is_ok());
         let huge = claims(good.clone(), 1_000_000, 1_000_000);
-        let said = decode(&huge).unwrap_err();
+        let said = decoded(&huge).unwrap_err();
         assert!(said.contains("the most"), "{said}");
-        assert!(decode(&png(4, 4, png::ColorType::Grayscale, &[1; 16])).is_err());
-        assert!(decode(&good[..good.len() / 2]).is_err());
-        assert!(decode(&claims(good.clone(), 2, 7000)).is_err());
-        assert!(decode(b"GIF89a").is_err());
+        assert!(decoded(&png(4, 4, png::ColorType::Grayscale, &[1; 16])).is_err());
+        assert!(decoded(&good[..good.len() / 2]).is_err());
+        assert!(decoded(&claims(good.clone(), 2, 7000)).is_err());
+        assert!(decoded(b"GIF89a").is_err());
+        // What goes on to others is there to the last row and the end.
+        let large = png(64, 64, png::ColorType::Rgba, &[9; 64 * 64 * 4]);
+        assert!(whole(&good).is_ok() && whole(&large).is_ok());
+        for cut in [12, 13, 20, large.len() / 2] {
+            assert!(whole(&large[..large.len() - cut]).is_err(), "{cut}");
+        }
+        assert!(whole(&claims(good.clone(), 2, 7000)).is_err());
+    }
+
+    #[test]
+    fn a_sheet_has_room_for_so_many_pixels() {
+        let picture = png(10, 10, png::ColorType::Rgba, &[7; 400]);
+        let mut room = 250;
+        assert!(decode(&picture, &mut room).is_ok());
+        assert!(decode(&picture, &mut room).is_ok());
+        assert_eq!(room, 50);
+        let said = decode(&picture, &mut room).unwrap_err();
+        assert!(said.contains("too large"), "{said}");
     }
 }
