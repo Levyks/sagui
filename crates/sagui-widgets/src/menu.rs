@@ -7,7 +7,9 @@ use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::{Localization, Message};
-use sagui_core::reactive::{self, IntoReactive, Memo, ReactiveProp, ReadSignal, RwSignal};
+use sagui_core::reactive::{
+    self, Bind, Binding, IntoReactive, Memo, ReactiveProp, ReadSignal, RwSignal,
+};
 use sagui_core::render::{Icon, PaintCx};
 use sagui_core::style::Theme;
 use sagui_core::timer::{Debounced, debounce};
@@ -193,7 +195,7 @@ pub enum MenuItem {
         shortcut: Option<TextSource>,
         /// Drawn before the label, if any.
         icon: Option<ItemIcon>,
-        checked: Option<RwSignal<bool>>,
+        checked: Option<Binding<bool>>,
         enabled: BoolSource,
         /// Drawn in the danger colour: the item destroys something.
         danger: bool,
@@ -242,7 +244,10 @@ impl MenuItem {
         }
     }
 
-    pub fn checkable(label: impl IntoTextSource, checked: RwSignal<bool>) -> Self {
+    /// An item with a check mark, which a click turns on and off.
+    pub fn checkable(label: impl IntoTextSource, checked: impl Bind<bool>) -> Self {
+        let checked = checked.bind();
+        let toggled = checked.clone();
         Self::Action {
             label: label.into_text_source(),
             shortcut: None,
@@ -250,8 +255,18 @@ impl MenuItem {
             checked: Some(checked),
             enabled: BoolSource::Static(true),
             danger: false,
-            on_click: Rc::new(move |_| checked.update(|v| *v = !*v)),
+            on_click: Rc::new(move |_| toggled.update(|v| *v = !*v)),
         }
+    }
+
+    /// Shows a check mark on an action while `checked` is true. A click runs the
+    /// item's own action, which may change it. See also
+    /// [`checkable`](Self::checkable). A submenu and a separator have no mark.
+    pub fn checked(mut self, checked: impl Bind<bool>) -> Self {
+        if let Self::Action { checked: c, .. } = &mut self {
+            *c = Some(checked.bind());
+        }
+        self
     }
 
     pub fn shortcut(mut self, shortcut: impl IntoTextSource) -> Self {
@@ -1198,7 +1213,8 @@ impl Widget for PopupMenuWidget {
                             label,
                             icon: icon.as_ref(),
                             shortcut: shortcut.as_ref(),
-                            checked: checked.is_some_and(|c| c.get()) || self.is_current(i),
+                            checked: checked.as_ref().is_some_and(Binding::get)
+                                || self.is_current(i),
                             enabled: enabled.eval(),
                             danger: *danger,
                             active,

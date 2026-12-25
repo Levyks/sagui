@@ -146,7 +146,7 @@ use sagui_core::event::{ClickTracker, Event, Key, Modifiers, MouseButton};
 use sagui_core::geometry::{Point, Rect, Size};
 use sagui_core::platform::Identity;
 use sagui_core::platform::{AppConfig, PlatformHost, RootBuilder, TrayIconConfig, UiDispatcher};
-use sagui_core::reactive::{ReadSignal, RwSignal};
+use sagui_core::reactive::{Binding, ReadSignal};
 use sagui_core::render::RenderList;
 use sagui_core::style::WindowBackdrop;
 use sagui_core::touch::TouchGesture;
@@ -404,7 +404,7 @@ pub(crate) struct WinitAppHandler {
     fullscreen: bool,
     always_on_top: bool,
     on_closing: Option<Box<dyn FnMut() -> bool>>,
-    maximized_signal: Option<RwSignal<bool>>,
+    maximized_signal: Option<Binding<bool>>,
     build_root: Option<RootBuilder>,
     initialized: bool,
     pending_tray: Option<TrayIconConfig>,
@@ -1967,7 +1967,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 }
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                if let (Some(sig), Some(w)) = (self.maximized_signal, &self.window) {
+                if let (Some(sig), Some(w)) = (&self.maximized_signal, &self.window) {
                     let is_max = w.is_maximized();
                     if sig.get() != is_max {
                         sig.set(is_max);
@@ -2214,7 +2214,7 @@ impl WinitAppHandler {
         if drain_window_commands(
             &mut self.tree,
             self.window.as_deref(),
-            self.maximized_signal,
+            self.maximized_signal.as_ref(),
         ) && self.on_closing.as_mut().is_none_or(|cb| cb())
         {
             event_loop.exit();
@@ -2227,7 +2227,7 @@ impl WinitAppHandler {
 fn drain_window_commands(
     tree: &mut UiTree,
     window: Option<&Window>,
-    maximized: Option<RwSignal<bool>>,
+    maximized: Option<&Binding<bool>>,
 ) -> bool {
     let mut close = tree.close_requested();
     tree.cancel_close_request();

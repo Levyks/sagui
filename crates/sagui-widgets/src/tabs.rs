@@ -185,7 +185,10 @@ pub struct TabControl<K = String> {
 
 /// Creates a `TabControl` bound to a reactive `selected` tab index.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn tab_control(selected: RwSignal<usize>, tabs: impl IntoReactive<Vec<TabItem>>) -> TabControl {
+pub fn tab_control(
+    selected: impl Bind<usize>,
+    tabs: impl IntoReactive<Vec<TabItem>>,
+) -> TabControl {
     TabControl {
         to_key: std::rc::Rc::new(|key| Some(key.to_owned())),
         report: None,
@@ -211,7 +214,7 @@ pub fn tab_control(selected: RwSignal<usize>, tabs: impl IntoReactive<Vec<TabIte
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub fn keyed_tabs<T: 'static, K: Clone + Eq + std::hash::Hash + 'static, V: View + 'static>(
     items: RwSignal<Vec<T>>,
-    selected: RwSignal<Option<K>>,
+    selected: impl Bind<Option<K>>,
     key: impl Fn(&T) -> K + 'static,
     title: impl Fn(&T) -> String + 'static,
     page: impl Fn(K) -> V + 'static,
@@ -222,9 +225,11 @@ pub fn keyed_tabs<T: 'static, K: Clone + Eq + std::hash::Hash + 'static, V: View
     let write = key.clone();
     let write_key = key.clone();
     let page = Rc::new(page);
+    let selected = selected.bind();
+    let chosen = selected.clone();
     let selected = Binding::new(
         move || {
-            selected.with(|sel| {
+            chosen.with(|sel| {
                 items.with(|rows| {
                     rows.iter()
                         .position(|r| Some(&read(r)) == sel.as_ref())

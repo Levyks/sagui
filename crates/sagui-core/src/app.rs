@@ -3,8 +3,8 @@
 use crate::color::Color;
 use crate::geometry::Size;
 use crate::platform::{AppConfig, PlatformHost, TrayIconConfig, UiDispatcher};
-use crate::reactive::IntoReactive;
 use crate::reactive::RwSignal;
+use crate::reactive::{Bind, IntoReactive};
 use crate::style::{IntoThemeSource, ThemeMode, WindowBackdrop};
 use crate::tree::View;
 
@@ -55,8 +55,8 @@ impl App {
 
     /// Binds a reactive signal that stays in sync with the window's maximized state
     /// (useful for flipping a custom Maximize/Restore button icon).
-    pub fn maximized_signal(mut self, signal: RwSignal<bool>) -> Self {
-        self.config.maximized_signal = Some(signal);
+    pub fn maximized_signal(mut self, signal: impl Bind<bool>) -> Self {
+        self.config.maximized_signal = Some(signal.bind());
         self
     }
 

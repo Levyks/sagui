@@ -1,7 +1,7 @@
 use crate::color::Color;
 use crate::geometry::Size;
 use crate::id::NodeId;
-use crate::reactive::RwSignal;
+use crate::reactive::{Binding, RwSignal};
 use crate::style::{Theme, ThemeMode, ThemeSource};
 use crate::tree::UiTree;
 use std::rc::Rc;
@@ -508,7 +508,7 @@ pub struct AppConfig {
     pub reduced_motion: Option<bool>,
     pub localization: Option<crate::localization::Localization>,
     pub localization_signal: Option<crate::reactive::ReadSignal<crate::localization::Localization>>,
-    pub maximized_signal: Option<RwSignal<bool>>,
+    pub maximized_signal: Option<Binding<bool>>,
     pub tray: Option<TrayIconConfig>,
     /// Optional default OS font family name (e.g. `"Inter"`, `"Consolas"`).
     pub font_family: Option<String>,
