@@ -19,7 +19,7 @@ fn theme_parts_are_changed_on_a_clone() {
     colors.accent = Color::rgb(1, 2, 3);
     let mut metrics: Metrics = theme.metrics;
     metrics.icon_size += 1.0;
-    let mut typography: Typography = theme.typography.clone();
+    let mut typography: Typography = theme.typography;
     typography.body.size += 1.0;
     assert_ne!(colors, theme.colors);
     assert_ne!(metrics, theme.metrics);
