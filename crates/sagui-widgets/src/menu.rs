@@ -72,12 +72,15 @@ impl<F: Fn() -> bool + 'static> IntoBoolSource for F {
 /// a short text such as an emoji or a letter.
 #[derive(Clone)]
 pub enum ItemIcon {
+    /// A vector icon, drawn in the colour of the text.
     Vector(Icon),
+    /// A short text, such as an emoji or a letter.
     Text(TextSource),
 }
 
 /// What `icon(..)` accepts on menu items, tabs and navigation entries.
 pub trait IntoItemIcon {
+    /// Turns the value into the icon of an item.
     fn into_item_icon(self) -> ItemIcon;
 }
 
@@ -188,6 +191,7 @@ pub enum MenuItem {
     Action {
         label: TextSource,
         shortcut: Option<TextSource>,
+        /// Drawn before the label, if any.
         icon: Option<ItemIcon>,
         checked: Option<RwSignal<bool>>,
         enabled: BoolSource,
@@ -197,6 +201,7 @@ pub enum MenuItem {
     },
     Submenu {
         label: TextSource,
+        /// Drawn before the label, if any.
         icon: Option<ItemIcon>,
         enabled: BoolSource,
         items: Vec<MenuItem>,

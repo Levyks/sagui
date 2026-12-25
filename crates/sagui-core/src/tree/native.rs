@@ -90,7 +90,9 @@ pub trait NativeContent: 'static {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum NativeStatus {
+    /// The system view is still being made or is loading its content.
     Loading,
+    /// The system view shows its content.
     Ready,
     Failed,
 }

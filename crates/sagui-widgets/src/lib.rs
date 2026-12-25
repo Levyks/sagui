@@ -230,6 +230,7 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::hug_width(()));
             self
         }
+        /// Lets the view be dragged, carrying what `payload` returns when the drag starts.
         pub fn draggable<Payload: 'static>(
             mut self,
             payload: impl Fn() -> Payload + 'static,
@@ -238,11 +239,13 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::draggable((), payload));
             self
         }
+        /// Which effects, such as copying or moving, a drag of this view offers.
         pub fn drag_effects(mut self, effects: sagui_core::event::DragDropEffects) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::drag_effects((), effects));
             self
         }
+        /// What follows the pointer while this view is dragged.
         pub fn drag_preview<Preview: sagui_core::tree::View + 'static>(
             mut self,
             view: impl Fn() -> Preview + 'static,
@@ -251,6 +254,7 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::drag_preview((), view));
             self
         }
+        /// Called when a drag of this view ends, with what the target did or `None`.
         pub fn on_drag_end(
             mut self,
             f: impl FnMut(Option<sagui_core::event::DragDropEffects>) + 'static,
@@ -259,6 +263,7 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::on_drag_end((), f));
             self
         }
+        /// Takes values of type `Payload` dropped on this view.
         pub fn on_drop<Payload: 'static>(
             mut self,
             f: impl FnMut(Payload, sagui_core::event::DropInfo) + 'static,
@@ -267,6 +272,7 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::on_drop((), f));
             self
         }
+        /// Refuses the dropped values for which `f` says `false`.
         pub fn accept_drop<Payload: 'static>(
             mut self,
             f: impl Fn(&Payload) -> bool + 'static,
@@ -275,16 +281,19 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::accept_drop((), f));
             self
         }
+        /// Which effects a drop on this view may have.
         pub fn drop_effects(mut self, effects: sagui_core::event::DragDropEffects) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::drop_effects((), effects));
             self
         }
+        /// Called with `true` when a drag this view would take is over it, and `false` when not.
         pub fn on_drag_over(mut self, f: impl FnMut(bool) + 'static) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::on_drag_over((), f));
             self
         }
+        /// Whether the view is outlined while a drag it would take is over it.
         pub fn drop_highlight(mut self, highlight: bool) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::drop_highlight((), highlight));

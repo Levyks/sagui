@@ -28,8 +28,11 @@ pub enum ButtonVariant {
 }
 #[derive(Clone, Copy, Debug)]
 pub struct ButtonStyle {
+    /// The fill behind the label.
     pub background: Color,
+    /// The colour of the label and icon.
     pub foreground: Color,
+    /// The colour of the outline, or `None` for no outline.
     pub border: Option<Color>,
     pub radius: f64,
 }

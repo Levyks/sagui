@@ -74,6 +74,17 @@ macro_rules! date_methods {
 }
 pub(crate) use date_methods;
 
+/// A date field with a calendar popup. Made by [`date_picker`].
+///
+/// ```
+/// use sagui_core::reactive::signal;
+/// use sagui_widgets::{SimpleDate, date_picker};
+///
+/// let due = signal(SimpleDate::new(2026, 12, 24));
+/// let field = date_picker(due)
+///     .label("Due date")
+///     .min(SimpleDate::new(2026, 1, 1));
+/// ```
 pub struct DatePicker<T: DateValue = SimpleDate> {
     modifiers: sagui_core::tree::Modifiers,
     options: crate::form::InputOptions<T>,

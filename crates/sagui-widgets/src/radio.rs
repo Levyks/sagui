@@ -332,6 +332,7 @@ impl<T: PartialEq + Clone + 'static> Widget for RadioButtonWidget<T> {
 /// `Vec`, array or iterator, or a signal, memo or closure giving a `Vec`, which
 /// keeps the choices up to date. `M` only tells these apart and is inferred.
 pub trait IntoOptions<T: 'static, M> {
+    /// Turns the value into the choices, which follow it if it is reactive.
     fn into_options(self) -> ReactiveProp<Vec<T>>;
 }
 
@@ -421,6 +422,7 @@ macro_rules! choice_methods {
             self.choices.options.hint = Some(text.into_text_source());
             self
         }
+        /// Adds a rule for the value chosen; the message of an error is shown under the control.
         pub fn validate<E: Into<sagui_core::reactive::ValidationError>>(
             mut self,
             f: impl Fn(&T) -> Result<(), E> + 'static,

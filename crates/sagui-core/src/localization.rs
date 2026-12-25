@@ -132,18 +132,27 @@ pub enum Message {
     ReorderMovedInto,
     /// Said after several are; `{count}` and `{target}`.
     ReorderMovedManyInto,
+    /// What a screen reader calls the handle of a splitter which was given no name.
     SplitterName,
+    /// Moves a row or a navigation entry up one place; an action for screen readers.
     MoveUp,
+    /// Moves a row or a navigation entry down one place.
     MoveDown,
+    /// Makes a tree node the last child of the node above it.
     MoveIntoAbove,
+    /// Moves a tree node out of its parent, to just after it.
     MoveOut,
+    /// Moves a tab or a column one place to the left.
     MoveLeft,
+    /// Moves a tab or a column one place to the right.
     MoveRight,
     /// Moves a tab to the next connected strip of tabs.
     MoveToNextTabs,
     /// Moves a tab to the previous connected strip of tabs.
     MoveToPreviousTabs,
+    /// Makes a table column wider; an action for screen readers.
     WidenColumn,
+    /// Makes a table column narrower.
     NarrowColumn,
     /// Shown where an embedded page, or another system view, failed to load.
     PageFailed,
@@ -154,6 +163,7 @@ pub enum Message {
 }
 
 impl Message {
+    /// Every message, for a locale pack or a test that has to cover them all.
     pub const ALL: [Self; 85] = [
         Self::Cut,
         Self::Copy,

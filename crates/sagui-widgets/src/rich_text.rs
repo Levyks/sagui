@@ -776,6 +776,7 @@ impl Run {
         self
     }
 
+    /// Slants the run, in the family's italic face if it has one.
     pub fn italic(mut self) -> Self {
         self.font.italic = true;
         self

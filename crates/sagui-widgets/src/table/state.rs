@@ -73,6 +73,7 @@ impl TableState {
         self.read(|s| s.sort.clone())
     }
 
+    /// Sorts by these columns, the main one first; empty restores the source's order.
     pub fn set_sort(self, sort: Vec<Sort>) {
         self.write(|s| s.sort = sort);
     }
@@ -92,6 +93,7 @@ impl TableState {
         self.read(|s| s.widths.clone())
     }
 
+    /// Sets the width of the column with this id, in DIPs.
     pub fn set_width(self, column: &str, width: f64) {
         self.write(|s| match s.widths.iter_mut().find(|(id, _)| id == column) {
             Some(entry) => entry.1 = width,
@@ -142,7 +144,10 @@ pub enum TableSelection<K> {
     /// These rows.
     Keys(HashSet<K>),
     /// Every row that matches, except these.
-    AllMatching { except: HashSet<K> },
+    AllMatching {
+        /// The rows left out.
+        except: HashSet<K>,
+    },
 }
 
 impl<K: Eq + Hash> PartialEq for TableSelection<K> {
@@ -164,6 +169,7 @@ impl<K: Eq + Hash> Default for TableSelection<K> {
 }
 
 impl<K: Eq + Hash> TableSelection<K> {
+    /// Whether the row with this key is selected.
     pub fn contains(&self, key: &K) -> bool {
         match self {
             Self::Keys(keys) => keys.contains(key),

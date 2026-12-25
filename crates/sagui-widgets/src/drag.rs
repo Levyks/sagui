@@ -7,9 +7,11 @@ use sagui_core::render::PaintCx;
 /// Where a drop at some height of a row would go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DropEdge {
+    /// Above the row.
     Before,
     /// Onto the row, such as into a tree node.
     Into,
+    /// Below the row.
     After,
 }
 

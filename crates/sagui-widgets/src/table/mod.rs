@@ -228,6 +228,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
         self.format_label(move |item| label(item).to_owned())
     }
 
+    /// The text of an item, made when needed: what typing and screen readers go by.
     pub fn format_label(mut self, label: impl Fn(&T) -> String + 'static) -> Self {
         self.label = Some(Rc::new(label));
         self
