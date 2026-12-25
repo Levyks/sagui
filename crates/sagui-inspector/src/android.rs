@@ -124,8 +124,9 @@ impl Phone {
             return Ok(card.clone());
         }
         let token = secret().map_err(|e| e.to_string())?;
-        let write =
-            format!("run-as {package} sh -c 'umask 077 && mkdir -p files && cat > {DEVICE_TOKEN}'");
+        let write = format!(
+            "run-as {package} sh -c 'umask 077 && mkdir -p no_backup && cat > {DEVICE_TOKEN}'"
+        );
         adb::run(&["-s", &self.serial, "shell", &write], Some(&token)).map_err(|e| {
             format!("{package} cannot be given a token. Is it a debuggable build? {e}")
         })?;

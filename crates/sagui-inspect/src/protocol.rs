@@ -348,8 +348,9 @@ pub const WELCOME: &str = "welcome";
 /// The name of the socket of an application on an Android device, before its process id.
 pub const DEVICE_SOCKET: &str = "sagui-inspect-";
 
-/// Where an application on Android looks for the token, in its private folder.
-pub const DEVICE_TOKEN: &str = "files/.sagui-inspect";
+/// Where an application on Android looks for the token, in its private folder. No backup
+/// takes this part of it.
+pub const DEVICE_TOKEN: &str = "no_backup/.sagui-inspect";
 
 /// What the address of a page carries after `#`, before the port, the name of a
 /// key and the key, with dots between them.

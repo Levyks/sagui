@@ -276,6 +276,7 @@ pub struct NumericUpDown<T: NumberValue = f64> {
     clamp: bool,
     grouping: bool,
     around: Adornments,
+    restyle: crate::textbox::InputRestyle,
 }
 
 /// The default width; `.width(..)` overrides it.
@@ -314,6 +315,7 @@ pub fn numeric_up_down<T: NumberValue>(value: impl Bind<T>) -> NumericUpDown<T> 
         clamp: false,
         grouping: true,
         around: Adornments::default(),
+        restyle: None,
     }
 }
 
@@ -325,6 +327,7 @@ fn scalar<S: Copy + Into<ScalarNumber> + 'static>(
 
 impl<T: NumberValue> NumericUpDown<T> {
     crate::form::input_methods!(T);
+    crate::textbox::input_style_method!(restyle);
     adornment_methods!(around);
 
     /// Marks an optional value as required, with the localized message while it is
@@ -437,6 +440,7 @@ impl<T: NumberValue> View for NumericUpDown<T> {
 
         let mut editor = SingleLineEditor::new(RwSignal::new(String::new()), 0.0, Insets::ZERO);
         editor.invalid = Some(invalid);
+        editor.restyle = self.restyle;
         editor.buf.rules.accept = Some(Rc::new(|c: char| {
             c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | ',' | ' ' | '\u{a0}' | '\u{202f}')
         }));

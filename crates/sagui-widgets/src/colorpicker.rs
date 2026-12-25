@@ -212,7 +212,7 @@ impl Widget for ColorField {
     }
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let invalid = self.invalid.get();
-        chrome::field_with(cx, bounds, state, invalid, false, |cx| {
+        chrome::field_with(cx, bounds, state, invalid, false, &None, |cx| {
             let radius = f64::from(cx.theme().input.radius);
             let fill = self.fade.fill(cx, state, radius);
             crate::button::paint_surface(cx, bounds, &fill);

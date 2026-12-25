@@ -11,6 +11,7 @@ use crate::syntax::{LineState, TokenKind};
 use crate::text_boundary::snap_to_grapheme;
 use crate::text_edit::{DragScroll, EditPolicy, Outcome, TextBuffer, TextLink, TextScroll};
 use crate::text_lines::{LineInfo, Lines, Shaper, Span};
+use crate::textbox::InputRestyle;
 use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::color::Color;
 use sagui_core::event::{Event, ImeEvent, Key, Modifiers, MouseButton, Propagation};
@@ -85,6 +86,7 @@ pub(crate) struct Area {
     pub word_wrap: Option<ReactiveProp<bool>>,
     pub read_only: Option<ReactiveProp<bool>>,
     pub link: Option<Box<dyn TextLink>>,
+    pub restyle: InputRestyle,
 }
 
 impl Area {
@@ -103,6 +105,7 @@ impl Area {
             word_wrap: None,
             read_only: None,
             link: None,
+            restyle: None,
         }
     }
 
@@ -137,6 +140,7 @@ impl Area {
             self.text,
             TextAreaWidget {
                 buf,
+                restyle: self.restyle,
                 shown: self.shown,
                 placeholder_source: self.placeholder,
                 placeholder: String::new(),
@@ -253,6 +257,7 @@ pub(crate) use area_methods;
 
 pub(crate) struct TextAreaWidget {
     buf: TextBuffer,
+    restyle: InputRestyle,
     shown: bool,
     placeholder_source: TextSource,
     placeholder: String,
@@ -382,7 +387,7 @@ impl TextAreaWidget {
 
     fn bottom_reserve(&self, bounds: Rect) -> f64 {
         if self.hbar_visible(bounds) {
-            Scrollbar::HIT_WIDTH - 2.0
+            self.hbar.breadth() - 2.0
         } else {
             0.0
         }
@@ -397,7 +402,7 @@ impl TextAreaWidget {
 
     fn vbar_track(&self, bounds: Rect) -> Rect {
         let bottom = if self.hbar_visible(bounds) {
-            Scrollbar::HIT_WIDTH
+            self.hbar.breadth()
         } else {
             0.0
         };
@@ -406,7 +411,7 @@ impl TextAreaWidget {
 
     fn hbar_track(&self, bounds: Rect) -> Rect {
         let right = if self.max_scroll_y(bounds) > 0.5 {
-            Scrollbar::HIT_WIDTH
+            self.vbar.breadth()
         } else {
             0.0
         };
@@ -1188,7 +1193,8 @@ impl Widget for TextAreaWidget {
         let gutter_w = self.gutter_w();
         let font = self.font();
         let invalid = self.invalid.get();
-        crate::chrome::field_with(cx, bounds, state, invalid, self.read_only, |cx| {
+        let (read_only, restyle) = (self.read_only, &self.restyle);
+        crate::chrome::field_with(cx, bounds, state, invalid, read_only, restyle, |cx| {
             if let Some(code) = self.code.as_deref().filter(|_| self.line_numbers) {
                 code.paint_gutter(cx, bounds, gutter_w);
             }
