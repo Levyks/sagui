@@ -85,6 +85,8 @@ impl std::fmt::Debug for NodeRef {
 pub struct NodeBindings(Option<Box<Sources>>);
 
 impl NodeBindings {
+    /// One copy: every setter of a property comes through here.
+    #[inline(never)]
     fn set(&mut self) -> &mut Sources {
         self.0.get_or_insert_default()
     }
@@ -228,32 +230,34 @@ impl NodeProps {
     /// the current read dependencies.
     pub(super) fn eval_reactive(&mut self) -> (bool, bool, bool, FxHashSet<SignalId>) {
         let ((layout_changed, paint_changed, theme_changed), deps) = reactive::track_reads(|| {
-            let none = Sources::default();
-            let binding = self.bindings.0.as_deref().unwrap_or(&none);
-            let theme_changed = binding.theme.as_ref().is_some_and(|scope| {
-                let next = scope.source.eval();
-                let changed = next.as_ref() != self.scoped_theme.as_deref();
-                if changed {
-                    self.scoped_theme = next.map(Box::new);
-                }
-                changed
-            });
-            let layout_changed = theme_changed
-                | update_bound(&binding.flex, &mut self.flex)
-                | update_bound(&self.visible_prop, &mut self.cached_visible)
-                | update_bound(&binding.margin, &mut self.margin)
-                | update_bound(&binding.h_align, &mut self.h_align)
-                | update_bound(&binding.v_align, &mut self.v_align)
-                | update_bound(&binding.width, &mut self.width)
-                | update_bound(&binding.height, &mut self.height)
-                | update_bound(&binding.min_width, &mut self.min_width)
-                | update_bound(&binding.min_height, &mut self.min_height)
-                | update_bound(&binding.max_width, &mut self.max_width)
-                | update_bound(&binding.max_height, &mut self.max_height);
-            let paint_changed = update_bound(&self.enabled_prop, &mut self.cached_enabled)
-                | update_bound(&binding.cursor, &mut self.cursor)
-                | update_bound(&binding.tooltip_text, &mut self.tooltip_text)
-                | update_bound(&binding.clip_to_bounds, &mut self.cached_clip_to_bounds);
+            let (mut layout_changed, mut theme_changed) = (false, false);
+            let mut paint_changed = update_bound(&self.enabled_prop, &mut self.cached_enabled);
+            layout_changed |= update_bound(&self.visible_prop, &mut self.cached_visible);
+            // Most nodes have nothing bound, and nothing is made up for them.
+            if let Some(binding) = self.bindings.0.as_deref() {
+                theme_changed = binding.theme.as_ref().is_some_and(|scope| {
+                    let next = scope.source.eval();
+                    let changed = next.as_ref() != self.scoped_theme.as_deref();
+                    if changed {
+                        self.scoped_theme = next.map(Box::new);
+                    }
+                    changed
+                });
+                layout_changed |= theme_changed
+                    | update_bound(&binding.flex, &mut self.flex)
+                    | update_bound(&binding.margin, &mut self.margin)
+                    | update_bound(&binding.h_align, &mut self.h_align)
+                    | update_bound(&binding.v_align, &mut self.v_align)
+                    | update_bound(&binding.width, &mut self.width)
+                    | update_bound(&binding.height, &mut self.height)
+                    | update_bound(&binding.min_width, &mut self.min_width)
+                    | update_bound(&binding.min_height, &mut self.min_height)
+                    | update_bound(&binding.max_width, &mut self.max_width)
+                    | update_bound(&binding.max_height, &mut self.max_height);
+                paint_changed |= update_bound(&binding.cursor, &mut self.cursor)
+                    | update_bound(&binding.tooltip_text, &mut self.tooltip_text)
+                    | update_bound(&binding.clip_to_bounds, &mut self.cached_clip_to_bounds);
+            }
             (layout_changed, paint_changed, theme_changed)
         });
         (layout_changed, paint_changed, theme_changed, deps)
