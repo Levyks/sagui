@@ -539,3 +539,48 @@ fn code_boxes_show_their_source() {
     let mut ui = TestApp::new(vstack((viewer(source), editor(source), read_only(source))));
     ui.by_role(Role::MultilineTextInput).expect_count(3);
 }
+
+/// The rows of the table about types that may grow, and about names.
+mod types_that_may_grow {
+    use super::*;
+    use sagui::core::localization::LocaleFormats;
+
+    #[test]
+    fn a_match_has_an_arm_for_what_comes_later() {
+        let height = match TabPlacement::Top {
+            TabPlacement::Top => 1,
+            _ => 0,
+        };
+        assert_eq!(height, 1);
+    }
+
+    #[test]
+    fn locale_formats_and_menu_items_are_made_by_their_methods() {
+        let mut formats = LocaleFormats::default();
+        formats.hour12 = false;
+        assert_eq!(formats.language_tag, "en-US");
+
+        let item = MenuItem::action("Save", |_| {}).shortcut("Ctrl+S").danger();
+        assert!(matches!(item, MenuItem::Action { danger: true, .. }));
+    }
+
+    #[test]
+    fn names_are_given_without_into() {
+        let name = String::from("City");
+        let value = signal(String::new());
+        let mut ui = TestApp::new(col![
+            field(&name, text_box(value)),
+            button("x").accessible_label(name.clone()),
+        ]);
+        ui.input("City").expect_visible();
+        ui.button("City").expect_visible();
+    }
+
+    #[test]
+    fn the_maximized_signal_is_bound() {
+        let maximized = signal(false);
+        let mut config = sagui::core::platform::AppConfig::default();
+        config.maximized_signal = Some(maximized.bind());
+        assert!(config.maximized_signal.is_some());
+    }
+}
