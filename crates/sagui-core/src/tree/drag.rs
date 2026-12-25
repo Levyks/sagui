@@ -382,6 +382,7 @@ impl Gesture for Session {
                 .focus(PopupFocus::None)
                 .dismiss(Dismiss::Manual);
             let handle = tree.show_popup(None, pos + offset, options, view);
+            tree.theme_popup_by(handle, self.source);
             let node = tree.overlays.iter().find(|o| o.handle == handle);
             (handle, node.map_or(self.source, |o| o.node))
         });

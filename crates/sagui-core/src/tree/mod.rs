@@ -1036,8 +1036,8 @@ type ScaleText = (fn(Theme, f32) -> Theme, f32);
 /// [`UiTree::mark_layout_dirty`], as handed over by what needs it.
 type Relayout = fn(&mut UiTree, NodeId);
 
-/// How scopes are told the theme around them, and their nodes.
-type OuterThemes = (fn(&mut UiTree) -> bool, Vec<NodeId>);
+/// What brings scopes and popups up to date, and the nodes of `theme_scope_with`.
+type Scopes = (fn(&mut UiTree) -> bool, Vec<NodeId>);
 
 /// Arena-backed widget tree that owns all nodes, bounds, focus, overlays, signal subscriptions, and input state.
 pub struct UiTree {
@@ -1136,9 +1136,9 @@ pub struct UiTree {
     text_scale: Option<ScaleText>,
     /// What `theme_source` last gave.
     source_theme: Theme,
-    /// The nodes of `theme_scope_with`, and what tells them the theme around
-    /// them. `None` without one, so that other applications link nothing.
-    outer_themes: Option<OuterThemes>,
+    /// `None` until a `theme_scope` of either kind is mounted, so that other
+    /// applications link nothing.
+    scopes: Option<Scopes>,
     /// The system's appearance, `None` where the host was not told, and the
     /// scope that owns it. Secondary trees share the signal.
     system_dark: RwSignal<Option<bool>>,
@@ -1331,7 +1331,7 @@ impl UiTree {
             theme_mode: None,
             text_scale: None,
             source_theme: Theme::sagui(),
-            outer_themes: None,
+            scopes: None,
             system_dark,
             system_scope: Some(std::rc::Rc::new(system_scope)),
             localization,
@@ -1766,6 +1766,9 @@ impl UiTree {
                 self.dnd = Some(driver);
             }
             let (_, _, _, deps) = node.props.eval_reactive();
+            if let Some(sync) = node.props.bindings.theme_sync() {
+                self.scopes.get_or_insert_with(|| (sync, Vec::new()));
+            }
             if node.props.enabled_prop.is_some() {
                 node.local_disabled = !node.props.cached_enabled;
             }
@@ -2217,39 +2220,69 @@ impl UiTree {
 
     /// Keeps the `theme_scope_with` of `id` told of the theme around it.
     pub(crate) fn follow_outer_theme(&mut self, id: NodeId) {
-        self.outer_themes
-            .get_or_insert((Self::tell_outer_themes, Vec::new()))
-            .1
-            .push(id);
+        if let Some((_, derived)) = &mut self.scopes {
+            derived.push(id);
+        }
     }
 
-    /// Whether some scope had an old theme around it. Its signal is written, and
-    /// the next round makes the scope's theme again, before anything is laid out.
-    fn tell_outer_themes(&mut self) -> bool {
-        let Some((tell, mut scopes)) = self.outer_themes.take() else {
+    /// The theme of the nearest scope that `id` is in.
+    fn scope_of(&self, id: NodeId) -> Option<&Theme> {
+        let mut at = Some(id);
+        while let Some(node) = at.and_then(|id| self.nodes.get(id)) {
+            if let Some(theme) = &node.props.scoped_theme {
+                return Some(theme);
+            }
+            at = node.parent;
+        }
+        None
+    }
+
+    /// Gives each popup that belongs to a widget the theme of its scope, and each
+    /// `theme_scope_with` the theme around it. Whether something was written, and
+    /// another round is due before anything is laid out.
+    pub(crate) fn sync_scopes(&mut self) -> bool {
+        let Some((sync, mut derived)) = self.scopes.take() else {
             return false;
         };
         let mut told = false;
-        scopes.retain(|&id| {
+        // Owners come before what they open, so one pass reaches every submenu.
+        for index in 0..self.overlays.len() {
+            let Some((root, from)) = self.overlays[index].looks_like() else {
+                continue;
+            };
+            // A scope of its own wins, and a popup whose owner went keeps what it had.
+            if self.nodes[root].props.bindings.has_theme() || !self.nodes.contains_key(from) {
+                continue;
+            }
+            let theme = self.scope_of(from);
+            if theme != self.nodes[root].props.scoped_theme.as_deref() {
+                let theme = theme.map(|theme| Box::new(*theme));
+                self.nodes[root].props.scoped_theme = theme;
+                self.invalidate_all_layout();
+                self.invalidate_all_paint();
+                told = true;
+            }
+        }
+        derived.retain(|&id| {
             let Some(node) = self.nodes.get(id) else {
                 return false;
             };
             let Some(signal) = node.props.bindings.outer_theme() else {
                 return false;
             };
-            let mut at = node.parent;
-            let mut around = &self.theme;
-            while let Some(node) = at.and_then(|id| self.nodes.get(id)) {
-                if let Some(theme) = &node.props.scoped_theme {
-                    around = theme;
-                    break;
-                }
-                at = node.parent;
+            let from = node.parent.or_else(|| {
+                let mut popups = self.overlays.iter().filter_map(|o| o.looks_like());
+                popups.find(|&(root, _)| root == id).map(|popup| popup.1)
+            });
+            // With the owner gone, the popup keeps the last theme.
+            if from.is_some_and(|from| !self.nodes.contains_key(from)) {
+                return true;
             }
-            told |= signal.set_if_changed(*around);
+            let around = from.and_then(|from| self.scope_of(from));
+            told |= signal.set_if_changed(*around.unwrap_or(&self.theme));
             true
         });
-        self.outer_themes = Some((tell, scopes));
+        self.scopes = Some((sync, derived));
         told
     }
 
@@ -2261,7 +2294,7 @@ impl UiTree {
             if self.last_reactive_epoch == reactive::current_epoch()
                 && !self.popups.is_some_and(|layer| (layer.flush)(self))
                 // Last, when what is around each scope is known.
-                && !self.outer_themes.as_ref().map(|o| o.0).is_some_and(|tell| tell(self))
+                && !self.scopes.as_ref().map(|s| s.0).is_some_and(|sync| sync(self))
             {
                 return;
             }

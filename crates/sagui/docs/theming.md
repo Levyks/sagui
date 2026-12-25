@@ -223,6 +223,11 @@ heights with `configure` where that matters. Scopes nest: an inner
 `theme_scope_with` starts from the outer one, and an inner `theme_scope` is
 itself.
 
+What a widget inside a scope opens for itself takes the scope's theme and
+follows it: the list of a select or picker, menus and submenus, tooltips,
+`popup()`, suggestions and drag previews. Dialogs, sheets and toasts belong to
+the window and keep its theme. A scope in the content of a popup wins.
+
 ## Tokens
 
 - `theme.colors`: `window`, `surface`, `surface_raised`, `hover`, `pressed`,

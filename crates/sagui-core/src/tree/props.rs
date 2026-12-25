@@ -93,12 +93,37 @@ impl NodeBindings {
     pub(super) fn outer_theme(&self) -> Option<reactive::RwSignal<crate::style::Theme>> {
         self.0.as_ref().and_then(|sources| sources.outer_theme)
     }
+
+    pub(super) fn has_theme(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|sources| sources.theme.is_some())
+    }
+
+    pub(super) fn theme_sync(&self) -> Option<fn(&mut UiTree) -> bool> {
+        Some(self.0.as_ref()?.theme.as_ref()?.sync)
+    }
+}
+
+/// What a `theme_scope` of either kind binds.
+struct ScopeTheme {
+    source: ReactiveProp<Option<crate::style::Theme>>,
+    /// Brings scopes and popups up to date. Only a scope names it, so that an
+    /// application without one links none of it.
+    sync: fn(&mut UiTree) -> bool,
+}
+
+impl ScopeTheme {
+    fn boxed(source: ReactiveProp<Option<crate::style::Theme>>) -> Box<Self> {
+        let sync = UiTree::sync_scopes;
+        Box::new(Self { source, sync })
+    }
 }
 
 #[derive(Default)]
 struct Sources {
     /// Boxed again: a whole theme is far larger than all the rest.
-    theme: Option<Box<ReactiveProp<Option<crate::style::Theme>>>>,
+    theme: Option<Box<ScopeTheme>>,
     outer_theme: Option<reactive::RwSignal<crate::style::Theme>>,
     flex: Option<ReactiveProp<f64>>,
     margin: Option<ReactiveProp<Insets>>,
@@ -205,8 +230,8 @@ impl NodeProps {
         let ((layout_changed, paint_changed, theme_changed), deps) = reactive::track_reads(|| {
             let none = Sources::default();
             let binding = self.bindings.0.as_deref().unwrap_or(&none);
-            let theme_changed = binding.theme.as_ref().is_some_and(|source| {
-                let next = source.eval();
+            let theme_changed = binding.theme.as_ref().is_some_and(|scope| {
+                let next = scope.source.eval();
                 let changed = next.as_ref() != self.scoped_theme.as_deref();
                 if changed {
                     self.scoped_theme = next.map(Box::new);
@@ -812,7 +837,7 @@ pub fn theme_scope<V: View>(
                 p.bindings
                     .set()
                     .theme
-                    .get_or_insert_with(|| Box::new(value));
+                    .get_or_insert_with(|| ScopeTheme::boxed(value));
             }
         }),
         node_ref: None,
@@ -871,7 +896,7 @@ impl<V: View, F: Fn(crate::style::Theme) -> crate::style::Theme + 'static> View
                 }
                 None => {
                     let value = move || Some(derive(outer.get()));
-                    bindings.theme = Some(Box::new(ReactiveProp::Dynamic(Rc::new(value))));
+                    bindings.theme = Some(ScopeTheme::boxed(ReactiveProp::Dynamic(Rc::new(value))));
                 }
             }
         });

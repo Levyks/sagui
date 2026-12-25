@@ -1,12 +1,15 @@
 //! `theme_scope_with`: a theme made from the one around it.
 #![cfg(feature = "headless")]
 
+use sagui::core::color::Brush;
+use sagui::core::geometry::Vec2;
 use sagui::core::render::{RenderCommand, RenderList};
 use sagui::core::tree::UiTree;
 use sagui::headless::{Role, TestApp};
 use sagui::prelude::*;
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 const RED: Color = Color::rgb(200, 10, 10);
 
@@ -239,4 +242,162 @@ fn the_text_size_of_the_user_is_applied_once() {
     tree.set_text_scale(1.5);
     assert_eq!(size(&mut tree), f64::from(usual * 1.5));
     assert_eq!(seen.get(), usual * 1.5);
+}
+
+// --- What opens from inside a scope ---
+
+fn night() -> Theme {
+    Theme::sagui().dark()
+}
+
+/// Whether something is filled with the surface of popups in `theme`.
+fn raised(ui: &TestApp, theme: Theme) -> bool {
+    ui.commands().iter().any(|c| {
+        matches!(c, RenderCommand::FillRoundedRect { brush: Brush::Solid(color), .. }
+            if *color == theme.colors.surface_raised)
+    })
+}
+
+fn open_select(ui: &mut TestApp) {
+    let at = ui.by_role(Role::ComboBox).bounds().center();
+    ui.click_at(at);
+    ui.pump_frame();
+}
+
+fn choices() -> impl View {
+    select(signal(vec!["Ada".to_owned(), "Bob".to_owned()]), |s| {
+        s.clone()
+    })
+    .label(|s| s)
+}
+
+#[test]
+fn the_list_of_a_select_is_as_its_scope_and_follows_it() {
+    let panel = signal(night());
+    let mut ui = mount(signal(Theme::sagui()), move || {
+        theme_scope(panel, choices())
+    });
+    open_select(&mut ui);
+    assert!(raised(&ui, night()) && !raised(&ui, Theme::sagui()));
+    assert_eq!(ink(&ui, "Bob"), night().colors.text);
+    // Live, while it is open.
+    panel.set(Theme::sagui());
+    ui.pump_frame();
+    assert_eq!(ink(&ui, "Bob"), Theme::sagui().colors.text);
+}
+
+#[test]
+fn a_menu_and_its_submenu_are_as_their_scope() {
+    let mut ui = mount(signal(Theme::sagui()), || {
+        theme_scope_with(
+            |t: Theme| t.dark(),
+            context_menu(
+                button("Area"),
+                vec![MenuItem::submenu(
+                    "More",
+                    vec![MenuItem::action("Deep", |_| {})],
+                )],
+            ),
+        )
+    });
+    let at = ui.button("Area").bounds().center();
+    ui.right_click_at(at);
+    ui.pump_frame();
+    ui.press_key(Key::Down, Modifiers::empty());
+    ui.press_key(Key::Right, Modifiers::empty());
+    ui.pump_frame();
+    assert_eq!(ink(&ui, "More"), night().colors.text);
+    assert_eq!(ink(&ui, "Deep"), night().colors.text);
+    assert!(!raised(&ui, Theme::sagui()));
+}
+
+#[test]
+fn a_tooltip_is_as_the_scope_of_what_it_is_about() {
+    let mut ui = mount(signal(Theme::sagui()), || {
+        vstack((theme_scope(night(), button("Save").tooltip("Keeps it")),))
+    });
+    let at = ui.button("Save").bounds().center();
+    ui.move_to(at);
+    ui.advance_time(Duration::from_secs(1));
+    ui.pump_frame();
+    assert_eq!(ink(&ui, "Keeps it"), night().colors.text);
+}
+
+#[test]
+fn a_dialog_belongs_to_the_window_and_what_opens_in_it_too() {
+    let shown = signal(false);
+    let mut ui = mount(signal(Theme::sagui()), move || {
+        theme_scope(
+            night(),
+            bottom_sheet(shown, || vstack((label("Share"), choices()))),
+        )
+    });
+    shown.set(true);
+    ui.advance_time(Duration::from_secs(1));
+    ui.pump_frame();
+    assert_eq!(ink(&ui, "Share"), Theme::sagui().colors.text);
+    open_select(&mut ui);
+    assert_eq!(ink(&ui, "Bob"), Theme::sagui().colors.text);
+}
+
+#[test]
+fn a_scope_in_the_content_of_a_popup_wins() {
+    let window = signal(Theme::sagui());
+    let mut ui = mount(window, || {
+        theme_scope(
+            night(),
+            button("Open").on_click_with(|cx| {
+                let at = Point::new(10.0, 80.0);
+                cx.open_popup(at, theme_scope(Theme::sagui(), label("Own")));
+                cx.open_popup(at + Vec2::new(0.0, 100.0), label("Plain"));
+            }),
+        )
+    });
+    ui.button("Open").click();
+    ui.pump_frame();
+    assert_eq!(ink(&ui, "Plain"), night().colors.text);
+    let mut ui = mount(window, || {
+        theme_scope(
+            night(),
+            button("Open").on_click_with(|cx| {
+                let own = theme_scope(Theme::sagui(), label("Own"));
+                cx.open_popup(Point::new(10.0, 80.0), own);
+            }),
+        )
+    });
+    ui.button("Open").click();
+    ui.pump_frame();
+    assert_eq!(ink(&ui, "Own"), Theme::sagui().colors.text);
+    let mut ui = mount(window, || {
+        theme_scope(
+            night(),
+            button("Open").on_click_with(|cx| {
+                let radius = |t: Theme| t.configure(|t| t.colors.text = RED);
+                let own = theme_scope_with(
+                    move |t| if t.dark { radius(t) } else { t },
+                    label("Derived"),
+                );
+                cx.open_popup(Point::new(10.0, 80.0), own);
+            }),
+        )
+    });
+    ui.button("Open").click();
+    ui.pump_frame();
+    assert_eq!(
+        ink(&ui, "Derived"),
+        RED,
+        "it starts from the scope of the owner"
+    );
+}
+
+#[test]
+fn a_drag_preview_is_as_the_scope_of_what_is_dragged() {
+    let mut ui = mount(signal(Theme::sagui()), || {
+        theme_scope(night(), label("File").draggable(|| 1u32))
+    });
+    let from = ui.by_role(Role::Label).bounds().center();
+    ui.press_at(from);
+    ui.move_to(from + Vec2::new(60.0, 60.0));
+    ui.pump_frame();
+    assert!(raised(&ui, night()) && !raised(&ui, Theme::sagui()));
 }
