@@ -7,7 +7,8 @@ npm install
 npm run dev      # http://localhost:4321, rebuilds the demos when their Rust changes
 npm run build    # dist/, with a release build of the demos; SITE_BASE=/sagui for a sub-path
 npm test         # runs the tests of the demos, which the home page shows
-npm run check    # follows every link of dist/ and opens every page in Chrome or Edge
+npm run check    # follows every link of dist/, opens every page in Chrome or Edge, and
+                 # tries a tree and a theme change in a running demo
 ```
 
 It needs the `wasm32-unknown-unknown` target and `wasm-bindgen` in the version of

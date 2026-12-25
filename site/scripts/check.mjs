@@ -1,5 +1,6 @@
 // Checks the built site: that no link leads nowhere, and in a real browser, wide and
 // narrow, that no page logs an error, scrolls sideways or has a demo that does not start.
+// Then that a tree and the theme behave: see behaviour.mjs.
 //   node scripts/check.mjs                          dist, served here
 //   node scripts/check.mjs http://localhost:4321/   a running server, without the links
 //   ... [--shots folder path...]                    also keeps pictures of those pages
@@ -8,6 +9,7 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { behaviour } from './behaviour.mjs';
 import { launch } from './browser.mjs';
 
 const site = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -106,6 +108,13 @@ try {
       await writeFile(join(folder, `${name}-${path.replaceAll('/', '_') || 'home'}.png`), Buffer.from(data, 'base64'));
     }
   });
+  if (!folder) {
+    await browser.each([1, 1.25], async (tab, scale) => {
+      const problems = await behaviour(tab, root, scale);
+      for (const problem of problems) (failed++, console.log(`tree: ${problem}`));
+      if (!problems.length) console.log(`a tree and the theme behave at ${scale * 100}%`);
+    });
+  }
 } finally {
   await browser.close();
   server?.close();

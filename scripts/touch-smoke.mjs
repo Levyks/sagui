@@ -15,8 +15,8 @@ const canvas = 'document.querySelector("#sagui-root canvas")';
 const wait = ms => new Promise(r => setTimeout(r, ms));
 // Canvas coordinates in the page of the example, see ime-smoke.mjs.
 const NAME = [150, 32];
-// Of the `?touch` page.
-const PICTURE = [160, 76], SHARE = [45, 164], PICK = [112, 164], ASK = [170, 164], NOTIFY = [240, 164], BLANK = [170, 500];
+// Of the `?touch` page, in both renderers: without a font `sw` has wider buttons.
+const PICTURE = [160, 76], SHARE = [45, 164], PICK = [112, 164], ASK = [190, 164], NOTIFY = [262, 164], BLANK = [170, 500];
 const FIELD = [100, 208], TOOLS = 172, CUT = 30, COPY = 89, PASTE = 153;
 
 const server = await serve(directory);
