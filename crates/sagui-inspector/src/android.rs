@@ -4,7 +4,7 @@
 
 use sagui_inspect::adb;
 use sagui_inspect::client::{Client, apps};
-use sagui_inspect::listen::{secret, write_private};
+use sagui_inspect::listen::{free_number, secret, write_private};
 use sagui_inspect::protocol::{Card, DEVICE_TOKEN, Device, VERSION, cards_dir};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -129,13 +129,10 @@ impl Phone {
         adb::run(&["-s", &self.serial, "shell", &write], Some(&token)).map_err(|e| {
             format!("{package} cannot be given a token. Is it a debuggable build? {e}")
         })?;
-        // Odd numbers are never those of a process on Windows.
-        let number = all
-            .iter()
-            .find(|c| c.device.as_ref() == Some(&device))
-            .map(|c| c.pid)
-            .or_else(|| (1..).step_by(2).find(|n| all.iter().all(|c| c.pid != *n)))
-            .unwrap_or(1);
+        let number = match all.iter().find(|c| c.device.as_ref() == Some(&device)) {
+            Some(card) => card.pid,
+            None => free_number().map_err(|e| e.to_string())?,
+        };
         let card = Card {
             version: VERSION,
             app: package.to_owned(),

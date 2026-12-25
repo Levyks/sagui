@@ -29,6 +29,9 @@ pub fn apps() -> Vec<Card> {
         .flatten()
     {
         let path = entry.path();
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
         let card = std::fs::read_to_string(&path)
             .ok()
             .and_then(|text| serde_json::from_str::<Card>(&text).ok());

@@ -7,7 +7,7 @@
 use sagui_inspect::client::apps;
 use sagui_inspect::job::Job;
 use sagui_inspect::listen::{
-    Door, GREETING_TIME, Open, Place, Timed, listen, same, secret, write_private,
+    Door, GREETING_TIME, Open, Place, Timed, free_number, listen, same, secret, write_private,
 };
 use sagui_inspect::proof::{next_key, prove};
 use sagui_inspect::protocol::{
@@ -385,7 +385,7 @@ impl Bridge {
             config.max_frame_size = Some(LONGEST);
         };
         page.set_config(large);
-        let number = self.enter();
+        let number = self.enter()?;
         let dir = read_address().map_or(String::new(), |a| a.dir);
         let app = tidy_name(&proof.app);
         if let Ok((jobs, open)) = listen(&app, number, dir, || {}) {
@@ -420,17 +420,10 @@ impl Bridge {
         true
     }
 
-    /// A number for a page. Odd ones are never those of a process on Windows, and one that
-    /// is taken by an application elsewhere is left out.
-    fn enter(&self) -> u32 {
-        let mut pages = self.pages.lock().unwrap();
-        let taken: HashSet<u32> = apps().iter().map(|c| c.pid).collect();
-        let number = (1..)
-            .step_by(2)
-            .find(|n| !pages.0.contains(n) && !taken.contains(n))
-            .unwrap_or(1);
-        pages.0.insert(number);
-        number
+    fn enter(&self) -> Option<u32> {
+        let number = free_number().ok()?;
+        self.pages.lock().unwrap().0.insert(number);
+        Some(number)
     }
 
     fn leave(&self, number: u32) {
@@ -610,10 +603,12 @@ mod tests {
         let (bridge, address) = start();
         let port = address.port;
         let here = format!("127.0.0.1:{port}");
-        let listed = || apps().into_iter().find(|c| c.app == "bridge test page");
+        // Other tests may do the same at this moment.
+        let title = format!("bridge test page {}", std::process::id());
+        let listed = || apps().into_iter().find(|c| c.app == title);
         let try_with = |site: Option<&str>, name: &str, key: &str| {
             let mut socket = page(port, &here, site).unwrap();
-            let next = greet_bridge(&mut socket, name, key, "bridge test page");
+            let next = greet_bridge(&mut socket, name, key, &title);
             next.map(|next| (socket, next))
         };
         assert!(alive(&address));

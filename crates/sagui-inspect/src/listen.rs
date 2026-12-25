@@ -296,11 +296,10 @@ fn write_card(card: &Card) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-/// Writes a file that only the user can read.
-pub fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+/// Creates a file that only the user can read. Fails if there is one.
+fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
     let dir = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
-    let _ = std::fs::remove_file(path);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -309,7 +308,51 @@ pub fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
         options.mode(0o600);
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
     }
-    options.open(path)?.write_all(text.as_bytes())
+    options.open(path)
+}
+
+/// Writes a file that only the user can read, all of it at once for whoever reads it.
+pub fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    let part = path.with_extension(format!("{}.part", secret()?));
+    let written = create_private(&part)
+        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .and_then(|()| std::fs::rename(&part, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    written
+}
+
+/// A number for an application that has no process on this computer: a page, or one on a
+/// device. It is taken from now on, also for other inspectors that ask at the same time.
+/// Odd ones are never those of a process on Windows.
+#[cfg(not(target_os = "android"))]
+pub fn free_number() -> std::io::Result<u32> {
+    // Takes away the cards of those that are gone.
+    crate::client::apps();
+    let mut denied = 0;
+    for number in (1..100_000).step_by(2) {
+        let path = protocol::cards_dir().join(format!("{number}.json"));
+        // Somebody took it and did not get to use it.
+        let left = std::fs::metadata(&path).is_ok_and(|m| {
+            let age = m.modified().ok().and_then(|t| t.elapsed().ok());
+            m.len() == 0 && age.is_some_and(|a| a > Duration::from_secs(60))
+        });
+        if left {
+            let _ = std::fs::remove_file(&path);
+        }
+        match create_private(&path) {
+            Ok(_) => return Ok(number),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            // What Windows says about a file that is just being deleted, or about a folder
+            // that is not ours, which would never end.
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && denied < 100 => {
+                denied += 1;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other("there is no free number"))
 }
 
 /// A word that nobody can guess.

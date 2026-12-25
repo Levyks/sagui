@@ -66,6 +66,18 @@ fn only_an_inspector_with_the_token_is_served() {
     let card = mine().expect("the application can be found");
     assert_eq!(card.token.len(), 48);
 
+    // Many that ask at the same time get a number each.
+    let asked: Vec<_> = (0..12)
+        .map(|_| std::thread::spawn(|| sagui_inspect::listen::free_number().unwrap()))
+        .collect();
+    let mut numbers: Vec<u32> = asked.into_iter().map(|t| t.join().unwrap()).collect();
+    for number in &numbers {
+        let _ = std::fs::remove_file(cards_dir().join(format!("{number}.json")));
+    }
+    numbers.sort_unstable();
+    numbers.dedup();
+    assert_eq!(numbers.len(), 12);
+
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
