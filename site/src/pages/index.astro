@@ -84,7 +84,10 @@ const platforms = [
         <p>An AI agent gets the same through commands or an MCP server: it can use your app, and check its own work.</p>
         <p><a href={url('inspector/')}>Inspector and AI agents</a></p>
       </div>
-      <a class="picture" href={url('inspector/')}><img src={url('inspected/window.webp')} width="980" height="536" loading="lazy" alt="The inspector window: the widgets of a page as a tree with their source lines, three marked with a problem, and the details of a check box whose text is cut off by 59 pixels." /></a>
+      <figure>
+        <a class="picture" href={url('inspector/')}><img src={url('inspected/window.webp')} width="980" height="536" loading="lazy" alt="The inspector window: the widgets of a page as a tree with their source lines, three marked with a problem, and the details of a check box whose text is cut off by 59 pixels." /></a>
+        <figcaption>A check box in this application says “Play a sound for new”. Its last word, “messages”, does not fit, and the inspector says so.</figcaption>
+      </figure>
     </section>
 
     <section>
@@ -138,7 +141,9 @@ const platforms = [
   .wide { margin-top: 112px; }
   .wide .intro { max-width: 62ch; margin-bottom: 28px; }
   .pair > :global(.live) { border-left: 1px solid var(--line); height: auto; min-height: 236px; }
-  .picture { align-self: start; border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; background: #18181d; }
+  figure { min-width: 0; }
+  figcaption { margin-top: 10px; font-size: 0.9rem; color: var(--muted); }
+  .picture { display: block; border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; background: #18181d; }
   .picture img { display: block; width: 100%; height: auto; }
   .box { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; align-self: start; }
   .facts { width: 100%; border-collapse: collapse; align-self: start; }

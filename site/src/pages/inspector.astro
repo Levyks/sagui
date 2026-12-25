@@ -26,9 +26,9 @@ const asked = `{ "steps": [
 
     <section class="story">
       <h2>A mistake that was looked at and missed</h2>
-      <p class="lead">In our trials, an agent centred a page this way. It opened a picture of its page and reported that nothing was wrong. We made the same mistake again, in a page of our own.</p>
+      <p class="lead">In our trials, an agent centred a page this way. It opened a picture of its page and reported that nothing was wrong. Here is the same mistake in a page of our own, and it is easy to miss: the check boxes have lost their last words.</p>
       <div class="pair">
-        <figure><img src={url('inspected/before.webp')} width="520" height="400" alt="A settings page squeezed into the middle third of its window. The labels of both check boxes are cut off." /><figcaption>The application</figcaption></figure>
+        <figure><img src={url('inspected/before.webp')} width="520" height="400" alt="A settings page squeezed into the middle third of its window. Red outlines show how far the labels of both check boxes should reach: the last words are missing." /><figcaption>The application, with the problems outlined by <code>sagui-inspect shot --mark</code>. The first box should say “Play a sound for new <strong>messages</strong>”. The last word does not fit, and what is left reads like a whole sentence.</figcaption></figure>
         <figure><img src={url('inspected/window.webp')} width="980" height="536" alt="The inspector beside it: the widgets as a tree with their source lines, three of them marked. The check box is selected, and the details say that its text is cut off by 59 pixels." /><figcaption>The inspector, with the first check box picked</figcaption></figure>
       </div>
       <div class="two">
@@ -65,7 +65,7 @@ const asked = `{ "steps": [
       </div>
       <div>
         <h2>A phone or a page, from your desk</h2>
-        <p>An application <a href={guide('inspector/#android')}>on an Android device</a> or <a href={guide('inspector/#pages-in-a-browser')}>in a browser tab</a> answers the same window and the same commands.</p>
+        <p>An application <a href={guide('inspector/#android')}>on an Android device</a> or <a href={guide('inspector/#pages-in-a-browser')}>in a browser tab</a> answers the same window and the same commands. We tried it on Windows, in Chrome and Firefox and on an Android emulator, not yet on a real phone, macOS or Linux.</p>
       </div>
     </section>
 
@@ -88,7 +88,7 @@ const asked = `{ "steps": [
       <ol>
         <li><h3>Install the program</h3><div class="box"><Source code="cargo install sagui-inspector" lang="shell" name="once" /></div></li>
         <li><h3>Run your application with the feature</h3><div class="box"><Source code="sagui-inspect run -- cargo run --features sagui/inspect" lang="shell" name="in your project" /></div><p>Your <code>Cargo.toml</code> stays as it is. Press Ctrl+Shift+I in the application for the window.</p></li>
-        <li><h3>Tell your agent</h3><p>One that can run commands needs <a href={guide('ai-agents/')}>a few lines in its instructions</a>. For one that speaks the Model Context Protocol, add this as a server on standard input and output:</p><div class="box"><Source code="sagui-inspect mcp" lang="shell" name="MCP server" /></div></li>
+        <li><h3>Tell your agent</h3><p>One that can run commands needs <a href={guide('ai-agents/')}>a few lines in its instructions</a>. One that speaks the Model Context Protocol gets a server, <code>sagui-inspect mcp</code>. In Claude Code, for example:</p><div class="box"><Source code="claude mcp add sagui-inspect -- sagui-inspect mcp" lang="shell" name="once" /></div></li>
       </ol>
     </section>
 
@@ -117,7 +117,8 @@ const asked = `{ "steps": [
             <tr><th scope="row">Pages plainly broken</th><td>0</td><td>1</td></tr>
           </tbody>
         </table>
-        <p>On 24 December 2026, with an early state of 0.5 and its guides, and <strong>without the inspector</strong>. So this says how well agents can use sagui, not yet how much the inspector helps them. Each task ran once, so a single difference may be luck, and one of Haiku’s three failures came from unclear wording in the task.</p>
+        <p>On 24 December 2026, with an early state of 0.5 and its guides, and <strong>without the inspector</strong>. So this says how well agents can use sagui. Whether the inspector helps them has not been measured.</p>
+        <p>Each task ran once, so a single difference may be luck. One of Haiku’s three failures came from unclear wording in the task. The same person wrote the tasks and the tests and judged the pictures, and the agents could see that it was a test.</p>
       </div>
     </section>
   </main>
@@ -136,6 +137,7 @@ const asked = `{ "steps": [
   p code { font-size: 0.88em; color: var(--text); }
   .lead { margin-top: 10px; max-width: 68ch; }
   figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line-strong); border-radius: 10px; background: #18181d; }
+  figcaption strong { color: var(--text); }
   figcaption { margin-top: 8px; font-size: 0.88rem; color: var(--muted); }
   .pair { display: grid; grid-template-columns: minmax(0, 520fr) minmax(0, 980fr); gap: 20px; align-items: start; margin-top: 28px; }
   .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 32px 48px; margin-top: 40px; }
