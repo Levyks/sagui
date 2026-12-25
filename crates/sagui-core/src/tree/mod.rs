@@ -2201,6 +2201,9 @@ impl UiTree {
     pub fn bind_action(&mut self, owner: NodeId, action: crate::command::UiAction) {
         self.action_bindings.push((owner, action));
     }
+    /// The application's own low-level map of keys to commands, read before the
+    /// focused widget. It also works while a dialog is open: disable a command that
+    /// should not run then.
     pub fn input_map_mut(&mut self) -> &mut crate::command::InputMap {
         &mut self.input_map
     }
