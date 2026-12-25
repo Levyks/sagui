@@ -1250,13 +1250,12 @@ pub struct UiTree {
     /// scope that owns it. Secondary trees share the signal.
     system_dark: RwSignal<Option<bool>>,
     system_scope: Option<std::rc::Rc<ReactiveScope>>,
-    /// Whether this tree's window is out of sight, and the scope that owns the
-    /// signal. Each window has its own.
-    window_hidden: (ReactiveScope, RwSignal<bool>),
+    /// Whether this tree's window is out of sight. Each window has its own.
+    window_hidden: std::rc::Rc<crate::host::OnDemand<bool>>,
     localization: Option<Localization>,
-    /// The same for [`host::localization`](crate::host::localization). Owned by
-    /// `system_scope` and shared with secondary trees.
-    locale: RwSignal<Option<Localization>>,
+    /// The same for [`host::localization`](crate::host::localization). Shared with
+    /// secondary trees.
+    locale: std::rc::Rc<crate::host::OnDemand<Option<Localization>>>,
     localization_signal: Option<ReadSignal<Localization>>,
     last_reactive_epoch: u64,
     frozen_reactive_epoch: Option<u64>,
@@ -1306,7 +1305,7 @@ impl UiTree {
         tree.reduced_motion = self.reduced_motion;
         tree.today = self.today.clone();
         tree.system_dark = self.system_dark;
-        tree.locale = self.locale;
+        tree.locale = self.locale.clone();
         tree.system_scope = self.system_scope.clone();
         self.finger.share(&mut tree.finger);
         tree
@@ -1379,7 +1378,7 @@ impl UiTree {
                 .as_ref()
                 .is_some_and(|known| known.same_catalog(localization))
         };
-        if !self.locale.with_untracked(same) {
+        if !self.locale.with(same) {
             self.locale.set(Some(localization.clone()));
         }
     }
@@ -1429,8 +1428,8 @@ impl UiTree {
     fn new_with_locale(localization: Option<Localization>) -> Self {
         let mut system_scope = ReactiveScope::new();
         let system_dark = system_scope.signal(None);
-        let locale = system_scope.signal(localization.clone());
-        crate::host::offer_locale(locale);
+        let locale = crate::host::OnDemand::new(localization.clone());
+        crate::host::offer_locale(&locale);
         Self {
             nodes: SlotMap::with_key(),
             backend_name: None,
@@ -1497,11 +1496,7 @@ impl UiTree {
             text_scale: None,
             source_theme: Theme::sagui(),
             scopes: None,
-            window_hidden: {
-                let mut scope = ReactiveScope::new();
-                let hidden = scope.signal(false);
-                (scope, hidden)
-            },
+            window_hidden: crate::host::OnDemand::new(false),
             system_dark,
             system_scope: Some(std::rc::Rc::new(system_scope)),
             localization,
@@ -1582,7 +1577,9 @@ impl UiTree {
     /// again. Hosts call it; views read it through
     /// [`window_hidden`](crate::host::window_hidden).
     pub fn set_window_hidden(&mut self, hidden: bool) {
-        self.window_hidden.1.set_if_changed(hidden);
+        if self.window_hidden.with(|was| *was != hidden) {
+            self.window_hidden.set(hidden);
+        }
     }
 
     /// Whether a change of the system's appearance changes the theme, which is
@@ -1822,8 +1819,8 @@ impl UiTree {
             timers: self.timers.clone(),
             today: self.today.clone(),
             system_dark: Some(self.system_dark),
-            locale: self.locale,
-            window_hidden: Some(self.window_hidden.1),
+            locale: self.locale.clone(),
+            window_hidden: Some(self.window_hidden.clone()),
         });
         let mut scope = ReactiveScope::new();
         let node = scope.run(|| build(self));

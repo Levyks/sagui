@@ -3,8 +3,8 @@
 use crate::localization::Localization;
 use crate::reactive::{Memo, ReactiveScope, ReadSignal, RwSignal};
 use crate::{platform::UiDispatcher, timer::Timers};
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::cell::{OnceCell, RefCell};
+use std::rc::{Rc, Weak};
 
 /// Reads the current date: year, month (1 to 12) and day of the month.
 pub type TodaySource = Rc<dyn Fn() -> (i32, u8, u8)>;
@@ -16,8 +16,53 @@ pub(crate) struct Host {
     pub timers: Timers,
     pub today: Option<TodaySource>,
     pub system_dark: Option<RwSignal<Option<bool>>>,
-    pub locale: RwSignal<Option<Localization>>,
-    pub window_hidden: Option<RwSignal<bool>>,
+    pub locale: Rc<OnDemand<Option<Localization>>>,
+    pub window_hidden: Option<Rc<OnDemand<bool>>>,
+}
+
+/// A value of a tree that views may follow. The signal is made when the first one
+/// asks, so that a program in which none does has no code for it.
+pub(crate) struct OnDemand<T: 'static> {
+    now: RefCell<T>,
+    signal: OnceCell<Signal<T>>,
+}
+
+struct Signal<T: 'static> {
+    signal: RwSignal<T>,
+    set: fn(RwSignal<T>, T),
+    _scope: ReactiveScope,
+}
+
+impl<T: Clone + 'static> OnDemand<T> {
+    pub fn new(now: T) -> Rc<Self> {
+        Rc::new(Self {
+            now: RefCell::new(now),
+            signal: OnceCell::new(),
+        })
+    }
+
+    pub fn set(&self, value: T) {
+        if let Some(live) = self.signal.get() {
+            (live.set)(live.signal, value.clone());
+        }
+        self.now.replace(value);
+    }
+
+    pub fn with<R>(&self, read: impl FnOnce(&T) -> R) -> R {
+        read(&self.now.borrow())
+    }
+
+    fn follow(&self) -> ReadSignal<T> {
+        let live = self.signal.get_or_init(|| {
+            let mut scope = ReactiveScope::new();
+            Signal {
+                signal: scope.signal(self.now.borrow().clone()),
+                set: |signal, value| signal.set(value),
+                _scope: scope,
+            }
+        });
+        live.signal.read_only()
+    }
 }
 
 /// What a host tells and asks of the application's router. `App::routes`
@@ -77,21 +122,24 @@ thread_local! {
     static PC_SHORTCUTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static CURRENT: RefCell<Option<Host>> = const { RefCell::new(None) };
     /// The locale of the tree that mounted a view last, for event handlers.
-    static LOCALE: Cell<Option<RwSignal<Option<Localization>>>> = const { Cell::new(None) };
+    static LOCALE: RefCell<Weak<OnDemand<Option<Localization>>>> =
+        const { RefCell::new(Weak::new()) };
 }
 
 /// Remembers the locale of a new tree, for what is read before its first view, such as
 /// the title of a window. One that is in use stays.
-pub(crate) fn offer_locale(locale: RwSignal<Option<Localization>>) {
-    if !LOCALE.get().is_some_and(RwSignal::is_alive) {
-        LOCALE.set(Some(locale));
-    }
+pub(crate) fn offer_locale(locale: &Rc<OnDemand<Option<Localization>>>) {
+    LOCALE.with_borrow_mut(|known| {
+        if known.strong_count() == 0 {
+            *known = Rc::downgrade(locale);
+        }
+    });
 }
 
 /// Runs `read` with `locale` as that of the application, which has no tree yet.
 pub(crate) fn with_locale<R>(locale: Option<Localization>, read: impl FnOnce() -> R) -> R {
-    let mut scope = ReactiveScope::new();
-    let previous = LOCALE.replace(Some(scope.signal(locale)));
+    let locale = OnDemand::new(locale);
+    let previous = LOCALE.replace(Rc::downgrade(&locale));
     let result = read();
     LOCALE.set(previous);
     result
@@ -108,7 +156,7 @@ impl Drop for Entered {
 }
 
 pub(crate) fn enter(host: Host) -> Entered {
-    LOCALE.set(Some(host.locale));
+    LOCALE.set(Rc::downgrade(&host.locale));
     Entered(CURRENT.with(|current| current.replace(Some(host))))
 }
 
@@ -168,10 +216,9 @@ pub fn system_dark() -> Memo<bool> {
 /// `None` before the first view. For crates that translate an application's own text.
 pub fn localization() -> Option<ReadSignal<Option<Localization>>> {
     CURRENT
-        .with(|current| current.borrow().as_ref().map(|host| host.locale))
-        .or_else(|| LOCALE.get())
-        .filter(|locale| locale.is_alive())
-        .map(RwSignal::read_only)
+        .with(|current| current.borrow().as_ref().map(|host| host.locale.clone()))
+        .or_else(|| LOCALE.with_borrow(Weak::upgrade))
+        .map(|locale| locale.follow())
 }
 
 /// Whether nothing of the window can be seen: it is minimised, or the browser
@@ -184,8 +231,8 @@ pub fn window_hidden() -> Option<ReadSignal<bool>> {
         current
             .borrow()
             .as_ref()
-            .and_then(|host| host.window_hidden)
-            .map(RwSignal::read_only)
+            .and_then(|host| host.window_hidden.as_ref())
+            .map(|hidden| hidden.follow())
     })
 }
 
