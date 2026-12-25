@@ -652,3 +652,25 @@ fn with_reduced_motion_rows_and_pulls_do_not_glide() {
     ui.pump_frame();
     assert!(!ui.is_animating());
 }
+
+#[test]
+fn what_the_first_finger_is_on_takes_the_pinch() {
+    let inner = NodeRef::new();
+    let map = zoomable(label("Map").bind_ref(inner.clone()))
+        .width(300.0)
+        .height(200.0);
+    let mut ui = phone(col![map].align(Alignment::Start));
+    let width = |ui: &TestHarness| ui.bounds_of(inner.id().unwrap()).width();
+    let before = width(&ui);
+    let (on, off) = (Point::new(100.0, 150.0), Point::new(100.0, 600.0));
+    for (first, second) in [(off, on), (on, off)] {
+        ui.touch(Started, 0, first);
+        ui.touch(Started, 1, second);
+        let apart = second + (second - first) * 0.2;
+        ui.touch(Moved, 1, apart);
+        ui.touch(Ended, 1, apart);
+        ui.touch(Ended, 0, first);
+        wait(&mut ui, 50);
+        assert_eq!(width(&ui) > before * 1.1, first == on);
+    }
+}

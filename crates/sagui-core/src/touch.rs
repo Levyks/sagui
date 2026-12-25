@@ -307,7 +307,8 @@ impl TouchGesture {
         if phase != TouchPhase::Started || first == finger {
             return false;
         }
-        if let Some(target) = tree.pinch(None, at.midpoint(pos), 1.0, Vec2::ZERO) {
+        // What the first finger is on decides, wherever the second one lands.
+        if let Some(target) = tree.pinch(None, at, 1.0, Vec2::ZERO) {
             tree.disarm_long_press();
             tree.end_pan(None);
             self.state = State::Pinching {

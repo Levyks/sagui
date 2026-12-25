@@ -56,6 +56,8 @@ With the `dialogs` feature, desktop applications also have `FileDialog`. Which o
 
 Both need the `dialogs` feature on a desktop, which is a default one. Without it `FileDialog` is not there, and `pick_files` and `save_file` answer `Unsupported`.
 
+A browser opens its file picker only after a click, a tap or a key. Called at another time, `pick_files` answers an error there.
+
 `name()` of a picked file is only a name: folders, invisible characters and ones that reverse the text are taken out, since another application chose it. Treat the content as you would any file from a stranger.
 
 A `FilePicker` takes MIME types and extensions: `.kinds(["application/pdf", ".csv"])`. A `PickedFile` has `name()`, `mime()`, `size()` when known and `read()`, which returns the bytes. `path()` is only there on a desktop.

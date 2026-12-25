@@ -210,7 +210,16 @@ fn pick_files(
     picker: FilePicker,
     done: Reply<Vec<PickedFile>>,
 ) -> Result<(), SystemError> {
-    let document = window()?.document().ok_or(SystemError::Unsupported)?;
+    let window = window()?;
+    // Without a click behind it the browser opens nothing, and does not say so.
+    let gesture = Reflect::get(&window.navigator(), &"userActivation".into())
+        .and_then(|activation| Reflect::get(&activation, &"isActive".into()));
+    if gesture.is_ok_and(|active| active == JsValue::FALSE) {
+        return Err(SystemError::Failed(
+            "a browser opens files only after a click or a key".into(),
+        ));
+    }
+    let document = window.document().ok_or(SystemError::Unsupported)?;
     let body = document.body().ok_or(SystemError::Unsupported)?;
     let input: web_sys::HtmlInputElement = document
         .create_element("input")

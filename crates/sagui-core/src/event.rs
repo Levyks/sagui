@@ -244,7 +244,8 @@ pub enum Event {
         velocity_y: f64,
     },
     /// Two fingers around `pos` moved apart by the factor `scale` since the last such
-    /// event, and together by the deltas. The first one of a gesture changes nothing:
+    /// event, and together by the deltas. The first one of a gesture goes to what the first
+    /// finger is on and changes nothing:
     /// return [`Propagation::Stop`] to get the others.
     Pinch {
         pos: Point,
