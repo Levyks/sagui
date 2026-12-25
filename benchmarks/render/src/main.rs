@@ -1,4 +1,5 @@
-//! See `../README.md`.
+//! See `../README.md`. GDI and software: milliseconds a frame. Direct2D: milliseconds
+//! of processor time a frame, without the wait for the screen.
 use sagui::core::event::{Event, Modifiers};
 use sagui::core::render::{
     Frame, FrameRenderer, RenderCommand, RenderList, Renderer, TextMeasurer,
@@ -230,6 +231,27 @@ fn chart() -> Vec<Frames> {
     ]
 }
 
+/// Processor cycles that the program has used.
+fn cycles() -> u64 {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn QueryProcessCycleTime(process: isize, cycles: *mut u64) -> i32;
+    }
+    let mut cycles = 0;
+    // SAFETY: -1 is this process, and the number outlives the call.
+    unsafe { QueryProcessCycleTime(-1, &mut cycles) };
+    cycles
+}
+
+/// How many of them make a millisecond of one busy thread.
+fn cycles_per_ms() -> f64 {
+    let (start, before) = (Instant::now(), cycles());
+    while start.elapsed().as_millis() < 100 {
+        std::hint::spin_loop();
+    }
+    (cycles() - before) as f64 / (start.elapsed().as_secs_f64() * 1e3)
+}
+
 fn median(mut times: Vec<f64>) -> f64 {
     times.sort_by(f64::total_cmp);
     times[times.len() / 2]
@@ -239,6 +261,7 @@ fn main() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, WS_POPUP};
     let args: Vec<String> = std::env::args().collect();
     let filter = args.get(1).map(String::as_str);
+    let per_ms = cycles_per_ms();
     let count: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(24);
     for name in ["tree", "table", "chart"] {
         if filter.is_some_and(|f| f != name) {
@@ -295,11 +318,13 @@ fn main() {
                         renderer.render(frame).unwrap();
                         times[which].push(start.elapsed().as_secs_f64() * 1e3);
                     }
-                    let start = Instant::now();
-                    d2d.begin_frame(width, height, scale, rgb(0xffffff));
+                    // The end of a frame waits for the screen, so this counts what
+                    // all threads of the program do and not the time that passes.
+                    let start = cycles();
+                    d2d.begin_frame_dirty(width, height, scale, rgb(0xffffff), *damage);
                     d2d.replay(list);
-                    times[2].push(start.elapsed().as_secs_f64() * 1e3);
                     d2d.end_frame();
+                    times[2].push((cycles() - start) as f64 / per_ms);
                 }
                 let [sw, gdi, d2d] = times.map(median);
                 println!("{name:6} {res:6} {kind:7} gdi {gdi:8.2}  d2d {d2d:8.2}  sw {sw:8.2}");

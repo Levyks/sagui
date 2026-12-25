@@ -4,7 +4,8 @@
 //! the whole frame. The renderer already has the bytes that a canvas takes.
 
 use crate::renderers::sw::tiny_skia::Pixmap;
-use sagui_core::{geometry::Rect, render::FrameError};
+use sagui_core::geometry::Rect;
+use sagui_core::render::{Damage, FrameError};
 use wasm_bindgen::{Clamped, JsCast};
 use web_sys::{CanvasRenderingContext2d, ContextAttributes2d, HtmlCanvasElement, ImageData};
 use winit::platform::web::WindowExtWebSys;
