@@ -406,6 +406,8 @@ A rule may return any error that converts into `ValidationError`: a `&str`, a `S
 | Animation | | hover, switches, expanders and tree branches move. `App::reduced_motion(true)` stops it; Windows, macOS and the web follow the system. |
 | Where lines break | at spaces, or at any letter in a long word | also after a hyphen between letters; in a long path or address after `/ \ _ . : ? & = ,`; between Chinese characters and kana, keeping punctuation with its word; never at a no-break space. A long word in a wrapped table cell or field message is broken instead of cut. Pictures with such text change. |
 
+Each control has size tokens of its own. Setting one group does not resize another: `theme.check.size` sizes check boxes and radio buttons only. For a switch set `theme.toggle.width` and `height`; for a slider, `theme.slider.thumb` and `track`; for a progress bar, `theme.progress.height`. Badges take their padding from `theme.badge`, not from `theme.metrics.gap_label`, and toasts their width from `theme.toast.width`, not from the body text size. See [theming](theming.md#tokens).
+
 In tests:
 
 - Tab order has changed (see above), so tests that count Tab presses may land elsewhere.
