@@ -57,6 +57,11 @@ pub use sagui_widgets as widgets;
 #[cfg(feature = "icons")]
 pub use sagui_icons as icons;
 
+/// An [`Icon`](core::render::Icon) from an SVG file of the application, read while
+/// compiling: `sagui::icon_svg!("icons/logo.svg")`.
+#[cfg(feature = "derive")]
+pub use sagui_derive::icon_svg;
+
 #[cfg(all(feature = "winit", not(target_os = "android")))]
 pub use sagui_winit as winit;
 

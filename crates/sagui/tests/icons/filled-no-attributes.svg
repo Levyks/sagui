@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Written for this test in the manner of sets that are filled by default. -->
+<svg xmlns="http://www.w3.org/2000/svg" height="24px" width="24px" viewBox="0 -960 960 960">
+  <path d="M120-120v-720h720v720H120Zm80-80h560v-560H200v560Z"/>
+</svg>
