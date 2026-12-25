@@ -65,6 +65,8 @@ public class SaguiActivity extends Activity implements SaguiView.Listener {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        // The activity is singleTask, or the intent clears what is over it.
+        Services.closedPickers();
         Services.onIntent(intent);
     }
 
