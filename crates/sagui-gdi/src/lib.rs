@@ -10,7 +10,7 @@ use sagui_core::render::{
     FillRule, PathGeometry, PathOp, RenderCommand, RenderList, Renderer, TextMeasurer,
 };
 use sagui_core::style::{FontFamily, FontSpec, FontWeight};
-use std::borrow::Cow;
+use std::sync::Arc;
 use tiny_gdi::{
     GdiCanvas, GdiTextMeasurer as NativeTextMeasurer, ITALIC, LineCap, LineJoin, Paint, PathSeg,
     RectF, Rgba, Shape, Stroke,
@@ -45,15 +45,21 @@ pub fn register_font(name: &str, bytes: &[u8]) -> bool {
         .is_some_and(|file| tiny_gdi::add_memory_font(name, &file))
 }
 
-/// The family name GDI is asked for.
-fn family_of<'a>(family: &'a FontFamily, default: &'a str) -> Cow<'a, str> {
+/// The family name GDI is asked for. `mono` keeps the name an application
+/// chose for monospace text while it is used.
+#[inline(never)]
+fn family_of<'a>(
+    family: &'a FontFamily,
+    default: &'a str,
+    mono: &'a mut Option<Arc<str>>,
+) -> &'a str {
     match family {
-        FontFamily::System => Cow::Borrowed(default),
-        FontFamily::Monospace => sagui_core::fonts::mono_family()
-            .map_or(Cow::Borrowed("Consolas"), |name| {
-                Cow::Owned(name.to_string())
-            }),
-        FontFamily::Named(name) => Cow::Borrowed(name.as_ref()),
+        FontFamily::System => default,
+        FontFamily::Monospace => {
+            *mono = sagui_core::fonts::mono_family();
+            mono.as_deref().unwrap_or("Consolas")
+        }
+        FontFamily::Named(name) => name.as_ref(),
     }
 }
 
@@ -136,7 +142,7 @@ impl TextMeasurer for GdiTextMeasurer {
         let sz = m.measure_text_styled(
             text,
             font_size as f32,
-            &family_of(&font.family, &self.default_family),
+            family_of(&font.family, &self.default_family, &mut None),
             gdi_style(font),
         );
         m.set_text_spacing(0, false);
@@ -145,8 +151,9 @@ impl TextMeasurer for GdiTextMeasurer {
 
     fn baseline(&self, font_size: f64, font: &FontSpec) -> Option<f64> {
         let m = self.inner.as_ref()?;
-        let family = family_of(&font.family, &self.default_family);
-        m.baseline(font_size as f32, &family, gdi_style(font))
+        let mut mono = None;
+        let family = family_of(&font.family, &self.default_family, &mut mono);
+        m.baseline(font_size as f32, family, gdi_style(font))
             .map(f64::from)
     }
 }
@@ -581,14 +588,15 @@ impl Renderer for GdiRenderer {
                     font,
                     color,
                 } => {
-                    let family = family_of(&font.family, &self.default_family);
+                    let mut mono = None;
+                    let family = family_of(&font.family, &self.default_family, &mut mono);
                     canvas.set_text_spacing(font.spacing, font.tabular);
                     canvas.draw_text_styled(
                         text,
                         origin.x as f32,
                         origin.y as f32,
                         *font_size as f32,
-                        &family,
+                        family,
                         gdi_style(font),
                         to_rgba(*color),
                     );

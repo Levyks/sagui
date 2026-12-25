@@ -60,12 +60,20 @@ fn ensure_gdiplus() -> Result<(), GdiError> {
 /// The families added from memory, which hold every weight under one name.
 static PRIVATE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-fn is_private(family: &str) -> bool {
+/// Looks into [`PRIVATE`]. Only [`add_memory_font`] sets it, so that a program
+/// that adds no font has none of this.
+static IS_PRIVATE: OnceLock<fn(&str) -> bool> = OnceLock::new();
+
+fn listed(family: &str) -> bool {
     PRIVATE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .iter()
         .any(|name| name == family)
+}
+
+fn is_private(family: &str) -> bool {
+    IS_PRIVATE.get().is_some_and(|listed| listed(family))
 }
 
 /// Gives GDI the TTF or OTF file in `bytes`, for this process only and until it
@@ -87,6 +95,7 @@ pub fn add_memory_font(family: &str, bytes: &[u8]) -> bool {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .push(family.to_owned());
+    IS_PRIVATE.get_or_init(|| listed);
     true
 }
 
@@ -196,17 +205,32 @@ unsafe fn text_out(dc: HDC, mut x: i32, y: i32, mut text: &[u16], mut advances: 
     }
 }
 
+/// The letter spacing in pixels and, when tabular digits need them, how far
+/// right of its place the text starts and how far to move after each unit. The
+/// character extra of `dc` is zero.
+fn placing(
+    dc: HDC,
+    text: &[u16],
+    px: i32,
+    (letter, tabular): (i16, bool),
+) -> (i32, Option<(i32, Vec<i32>)>) {
+    let extra = (px as f32 * f32::from(letter) / 1000.0).round() as i32;
+    let cell = tabular.then(|| uneven_digit_cell(dc, text)).flatten();
+    (
+        extra,
+        cell.map(|cell| tabular_advances(dc, text, extra, cell)),
+    )
+}
+
 /// The size of `text` in the font selected in `dc`, in pixels, with the letter
 /// spacing and the digits as `draw` of the canvas places them.
-fn extent(dc: HDC, text: &[u16], px: i32, (letter, tabular): (i16, bool)) -> SIZE {
-    let extra = (px as f32 * f32::from(letter) / 1000.0).round() as i32;
+fn extent(dc: HDC, text: &[u16], px: i32, spacing: (i16, bool)) -> SIZE {
+    let (extra, placed) = placing(dc, text, px, spacing);
     let mut size = SIZE::default();
     unsafe {
-        let cell = tabular.then(|| uneven_digit_cell(dc, text)).flatten();
-        SetTextCharacterExtra(dc, if cell.is_some() { 0 } else { extra });
+        SetTextCharacterExtra(dc, if placed.is_some() { 0 } else { extra });
         GetTextExtentPoint32W(dc, text.as_ptr(), text.len() as i32, &mut size);
-        if let Some(cell) = cell {
-            let (lead, advances) = tabular_advances(dc, text, extra, cell);
+        if let Some((lead, advances)) = placed {
             size.cx = lead + advances.iter().sum::<i32>();
         }
         SetTextCharacterExtra(dc, 0);
@@ -985,15 +1009,10 @@ impl GdiCanvas {
             let old_font = SelectObject(self.mem_dc, font);
             SetBkMode(self.mem_dc, TRANSPARENT as i32);
             SetTextColor(self.mem_dc, color.to_colorref());
-            let (letter, tabular) = self.spacing;
-            let extra = (px_size as f32 * f32::from(letter) / 1000.0).round() as i32;
-            let cell = tabular
-                .then(|| uneven_digit_cell(self.mem_dc, &wide))
-                .flatten();
+            let (extra, placed) = placing(self.mem_dc, &wide, px_size, self.spacing);
             // ExtTextOutW places the letters as GetTextExtentPoint32W measures
             // them; DrawTextW would kern, and carets would drift.
-            if let Some(cell) = cell {
-                let (lead, advances) = tabular_advances(self.mem_dc, &wide, extra, cell);
+            if let Some((lead, advances)) = placed {
                 text_out(self.mem_dc, px_x + lead, px_y, &wide, Some(&advances));
             } else {
                 SetTextCharacterExtra(self.mem_dc, extra);

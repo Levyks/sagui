@@ -287,13 +287,16 @@ impl<'a> Cx<'a> {
             ReactiveProp::Static(title) => (title, None),
             changing => (reactive::untracked(|| changing.eval()), Some(changing)),
         };
+        // Apart from the title, as in `App`, so that a fixed one links nothing.
+        let set: Option<fn(&mut UiTree, ReactiveProp<String>)> =
+            changing.is_some().then_some(UiTree::set_window_title);
         self.pending_actions
             .push(PendingAction::OpenWindow(NewWindowRequest {
                 title,
                 size,
                 builder: Box::new(move |tree| {
-                    if let Some(title) = changing {
-                        tree.set_window_title(title);
+                    if let Some((title, set)) = changing.zip(set) {
+                        set(tree, title);
                     }
                     view.build(tree)
                 }),
@@ -379,11 +382,13 @@ impl<'a> Cx<'a> {
     }
 }
 
-/// Narrows the children of a row, with the sizes they measured, until their
-/// widths add up to at most the last argument. Children whose size is zero are
-/// left alone.
+/// Narrows the children of a row that is wider than it may be, with the sizes
+/// they measured. It gets the width of the row and the width it has, and returns
+/// the new width of the row and the height of its tallest child. Children whose
+/// size is zero are left alone.
 #[doc(hidden)]
-pub type Squeeze = fn(&mut TreeLayoutCx<'_>, &[NodeId], &mut [Size], f64, BoxConstraints);
+pub type Squeeze =
+    fn(&mut TreeLayoutCx<'_>, &[NodeId], &mut [Size], (f64, f64), BoxConstraints) -> (f64, f64);
 
 /// Context passed into `Widget::measure` and `Widget::arrange`.
 pub struct TreeLayoutCx<'a> {
@@ -1304,7 +1309,9 @@ pub struct UiTree {
     clipboard: Box<dyn Clipboard>,
     dispatcher: Option<UiDispatcher>,
     today: Option<crate::host::TodaySource>,
-    window_title: Option<ReactiveProp<String>>,
+    /// Reads the title given with [`UiTree::set_window_title`], which alone
+    /// links the code for it.
+    window_title: Option<Box<dyn Fn(&UiTree) -> String>>,
     timers: Timers,
     diagnostics: crate::diagnostics::FrameDiagnostics,
 }
@@ -1353,7 +1360,14 @@ impl UiTree {
     /// assert_eq!(tree.window_title().as_deref(), Some("Log"));
     /// ```
     pub fn set_window_title(&mut self, title: impl IntoReactive<String>) {
-        self.window_title = Some(title.into_reactive());
+        let title = title.into_reactive();
+        self.window_title = Some(Box::new(move |tree: &UiTree| {
+            // A host reads the title before it updates the tree.
+            if let Some(signal) = tree.localization_signal {
+                tree.share_locale(&signal.get_untracked());
+            }
+            reactive::untracked(|| title.eval())
+        }));
     }
 
     /// The title given with [`set_window_title`](Self::set_window_title), as it
@@ -1363,12 +1377,7 @@ impl UiTree {
     /// assert_eq!(sagui_core::tree::UiTree::new().window_title(), None);
     /// ```
     pub fn window_title(&self) -> Option<String> {
-        let title = self.window_title.as_ref()?;
-        // A host reads the title before it updates the tree.
-        if let Some(signal) = self.localization_signal {
-            self.share_locale(&signal.get_untracked());
-        }
-        Some(reactive::untracked(|| title.eval()))
+        self.window_title.as_ref().map(|read| read(self))
     }
 
     /// Set by the host before the first view is built, so that

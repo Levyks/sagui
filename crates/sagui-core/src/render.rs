@@ -479,30 +479,24 @@ impl RenderCommand {
             }
             all.unwrap_or(Rect::ZERO)
         };
-        Some(match self {
+        // What is drawn on, and how far past it the drawing can go.
+        let (area, by) = match self {
             Self::PushClip(_) | Self::PopClip => return None,
-            Self::FillRect { rect, .. } | Self::DrawImage { rect, .. } => rect.inflate(1., 1.),
-            Self::FillRoundedRect { rect, .. } => rect.rect().inflate(1., 1.),
-            Self::StrokeRect { rect, width, .. } => rect.inflate(width + 1., width + 1.),
-            Self::StrokeRoundedRect { rect, width, .. } => {
-                rect.rect().inflate(width + 1., width + 1.)
-            }
-            Self::DrawLine { p0, p1, width, .. } => {
-                Rect::from_points(*p0, *p1).inflate(width + 1., width + 1.)
-            }
-            Self::FillCircle { center, radius, .. } => circle(*center, radius + 1.),
+            Self::FillRect { rect, .. } | Self::DrawImage { rect, .. } => (*rect, 1.),
+            Self::FillRoundedRect { rect, .. } => (rect.rect(), 1.),
+            Self::StrokeRect { rect, width, .. } => (*rect, width + 1.),
+            Self::StrokeRoundedRect { rect, width, .. } => (rect.rect(), width + 1.),
+            Self::DrawLine { p0, p1, width, .. } => (Rect::from_points(*p0, *p1), width + 1.),
+            Self::FillCircle { center, radius, .. } => (circle(*center, *radius), 1.),
             Self::StrokeCircle {
                 center,
                 radius,
                 width,
                 ..
-            } => circle(*center, radius + width + 1.),
-            Self::FillPath { path, .. } => points(&path.ops).inflate(1., 1.),
+            } => (circle(*center, *radius), width + 1.),
+            Self::FillPath { path, .. } => (points(&path.ops), 1.),
             // A sharp corner reaches far past its point.
-            Self::StrokePath { path, style, .. } => {
-                let by = style.width * 10. + 1.;
-                points(&path.ops).inflate(by, by)
-            }
+            Self::StrokePath { path, style, .. } => (points(&path.ops), style.width * 10. + 1.),
             Self::DrawText {
                 text,
                 origin,
@@ -512,15 +506,17 @@ impl RenderCommand {
             } => {
                 let size = *font_size;
                 let each = size * (2. + f64::from(font.spacing.max(0)) / 1000.);
-                let lines = text.split('\n').count() as f64;
-                Rect::new(
+                let lines = 1 + text.bytes().filter(|&b| b == b'\n').count();
+                let area = Rect::new(
                     origin.x - size,
                     origin.y - size,
                     origin.x + (text.len() as f64 + 1.) * each,
-                    origin.y + (lines + 1.) * size * 2.,
-                )
+                    origin.y + (lines as f64 + 1.) * size * 2.,
+                );
+                (area, 0.)
             }
-        })
+        };
+        Some(area.inflate(by, by))
     }
 
     /// Makes the command `alpha` as opaque. Images are left as they are.

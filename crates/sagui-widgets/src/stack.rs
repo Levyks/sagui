@@ -287,14 +287,13 @@ impl Widget for StackPanelWidget {
             && main_axis > available
             && let Some(squeeze) = cx.squeeze()
         {
-            let before: f64 = self.child_sizes.iter().map(|s| s.width).sum();
-            let room = available - (main_axis - before);
-            squeeze(cx, children, &mut self.child_sizes, room, child_constraints);
-            main_axis += self.child_sizes.iter().map(|s| s.width).sum::<f64>() - before;
-            cross_axis = self
-                .child_sizes
-                .iter()
-                .fold(0.0, |tallest, s| tallest.max(s.height));
+            (main_axis, cross_axis) = squeeze(
+                cx,
+                children,
+                &mut self.child_sizes,
+                (main_axis, available),
+                child_constraints,
+            );
         }
 
         // Freeze children that hit a limit and redistribute the remaining

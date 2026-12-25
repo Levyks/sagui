@@ -10,12 +10,19 @@ use crate::tree::View;
 /// The type of `in_its_language` below.
 type InItsLanguage = fn(&mut AppConfig, Option<&ReactiveProp<String>>);
 
+/// Gives a title that can change to the window's tree. Stored where the title is
+/// seen to change, so that other programs have no code for it.
+type SetTitle = fn(&mut crate::tree::UiTree, ReactiveProp<String>);
+
 /// Platform-agnostic builder for configuring and running a `sagui` application.
 #[derive(Default)]
 pub struct App {
     config: AppConfig,
     /// A title of the main window that can change.
     title: Option<ReactiveProp<String>>,
+    /// Not in one `Option` with the title: the unused half of its `None` may be
+    /// written as a constant, which would link the code into every program.
+    set_title: Option<SetTitle>,
     /// Reads such texts again in the language of the application. Set by what
     /// is given one, so that other programs have no code for it.
     in_its_language: Option<InItsLanguage>,
@@ -54,6 +61,7 @@ impl App {
         self.config.title_signal = None;
         if changing.is_some() {
             self.in_its_language = Some(in_its_language);
+            self.set_title = Some(crate::tree::UiTree::set_window_title);
         }
         self.title = changing;
         self
@@ -369,16 +377,16 @@ impl App {
         H: PlatformHost,
         V: View + 'static,
     {
-        let title = self.title;
+        let title = self.title.zip(self.set_title);
         let mut config = self.config;
         if let Some(read) = self.in_its_language {
-            read(&mut config, title.as_ref());
+            read(&mut config, title.as_ref().map(|(title, _)| title));
         }
         host.run(
             config,
             Some(Box::new(move |tree| {
-                if let Some(title) = title {
-                    tree.set_window_title(title);
+                if let Some((title, set)) = title {
+                    set(tree, title);
                 }
                 tree.mount(|tree| build_root().build(tree))
             })),

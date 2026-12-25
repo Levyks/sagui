@@ -575,9 +575,11 @@ fn squeeze(
     cx: &mut TreeLayoutCx<'_>,
     children: &[NodeId],
     sizes: &mut [Size],
-    room: f64,
+    (row, available): (f64, f64),
     limits: BoxConstraints,
-) {
+) -> (f64, f64) {
+    let before: f64 = sizes.iter().map(|s| s.width).sum();
+    let room = available - (row - before);
     let mut widths: Vec<f64> = sizes.iter().map(|s| s.width).collect();
     widths.sort_by(f64::total_cmp);
     // The width that no child may pass for all of them to fit.
@@ -591,13 +593,16 @@ fn squeeze(
         }
         left -= width;
     }
-    for (&child, size) in children.iter().zip(sizes) {
+    for (&child, size) in children.iter().zip(&mut *sizes) {
         if size.width > cap {
             let mut limits = limits;
             limits.max.width = cap;
             *size = cx.measure_child(child, limits);
         }
     }
+    let after: f64 = sizes.iter().map(|s| s.width).sum();
+    let tallest = sizes.iter().fold(0.0, |tallest, s| s.height.max(tallest));
+    (row + after - before, tallest)
 }
 
 #[cfg(test)]
