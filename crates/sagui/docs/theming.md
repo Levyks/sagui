@@ -67,7 +67,9 @@ Only `.dark()` and `.light()` choose a mode. The native title bar follows the
 theme's `dark` flag. With a pair it follows the system, so give a dark theme as
 the second one.
 
-`theme_scope(theme, view)` restyles one part of the window.
+`theme_scope(theme, view)` restyles one part of the window with a whole theme.
+To change a few values and keep the rest of the window's, use
+[`theme_scope_with`](#part-of-the-window).
 
 ## Changing single values
 
@@ -193,6 +195,33 @@ fn network(volume: Signal<f64>, wifi: Signal<bool>) -> impl View {
 
 `theme_scope` keeps the look to one part of the window; for the whole
 application, pass `paper()` to `App::theme`.
+
+## Part of the window
+
+There are two scopes:
+
+- `theme_scope(theme, view)` shows `view` in `theme`, whatever is around it: a
+  dark side bar in a light window.
+- `theme_scope_with(|theme| …, view)` starts from the theme around it. Use it to
+  change sizes or single colours, and the part still follows light and dark, the
+  accent, the density and the user's text size.
+
+```rust,ignore
+fn toolbar(actions: impl View) -> impl View {
+    theme_scope_with(
+        |theme: Theme| theme.configure(|t| t.button.padding_x = 8.0),
+        actions,
+    )
+}
+```
+
+The closure runs again when the theme around it changes, or a signal that it
+reads. `theme.dark` tells the mode, and `.dark()` and `.light()` change it for
+the part. The theme it is given has the user's text size already. `.density(…)`
+sets heights anew and so drops the room that larger text had, so change single
+heights with `configure` where that matters. Scopes nest: an inner
+`theme_scope_with` starts from the outer one, and an inner `theme_scope` is
+itself.
 
 ## Tokens
 

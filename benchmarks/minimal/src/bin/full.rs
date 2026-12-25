@@ -97,6 +97,7 @@ fn main() {
                 hstack((label("a"), button("b"))).align_controls(),
                 wrap_panel((label("a"), button("b"))).align_controls(),
                 button_group((button("a"), button("b"))),
+                theme_scope_with(|theme: Theme| theme.light(), label("a")),
                 zoomable(button("a").on_click(|| drop(system::open_url("https://example.com")))),
             )),
         ))

@@ -82,6 +82,8 @@ impl std::fmt::Debug for NodeRef {
 #[derive(Default)]
 pub struct NodeBindings {
     theme: Option<ReactiveProp<Option<crate::style::Theme>>>,
+    /// Where the tree puts the theme around this node, for `theme_scope_with`.
+    pub(super) outer_theme: Option<reactive::RwSignal<crate::style::Theme>>,
     flex: Option<ReactiveProp<f64>>,
     margin: Option<ReactiveProp<Insets>>,
     h_align: Option<ReactiveProp<Alignment>>,
@@ -779,7 +781,80 @@ pub fn theme_scope<V: View>(
     let value = theme.into_reactive().map(Some);
     StyledView {
         inner: view,
-        apply: Box::new(move |p| p.bindings.theme = Some(value)),
+        apply: Box::new(move |p| match p.bindings.outer_theme.take() {
+            // A `theme_scope_with` on the same view starts from this theme.
+            Some(inner) => {
+                reactive::Effect::new(move || {
+                    if let Some(theme) = value.eval() {
+                        inner.set_if_changed(theme);
+                    }
+                });
+            }
+            // Of two whole themes on one view the inner one counts.
+            None => {
+                p.bindings.theme.get_or_insert(value);
+            }
+        }),
         node_ref: None,
+    }
+}
+
+/// Makes the theme of this subtree from the theme around it, so that it follows
+/// the window's light or dark mode, accent, density and text size.
+///
+/// `derive` runs again when the outer theme changes, or a signal that it reads.
+/// The outer theme has the user's text size already.
+///
+/// ```
+/// use sagui_core::style::Theme;
+/// use sagui_core::tree::{View, props::theme_scope_with};
+///
+/// fn wide_buttons(view: impl View) -> impl View {
+///     theme_scope_with(
+///         |theme: Theme| theme.configure(|t| t.button.padding_x = 24.0),
+///         view,
+///     )
+/// }
+/// ```
+pub fn theme_scope_with<V: View>(
+    derive: impl Fn(crate::style::Theme) -> crate::style::Theme + 'static,
+    view: V,
+) -> impl View {
+    DerivedScope { view, derive }
+}
+
+struct DerivedScope<V, F> {
+    view: V,
+    derive: F,
+}
+
+impl<V: View, F: Fn(crate::style::Theme) -> crate::style::Theme + 'static> View
+    for DerivedScope<V, F>
+{
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        let Self { view, derive } = self;
+        let id = view.build(tree);
+        let around = tree.theme();
+        tree.modify_node_props(id, |p| {
+            // A whole theme on the same view is inside this scope and counts.
+            if p.bindings.theme.is_some() && p.bindings.outer_theme.is_none() {
+                return;
+            }
+            let outer = reactive::signal(around);
+            match p.bindings.outer_theme.replace(outer) {
+                // Another of these is inside: it starts from what this one makes.
+                Some(inner) => {
+                    reactive::Effect::new(move || {
+                        inner.set_if_changed(derive(outer.get()));
+                    });
+                }
+                None => {
+                    let value = move || Some(derive(outer.get()));
+                    p.bindings.theme = Some(ReactiveProp::Dynamic(Rc::new(value)));
+                }
+            }
+        });
+        tree.follow_outer_theme(id);
+        id
     }
 }

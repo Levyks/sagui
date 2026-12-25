@@ -1036,6 +1036,9 @@ type ScaleText = (fn(Theme, f32) -> Theme, f32);
 /// [`UiTree::mark_layout_dirty`], as handed over by what needs it.
 type Relayout = fn(&mut UiTree, NodeId);
 
+/// How scopes are told the theme around them, and their nodes.
+type OuterThemes = (fn(&mut UiTree) -> bool, Vec<NodeId>);
+
 /// Arena-backed widget tree that owns all nodes, bounds, focus, overlays, signal subscriptions, and input state.
 pub struct UiTree {
     backend_name: Option<&'static str>,
@@ -1133,6 +1136,9 @@ pub struct UiTree {
     text_scale: Option<ScaleText>,
     /// What `theme_source` last gave.
     source_theme: Theme,
+    /// The nodes of `theme_scope_with`, and what tells them the theme around
+    /// them. `None` without one, so that other applications link nothing.
+    outer_themes: Option<OuterThemes>,
     /// The system's appearance, `None` where the host was not told, and the
     /// scope that owns it. Secondary trees share the signal.
     system_dark: RwSignal<Option<bool>>,
@@ -1325,6 +1331,7 @@ impl UiTree {
             theme_mode: None,
             text_scale: None,
             source_theme: Theme::sagui(),
+            outer_themes: None,
             system_dark,
             system_scope: Some(std::rc::Rc::new(system_scope)),
             localization,
@@ -2208,6 +2215,44 @@ impl UiTree {
         self.check_tooltip();
     }
 
+    /// Keeps the `theme_scope_with` of `id` told of the theme around it.
+    pub(crate) fn follow_outer_theme(&mut self, id: NodeId) {
+        self.outer_themes
+            .get_or_insert((Self::tell_outer_themes, Vec::new()))
+            .1
+            .push(id);
+    }
+
+    /// Whether some scope had an old theme around it. Its signal is written, and
+    /// the next round makes the scope's theme again, before anything is laid out.
+    fn tell_outer_themes(&mut self) -> bool {
+        let Some((tell, mut scopes)) = self.outer_themes.take() else {
+            return false;
+        };
+        let mut told = false;
+        scopes.retain(|&id| {
+            let Some(node) = self.nodes.get(id) else {
+                return false;
+            };
+            let Some(signal) = node.props.bindings.outer_theme else {
+                return false;
+            };
+            let mut at = node.parent;
+            let mut around = &self.theme;
+            while let Some(node) = at.and_then(|id| self.nodes.get(id)) {
+                if let Some(theme) = &node.props.scoped_theme {
+                    around = theme;
+                    break;
+                }
+                at = node.parent;
+            }
+            told |= signal.set_if_changed(*around);
+            true
+        });
+        self.outer_themes = Some((tell, scopes));
+        told
+    }
+
     /// Re-evaluates any widget whose subscribed signals changed since this tree's last seen epoch.
     pub fn process_reactive_updates(&mut self) {
         for _ in 0..100 {
@@ -2215,6 +2260,8 @@ impl UiTree {
             // Popups are only mounted once the signals have settled.
             if self.last_reactive_epoch == reactive::current_epoch()
                 && !self.popups.is_some_and(|layer| (layer.flush)(self))
+                // Last, when what is around each scope is known.
+                && !self.outer_themes.as_ref().map(|o| o.0).is_some_and(|tell| tell(self))
             {
                 return;
             }
