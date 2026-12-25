@@ -129,6 +129,7 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - `date_picker` and the other date and time fields take `.read_only(..)`, and number fields take `.placeholder(..)`.
 - `SimpleDate::new` limits a month or day that does not exist, so 31 February is the last day of February.
   `SimpleDate::try_new` refuses it instead.
+- A form reset also drops text a number field had rejected, which used to stay on screen and keep the form invalid.
 - A splitter in a column or a scroll view is as tall as its panes; it took an endless height and hid what came after it.
 - Tooltips wait 500 ms, required fields say so in words, and buttons inside fields act on release.
 - `Run::on_click` is no longer a public field: make a link with `.link(..)`.
