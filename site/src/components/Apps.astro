@@ -17,7 +17,8 @@ import { url } from '../lib/demos';
 </section>
 <style>
   [role='tablist'] { display: flex; gap: 22px; margin-bottom: 14px; }
-  [role='tab'] { padding: 4px 0 6px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font-weight: 500; }
+  [role='tab'] { padding: 4px 0 6px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font-weight: 500; font-size: inherit; white-space: nowrap; }
+  @media (max-width: 480px) { [role='tablist'] { gap: 14px; font-size: 0.92rem; } }
   [role='tab']:hover { color: var(--text); }
   [role='tab'][aria-selected='true'] { color: var(--text); border-color: var(--text); }
   .window { border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; box-shadow: var(--shadow); outline: none; }
