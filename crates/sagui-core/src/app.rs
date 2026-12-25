@@ -160,9 +160,38 @@ impl App {
         self
     }
 
-    /// Sets the default OS font family name (e.g. `"Inter"`, `"Arial"`, `"Consolas"`).
-    pub fn font_family(mut self, family: impl Into<String>) -> Self {
-        self.config.font_family = Some(family.into());
+    /// The same as [`ui_font`](Self::ui_font).
+    pub fn font_family(self, family: impl Into<String>) -> Self {
+        self.ui_font(family)
+    }
+
+    /// The family of the interface, which `FontFamily::System` stands for: one
+    /// bundled with `App::font`, or one installed on the system. Software and
+    /// wgpu cannot find an installed font by name and keep their own.
+    ///
+    /// The choice is the same for the whole process.
+    ///
+    /// ```
+    /// # use sagui_core::app::App;
+    /// let app = App::new().ui_font("Segoe UI Variable Text").mono_font("Cascadia Mono");
+    /// ```
+    pub fn ui_font(mut self, family: impl Into<String>) -> Self {
+        let family = family.into();
+        crate::fonts::set_ui_family(&family);
+        self.config.font_family = Some(family);
+        self
+    }
+
+    /// The family of monospace text, which `FontFamily::Monospace` stands for:
+    /// code, `.monospace()` labels and the like. It is found as
+    /// [`ui_font`](Self::ui_font) is, and is the same for the whole process.
+    ///
+    /// ```
+    /// # use sagui_core::app::App;
+    /// let app = App::new().mono_font("Cascadia Mono");
+    /// ```
+    pub fn mono_font(self, family: impl Into<String>) -> Self {
+        crate::fonts::set_mono_family(&family.into());
         self
     }
 

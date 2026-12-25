@@ -136,9 +136,9 @@ impl Random {
                 text: "Sagui ff 123 gy 日本".into(),
                 origin: self.point(),
                 font_size: 6. + self.below(30) as f64,
-                font: FontSpec {
-                    italic: self.below(2) == 0,
-                    ..Default::default()
+                font: match self.below(2) == 0 {
+                    true => FontSpec::default().italic(),
+                    false => FontSpec::default(),
                 },
                 color: self.color(),
             },

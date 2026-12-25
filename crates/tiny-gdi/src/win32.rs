@@ -7,16 +7,17 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::null_mut;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 use windows_sys::Win32::Foundation::{HWND, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
-    CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateRectRgn, DIB_RGB_COLORS, DT_LEFT,
-    DT_NOCLIP, DT_NOPREFIX, DT_SINGLELINE, DT_TOP, DeleteDC, DeleteObject, DrawTextW, FF_SWISS,
-    FW_BOLD, FW_SEMIBOLD, GGI_MARK_NONEXISTING_GLYPHS, GdiFlush, GetDC, GetGlyphIndicesW,
+    AddFontMemResourceEx, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CLEARTYPE_QUALITY,
+    CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateRectRgn,
+    DIB_RGB_COLORS, DT_LEFT, DT_NOCLIP, DT_NOPREFIX, DT_SINGLELINE, DT_TOP, DeleteDC, DeleteObject,
+    DrawTextW, ETO_OPTIONS, ExtTextOutW, FF_SWISS, FW_BOLD, FW_SEMIBOLD,
+    GGI_MARK_NONEXISTING_GLYPHS, GdiFlush, GetDC, GetGlyphIndicesW, GetTextExtentExPointW,
     GetTextExtentPoint32W, GetTextFaceW, GetTextMetricsW, HBITMAP, HDC, HFONT, HGDIOBJ,
     OUT_DEFAULT_PRECIS, RGBQUAD, ReleaseDC, SRCCOPY, SelectClipRgn, SelectObject, SetBkMode,
-    SetTextColor, TEXTMETRICW, TRANSPARENT,
+    SetTextCharacterExtra, SetTextColor, TEXTMETRICW, TRANSPARENT,
 };
 use windows_sys::Win32::Graphics::GdiPlus::{
     CombineModeReplace, CompositingModeSourceCopy, CompositingModeSourceOver, FillModeAlternate,
@@ -57,11 +58,111 @@ fn ensure_gdiplus() -> Result<(), GdiError> {
     Ok(())
 }
 
+/// The families added from memory, which hold every weight under one name.
+static PRIVATE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn is_private(family: &str) -> bool {
+    PRIVATE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .any(|name| name == family)
+}
+
+/// Gives GDI the TTF or OTF file in `bytes`, for this process only and until it
+/// ends. `family` is the name inside the file, by which text then asks for it;
+/// GDI takes the face whose weight is nearest to the one asked for, and draws a
+/// variable font at its default weight.
+pub fn add_memory_font(family: &str, bytes: &[u8]) -> bool {
+    let Ok(length) = u32::try_from(bytes.len()) else {
+        return false;
+    };
+    let count = 0u32;
+    // SAFETY: the call copies the bytes before it returns, and writes the count.
+    let handle =
+        unsafe { AddFontMemResourceEx(bytes.as_ptr().cast(), length, std::ptr::null(), &count) };
+    if handle.is_null() {
+        return false;
+    }
+    PRIVATE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(family.to_owned());
+    true
+}
+
+/// How far to move the pen after each UTF-16 unit when digits are tabular, and
+/// how far right of its place the first one starts. The font to use is selected
+/// in `dc` and its character extra is zero.
+fn tabular_advances(dc: HDC, text: &[u16], extra: i32) -> (i32, Vec<i32>) {
+    let mut ends = vec![0i32; text.len()];
+    let mut size = SIZE::default();
+    let mut digits = [0i32; 10];
+    unsafe {
+        GetTextExtentExPointW(
+            dc,
+            text.as_ptr(),
+            text.len() as i32,
+            0,
+            null_mut(),
+            ends.as_mut_ptr(),
+            &mut size,
+        );
+        for (digit, width) in (u16::from(b'0')..).zip(&mut digits) {
+            let mut one = SIZE::default();
+            GetTextExtentPoint32W(dc, &digit, 1, &mut one);
+            *width = one.cx;
+        }
+    }
+    let cell = digits.into_iter().max().unwrap_or(0);
+    let mut lead = 0;
+    let mut advances: Vec<i32> = Vec::with_capacity(text.len());
+    let mut before = 0;
+    for (i, (&unit, &end)) in text.iter().zip(&ends).enumerate() {
+        let mut advance = end - before;
+        before = end;
+        if (u16::from(b'0')..=u16::from(b'9')).contains(&unit) {
+            // Centred in the cell: what is left of it goes before the digit.
+            let left = (cell - advance) / 2;
+            match advances.last_mut() {
+                Some(previous) if i > 0 => *previous += left,
+                _ => lead = left,
+            }
+            advance = cell - left;
+        }
+        advances.push(advance + extra);
+    }
+    (lead, advances)
+}
+
+fn has_digit(text: &[u16]) -> bool {
+    text.iter()
+        .any(|unit| (u16::from(b'0')..=u16::from(b'9')).contains(unit))
+}
+
+/// The size of `text` in the font selected in `dc`, in pixels, with the letter
+/// spacing and the digits as `draw` of the canvas places them.
+fn extent(dc: HDC, text: &[u16], px: i32, (letter, tabular): (i16, bool)) -> SIZE {
+    let extra = (px as f32 * f32::from(letter) / 1000.0).round() as i32;
+    let mut size = SIZE::default();
+    unsafe {
+        let tabular = tabular && has_digit(text);
+        SetTextCharacterExtra(dc, if tabular { 0 } else { extra });
+        GetTextExtentPoint32W(dc, text.as_ptr(), text.len() as i32, &mut size);
+        if tabular {
+            let (lead, advances) = tabular_advances(dc, text, extra);
+            size.cx = lead + advances.iter().sum::<i32>();
+        }
+        SetTextCharacterExtra(dc, 0);
+    }
+    size
+}
+
 /// GDI synthesizes a weight that a family lacks, and keeps real Semibold faces
 /// under their own family name ("Segoe UI Semibold"). So weight 600 selects that
 /// face when it is installed and otherwise asks for Bold.
 fn resolve_gdi_font(dc: HDC, family: &str, pixel_height: i32, weight: u16) -> HFONT {
-    if i32::from(weight & !ITALIC) != FW_SEMIBOLD as i32 {
+    if i32::from(weight & !ITALIC) != FW_SEMIBOLD as i32 || is_private(family) {
         return create_gdi_font(family, pixel_height, weight);
     }
     let name = if family.ends_with(" Semibold") {
@@ -130,7 +231,10 @@ fn font_for(
             .or_insert_with(|| resolve_gdi_font(dc, family, px, weight))
     };
     let font = get(weight);
-    if i32::from(weight & !ITALIC) == FW_SEMIBOLD as i32 && lacks_glyphs(dc, font, text) {
+    if i32::from(weight & !ITALIC) == FW_SEMIBOLD as i32
+        && !is_private(family)
+        && lacks_glyphs(dc, font, text)
+    {
         return get(FW_BOLD as u16 | (weight & ITALIC));
     }
     font
@@ -204,6 +308,8 @@ pub struct GdiCanvas {
     dpi_scale: f32,
     clip_stack: Vec<RectF>,
     font_cache: HashMap<(String, i32, u16), HFONT>,
+    /// Letter spacing in thousandths of the size, and tabular digits.
+    spacing: (i16, bool),
 }
 
 // DIB headers and GDI+ stride are signed, and the DIB byte count must fit
@@ -267,6 +373,7 @@ impl GdiCanvas {
             dpi_scale,
             clip_stack: Vec::new(),
             font_cache: HashMap::new(),
+            spacing: (0, false),
         };
         canvas.allocate(width, height)?;
         Ok(canvas)
@@ -717,6 +824,12 @@ impl GdiCanvas {
         self.draw_text_styled(text, x, y, font_size, "Segoe UI", 400, color);
     }
 
+    /// Sets the letter spacing, in thousandths of the font size, and whether
+    /// digits take equal widths, for the text drawn from now on.
+    pub fn set_text_spacing(&mut self, letter: i16, tabular: bool) {
+        self.spacing = (letter, tabular);
+    }
+
     /// Draws crisp native ClearType text with an explicit font family and weight
     /// (a Win32 `lfWeight`: 400 normal, 600 semibold, 700 bold). A family without
     /// an installed Semibold face draws 600 in Bold. Add [`ITALIC`](crate::ITALIC)
@@ -755,12 +868,12 @@ impl GdiCanvas {
         if color.a < 255 {
             // DrawTextW ignores the alpha channel. Render just the visible
             // text area into a temporary mask, then source-over with GDI+.
-            let mut size = SIZE::default();
-            unsafe {
+            let size = unsafe {
                 let old = SelectObject(self.mem_dc, font);
-                GetTextExtentPoint32W(self.mem_dc, wide.as_ptr(), wide.len() as i32, &mut size);
+                let size = extent(self.mem_dc, &wide, px_size, self.spacing);
                 SelectObject(self.mem_dc, old);
-            }
+                size
+            };
             let left = px_x.saturating_sub(lead).max(0);
             let top = px_y.max(0);
             let right = px_x
@@ -780,6 +893,7 @@ impl GdiCanvas {
                 return;
             };
             mask.clear(Rgba::BLACK);
+            mask.spacing = self.spacing;
             mask.draw_text_styled(
                 text,
                 (px_x - left) as f32,
@@ -821,13 +935,36 @@ impl GdiCanvas {
                 right: self.width as i32 + 4096,
                 bottom: self.height as i32 + 4096,
             };
-            DrawTextW(
-                self.mem_dc,
-                wide.as_ptr(),
-                wide.len() as i32,
-                &mut rc,
-                DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | if italic { DT_NOCLIP } else { 0 },
-            );
+            let (letter, tabular) = self.spacing;
+            let extra = (px_size as f32 * f32::from(letter) / 1000.0).round() as i32;
+            if tabular && has_digit(&wide) {
+                let (lead, advances) = tabular_advances(self.mem_dc, &wide, extra);
+                let options: ETO_OPTIONS = 0;
+                ExtTextOutW(
+                    self.mem_dc,
+                    px_x + lead,
+                    px_y,
+                    options,
+                    null_mut(),
+                    wide.as_ptr(),
+                    wide.len() as u32,
+                    advances.as_ptr(),
+                );
+            } else {
+                SetTextCharacterExtra(self.mem_dc, extra);
+                DrawTextW(
+                    self.mem_dc,
+                    wide.as_ptr(),
+                    wide.len() as i32,
+                    &mut rc,
+                    DT_LEFT
+                        | DT_TOP
+                        | DT_SINGLELINE
+                        | DT_NOPREFIX
+                        | if italic { DT_NOCLIP } else { 0 },
+                );
+                SetTextCharacterExtra(self.mem_dc, 0);
+            }
             SelectObject(self.mem_dc, old_font);
         }
     }
@@ -908,6 +1045,7 @@ pub struct GdiTextMeasurer {
     default_family: String,
     font_cache: RefCell<HashMap<(String, i32, u16), HFONT>>,
     dpi_scale: std::cell::Cell<f32>,
+    spacing: std::cell::Cell<(i16, bool)>,
 }
 
 impl GdiTextMeasurer {
@@ -937,12 +1075,18 @@ impl GdiTextMeasurer {
             default_family: family.into(),
             font_cache: RefCell::new(HashMap::new()),
             dpi_scale: std::cell::Cell::new(1.0),
+            spacing: Default::default(),
         })
     }
 
     pub fn measure_text(&self, text: &str, font_size: f32) -> SizeF {
         let family = self.default_family.clone();
         self.measure_text_styled(text, font_size, &family, 400)
+    }
+
+    /// As [`GdiCanvas::set_text_spacing`], for what is measured from now on.
+    pub fn set_text_spacing(&self, letter: i16, tabular: bool) {
+        self.spacing.set((letter, tabular));
     }
 
     /// Measures `text` with an explicit font family and weight (same font
@@ -970,12 +1114,12 @@ impl GdiTextMeasurer {
             weight,
             &wide,
         );
-        let mut sz = SIZE { cx: 0, cy: 0 };
-        unsafe {
+        let sz = unsafe {
             let old = SelectObject(self.mem_dc, font);
-            GetTextExtentPoint32W(self.mem_dc, wide.as_ptr(), wide.len() as i32, &mut sz);
+            let sz = extent(self.mem_dc, &wide, px, self.spacing.get());
             SelectObject(self.mem_dc, old);
-        }
+            sz
+        };
         SizeF::new(sz.cx as f32 / scale, sz.cy as f32 / scale)
     }
 

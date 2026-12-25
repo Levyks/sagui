@@ -23,6 +23,8 @@ thread_local! {
     /// The family of the font given as bytes. Every copy of this module on a
     /// page has its own, or two applications would take each other's.
     static APP_FONT: String = format!("sagui-app-{}", (js_sys::Math::random() * 1e9) as u32);
+    /// The names given to [`register_font`].
+    static NAMES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// Whether that family has its face.
     static REGISTERED: Cell<bool> = const { Cell::new(false) };
     /// Fonts given as bytes that the browser has not parsed yet.
@@ -44,21 +46,44 @@ fn stale() {
 pub(crate) fn load_font(bytes: &[u8]) -> String {
     let family = APP_FONT.with(String::clone);
     if !REGISTERED.replace(true) {
-        register(&family, bytes);
+        // Claiming every weight stops the browser from smearing a bold out of
+        // a single face, and lets a variable font give its real ones.
+        register(&family, bytes, "100 900", "normal");
     }
     family
 }
 
-fn register(family: &str, bytes: &[u8]) {
+/// Makes the TTF, OTF or WOFF file in `bytes` a face of the family `name` for
+/// every canvas of the page. Text is measured and drawn again once the browser
+/// has read it. A WOFF file counts as the family's only face.
+pub fn register_font(name: &str, bytes: &[u8]) {
+    let (weight, style) = match sagui_core::fonts::FaceInfo::read(bytes) {
+        Some(info) => (
+            match info.weight_range {
+                Some((low, high)) => format!("{low} {high}"),
+                None => info.weight.to_string(),
+            },
+            if info.italic { "italic" } else { "normal" },
+        ),
+        None => ("100 900".to_owned(), "normal"),
+    };
+    NAMES.with_borrow_mut(|names| names.push(name.to_owned()));
+    register(name, bytes, &weight, style);
+}
+
+pub(crate) fn is_registered(name: &str) -> bool {
+    NAMES.with_borrow(|names| names.iter().any(|known| known == name))
+}
+
+fn register(family: &str, bytes: &[u8], weight: &str, style: &str) {
     let Some(document) = web_sys::window().and_then(|w| w.document()) else {
         return;
     };
-    // Claiming every weight stops the browser from smearing a bold out of a single
-    // face, and lets a variable font give its real ones.
-    let weights = FontFaceDescriptors::new();
-    weights.set_weight("100 900");
+    let descriptors = FontFaceDescriptors::new();
+    descriptors.set_weight(weight);
+    descriptors.set_style(style);
     // The browser copies the bytes out of WebAssembly memory here.
-    let Ok(face) = FontFace::new_with_u8_array_and_descriptors(family, bytes, &weights) else {
+    let Ok(face) = FontFace::new_with_u8_array_and_descriptors(family, bytes, &descriptors) else {
         return;
     };
     let _ = document.fonts().add(&face);
@@ -432,24 +457,27 @@ impl CanvasRenderer {
     }
 
     fn draw_text(&mut self, text: &str, x: f64, y: f64, size: f64, font: &FontSpec, color: Color) {
-        let FontSpec {
-            family,
-            weight,
-            italic,
-        } = font;
-        let Some((css, ascent)) = text::with_face(family, *weight, *italic, size, |_, face| {
-            (face.css.clone(), face.ascent)
-        }) else {
+        let Some((css, ascent)) =
+            text::with_face(font, size, |_, face| (face.css.clone(), face.ascent))
+        else {
             return;
         };
         if !matches!(&self.state.font, Some((f, s)) if *s == size && f == font) {
             self.state.font = Some((font.clone(), size));
             self.context.set_font(&css);
+            text::set_letter_spacing(&self.context, font.spacing_at(size));
         }
         self.set_fill(color);
         // A baseline between two pixels blurs the whole line.
         let baseline = ((y + ascent) * self.scale).round() / self.scale;
-        let _ = self.context.fill_text(text, x, baseline);
+        let context = &self.context;
+        if font.tabular {
+            text::pieces(context, text, true, |part, at| {
+                let _ = context.fill_text(part, x + at, baseline);
+            });
+        } else {
+            let _ = context.fill_text(text, x, baseline);
+        }
     }
 
     fn draw(&mut self, command: &RenderCommand) {

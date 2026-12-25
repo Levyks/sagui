@@ -28,10 +28,7 @@ fn draw(renderer: &mut SoftwareRenderer, text: &str, weight: FontWeight) -> Vec<
         text: text.to_owned(),
         origin: Point::new(4., 8.),
         font_size: 24.,
-        font: FontSpec {
-            weight,
-            ..Default::default()
-        },
+        font: FontSpec::new(Default::default(), weight),
         color: Color::BLACK,
     });
     renderer.begin_frame(240, 60, 1., Color::WHITE);
@@ -139,10 +136,7 @@ fn borrowed_glyphs_stay_inside_the_line_box() {
     for scale in [1.0, 1.25, 1.5] {
         for size in [11.0_f64, 14.0, 24.0] {
             let mut sw = renderer();
-            let font = FontSpec {
-                weight: FontWeight::Bold,
-                ..Default::default()
-            };
+            let font = FontSpec::new(Default::default(), FontWeight::Bold);
             let text = "设置鬱ぽ설뷁😀🚀✅ที่ผู้ฐู";
             let line = sw.text_measurer().measure_text_styled(text, size, &font);
             let mut list = RenderList::new();

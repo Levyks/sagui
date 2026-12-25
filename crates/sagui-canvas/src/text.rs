@@ -18,6 +18,8 @@ pub(crate) struct Face {
     weight: FontWeight,
     italic: bool,
     size: f64,
+    /// Letter spacing in thousandths of the size, and tabular digits.
+    spacing: (i16, bool),
     /// The CSS `font` shorthand that draws this face.
     pub css: Rc<str>,
     /// From the top of a line to the baseline.
@@ -77,12 +79,12 @@ fn with_text<R>(f: impl FnOnce(&mut Text) -> Option<R>) -> Option<R> {
 /// Runs `f` with the face for a font, asking the browser about it if it is new.
 /// `None` without a document.
 pub(crate) fn with_face<R>(
-    family: &FontFamily,
-    weight: FontWeight,
-    italic: bool,
+    font: &FontSpec,
     size: f64,
     f: impl FnOnce(&CanvasRenderingContext2d, &mut Face) -> R,
 ) -> Option<R> {
+    let (family, weight, italic) = (&font.family, font.weight, font.italic);
+    let spacing = (font.spacing, font.tabular);
     with_text(|text| {
         if text.generation != generation() {
             text.generation = generation();
@@ -92,6 +94,7 @@ pub(crate) fn with_face<R>(
             face.size == size
                 && face.weight == weight
                 && face.italic == italic
+                && face.spacing == spacing
                 && &face.family == family
         });
         let index = match found {
@@ -107,6 +110,7 @@ pub(crate) fn with_face<R>(
                     weight,
                     italic,
                     size,
+                    spacing,
                     css: css.into(),
                     ascent,
                     height,
@@ -119,18 +123,63 @@ pub(crate) fn with_face<R>(
     })
 }
 
+/// Sets the context's letter spacing. A browser without the property gets a
+/// plain one, which neither measures nor draws with it.
+pub(crate) fn set_letter_spacing(context: &CanvasRenderingContext2d, pixels: f64) {
+    let _ = js_sys::Reflect::set(
+        context,
+        &"letterSpacing".into(),
+        &format!("{pixels}px").into(),
+    );
+}
+
+/// Hands `piece` the parts of `text` with where each starts, and returns the
+/// width of all. With tabular digits each digit is a part of its own, centred
+/// in the width of the widest one; the canvas cannot ask a font for them.
+pub(crate) fn pieces(
+    context: &CanvasRenderingContext2d,
+    text: &str,
+    tabular: bool,
+    mut piece: impl FnMut(&str, f64),
+) -> f64 {
+    let width = |part: &str| context.measure_text(part).map_or(0.0, |m| m.width());
+    if !tabular || !text.bytes().any(|b| b.is_ascii_digit()) {
+        piece(text, 0.0);
+        return width(text);
+    }
+    let cell = (0..10u8)
+        .map(|digit| width(&char::from(b'0' + digit).to_string()))
+        .fold(0.0, f64::max);
+    let mut x = 0.0;
+    let mut rest = text;
+    while !rest.is_empty() {
+        let digit = rest.as_bytes()[0].is_ascii_digit();
+        let end = if digit {
+            1
+        } else {
+            rest.find(|c: char| c.is_ascii_digit())
+                .unwrap_or(rest.len())
+        };
+        let (part, after) = rest.split_at(end);
+        let own = width(part);
+        piece(part, x + if digit { (cell - own) / 2.0 } else { 0.0 });
+        x += if digit { cell } else { own };
+        rest = after;
+    }
+    x
+}
+
 fn measure(text: &str, size: f64, font: &FontSpec) -> Size {
-    let FontSpec {
-        family,
-        weight,
-        italic,
-    } = font;
-    with_face(family, *weight, *italic, size, |context, face| {
+    with_face(font, size, |context, face| {
         let width = match face.widths.get(text) {
             Some(&width) => width,
             None => {
                 context.set_font(&face.css);
-                let width = context.measure_text(text).map_or(0.0, |m| m.width());
+                set_letter_spacing(context, font.spacing_at(size));
+                let width = match font.tabular {
+                    true => pieces(context, text, true, |_, _| {}),
+                    false => context.measure_text(text).map_or(0.0, |m| m.width()),
+                };
                 if face.widths.len() >= CACHED_WIDTHS {
                     face.widths.clear();
                 }
@@ -152,7 +201,11 @@ impl CanvasTextMeasurer {
     /// single static face is drawn as it is, so semibold and bold look like it. The bytes may load in the background: the renderer shows only
     /// the window colour until they are ready. The choice is shared by the whole page.
     pub fn new(family: Option<&str>, font_bytes: Option<&[u8]>) -> Self {
-        let app_font = font_bytes.map(crate::renderer::load_font);
+        // A family the application brought by name wins over its `font_bytes`.
+        let named = family.is_some_and(crate::renderer::is_registered);
+        let app_font = font_bytes
+            .filter(|_| !named)
+            .map(crate::renderer::load_font);
         let system = css::system_families(family, app_font.as_deref());
         with_text(|text| {
             if text.system != system {
@@ -175,11 +228,6 @@ impl TextMeasurer for CanvasTextMeasurer {
     }
 
     fn baseline(&self, font_size: f64, font: &FontSpec) -> Option<f64> {
-        let FontSpec {
-            family,
-            weight,
-            italic,
-        } = font;
-        with_face(family, *weight, *italic, font_size, |_, face| face.ascent)
+        with_face(font, font_size, |_, face| face.ascent)
     }
 }

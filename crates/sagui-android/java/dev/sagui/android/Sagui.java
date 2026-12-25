@@ -9,6 +9,9 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -20,17 +23,22 @@ final class Sagui {
             MIRRORED = 1 << 4, SHOW_KEYBOARD = 1 << 5, CLOSE = 1 << 6, MAGNIFY = 1 << 7;
 
     /** The numbers that Painter reads; the same as in encode.rs. */
-    static final int FORMAT = 2;
+    static final int FORMAT = 3;
 
     static final class Font {
         final Typeface face;
         /** The system has no face as heavy or as slanted, so the glyphs are changed. */
         final boolean bolder, slanted;
+        final boolean tabular;
+        /** Extra space after each character, in ems. */
+        final float spacing;
 
-        Font(Typeface face, boolean bolder, boolean slanted) {
+        Font(Typeface face, boolean bolder, boolean slanted, boolean tabular, float spacing) {
             this.face = face;
             this.bolder = bolder;
             this.slanted = slanted;
+            this.tabular = tabular;
+            this.spacing = spacing;
         }
 
         void apply(Paint paint, float size) {
@@ -38,6 +46,8 @@ final class Sagui {
             paint.setTextSize(size);
             paint.setFakeBoldText(bolder);
             paint.setTextSkewX(slanted ? -0.25f : 0f);
+            paint.setFontFeatureSettings(tabular ? "'tnum'" : null);
+            paint.setLetterSpacing(spacing);
         }
     }
 
@@ -141,11 +151,42 @@ final class Sagui {
         });
     }
 
-    private static void defineFont(int id, String family, int weight, boolean italic) {
-        Typeface regular = Typeface.create(family, Typeface.NORMAL);
+    /** The files of the fonts the application brought. */
+    private static final ArrayList<File> files = new ArrayList<>();
+
+    /** Keeps a font file of the application, and returns its number, or -1. */
+    private static int addFont(byte[] data) {
+        File file = new File(Services.context().getCacheDir(), "sagui-font-" + files.size());
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            out.write(data);
+        } catch (IOException error) {
+            android.util.Log.w("sagui", "a font could not be written", error);
+            return -1;
+        }
+        files.add(file);
+        return files.size() - 1;
+    }
+
+    /** A font of the application's own: the face which Rust chose for the weight. */
+    private static Typeface bundled(int file, int weight, boolean variable) {
+        if (variable && Build.VERSION.SDK_INT >= 26) {
+            return new Typeface.Builder(files.get(file))
+                    .setFontVariationSettings("'wght' " + weight)
+                    .build();
+        }
+        return Typeface.createFromFile(files.get(file));
+    }
+
+    private static void defineFont(int id, String family, int weight, boolean italic,
+            boolean tabular, float spacing, int file, int drawn, boolean slanted,
+            boolean variable) {
+        Typeface regular = file >= 0 ? null : Typeface.create(family, Typeface.NORMAL);
         Typeface face;
         boolean bolder = false;
-        if (Build.VERSION.SDK_INT >= 28) {
+        if (file >= 0) {
+            face = bundled(file, drawn, variable);
+            bolder = weight >= 600 && drawn < 600;
+        } else if (Build.VERSION.SDK_INT >= 28) {
             face = Typeface.create(regular, weight, italic);
             bolder = weight >= 600 && face.getWeight() < 600;
         } else {
@@ -154,7 +195,8 @@ final class Sagui {
             bolder = weight >= 600 && !face.isBold();
         }
         while (fonts.size() <= id) fonts.add(null);
-        fonts.set(id, new Font(face, bolder, italic && !face.isItalic()));
+        boolean lean = italic && !(file >= 0 ? slanted : face.isItalic());
+        fonts.set(id, new Font(face, bolder, lean, tabular, spacing));
     }
 
     private static long fontMetrics(int id, float size) {

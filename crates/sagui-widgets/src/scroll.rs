@@ -38,6 +38,7 @@ use std::sync::OnceLock;
 pub struct ScrollHandle {
     offset: RwSignal<Point>,
     max: RwSignal<Point>,
+    viewport: RwSignal<Size>,
     request: RwSignal<Request>,
     /// Id of the last request some view carried out, so a new view does not repeat it.
     done: RwSignal<u64>,
@@ -50,6 +51,7 @@ pub fn scroll_handle() -> ScrollHandle {
     ScrollHandle {
         offset: signal(Point::ZERO),
         max: signal(Point::ZERO),
+        viewport: signal(Size::ZERO),
         request: signal(Request::default()),
         done: signal(0),
         at_end: signal(true),
@@ -130,6 +132,18 @@ impl ScrollHandle {
     /// The farthest the view can scroll: content size minus viewport size. Tracked.
     pub fn max_offset(self) -> Point {
         self.max.get()
+    }
+
+    /// The size of the part in sight at the last layout, without scroll bars.
+    /// Zero before the first one. Tracked.
+    ///
+    /// ```
+    /// # use sagui_widgets::scroll_handle;
+    /// let log = scroll_handle();
+    /// let lines = move || (log.viewport().height / 20.0).floor();
+    /// ```
+    pub fn viewport(self) -> Size {
+        self.viewport.get()
     }
 
     /// Scrolls to `offset`. `f64::INFINITY` means the end of that axis.
@@ -237,7 +251,10 @@ impl<'a> RowKey<'a> {
 /// The offset that shows `target` with the least movement, given both in window coordinates.
 pub(crate) fn reveal_offset(offset: Point, viewport: Rect, target: Rect) -> Point {
     fn delta(lo: f64, hi: f64, start: f64, end: f64) -> f64 {
-        if start < lo {
+        // A target that covers the viewport is as much in sight as it can be.
+        if start <= lo && end >= hi {
+            0.
+        } else if start < lo {
             start - lo
         } else if end > hi {
             (end - hi).min(start - lo)
@@ -424,6 +441,12 @@ impl ScrollLink {
             handle.offset.set_if_changed(offset);
             handle.max.set_if_changed(max);
             handle.at_end.set_if_changed(self.ends(offset, max));
+        }
+    }
+
+    pub(crate) fn publish_viewport(&self, size: Size) {
+        if let Some(handle) = self.handle {
+            handle.viewport.set_if_changed(size);
         }
     }
 
@@ -1254,6 +1277,7 @@ impl Widget for ScrollViewerWidget {
             cx.request_paint();
         }
         self.link.publish(self.offset, max);
+        self.link.publish_viewport(self.viewport_size);
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {

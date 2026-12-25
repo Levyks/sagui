@@ -10,6 +10,7 @@ use sagui_core::render::{
     FillRule, PathGeometry, PathOp, RenderCommand, RenderList, Renderer, TextMeasurer,
 };
 use sagui_core::style::{FontFamily, FontSpec, FontWeight};
+use std::borrow::Cow;
 use tiny_gdi::{
     GdiCanvas, GdiTextMeasurer as NativeTextMeasurer, ITALIC, LineCap, LineJoin, Paint, PathSeg,
     RectF, Rgba, Shape, Stroke,
@@ -22,15 +23,37 @@ fn to_rgba(c: Color) -> Rgba {
 
 /// Win32 `lfWeight` for each sagui weight.
 fn lf_weight(weight: FontWeight) -> u16 {
-    // handles every FontWeight
-    match weight {
-        FontWeight::Normal => 400,
-        FontWeight::Semibold => 600,
-        FontWeight::Bold => 700,
-        _ => {
-            debug_assert!(false, "a new FontWeight is not handled here");
-            400
-        }
+    weight.value()
+}
+
+/// Makes the TTF or OTF file in `bytes` a face of the family `name`, for this
+/// process only. Any number of faces can share a name. `false` for a file GDI
+/// cannot use.
+///
+/// GDI draws a variable font at its default weight and thickens it for Bold.
+pub fn register_font(name: &str, bytes: &[u8]) -> bool {
+    // GDI cuts a family name off at 31 UTF-16 units.
+    let mut units = 0;
+    let short: String = name
+        .chars()
+        .take_while(|c| {
+            units += c.len_utf16();
+            units <= 31
+        })
+        .collect();
+    sagui_core::fonts::renamed(bytes, &short)
+        .is_some_and(|file| tiny_gdi::add_memory_font(name, &file))
+}
+
+/// The family name GDI is asked for.
+fn family_of<'a>(family: &'a FontFamily, default: &'a str) -> Cow<'a, str> {
+    match family {
+        FontFamily::System => Cow::Borrowed(default),
+        FontFamily::Monospace => sagui_core::fonts::mono_family()
+            .map_or(Cow::Borrowed("Consolas"), |name| {
+                Cow::Owned(name.to_string())
+            }),
+        FontFamily::Named(name) => Cow::Borrowed(name.as_ref()),
     }
 }
 
@@ -80,16 +103,6 @@ impl GdiTextMeasurer {
     }
 }
 
-impl GdiTextMeasurer {
-    fn family<'a>(&'a self, font: &'a FontSpec) -> &'a str {
-        match &font.family {
-            FontFamily::System => &self.default_family,
-            FontFamily::Monospace => "Consolas",
-            FontFamily::Named(n) => n.as_ref(),
-        }
-    }
-}
-
 impl TextMeasurer for GdiTextMeasurer {
     fn set_dpi_scale(&mut self, dpi_scale: f64) {
         if let Some(m) = &self.inner {
@@ -119,13 +132,21 @@ impl TextMeasurer for GdiTextMeasurer {
                 font_size * 1.25,
             );
         };
-        let sz = m.measure_text_styled(text, font_size as f32, self.family(font), gdi_style(font));
+        m.set_text_spacing(font.spacing, font.tabular);
+        let sz = m.measure_text_styled(
+            text,
+            font_size as f32,
+            &family_of(&font.family, &self.default_family),
+            gdi_style(font),
+        );
+        m.set_text_spacing(0, false);
         Size::new(sz.width as f64, sz.height as f64)
     }
 
     fn baseline(&self, font_size: f64, font: &FontSpec) -> Option<f64> {
         let m = self.inner.as_ref()?;
-        m.baseline(font_size as f32, self.family(font), gdi_style(font))
+        let family = family_of(&font.family, &self.default_family);
+        m.baseline(font_size as f32, &family, gdi_style(font))
             .map(f64::from)
     }
 }
@@ -546,20 +567,18 @@ impl Renderer for GdiRenderer {
                     font,
                     color,
                 } => {
-                    let family = match &font.family {
-                        FontFamily::System => self.default_family.as_str(),
-                        FontFamily::Monospace => "Consolas",
-                        FontFamily::Named(n) => n.as_ref(),
-                    };
+                    let family = family_of(&font.family, &self.default_family);
+                    canvas.set_text_spacing(font.spacing, font.tabular);
                     canvas.draw_text_styled(
                         text,
                         origin.x as f32,
                         origin.y as f32,
                         *font_size as f32,
-                        family,
+                        &family,
                         gdi_style(font),
                         to_rgba(*color),
                     );
+                    canvas.set_text_spacing(0, false);
                 }
                 RenderCommand::PushClip(rect) => {
                     canvas.push_clip(to_rect_f(*rect));
