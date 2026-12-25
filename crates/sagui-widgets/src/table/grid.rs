@@ -229,6 +229,9 @@ pub(crate) struct Core {
     /// The line under a press that ended an edit moved: the pointer is still on
     /// it. Where it was on screen, top and bottom, and where it is in the content.
     pub pin: Option<(f64, f64, f64)>,
+    /// The row height `lines` was built with, when rows have their own: while it
+    /// holds, the application is not asked of every row again.
+    pub measured: Option<f64>,
     /// A divider being dragged: column, pointer start, width then, and which
     /// way widens it.
     pub resizing: Option<(usize, f64, f64, f64)>,
@@ -294,6 +297,7 @@ impl Core {
     }
 
     pub fn rebuild_display(&mut self) {
+        self.measured = None;
         if self.groups.is_empty() {
             self.display = None;
             return;
@@ -792,14 +796,18 @@ impl Inner {
         let core = &mut self.core;
         let count = core.line_count();
         let base = core.look.row;
-        core.lines = if self.model.has_row_heights() {
-            Lines::each((0..count).map(|line| match core.line(line) {
+        if !self.model.has_row_heights() {
+            core.lines = Lines::uniform(count, base);
+        } else if core.measured == Some(base) {
+            // What wraps and what is open is added again below.
+            core.lines.grow(Vec::new());
+        } else {
+            core.lines = Lines::each((0..count).map(|line| match core.line(line) {
                 Line::Row(row) => self.model.row_height(row).unwrap_or(base).max(1.),
                 _ => base,
-            }))
-        } else {
-            Lines::uniform(count, base)
-        };
+            }));
+            core.measured = Some(base);
+        }
         let mut extra: FxHashMap<usize, f64> = FxHashMap::default();
         for (&token, &height) in &core.wrapped {
             if let Some(row) = self.model.row_of(token)
