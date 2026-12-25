@@ -15,6 +15,7 @@ pub(crate) struct Host {
     pub timers: Timers,
     pub today: Option<TodaySource>,
     pub system_dark: Option<RwSignal<Option<bool>>>,
+    pub window_hidden: Option<RwSignal<bool>>,
 }
 
 thread_local! {
@@ -85,6 +86,20 @@ pub fn system_dark() -> Memo<bool> {
     let signal =
         CURRENT.with(|current| current.borrow().as_ref().and_then(|host| host.system_dark));
     Memo::new(move || signal.and_then(|signal| signal.get()) == Some(true))
+}
+
+/// Whether nothing of the window can be seen: it is minimised, or the browser
+/// page or the Android activity is in the background. Live, and `None` outside a
+/// mount. A view that polls or animates something of its own can stop then.
+///
+/// Call it while a view is built.
+pub fn window_hidden() -> Option<RwSignal<bool>> {
+    CURRENT.with(|current| {
+        current
+            .borrow()
+            .as_ref()
+            .and_then(|host| host.window_hidden)
+    })
 }
 
 /// The dispatcher of the tree that is mounting the current view.

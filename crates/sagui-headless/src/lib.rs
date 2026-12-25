@@ -6,12 +6,14 @@ mod clipboard;
 pub use clipboard::set_files_on;
 #[cfg(feature = "a11y")]
 mod query;
+mod replies;
 #[cfg(feature = "a11y")]
 mod select;
 mod system;
 pub use builder::TestBuilder;
 #[cfg(feature = "a11y")]
 pub use query::Locator;
+pub use replies::{Replies, Request};
 /// The role used by [`TestHarness::by_role`](TestApp::by_role) and found on every semantic node.
 #[cfg(feature = "a11y")]
 pub use sagui_core::accesskit::Role;
@@ -232,6 +234,13 @@ impl TestHarness {
     /// The theme in effect.
     pub fn theme(&self) -> sagui_core::style::Theme {
         self.tree.theme()
+    }
+
+    /// Stands for the window being minimised, or the page or activity going to
+    /// the background, and coming back.
+    pub fn set_window_hidden(&mut self, hidden: bool) {
+        self.tree.set_window_hidden(hidden);
+        self.pump_frame();
     }
 
     /// What the application asked of the system, and what it will be told.

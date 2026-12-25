@@ -87,6 +87,8 @@ public final class SaguiView extends View {
     protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
         if (visibility == VISIBLE) claim();
+        // Refreshing on a timer pauses while the activity is in the background.
+        if (Sagui.shows(this)) Sagui.hidden(visibility != VISIBLE);
     }
 
     @Override

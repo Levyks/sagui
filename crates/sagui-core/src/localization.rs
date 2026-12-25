@@ -168,11 +168,13 @@ pub enum Message {
     PageUnsupported,
     /// How the keyboard leaves a code box, where Tab indents.
     CodeBoxLeave,
+    /// Shown by a button whose action broke without saying why.
+    ActionFailed,
 }
 
 impl Message {
     /// Every message, for a locale pack or a test that has to cover them all.
-    pub const ALL: [Self; 89] = [
+    pub const ALL: [Self; 90] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -262,6 +264,7 @@ impl Message {
         Self::OpenInBrowser,
         Self::PageUnsupported,
         Self::CodeBoxLeave,
+        Self::ActionFailed,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -274,6 +277,7 @@ impl Message {
             Self::OpenInBrowser => Some("Open in browser"),
             Self::PageUnsupported => Some("Web pages cannot be shown here"),
             Self::CodeBoxLeave => Some("Press Escape, then Tab to leave"),
+            Self::ActionFailed => Some("That did not work"),
             Self::Delete => Some("Delete"),
             Self::SelectAll => Some("Select all"),
             Self::NoItems => Some("No items"),
@@ -764,6 +768,7 @@ pub mod packs {
                 (HexColor, "Hex color"),
                 (InvalidColor, "Enter a color such as #2563EB"),
                 (ColorSwatches, "Preset colors"),
+                (ActionFailed, "That did not work"),
             ],
             None,
         )
@@ -913,6 +918,7 @@ pub mod packs {
                 (HexColor, "Cor hexadecimal"),
                 (InvalidColor, "Informe uma cor como #2563EB"),
                 (ColorSwatches, "Cores predefinidas"),
+                (ActionFailed, "Não foi possível concluir"),
             ],
             None,
         )
@@ -1066,6 +1072,7 @@ pub mod packs {
                 (HexColor, "Color hexadecimal"),
                 (InvalidColor, "Introduce un color como #2563EB"),
                 (ColorSwatches, "Colores predefinidos"),
+                (ActionFailed, "No se pudo completar"),
             ],
             None,
         )
@@ -1201,6 +1208,7 @@ pub mod packs {
                 (HexColor, "十六进制颜色"),
                 (InvalidColor, "请输入颜色，例如 #2563EB"),
                 (ColorSwatches, "预设颜色"),
+                (ActionFailed, "操作失败"),
             ],
             None,
         )
@@ -1367,6 +1375,7 @@ pub mod packs {
                 (HexColor, "Hex-Farbe"),
                 (InvalidColor, "Farbe wie #2563EB eingeben"),
                 (ColorSwatches, "Vorgegebene Farben"),
+                (ActionFailed, "Das hat nicht geklappt"),
             ],
             None,
         )
@@ -1518,6 +1527,7 @@ pub mod packs {
                 (HexColor, "Couleur hexadécimale"),
                 (InvalidColor, "Saisissez une couleur comme #2563EB"),
                 (ColorSwatches, "Couleurs prédéfinies"),
+                (ActionFailed, "L’action a échoué"),
             ],
             None,
         )
@@ -1659,6 +1669,7 @@ pub mod packs {
                 (HexColor, "16進カラー"),
                 (InvalidColor, "#2563EB のように入力してください"),
                 (ColorSwatches, "プリセットの色"),
+                (ActionFailed, "操作に失敗しました"),
             ],
             None,
         )

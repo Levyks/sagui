@@ -236,6 +236,7 @@ impl WinitAppHandler {
             }
             WindowEvent::Occluded(value) => {
                 let sec = &mut self.secondary_windows[idx];
+                sec.tree.set_window_hidden(value);
                 sec.schedule.reset(&mut sec.tree, &sec.window, value);
             }
             WindowEvent::Focused(false) => {
@@ -254,6 +255,9 @@ impl WinitAppHandler {
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 if let Some(sec) = self.secondary_windows.get_mut(idx) {
+                    #[cfg(windows)]
+                    sec.tree
+                        .set_window_hidden(sec.window.is_minimized() == Some(true));
                     sec.schedule.reset(&mut sec.tree, &sec.window, false);
                 }
             }

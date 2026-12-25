@@ -1837,6 +1837,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 WindowEvent::RedrawRequested => self.redraw_tray_popup(idx),
                 WindowEvent::Occluded(value) => {
                     let p = &mut self.tray_popups[idx];
+                    p.tree.set_window_hidden(value);
                     p.schedule.reset(&mut p.tree, &p.window, value);
                 }
                 WindowEvent::CursorMoved { position, .. } => {
@@ -1985,11 +1986,17 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 }
             }
             WindowEvent::Occluded(value) => {
+                self.tree.set_window_hidden(value);
                 if let Some(w) = &self.window {
                     self.schedule.reset(&mut self.tree, w, value);
                 }
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                // Windows says nothing of a minimised window but its size.
+                #[cfg(windows)]
+                if let Some(w) = &self.window {
+                    self.tree.set_window_hidden(w.is_minimized() == Some(true));
+                }
                 if let (Some(sig), Some(w)) = (&self.maximized_signal, &self.window) {
                     let is_max = w.is_maximized();
                     if sig.get() != is_max {

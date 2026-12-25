@@ -234,6 +234,23 @@ impl App {
         self
     }
 
+    /// Runs the futures of [`load`](crate::task) and `task` on another executor,
+    /// such as tokio's, instead of polling them on the UI thread. The answers
+    /// still arrive on the UI thread. It applies to the thread that calls it, which
+    /// is the one that runs the application.
+    ///
+    /// ```ignore
+    /// let handle = runtime.handle().clone();
+    /// App::new().spawner(move |future| {
+    ///     handle.spawn(future);
+    /// })
+    /// ```
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn spawner(self, spawn: impl Fn(crate::task::BoxFuture) + 'static) -> Self {
+        crate::task::set_spawner(spawn);
+        self
+    }
+
     pub fn min_size(mut self, width: f64, height: f64) -> Self {
         self.config.min_size = Some(Size::new(width.max(1.0), height.max(1.0)));
         self

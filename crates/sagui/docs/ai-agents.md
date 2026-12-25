@@ -41,6 +41,7 @@ Read [getting started](getting-started.md) and the five rules at the top of the 
 | A control that does not exist yet | [writing a widget](custom-widgets.md) |
 | Colours, dark mode, density | [theming](theming.md) |
 | Computed or shared state | [reactivity](reactivity.md) |
+| Requests to a server, actions, streams | [async](async.md) |
 | Tests | [headless testing](headless-testing.md) |
 | A page in a browser, or a phone | [wasm](wasm.md), [android](android.md), [phone](phone.md) |
 | Files, links, permissions | [system services](system.md) |

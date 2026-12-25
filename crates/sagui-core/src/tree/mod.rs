@@ -1197,6 +1197,9 @@ pub struct UiTree {
     /// scope that owns it. Secondary trees share the signal.
     system_dark: RwSignal<Option<bool>>,
     system_scope: Option<std::rc::Rc<ReactiveScope>>,
+    /// Whether this tree's window is out of sight, and the scope that owns the
+    /// signal. Each window has its own.
+    window_hidden: (ReactiveScope, RwSignal<bool>),
     localization: Option<Localization>,
     localization_signal: Option<ReadSignal<Localization>>,
     last_reactive_epoch: u64,
@@ -1391,6 +1394,11 @@ impl UiTree {
             text_scale: None,
             source_theme: Theme::sagui(),
             scopes: None,
+            window_hidden: {
+                let mut scope = ReactiveScope::new();
+                let hidden = scope.signal(false);
+                (scope, hidden)
+            },
             system_dark,
             system_scope: Some(std::rc::Rc::new(system_scope)),
             localization,
@@ -1463,6 +1471,13 @@ impl UiTree {
         self.system_dark.set_if_changed(dark);
         // At once, for a host that draws right after.
         self.follow_theme_source();
+    }
+
+    /// Tells the tree that nothing of its window can be seen, or that it can
+    /// again. Hosts call it; views read it through
+    /// [`window_hidden`](crate::host::window_hidden).
+    pub fn set_window_hidden(&mut self, hidden: bool) {
+        self.window_hidden.1.set_if_changed(hidden);
     }
 
     /// Whether a change of the system's appearance changes the theme, which is
@@ -1702,6 +1717,7 @@ impl UiTree {
             timers: self.timers.clone(),
             today: self.today.clone(),
             system_dark: Some(self.system_dark),
+            window_hidden: Some(self.window_hidden.1),
         });
         let mut scope = ReactiveScope::new();
         let node = scope.run(|| build(self));
