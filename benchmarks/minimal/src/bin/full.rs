@@ -25,7 +25,11 @@ impl sagui::core::tree::NativeContent for Content {
 }
 
 fn main() {
-    App::new().touch_screen().run(|| {
+    let app = App::new()
+        .app_id("dev.sagui.full")
+        .remember_window()
+        .single_instance(|_| {});
+    app.touch_screen().run(|| {
         let items = signal(vec![Item {
             id: 1,
             name: "one".into(),

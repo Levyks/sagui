@@ -86,11 +86,20 @@ pub enum WindowCommand {
     Close,
 }
 
+fn is_window_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
+}
+
 /// Request to spawn a secondary top-level window via `Cx::open_window`.
 pub struct NewWindowRequest {
     pub title: String,
     pub size: Size,
     pub builder: Box<dyn FnOnce(&mut UiTree) -> NodeId>,
+    /// The name its place is kept under, for [`Cx::open_window_remembered`].
+    pub remember: Option<String>,
 }
 
 /// Deferred structural actions queued through `Cx` during event dispatch.
@@ -236,7 +245,34 @@ impl<'a> Cx<'a> {
                 title: title.into(),
                 size,
                 builder: Box::new(move |tree| view.build(tree)),
+                remember: None,
             }));
+    }
+
+    /// [`open_window`](Self::open_window) for a window which opens where and as
+    /// large as the one of this `name` was last closed, if the application has
+    /// `App::remember_window`. `size` is what the first one has.
+    ///
+    /// # Panics
+    ///
+    /// If `name` is not 1 to 64 of `a`-`z`, `0`-`9`, `-` and `_`: it is part of a
+    /// file name.
+    pub fn open_window_remembered<V: View + 'static>(
+        &mut self,
+        name: impl Into<String>,
+        title: impl Into<String>,
+        size: Size,
+        view: V,
+    ) {
+        let name = name.into();
+        assert!(
+            is_window_name(&name),
+            "Cx::open_window_remembered: {name:?} is not a name of a-z, 0-9, - and _"
+        );
+        self.open_window(title, size, view);
+        if let Some(PendingAction::OpenWindow(request)) = self.pending_actions.last_mut() {
+            request.remember = Some(name);
+        }
     }
 
     pub fn focus(&mut self, id: NodeId) {
@@ -2651,4 +2687,15 @@ impl<C: ViewTuple, V: View> ViewTuple for Append<C, V> {
         ids.push(self.1.build(tree));
         ids
     }
+}
+
+#[test]
+fn a_window_name_is_safe_in_a_file_name() {
+    for good in ["log", "tool-window_2"] {
+        assert!(is_window_name(good), "{good}");
+    }
+    for bad in ["", "Log", "a.b", "a/b", "..", "a b", "é"] {
+        assert!(!is_window_name(bad), "{bad}");
+    }
+    assert!(!is_window_name(&"a".repeat(65)));
 }

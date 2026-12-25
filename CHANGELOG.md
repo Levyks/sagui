@@ -21,6 +21,10 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Linux: the window follows the light or dark setting of the desktop, `sagui-webview` shows pages on X11, and the
   tray icon works, with a native menu. An application with a web view or a tray needs GTK 3 to start.
 - `App::app_id("dev.example.notes")` names the application to the system: windows are grouped by it, and what the system keeps for the application goes by it.
+- `App::remember_window()` opens the main window where and as large as it was closed, and so does
+  `cx.open_window_remembered(name, ..)` for a secondary one. `App::single_instance(..)` hands a second
+  start to the running copy, and `sagui::is_first_instance(..)` asks before a slow start. See
+  [Desktop applications](crates/sagui/docs/desktop.md).
 - When the compositor or display server stops, `run` returns with a message instead of a panic on Wayland.
 - Following a press while layout moves, closing tabs from the overflow menu, lining up controls and moving
   between renderers are linked only where they can be used or cost much less than before.

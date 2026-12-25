@@ -61,6 +61,8 @@ $symbols = [ordered]@{
     'notifications'       = 'windows', 'notify'
     'share window'        = 'windows', 'share'
     'theme scopes'        = 'tree', 'UiTree', 'sync_scopes'
+    'window memory'       = 'memory', 'Memory'
+    'single instance'     = 'instance', 'windows'
 }
 
 $flags = $env:RUSTFLAGS

@@ -1,6 +1,8 @@
 //! Secondary top-level window lifecycle, rendering, and event dispatch (`Cx::open_window`).
 
 use crate::backend::WindowRenderer;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+use crate::extra::Moment;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::input::OsClipboard;
 use crate::input::{
@@ -67,9 +69,22 @@ impl WinitAppHandler {
         {
             attrs = attrs.with_window_icon(Some(icon));
         }
-        attrs = crate::identity::name_window(attrs, self.app_id.as_deref());
+        attrs = crate::identity::name_window(attrs, self.app_id());
         let title_theme = self.native_theme(tree.theme().dark);
         attrs = attrs.with_theme(title_theme);
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        if let Some(name) = &req.remember {
+            crate::extra::tell(
+                &mut self.identity,
+                &mut Moment::Make {
+                    name: Some(name),
+                    attrs: &mut attrs,
+                    event_loop,
+                    min: None,
+                    max: None,
+                },
+            );
+        }
         let Ok(window) = event_loop.create_window(attrs) else {
             return;
         };
@@ -91,6 +106,10 @@ impl WinitAppHandler {
         };
         self.name_backend(&mut tree, assumed);
         self.show(&window, false);
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        if req.remember.is_some() {
+            crate::extra::tell(&mut self.identity, &mut Moment::Made(&window));
+        }
         window.request_redraw();
         self.secondary_windows.push(SecondaryWindow {
             window,
@@ -184,7 +203,7 @@ impl WinitAppHandler {
         let modifiers = self.modifiers;
         match event {
             WindowEvent::CloseRequested => {
-                self.secondary_windows.remove(idx);
+                self.close_secondary(idx);
                 return;
             }
             WindowEvent::Focused(true) if !self.secondary_windows[idx].schedule.occluded => {
@@ -338,13 +357,22 @@ impl WinitAppHandler {
         self.finish_secondary_event(event_loop, idx);
     }
 
+    fn close_secondary(&mut self, idx: usize) {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        {
+            let id = self.secondary_windows[idx].window.id();
+            crate::extra::tell(&mut self.identity, &mut Moment::Closing(id));
+        }
+        self.secondary_windows.remove(idx);
+    }
+
     pub(crate) fn finish_secondary_event(&mut self, event_loop: &ActiveEventLoop, idx: usize) {
         let Some(sec) = self.secondary_windows.get_mut(idx) else {
             return;
         };
         let new_windows = sec.tree.take_new_window_requests();
         if drain_window_commands(&mut sec.tree, Some(&sec.window), None) {
-            self.secondary_windows.remove(idx);
+            self.close_secondary(idx);
         } else if sec.schedule.ready() && (sec.tree.needs_redraw() || sec.touch.is_flinging()) {
             sec.window.request_redraw();
         }

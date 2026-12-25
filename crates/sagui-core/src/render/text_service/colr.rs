@@ -240,10 +240,11 @@ impl<'a> Canvas<'a> {
             (xy * dy - yy * dx) / det,
             (yx * dx - xx * dy) / det,
         ];
-        let (columns, rows) = self.clips.last().map_or_else(
-            || (0..self.width, 0..self.height),
-            |clip| (clip.columns.clone(), clip.rows.clone()),
-        );
+        let whole = (0..self.width, 0..self.height);
+        let (columns, rows) = self
+            .clips
+            .last()
+            .map_or(whole, |clip| (clip.columns.clone(), clip.rows.clone()));
         if !self.spend(columns.len() * rows.len()) {
             return;
         }

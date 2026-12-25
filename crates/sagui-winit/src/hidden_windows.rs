@@ -574,6 +574,7 @@ impl ApplicationHandler<TrayUserEvent> for BoundThemeCase {
         app.spawn_secondary_window(
             el,
             sagui_core::tree::NewWindowRequest {
+                remember: None,
                 title: "Detail".into(),
                 size: Size::new(240., 160.),
                 builder: Box::new(|tree| Probe::Secondary.build(tree)),

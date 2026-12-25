@@ -5,8 +5,15 @@ use winit::window::WindowAttributes;
 /// Before the first window: Windows groups the taskbar by it, and shows notifications
 /// under it.
 #[cfg(windows)]
+#[cold]
+#[inline(never)]
 pub(crate) fn name_process(id: &str) {
-    let wide: Vec<u16> = id.encode_utf16().chain([0]).collect();
+    // `App::app_id` lets in 128 ASCII characters at most. Written out by hand, since
+    // every application carries this.
+    let mut wide = [0_u16; 129];
+    for (wide, byte) in wide.iter_mut().zip(id.bytes().take(128)) {
+        *wide = byte.into();
+    }
     // SAFETY: the string ends in a zero and lives through the call. If it fails, the
     // system goes by the program's path.
     unsafe {
