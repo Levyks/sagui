@@ -56,7 +56,7 @@ number_input(price).label("Price").decimals(2).range(0.0, 1_000_000.0)
 
 `number_input` edits `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `usize`, `f32`, `f64` or an `Option` of one of them. Only an `Option` can be left empty; any other type gets its last value back when an empty field loses the focus.
 
-There is no range unless you set one, only the limits of the type. A typed value outside the range is written as typed, shown with an error and blocks submission. With `.clamp(true)` it is brought into range when the field is committed instead. The minus and plus buttons and the arrow keys always stay in range.
+There is no range unless you set one, only the limits of the type. A typed value outside the range is written as typed, shown with an error and blocks submission. One the type cannot hold, such as 300 in a `u8`, is refused with the same error, and the value goes back to what it was before typing. With `.clamp(true)` it is brought into range when the field is committed instead. The minus and plus buttons and the arrow keys always stay in range.
 
 Display and typing follow the decimal and thousands separators of the app locale. Turn grouping off with `.grouping(false)` for years, ports and identifiers.
 
