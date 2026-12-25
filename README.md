@@ -39,7 +39,7 @@ cargo run -p sagui --example permissions -- --pt
 cargo test -p sagui --features headless --test checkable_tree
 ```
 
-For an existing 0.3 application, start with the [migration guide](https://github.com/Levyks/sagui/blob/main/docs/migration-0.4.md) and [release notes](https://github.com/Levyks/sagui/blob/main/CHANGELOG.md).
+For an application on 0.4, start with the [migration guide](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/migrating-to-0.5.md) and [release notes](https://github.com/Levyks/sagui/blob/main/CHANGELOG.md).
 
 ## Inspector, for you and your AI agent
 
@@ -103,10 +103,12 @@ fn increments() {
 | [Forms](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/forms.md) | validation, reset, live field projections and optional derives |
 | [Theming](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/theming.md) | presets, accent, density, system light/dark, tokens and text presets |
 | [Data controls](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/data-controls.md) | typed tables, lists, selection and virtualization |
+| [Menus, groups, colour and pictures](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/controls.md) | context menus, menu and tool bars, expander, colour picker, custom paint, images |
+| [Writing a widget](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/custom-widgets.md) | measure, paint, events, focus, accessibility and a test |
 | [Popups and dialogs](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/popups.md) | anchored popups, dialogs, how they close and where focus goes |
 | [Drag and drop](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/drag-and-drop.md) | reordering, drop zones and files from the system |
 | [Icons](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/icons.md) | the Lucide set and your own icons |
-| [Navigation and feedback](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/navigation-and-feedback.md) | navigation, toasts, badges, empty states, segmented and date ranges |
+| [Navigation and feedback](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/navigation-and-feedback.md) | navigation, tabs, toasts, badges, empty states, segmented and date ranges |
 | [Checkable trees](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/tree.md) | mixed states, cascading, lazy loading and custom rows |
 | [Binary size](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/binary-size.md) | release settings, what each further page costs, what `panic = "abort"` changes |
 | [Rendering](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/rendering.md) | backend contracts, damage, supported operations and text limits |
@@ -118,6 +120,7 @@ fn increments() {
 | [WebAssembly](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/wasm.md) | build and run sagui in the browser |
 | [Android](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/android.md) | build and run sagui on a phone |
 | [Views for phones](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/phone.md) | pages, sheets, a bottom bar and gestures |
+| [Desktop applications](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/desktop.md) | app id, remembered windows, one copy at a time, tray and closing |
 | [System services](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/system.md) | links, sharing, files, permissions and notifications on each platform |
 | [Accessibility](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/accessibility.md) | UIA/screen-reader integration — what works, what doesn't yet |
 | [Localization](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/localization.md) | live locale switching, custom catalogs, formatting rules |
@@ -134,6 +137,9 @@ fn increments() {
 | `canvas` | browser builds only: the browser's own Canvas 2D draws shapes and text |
 | `a11y` | `accesskit` accessibility trees + UIA (in default) |
 | `dialogs` | native file/message dialogs (in default) |
+| `icons` | the Lucide icon set as `sagui::icons`, linked only as far as used |
+| `android` | the Android host (part of `native`; does nothing on other targets) |
+| `d2d-offscreen` | `d2d`, plus drawing with Direct2D into memory without a window |
 | `devtools` | live diagnostics overlay (in default; compiles away entirely when off) |
 | `inspect` | lets [`sagui-inspect`](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/inspector.md), a browser-style inspector for people and AI agents, connect to debug builds |
 | `tray` | system tray with native + rendered cascading menus |
@@ -169,10 +175,16 @@ Without default features, `winit` needs `native` or a renderer named. Automatic 
 | `sagui-core` | Reactive signals, `UiTree`, layout, retained paint cache, dirty regions, animations, `accesskit` |
 | `sagui-widgets` | The desktop control set and layout panels |
 | `sagui-winit` | Desktop `PlatformHost` (`winit` 0.30, multi-backend, `accesskit_winit`, system tray) |
+| `sagui-android` | Android host: draws with the system's Canvas in a View |
+| `sagui-canvas` | Browser Canvas 2D renderer |
 | `sagui-gdi` / `tiny-gdi` | Native Win32 GDI/GDI+ + ClearType renderer |
 | `sagui-sw` | Cross-platform CPU software renderer (`tiny-skia` + `swash` + `softbuffer`) |
 | `sagui-wgpu` | GPU renderer (`wgpu` instanced SDF + glyph atlas) |
 | `sagui-headless` | Parallel headless `TestHarness`, `VirtualClock`, `RecordingRenderer` |
+| `sagui-icons` | Lucide icons as compact data |
+| `sagui-inspect` | Connects a running application to its inspector (the `inspect` feature) |
+| `sagui-inspector` | The `sagui-inspect` program: window, commands and MCP server |
+| `sagui-webview` | A web page in a layout, drawn by the system's web engine |
 | `sagui-wasm-demo` | Small browser applications that the scripts measure and test |
 
 ## Localization
@@ -181,20 +193,25 @@ Sagui defaults to US English; opt-in feature flags add built-in packs for
 Brazilian Portuguese, Spanish, Simplified Chinese, German, French, and
 Japanese — covering built-in widget text, calendar names, date order, and
 decimal separators. Because the locale can be a **signal**, switching
-languages updates every widget and open dialog live, in place:
+languages updates every widget and open dialog live, in place. This needs the
+`locale-pt-br` feature:
 
 ```rust
-let locale = RwSignal::new(packs::english());
-App::new().localization_signal(locale).run(move || {
-    vstack((
-        hstack((
-            button("English").on_click(move || locale.set(packs::english())),
-            button("Português")
-                .on_click(move || locale.set(packs::brazilian_portuguese())),
-        )),
-        date_picker(RwSignal::new(SimpleDate::new(2026, 12, 31))),
-    ))
-});
+use sagui::{localization::packs, prelude::*};
+
+fn main() {
+    let locale = RwSignal::new(packs::english());
+    App::new().localization_signal(locale).run(move || {
+        vstack((
+            hstack((
+                button("English").on_click(move || locale.set(packs::english())),
+                button("Português")
+                    .on_click(move || locale.set(packs::brazilian_portuguese())),
+            )),
+            date_picker(RwSignal::new(SimpleDate::new(2026, 12, 31))),
+        ))
+    });
+}
 ```
 
 Custom catalogs, per-message overrides, and the full formatting rules are in
@@ -207,10 +224,17 @@ Annotated, runnable references — `cargo run --example <name>`:
 
 | Example | Demonstrates |
 | :--- | :--- |
+| `orders` | a whole application: remote table, search, forms, dialogs, a remembered layout (needs `--features icons`) |
 | `hello_world` | the smallest possible app, heavily commented |
 | `counter` | signals, events, basic layout |
 | `form` | validated fields, shared actions, discard and close veto |
 | `data_table` | typed, sortable and filterable data with stable selection |
+| `select` | searched, multiple, grouped and remote choices |
+| `select_async` | a `select` loaded through an async runtime |
+| `command_palette` | a command palette over the application's actions |
+| `custom_picker` | an emoji picker of your own, from a popup and buttons |
+| `drag_drop` | cards between columns, and files from the system |
+| `split_tabs` | two groups of tabs, with tabs moved between them |
 | `permissions` | checkable device tree, lazy groups and a summary tab, with optional `--pt` |
 | `layout_overflow` | interactive tour of the layout/overflow contract, with DevTools |
 | `theming` | live reactive dark/light theme switching |

@@ -2,7 +2,7 @@
 
 An application is one Rust library shown in an Android `View`. Android's own Canvas draws it on the GPU, with the system's fonts, emoji and scripts. There is no other Java or Kotlin library in it.
 
-The Android host is new. It was tried on an emulator with Android 17 (API 37). See [Limits](#limits) before you ship with it.
+The Android host is new. It was tried on an emulator with Android 17 (API 37) and on one phone. See [Limits](#limits) before you ship with it.
 
 ## Start a project
 

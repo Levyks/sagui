@@ -68,7 +68,13 @@ for (const source of sources) {
       const [path, anchor] = url.split('#');
       // crates.io reads the README from another folder than GitHub does.
       if (source === 'README.md' && path) fail(`README.md: ${url}: must be an absolute address`);
-      checkFile(source, url, path ? join(root, dirname(source), path) : join(root, source), anchor);
+      const file = path ? join(root, dirname(source), path) : join(root, source);
+      checkFile(source, url, file, anchor);
+      // A guide is read in the cargo registry too, where only the package is.
+      const inPackage = relative(join(root, 'crates/sagui'), file).replaceAll('\\', '/');
+      if (source.startsWith(`${guides}/`) && !packaged.has(inPackage)) {
+        fail(`${source}: ${url}: not in the package, so it must be an absolute address`);
+      }
     }
   }
 }

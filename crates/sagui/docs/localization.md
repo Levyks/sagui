@@ -69,7 +69,8 @@ Each catalog includes formatting rules and messages.
 - **Month and weekday names**, full and abbreviated, including the calendar's
   first-day-of-week column mapping (`month_name`, `weekday_label`,
   `format_month_year`, `format_date`)
-- **Built-in messages** (`Message` enum): catalog entries for dialog buttons, password visibility toggles, and editing commands
+- **Built-in messages** (`Message`): the words the controls say themselves, from
+  "OK" and "Required" to what a screen reader hears when a column is resized
 
 ## Custom catalogs and overrides
 
@@ -81,15 +82,31 @@ let locale = packs::brazilian_portuguese()
     .with_override(Message::PasswordShow, "Mostrar senha");
 ```
 
-To build a custom catalog, pass `Localization::new` a `LocaleFormats` plus an entry for every key in
-`Message::ALL`, optionally falling back to another catalog for gaps. Because
-missing messages are a typed error (`MissingMessage`), an incomplete catalog
-fails loudly at construction instead of silently mixing languages at runtime.
-The exception is keys added since 0.3.3 (`Undo`, `Delete`, `SelectAll`): they
-default to English, so catalogs written for earlier versions keep working.
+To build your own catalog, pass `Localization::new` a `LocaleFormats`, your
+messages and optionally another catalog for the gaps. A key that neither has
+takes its English text if it has one, and is otherwise a `MissingMessage` error.
+
+**Most keys have an English default** (76 of 88), so that a catalog written for an
+earlier version still builds. The price is that a missing key is not an error: the
+application shows your language and English side by side. There is no call that
+lists what fell back, so compare your own list with `Message::ALL`, in a test:
+
+```rust
+fn untranslated(mine: &[(Message, &str)]) -> Vec<Message> {
+    Message::ALL
+        .into_iter()
+        .filter(|key| !mine.iter().any(|(listed, _)| listed == key))
+        .collect()
+}
+```
+
+Run it again after each upgrade. A catalog given a fallback fills gaps from that
+instead of English, and the same check applies.
 
 ## Limits and testing
 
-Use reactive text sources for translated application strings. To supply a localized required-field error, use `.validate(...)` with your own translated message. The default `.required()` message is English. Sagui does not supply application plural rules, gender agreement or automatic right-to-left layout.
+Use reactive text sources for translated application strings. Sagui does not supply application plural rules, gender agreement or automatic right-to-left layout.
+
+The message of `.required()` follows the locale of the application, also while it is on screen. To word it differently, override `Message::Required`.
 
 For a single-locale test, configure `TestApp::builder().locale(packs::brazilian_portuguese()).mount(view)` with the `headless` and `locale-pt-br` features. For live changes, pass a view and the locale signal to `TestHarness::with_localization_signal`, set the signal, then call `pump_frame()`. Prefer a stable `.test_id("amount")` for cross-language tests and assert the translated label separately.
