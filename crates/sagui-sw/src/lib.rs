@@ -8,19 +8,19 @@ use sagui_core::geometry::{Rect, RoundedRect};
 use sagui_core::render::{RenderCommand, RenderList, Renderer};
 use sagui_core::style::FontSpec;
 use std::sync::Arc;
-use swash::scale::{Render, ScaleContext, Source};
-use swash::zeno::{Angle, Format, Transform as GlyphTransform};
+use swash::scale::ScaleContext;
+use swash::zeno::{Angle, Transform as GlyphTransform};
 use tiny_skia::{
     Color as SkColor, FillRule, Mask, Paint, Path, PathBuilder, Pixmap, Stroke, Transform,
 };
 
 pub use {softbuffer, tiny_skia};
 
-use sagui_core::render::text_service::color_glyph;
 pub use sagui_core::render::text_service::{
-    FontData, ITALIC_SKEW_DEGREES, SwashTextMeasurer, load_bold_system_font,
-    load_default_system_font, load_monospace_system_font,
+    FontData, SwashTextMeasurer, load_bold_system_font, load_default_system_font,
+    load_monospace_system_font,
 };
+use sagui_core::render::text_service::{ITALIC_SKEW_DEGREES, color_glyph, outline_glyph};
 
 struct CachedGlyph {
     left: i32,
@@ -467,14 +467,11 @@ impl SoftwareRenderer {
                         .size(size_key as f32)
                         .hint(true)
                         .build();
-                    Render::new(&[Source::Outline])
-                        .format(Format::Alpha)
-                        .transform(drawn.slant.then(|| {
-                            let angle = Angle::from_degrees(ITALIC_SKEW_DEGREES);
-                            GlyphTransform::skew(angle, Angle::ZERO)
-                        }))
-                        .embolden(drawn.strength(f32::from(size_key)))
-                        .render(&mut scaler, gid)?
+                    let slant = drawn.slant.then(|| {
+                        let angle = Angle::from_degrees(ITALIC_SKEW_DEGREES);
+                        GlyphTransform::skew(angle, Angle::ZERO)
+                    });
+                    outline_glyph(&mut scaler, gid, slant, drawn.strength(f32::from(size_key)))?
                 };
                 self.glyph_bytes += image.data.len();
                 Some(CachedGlyph {
@@ -1219,7 +1216,7 @@ mod colour_emoji {
     }
 
     fn font() -> Option<FontData> {
-        FontData::from_bytes(test_font::font(true))
+        FontData::from_bytes(test_font::colr_font())
     }
 
     /// The pixels of one colour, give or take the rounding of blending.
@@ -1243,6 +1240,14 @@ mod colour_emoji {
         let pixels = draw(&mut renderer, "👍🏽", Color::BLACK);
         assert!(count(&pixels, [255, 0, 0]) > 300);
         assert_eq!(count(&pixels, [0, 0, 255]), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn colour_bitmaps_are_not_drawn_on_windows() {
+        let font = FontData::from_bytes(test_font::font(true));
+        let pixels = draw(&mut SoftwareRenderer::new(font), "👍🏽", Color::BLACK);
+        assert_eq!(count(&pixels, [255, 0, 0]), 0);
     }
 
     #[test]

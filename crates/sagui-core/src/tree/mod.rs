@@ -263,6 +263,12 @@ impl<'a> Cx<'a> {
         self.clipboard.set_text(text);
     }
 
+    /// See [`Clipboard::paste_text`].
+    #[doc(hidden)]
+    pub fn clipboard_paste(&mut self) -> Option<String> {
+        self.clipboard.paste_text()
+    }
+
     /// See [`Clipboard::as_any`].
     #[doc(hidden)]
     pub fn clipboard_any(&mut self) -> Option<&mut dyn std::any::Any> {

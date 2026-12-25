@@ -15,7 +15,9 @@
 <div style="height: 60vh"></div>
 <script type="module">
   window.saguiFields = values => { document.getElementById('values').textContent = values; };
+  window.saguiZoomed = width => { window.zoomedWidth = width; };
+  window.saguiAnswered = answer => { (window.answers ??= []).push(answer); };
   import init, {start} from './web_fields.js';
   await init();
-  start(undefined, document.documentElement.clientWidth);
+  start(undefined, document.documentElement.clientWidth, location.search === '?touch');
 </script>

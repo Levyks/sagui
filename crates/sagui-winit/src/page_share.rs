@@ -5,6 +5,7 @@
 //! so they run first and decide whether winit's gets the event and whether the
 //! browser still acts on it.
 
+use sagui_core::geometry::Point;
 use std::cell::Cell;
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
@@ -28,6 +29,8 @@ struct Shared {
     /// Whose the current wheel gesture is (`true`, the application's) and when it
     /// last moved.
     wheel: Cell<Option<(bool, f64)>>,
+    /// Where the last wheel step was, from the canvas's corner in CSS pixels.
+    wheel_at: Cell<(i32, i32)>,
     /// Whether the canvas had the focus when the last press began.
     focused: Cell<bool>,
 }
@@ -199,6 +202,7 @@ impl PageShare {
                 return;
             };
             event.stop_immediate_propagation();
+            held.wheel_at.set((wheel.offset_x(), wheel.offset_y()));
             // Zooming, and a pinch on a touchpad, are the reader's unless the
             // application takes them, like its shortcuts.
             if wheel.ctrl_key() {
@@ -279,6 +283,14 @@ impl PageShare {
     /// Where [`used`](Self::used) is kept, for who else sends the canvas keys.
     pub(crate) fn used_flag(&self) -> Rc<Cell<bool>> {
         self.shared.used.clone()
+    }
+
+    /// Where the wheel step being given to the application is. winit does not
+    /// say, and the pointer need not have moved there: the page may have scrolled
+    /// under it.
+    pub(crate) fn wheel_at(&self) -> Point {
+        let (x, y) = self.shared.wheel_at.get();
+        Point::new(x.into(), y.into())
     }
 
     /// Records whether the application used the wheel step or key press it was

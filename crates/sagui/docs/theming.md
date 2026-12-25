@@ -114,14 +114,15 @@ toggle_switch("Wi-Fi", wifi).style(|style, theme, _state, on| ToggleStyle {
 | Control | Style | Fields |
 | --- | --- | --- |
 | `button` | `ButtonStyle` | `background`, `foreground`, `border`, `radius` |
-| `checkbox` | `CheckStyle` | `background`, `border`, `mark`, `radius` |
+| `checkbox`, `radio_button`, `radio_group` | `CheckStyle` | `background`, `border`, `mark`, `radius` |
 | `toggle_switch` | `ToggleStyle` | `track`, `knob` |
 | `slider`, `range_slider` | `SliderStyle` | `track`, `fill`, `thumb`, `border`, `track_height` |
 | `progress_bar` | `ProgressStyle` | `track`, `fill`, `radius` |
 | `badge`, `count_pill` | `BadgeStyle` | `background`, `foreground`, `border`, `radius` |
 
 - A check box also tells the closure its `CheckState`, which may be `Mixed`, and
-  a switch whether it is on. While a switch moves, or the pointer comes over a
+  a switch or radio button whether it is on. A radio group calls it for each
+  option, with that option's state. While a switch moves, or the pointer comes over a
   control, the closure is called for both ends and the results are blended.
 - A disabled control keeps the disabled colours, the focus ring is painted by
   the control, and a radius larger than the control is clamped.
@@ -130,6 +131,46 @@ toggle_switch("Wi-Fi", wifi).style(|style, theme, _state, on| ToggleStyle {
 
 `card` needs no style: it has `.background`, `.border_color` and
 `.corner_radius`.
+
+## A look of your own
+
+Tokens change every control of a kind, `.style` changes one. Here smaller
+corners and larger sliders and switches apply to all, and one switch and one
+slider get colours of their own:
+
+```rust,ignore
+fn paper() -> Theme {
+    Theme::sagui().radius(2.0).configure(|t| {
+        t.slider.thumb = 20.0;
+        t.slider.track = 6.0;
+        t.toggle.width = 44.0;
+        t.toggle.height = 24.0;
+        t.progress.height = 10.0;
+        t.badge.radius = Some(2.0);
+    })
+}
+
+fn network(volume: Signal<f64>, wifi: Signal<bool>) -> impl View {
+    let form = col![
+        toggle_switch("Wi-Fi", wifi).style(|style, theme, _state, on| ToggleStyle {
+            track: if on { theme.colors.success } else { style.track },
+            ..style
+        }),
+        slider(volume, 0.0, 100.0).style(|style, theme, _state| SliderStyle {
+            fill: theme.colors.text,
+            border: theme.colors.text,
+            ..style
+        }),
+        progress_bar(volume),
+        badge("Connected").success(),
+    ]
+    .gap(12.0);
+    theme_scope(paper(), form)
+}
+```
+
+`theme_scope` keeps the look to one part of the window; for the whole
+application, pass `paper()` to `App::theme`.
 
 ## Tokens
 

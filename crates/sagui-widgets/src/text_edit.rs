@@ -920,7 +920,7 @@ impl TextBuffer {
                 if !policy.editable {
                     return Outcome::Handled;
                 }
-                let text = policy.filter(&cx.clipboard_get().unwrap_or_default());
+                let text = policy.filter(&cx.clipboard_paste().unwrap_or_default());
                 if text.is_empty() {
                     return Outcome::Handled;
                 }
@@ -1163,7 +1163,7 @@ impl TextBuffer {
             tools.push((
                 Message::Paste,
                 Box::new(move |cx| {
-                    let text = policy.filter(&cx.clipboard_get().unwrap_or_default());
+                    let text = policy.filter(&cx.clipboard_paste().unwrap_or_default());
                     if !text.is_empty() {
                         menu.push(MenuEdit::Paste(text));
                     }
@@ -1220,7 +1220,7 @@ impl TextBuffer {
         let copy = Box::new(move |cx: &mut Cx<'_>| cx.clipboard_set(&selected));
         let menu = self.menu.clone();
         let paste = Box::new(move |cx: &mut Cx<'_>| {
-            let text = policy.filter(&cx.clipboard_get().unwrap_or_default());
+            let text = policy.filter(&cx.clipboard_paste().unwrap_or_default());
             if !text.is_empty() {
                 menu.push(MenuEdit::Paste(text));
             }

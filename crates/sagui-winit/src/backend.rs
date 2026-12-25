@@ -139,6 +139,8 @@ impl RenderBackend {
     }
 }
 
+// A window has one, so the size of the empty variant does not matter.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum WindowRenderer {
     /// No renderer could be made. Every frame fails, which makes the host try
     /// again.

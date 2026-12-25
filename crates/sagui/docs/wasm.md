@@ -94,7 +94,7 @@ The page around the canvas keeps what the application has no use for, without an
 
 - The wheel scrolls the application while something under the pointer can still scroll that way, and otherwise the page, with the browser's own scrolling. A gesture stays where it began until it pauses, so reaching the end of a list does not throw the page away. Ctrl and wheel, which is also a pinch on a touchpad, zooms the page unless a widget takes it. The built-in scrolling widgets leave it alone here; a widget of your own that zooms returns `Propagation::Stop` for it.
 - A finger works the same way: it scrolls, drags or slides in the application, and pans the page where there is nothing for it to do there. Taps are unchanged. Double-tap zoom stays off over the canvas.
-- Two fingers zoom the page, unless the first one is already dragging or scrolling something. While zoomed in, one finger that the application has no use for pans the page. Zoom magnifies the pixels already drawn, so text gets soft. No widget uses two fingers, and widgets are told of one only. A page whose own script needs both turns zoom off over the canvas with `#app canvas { touch-action: pan-x pan-y !important }`, where `#app` is the element the application is mounted in.
+- Two fingers on something that takes a pinch, such as `zoomable`, are the application's. Elsewhere they zoom the page, unless the first one is already dragging or scrolling something in the application. What the first finger is on decides. A first finger that has already begun to scroll the page keeps the gesture with the browser. While zoomed in, one finger that the application has no use for pans the page. Zoom magnifies the pixels already drawn, so text gets soft. A widget of your own gets the pinch as `Event::Pinch` (see [phone](phone.md)). A page whose own script needs both fingers turns zoom off over the canvas with `#app canvas { touch-action: pan-x pan-y !important }`, where `#app` is the element the application is mounted in.
 - Browser shortcuts the application does not use (F5, Ctrl+L, Ctrl+R and the like) reach the browser. The browser never gives a page some of them, such as Ctrl+T and Ctrl+W.
 - A canvas with nothing to scroll around it (no larger page, scrolling element or frame) keeps every gesture, so pulling down does not reload the page.
 
@@ -132,7 +132,9 @@ The hidden field holds the text around your field's caret (all of it up to 2,000
 
 Tried with Gboard in Chrome on Android, and in Chrome and Firefox on Windows with touch and input methods simulated. **iPhone, iPad and Safari have never been tried**, nor has a desktop input method.
 
-Copy, cut and paste by keyboard use the application's own clipboard, not the system's. Browser input behavior may differ from desktop. Native OS dialogs, tray integration, desktop backends and a screen-reader DOM mirror are unavailable in this host. See [rendering](rendering.md) for text support and limitations.
+Copy and cut, from the keyboard, a menu or the bar over selected text, write to the system's clipboard. Paste into a text field reads it. With the keyboard the browser brings the text itself. From a menu or the bar it is read with `navigator.clipboard`, which the browser may ask the reader to allow, and the text arrives a moment later. Where the browser refuses, or the page is not served over HTTPS or from localhost, paste gives what the application itself copied last. `Cx::clipboard_get` in your own code returns that too, never what another application copied.
+
+Browser input behavior may differ from desktop. Native OS dialogs, tray integration, desktop backends and a screen-reader DOM mirror are unavailable in this host. See [rendering](rendering.md) for text support and limitations.
 
 ## Check the browser integration
 
@@ -158,6 +160,6 @@ node scripts/ime-smoke.mjs
 node scripts/touch-smoke.mjs
 ```
 
-It replays what Gboard sends on Android, and checks that the page keeps the wheel, the finger (Chrome only) and the shortcuts the application does not use. The second one, for Chrome only, holds a word with a finger and drags a handle of the selection.
+It replays what Gboard sends on Android, and checks that the page keeps the wheel, the finger (Chrome only) and the shortcuts the application does not use. The second one, for Chrome only, holds a word with a finger and drags a handle of the selection, pinches a `zoomable` and the page around it, asks for a share, a file and a permission, and cuts, copies and pastes through the system's clipboard.
 
 Both renderers pass both checks in Chrome 159 and Firefox 162 on Windows. Safari has not been tried.

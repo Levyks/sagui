@@ -120,6 +120,7 @@ pub struct Host {
     pub(crate) background: Option<Color>,
     edge: Color,
     on_closing: Option<Box<dyn FnMut() -> bool>>,
+    #[cfg_attr(not(feature = "a11y"), allow(dead_code))]
     pub(crate) title: String,
     /// Logical, without the parts under bars and the keyboard.
     size: Size,

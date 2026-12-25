@@ -11,8 +11,8 @@ use sagui_core::color::Color;
 use sagui_core::geometry::Rect;
 use sagui_core::render::{Frame, FrameError, FrameRenderer, ImageData, RenderCommand, RenderList};
 use std::sync::{Arc, Weak};
-use swash::scale::{Render, ScaleContext, Source};
-use swash::zeno::{Angle, Format, Transform as GlyphTransform};
+use swash::scale::ScaleContext;
+use swash::zeno::{Angle, Transform as GlyphTransform};
 
 pub use wgpu;
 
@@ -27,7 +27,7 @@ pub use sagui_core::render::text_service::{
     FontData, Glyph, SwashTextMeasurer as WgpuTextMeasurer, load_default_system_font,
 };
 use sagui_core::render::text_service::{
-    ITALIC_SKEW_DEGREES, char_advance, color_glyph, glyph_rows,
+    ITALIC_SKEW_DEGREES, char_advance, color_glyph, glyph_rows, outline_glyph,
 };
 
 #[repr(C)]
@@ -187,14 +187,11 @@ impl GlyphAtlas {
                 .size(size_key as f32)
                 .hint(true)
                 .build();
-            Render::new(&[Source::Outline])
-                .format(Format::Alpha)
-                .transform(drawn.slant.then(|| {
-                    let angle = Angle::from_degrees(ITALIC_SKEW_DEGREES);
-                    GlyphTransform::skew(angle, Angle::ZERO)
-                }))
-                .embolden(drawn.strength(f32::from(size_key)))
-                .render(&mut scaler, gid)?
+            let slant = drawn.slant.then(|| {
+                let angle = Angle::from_degrees(ITALIC_SKEW_DEGREES);
+                GlyphTransform::skew(angle, Angle::ZERO)
+            });
+            outline_glyph(&mut scaler, gid, slant, drawn.strength(f32::from(size_key)))?
         };
         if self.color {
             // Premultiplied, as images are, so that filtering does not bleed.
@@ -1574,6 +1571,8 @@ mod colour_emoji {
     use super::*;
     use sagui_core::geometry::Point;
 
+    // Only the flavour with outlines is used here.
+    #[allow(dead_code)]
     mod test_font {
         include!("../../sagui-core/src/render/text_service/test_font.rs");
     }
@@ -1591,7 +1590,7 @@ mod colour_emoji {
     }
 
     fn font() -> Option<FontData> {
-        FontData::from_bytes(test_font::font(true))
+        FontData::from_bytes(test_font::colr_font())
     }
 
     /// The pixels of one colour, give or take the rounding of blending.
@@ -1617,12 +1616,13 @@ mod colour_emoji {
         let pixels = draw(&mut gpu, "👍🏽❤", 20., Color::BLACK);
         assert!(count(&pixels, [255, 0, 0]) > 300);
         assert_eq!(count(&pixels, [0, 0, 255]), 0);
-        // Text presentation has no outline in this font, so one emoji shows.
+        // The heart in text presentation takes the text colour, so one emoji
+        // is red.
         assert!(count(&pixels, [255, 0, 0]) < 700);
         let faded = draw(&mut gpu, "👍🏽", 20., Color::rgba(0, 0, 0, 51));
         assert!(count(&faded, [255, 204, 204]) > 300);
         assert_eq!(count(&faded, [255, 0, 0]), 0);
-        // Past the size of the bitmaps in the atlas they are stretched.
+        // Past the size of the glyphs in the atlas they are stretched.
         let large = draw(&mut gpu, "😀", 400., Color::BLACK);
         assert!(count(&large, [255, 200, 0]) > 1000);
     }

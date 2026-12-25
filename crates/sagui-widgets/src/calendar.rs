@@ -104,11 +104,15 @@ macro_rules! limit_methods {
 }
 pub(crate) use limit_methods;
 
+pub(crate) type Choose = Rc<dyn Fn(SimpleDate, SimpleDate, &mut Cx<'_>)>;
+
+type Change = Box<dyn FnMut(SimpleDate, &mut Cx<'_>)>;
+
 /// Where a grid reads its selection and sends the choice. A single date is a
 /// range that starts and ends on it.
 pub(crate) struct Source {
     pub value: Rc<dyn Fn() -> Span>,
-    pub choose: Rc<dyn Fn(SimpleDate, SimpleDate)>,
+    pub choose: Choose,
     pub limits: Rc<Limits>,
 }
 
@@ -117,6 +121,7 @@ pub struct Calendar {
     selected: Binding<SimpleDate>,
     mode: CalendarMode,
     limits: Limits,
+    change: Option<Change>,
 }
 
 /// A month of days that shows and sets `selected`.
@@ -132,6 +137,7 @@ pub fn calendar(selected: impl Bind<SimpleDate>) -> Calendar {
         selected: selected.bind(),
         mode: CalendarMode::Month,
         limits: Limits::default(),
+        change: None,
     }
 }
 
@@ -139,6 +145,20 @@ impl Calendar {
     /// What is shown first. The default is the days of a month.
     pub fn mode(mut self, mode: CalendarMode) -> Self {
         self.mode = mode;
+        self
+    }
+
+    /// Called when the user chooses another day. Application writes are excluded.
+    pub fn on_change(self, mut handler: impl FnMut(SimpleDate) + 'static) -> Self {
+        self.on_change_with(move |date, _| handler(date))
+    }
+
+    /// Like [`on_change`](Self::on_change), with the event context.
+    pub fn on_change_with(
+        mut self,
+        handler: impl FnMut(SimpleDate, &mut Cx<'_>) + 'static,
+    ) -> Self {
+        self.change = Some(Box::new(handler));
         self
     }
 
@@ -158,7 +178,20 @@ impl View for Calendar {
                 let date = read.get();
                 Some((date, date))
             }),
-            choose: Rc::new(move |date, _| write.set(date)),
+            choose: {
+                let change = self.change.map(std::cell::RefCell::new);
+                Rc::new(move |date, _, cx| {
+                    let chosen = write.with(|old| *old == date);
+                    write.set(date);
+                    // A handler which chooses again from within is not told of it.
+                    if !chosen
+                        && let Some(change) = &change
+                        && let Ok(mut change) = change.try_borrow_mut()
+                    {
+                        change(date, cx);
+                    }
+                })
+            },
             limits: Rc::new(self.limits),
         };
         let panel = Panel {
@@ -304,7 +337,7 @@ impl View for Panel {
                 tree,
                 Face::Preset(label),
                 Box::new(move |cx| {
-                    choose(from.min(to), from.max(to));
+                    choose(from.min(to), from.max(to), cx);
                     cx.choose_popup();
                 }),
             );
@@ -485,9 +518,9 @@ impl CalendarWidget {
                 }
                 self.cursor = date;
                 if !self.range {
-                    (self.source.choose)(date, date);
+                    (self.source.choose)(date, date, cx);
                 } else if let Some(anchor) = self.anchor.take() {
-                    (self.source.choose)(anchor.min(date), anchor.max(date));
+                    (self.source.choose)(anchor.min(date), anchor.max(date), cx);
                 } else {
                     self.anchor = Some(date);
                     cx.request_paint();

@@ -6,7 +6,9 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 
 **Browser**
 
-- Two fingers over the canvas now zoom the page, unless the application is already using the first one.
+- Two fingers over the canvas now zoom the page, unless the application is already using the first one, or it is
+  on something that takes a pinch, such as `zoomable`.
+- Text fields copy to the system's clipboard and paste from it, also from the bar that a finger gets.
 - wgpu loads only the graphics API it uses, DirectX 12 first on Windows. It starts faster, and AMD's OpenGL
   driver, which could hang or crash the process, is no longer loaded: OpenGL is not built on Windows, which
   also makes an application with wgpu about 540 KB smaller.
@@ -72,18 +74,20 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - Every control works from the keyboard and through accessibility actions, and a test keeps it that way. Focus scrolls into view, and stays in place when the focused control goes away.
 - Dates, times and numbers follow the app's locale.
 - The software and wgpu renderers draw Chinese, Japanese, Korean, Thai, symbols and emoji with system fonts, loaded when first needed. They showed empty boxes before. Arabic and Hebrew still need GDI, Direct2D or the browser canvas.
-- Emoji are in colour in the software, wgpu and Direct2D renderers, and the first two join flags, skin tones and most other sequences. Text symbols such as ✔ and ❤ stay in the text colour unless U+FE0F follows. `Glyph` has a new `color` field. Not yet drawn: `COLR` version 1 fonts, as Fedora ships.
+- Emoji are in colour in the software, wgpu and Direct2D renderers, and the first two join flags, skin tones and most other sequences. Text symbols such as ✔ and ❤ stay in the text colour unless U+FE0F follows. `Glyph` has a new `color` field. `COLR` version 1 fonts, as Fedora ships, are drawn on Linux and the BSDs.
 - Bold monospace text is bold in the software and wgpu renderers.
 - When a renderer fails for good while the window is open, the application moves to the next one and keeps its state. `App::on_backend` and `Cx::backend_name` tell which is in use. The feature `d2d-offscreen` draws with Direct2D without a window.
 - Semibold Chinese, Japanese and Korean text looks semibold in GDI. Table headings stay inside their column.
 - An application with only the `winit` and `canvas` features also compiles for desktop targets, so its tests and rust-analyzer work.
 - Moving over the rows of a table, tree or list redraws two rows instead of the window, and in the software renderer a small redraw no longer costs more than a full one. `Cx::request_paint_in` does the same for your own widgets. Full redraws can differ from 0.4 by one-pixel rows or columns at clip edges.
 - Sliders have `on_change`, called while the thumb is dragged.
+- Sliders, switches, progress bars, badges, toasts and tooltips have theme tokens of their own: `theme.slider`, `toggle`, `progress`, `badge`, `toast` and `motion.tooltip_delay`.
+- `.style(…)` on check boxes, radio buttons and groups, switches, sliders, range sliders, progress bars and badges changes the colours and shape of one control, as on buttons.
 - A link of a `markup_text_block` is a Tab stop and a link to screen readers, with a focus ring, Enter and the screen reader's click. It is followed when the mouse is released over it, not when pressed. The block's text is read, which it was not before.
 - A `selectable` text block can be copied from the keyboard with Ctrl+C and by a screen reader's Copy action.
 - `radio_button` has `on_change` and `on_change_with`.
-- Sliders, switches, progress bars, badges, toasts and tooltips have theme tokens of their own: `theme.slider`, `toggle`, `progress`, `badge`, `toast` and `motion.tooltip_delay`.
-- `.style(…)` on check boxes, switches, sliders, range sliders, progress bars and badges changes the colours and shape of one control, as on buttons.
+- In a browser the wheel scrolls what it is over, also when the pointer has not moved over the canvas since the page loaded or scrolled.
+- `calendar` and the splitters have `on_change` and `on_change_with`: the day the user chooses, and the size of the first pane when a drag ends or a key or screen reader moves the divider.
 - Check boxes, switches and radio buttons with a label are as tall as buttons and inputs, so they line up and are easier to hit. Row highlights stop before the scroll bar.
 - Pressing empty space or plain text takes the focus from a field, as in a browser. Tab goes on from there.
 - Outside a form, "required" shows only after the field was visited or changed.
