@@ -77,6 +77,8 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 
 - `combo_box`, `list_box`, `grid_view` and `tree_view` are gone: use `select`, `list`, `table` and `tree`. `segmented_control` is `segmented`.
 - `multi_line_text_box` is a plain field: `.language` and `.line_numbers` moved to `code_box`, which also replaces `syntax_viewer`. `SyntaxLanguage` and `tokenize` are gone, and `{{name}}` is coloured only with `.highlight_placeholders(true)`.
+- A plain `multi_line_text_box` wraps long lines. `.word_wrap(false)` scrolls them sideways, as before.
+- `Theme::LIGHT` and `Theme::DARK` are gone: use `Theme::sagui().light()` and `.dark()`.
 - `FontSpec` has a new field: build it with `FontSpec::new`.
 - The theme, table column, popup, toast and drag APIs changed. `number_input` takes any number type and has no default range. Validators return any error that converts, so `Err("..".into())` becomes `Err("..")`.
 - Tooltips wait 500 ms, required fields say so in words, and buttons inside fields act on release.
