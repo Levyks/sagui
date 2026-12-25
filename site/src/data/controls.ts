@@ -13,10 +13,10 @@ const group = (title: string, items: Control[]) => ({ title, items });
 export const controls = [
   group('Actions', [
     c('button', 'Button', 'Starts something. One primary button per surface.', 'button', { keys: [['Enter, Space', 'Runs the action']] }),
-    c('menu-button', 'Split and menu buttons', 'A main action with others behind it, or a list of actions alone.', 'menu_buttons', { guide: 'popups', keys: [['Down', 'Opens the menu'], ['Esc', 'Closes it']] }),
+    c('menu-button', 'Split and menu buttons', 'A main action with others behind it, or a list of actions alone.', 'menu_buttons', { guide: 'controls', keys: [['Down', 'Opens the menu'], ['Esc', 'Closes it']] }),
     c('toggle-button', 'Toggle button', 'A button that stays pressed while something is on.', 'toggle_buttons', { keys: [['Enter, Space', 'Switches it']] }),
-    c('toolbar', 'Toolbar', 'Frequent actions in one row, and one stop for the Tab key.', 'toolbar', { keys: [['Left, Right', 'Moves between the buttons']] }),
-    c('menu', 'Menus', 'A menu bar, submenus, and a context menu on right-click.', 'menus', { guide: 'popups', keys: [['Up, Down', 'Moves in the menu'], ['Right, Left', 'Opens and closes a submenu'], ['Enter', 'Chooses'], ['Esc', 'Closes the topmost menu']] }),
+    c('toolbar', 'Toolbar', 'Frequent actions in one row, and one stop for the Tab key.', 'toolbar', { guide: 'controls', keys: [['Left, Right', 'Moves between the buttons']] }),
+    c('menu', 'Menus', 'A menu bar, submenus, and a context menu on right-click.', 'menus', { guide: 'controls', keys: [['Up, Down', 'Moves in the menu'], ['Right, Left', 'Opens and closes a submenu'], ['Enter', 'Chooses'], ['Esc', 'Closes the topmost menu']] }),
     c('command-palette', 'Command palette', 'Every action of the application, found by typing.', 'palette', { guide: 'popups', keys: [['Ctrl+K', 'Opens it here. No key is taken unless you set one.'], ['Up, Down', 'Moves in the results'], ['Enter', 'Runs the action']] }),
   ]),
   group('Input', [
@@ -30,7 +30,7 @@ export const controls = [
     c('slider', 'Slider', 'A value or a range where feeling matters more than typing.', 'sliders', { keys: [['Left, Right', 'One step'], ['Home, End', 'The least and the most']] }),
     c('date', 'Date and time', 'Typed or picked, in the order the language expects.', 'dates', { guide: 'forms' }),
     c('calendar', 'Calendar', 'The month itself, when choosing a day is the task.', 'calendars', { keys: [['Arrow keys', 'Moves by a day or a week'], ['Enter', 'Chooses the day']] }),
-    c('color', 'Color picker', 'A swatch, a hex value and a picker behind them.', 'colors'),
+    c('color', 'Color picker', 'A swatch, a hex value and a picker behind them.', 'colors', { guide: 'controls' }),
     c('form', 'Form', 'Fields that validate together and are sent together.', 'forms', { guide: 'forms', keys: [['Enter', 'Submits from any single-line field']] }),
   ]),
   group('Data', [
@@ -53,10 +53,11 @@ export const controls = [
   ]),
   group('Navigation', [
     c('tabs', 'Tabs', 'Pages that share a place. They can close, scroll, reorder and move.', 'tabs', {
+      guide: 'navigation-and-feedback',
       examples: [{ id: 'tabs' }, { id: 'tabs_linked', title: 'From one strip to another', text: 'Drag a tab to the other side, or press <code>Ctrl+Alt+PageDown</code>.' }], keys: [['Left, Right', 'Moves between tabs']] }),
     c('navigation-view', 'Navigation view', 'The sections of an application, in a pane that folds.', 'navigation', { guide: 'navigation-and-feedback' }),
     c('breadcrumbs', 'Breadcrumbs', 'Where this is, and the way back up.', 'crumbs'),
-    c('expander', 'Expander', 'Details for those who ask for them.', 'expanders', { keys: [['Enter, Space', 'Opens and closes it']] }),
+    c('expander', 'Expander', 'Details for those who ask for them.', 'expanders', { guide: 'controls', keys: [['Enter, Space', 'Opens and closes it']] }),
   ]),
   group('Phones', [
     c('pages', 'Page stack', 'Pages over each other. Back closes the one on top.', 'phone_pages', { guide: 'phone', keys: [['Alt+Left', 'Goes back']] }),
@@ -75,7 +76,7 @@ export const controls = [
     c('responsive', 'Breakpoints', 'Another layout when there is less room.', 'adaptive', { guide: 'layout-contract' }),
   ]),
   group('Drawing', [
-    c('custom-paint', 'Custom drawing', 'Paths, text and shapes, repainted when a signal they read changes.', 'drawing', { guide: 'rendering' }),
+    c('custom-paint', 'Custom drawing', 'Paths, text and shapes, repainted when a signal they read changes.', 'drawing', { guide: 'controls' }),
     c('style', 'A look of your own', 'Sizes for every control, colours for one.', 'custom_look', { guide: 'theming',
       examples: [{ id: 'tokens', title: 'Sizes are tokens', text: 'Move the sliders. The controls follow, and the code below them is what you would write. <code>theme_scope_with</code> starts from the theme around it, so light and dark still work.' },
         { id: 'custom_look', title: 'One control on its own', text: '<code>.style()</code> gets the finished look of a control and returns another.' }] }),

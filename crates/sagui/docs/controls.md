@@ -1,0 +1,170 @@
+# Menus, groups, colour and pictures
+
+One example for each control, and what may surprise you about it. All are in the
+prelude.
+
+For a window that asks a question, see [popups](popups.md). For rows, see
+[data controls](data-controls.md).
+
+## Context menu
+
+```rust
+fn note(title: RwSignal<String>, pinned: RwSignal<bool>) -> impl View {
+    context_menu(
+        button(move || title.get()),
+        vec![
+            MenuItem::checkable("Pinned", pinned),
+            MenuItem::separator(),
+            MenuItem::action("Delete", move |_| title.set("Deleted".into())).danger(),
+        ],
+    )
+}
+```
+
+It opens on a right click, on a long press with a finger, and with the menu key or
+Shift+F10 while something inside has the focus. Wrap something that can take the
+focus, or the keyboard has no way in.
+
+A text field has a menu of its own (cut, copy, paste), which wins over yours.
+
+For the rows of a table or a list use `.row_menu(..)`, not one `context_menu` in
+each cell: it is told which row it opened on.
+
+A `MenuItem` has `.icon(..)`, `.shortcut(..)`, `.enabled(..)`, `.danger()` and
+`MenuItem::submenu(label, items)`. `.shortcut(..)` only writes the keys beside the
+label, it does not bind them. To bind them, make an `action(..)` with a
+`KeyChord`, give it to a `button` that stays in the view, and put
+`menu_item(it)` in the menu.
+
+## Menu bar
+
+```rust
+fn bar(saved: RwSignal<bool>) -> impl View {
+    menu_bar(vec![
+        (
+            "File",
+            vec![MenuItem::action("Save", move |_| saved.set(true))],
+        ),
+        ("Help", vec![MenuItem::disabled("About")]),
+    ])
+}
+```
+
+The menus are given once as a `Vec`. It is one Tab stop: Left and Right choose a
+menu, and Enter or Down opens it. There are no Alt letters. It does not move to
+the system menu bar on macOS.
+
+## Split and drop-down buttons
+
+```rust
+fn export(format: RwSignal<&'static str>) -> impl View {
+    let choose = move |name: &'static str| MenuItem::action(name, move |_| format.set(name));
+    row![
+        split_button("Export", move |_| format.set("PDF"), vec![choose("CSV")]),
+        drop_down_button("Export as", vec![choose("HTML"), choose("Text")]),
+    ]
+    .gap(8)
+}
+```
+
+`split_button` runs its own handler on the main part and opens the menu from the
+arrow. `drop_down_button` only opens the menu. Neither shows which item was
+chosen last: for a choice that stays on screen use `select` or `segmented`.
+
+## Expander
+
+```rust
+fn advanced(open: RwSignal<bool>, proxy: RwSignal<String>) -> impl View {
+    expander("Advanced", open, text_input(proxy).label("Proxy"))
+}
+```
+
+The signal says whether it is open. The content is built with the view, open or
+not, so what was typed stays. While it is closed it is out of the Tab order and
+out of the accessibility tree.
+
+## Group box
+
+```rust
+fn address(city: RwSignal<String>, street: RwSignal<String>) -> impl View {
+    group_box(
+        "Address",
+        col![
+            text_input(street).label("Street"),
+            text_input(city).label("City"),
+        ]
+        .gap(8),
+    )
+}
+```
+
+A card with a title, around one view. Put several controls in a `col!`. Use
+`card(..)` for one without a title.
+
+## Tool bar
+
+```rust
+fn tools(count: RwSignal<u32>) -> impl View {
+    tool_bar((
+        button("New").on_click(move || count.update(|n| *n += 1)),
+        button("Reset").on_click(move || count.set(0)),
+    ))
+}
+```
+
+It takes a tuple. A press on it leaves the focus where it was, so a button can act
+on the selection in a text field. It has no overflow menu: what does not fit is
+cut off. Each button is its own Tab stop.
+
+## Colour picker
+
+```rust
+fn ink(color: RwSignal<Color>) -> impl View {
+    color_picker(color)
+        .label("Ink")
+        .alpha()
+        .swatches([Color::rgb(236, 72, 153), Color::rgb(15, 23, 42)])
+}
+```
+
+Without `.alpha()` there is no opacity slider, and the alpha the value already has
+is kept. `.swatches(..)` replaces the presets; give none to hide them.
+
+## Custom paint
+
+```rust
+fn meter(level: RwSignal<f64>) -> impl View {
+    custom_paint(120.0, 8.0, move |cx, bounds| {
+        let theme = cx.theme();
+        cx.fill_rect(bounds, theme.colors.hairline);
+        let filled = bounds.width() * level.get().clamp(0.0, 1.0);
+        let bar = Rect::new(bounds.x0, bounds.y0, bounds.x0 + filled, bounds.y1);
+        cx.fill_rect(bar, theme.colors.accent);
+    })
+    .accessible_label("Disk usage")
+}
+```
+
+A signal read while painting repaints it when it changes. Draw inside `bounds`,
+which is in window coordinates, and take colours from the theme so that the dark
+one works. Painting outside is clipped.
+
+It takes no focus and no input, and assistive technology knows only the label you
+give it. Say the value somewhere too, or [write a widget](custom-widgets.md).
+
+## Image view
+
+```rust
+fn swatch() -> impl View {
+    let pixels = [220, 40, 40, 255].repeat(16 * 16);
+    image_view(ImageData::from_rgba(16, 16, pixels))
+        .size(64.0, 64.0)
+        .fit(ImageFit::Cover)
+        .accessible_label("Red square")
+}
+```
+
+It takes pixels, RGBA with 4 bytes each. Sagui reads BMP with `decode_bmp`; for
+PNG or JPEG decode with a crate such as `image` and pass the bytes. `ImageFit`
+is `Contain` (default), `Cover` or `Fill`. A picture that means something needs
+an `accessible_label`.

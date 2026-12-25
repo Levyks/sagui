@@ -69,7 +69,7 @@ fn notification_controls_are_reachable() {
 2. Handle the supported requests in `Widget::on_accessibility_action`. Use the same update logic as pointer and keyboard input. Respect disabled, hidden and read-only states.
 3. For composite widgets, implement `semantic_children` and `on_child_action`. Give each `SemanticChild` a stable key within its owner and an accurate logical rectangle. Use parent keys for hierarchy. The adapter scales the bounds.
 4. For virtualized widgets that can expose offscreen results, supply `find_virtual_items` and `reveal_virtual_item`. The test API can then request `.scroll_into_view()`. Collapsed descendants must be expanded before they can be addressed.
-5. Check keyboard behavior, focus restoration, names and assistive activation using [the tree example](tree.md) and [the AccessKit adapter](../../sagui-core/src/tree/a11y.rs) as references.
+5. Check keyboard behavior, focus restoration, names and assistive activation using [the tree example](tree.md) and [the AccessKit adapter](https://github.com/Levyks/sagui/blob/main/crates/sagui-core/src/tree/a11y.rs) as references.
 
 ## Where Tab does not move the focus
 

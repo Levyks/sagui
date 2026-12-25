@@ -37,6 +37,8 @@ Read [getting started](getting-started.md) and the five rules at the top of the 
 | Tables, lists, trees | [data controls](data-controls.md), [trees](tree.md) |
 | Dialogs, menus, popups | [popups](popups.md) |
 | Navigation, tabs, notifications | [navigation and feedback](navigation-and-feedback.md) |
+| Menus, tool bar, expander, colour picker, drawing, images | [controls](controls.md) |
+| A control that does not exist yet | [writing a widget](custom-widgets.md) |
 | Colours, dark mode, density | [theming](theming.md) |
 | Computed or shared state | [reactivity](reactivity.md) |
 | Tests | [headless testing](headless-testing.md) |

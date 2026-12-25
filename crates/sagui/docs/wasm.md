@@ -13,7 +13,7 @@ The browser host mounts one canvas in `#sagui-root` and draws it with one of two
 
 Choose `canvas` unless the page must look the same on every machine or you compare pixels. With both features enabled, `canvas` is used.
 
-Release builds of the documentation site's module, with its 61 demos, and of the small [counter](../../sagui-wasm-demo/examples/web_counter.rs), in bytes, before and after gzip. JavaScript glue (about 70 KB, 12 KB gzipped) is not included.
+Release builds of the documentation site's module, with its 61 demos, and of the small [counter](https://github.com/Levyks/sagui/blob/main/crates/sagui-wasm-demo/examples/web_counter.rs), in bytes, before and after gzip. JavaScript glue (about 70 KB, 12 KB gzipped) is not included.
 
 | | `canvas` | `sw` |
 | --- | --- | --- |
@@ -23,7 +23,7 @@ Release builds of the documentation site's module, with its 61 demos, and of the
 
 ### Frame times
 
-A [text field over a list of ten thousand rows](../../sagui-wasm-demo/examples/web_frames.rs), 720 × 460 at 100% scaling, in milliseconds. Medians of 60 frames with the 95th percentile after the slash; the first frame is the median of 7 loads. Measured on 24 December 2026 on an AMD Ryzen 7 8700F with 32 GB, Windows 11 (build 26300), headless Chrome 159.0.8154.113 and Firefox 162.0.2, while other builds were running on the machine.
+A [text field over a list of ten thousand rows](https://github.com/Levyks/sagui/blob/main/crates/sagui-wasm-demo/examples/web_frames.rs), 720 × 460 at 100% scaling, in milliseconds. Medians of 60 frames with the 95th percentile after the slash; the first frame is the median of 7 loads. Measured on 24 December 2026 on an AMD Ryzen 7 8700F with 32 GB, Windows 11 (build 26300), headless Chrome 159.0.8154.113 and Firefox 162.0.2, while other builds were running on the machine.
 
 | Browser | Renderer | First frame, from navigation | Of which drawing it | Scroll | Typing |
 | --- | --- | --- | --- | --- | --- |
@@ -60,7 +60,7 @@ sagui = "0.5"
 wasm-bindgen = "0.2"
 ```
 
-Export a startup function with `#[wasm_bindgen]`. With `sw`, supply font bytes to `App::font_bytes` before starting the application; see [fonts](#fonts) for `canvas`. The documentation site does this in [Rust](../../../site/demos/src/lib.rs) and [TypeScript](../../../site/src/lib/live.ts). Set the CSS dimensions of the canvas explicitly. The backing bitmap follows the CSS size and device scale. A 680 × 320 canvas needs 850 × 400 physical pixels at 125% scaling.
+Export a startup function with `#[wasm_bindgen]`. With `sw`, supply font bytes to `App::font_bytes` before starting the application; see [fonts](#fonts) for `canvas`. The documentation site does this in [Rust](https://github.com/Levyks/sagui/blob/main/site/demos/src/lib.rs) and [TypeScript](https://github.com/Levyks/sagui/blob/main/site/src/lib/live.ts). Set the CSS dimensions of the canvas explicitly. The backing bitmap follows the CSS size and device scale. A 680 × 320 canvas needs 850 × 400 physical pixels at 125% scaling.
 
 ## Put it on a page
 
@@ -122,7 +122,7 @@ Browser input behavior may differ from desktop. Native OS dialogs, tray integrat
 
 ## Check the browser integration
 
-The checks run in an installed Chrome, on a [page with one field of each kind](../../sagui-wasm-demo/examples/web_fields.html). Use the wasm-bindgen CLI in the version Cargo resolves.
+The checks run in an installed Chrome, on a [page with one field of each kind](https://github.com/Levyks/sagui/blob/main/crates/sagui-wasm-demo/examples/web_fields.html). Use the wasm-bindgen CLI in the version Cargo resolves.
 
 ```powershell
 npm install --prefix target/web-tools --ignore-scripts --no-audit --no-fund playwright-core
