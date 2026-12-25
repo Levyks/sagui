@@ -42,9 +42,43 @@ impl IntoReactive<SimpleDate> for SimpleDate {
     }
 }
 
+impl IntoReactive<SimpleTime> for SimpleTime {
+    fn into_reactive(self) -> sagui_core::reactive::ReactiveProp<SimpleTime> {
+        sagui_core::reactive::ReactiveProp::Static(self)
+    }
+}
+
 impl SimpleDate {
+    /// `month` from 1 to 12 and `day` from 1 to the last of that month; values
+    /// outside are limited, so 31 February is the last day of February. Use
+    /// [`try_new`](Self::try_new) to refuse them instead.
     pub const fn new(year: i32, month: u8, day: u8) -> Self {
+        let month = if month < 1 {
+            1
+        } else if month > 12 {
+            12
+        } else {
+            month
+        };
+        let last = Self::days_in_month(year, month);
+        let day = if day < 1 {
+            1
+        } else if day > last {
+            last
+        } else {
+            day
+        };
         Self { year, month, day }
+    }
+
+    /// The date, if the month and the day exist.
+    pub const fn try_new(year: i32, month: u8, day: u8) -> Option<Self> {
+        let date = Self::new(year, month, day);
+        if date.month == month && date.day == day {
+            Some(date)
+        } else {
+            None
+        }
     }
 
     /// Today, from the source of the tree that is mounting the current view (see
@@ -55,11 +89,11 @@ impl SimpleDate {
         Self::new(year, month, day)
     }
 
-    pub fn is_leap_year(year: i32) -> bool {
+    pub const fn is_leap_year(year: i32) -> bool {
         (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
     }
 
-    pub fn days_in_month(year: i32, month: u8) -> u8 {
+    pub const fn days_in_month(year: i32, month: u8) -> u8 {
         match month {
             2 if Self::is_leap_year(year) => 29,
             2 => 28,
@@ -188,8 +222,8 @@ impl SimpleDate {
         if year.len() != 4 || month.len() > 2 || day.len() > 2 {
             return None;
         }
-        let date = Self::new(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?);
-        (date.year > 0 && date.is_valid()).then_some(date)
+        let date = Self::try_new(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?)?;
+        (date.year > 0).then_some(date)
     }
 }
 
@@ -213,6 +247,14 @@ impl SimpleTime {
             minute: if minute > 59 { 59 } else { minute },
             second: 0,
         }
+    }
+
+    /// The time, if the hour and the minute exist.
+    pub const fn try_new(hour: u8, minute: u8) -> Option<Self> {
+        if hour > 23 || minute > 59 {
+            return None;
+        }
+        Some(Self::new(hour, minute))
     }
 
     /// The same time at another second; a value above 59 counts as 59.
@@ -323,7 +365,11 @@ mod tests {
         assert_eq!(SimpleDate::from(leap), SimpleDate::new(2024, 2, 29));
         assert_eq!(NaiveDate::try_from(SimpleDate::new(2024, 2, 29)), Ok(leap));
         for wrong in [(2025, 2, 29), (2025, 13, 1), (2025, 1, 0), (i32::MAX, 1, 1)] {
-            let date = SimpleDate::new(wrong.0, wrong.1, wrong.2);
+            let date = SimpleDate {
+                year: wrong.0,
+                month: wrong.1,
+                day: wrong.2,
+            };
             assert!(NaiveDate::try_from(date).is_err(), "{wrong:?}");
         }
         let at = NaiveTime::from_hms_milli_opt(23, 59, 58, 750).unwrap();

@@ -1115,8 +1115,7 @@ impl Widget for CalendarWidget {
         } else {
             let mut parts = key.split('-').map(|p| p.parse::<i32>().unwrap_or(0));
             let mut next = || parts.next().unwrap_or(0);
-            let date = SimpleDate::new(next(), next() as u8, next() as u8);
-            date.is_valid().then_some(Spot::Day(date))
+            SimpleDate::try_new(next(), next() as u8, next() as u8).map(Spot::Day)
         };
         if let Some(cell) = cell {
             self.activate(cx, cell);
