@@ -1,0 +1,24 @@
+sagui Render Benchmark — 975x700 (1.25x DPI), 75 commands (18 fills, 10 strokes, 28 texts, 3 circles, 7 clips), 200 frames/test
+
+tree.paint (cached)    | avg:  0.003 ms | p50:  0.003 ms | p95:  0.003 ms | ~342876.7 FPS
+sw  (full frame)       | avg:  0.867 ms | p50:  0.855 ms | p95:  0.908 ms | ~ 1153.5 FPS
+sw  (dirty 120x36)     | avg:  0.049 ms | p50:  0.048 ms | p95:  0.051 ms | ~20573.2 FPS
+gdi (full frame)       | avg:  1.312 ms | p50:  1.302 ms | p95:  1.356 ms | ~  762.5 FPS
+gdi (dirty 120x36)     | avg:  0.056 ms | p50:  0.055 ms | p95:  0.058 ms | ~17999.2 FPS
+wgpu (full frame)      | avg:  0.147 ms | p50:  0.065 ms | p95:  0.723 ms | ~ 6814.1 FPS
+sagui Render Benchmark — 975x700 (1.25x DPI), 75 commands (18 fills, 10 strokes, 28 texts, 3 circles, 7 clips), 200 frames/test
+
+tree.paint (cached)    | avg:  0.003 ms | p50:  0.003 ms | p95:  0.004 ms | ~321491.7 FPS
+sw  (full frame)       | avg:  0.868 ms | p50:  0.863 ms | p95:  0.902 ms | ~ 1152.4 FPS
+sw  (dirty 120x36)     | avg:  0.049 ms | p50:  0.048 ms | p95:  0.051 ms | ~20570.6 FPS
+gdi (full frame)       | avg:  1.321 ms | p50:  1.305 ms | p95:  1.393 ms | ~  757.1 FPS
+gdi (dirty 120x36)     | avg:  0.056 ms | p50:  0.055 ms | p95:  0.059 ms | ~17877.1 FPS
+wgpu (full frame)      | avg:  0.142 ms | p50:  0.058 ms | p95:  0.771 ms | ~ 7022.8 FPS
+sagui Render Benchmark — 975x700 (1.25x DPI), 75 commands (18 fills, 10 strokes, 28 texts, 3 circles, 7 clips), 200 frames/test
+
+tree.paint (cached)    | avg:  0.003 ms | p50:  0.003 ms | p95:  0.003 ms | ~341880.3 FPS
+sw  (full frame)       | avg:  0.858 ms | p50:  0.854 ms | p95:  0.893 ms | ~ 1165.5 FPS
+sw  (dirty 120x36)     | avg:  0.048 ms | p50:  0.047 ms | p95:  0.050 ms | ~20800.6 FPS
+gdi (full frame)       | avg:  1.316 ms | p50:  1.295 ms | p95:  1.362 ms | ~  759.9 FPS
+gdi (dirty 120x36)     | avg:  0.055 ms | p50:  0.055 ms | p95:  0.059 ms | ~18081.4 FPS
+wgpu (full frame)      | avg:  0.124 ms | p50:  0.059 ms | p95:  0.504 ms | ~ 8072.5 FPS

@@ -1,0 +1,7 @@
+create_ns=12970900 wheel_ns=16800 click_ns=15800 change_ns=26691900
+create_ns=14548500 wheel_ns=17000 click_ns=15900 change_ns=26152100
+create_ns=12367100 wheel_ns=17400 click_ns=15900 change_ns=26127900
+create_ns=13046000 wheel_ns=16600 click_ns=15400 change_ns=26234100
+create_ns=13038800 wheel_ns=17000 click_ns=15800 change_ns=26527900
+create_ns=13294600 wheel_ns=16700 click_ns=15600 change_ns=26018800
+create_ns=14317400 wheel_ns=16500 click_ns=15500 change_ns=26293300

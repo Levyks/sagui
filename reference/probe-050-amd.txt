@@ -1,0 +1,91 @@
+process_start_ns=56927200
+first_frame_ns=127100
+idle_1000_pumps samples=100 p50_ns=3200 p95_ns=3200
+idle_new_frames=0
+checkbox_click samples=1000 p50_ns=2500 p95_ns=2600
+replace_8192 samples=40 p50_ns=167900 p95_ns=215100
+list_selection_100k samples=100 p50_ns=9000 p95_ns=11200
+tree_selection_100k samples=40 p50_ns=3700 p95_ns=5100
+checkpoint before_mount_loop private_bytes=19955712 working_set=24162304
+replace_subtree samples=2000 p50_ns=1800 p95_ns=3400
+checkpoint after_mount_loop private_bytes=20111360 working_set=24363008
+live_buffers_mounted=1
+live_buffers_after_drop=0
+process_start_ns=17476900
+first_frame_ns=127300
+idle_1000_pumps samples=100 p50_ns=3200 p95_ns=3200
+idle_new_frames=0
+checkbox_click samples=1000 p50_ns=2600 p95_ns=2700
+replace_8192 samples=40 p50_ns=167000 p95_ns=195300
+list_selection_100k samples=100 p50_ns=9100 p95_ns=13100
+tree_selection_100k samples=40 p50_ns=3700 p95_ns=5000
+checkpoint before_mount_loop private_bytes=20979712 working_set=24182784
+replace_subtree samples=2000 p50_ns=1800 p95_ns=3400
+checkpoint after_mount_loop private_bytes=21176320 working_set=24375296
+live_buffers_mounted=1
+live_buffers_after_drop=0
+process_start_ns=17566600
+first_frame_ns=127700
+idle_1000_pumps samples=100 p50_ns=3200 p95_ns=3300
+idle_new_frames=0
+checkbox_click samples=1000 p50_ns=2600 p95_ns=3800
+replace_8192 samples=40 p50_ns=167000 p95_ns=201200
+list_selection_100k samples=100 p50_ns=9500 p95_ns=11200
+tree_selection_100k samples=40 p50_ns=3700 p95_ns=4800
+checkpoint before_mount_loop private_bytes=19959808 working_set=24158208
+replace_subtree samples=2000 p50_ns=1800 p95_ns=3400
+checkpoint after_mount_loop private_bytes=20115456 working_set=24358912
+live_buffers_mounted=1
+live_buffers_after_drop=0
+process_start_ns=18153100
+first_frame_ns=135600
+idle_1000_pumps samples=100 p50_ns=3200 p95_ns=3300
+idle_new_frames=0
+checkbox_click samples=1000 p50_ns=2600 p95_ns=2700
+replace_8192 samples=40 p50_ns=168000 p95_ns=204100
+list_selection_100k samples=100 p50_ns=9000 p95_ns=11500
+tree_selection_100k samples=40 p50_ns=3700 p95_ns=4800
+checkpoint before_mount_loop private_bytes=20983808 working_set=24182784
+replace_subtree samples=2000 p50_ns=1800 p95_ns=3400
+checkpoint after_mount_loop private_bytes=21180416 working_set=24375296
+live_buffers_mounted=1
+live_buffers_after_drop=0
+process_start_ns=17379200
+first_frame_ns=194300
+idle_1000_pumps samples=100 p50_ns=5500 p95_ns=5600
+idle_new_frames=0
+checkbox_click samples=1000 p50_ns=2600 p95_ns=2700
+replace_8192 samples=40 p50_ns=167200 p95_ns=197700
+list_selection_100k samples=100 p50_ns=9000 p95_ns=11300
+tree_selection_100k samples=40 p50_ns=3700 p95_ns=4800
+checkpoint before_mount_loop private_bytes=20811776 working_set=24150016
+replace_subtree samples=2000 p50_ns=1800 p95_ns=3300
+checkpoint after_mount_loop private_bytes=20992000 working_set=24342528
+live_buffers_mounted=1
+live_buffers_after_drop=0
+process_start_ns=17740500
+first_frame_ns=125200
+idle_1000_pumps samples=100 p50_ns=3200 p95_ns=3200
+idle_new_frames=0
+checkbox_click samples=1000 p50_ns=2600 p95_ns=2700
+replace_8192 samples=40 p50_ns=167400 p95_ns=197300
+list_selection_100k samples=100 p50_ns=9100 p95_ns=11200
+tree_selection_100k samples=40 p50_ns=3700 p95_ns=4400
+checkpoint before_mount_loop private_bytes=20815872 working_set=24141824
+replace_subtree samples=2000 p50_ns=1800 p95_ns=3400
+checkpoint after_mount_loop private_bytes=20996096 working_set=24330240
+live_buffers_mounted=1
+live_buffers_after_drop=0
+process_start_ns=18156800
+first_frame_ns=129900
+idle_1000_pumps samples=100 p50_ns=3200 p95_ns=3200
+idle_new_frames=0
+checkbox_click samples=1000 p50_ns=2500 p95_ns=2700
+replace_8192 samples=40 p50_ns=166600 p95_ns=204700
+list_selection_100k samples=100 p50_ns=9200 p95_ns=11300
+tree_selection_100k samples=40 p50_ns=3700 p95_ns=4600
+checkpoint before_mount_loop private_bytes=19947520 working_set=24154112
+replace_subtree samples=2000 p50_ns=1800 p95_ns=3400
+checkpoint after_mount_loop private_bytes=20103168 working_set=24354816
+live_buffers_mounted=1
+live_buffers_after_drop=0

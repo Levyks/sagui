@@ -1,0 +1,7 @@
+create_ns=63700 wheel_ns=3700 click_ns=3700 change_ns=382300
+create_ns=64500 wheel_ns=3800 click_ns=3700 change_ns=397800
+create_ns=64700 wheel_ns=3800 click_ns=3700 change_ns=417200
+create_ns=62200 wheel_ns=3700 click_ns=3600 change_ns=380500
+create_ns=67300 wheel_ns=3600 click_ns=3700 change_ns=379400
+create_ns=65300 wheel_ns=3700 click_ns=3600 change_ns=398900
+create_ns=63400 wheel_ns=3600 click_ns=3700 change_ns=380100

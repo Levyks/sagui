@@ -1,0 +1,40 @@
+gpu: Parsec Virtual Display Adapter 0.45.0.0; AMD Radeon RX 7600 32.0.32031.5009
+load before: 0%  runs=5 probe runs=7
+
+Program             Runs   MiB StartMs TaskManagerMiB PrivateMiB WorkingMiB IdleCpu Gpu
+-------             ----   --- ------- -------------- ---------- ---------- ------- ---
+app-d2d-050            5  2,27   26,20          17,80      32,40      51,20    0,00 amdenc64.dll amdihk64.dll amdxx64.dll atidxx64.dll d2d1.dll d3d11.dll dxgi.dll
+app-default-050        5  2,33   29,70          17,80      32,50      51,30    0,00 amdenc64.dll amdihk64.dll amdxx64.dll atidxx64.dll d2d1.dll d3d11.dll dxgi.dll
+app-egui               5 14,88   31,20         141,60     523,60     202,00   99,70 amdenc64.dll amdihk64.dll amdvlk64.dll amdxc64.dll atig6pxx.dll atio6axx.dll d3d12.dll d3d12core.dll dxgi.dll opengl32.dll vulkan-1.dll
+app-floem              5 14,67   27,70         267,20     459,60     323,90   99,93 amdenc64.dll amdihk64.dll amdvlk64.dll amdxc64.dll atig6pxx.dll atio6axx.dll d3d12.dll d3d12core.dll dxgi.dll opengl32.dll vulkan-1.dll
+app-gdi-050            5  2,26   31,70           4,90       5,60      24,40    0,00 
+app-gdi-min-050        5  1,77   30,10           4,60       5,30      22,10    0,00 
+app-iced               5 10,68   30,90         134,90     315,70     189,10    0,00 amdenc64.dll amdihk64.dll amdvlk64.dll amdxc64.dll atig6pxx.dll atio6axx.dll d3d12.dll d3d12core.dll dxgi.dll opengl32.dll vulkan-1.dll
+app-slint              5 15,87   26,80          79,60     215,50     116,10    0,00 amdihk64.dll atig6pxx.dll atio6axx.dll opengl32.dll
+app-sw-050             5  3,36   29,10          10,60      11,30      29,80    0,00 
+app-wgpu-050           5  8,00   31,20          79,60     148,70     119,40    0,00 amdihk64.dll amdxc64.dll d3d12.dll d3d12core.dll dxgi.dll
+counter-default-050    5  1,55   32,30          17,30      31,20      50,40    0,00 amdenc64.dll amdihk64.dll amdxx64.dll atidxx64.dll d2d1.dll d3d11.dll dxgi.dll
+counter-egui           5 14,43   31,30         136,70     518,60     196,60   99,57 amdenc64.dll amdihk64.dll amdvlk64.dll amdxc64.dll atig6pxx.dll atio6axx.dll d3d12.dll d3d12core.dll dxgi.dll opengl32.dll vulkan-1.dll
+counter-floem          5 12,38   27,30         264,30     451,60     320,10  100,09 amdenc64.dll amdihk64.dll amdvlk64.dll amdxc64.dll atig6pxx.dll atio6axx.dll d3d12.dll d3d12core.dll dxgi.dll opengl32.dll vulkan-1.dll
+counter-gdi-040        5  0,96   29,70           2,70       3,50      20,50    0,00 
+counter-gdi-050        5  1,01   29,30           2,60       3,30      19,60    0,00 
+counter-gpui           5 12,47  113,50          17,80      37,70      53,00    0,73 amdenc64.dll amdihk64.dll amdxx64.dll atidxx64.dll d3d11.dll dxgi.dll
+counter-iced           5 10,73   29,50         132,10     312,90     185,80    0,00 amdenc64.dll amdihk64.dll amdvlk64.dll amdxc64.dll atig6pxx.dll atio6axx.dll d3d12.dll d3d12core.dll dxgi.dll opengl32.dll vulkan-1.dll
+counter-slint          5 12,10   27,80          77,20     209,90     112,30    0,00 amdihk64.dll atig6pxx.dll atio6axx.dll opengl32.dll
+counter-sw-040         5  2,05   27,80           7,60       9,00      24,20    0,00 
+counter-sw-050         5  2,24   30,10           7,70       9,00      24,40    0,00 
+counter-vizia          5 20,63   30,90         131,20     288,50     171,20    0,00 amdihk64.dll atig6pxx.dll atio6axx.dll opengl32.dll
+counter-wgpu-050       5  6,77   21,30          69,40     137,00     106,80    0,00 amdihk64.dll amdxc64.dll d3d12.dll d3d12core.dll dxgi.dll
+data_table-gdi-040     5  1,36   25,60           3,70       4,40      21,60    0,00 
+data_table-gdi-050     5  1,95   30,10           3,70       4,30      21,20    0,00 
+data_table-sw-040      5  2,43   32,20           9,50      10,30      26,30    0,00 
+data_table-sw-050      5  3,16   32,10           8,70       9,50      26,00    0,00 
+app-iced-nogpu         5 10,68   32,30           7,90       9,40      24,50    0,00 opengl32.dll
+app-slint-nogpu        5 15,87   26,80           5,10       5,90      26,80    0,00 opengl32.dll
+app-floem-nogpu        5 14,67   26,80          36,60     143,90      71,20    0,00 amdihk64.dll atig6pxx.dll atio6axx.dll dxgi.dll opengl32.dll
+counter-iced-nogpu     5 10,73   25,50           3,60       4,80      19,70    0,00 opengl32.dll
+counter-slint-nogpu    5 12,10   26,90           3,30       4,10      23,60    0,00 opengl32.dll
+counter-floem-nogpu    5 12,38   26,80          31,40     138,80      65,20    0,00 amdihk64.dll atig6pxx.dll atio6axx.dll dxgi.dll opengl32.dll
+
+
+load after: 1%

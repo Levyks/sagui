@@ -1,0 +1,35 @@
+sagui Render Benchmark — 975x700 (1.25x DPI), 75 commands (18 fills, 10 strokes, 28 texts, 3 circles, 7 clips), 200 frames/test
+
+tree.paint (cached)    | avg:  0.004 ms | p50:  0.003 ms | p95:  0.005 ms | ~267415.4 FPS
+gdi (full frame)       | avg:  1.351 ms | p50:  1.338 ms | p95:  1.416 ms | ~  740.5 FPS
+gdi (dirty 120x36)     | avg:  0.058 ms | p50:  0.057 ms | p95:  0.061 ms | ~17341.8 FPS
+sagui Render Benchmark — 975x700 (1.25x DPI), 75 commands (18 fills, 10 strokes, 28 texts, 3 circles, 7 clips), 200 frames/test
+
+tree.paint (cached)    | avg:  0.003 ms | p50:  0.003 ms | p95:  0.003 ms | ~337894.9 FPS
+gdi (full frame)       | avg:  1.381 ms | p50:  1.356 ms | p95:  1.447 ms | ~  724.2 FPS
+gdi (dirty 120x36)     | avg:  0.056 ms | p50:  0.056 ms | p95:  0.059 ms | ~17867.2 FPS
+sagui Render Benchmark — 975x700 (1.25x DPI), 75 commands (18 fills, 10 strokes, 28 texts, 3 circles, 7 clips), 200 frames/test
+
+tree.paint (cached)    | avg:  0.003 ms | p50:  0.003 ms | p95:  0.003 ms | ~341530.1 FPS
+gdi (full frame)       | avg:  1.353 ms | p50:  1.319 ms | p95:  1.621 ms | ~  739.3 FPS
+gdi (dirty 120x36)     | avg:  0.055 ms | p50:  0.055 ms | p95:  0.058 ms | ~18056.1 FPS
+sagui Render Benchmark — 975x700 (1.25x DPI), 75 commands (18 fills, 10 strokes, 28 texts, 3 circles, 7 clips), 200 frames/test
+
+tree.paint (cached)    | avg:  0.003 ms | p50:  0.003 ms | p95:  0.003 ms | ~337325.0 FPS
+gdi (full frame)       | avg:  1.325 ms | p50:  1.320 ms | p95:  1.365 ms | ~  754.5 FPS
+gdi (dirty 120x36)     | avg:  0.057 ms | p50:  0.056 ms | p95:  0.059 ms | ~17697.5 FPS
+sagui Render Benchmark — 975x700 (1.25x DPI), 75 commands (18 fills, 10 strokes, 28 texts, 3 circles, 7 clips), 200 frames/test
+
+tree.paint (cached)    | avg:  0.003 ms | p50:  0.003 ms | p95:  0.003 ms | ~335289.2 FPS
+gdi (full frame)       | avg:  1.364 ms | p50:  1.342 ms | p95:  1.433 ms | ~  732.9 FPS
+gdi (dirty 120x36)     | avg:  0.058 ms | p50:  0.057 ms | p95:  0.061 ms | ~17311.5 FPS
+sagui Render Benchmark — 975x700 (1.25x DPI), 75 commands (18 fills, 10 strokes, 28 texts, 3 circles, 7 clips), 200 frames/test
+
+tree.paint (cached)    | avg:  0.003 ms | p50:  0.003 ms | p95:  0.003 ms | ~342876.7 FPS
+gdi (full frame)       | avg:  1.331 ms | p50:  1.323 ms | p95:  1.380 ms | ~  751.3 FPS
+gdi (dirty 120x36)     | avg:  0.056 ms | p50:  0.056 ms | p95:  0.060 ms | ~17716.8 FPS
+sagui Render Benchmark — 975x700 (1.25x DPI), 75 commands (18 fills, 10 strokes, 28 texts, 3 circles, 7 clips), 200 frames/test
+
+tree.paint (cached)    | avg:  0.003 ms | p50:  0.003 ms | p95:  0.003 ms | ~333277.8 FPS
+gdi (full frame)       | avg:  1.330 ms | p50:  1.317 ms | p95:  1.384 ms | ~  751.8 FPS
+gdi (dirty 120x36)     | avg:  0.056 ms | p50:  0.055 ms | p95:  0.058 ms | ~17972.5 FPS
