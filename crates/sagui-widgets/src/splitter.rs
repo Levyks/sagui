@@ -36,6 +36,7 @@ pub struct Splitter<A, B> {
     max_second: f64,
     bar_thickness: f64,
     label: Option<TextSource>,
+    change: Option<Change>,
     first: A,
     second: B,
 }
@@ -54,6 +55,7 @@ pub fn hsplitter<A: View, B: View>(ratio: RwSignal<f64>, first: A, second: B) ->
         max_second: f64::INFINITY,
         bar_thickness: 1.0,
         label: None,
+        change: None,
         first,
         second,
     }
@@ -73,6 +75,7 @@ pub fn vsplitter<A: View, B: View>(ratio: RwSignal<f64>, first: A, second: B) ->
         max_second: f64::INFINITY,
         bar_thickness: 1.0,
         label: None,
+        change: None,
         first,
         second,
     }
@@ -106,6 +109,7 @@ pub fn hsplitter_lengths<A: View, B: View>(
         max_second: f64::INFINITY,
         bar_thickness: 1.0,
         label: None,
+        change: None,
         first,
         second,
     }
@@ -134,6 +138,7 @@ pub fn vsplitter_lengths<A: View, B: View>(
         max_second: f64::INFINITY,
         bar_thickness: 1.0,
         label: None,
+        change: None,
         first,
         second,
     }
@@ -180,6 +185,8 @@ impl<A, B> Splitter<A, B> {
     }
 }
 
+type Change = Box<dyn FnMut(f64, &mut Cx<'_>)>;
+
 struct SplitterWidget {
     orientation: Orientation,
     sizing: SplitterSizing,
@@ -200,6 +207,9 @@ struct SplitterWidget {
     /// How wide the grabbable strip is, from the theme.
     grab: f64,
     dragging: bool,
+    /// The first pane's size when the drag started and where it has got to.
+    drag: (f64, f64),
+    change: Option<Change>,
     hovered_bar: bool,
     /// Where it was last arranged, for requests from assistive technology.
     arranged: Rect,
@@ -210,6 +220,19 @@ struct SplitterWidget {
 }
 
 impl<A, B> Splitter<A, B> {
+    /// Called with the size of the first pane, in DIPs, when the user has resized
+    /// it: once when a drag ends, and at each key or screen reader step.
+    /// Application writes are excluded.
+    pub fn on_change(self, mut handler: impl FnMut(f64) + 'static) -> Self {
+        self.on_change_with(move |size, _| handler(size))
+    }
+
+    /// Like [`on_change`](Self::on_change), with the event context.
+    pub fn on_change_with(mut self, handler: impl FnMut(f64, &mut Cx<'_>) + 'static) -> Self {
+        self.change = Some(Box::new(handler));
+        self
+    }
+
     /// Names the divider for assistive technology, such as "Sidebar width".
     pub fn label(mut self, label: impl IntoTextSource) -> Self {
         self.label = Some(label.into_text_source());
@@ -246,6 +269,8 @@ impl<A: View, B: View> View for Splitter<A, B> {
                     bar_thickness: self.bar_thickness,
                     grab: 0.0,
                     dragging: false,
+                    drag: (0.0, 0.0),
+                    change: self.change,
                     hovered_bar: false,
                     arranged: Rect::ZERO,
                     label: self.label,
@@ -406,7 +431,7 @@ impl SplitterWidget {
     /// content-sized pane cannot absorb container resizes. Star/px second panes are
     /// preserved as configured — a documented deviation from MewUI, which always
     /// rewrites both lengths, so user configuration is not silently destroyed.
-    fn write_resize(&mut self, first_px: f64, avail: f64) {
+    fn write_resize(&mut self, first_px: f64, avail: f64) -> f64 {
         let (lo, hi) = self.size_range(avail);
         let clamped_px = first_px.clamp(lo, hi);
         match &self.sizing {
@@ -417,6 +442,7 @@ impl SplitterWidget {
                     .clamp(self.min_ratio, self.max_ratio)
                     .clamp(ratio_lo, ratio_hi);
                 ratio.set(next);
+                next * avail
             }
             SplitterSizing::Lengths { first, second } => {
                 first.set(GridLength::Px(clamped_px));
@@ -424,6 +450,7 @@ impl SplitterWidget {
                 if matches!(second_len, GridLength::Auto) {
                     second.set(GridLength::Star(1.0));
                 }
+                clamped_px
             }
         }
     }
@@ -457,9 +484,24 @@ impl SplitterWidget {
     }
 
     /// Moves the divider by `steps` of the keyboard.
-    fn nudge(&mut self, bounds: Rect, steps: f64) {
+    fn nudge(&mut self, cx: &mut Cx<'_>, bounds: Rect, steps: f64) {
         let (avail, size) = self.extent(bounds);
-        self.write_resize(size + steps * 16.0, avail);
+        let next = self.write_resize(size + steps * 16.0, avail);
+        self.report(cx, size, next);
+    }
+
+    fn report(&mut self, cx: &mut Cx<'_>, from: f64, to: f64) {
+        if (to - from).abs() > 0.5
+            && let Some(change) = &mut self.change
+        {
+            change(to, cx);
+        }
+    }
+
+    fn end_drag(&mut self, cx: &mut Cx<'_>) {
+        self.dragging = false;
+        cx.request_paint();
+        self.report(cx, self.drag.0, self.drag.1);
     }
 
     fn update_ratio_from_pos(&mut self, pos: Point, bounds: Rect) {
@@ -473,7 +515,7 @@ impl SplitterWidget {
                 (pos.y - bounds.y0 - self.bar_thickness * 0.5, avail)
             }
         };
-        self.write_resize(px, avail);
+        self.drag.1 = self.write_resize(px, avail);
     }
 }
 
@@ -693,7 +735,7 @@ impl Widget for SplitterWidget {
             Action::Decrement => -1.0,
             _ => return,
         };
-        self.nudge(self.arranged, steps);
+        self.nudge(cx, self.arranged, steps);
         cx.request_layout();
     }
 
@@ -713,8 +755,7 @@ impl Widget for SplitterWidget {
             // Capture-loss must end the drag (MewUI: losing IsMouseCaptured ends the
             // thumb drag) — otherwise the divider would keep following the pointer.
             Event::PointerCancel if self.dragging => {
-                self.dragging = false;
-                cx.request_paint();
+                self.end_drag(cx);
                 Propagation::Stop
             }
             // Keyboard resize on the focused splitter (MewUI thumb arrow keys):
@@ -729,7 +770,7 @@ impl Widget for SplitterWidget {
                     _ => None,
                 };
                 if let Some(dir) = dir {
-                    self.nudge(bounds, dir);
+                    self.nudge(cx, bounds, dir);
                     cx.request_layout();
                     return Propagation::Stop;
                 }
@@ -761,6 +802,8 @@ impl Widget for SplitterWidget {
                 ..
             } if grab.contains(pos) => {
                 self.dragging = true;
+                let size = self.extent(bounds).1;
+                self.drag = (size, size);
                 cx.request_paint();
                 Propagation::Stop
             }
@@ -768,8 +811,7 @@ impl Widget for SplitterWidget {
                 button: MouseButton::Left,
                 ..
             } if self.dragging => {
-                self.dragging = false;
-                cx.request_paint();
+                self.end_drag(cx);
                 Propagation::Stop
             }
             _ => Propagation::Continue,

@@ -16,7 +16,9 @@ use sagui_core::tree::{
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// What a check box paints, for [`CheckBox::style`].
+/// What a check box or a radio button paints, for [`CheckBox::style`],
+/// [`RadioButton::style`](crate::RadioButton::style) and
+/// [`RadioGroup::style`](crate::radio::RadioGroup::style).
 ///
 /// Each call gets the style that the theme gives for the state and returns the
 /// one to paint. Later releases may add fields, so write a style from the given
@@ -24,10 +26,10 @@ use std::rc::Rc;
 /// `CheckStyle { radius: 0.0, ..s }`.
 #[derive(Clone, Copy, Debug)]
 pub struct CheckStyle {
-    /// Fill of the box.
+    /// Fill of the box or circle.
     pub background: Color,
     pub border: Option<Color>,
-    /// The tick, or the dash of a mixed box.
+    /// The tick, the dash of a mixed box or the dot of a radio button.
     pub mark: Color,
     pub radius: f64,
 }
@@ -73,7 +75,13 @@ impl CheckBox {
         f: impl Fn(CheckStyle, &sagui_core::style::Theme, NodeFlags, CheckState) -> CheckStyle + 'static,
     ) -> Self {
         self.style = Some(Rc::new(Box::new(move |theme: &_, state, check, hover| {
-            restyled(&f, theme, state, check, hover)
+            let disabled = state.contains(NodeFlags::DISABLED);
+            blended(
+                |hover| check_style(theme, check, disabled, hover),
+                |style, state| f(style, theme, state, check),
+                state,
+                hover,
+            )
         })));
         self
     }
@@ -159,31 +167,24 @@ impl CheckBoxWidget {
         }
     }
 }
-/// What `f` makes of the style of the theme, blended between resting and
-/// hovered. A disabled box keeps the disabled colours.
-fn restyled(
-    f: &impl Fn(CheckStyle, &sagui_core::style::Theme, NodeFlags, CheckState) -> CheckStyle,
-    theme: &sagui_core::style::Theme,
+/// What `call` makes of the `plain` style of the theme, blended between resting
+/// and hovered. A disabled box keeps the disabled colours.
+pub(crate) fn blended(
+    plain: impl Fn(f64) -> CheckStyle,
+    call: impl Fn(CheckStyle, NodeFlags) -> CheckStyle,
     state: NodeFlags,
-    check: CheckState,
     hover: f64,
 ) -> CheckStyle {
-    let disabled = state.contains(NodeFlags::DISABLED);
     let call = |state, hover| {
-        let mut style = f(
-            check_style(theme, check, disabled, hover),
-            theme,
-            state,
-            check,
-        );
+        let mut style = call(plain(hover), state);
         style.radius = style.radius.max(0.0);
         style
     };
-    if disabled {
+    if state.contains(NodeFlags::DISABLED) {
         let radius = call(state, 0.0).radius;
         return CheckStyle {
             radius,
-            ..check_style(theme, check, true, 0.0)
+            ..plain(0.0)
         };
     }
     let rest = call(state - NodeFlags::HOVERED, 0.0);

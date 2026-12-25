@@ -19,7 +19,8 @@ use crate::button::ClickHandler;
 pub(crate) struct LinkPlace {
     pub(crate) name: RefCell<String>,
     pub(crate) on_click: RefCell<Option<Rc<RefCell<ClickHandler>>>>,
-    /// The pieces drawn, one for each line, from the node's own corner.
+    /// The pieces drawn, one for each line, from the node's own corner, which is
+    /// that of the first one. Later lines may start to the left of it.
     pub(crate) pieces: RefCell<Vec<Rect>>,
 }
 
@@ -69,7 +70,7 @@ impl Widget for LinkWidget {
         Some(CursorType::Pointer)
     }
 
-    // The node spans all its lines; only the words of the link are the link.
+    // The node is on the first line; the words of every line are the link.
     fn hit_test_visible(&self) -> bool {
         false
     }
@@ -88,7 +89,13 @@ impl Widget for LinkWidget {
     }
 
     fn paint_bounds(&self, bounds: Rect) -> Rect {
-        bounds.inflate(crate::button::RING_ROOM, crate::button::RING_ROOM)
+        let origin = bounds.origin().to_vec2();
+        self.0
+            .pieces
+            .borrow()
+            .iter()
+            .fold(bounds, |all, piece| all.union(*piece + origin))
+            .inflate(crate::button::RING_ROOM, crate::button::RING_ROOM)
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {

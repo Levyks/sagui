@@ -45,6 +45,9 @@ async function chrome({deviceScaleFactor, width, height, preload, touch}) {
         middleClick: (x, y) => page.mouse.click(x, y, {button: 'middle'}),
         move: (x, y) => page.mouse.move(x, y),
         wheel: async (x, y, dy) => { await page.mouse.move(x, y); await page.mouse.wheel(0, dy); },
+        // A wheel step alone, with no movement to it: as when the page has moved
+        // under a pointer that rests.
+        wheelAt: (x, y, dy) => cdp.send('Input.dispatchMouseEvent', {type: 'mouseWheel', x, y, deltaX: 0, deltaY: dy}),
         type: text => page.keyboard.type(text),
         insert,
         tap: (x, y) => page.touchscreen.tap(x, y),
@@ -133,6 +136,8 @@ async function firefox({deviceScaleFactor, width, height, preload}) {
         middleClick: (x, y) => pointer([move(x, y), {type: 'pointerDown', button: 1}, {type: 'pointerUp', button: 1}]),
         move: (x, y) => pointer([move(x, y)]),
         wheel: (x, y, dy) => act({type: 'wheel', id: 'wheel', actions: [
+            {type: 'scroll', x: Math.round(x), y: Math.round(y), deltaX: 0, deltaY: dy}]}),
+        wheelAt: (x, y, dy) => act({type: 'wheel', id: 'wheel', actions: [
             {type: 'scroll', x: Math.round(x), y: Math.round(y), deltaX: 0, deltaY: dy}]}),
         type,
         insert: type,
