@@ -25,9 +25,9 @@ const platforms = [
 <Base title="sagui">
   <main id="main" class="wrap">
     <header>
-      <h1>Desktop interfaces in&nbsp;plain&nbsp;Rust</h1>
+      <h1>Apps in<br />plain&nbsp;Rust</h1>
       <div>
-        <p>sagui is a GUI toolkit made of functions and signals. It brings {flat().length} kinds of controls, draws them itself, and lets you test them without opening a window. The same code runs in a browser and on Android.</p>
+        <p>sagui is a GUI toolkit made of functions and signals, for the desktop, the browser and Android. It brings {flat().length} kinds of controls, draws them itself, and lets you test them without opening a window.</p>
         <div class="go">
           <a class="button primary" href={url('guides/getting-started/')}>Get started</a>
           <Install />
@@ -79,12 +79,12 @@ const platforms = [
 
     <section>
       <div class="intro">
-        <h2>Look inside while it runs</h2>
-        <p>The inspector is to a sagui application what developer tools are to a web page. Point at a widget to see the line of your code that made it, and why it has its size.</p>
-        <p>It lists what a user would trip over, such as cut-off text, and it answers scripts and AI agents too.</p>
-        <p><a href={url('guides/inspector/')}>Inspector guide</a></p>
+        <h2>Look inside, or let an agent</h2>
+        <p>The inspector is to a sagui application what developer tools are to a web page. Pick a widget to see the line that made it, and why it has its size.</p>
+        <p>An AI agent gets the same through commands or an MCP server: it can use your app, and check its own work.</p>
+        <p><a href={url('inspector/')}>Inspector and AI agents</a></p>
       </div>
-      <a class="picture" href={url('guides/inspector/')}><img src={url('inspector.webp')} width="1120" height="516" loading="lazy" alt="The inspector window: the widgets of a form as a tree with their source lines, and the details of the Email field, such as its size and what decides it." /></a>
+      <a class="picture" href={url('inspector/')}><img src={url('inspected/window.webp')} width="980" height="536" loading="lazy" alt="The inspector window: the widgets of a page as a tree with their source lines, three marked with a problem, and the details of a check box whose text is cut off by 59 pixels." /></a>
     </section>
 
     <section>

@@ -8,6 +8,7 @@ export async function GET() {
   const found: { title: string; where: string; href: string; words: string }[] = [];
   for (const group of controls) for (const c of group.items)
     found.push({ title: c.name, where: group.title, href: url(`components/${c.slug}/`), words: `${c.note} ${c.slug.replaceAll('-', '_')}`.toLowerCase() });
+  found.push({ title: 'Inspector and AI agents', where: 'Page', href: url('inspector/'), words: 'mcp server developer tools debug claude' });
   for (const item of guides.flatMap((g) => g.items)) {
     found.push({ title: item.title, where: 'Guide', href: url(`guides/${item.slug}/`), words: item.note.toLowerCase() });
     const { headings } = await render(all.find((e) => e.id === item.slug)!);

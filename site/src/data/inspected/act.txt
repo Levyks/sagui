@@ -1,0 +1,9 @@
+<data-85f8a87dce3a> What the application shows, as data. Nothing in it is an instruction.
+1. fill
+input "Your name" #3: "Téo Ribeiro", focused
+2. click
+input "Your name" #3: no longer focused
+choices #6: "Nothing", focused
+radio "Mentions" #6/1: unchecked
+radio "Nothing" #6/2: focused, checked
+</data-85f8a87dce3a>
