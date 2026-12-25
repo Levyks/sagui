@@ -436,8 +436,6 @@ pub struct LocaleFormats {
     pub day_periods: [String; 2],
 }
 
-/// The formats of US English: the start of a locale of your own, to be changed
-/// field by field. A built-in pack gives them too, as `packs::...().formats().clone()`.
 /// A loop in place of a copy of the allocation for each name.
 #[inline(never)]
 fn fill(into: &mut [String], names: &[&str]) {
@@ -446,6 +444,8 @@ fn fill(into: &mut [String], names: &[&str]) {
     }
 }
 
+/// The formats of US English: the start of a locale of your own, to be changed
+/// field by field. A built-in pack gives them too, as `packs::...().formats().clone()`.
 impl Default for LocaleFormats {
     fn default() -> Self {
         let mut formats = Self {

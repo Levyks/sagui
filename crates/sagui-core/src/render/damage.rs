@@ -40,50 +40,37 @@ impl Damage {
 
     /// Adds a changed rectangle. It is united with one that it overlaps or
     /// whose union with it is not much larger than both, and, when there would
-    /// be more than four, the two that waste the least are united.
+    /// be more than four, with the one that wastes the least.
     #[inline(never)]
     pub fn add(&mut self, rect: Rect) {
         if rect.width() <= 0. || rect.height() <= 0. {
             return;
         }
-        let waste = |a: Rect, b: Rect| a.union(b).area() - a.area() - b.area();
         let mut new = rect;
+        // A union may reach another one, so it is added in its turn.
         loop {
-            let near = self.rects().iter().position(|&old| {
+            // The cheapest to unite with. What overlaps costs nothing.
+            let mut best = (f64::INFINITY, 0);
+            for (i, &old) in self.rects().iter().enumerate() {
                 let overlap =
                     new.x0 < old.x1 && new.x1 > old.x0 && new.y0 < old.y1 && new.y1 > old.y0;
-                overlap || waste(old, new) <= (old.area() + new.area()) * 0.25
-            });
-            if let Some(i) = near {
-                new = new.union(self.remove(i));
-                continue;
+                let both = old.area() + new.area();
+                let cost = old.union(new).area() - both;
+                let cost = if overlap || cost <= both * 0.25 {
+                    0.
+                } else {
+                    cost
+                };
+                if cost < best.0 {
+                    best = (cost, i);
+                }
             }
-            if self.len < MOST {
+            if best.0 > 0. && self.len < MOST {
                 self.rects[self.len] = new;
                 self.len += 1;
                 return;
             }
-            // The cheapest pair of the five; `MOST` stands for the new one.
-            let at = |i: usize| if i == MOST { new } else { self.rects[i] };
-            let (mut best, mut pair) = (f64::INFINITY, (0, MOST));
-            for i in 0..MOST {
-                for j in i + 1..=MOST {
-                    let cost = waste(at(i), at(j));
-                    if cost < best {
-                        (best, pair) = (cost, (i, j));
-                    }
-                }
-            }
-            let (i, j) = pair;
-            if j == MOST {
-                new = new.union(self.remove(i));
-            } else {
-                // The higher first, so that the lower one stays where it is.
-                let merged = self.remove(j).union(self.remove(i));
-                self.rects[self.len] = new;
-                self.len += 1;
-                new = merged;
-            }
+            new = new.union(self.remove(best.1));
         }
     }
 
@@ -156,7 +143,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fifth_place_unites_the_cheapest_pair() {
+    fn a_fifth_place_joins_the_cheapest_one() {
         let mut damage = Damage::default();
         for at in [(0., 0.), (500., 0.), (0., 500.), (500., 500.), (540., 500.)] {
             damage.add(square(at.0, at.1));

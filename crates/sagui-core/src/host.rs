@@ -42,10 +42,11 @@ impl<T: Clone + 'static> OnDemand<T> {
     }
 
     pub fn set(&self, value: T) {
+        // First, for what the signal wakes.
+        self.now.replace(value.clone());
         if let Some(live) = self.signal.get() {
-            (live.set)(live.signal, value.clone());
+            (live.set)(live.signal, value);
         }
-        self.now.replace(value);
     }
 
     pub fn with<R>(&self, read: impl FnOnce(&T) -> R) -> R {

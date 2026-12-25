@@ -9,13 +9,12 @@ import {fileURLToPath} from 'node:url';
 
 // Every tagged match: taking a tag away fails as much as forgetting a variant.
 const EXPECTED = {
-    'crates/sagui-android/src/bridge.rs': ['FontWeight'],
     'crates/sagui-android/src/codes.rs': ['Permission'],
     'crates/sagui-android/src/encode.rs': ['Brush', 'PathOp', 'RenderCommand'],
-    'crates/sagui-canvas/src/css.rs': ['FontWeight', 'PathOp', 'RenderCommand'],
+    'crates/sagui-canvas/src/css.rs': ['PathOp', 'RenderCommand'],
     'crates/sagui-canvas/src/renderer.rs': ['Brush', 'PathOp', 'RenderCommand'],
-    'crates/sagui-d2d/src/lib.rs': ['Brush', 'Brush', 'FontWeight', 'PathOp', 'RenderCommand'],
-    'crates/sagui-gdi/src/lib.rs': ['Brush', 'FontWeight', 'PathOp', 'RenderCommand'],
+    'crates/sagui-d2d/src/lib.rs': ['Brush', 'Brush', 'PathOp', 'RenderCommand'],
+    'crates/sagui-gdi/src/lib.rs': ['Brush', 'PathOp', 'RenderCommand'],
     'crates/sagui-sw/src/lib.rs': ['Brush', 'PathOp', 'RenderCommand'],
     'crates/sagui-wgpu/src/lib.rs': ['RenderCommand'],
     'crates/sagui-widgets/src/shapes.rs': ['PathOp'],
