@@ -212,7 +212,7 @@ impl Trail {
                     .clone()
                     .map(|i| {
                         let press = self.crumbs[i].press.clone();
-                        let enabled = press.is_some();
+                        let enabled = press.is_some() && self.enabled[i];
                         let item = MenuItem::action(self.labels[i].clone(), move |_| {
                             if let Some(press) = &press {
                                 (press.borrow_mut())();
