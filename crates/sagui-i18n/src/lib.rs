@@ -54,6 +54,22 @@ pub use argument::{Argument, Count, Value};
 /// assert_eq!(t.cart.items(2).get(), "2 items");
 /// ```
 ///
+/// It also declares `LANGUAGES`, the tags of the files, and `locale_for_user([..])`. That
+/// takes a `Localization` for each file, in the same order, and gives the closest to the
+/// languages the user chose in the system:
+///
+/// ```no_run
+/// # mod texts {
+/// #     sagui_i18n::load! {
+/// #         en: "examples/locales/en.toml",
+/// #         pt_br: "examples/locales/pt-BR.toml",
+/// #     }
+/// # }
+/// use sagui::{localization::packs, prelude::*};
+/// let locale = texts::locale_for_user([packs::english(), packs::brazilian_portuguese()]);
+/// App::new().localization(locale).run(|| text(texts::translations().greetings.hello));
+/// ```
+///
 /// A name is a language tag with `_` for `-`. What a file lacks, has too much or gets
 /// wrong is a compile error. `fr: partial("locales/fr.toml")` may lack messages: they
 /// show the default language, and a warning lists them.
@@ -62,7 +78,7 @@ pub use sagui_i18n_macros::load;
 use argument::Read;
 use plural::Form;
 use sagui_core::host;
-use sagui_core::localization::Localization;
+use sagui_core::localization::{Localization, closest};
 use sagui_core::reactive::{IntoReactive, ReactiveProp, ReadSignal};
 use sagui_widgets::label::{IntoTextSource, TextSource};
 use std::rc::Rc;
@@ -72,6 +88,7 @@ use std::rc::Rc;
 pub mod __private {
     pub use crate::plural::Form;
     use crate::{Filled, Read, Text};
+    use sagui_core::localization::{Localization, closest};
 
     pub enum Message {
         Text(&'static str),
@@ -88,6 +105,25 @@ pub mod __private {
 
     pub const fn text(entry: &'static Entry) -> Text {
         Text(entry)
+    }
+
+    /// Whether the languages of `packs` are those of the files, in their order. Else the
+    /// controls could speak one language and the application another.
+    ///
+    /// # Panics
+    ///
+    /// If they are not.
+    pub fn check(packs: &[Localization], tags: &[&str]) {
+        for (at, pack) in packs.iter().enumerate() {
+            let tag = &pack.formats().language_tag;
+            assert!(
+                closest(&[tag], tags) == Some(at),
+                "locale_for_user takes a Localization for each file of load!, in the same \
+                 order: number {} is {tag:?}, but the file is {:?}",
+                at + 1,
+                tags[at],
+            );
+        }
     }
 
     pub fn fill(entry: &'static Entry, values: Vec<(&'static str, Read)>) -> Filled {
@@ -174,26 +210,13 @@ fn live(entry: &'static Entry, values: Rc<[(&'static str, Read)]>) -> ReactivePr
     }))
 }
 
-/// The best of `tags` for a language: itself, else the same language of another
-/// region, else the default.
-fn pick(tags: &[&str], wanted: &str) -> usize {
-    let language = |tag: &str| tag.split(['-', '_']).next().unwrap_or("").to_lowercase();
-    tags.iter()
-        .position(|tag| tag.eq_ignore_ascii_case(wanted))
-        .or_else(|| {
-            tags.iter()
-                .position(|tag| language(tag) == language(wanted))
-        })
-        .unwrap_or(0)
-}
-
 impl Entry {
     fn show(&self, locale: Locale, values: &[(&'static str, Read)]) -> String {
         match locale.and_then(|locale| locale.get()) {
             Some(locale) => {
                 let formats = locale.formats();
                 self.render(
-                    pick(self.tags, &formats.language_tag),
+                    closest(&[&formats.language_tag], self.tags).unwrap_or(0),
                     formats.decimal_separator,
                     values,
                 )
@@ -253,13 +276,6 @@ fn fill(template: &str, decimal: char, values: &[(&str, Value)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_language_is_found_by_region_then_by_itself() {
-        let tags = ["en", "pt-BR", "pt-PT"];
-        let picked = ["en-US", "pt-PT", "PT-br", "pt", "ja-JP"].map(|tag| pick(&tags, tag));
-        assert_eq!(picked, [0, 2, 1, 1, 0]);
-    }
 
     #[test]
     fn braces_and_values() {

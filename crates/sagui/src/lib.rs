@@ -120,7 +120,38 @@ pub fn is_first_instance(app_id: &str) -> bool {
     }
 }
 
-pub use sagui_core::localization;
+/// Language packs, formats and the choice of a language, from
+/// [`sagui_core::localization`]. See `docs/localization.md`.
+pub mod localization {
+    pub use sagui_core::localization::*;
+
+    /// The one of `available` that is closest to the languages the user chose in the
+    /// system, by [`closest`]. The first is the default, for a user of none of them.
+    /// Call it before the application starts.
+    ///
+    /// ```
+    /// use sagui::localization::{for_user, packs};
+    /// let locale = for_user([packs::english()]);
+    /// assert_eq!(locale.formats().language_tag, "en-US");
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// If `available` is empty.
+    pub fn for_user(available: impl IntoIterator<Item = Localization>) -> Localization {
+        choose(available.into_iter().collect())
+    }
+
+    fn choose(mut available: Vec<Localization>) -> Localization {
+        let tags: Vec<_> = available
+            .iter()
+            .map(|locale| locale.formats().language_tag.as_str())
+            .collect();
+        let at = closest(&crate::system::languages(), &tags).unwrap_or(0);
+        assert!(!available.is_empty(), "for_user needs a language to choose");
+        available.swap_remove(at)
+    }
+}
 /// Links, sharing, files, permissions and notifications, from
 /// [`sagui_core::system`]. See `docs/system.md`.
 pub mod system {
@@ -161,6 +192,25 @@ pub mod system {
     fn link_system() {
         #[cfg(all(feature = "winit", not(target_os = "android")))]
         sagui_winit::link_system();
+    }
+
+    /// The languages the user chose in the system, preferred first, as BCP 47 tags such
+    /// as `pt-BR`. Empty where the system does not say. It can be called before the
+    /// application starts; see [`for_user`](crate::localization::for_user) to choose
+    /// one of your own.
+    pub fn languages() -> Vec<String> {
+        if let Some(set) = sagui_core::system::host_languages() {
+            return set;
+        }
+        #[cfg(all(feature = "winit", not(target_os = "android")))]
+        return sagui_winit::languages();
+        #[cfg(all(feature = "android", target_os = "android"))]
+        return sagui_android::languages();
+        #[cfg(not(any(
+            all(feature = "winit", not(target_os = "android")),
+            all(feature = "android", target_os = "android")
+        )))]
+        Vec::new()
     }
 
     /// [`sagui_core::system::open_url`].

@@ -18,6 +18,35 @@ US English (`locale-en`) is the default. Each additional pack has a separate Car
 | `locale-fr-fr` | `packs::french()` | French |
 | `locale-ja-jp` | `packs::japanese()` | Japanese |
 
+## The language of the user
+
+An application starts in the language you give it, or in the first pack that is built in. `for_user` gives it the closest to what the user chose in the system. The first one is the default:
+
+```rust
+use sagui::localization::{for_user, packs};
+use sagui::prelude::*;
+
+fn main() {
+    App::new()
+        .localization(for_user([packs::english()]))
+        .run(|| text("Hello"));
+}
+```
+
+With texts of your own, call `locale_for_user` of [`sagui-i18n`](translations.md#the-language-of-the-user) instead, which keeps them and sagui's words in the same language.
+
+`sagui::system::languages()` gives the tags themselves, preferred first, and `localization::closest(&wanted, &available)` applies the rule to any list of tags.
+
+| Where | What it reads |
+| :--- | :--- |
+| Windows | the display languages of the user |
+| macOS | the preferred languages |
+| Linux | `LANGUAGE`, then `LC_ALL`, `LC_MESSAGES` or `LANG` |
+| Browser | `navigator.languages` |
+| Android | the languages of the application or the phone |
+
+It is read when you ask: a change in the system shows at the next start. In a test, `ui.system().set_languages(["pt-PT"])` sets it; until then it is `en-US`.
+
 ## Switching languages in a mounted view
 
 Enable `locale-pt-br` alongside the default features. Import catalogs from `sagui::localization::packs`. The app supplies a translated field name using the same signal that controls the built-in date and number formats.

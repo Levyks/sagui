@@ -93,11 +93,10 @@ pub fn add_memory_font(family: &str, bytes: &[u8]) -> bool {
 
 /// How far to move the pen after each UTF-16 unit when digits are tabular, and
 /// how far right of its place the first one starts. The font to use is selected
-/// in `dc` and its character extra is zero.
-fn tabular_advances(dc: HDC, text: &[u16], extra: i32) -> (i32, Vec<i32>) {
+/// in `dc` and its character extra is zero, and `cell` is the width of a digit.
+fn tabular_advances(dc: HDC, text: &[u16], extra: i32, cell: i32) -> (i32, Vec<i32>) {
     let mut ends = vec![0i32; text.len()];
     let mut size = SIZE::default();
-    let mut digits = [0i32; 10];
     unsafe {
         GetTextExtentExPointW(
             dc,
@@ -108,13 +107,7 @@ fn tabular_advances(dc: HDC, text: &[u16], extra: i32) -> (i32, Vec<i32>) {
             ends.as_mut_ptr(),
             &mut size,
         );
-        for (digit, width) in (u16::from(b'0')..).zip(&mut digits) {
-            let mut one = SIZE::default();
-            GetTextExtentPoint32W(dc, &digit, 1, &mut one);
-            *width = one.cx;
-        }
     }
-    let cell = digits.into_iter().max().unwrap_or(0);
     let mut lead = 0;
     let mut advances: Vec<i32> = Vec::with_capacity(text.len());
     let mut before = 0;
@@ -135,9 +128,24 @@ fn tabular_advances(dc: HDC, text: &[u16], extra: i32) -> (i32, Vec<i32>) {
     (lead, advances)
 }
 
-fn has_digit(text: &[u16]) -> bool {
-    text.iter()
-        .any(|unit| (u16::from(b'0')..=u16::from(b'9')).contains(unit))
+/// The width of the widest digit, when `text` has digits and the font selected
+/// in `dc` gives them different widths. `None` leaves the text to be drawn
+/// whole. Its character extra is zero.
+fn uneven_digit_cell(dc: HDC, text: &[u16]) -> Option<i32> {
+    let digit = |unit: &u16| (u16::from(b'0')..=u16::from(b'9')).contains(unit);
+    if !text.iter().any(digit) {
+        return None;
+    }
+    let widths = std::array::from_fn::<i32, 10, _>(|i| {
+        let mut one = SIZE::default();
+        unsafe { GetTextExtentPoint32W(dc, &(u16::from(b'0') + i as u16), 1, &mut one) };
+        one.cx
+    });
+    let widest = widths.into_iter().max()?;
+    widths
+        .iter()
+        .any(|&width| width != widest)
+        .then_some(widest)
 }
 
 /// The size of `text` in the font selected in `dc`, in pixels, with the letter
@@ -146,11 +154,11 @@ fn extent(dc: HDC, text: &[u16], px: i32, (letter, tabular): (i16, bool)) -> SIZ
     let extra = (px as f32 * f32::from(letter) / 1000.0).round() as i32;
     let mut size = SIZE::default();
     unsafe {
-        let tabular = tabular && has_digit(text);
-        SetTextCharacterExtra(dc, if tabular { 0 } else { extra });
+        let cell = tabular.then(|| uneven_digit_cell(dc, text)).flatten();
+        SetTextCharacterExtra(dc, if cell.is_some() { 0 } else { extra });
         GetTextExtentPoint32W(dc, text.as_ptr(), text.len() as i32, &mut size);
-        if tabular {
-            let (lead, advances) = tabular_advances(dc, text, extra);
+        if let Some(cell) = cell {
+            let (lead, advances) = tabular_advances(dc, text, extra, cell);
             size.cx = lead + advances.iter().sum::<i32>();
         }
         SetTextCharacterExtra(dc, 0);
@@ -937,8 +945,11 @@ impl GdiCanvas {
             };
             let (letter, tabular) = self.spacing;
             let extra = (px_size as f32 * f32::from(letter) / 1000.0).round() as i32;
-            if tabular && has_digit(&wide) {
-                let (lead, advances) = tabular_advances(self.mem_dc, &wide, extra);
+            let cell = tabular
+                .then(|| uneven_digit_cell(self.mem_dc, &wide))
+                .flatten();
+            if let Some(cell) = cell {
+                let (lead, advances) = tabular_advances(self.mem_dc, &wide, extra, cell);
                 let options: ETO_OPTIONS = 0;
                 ExtTextOutW(
                     self.mem_dc,

@@ -442,6 +442,12 @@ pub trait SystemHost {
     /// Runs `task` on the UI thread, later.
     fn post(&self, task: Box<dyn FnOnce() + Send>);
 
+    /// The user's languages, if this host decides them. Only the one of the tests does:
+    /// an application asks before it has a host.
+    fn languages(&self) -> Option<Vec<String>> {
+        None
+    }
+
     /// `url` has an allowed scheme.
     fn open_url(&self, url: &str) -> Result<(), SystemError> {
         let _ = url;
@@ -547,6 +553,12 @@ pub fn install(host: Rc<dyn SystemHost>) {
 fn host() -> Result<Rc<dyn SystemHost>, SystemError> {
     HOST.with_borrow(Clone::clone)
         .ok_or(SystemError::Unsupported)
+}
+
+/// What a test set for `sagui::system::languages`.
+#[doc(hidden)]
+pub fn host_languages() -> Option<Vec<String>> {
+    host().ok()?.languages()
 }
 
 /// Keeps `done` if `ask` accepted the request.

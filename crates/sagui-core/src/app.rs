@@ -359,7 +359,7 @@ impl App {
     {
         let title = self.title;
         host.run(
-            self.config,
+            in_its_language(self.config, title.as_ref()),
             Some(Box::new(move |tree| {
                 if let Some(title) = title {
                     tree.set_window_title(title);
@@ -371,7 +371,7 @@ impl App {
 
     /// Runs the application without a main window (e.g. a system-tray-only utility).
     pub fn run_windowless_with<H: PlatformHost>(self, host: H) {
-        host.run(self.config, None);
+        host.run(in_its_language(self.config, self.title.as_ref()), None);
     }
 }
 
@@ -409,4 +409,32 @@ fn an_app_id_is_a_name_that_is_safe_everywhere() {
     ] {
         assert!(!is_app_id(bad), "{bad}");
     }
+}
+
+/// The texts of the window and the tray icon were read when they were given, maybe
+/// before the language was. The first window shows them in the right one.
+fn in_its_language(mut config: AppConfig, title: Option<&ReactiveProp<String>>) -> AppConfig {
+    let tooltip = config
+        .tray
+        .as_ref()
+        .and_then(|tray| tray.tooltip_source.clone());
+    if title.is_none() && tooltip.is_none() {
+        return config;
+    }
+    let locale = match config.localization_signal {
+        Some(signal) => Some(signal.get_untracked()),
+        None => config.localization.clone(),
+    };
+    let locale = locale.or_else(crate::localization::Localization::bundled);
+    crate::host::with_locale(locale, || {
+        reactive::untracked(|| {
+            if let Some(title) = title {
+                config.title = title.eval();
+            }
+            if let (Some(tray), Some(tooltip)) = (&mut config.tray, tooltip) {
+                tray.tooltip = tooltip.eval();
+            }
+        });
+    });
+    config
 }

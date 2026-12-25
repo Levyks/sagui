@@ -131,6 +131,8 @@ pub struct TextBlock {
     font_family: ReactiveProp<FontFamily>,
     font_weight: Option<ReactiveProp<FontWeight>>,
     italic: bool,
+    tabular: bool,
+    letter_spacing: ReactiveProp<i16>,
     color: ReactiveProp<Option<Color>>,
     wrapping: ReactiveProp<TextWrapping>,
     /// Set by [`wrapping`](TextBlock::wrapping), so that an application whose text blocks
@@ -166,6 +168,8 @@ pub fn text_block(text: impl IntoTextSource) -> TextBlock {
         font_family: ReactiveProp::Static(FontFamily::System),
         font_weight: None,
         italic: false,
+        tabular: false,
+        letter_spacing: ReactiveProp::Static(0),
         color: ReactiveProp::Static(None),
         wrapping: ReactiveProp::Static(TextWrapping::NoWrap),
         breaker: None,
@@ -289,6 +293,32 @@ impl TextBlock {
 
     pub fn mnemonic(mut self, enabled: impl IntoReactive<bool>) -> Self {
         self.mnemonic = enabled.into_reactive();
+        self
+    }
+
+    /// Digits of equal width, so that a changing number does not move.
+    ///
+    /// ```
+    /// use sagui_widgets::text_block;
+    ///
+    /// let total = text_block("1,204.50").tabular_digits();
+    /// ```
+    pub fn tabular_digits(mut self) -> Self {
+        self.tabular = true;
+        self
+    }
+
+    /// Extra space after every character, in thousandths of the font size; a
+    /// negative value moves them together. It counts in measuring, wrapping and
+    /// trimming.
+    ///
+    /// ```
+    /// use sagui_widgets::text_block;
+    ///
+    /// let kicker = text_block("OVERVIEW").letter_spacing(80);
+    /// ```
+    pub fn letter_spacing(mut self, spacing: impl IntoReactive<i16>) -> Self {
+        self.letter_spacing = spacing.into_reactive();
         self
     }
 
@@ -506,6 +536,7 @@ impl View for TextBlock {
         let modifiers = std::mem::take(&mut self.modifiers);
         let mut font = FontSpec::default();
         font.italic = self.italic;
+        font.tabular = self.tabular;
         let selectable = self.selectable.take();
         let (report, attach) = self.tip.map(|make| make()).unzip();
         let id = {
@@ -578,6 +609,7 @@ impl Widget for TextBlockWidget {
                     .as_ref()
                     .is_some_and(|size| size.update(&mut self.font_size))
                 | self.source.font_family.update(&mut self.font.family)
+                | self.source.letter_spacing.update(&mut self.font.spacing)
                 | self
                     .source
                     .font_weight
