@@ -23,13 +23,16 @@ type Listener = Closure<dyn FnMut(JsValue)>;
 /// The hidden file field of the last picker, until the next one.
 struct Picking {
     input: web_sys::HtmlInputElement,
-    reply: Reply<Vec<PickedFile>>,
-    listeners: Vec<Listener>,
+    /// Taken by whoever answers, so that there is one answer.
+    reply: Option<Reply<Vec<PickedFile>>>,
+    /// Kept while the field may still call them.
+    _listeners: [Listener; 2],
 }
 
 thread_local! {
     static PICKING: RefCell<Option<Picking>> = const { RefCell::new(None) };
-    static SHOWN: RefCell<HashMap<u32, (web_sys::Notification, Listener)>> = RefCell::default();
+    static SHOWN: RefCell<HashMap<u32, (web_sys::Notification, [Listener; 2])>> =
+        RefCell::default();
     static IGNORE: Listener = Closure::new(|_| {});
 }
 
@@ -162,38 +165,44 @@ fn notifications() -> Result<PermissionState, SystemError> {
 /// Reads the chosen files into memory; a browser hands out nothing else that
 /// Rust could read later.
 fn read_chosen(dispatcher: UiDispatcher) {
-    PICKING.with_borrow_mut(|picking| {
-        let Some(picking) = picking else { return };
-        let reply = picking.reply;
-        let chosen: Vec<web_sys::File> = picking
-            .input
-            .files()
-            .map(|files| (0..files.length()).filter_map(|i| files.get(i)).collect())
-            .unwrap_or_default();
-        picking.input.remove();
-        let reads = Array::new();
-        for file in &chosen {
-            reads.push(&file.array_buffer());
-        }
-        let done = dispatcher.clone();
-        let read = Closure::once(move |buffers: JsValue| {
-            let files: Vec<PickedFile> = chosen
-                .iter()
-                .zip(Array::from(&buffers).iter())
-                .map(|(file, buffer)| {
-                    let bytes = Uint8Array::new(&buffer).to_vec();
-                    PickedFile::from_bytes(file.name(), file.type_(), bytes)
-                })
-                .collect();
-            done.post(move || reply.send(files));
-        });
-        let unread = Closure::once(move |_: JsValue| {
+    // The reading keeps what it needs itself, so another picker does not disturb it.
+    let Some((input, reply)) = PICKING.with_borrow_mut(|picking| {
+        let picking = picking.as_mut()?;
+        Some((picking.input.clone(), picking.reply.take()?))
+    }) else {
+        return;
+    };
+    let chosen: Vec<web_sys::File> = input
+        .files()
+        .map(|files| (0..files.length()).filter_map(|i| files.get(i)).collect())
+        .unwrap_or_default();
+    input.remove();
+    let reads = Array::new();
+    for file in &chosen {
+        reads.push(&file.array_buffer());
+    }
+    // One callback for success and failure, which frees itself when it runs.
+    let read = Closure::once_into_js(move |results: JsValue| {
+        let files: Option<Vec<PickedFile>> = chosen
+            .iter()
+            .zip(Array::from(&results).iter())
+            .map(|(file, result)| {
+                // A failed read has a `reason` and no `value`.
+                let buffer = Reflect::get(&result, &"value".into()).ok()?;
+                let bytes = (!buffer.is_undefined()).then(|| Uint8Array::new(&buffer).to_vec())?;
+                Some(PickedFile::from_bytes(file.name(), file.type_(), bytes))
+            })
+            .collect();
+        let files = files.unwrap_or_else(|| {
             web_sys::console::warn_1(&"sagui: a picked file could not be read".into());
-            dispatcher.post(move || reply.send(Vec::new()));
+            Vec::new()
         });
-        let _ = Promise::all(&reads).then2(&read, &unread);
-        picking.listeners.extend([read, unread]);
+        dispatcher.post(move || reply.send(files));
     });
+    let settled = Promise::all_settled(&reads);
+    if let Some(then) = function(&settled, "then") {
+        let _ = then.call1(&settled, &read);
+    }
 }
 
 fn pick_files(
@@ -219,7 +228,16 @@ fn pick_files(
     let element = input.clone();
     let cancel = Listener::new(move |_| {
         element.remove();
-        cancelled.post(move || done.send(Vec::new()));
+        let reply = PICKING.with_borrow_mut(|picking| {
+            picking
+                .as_mut()
+                .filter(|p| p.input == element)?
+                .reply
+                .take()
+        });
+        if let Some(reply) = reply {
+            cancelled.post(move || reply.send(Vec::new()));
+        }
     });
     for (event, listener) in [("change", &change), ("cancel", &cancel)] {
         input
@@ -229,16 +247,15 @@ fn pick_files(
     input.click();
     let old = PICKING.replace(Some(Picking {
         input,
-        reply: done,
-        listeners: vec![change, cancel],
+        reply: Some(done),
+        _listeners: [change, cancel],
     }));
     // An older browser does not say that a picker was cancelled: end it here.
-    // A picker that was answered ignores this.
-    if let Some(old) = old {
+    if let Some(mut old) = old
+        && let Some(reply) = old.reply.take()
+    {
         old.input.remove();
-        let reply = old.reply;
         dispatcher.post(move || reply.send(Vec::new()));
-        drop(old.listeners);
     }
     Ok(())
 }
@@ -327,6 +344,7 @@ fn notify(dispatcher: &UiDispatcher, notification: Notification) -> Result<(), S
     // Chrome on Android only shows them from a service worker, and throws here.
     let shown =
         web_sys::Notification::new_with_options(&notification.title, &options).map_err(failed)?;
+    let dispatcher_for_close = dispatcher.clone();
     let dispatcher = dispatcher.clone();
     let target = shown.clone();
     let click = Listener::new(move |_| {
@@ -337,19 +355,43 @@ fn notify(dispatcher: &UiDispatcher, notification: Notification) -> Result<(), S
         dispatcher.post(move || system::notification_tapped(id));
     });
     shown.set_onclick(Some(click.as_ref().unchecked_ref()));
-    let old = SHOWN.with_borrow_mut(|all| all.insert(id, (shown, click)));
+    // Not kept once it is gone, however it went.
+    let (dispatcher, closed) = (dispatcher_for_close, shown.clone());
+    let close = Listener::new(move |_| {
+        let closed = closed.clone();
+        // Later: a listener is not dropped while it runs.
+        dispatcher.post(move || forget(id, &closed));
+    });
+    shown.set_onclose(Some(close.as_ref().unchecked_ref()));
+    let old = SHOWN.with_borrow_mut(|all| all.insert(id, (shown, [click, close])));
     if let Some((old, _)) = old {
-        old.set_onclick(None);
+        deaf(&old);
     }
     Ok(())
 }
 
 fn cancel_notification(id: u32) -> Result<(), SystemError> {
     if let Some((shown, _)) = SHOWN.with_borrow_mut(|all| all.remove(&id)) {
-        shown.set_onclick(None);
+        deaf(&shown);
         shown.close();
     }
     Ok(())
+}
+
+fn deaf(shown: &web_sys::Notification) {
+    shown.set_onclick(None);
+    shown.set_onclose(None);
+}
+
+/// Lets go of the listeners of a notification that was closed.
+fn forget(id: u32, closed: &web_sys::Notification) {
+    let gone = SHOWN.with_borrow_mut(|all| {
+        let same = all.get(&id).is_some_and(|(shown, _)| shown == closed);
+        same.then(|| all.remove(&id)).flatten()
+    });
+    if let Some((shown, _)) = gone {
+        deaf(&shown);
+    }
 }
 
 impl SystemHost for Browser {
