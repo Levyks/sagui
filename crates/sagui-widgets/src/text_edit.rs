@@ -635,12 +635,7 @@ impl TextBuffer {
             EditKind::Typing
         };
         let outcome = self.replace(kind, self.selection_or_caret(), &text);
-        // Refused, as over `max_length`: the model still holds the composed text.
-        if composed && outcome != Outcome::Edited {
-            self.publish();
-            return Outcome::Edited;
-        }
-        outcome
+        self.settle(composed, outcome)
     }
 
     /// The text and the selection for [`Widget::text_input_state`](sagui_core::tree::Widget::text_input_state).
@@ -739,6 +734,12 @@ impl TextBuffer {
     pub fn replace_all(&mut self, text: &str) -> Outcome {
         let composed = self.cancel_preedit();
         let outcome = self.replace(EditKind::Other, (0, self.char_len()), text);
+        self.settle(composed, outcome)
+    }
+
+    /// An edit refused after a composition was dropped, as over `max_length`,
+    /// leaves the model with the composed text until it is written again.
+    fn settle(&mut self, composed: bool, outcome: Outcome) -> Outcome {
         if composed && outcome != Outcome::Edited {
             self.publish();
             return Outcome::Edited;

@@ -126,6 +126,8 @@ struct Registration {
     invalid: Box<dyn Fn() -> bool>,
     dirty: Box<dyn Fn() -> bool>,
     reset: Box<dyn Fn()>,
+    /// Told of every reset, see [`InputOptions::resets`].
+    resets: Option<RwSignal<u32>>,
     /// The asynchronous check that is waiting or running, if any.
     check: Option<(RwSignal<CheckState>, Debounced)>,
     /// What takes the focus instead of the field's own node.
@@ -217,6 +219,9 @@ impl FormState {
         reactive::batch(|| {
             for field in self.fields() {
                 (field.reset)();
+                if let Some(resets) = field.resets {
+                    resets.set(resets.get_untracked().wrapping_add(1));
+                }
                 field.touched.set_if_changed(false);
             }
         });
@@ -1175,18 +1180,12 @@ impl<I: Widget + ?Sized> InputControl<I> {
     fn join(&mut self, form: &FormState, late: bool) -> Rc<Registration> {
         let (dirty, reset) = self.value.baseline();
         let invalid = self.error.clone();
-        let reset: Box<dyn Fn()> = match self.options.resets {
-            None => reset,
-            Some(resets) => Box::new(move || {
-                reset();
-                resets.update(|n| *n = n.wrapping_add(1));
-            }),
-        };
         let registration = Rc::new(Registration {
             id: Cell::new(None),
             touched: self.touched,
             invalid: Box::new(move || invalid().is_some()),
             reset,
+            resets: self.options.resets,
             dirty,
             check: self.check.clone(),
             focus: self.options.focus.clone(),
