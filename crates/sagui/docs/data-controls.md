@@ -44,7 +44,7 @@ fn inventory(products: Signal<Vec<Product>>) -> impl View {
 }
 ```
 
-- Choose immutable unique keys, such as a database ID. Duplicate keys panic with both source positions, even for filtered items. Display names may repeat.
+- Choose immutable unique keys, such as a database ID. With many thousands of rows a number is much faster than a text, because all keys are read again after a change of the rows. Duplicate keys panic with both source positions, even for filtered items. Display names may repeat.
 - A filter or a sort changes display order only. A filtered-out key remains selected, so clearing the filter restores its highlight. On a list or table, removing a key from the source clears its selection; a select keeps it. Reloading the source in a single update keeps matching keys.
 - Use `.label` for borrowed strings and `.format_label` for computed ones. A table names a row after its first text column.
 

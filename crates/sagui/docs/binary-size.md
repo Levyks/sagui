@@ -15,11 +15,11 @@ profile settings.
 
 | Settings | counter | form |
 |---|---:|---:|
-| stock | 1.15 MiB | 2.30 MiB |
-| `lto = "fat"`, `codegen-units = 1` | 1.00 MiB | 2.09 MiB |
-| `strip = true` | 1.15 MiB | 2.30 MiB |
-| `panic = "abort"` | 0.78 MiB | 1.48 MiB |
-| all of them | 0.70 MiB | 1.40 MiB |
+| stock | 1.18 MiB | 2.33 MiB |
+| `lto = "fat"`, `codegen-units = 1` | 1.02 MiB | 2.13 MiB |
+| `strip = true` | 1.18 MiB | 2.33 MiB |
+| `panic = "abort"` | 0.79 MiB | 1.50 MiB |
+| all of them | 0.71 MiB | 1.42 MiB |
 
 ```toml
 [profile.release]
@@ -61,13 +61,13 @@ for the first time adds its code once. Then each further page adds:
 
 | A further page with | stock | `panic = "abort"` |
 |---|---:|---:|
-| text, a check box and two buttons | 10 KiB | 4 KiB |
-| a form of five fields with its own struct | 21 KiB | 10 KiB |
-| a table of an item type used before | 9 KiB | 5 KiB |
-| a table of a new item type | 73 KiB | 30 KiB |
-| a list of a new item type | 30 KiB | 15 KiB |
-| a tree of a new item type | 39 KiB | 23 KiB |
-| a select of a new item type | 36 KiB | 18 KiB |
+| text, a check box and two buttons | 12 KiB | 5 KiB |
+| a form of five fields with its own struct | 22 KiB | 10 KiB |
+| a table of an item type used before | 10 KiB | 5 KiB |
+| a table of a new item type | 77 KiB | 32 KiB |
+| a list of a new item type | 31 KiB | 16 KiB |
+| a tree of a new item type | 41 KiB | 23 KiB |
+| a select of a new item type | 38 KiB | 19 KiB |
 
 Growth is linear in the number of pages. Measure it for your toolchain with
 `python benchmarks/growth.py --profiles stock abort`.
@@ -92,13 +92,13 @@ Sizes in bytes. "fat LTO" is the profile of this repository (`lto = "fat"`,
 | Example | Version | fat LTO | stock | abort |
 |---|---|---:|---:|---:|
 | counter | 0.4.0 | 1,013,760 | 1,149,440 | 822,272 |
-| | 0.5.0 | 1,052,672 (+4%) | 1,208,320 (+5%) | 821,760 (0%) |
+| | 0.5.0 | 1,066,496 (+5%) | 1,233,408 (+7%) | 828,416 (+1%) |
 | permissions | 0.4.0 | 1,282,560 | 1,397,760 | 966,144 |
-| | 0.5.0 | 1,974,784 (+54%) | 2,179,584 (+56%) | 1,428,992 (+48%) |
+| | 0.5.0 | 2,006,528 (+56%) | 2,202,624 (+58%) | 1,441,792 (+49%) |
 | form | 0.4.0 | 1,672,192 | 1,757,696 | 1,218,048 |
-| | 0.5.0 | 2,189,312 (+31%) | 2,409,472 (+37%) | 1,553,408 (+28%) |
+| | 0.5.0 | 2,234,880 (+34%) | 2,441,728 (+39%) | 1,571,328 (+29%) |
 | data_table | 0.4.0 | 1,423,360 | 1,526,272 | 1,091,584 |
-| | 0.5.0 | 2,004,480 (+41%) | 2,195,968 (+44%) | 1,472,512 (+35%) |
+| | 0.5.0 | 2,049,536 (+44%) | 2,228,224 (+46%) | 1,489,920 (+36%) |
 
 Why the three grew:
 
