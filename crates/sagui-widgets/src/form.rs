@@ -442,14 +442,14 @@ impl View for FormButton {
 /// Use an input's .label(...) method for reactive labels.
 pub struct FormField<V> {
     modifiers: Modifiers,
-    title: String,
+    title: TextSource,
     control: V,
 }
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
-pub fn field<V: View>(title: impl Into<String>, control: V) -> FormField<V> {
+pub fn field<V: View>(title: impl IntoTextSource, control: V) -> FormField<V> {
     FormField {
         modifiers: Default::default(),
-        title: title.into(),
+        title: title.into_text_source(),
         control,
     }
 }

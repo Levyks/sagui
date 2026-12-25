@@ -1254,6 +1254,12 @@ impl IntoReactive<String> for &str {
     }
 }
 
+impl IntoReactive<String> for &String {
+    fn into_reactive(self) -> ReactiveProp<String> {
+        ReactiveProp::Static(self.clone())
+    }
+}
+
 impl<T: Clone + 'static> IntoReactive<T> for RwSignal<T> {
     fn into_reactive(self) -> ReactiveProp<T> {
         ReactiveProp::Dynamic(std::rc::Rc::new(move || self.get()))
