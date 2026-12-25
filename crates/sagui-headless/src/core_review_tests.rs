@@ -2,10 +2,14 @@
 //! gestures and what views that come and go leave behind.
 
 use super::*;
-use sagui_core::geometry::Point;
+use sagui_core::event::{Event, Propagation};
+use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
+use sagui_core::id::NodeId;
 use sagui_core::reactive::{Effect, memo, signal};
-use sagui_core::tree::PopupOptions;
+use sagui_core::render::PaintCx;
+use sagui_core::tree::{Cx, NodeFlags, PopupOptions, TreeLayoutCx, UiTree, View, Widget};
 use sagui_widgets::{button, dialog, dyn_view, for_each, label, vstack};
+use smallvec::SmallVec;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -127,5 +131,101 @@ fn what_opens_during_a_drag_leaves_the_preview() {
         assert!(at("menu") < Some(ghost) && at("question") < Some(ghost));
         ui.release_at(over);
         assert_eq!(ends.borrow().len(), 1);
+    }
+}
+
+type Ids = Rc<RefCell<Vec<NodeId>>>;
+type Heard = Rc<RefCell<Vec<(usize, bool)>>>;
+
+/// A focusable box that says what it hears, and moves focus when it hears
+/// `moves.0`: to the box numbered `moves.1`, or nowhere.
+struct Probe {
+    me: usize,
+    ids: Ids,
+    heard: Heard,
+    /// Which boxes were last painted as the focused one.
+    flagged: Rc<RefCell<[bool; 3]>>,
+    moves: Option<(bool, Option<usize>)>,
+}
+
+impl View for Probe {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        let ids = self.ids.clone();
+        let id = tree.insert_widget(self, SmallVec::new());
+        ids.borrow_mut().push(id);
+        id
+    }
+}
+
+impl Widget for Probe {
+    fn initial_flags(&self) -> NodeFlags {
+        NodeFlags::FOCUSABLE
+    }
+    fn measure(&mut self, _: &mut TreeLayoutCx<'_>, _: &[NodeId], c: BoxConstraints) -> Size {
+        c.constrain(Size::new(20.0, 20.0))
+    }
+    fn paint(&self, _: &mut PaintCx<'_>, _: Rect, flags: NodeFlags) {
+        self.flagged.borrow_mut()[self.me] = flags.contains(NodeFlags::FOCUSED);
+    }
+    fn event(&mut self, cx: &mut Cx<'_>, event: &Event, _: Rect, _: NodeFlags) -> Propagation {
+        let gained = match event {
+            Event::FocusGained => true,
+            Event::FocusLost => false,
+            _ => return Propagation::Continue,
+        };
+        self.heard.borrow_mut().push((self.me, gained));
+        if let Some((_, to)) = self.moves.take_if(|(on, _)| *on == gained) {
+            match to {
+                Some(to) => cx.focus(self.ids.borrow()[to]),
+                None => cx.clear_focus(),
+            }
+        }
+        Propagation::Continue
+    }
+}
+
+#[test]
+fn a_handler_that_moves_focus_wins_and_every_gain_has_its_loss() {
+    // Who moves it on hearing what, and where focus ends up after 0 then 1.
+    for (who, on, to, ends) in [
+        (0, false, Some(2), Some(2)),
+        (0, false, Some(0), Some(0)),
+        (0, false, None, None),
+        (1, true, Some(2), Some(2)),
+        (1, true, Some(0), Some(0)),
+        (1, true, None, None),
+    ] {
+        let ids = Ids::default();
+        let heard = Heard::default();
+        let flagged = Rc::<RefCell<[bool; 3]>>::default();
+        let probe = |me| Probe {
+            flagged: flagged.clone(),
+            me,
+            ids: ids.clone(),
+            heard: heard.clone(),
+            moves: (me == who).then_some((on, to)),
+        };
+        let mut ui = TestHarness::new(vstack((probe(0), probe(1), probe(2))));
+        let id = ids.borrow().clone();
+        ui.tree.set_focus(Some(id[0]));
+        ui.tree.set_focus(Some(id[1]));
+        ui.pump_frame();
+        let case = format!("box {who} on {on} to {to:?}: {:?}", heard.borrow());
+        assert_eq!(ui.tree.focused(), ends.map(|i: usize| id[i]), "{case}");
+        for box_ in 0..3 {
+            let mine: Vec<bool> = heard
+                .borrow()
+                .iter()
+                .filter(|(who, _)| *who == box_)
+                .map(|&(_, gained)| gained)
+                .collect();
+            let held = ends == Some(box_);
+            assert!(
+                mine.iter().enumerate().all(|(i, &g)| g == (i % 2 == 0))
+                    && (mine.len() % 2 == 1) == held,
+                "{case}"
+            );
+            assert_eq!(flagged.borrow()[box_], held, "box {box_}, {case}");
+        }
     }
 }

@@ -1163,6 +1163,9 @@ pub struct UiTree {
     focus_start: Option<FocusPlace>,
     /// Set by every request to move the focus, to see whether a press made one.
     focus_asked: bool,
+    /// How often focus has been moved, or asked by a widget to move. A move that
+    /// finds it changed after its `FocusLost` leaves the focus where it is.
+    focus_moves: u32,
     /// What had the focus before it was covered, to give it back.
     covered_focus: Option<(NodeId, bool)>,
     /// Optional keyboard shortcut map + command router wired into `dispatch_event`.
@@ -1365,6 +1368,7 @@ impl UiTree {
             focus_place: None,
             focus_start: None,
             focus_asked: false,
+            focus_moves: 0,
             covered_focus: None,
             action_bindings: Vec::new(),
             input_map: crate::command::InputMap::new(),
@@ -2110,6 +2114,8 @@ impl UiTree {
         let mut left = std::mem::replace(&mut self.focus_chain, chain);
         left.retain(|id| !self.focus_chain.contains(id));
 
+        self.focus_moves = self.focus_moves.wrapping_add(1);
+        let this_move = self.focus_moves;
         let prev = self.focused.take();
         if let Some(old) = prev {
             if let Some(node) = self.nodes.get_mut(old) {
@@ -2118,6 +2124,15 @@ impl UiTree {
             }
             self.mark_node_paint_dirty(old);
             self.dispatch_direct(old, &Event::FocusLost);
+        }
+        if self.focus_moves != this_move {
+            // The handler sent focus elsewhere, and that is where it is.
+            for id in left {
+                if !self.focus_chain.contains(&id) {
+                    self.dispatch_focus_left(id);
+                }
+            }
+            return;
         }
 
         self.focused = target;

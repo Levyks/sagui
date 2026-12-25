@@ -764,6 +764,9 @@ impl UiTree {
             match action {
                 PendingAction::Focus(target) => {
                     let keyboard = self.in_key_event;
+                    // Also when it changes nothing, such as blurring while a
+                    // move is between its two halves.
+                    self.focus_moves = self.focus_moves.wrapping_add(1);
                     self.set_focus_inner(target, keyboard);
                 }
                 PendingAction::Reveal(id) => {
