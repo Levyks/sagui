@@ -28,6 +28,9 @@ mod bridge;
 mod system;
 #[cfg(target_os = "android")]
 pub use bridge::AndroidHost;
+#[cfg(target_os = "android")]
+#[doc(hidden)]
+pub use host::start;
 
 #[cfg(test)]
 mod testing;

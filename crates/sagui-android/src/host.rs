@@ -12,8 +12,30 @@ use sagui_core::reactive::{SignalObserver, observe_writes};
 use sagui_core::render::{RenderCommand, RenderList};
 use sagui_core::touch::{TouchGesture, TouchPhase};
 use sagui_core::tree::{Haptic, TextInputKind, UiTree, WindowCommand};
+use std::any::Any;
+use std::cell::Cell;
 use std::ops::Range;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::time::Duration;
+
+thread_local! {
+    static PANIC: Cell<Option<Box<dyn Any + Send>>> = const { Cell::new(None) };
+}
+
+/// Runs the start function for `sagui::android_main!`. A panic must not leave its
+/// `extern "C"` function, which would abort, so it is kept for [`carry_on`].
+pub fn start(run: fn()) {
+    if let Err(panic) = catch_unwind(AssertUnwindSafe(run)) {
+        PANIC.set(Some(panic));
+    }
+}
+
+/// Goes on with a panic that [`start`] caught, where it can reach Java.
+pub(crate) fn carry_on() {
+    if let Some(panic) = PANIC.take() {
+        resume_unwind(panic);
+    }
+}
 
 /// What the system lends to the application.
 pub struct System {
@@ -199,7 +221,10 @@ impl Host {
         self.encoder.reset();
         self.told = None;
         self.field_changes = self.field_changes.wrapping_add(1);
+        // What closed the last view must not close this one.
         self.closing = false;
+        self.tree.cancel_close_request();
+        self.tree.take_window_commands();
         self.tree.invalidate_all_paint();
     }
 
@@ -299,13 +324,20 @@ impl Host {
         self.deadline = self.tree.tick_timers(now);
         let mut bits = 0;
         let mut set = |on: bool, bit: u64| bits |= if on { bit } else { 0 };
+        let mut close = self.tree.close_requested();
         for command in self.tree.take_window_commands() {
-            self.closing |= matches!(command, WindowCommand::Close);
+            close |= matches!(command, WindowCommand::Close);
         }
         if !self.tree.take_new_window_requests().is_empty() {
             crate::warn("an Android application has one window; use a dialog instead");
         }
-        self.closing |= self.tree.close_requested();
+        if close && !self.closing {
+            // As on the desktop, `App::on_closing` may refuse.
+            self.closing = self.on_closing.as_mut().is_none_or(|ask| ask());
+            if !self.closing {
+                self.tree.cancel_close_request();
+            }
+        }
         set(self.closing, State::CLOSE);
         set(self.tree.needs_redraw() || self.moving(), State::REDRAW);
         set(self.takes_back(), State::TAKES_BACK);
@@ -493,7 +525,6 @@ mod tests {
         button, label, progress_ring, pull_to_refresh, scroll_viewer, swipe_actions, text_box,
         vstack,
     };
-    use std::cell::Cell;
     use std::rc::Rc;
 
     fn ms(ms: u64) -> Duration {
@@ -501,6 +532,13 @@ mod tests {
     }
 
     fn host<V: View + 'static>(build: impl FnOnce() -> V + 'static) -> Host {
+        host_with(AppConfig::default(), build)
+    }
+
+    fn host_with<V: View + 'static>(
+        config: AppConfig,
+        build: impl FnOnce() -> V + 'static,
+    ) -> Host {
         let system = System {
             fonts: Box::new(FakeFonts),
             clipboard: Box::new(MemoryClipboard::new()),
@@ -511,7 +549,7 @@ mod tests {
             text_scale: 1.0,
         };
         let root: RootBuilder = Box::new(move |tree| tree.mount(|tree| build().build(tree)));
-        let mut host = Host::new(AppConfig::default(), Some(root), system);
+        let mut host = Host::new(config, Some(root), system);
         host.frame(ms(0), 800.0, 1600.0, 2.0);
         host
     }
@@ -732,6 +770,80 @@ mod tests {
             after >> State::FIELD_AT & 0xff
         );
         assert_ne!(after & State::REDRAW, 0);
+    }
+
+    fn closer() -> impl View {
+        button("Close").on_click_with(|cx| cx.close_window())
+    }
+
+    fn click(host: &mut Host, now: u64) {
+        host.key(Key::Tab, Modifiers::empty(), true);
+        let at = host.tree.center_of(host.tree.focused().unwrap()).unwrap();
+        tap(host, at, now);
+    }
+
+    #[test]
+    fn an_application_that_closed_itself_can_be_opened_again() {
+        let mut host = host(closer);
+        click(&mut host, 100);
+        assert_ne!(host.state(ms(200)).0 & State::CLOSE, 0);
+        host.attach();
+        assert_eq!(host.state(ms(300)).0 & State::CLOSE, 0);
+    }
+
+    #[test]
+    fn on_closing_can_refuse_an_application_that_closes_itself() {
+        let may = Rc::new(Cell::new(false));
+        let answer = may.clone();
+        let config = AppConfig {
+            on_closing: Some(Box::new(move || answer.get())),
+            ..AppConfig::default()
+        };
+        let mut host = host_with(config, closer);
+        click(&mut host, 100);
+        assert_eq!(host.state(ms(200)).0 & State::CLOSE, 0);
+        may.set(true);
+        assert_eq!(host.state(ms(300)).0 & State::CLOSE, 0, "asked once");
+        click(&mut host, 400);
+        assert_ne!(host.state(ms(500)).0 & State::CLOSE, 0);
+    }
+
+    #[test]
+    fn a_panic_while_starting_is_kept_and_then_goes_on() {
+        start(|| panic!("no database"));
+        let panic = catch_unwind(carry_on).expect_err("the panic goes on");
+        assert_eq!(panic.downcast_ref::<&str>(), Some(&"no database"));
+        carry_on();
+    }
+
+    #[test]
+    fn a_field_in_a_bottom_sheet_stays_above_the_keyboard() {
+        let open = signal(true);
+        let note = signal(String::new());
+        let mut host = host(move || {
+            sagui_widgets::bottom_sheet(open, move || {
+                vstack((
+                    label("above").height(500.0),
+                    text_box(note),
+                    label("below").height(200.0),
+                ))
+            })
+            .title("Note")
+        });
+        host.state(ms(10));
+        host.frame(ms(16), 800.0, 1600.0, 2.0);
+        host.key(Key::Tab, Modifiers::empty(), true);
+        let id = host.tree.focused().unwrap();
+        assert!(host.typing().is_some(), "Tab goes to the field");
+        let at = host.tree.center_of(id).unwrap();
+        tap(&mut host, at, 100);
+        // The keyboard takes the lower half.
+        for step in 0..3 {
+            host.frame(ms(300 + step * 16), 800.0, 800.0, 2.0);
+            host.state(ms(300 + step * 16));
+        }
+        let field = host.tree.bounds(id).unwrap();
+        assert!(field.y0 >= 0.0 && field.y1 <= 400.0, "{field:?}");
     }
 
     #[test]

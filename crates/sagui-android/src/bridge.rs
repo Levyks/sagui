@@ -207,6 +207,7 @@ fn create(dark: bool, reduced_motion: bool, text_scale: f32) {
     std::panic::set_hook(Box::new(|info| log(6, &info.to_string())));
     // SAFETY: the application defines it with `android_main!`, whose signature this is.
     unsafe { sagui_android_main() };
+    crate::host::carry_on();
     let Some((config, build)) = STARTED.take() else {
         panic!("the function given to android_main! did not run an App");
     };
