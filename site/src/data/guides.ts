@@ -21,6 +21,8 @@ export const guides = [
   ] },
   { title: 'Ship', items: [
     ['headless-testing', 'Testing without a window', 'Drive the real interface from cargo test.'],
+    ['inspector', 'Inspector', 'Look into a running application.'],
+    ['ai-agents', 'For AI agents', 'What an agent should know about sagui.'],
     ['accessibility', 'Accessibility', 'Roles, names and what each platform gets.'],
     ['rendering', 'Rendering', 'Backends and what they promise.'],
     ['android', 'On Android', 'From a template to an installed app.'],

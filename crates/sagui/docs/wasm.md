@@ -17,7 +17,7 @@ Release builds of the documentation site's module, with its 61 demos, and of the
 
 | | `canvas` | `sw` |
 | --- | --- | --- |
-| Documentation site | 3,466,492 / 1,231,278 | not built |
+| Documentation site | 3,445,856 / 1,229,214 | not built |
 | Counter and text field | 1,030,710 / 380,969 | 2,157,544 / 762,530 |
 | Font the page must also load | none | 310,252 / 146,635 (Inter Regular) |
 

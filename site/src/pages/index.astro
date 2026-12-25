@@ -79,6 +79,16 @@ const platforms = [
 
     <section>
       <div class="intro">
+        <h2>Look inside while it runs</h2>
+        <p>The inspector is to a sagui application what developer tools are to a web page. Point at a widget to see the line of your code that made it, and why it has its size.</p>
+        <p>It lists what a user would trip over, such as cut-off text, and it answers scripts and AI agents too.</p>
+        <p><a href={url('guides/inspector/')}>Inspector guide</a></p>
+      </div>
+      <a class="picture" href={url('guides/inspector/')}><img src={url('inspector.webp')} width="1120" height="516" loading="lazy" alt="The inspector window: the widgets of a form as a tree with their source lines, and the details of the Email field, such as its size and what decides it." /></a>
+    </section>
+
+    <section>
+      <div class="intro">
         <h2>Usable without a mouse, or a screen</h2>
         <p>Every control works from the keyboard. On the desktop, each one also tells screen readers its role, name and value, through AccessKit.</p>
         <p>The table is what the bill above reports. Its code only names the fields.</p>
@@ -128,6 +138,8 @@ const platforms = [
   .wide { margin-top: 112px; }
   .wide .intro { max-width: 62ch; margin-bottom: 28px; }
   .pair > :global(.live) { border-left: 1px solid var(--line); height: auto; min-height: 236px; }
+  .picture { align-self: start; border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; background: #18181d; }
+  .picture img { display: block; width: 100%; height: auto; }
   .box { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; align-self: start; }
   .facts { width: 100%; border-collapse: collapse; align-self: start; }
   .facts th, .facts td { padding: 12px 20px 12px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: baseline; font-weight: 400; }
