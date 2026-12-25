@@ -321,7 +321,7 @@ impl<T: 'static> Column<T> {
     /// ```
     /// use sagui_widgets::table::Column;
     ///
-    /// let code: Column<String> = Column::text("Code", |code| code).letter_spacing(40);
+    /// let code: Column<String> = Column::text("Code", |code: &String| code).letter_spacing(40);
     /// ```
     pub fn letter_spacing(mut self, spacing: i16) -> Self {
         self.spec.font.spacing = spacing;

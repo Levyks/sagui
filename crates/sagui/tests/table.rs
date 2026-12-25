@@ -1043,12 +1043,14 @@ fn escape_closes_the_list_of_a_cell_editor_before_the_edit() {
     assert_eq!(saved.get(), Some("Recife"));
 }
 
+#[cfg(feature = "locale-en")]
 #[derive(Clone)]
 struct Delivery {
     id: u32,
     due: Option<SimpleDate>,
 }
 
+#[cfg(feature = "locale-en")]
 fn deliveries() -> RwSignal<Vec<Delivery>> {
     let due = [
         Some(SimpleDate::new(2027, 1, 5)),
