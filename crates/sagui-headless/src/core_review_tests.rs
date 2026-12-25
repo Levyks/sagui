@@ -6,7 +6,7 @@ use sagui_core::event::{Event, Key, Modifiers, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::NodeId;
 use sagui_core::reactive::{Effect, memo, signal};
-use sagui_core::render::PaintCx;
+use sagui_core::render::{PaintCx, RenderList};
 use sagui_core::style::Theme;
 use sagui_core::touch::TouchPhase;
 use sagui_core::tree::{Cx, NodeFlags, PopupOptions, TreeLayoutCx, UiTree, View, Widget};
@@ -358,4 +358,60 @@ fn a_text_area_with_lines_of_no_height_does_not_stop_the_program() {
     }
     ui.tree.set_theme(theme);
     ui.pump_frame();
+}
+
+/// The window moves to a screen of another scale while something is dragged.
+#[test]
+fn a_drag_goes_on_when_the_scale_changes() {
+    let drops = Rc::new(RefCell::new(Vec::new()));
+    let d = drops.clone();
+    let mut ui = TestHarness::new(vstack((
+        button("source")
+            .draggable(|| 7u32)
+            .drag_preview(|| label("ghost")),
+        label("target")
+            .height(100.0)
+            .on_drop(move |item: u32, _| d.borrow_mut().push(item)),
+    )));
+    let from = ui.button("source").center();
+    let to = ui.by_text("target").center();
+    ui.press_at(from);
+    ui.move_to(Point::new(from.x + 20.0, from.y));
+    ui.tree.set_dpi_scale(2.0);
+    ui.pump_frame();
+    assert!(ui.tree.is_dragging());
+    ui.move_to(to);
+    assert!(ui.drawn_texts().contains(&"ghost"));
+    ui.release_at(to);
+    assert_eq!(*drops.borrow(), [7]);
+    assert!(!ui.tree.is_dragging() && !ui.tree.has_open_popups());
+}
+
+/// A minimized window.
+#[test]
+fn a_window_of_no_size_lays_out_paints_and_takes_keys() {
+    let open = signal(false);
+    let text = signal(String::from("some words"));
+    let mut ui = TestHarness::new(vstack((
+        button("go").with_tooltip("tip"),
+        multi_line_text_box(text),
+        dialog(open, || label("question")),
+    )));
+    for size in [Size::ZERO, Size::new(0.0, 300.0), Size::new(300.0, 0.0)] {
+        for dialog_open in [false, true] {
+            open.set(dialog_open);
+            for key in [Key::Tab, Key::Enter, Key::Down, Key::Escape] {
+                ui.tree.process_reactive_updates();
+                ui.tree.layout(size);
+                ui.tree.paint(&mut RenderList::new());
+                ui.tree.dispatch_event(&Event::KeyDown {
+                    key,
+                    modifiers: Modifiers::empty(),
+                });
+            }
+        }
+    }
+    open.set(false);
+    ui.pump_frame();
+    assert!(ui.drawn_texts().contains(&"go"));
 }
