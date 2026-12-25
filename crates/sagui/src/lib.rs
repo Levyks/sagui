@@ -99,6 +99,21 @@ pub mod system {
         sagui_winit::link_notifications();
     }
 
+    fn link_folder() {
+        #[cfg(all(feature = "winit", not(target_os = "android")))]
+        sagui_winit::link_folder();
+    }
+
+    fn link_open_path() {
+        #[cfg(all(feature = "winit", not(target_os = "android")))]
+        sagui_winit::link_open_path();
+    }
+
+    fn link_reveal_path() {
+        #[cfg(all(feature = "winit", not(target_os = "android")))]
+        sagui_winit::link_reveal_path();
+    }
+
     fn link_system() {
         #[cfg(all(feature = "winit", not(target_os = "android")))]
         sagui_winit::link_system();
@@ -156,6 +171,26 @@ pub mod system {
     ) -> Result<(), SystemError> {
         link_files();
         sagui_core::system::pick_files(picker, done)
+    }
+
+    /// [`sagui_core::system::pick_folder`].
+    pub fn pick_folder(
+        done: impl FnOnce(Option<std::path::PathBuf>) + 'static,
+    ) -> Result<(), SystemError> {
+        link_folder();
+        sagui_core::system::pick_folder(done)
+    }
+
+    /// [`sagui_core::system::open_path`].
+    pub fn open_path(path: impl AsRef<std::path::Path>) -> Result<(), SystemError> {
+        link_open_path();
+        sagui_core::system::open_path(path)
+    }
+
+    /// [`sagui_core::system::reveal_path`].
+    pub fn reveal_path(path: impl AsRef<std::path::Path>) -> Result<(), SystemError> {
+        link_reveal_path();
+        sagui_core::system::reveal_path(path)
     }
 
     /// [`sagui_core::system::save_file`].

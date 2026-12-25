@@ -5,7 +5,8 @@ use winit::window::WindowAttributes;
 /// Before the first window: Windows groups the taskbar by it, and shows notifications
 /// under it.
 #[cfg(windows)]
-pub(crate) fn name_process(id: &str) {
+pub(crate) fn name_process(id: &str, icon: Option<&Icon>) {
+    let _ = ICON.set(icon.cloned());
     let wide: Vec<u16> = id.encode_utf16().chain([0]).collect();
     // SAFETY: the string ends in a zero and lives through the call. If it fails, the
     // system goes by the program's path.
@@ -14,8 +15,34 @@ pub(crate) fn name_process(id: &str) {
     }
 }
 
-#[cfg(not(windows))]
-pub(crate) fn name_process(_: &str) {}
+/// Straight-alpha RGBA8 pixels, their width and their height.
+type Icon = (Vec<u8>, u32, u32);
+
+/// The window icon, for the notifications of Windows.
+#[cfg(windows)]
+static ICON: std::sync::OnceLock<Option<Icon>> = std::sync::OnceLock::new();
+
+#[cfg(windows)]
+pub(crate) fn icon() -> Option<Icon> {
+    ICON.get().cloned().flatten()
+}
+
+/// For the notifications of Linux.
+#[cfg(x11)]
+static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+#[cfg(x11)]
+pub(crate) fn app_id() -> Option<&'static str> {
+    ID.get().map(String::as_str)
+}
+
+#[cfg(x11)]
+pub(crate) fn name_process(id: &str, _: Option<&Icon>) {
+    let _ = ID.set(id.to_owned());
+}
+
+#[cfg(not(any(windows, x11)))]
+pub(crate) fn name_process(_: &str, _: Option<&Icon>) {}
 
 /// The class of a window on X11 and the application of one on Wayland, by which a
 /// desktop finds the `.desktop` file, and with it the icon.

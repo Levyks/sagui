@@ -68,6 +68,8 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 **System services**
 
 - `sagui::system` opens links, shares text and files, picks and saves files, asks for permissions and shows notifications, on Android, on the desktop and in the browser. What a platform cannot do it says. The headless harness records the calls. See [system services](crates/sagui/docs/system.md).
+- On the desktop, `system::pick_folder` chooses a folder, `system::open_path` opens a file or folder in its application, without starting programs, and `system::reveal_path` shows it in the file manager.
+- Desktop notifications on Windows (with `App::app_id`) and Linux, and the share window on Windows.
 
 **Look and behaviour**
 

@@ -1,10 +1,29 @@
-//! The system services on the desktop: links open in the user's applications and
-//! files go through the native dialogs. There is no share sheet, permission
-//! prompt or notification here, and the calls say so.
+//! The system services on the desktop: links and files open in the user's
+//! applications, files and folders are chosen in the native dialogs, and Windows
+//! and Linux show notifications. What there is not, the calls say.
 
 use sagui_core::platform::UiDispatcher;
-use sagui_core::system::{self, SystemError, SystemHost};
+use sagui_core::system::{
+    self, Notification, Permission, PermissionState, SystemError, SystemHost,
+};
+use std::cell::{Cell, RefCell};
+use std::path::Path;
+#[cfg(feature = "dialogs")]
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::{Arc, Weak};
+use winit::window::Window as WinitWindow;
+
+#[cfg(x11)]
+mod linux;
+mod open;
+mod paths;
+#[cfg(windows)]
+mod windows;
+#[cfg(x11)]
+use linux as notices;
+#[cfg(windows)]
+use windows as notices;
 
 #[cfg(feature = "dialogs")]
 type Pick = fn(
@@ -29,8 +48,115 @@ struct Files {
 }
 
 #[cfg(feature = "dialogs")]
+type Folder = fn(system::Reply<Option<PathBuf>>, UiDispatcher) -> Result<(), SystemError>;
+type ByPath = fn(&Path) -> Result<(), SystemError>;
+#[cfg(windows)]
+type Sharer = fn(&Window, &UiDispatcher, system::Share) -> Result<(), SystemError>;
+
+#[cfg(any(windows, x11))]
+struct Notices {
+    state: fn() -> PermissionState,
+    notify: fn(&Window, &UiDispatcher, Notification) -> Result<(), SystemError>,
+    cancel: fn(u32) -> Result<(), SystemError>,
+}
+
+/// What a service needs of the focused window.
+#[cfg(any(windows, x11))]
+struct Window {
+    title: String,
+    #[cfg(windows)]
+    hwnd: Option<isize>,
+}
+
 thread_local! {
-    static FILES: std::cell::Cell<Option<&'static Files>> = const { std::cell::Cell::new(None) };
+    #[cfg(feature = "dialogs")]
+    static FILES: Cell<Option<&'static Files>> = const { Cell::new(None) };
+    #[cfg(feature = "dialogs")]
+    static FOLDER: Cell<Option<Folder>> = const { Cell::new(None) };
+    static OPEN: Cell<Option<ByPath>> = const { Cell::new(None) };
+    static REVEAL: Cell<Option<ByPath>> = const { Cell::new(None) };
+    #[cfg(windows)]
+    static SHARE: Cell<Option<Sharer>> = const { Cell::new(None) };
+    #[cfg(any(windows, x11))]
+    static NOTICES: Cell<Option<&'static Notices>> = const { Cell::new(None) };
+    /// The window that dialogs belong to and that a tap brings forward. Weak, so
+    /// that it can still close.
+    static PARENT: RefCell<Weak<WinitWindow>> = const { RefCell::new(Weak::new()) };
+}
+
+pub(crate) fn set_parent(window: &Arc<WinitWindow>) {
+    PARENT.set(Arc::downgrade(window));
+}
+
+fn parent_window() -> Option<Arc<WinitWindow>> {
+    PARENT.with_borrow(Weak::upgrade)
+}
+
+#[cfg(all(test, windows, has_sw, feature = "dialogs"))]
+pub(crate) fn parent() -> Option<Arc<WinitWindow>> {
+    parent_window()
+}
+
+#[cfg(any(windows, x11))]
+fn window() -> Window {
+    let window = parent_window();
+    Window {
+        title: window
+            .as_ref()
+            .map(|window| window.title())
+            .unwrap_or_default(),
+        #[cfg(windows)]
+        hwnd: window.and_then(|window| {
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            match window.window_handle().ok()?.as_raw() {
+                RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+                _ => None,
+            }
+        }),
+    }
+}
+
+/// The user clicked a notification: the application comes forward and is told.
+#[cfg(any(windows, x11))]
+fn tapped(id: u32) {
+    if let Some(window) = parent_window() {
+        window.set_visible(true);
+        window.set_minimized(false);
+        window.focus_window();
+    }
+    system::notification_tapped(id);
+}
+
+pub(crate) fn link_open_path() {
+    OPEN.set(Some(open::open));
+}
+
+pub(crate) fn link_reveal_path() {
+    REVEAL.set(Some(open::reveal));
+}
+
+pub(crate) fn link_share() {
+    #[cfg(windows)]
+    SHARE.set(Some(windows::share));
+}
+
+pub(crate) fn link_notifications() {
+    #[cfg(any(windows, x11))]
+    NOTICES.set(Some(&Notices {
+        state: notices::state,
+        notify: notices::notify,
+        cancel: notices::cancel,
+    }));
+}
+
+pub(crate) fn link_folder() {
+    #[cfg(feature = "dialogs")]
+    FOLDER.set(Some(dialogs::pick_folder));
+}
+
+#[cfg(any(windows, x11))]
+fn notices_linked() -> Result<&'static Notices, SystemError> {
+    NOTICES.get().ok_or(SystemError::Unsupported)
 }
 
 #[cfg(feature = "dialogs")]
@@ -60,7 +186,64 @@ impl SystemHost for Desktop {
     }
 
     fn open_url(&self, url: &str) -> Result<(), SystemError> {
-        open(url)
+        start(url.as_ref())
+    }
+
+    fn open_path(&self, path: &Path) -> Result<(), SystemError> {
+        (OPEN.get().ok_or(SystemError::Unsupported)?)(path)
+    }
+
+    fn reveal_path(&self, path: &Path) -> Result<(), SystemError> {
+        (REVEAL.get().ok_or(SystemError::Unsupported)?)(path)
+    }
+
+    #[cfg(feature = "dialogs")]
+    fn pick_folder(&self, done: system::Reply<Option<PathBuf>>) -> Result<(), SystemError> {
+        (FOLDER.get().ok_or(SystemError::Unsupported)?)(done, self.dispatcher.clone())
+    }
+
+    #[cfg(windows)]
+    fn share(&self, share: system::Share) -> Result<(), SystemError> {
+        let linked = SHARE.get().ok_or(SystemError::Unsupported)?;
+        linked(&window(), &self.dispatcher, share)
+    }
+
+    #[cfg(any(windows, x11))]
+    fn permission(&self, permission: Permission) -> PermissionState {
+        match (permission, NOTICES.get()) {
+            (Permission::Notifications, Some(notices)) => (notices.state)(),
+            _ => PermissionState::Unsupported,
+        }
+    }
+
+    #[cfg(any(windows, x11))]
+    fn request_permission(
+        &self,
+        permission: Permission,
+        done: system::Reply<PermissionState>,
+    ) -> Result<(), SystemError> {
+        // The desktop asks nothing: the answer is how things stand.
+        let state = self.permission(permission);
+        if state == PermissionState::Unsupported {
+            return Err(SystemError::Unsupported);
+        }
+        self.dispatcher.post(move || done.send(state));
+        Ok(())
+    }
+
+    #[cfg(any(windows, x11))]
+    fn notify(&self, notification: Notification) -> Result<(), SystemError> {
+        (notices_linked()?.notify)(&window(), &self.dispatcher, notification)
+    }
+
+    #[cfg(any(windows, x11))]
+    fn cancel_notification(&self, id: u32) -> Result<(), SystemError> {
+        (notices_linked()?.cancel)(id)
+    }
+
+    #[cfg(any(windows, x11))]
+    fn reports_taps(&self) -> bool {
+        NOTICES.get().is_some()
     }
 
     #[cfg(feature = "dialogs")]
@@ -86,11 +269,12 @@ impl SystemHost for Desktop {
 
 /// The address is one argument of a system call; no shell reads it.
 #[cfg(windows)]
-fn open(url: &str) -> Result<(), SystemError> {
+fn start(url: &std::ffi::OsStr) -> Result<(), SystemError> {
+    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (verb, url) = (wide("open"), wide(url));
+    let wide = |text: &std::ffi::OsStr| text.encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (verb, url) = (wide("open".as_ref()), wide(url));
     // SAFETY: both strings end in a zero and live through the call, and every
     // other argument may be null.
     let done = unsafe {
@@ -112,8 +296,9 @@ fn open(url: &str) -> Result<(), SystemError> {
     }
 }
 
+/// Also a file, by its path: no shell reads that either.
 #[cfg(not(windows))]
-fn open(url: &str) -> Result<(), SystemError> {
+fn start(url: &std::ffi::OsStr) -> Result<(), SystemError> {
     let opener = if cfg!(target_os = "macos") {
         "open"
     } else {
@@ -128,39 +313,19 @@ fn open(url: &str) -> Result<(), SystemError> {
     Ok(())
 }
 
-#[cfg(all(test, windows, has_sw, feature = "dialogs"))]
-pub(crate) use dialogs::parent;
-#[cfg(feature = "dialogs")]
-pub(crate) use dialogs::set_parent;
-
 #[cfg(feature = "dialogs")]
 mod dialogs {
     use sagui_core::platform::UiDispatcher;
     use sagui_core::system::{FilePicker, PickedFile, Reply, SystemError};
-    use std::cell::RefCell;
     use std::future::Future;
-    use std::sync::{Arc, Weak};
+    use std::path::PathBuf;
+    use std::sync::Arc;
     use std::task::{Context, Poll, Wake, Waker};
     use std::thread::Thread;
-    use winit::window::Window;
-
-    thread_local! {
-        /// The window that dialogs belong to. Weak, so that it can still close.
-        static PARENT: RefCell<Weak<Window>> = const { RefCell::new(Weak::new()) };
-    }
-
-    pub(crate) fn set_parent(window: &Arc<Window>) {
-        PARENT.set(Arc::downgrade(window));
-    }
-
-    #[cfg(all(test, windows, has_sw))]
-    pub(crate) fn parent() -> Option<Arc<Window>> {
-        PARENT.with_borrow(Weak::upgrade)
-    }
 
     fn dialog() -> rfd::AsyncFileDialog {
         let dialog = rfd::AsyncFileDialog::new();
-        match PARENT.with_borrow(Weak::upgrade) {
+        match super::parent_window() {
             Some(window) => dialog.set_parent(&*window),
             None => dialog,
         }
@@ -222,6 +387,17 @@ mod dialogs {
                 .map(|file| PickedFile::from_path(file.path()))
                 .collect();
             dispatcher.post(move || done.send(files));
+        })
+    }
+
+    pub(super) fn pick_folder(
+        done: Reply<Option<PathBuf>>,
+        dispatcher: UiDispatcher,
+    ) -> Result<(), SystemError> {
+        let answer = dialog().pick_folder();
+        wait(move || {
+            let folder = block_on(answer).map(|folder| folder.path().to_owned());
+            dispatcher.post(move || done.send(folder));
         })
     }
 

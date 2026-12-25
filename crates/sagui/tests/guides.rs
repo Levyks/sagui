@@ -587,6 +587,38 @@ mod system_services {
     }
 }
 
+/// docs/system.md, files and folders
+mod system_folders {
+    use sagui::headless::TestHarness;
+    use sagui::prelude::*;
+
+    fn view() -> impl View {
+        let folder = signal(None::<std::path::PathBuf>);
+        col![
+            button("Choose a folder").on_click(move || {
+                let _ = system::pick_folder(move |chosen| folder.set(chosen));
+            }),
+            button("Show the report").on_click(move || {
+                if let Some(folder) = folder.get() {
+                    let _ = system::reveal_path(folder.join("report.pdf"));
+                }
+            }),
+        ]
+    }
+
+    #[test]
+    fn a_file_of_the_chosen_folder_is_shown() {
+        let mut app = TestHarness::new(view());
+        let system = app.system();
+        system.pick_next_folder("reports");
+        app.button("Choose a folder").click();
+        app.run_tasks();
+        app.button("Show the report").click();
+        let report = std::path::Path::new("reports").join("report.pdf");
+        assert_eq!(system.revealed_paths(), [report]);
+    }
+}
+
 /// crates/sagui/docs/phone.md
 mod phone {
     use sagui::core::accesskit::Role;

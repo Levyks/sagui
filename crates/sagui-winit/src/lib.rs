@@ -46,6 +46,8 @@ fn chosen_chain(backend: RenderBackend, _: Option<&str>) -> Vec<RenderBackend> {
 
 #[cfg(test)]
 mod chain_tests;
+#[cfg(x11)]
+mod dbus;
 /// The renderer crates of this build, each from its own feature or from `native`.
 mod renderers {
     #[cfg(all(has_canvas, feature = "canvas"))]
@@ -213,21 +215,50 @@ pub fn link_files() {
     web_system::link_files();
 }
 
-/// Makes `share` work, where there is a share sheet: in a browser.
+/// Makes `share` work, where there is a share sheet: in a browser and on
+/// Windows.
 #[doc(hidden)]
 pub fn link_share() {
     link_system();
+    #[cfg(not(target_arch = "wasm32"))]
+    system::link_share();
     #[cfg(target_arch = "wasm32")]
     web_system::link_share();
 }
 
 /// Makes notifications and their permission work, where there are any: in a
-/// browser.
+/// browser, on Windows and on Linux.
 #[doc(hidden)]
 pub fn link_notifications() {
     link_system();
+    #[cfg(not(target_arch = "wasm32"))]
+    system::link_notifications();
     #[cfg(target_arch = "wasm32")]
     web_system::link_notifications();
+}
+
+/// Makes `pick_folder` work, on a desktop.
+#[doc(hidden)]
+pub fn link_folder() {
+    link_system();
+    #[cfg(not(target_arch = "wasm32"))]
+    system::link_folder();
+}
+
+/// Makes `open_path` work, on a desktop.
+#[doc(hidden)]
+pub fn link_open_path() {
+    link_system();
+    #[cfg(not(target_arch = "wasm32"))]
+    system::link_open_path();
+}
+
+/// Makes `reveal_path` work, on a desktop.
+#[doc(hidden)]
+pub fn link_reveal_path() {
+    link_system();
+    #[cfg(not(target_arch = "wasm32"))]
+    system::link_reveal_path();
 }
 
 /// `PlatformHost` backed by `winit` (Windows, macOS, Linux X11/Wayland, and WebAssembly).
@@ -257,7 +288,7 @@ impl WinitPlatformHost {
 impl PlatformHost for WinitPlatformHost {
     fn run(self, config: AppConfig, build_root: Option<RootBuilder>) {
         if let Some(id) = &config.app_id {
-            identity::name_process(id);
+            identity::name_process(id, config.icon_rgba.as_ref());
         }
         let backend_chain = match self.backend {
             // Explicit selection is strict: exactly this backend, no fallback.
@@ -1404,7 +1435,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             self.proxy.clone(),
         );
         window.set_ime_allowed(true);
-        #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+        #[cfg(not(target_arch = "wasm32"))]
         system::set_parent(&window);
         #[cfg(windows)]
         {
