@@ -14,7 +14,7 @@ use rustc_hash::FxHashMap;
 use sagui_core::{
     id::NodeId,
     platform::UiDispatcher,
-    reactive::{self, Bind, Binding, Memo, signal},
+    reactive::{self, Bind, Binding, Memo, RwSignal, signal},
     tree::{TreeLayoutCx, ViewExt},
 };
 use std::{
@@ -121,17 +121,29 @@ fn write<T: 'static>(model: &Binding<T>, f: &mut dyn FnMut(&mut T)) {
 #[inline(never)]
 fn changes<T: 'static>(model: &Binding<T>) -> Memo<u64> {
     let model = model.clone();
+    counted(Box::new(move || model.with(|_| ())))
+}
+
+/// One memo, whatever `track` reads.
+#[inline(never)]
+fn counted(track: Box<dyn Fn()>) -> Memo<u64> {
     let mut count = 0;
     Memo::new(move || {
-        model.with(|_| ());
+        track();
         count += 1;
         count
     })
 }
 
-/// The tree's own loads, which are always a signal.
-fn loaded<T: 'static, K: 'static>(loads: Loads<T, K>) -> Binding<HashMap<K, Load<T>>> {
-    loads.bind()
+/// The tree's own loads are always a signal, and need none of a binding's code.
+#[inline(never)]
+fn read_loads<T: 'static>(signal: RwSignal<T>, f: &mut dyn FnMut(&T)) {
+    signal.with(|value| f(value));
+}
+
+#[inline(never)]
+fn write_loads<T: 'static>(signal: RwSignal<T>, f: &mut dyn FnMut(&mut T)) {
+    signal.update(|value| f(value));
 }
 
 pub(super) struct Keyed<T: 'static, K: 'static> {
@@ -277,7 +289,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
         // A second handle leaves `self` free to write during the walk.
         let engine = self.engine.clone();
         engine.with(|rows| {
-            read(&loaded(loads), &mut |loads| {
+            read_loads(loads, &mut |loads| {
                 self.reserve(model, rows.len());
                 for row in 0..rows.len() {
                     if let (Some(item), Some(key)) = (rows.item(row), rows.key(row)) {
@@ -324,18 +336,18 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
         self.loads.revision()
     }
     fn clear_loads(&self) {
-        write(&loaded(self.loads), &mut |loads| loads.clear());
+        write_loads(self.loads, &mut |loads| loads.clear());
     }
     fn drop_load(&self, i: usize) {
         if let Some(key) = self.key(i) {
-            write(&loaded(self.loads), &mut |loads| {
+            write_loads(self.loads, &mut |loads| {
                 loads.remove(key);
             });
         }
     }
     fn cancel_loads(&self, open: &dyn Fn(usize) -> bool) {
         let mut cancelled: Vec<K> = Vec::new();
-        read(&loaded(self.loads), &mut |loads| {
+        read_loads(self.loads, &mut |loads| {
             for (key, load) in loads {
                 if !matches!(load, Load::Ready(_)) && self.index.get(key).is_none_or(|&i| !open(i))
                 {
@@ -344,7 +356,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
             }
         });
         if !cancelled.is_empty() {
-            write(&loaded(self.loads), &mut |loads| {
+            write_loads(self.loads, &mut |loads| {
                 for key in &cancelled {
                     loads.remove(key);
                 }
@@ -362,7 +374,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
         let Some(key) = self.key(i).cloned() else {
             return;
         };
-        write(&loaded(self.loads), &mut |loads| {
+        write_loads(self.loads, &mut |loads| {
             loads.insert(key.clone(), Load::Pending(ticket));
         });
         let request = TreeLoad {
