@@ -157,6 +157,25 @@ default; exclude with `--no-default-features` for minimal builds — zero cost):
 - `WrapPanel` lacks MewUI's `ItemWidth`/`ItemHeight` uniform-item sizing — niche,
   not yet justified.
 
+## Equal columns that wrap
+
+`uniform_grid(children).min_column_width(320.)` puts the children in as many equal columns as fit with at least 320 each and the `gap` between them. Use it for sections or cards that stand side by side in a wide window and below each other in a narrow one.
+
+- There are never more columns than visible children, and `.columns(n)` lowers that limit. There is always one, narrower than the minimum when the place is.
+- Each row is as tall as its tallest child. Without a minimum width all cells of a `uniform_grid` are the same size.
+- Hidden children take no cell. `.rows(n)` is ignored.
+- Where the width has no end, as in a horizontal scroll, every visible child gets a column, as wide as the widest of them and at least the minimum.
+
+```rust
+# use sagui::prelude::*;
+# fn main() {
+let page = uniform_grid((label("Left"), label("Right")))
+    .min_column_width(320.)
+    .gap(24.);
+# let _ = page;
+# }
+```
+
 ## The scroll-viewer-in-a-stack anti-pattern
 
 A `scroll_viewer` nested directly inside a `vstack` (without a size constraint) does
