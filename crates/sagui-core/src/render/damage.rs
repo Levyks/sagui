@@ -41,6 +41,7 @@ impl Damage {
     /// Adds a changed rectangle. It is united with one that it overlaps or
     /// whose union with it is not much larger than both, and, when there would
     /// be more than four, the two that waste the least are united.
+    #[inline(never)]
     pub fn add(&mut self, rect: Rect) {
         if rect.width() <= 0. || rect.height() <= 0. {
             return;
@@ -95,6 +96,7 @@ impl Damage {
 
     /// The rectangles grown to the edges of the pixels at `scale`, so that a
     /// clip cuts them exactly.
+    #[inline(never)]
     pub fn snapped(&self, scale: f64) -> Self {
         let mut out = Self::default();
         for r in self.rects() {
