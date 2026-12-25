@@ -868,6 +868,22 @@ mod desktop {
 mod controls {
     use sagui::prelude::*;
 
+    #[allow(dead_code)]
+    fn checked(source: RwSignal<String>) -> impl View {
+        code_box(source).language(syntax::JSON).marks(move || {
+            let found = source.with(|text| text.find("ture"));
+            found
+                .map(|at| CodeMark::new(at..at + 4, MarkTone::Error).tooltip("Unknown word"))
+                .into_iter()
+                .collect::<Vec<_>>()
+        })
+    }
+
+    #[allow(dead_code)]
+    fn payload(body: String) -> impl View {
+        card(code_box(body).language(syntax::JSON).quiet().rows(1, 12))
+    }
+
     fn note(title: RwSignal<String>, pinned: RwSignal<bool>) -> impl View {
         context_menu(
             button(move || title.get()),

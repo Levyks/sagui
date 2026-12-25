@@ -131,6 +131,45 @@ fn ink(color: RwSignal<Color>) -> impl View {
 Without `.alpha()` there is no opacity slider, and the alpha the value already has
 is kept. `.swatches(..)` replaces the presets; give none to hide them.
 
+## Code box marks and quiet look
+
+[Forms](forms.md#code) says what `code_box` does. `.marks(..)` takes a list, or
+a signal or closure that returns one, and marks ranges of the text.
+
+```rust
+fn checked(source: RwSignal<String>) -> impl View {
+    code_box(source).language(syntax::JSON).marks(move || {
+        let found = source.with(|text| text.find("ture"));
+        found
+            .map(|at| CodeMark::new(at..at + 4, MarkTone::Error).tooltip("Unknown word"))
+            .into_iter()
+            .collect::<Vec<_>>()
+    })
+}
+
+fn payload(body: String) -> impl View {
+    card(code_box(body).language(syntax::JSON).quiet().rows(1, 12))
+}
+```
+
+A `CodeMark` is a range of bytes and a `MarkTone`: `Error`, `Warning`,
+`Information` or `Highlight`. It underlines the range, or puts a background behind
+it for `Highlight`; `.underline()` and `.background()` choose. With line numbers,
+the line also gets a sign: a dot, a square, a ring or a bar. `.tooltip(..)` shows
+over the marked text and over the line number. Screen readers hear the tone and
+the tooltip of each mark on the line of the caret.
+
+The ranges are those of the text as the application has it, `"\r\n"` in a shown
+text included. While the user types, the marks move with their text, and a mark
+whose text is deleted goes. They are placed as given again when the application
+writes the text, or gives a list that differs from its last one. An equal list is
+not a new one. A range that does not fit the text is cut to it, and an empty one
+marks a position.
+
+`.quiet()` is for a box that is only shown, inside a card: a soft tint with no
+border and no strip behind the line numbers. A box that can be typed in keeps its
+frame.
+
 ## Custom paint
 
 ```rust

@@ -1,7 +1,8 @@
 //! Syntax highlighting for [`code_box`](crate::code_box).
 //!
 //! A [`Language`] is a small value: a name and a function that highlights one line. The
-//! built-in ones are constants ([`RUST`], [`CSHARP`], [`JSON`], [`XML`], [`PLAIN`]), and
+//! built-in ones are constants ([`RUST`], [`CSHARP`], [`JSON`], [`XML`], [`PROTOBUF`],
+//! [`PLAIN`]), and
 //! an application makes its own with [`Language::new`] or, for languages in the C family,
 //! [`Language::c_like`]. A program holds only the languages it names.
 //!
@@ -274,6 +275,49 @@ pub const CSHARP: Language = Language::c_like(
             Quote::new("\"", "\""),
             Quote::new("'", "'"),
         ],
+        capitalized_types: true,
+        ..CLike::EMPTY
+    },
+)
+.indent_after("{[(");
+
+/// Protocol Buffers: `.proto` files of proto2 and proto3.
+pub const PROTOBUF: Language = Language::c_like(
+    "Protocol Buffers",
+    &CLike {
+        keywords: &[
+            "syntax",
+            "edition",
+            "package",
+            "import",
+            "public",
+            "weak",
+            "option",
+            "message",
+            "enum",
+            "service",
+            "rpc",
+            "returns",
+            "stream",
+            "oneof",
+            "map",
+            "reserved",
+            "extensions",
+            "extend",
+            "group",
+            "optional",
+            "required",
+            "repeated",
+            "true",
+            "false",
+        ],
+        types: &[
+            "double", "float", "int32", "int64", "uint32", "uint64", "sint32", "sint64", "fixed32",
+            "fixed64", "sfixed32", "sfixed64", "bool", "string", "bytes",
+        ],
+        line_comment: Some("//"),
+        block_comment: Some(("/*", "*/")),
+        quotes: &[Quote::new("\"", "\""), Quote::new("'", "'")],
         capitalized_types: true,
         ..CLike::EMPTY
     },

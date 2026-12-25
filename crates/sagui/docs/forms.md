@@ -94,7 +94,7 @@ text_input(cpf)
 
 ## Code
 
-`code_box` edits or shows code: monospace, line numbers (`.line_numbers(false)` hides them), lines that keep their length, and highlighting by `.language(..)`, which also takes a signal. The languages that come with sagui are `syntax::PLAIN` (the default), `JSON`, `XML`, `RUST` and `CSHARP`. Only the ones an application names are part of its binary. `.highlight_placeholders(true)` also colours `{{name}}`, and `.tab_width(n)` sets the columns between tab stops.
+`code_box` edits or shows code: monospace, line numbers (`.line_numbers(false)` hides them), lines that keep their length, and highlighting by `.language(..)`, which also takes a signal. The languages that come with sagui are `syntax::PLAIN` (the default), `JSON`, `XML`, `RUST`, `CSHARP` and `PROTOBUF`. Only the ones an application names are part of its binary. `.highlight_placeholders(true)` also colours `{{name}}`, and `.tab_width(n)` sets the columns between tab stops.
 
 What you pass decides whether the box can be edited:
 
