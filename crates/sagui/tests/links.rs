@@ -295,3 +295,51 @@ fn a_disabled_block_has_links_which_cannot_be_followed() {
     ui.click_at(painted(&ui, "terms"));
     assert_eq!(log.take(), [""; 0]);
 }
+
+#[test]
+fn a_click_on_a_wrapped_link_lands_on_its_words() {
+    let log = Log::default();
+    let l = log.clone();
+    // The link starts at the end of the first line and goes on at the start of the
+    // next, so the middle of the two pieces together is on neither.
+    let mut ui = mount(200, move || {
+        markup_text_block(vec![
+            Run::new("Please do read all of "),
+            l.link("the terms and conditions"),
+        ])
+    });
+    let lines = painted_lines(&ui, "the terms and conditions");
+    assert!(lines.len() >= 2 && lines[0].x > lines[1].x, "{lines:?}");
+    // The node is on its first line, and the ring still goes round every piece.
+    let (_, node) = find(&ui, Role::Link, "the terms and conditions");
+    let bounds = node.bounds().unwrap();
+    assert!(bounds.y1 - bounds.y0 < 30., "{bounds:?}");
+    tab(&mut ui);
+    tab(&mut ui);
+    assert_eq!(rings(&ui), lines.len());
+    ui.by_role(sagui::headless::Role::Link)
+        .name("the terms and conditions")
+        .click();
+    assert_eq!(log.take(), ["the terms and conditions"]);
+    for at in lines {
+        ui.click_at(at);
+        assert_eq!(log.take(), ["the terms and conditions"], "at {at:?}");
+    }
+}
+
+/// A point in each painted piece of `text`.
+fn painted_lines(ui: &TestApp, text: &str) -> Vec<Point> {
+    ui.commands()
+        .iter()
+        .filter_map(|c| match c {
+            RenderCommand::DrawText {
+                text: drawn,
+                origin,
+                ..
+            } if !drawn.trim().is_empty() && text.contains(drawn.trim()) => {
+                Some(Point::new(origin.x + 4., origin.y + 8.))
+            }
+            _ => None,
+        })
+        .collect()
+}

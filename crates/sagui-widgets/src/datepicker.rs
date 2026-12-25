@@ -396,7 +396,7 @@ impl DateWidget {
         let panel = Panel {
             source: Source {
                 value: Rc::new(move || value.get()),
-                choose: Rc::new(move |from, to| pick.set(Some((from, to)))),
+                choose: Rc::new(move |from, to, _| pick.set(Some((from, to)))),
                 limits: self.limits.clone(),
             },
             range: self.range,

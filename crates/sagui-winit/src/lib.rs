@@ -1850,6 +1850,10 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             WindowEvent::MouseWheel { delta, .. } => {
                 let scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor());
                 let (dx, dy) = wheel_lines(delta, scale);
+                #[cfg(target_arch = "wasm32")]
+                if let Some(page) = &self.page_share {
+                    self.cursor_pos = page.wheel_at();
+                }
                 self.tree.dispatch_event(&Event::PointerWheel {
                     pos: self.cursor_pos,
                     delta_x: dx,

@@ -77,7 +77,7 @@ async function run(browser, renderer) {
                 alone.push(frame.ms);
                 if (load < LOADS - 1) continue;
                 await wait(500);
-                // The application learns where the pointer is from its movement.
+                // The pointer comes to the list before it scrolls, as a reader does.
                 await page.move(300, 250);
                 await wait(300);
                 scroll = await measure(page, () => page.wheel(300, 250, 120));
