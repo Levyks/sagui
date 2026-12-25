@@ -1611,6 +1611,7 @@ impl UiTree {
 
     fn remove_subtree(&mut self, id: NodeId) {
         self.action_bindings.retain(|(owner, _)| *owner != id);
+        self.focus_scopes.retain(|(root, _)| *root != id);
         if self.focused == Some(id) {
             self.drop_focus();
         }

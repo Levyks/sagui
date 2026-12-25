@@ -2,7 +2,7 @@
 //! gestures and what views that come and go leave behind.
 
 use super::*;
-use sagui_core::event::{Event, Propagation};
+use sagui_core::event::{Event, Key, Modifiers, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::NodeId;
 use sagui_core::reactive::{Effect, memo, signal};
@@ -227,5 +227,32 @@ fn a_handler_that_moves_focus_wins_and_every_gain_has_its_loss() {
             );
             assert_eq!(flagged.borrow()[box_], held, "box {box_}, {case}");
         }
+    }
+}
+
+#[test]
+fn a_focus_scope_goes_with_its_root() {
+    let shown = signal(true);
+    let mut ui = TestHarness::new(vstack((
+        button("outside"),
+        button("other"),
+        dyn_view(
+            move || shown.get(),
+            |&shown| shown.then(|| vstack((button("inside"),))),
+        ),
+    )));
+    let inside = ui.button("inside").resolve().owner;
+    // The vstack around it: the only child of the dyn_view's node.
+    let top = ui.tree.children_of(ui.tree.root().unwrap());
+    let root = ui.tree.children_of(top[2])[0];
+    assert_eq!(ui.tree.children_of(root)[0], inside);
+    ui.tree.push_focus_scope(root);
+    ui.tree.set_focus(Some(inside));
+    shown.set(false);
+    ui.pump_frame();
+    for name in ["outside", "other", "outside"] {
+        ui.press_key(Key::Tab, Modifiers::empty());
+        let id = ui.button(name).resolve().owner;
+        assert_eq!(ui.tree.focused(), Some(id), "{name}");
     }
 }

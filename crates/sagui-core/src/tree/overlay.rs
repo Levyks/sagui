@@ -1525,6 +1525,7 @@ impl UiTree {
 
     /// Pushes a focus scope rooted at `scope_root` (traps Tab/Shift+Tab inside `scope_root`
     /// and remembers the previous focus target for restoration on `pop_focus_scope`).
+    /// A scope also goes when `scope_root` is removed, and needs no pop then.
     pub fn push_focus_scope(&mut self, scope_root: NodeId) {
         let prev = self.focused;
         self.focus_scopes.push((scope_root, prev));
