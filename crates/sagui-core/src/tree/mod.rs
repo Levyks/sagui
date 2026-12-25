@@ -51,6 +51,8 @@ use bitflags::bitflags;
 use rustc_hash::{FxHashMap, FxHashSet};
 use slotmap::SlotMap;
 use smallvec::SmallVec;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 bitflags! {
@@ -2416,13 +2418,12 @@ impl UiTree {
 
         // One entry for each subscription, joined by node below. A hash map would
         // hand the nodes out in an order that means nothing.
-        let mut affected: Vec<(usize, NodeId, [bool; 3])> = Vec::new();
+        let mut affected = Vec::new();
         for signal in dirty {
             if let Some(subscribers) = self.signal_subs.get(&signal) {
                 for subscriber in subscribers {
-                    let mut phases = [false; 3];
-                    phases[subscriber.phase as usize] = true;
-                    affected.push((0, subscriber.node, phases));
+                    let phase = 1u8 << subscriber.phase as usize;
+                    affected.push(Reverse((0, subscriber.node, phase)));
                 }
             }
         }
@@ -2431,23 +2432,22 @@ impl UiTree {
         // move to another parent, so the order holds for the whole pass. A popup
         // whose opener is removed during it is closed there and then.
         if affected.len() > 1 {
-            for (depth, id, _) in &mut affected {
+            for Reverse((depth, id, _)) in &mut affected {
                 *depth = self.depth(*id);
             }
-            affected.sort_unstable_by_key(|&(depth, id, _)| (depth, id));
-            affected.dedup_by(|next, kept| {
-                let same = kept.1 == next.1;
-                if same {
-                    for (phase, other) in kept.2.iter_mut().zip(next.2) {
-                        *phase |= other;
-                    }
-                }
-                same
-            });
         }
+        // A heap and not a sort, which would be five times the code.
+        let mut affected = BinaryHeap::from(affected);
 
         let mut notifications = SmallVec::<[NodeId; 4]>::new();
-        for (_, node_id, [props, widget, paint]) in affected {
+        while let Some(Reverse((_, node_id, mut phases))) = affected.pop() {
+            while let Some(&Reverse((_, next, more))) = affected.peek()
+                && next == node_id
+            {
+                phases |= more;
+                affected.pop();
+            }
+            let [props, widget, paint] = [0, 1, 2].map(|phase| phases & (1 << phase) != 0);
             if paint {
                 self.mark_node_paint_dirty(node_id);
             }
