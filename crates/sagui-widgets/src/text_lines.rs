@@ -8,6 +8,7 @@ use rustc_hash::FxHashMap;
 use sagui_core::geometry::Size;
 use sagui_core::line_break::{LineBreaks, is_break_space};
 use sagui_core::style::FontSpec;
+use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// A run of chars `start..end` of a line, in one colour.
@@ -51,6 +52,8 @@ pub(crate) struct Row {
     pub line: usize,
     pub start: usize,
     pub end: usize,
+    /// The offsets in it are those of the text as it is drawn, see [`Lines::settle`].
+    settled: bool,
 }
 
 /// What the offsets and tokens of a line are made with.
@@ -260,6 +263,82 @@ impl Lines {
         self.line_first_row.push(self.rows.len());
         self.wrapped = Some(wrap);
     }
+
+    /// Corrects the offsets in `rows` by the text as it is drawn. The widths of single
+    /// chars, which are quick to add up, do not know that a font moves some pairs of them
+    /// closer together. Only for what is in sight, as this measures a lot more.
+    pub fn settle(&mut self, rows: Range<usize>, measure: &dyn Fn(&str) -> f64) {
+        for row in &mut self.rows[rows] {
+            if std::mem::replace(&mut row.settled, true) || row.end - row.start > LONG_ROW {
+                continue;
+            }
+            let line = &mut self.lines[row.line];
+            let chars = &line.chars[row.start..row.end];
+            if chars.contains(&'\t') {
+                continue;
+            }
+            let (xs, rest) = line.xs[row.start..].split_at_mut(chars.len() + 1);
+            let last = xs[chars.len()];
+            let width = |chars: &[char]| measure(&chars.iter().collect::<String>());
+            let end = xs[0] + width(chars);
+            // Most fonts for screens do not kern, or only here and there.
+            if (end - last).abs() < 0.01 {
+                continue;
+            }
+            // By words, as those come again and hosts remember their widths.
+            let start = xs[0];
+            let (mut from, mut old, mut x) = (0, start, start);
+            while from < chars.len() {
+                let to = word_end(chars, xs, from);
+                // With the letter that follows, which may be drawn closer to the space.
+                let word = match chars.get(to) {
+                    Some(_) => width(&chars[from..=to]) - width(&chars[to..=to]),
+                    None => width(&chars[from..to]),
+                };
+                let (next_old, next) = (xs[to], x + word);
+                stretch(&mut xs[from..=to], (old, next_old), (x, next));
+                (from, old, x) = (to, next_old, next);
+            }
+            stretch(xs, (start, x), (start, end));
+            let moved = end - last;
+            rest.iter_mut().for_each(|x| *x += moved);
+            // Else its end could not be scrolled to.
+            self.max_width = self.max_width.max(line.width());
+        }
+    }
+}
+
+/// A row with more chars is not worth measuring again and again.
+const LONG_ROW: usize = 1000;
+
+/// The end of the word or the spaces at `from`, or of a part if that is long. Never
+/// within a cluster, where the offsets `xs` do not go on.
+fn word_end(chars: &[char], xs: &[f64], from: usize) -> usize {
+    let mut to = from + 1;
+    while to < chars.len() {
+        let word_ends = (chars[to - 1] == ' ') != (chars[to] == ' ');
+        if (word_ends || to - from >= 24) && xs[to] != xs[to + 1] {
+            break;
+        }
+        to += 1;
+    }
+    to
+}
+
+/// Moves the offsets `xs`, which went from `old.0` to `old.1`, to go from `new.0` to
+/// `new.1`.
+fn stretch(xs: &mut [f64], old: (f64, f64), new: (f64, f64)) {
+    let width = old.1 - old.0;
+    let scale = if width > 0.0 {
+        (new.1 - new.0) / width
+    } else {
+        1.0
+    };
+    // The first one may have been moved already.
+    xs[0] = new.0;
+    for x in &mut xs[1..] {
+        *x = new.0 + (*x - old.0) * scale;
+    }
 }
 
 fn wrap_line(rows: &mut Vec<Row>, li: usize, line: &LineInfo, wrap: Option<f64>) {
@@ -268,6 +347,7 @@ fn wrap_line(rows: &mut Vec<Row>, li: usize, line: &LineInfo, wrap: Option<f64>)
         line: li,
         start: 0,
         end: n,
+        settled: false,
     };
     let Some(wrap_w) = wrap.filter(|&w| line.width() > w) else {
         rows.push(whole);
@@ -293,6 +373,7 @@ fn wrap_line(rows: &mut Vec<Row>, li: usize, line: &LineInfo, wrap: Option<f64>)
             line: li,
             start: s,
             end: b,
+            settled: false,
         });
         s = b;
     }
@@ -317,6 +398,42 @@ mod tests {
             })
             .sum();
         Size::new(width, 16.0)
+    }
+
+    #[test]
+    fn offsets_in_sight_follow_a_font_that_kerns() {
+        // Every pair of a capital and a small letter, and of a letter and a space, is
+        // closer together than the two alone.
+        let kerned = |text: &str| {
+            let chars: Vec<char> = text.chars().collect();
+            let near = |a: char, b: char| a.is_uppercase() != b.is_uppercase() || b == ' ';
+            let pairs = chars.windows(2).filter(|w| near(w[0], w[1])).count();
+            measure(text, &FontSpec::default()).width - pairs as f64 * 1.5
+        };
+        let text = "Tap Twice on A Word, to select It too. e\u{301}A 漢字 \u{1F600} End of it";
+        for wrap in [None, Some(120.0)] {
+            let mut widths = FxHashMap::default();
+            let mut lines = Lines::default();
+            lines.rebuild(&mut shaper(&mut widths, false, false), text);
+            lines.wrap(wrap);
+            let all = 0..lines.rows.len();
+            lines.settle(all, &kerned);
+            for row in &lines.rows {
+                let line = &lines.lines[row.line];
+                // A pair counts when its second char is there, so one of 1.5 may be off.
+                for end in row.start..=row.end {
+                    if line.chars.get(end) == Some(&'\u{301}') {
+                        continue;
+                    }
+                    let shown: String = line.chars[row.start..end].iter().collect();
+                    let x = line.xs[end] - line.xs[row.start];
+                    assert!((x - kerned(&shown)).abs() <= 2.0, "{shown:?} {x}");
+                }
+                let whole: String = line.chars[row.start..row.end].iter().collect();
+                let width = line.xs[row.end] - line.xs[row.start];
+                assert!((width - kerned(&whole)).abs() < 1e-6, "{whole:?}");
+            }
+        }
     }
 
     /// `/*` to `*/` is a comment, over lines too.
