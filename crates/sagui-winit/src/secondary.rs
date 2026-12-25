@@ -23,6 +23,16 @@ use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Icon, Window};
 
+/// Once, however often it is asked.
+#[cfg(target_arch = "wasm32")]
+fn warn_one_window() {
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        let text = "sagui: an application in a browser has one window; use a dialog instead";
+        web_sys::console::warn_1(&text.into());
+    }
+}
+
 pub(crate) struct SecondaryWindow {
     pub(crate) window: Arc<Window>,
     pub(crate) renderer: WindowRenderer,
@@ -31,6 +41,8 @@ pub(crate) struct SecondaryWindow {
     pub(crate) title_theme: Option<winit::window::Theme>,
     pub(crate) render_list: RenderList,
     pub(crate) cursor_pos: Point,
+    /// What the pointer was last told to look like.
+    pub(crate) cursor_shown: winit::window::CursorIcon,
     pub(crate) clicks: ClickTracker,
     pub(crate) ime_area: Option<Rect>,
     pub(crate) touch: TouchGesture,
@@ -47,6 +59,12 @@ impl WinitAppHandler {
         event_loop: &ActiveEventLoop,
         req: NewWindowRequest,
     ) {
+        // A page has one canvas, and a second would be in no document.
+        if cfg!(target_arch = "wasm32") {
+            #[cfg(target_arch = "wasm32")]
+            warn_one_window();
+            return;
+        }
         let mut tree = self.tree.new_child_tree();
         let assumed = self.active_backend();
         tree.set_text_measurer(
@@ -118,6 +136,7 @@ impl WinitAppHandler {
             title_theme,
             render_list: RenderList::new(),
             cursor_pos: Point::ORIGIN,
+            cursor_shown: Default::default(),
             clicks: ClickTracker::default(),
             ime_area: None,
             touch: TouchGesture::new(),
@@ -287,6 +306,16 @@ impl WinitAppHandler {
                     );
                 }
             }
+            WindowEvent::ModifiersChanged(_) => {
+                if let Some(sec) = self.secondary_windows.get_mut(idx)
+                    && sec.tree.is_dragging()
+                {
+                    sec.tree.dispatch_event(&Event::PointerMove {
+                        pos: sec.cursor_pos,
+                        modifiers,
+                    });
+                }
+            }
             WindowEvent::MouseWheel { delta, .. } => {
                 if let Some(sec) = self.secondary_windows.get_mut(idx) {
                     let (dx, dy) = wheel_lines(delta, sec.window.scale_factor());
@@ -346,6 +375,9 @@ impl WinitAppHandler {
                 }
             }
             WindowEvent::DroppedFile(path) => {
+                if let Some(cb) = &mut self.on_file_drop {
+                    cb(path.clone());
+                }
                 if let Some(sec) = self.secondary_windows.get_mut(idx) {
                     sec.tree.file_dropped(path);
                     sec.window.request_redraw();
@@ -370,6 +402,7 @@ impl WinitAppHandler {
         let Some(sec) = self.secondary_windows.get_mut(idx) else {
             return;
         };
+        crate::show_cursor(&sec.window, &sec.tree, None, &mut sec.cursor_shown);
         let new_windows = sec.tree.take_new_window_requests();
         if drain_window_commands(&mut sec.tree, Some(&sec.window), None) {
             self.close_secondary(idx);

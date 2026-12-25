@@ -21,14 +21,16 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::Graphics::GdiPlus::{
     CombineModeReplace, CompositingModeSourceCopy, CompositingModeSourceOver, FillModeAlternate,
     FlushIntentionSync, GdipAddPathArc, GdipClosePathFigure, GdipCreateBitmapFromScan0,
-    GdipCreateFromHDC, GdipCreatePath, GdipCreatePen1, GdipCreateSolidFill, GdipDeleteBrush,
-    GdipDeleteGraphics, GdipDeletePath, GdipDeletePen, GdipDisposeImage, GdipDrawEllipse,
-    GdipDrawImageRect, GdipDrawLine, GdipDrawPath, GdipDrawRectangle, GdipFillEllipse,
-    GdipFillPath, GdipFillRectangle, GdipFlush, GdipGraphicsClear, GdipResetClip, GdipSetClipRect,
-    GdipSetCompositingMode, GdipSetPenColor, GdipSetPenWidth, GdipSetPixelOffsetMode,
-    GdipSetSmoothingMode, GdipSetSolidFillColor, GdiplusStartup, GdiplusStartupInput, GpBitmap,
-    GpBrush, GpGraphics, GpImage, GpPath, GpPen, GpSolidFill, PixelOffsetModeHalf,
-    PixelOffsetModeNone, SmoothingModeAntiAlias, SmoothingModeNone, UnitPixel,
+    GdipCreateFromHDC, GdipCreateImageAttributes, GdipCreatePath, GdipCreatePen1,
+    GdipCreateSolidFill, GdipDeleteBrush, GdipDeleteGraphics, GdipDeletePath, GdipDeletePen,
+    GdipDisposeImage, GdipDisposeImageAttributes, GdipDrawEllipse, GdipDrawImageRectRect,
+    GdipDrawLine, GdipDrawPath, GdipDrawRectangle, GdipFillEllipse, GdipFillPath,
+    GdipFillRectangle, GdipFlush, GdipGraphicsClear, GdipResetClip, GdipSetClipRect,
+    GdipSetCompositingMode, GdipSetImageAttributesWrapMode, GdipSetPenColor, GdipSetPenWidth,
+    GdipSetPixelOffsetMode, GdipSetSmoothingMode, GdipSetSolidFillColor, GdiplusStartup,
+    GdiplusStartupInput, GpBitmap, GpBrush, GpGraphics, GpImage, GpImageAttributes, GpPath, GpPen,
+    GpSolidFill, PixelOffsetModeHalf, PixelOffsetModeNone, SmoothingModeAntiAlias,
+    SmoothingModeNone, UnitPixel, WrapModeTileFlipXY,
 };
 
 pub use windows_sys::Win32::Foundation::HWND as Win32Hwnd;
@@ -195,6 +197,8 @@ pub struct GdiCanvas {
     graphics: *mut GpGraphics,
     solid_brush: *mut GpSolidFill,
     pen: *mut GpPen,
+    /// How images are drawn: mirrored beyond their edges.
+    images: *mut GpImageAttributes,
     width: u32,
     height: u32,
     dpi_scale: f32,
@@ -238,9 +242,15 @@ impl GdiCanvas {
 
         let mut solid_brush: *mut GpSolidFill = null_mut();
         let mut pen: *mut GpPen = null_mut();
+        let mut images: *mut GpImageAttributes = null_mut();
         unsafe {
             let _ = GdipCreateSolidFill(Rgba::BLACK.to_argb(), &mut solid_brush);
             let _ = GdipCreatePen1(Rgba::BLACK.to_argb(), 1.0, UnitPixel, &mut pen);
+            // Without it the filter reaches past the image, finds nothing
+            // there and fades the edges of one that is scaled.
+            if GdipCreateImageAttributes(&mut images) == 0 {
+                let _ = GdipSetImageAttributesWrapMode(images, WrapModeTileFlipXY, 0, 0);
+            }
         }
 
         let mut canvas = Self {
@@ -251,6 +261,7 @@ impl GdiCanvas {
             graphics: null_mut(),
             solid_brush,
             pen,
+            images,
             width: 0,
             height: 0,
             dpi_scale,
@@ -680,13 +691,21 @@ impl GdiCanvas {
             ) == 0
                 && !bmp.is_null()
             {
-                GdipDrawImageRect(
+                GdipDrawImageRectRect(
                     self.graphics,
                     bmp as *mut GpImage,
                     r.x,
                     r.y,
                     r.width,
                     r.height,
+                    0.0,
+                    0.0,
+                    img_w as f32,
+                    img_h as f32,
+                    UnitPixel,
+                    self.images,
+                    0,
+                    null_mut(),
                 );
                 GdipDisposeImage(bmp as *mut GpImage);
             }
@@ -869,6 +888,10 @@ impl Drop for GdiCanvas {
             if !self.pen.is_null() {
                 GdipDeletePen(self.pen);
                 self.pen = null_mut();
+            }
+            if !self.images.is_null() {
+                GdipDisposeImageAttributes(self.images);
+                self.images = null_mut();
             }
         }
         for (_, font) in self.font_cache.drain() {

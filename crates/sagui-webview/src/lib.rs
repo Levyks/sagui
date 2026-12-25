@@ -322,10 +322,11 @@ impl WebView {
 /// What the slot shows while there is no page to show.
 fn cover(cx: &NativeCover<'_>, handlers: &Rc<Handlers>) -> impl View + use<> {
     let failed = cx.status == NativeStatus::Failed;
-    let text = cx.localization.message(if failed {
-        Message::PageFailed
-    } else {
-        Message::Loading
+    let unsupported = failed && handlers.unsupported.get();
+    let text = cx.localization.message(match (failed, unsupported) {
+        (_, true) => Message::PageUnsupported,
+        (true, _) => Message::PageFailed,
+        _ => Message::Loading,
     });
     let text = text.to_owned();
     let retry = cx.retry.clone();

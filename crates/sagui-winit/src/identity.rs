@@ -25,18 +25,25 @@ pub(crate) fn name_process(id: &str) {
 #[cfg(x11)]
 static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-/// The application's title, which winit does not give back on X11 and Wayland.
-#[cfg(x11)]
-static TITLE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+/// The application's title, for notifications: winit does not give it back on X11
+/// and Wayland, and on Windows the window in front may bear another.
+#[cfg(any(windows, x11))]
+static TITLE: std::sync::atomic::AtomicPtr<String> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
-#[cfg(x11)]
+#[cfg(any(windows, x11))]
 pub(crate) fn keep_title(title: &str) {
-    let _ = TITLE.set(title.to_owned());
+    // Never freed: it is read from other threads, and there is one an
+    // application. This is in every build, so it is as little code as can be.
+    let title = Box::into_raw(Box::new(title.to_owned()));
+    TITLE.store(title, std::sync::atomic::Ordering::Release);
 }
 
-#[cfg(x11)]
+#[cfg(any(windows, x11))]
 pub(crate) fn title() -> &'static str {
-    TITLE.get().map_or("", String::as_str)
+    // SAFETY: null, or a string which `keep_title` leaked.
+    let title = unsafe { TITLE.load(std::sync::atomic::Ordering::Acquire).as_ref() };
+    title.map_or("", String::as_str)
 }
 
 #[cfg(x11)]

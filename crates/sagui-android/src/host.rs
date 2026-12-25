@@ -315,6 +315,9 @@ impl Host {
             self.tree.layout(size);
         }
         self.tree.paint(&mut self.list);
+        // A view of the system's, such as a web page, learns here that it cannot
+        // be shown: there is nothing to put it in.
+        self.tree.sync_native_views(&());
         #[cfg(all(feature = "inspect", debug_assertions))]
         self.mark();
         self.edge = self.find_edge();
@@ -553,7 +556,9 @@ pub(crate) mod tests {
     use crate::testing::FakeFonts;
     use sagui_core::platform::MemoryClipboard;
     use sagui_core::reactive::{RwSignal, signal};
-    use sagui_core::tree::View;
+    use sagui_core::tree::{
+        NativeContent, NativeEvents, NativePlacement, NativeStatus, NativeView, View, native_view,
+    };
     use sagui_widgets::{
         button, label, progress_ring, pull_to_refresh, scroll_viewer, swipe_actions, text_box,
         vstack,
@@ -585,6 +590,32 @@ pub(crate) mod tests {
         let mut host = Host::new(config, Some(root), system);
         host.frame(ms(0), 800.0, 1600.0, 2.0);
         host
+    }
+
+    #[test]
+    fn a_native_view_fails_at_once_instead_of_loading_for_ever() {
+        struct Nothing;
+        impl NativeContent for Nothing {
+            fn attach(
+                &self,
+                _: &dyn std::any::Any,
+                _: NativeEvents,
+                _: &NativePlacement,
+            ) -> Result<Box<dyn NativeView>, String> {
+                Err("no such view here".into())
+            }
+        }
+        let seen = signal(None);
+        let mut host = host(move || {
+            native_view(Nothing).cover(move |cx| {
+                seen.set(Some(cx.status));
+                label("cover")
+            })
+        });
+        for now in [16, 32] {
+            host.frame(ms(now), 800.0, 1600.0, 2.0);
+        }
+        assert_eq!(seen.get(), Some(NativeStatus::Failed));
     }
 
     fn tap(host: &mut Host, at: Point, now: u64) {

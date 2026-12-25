@@ -1199,6 +1199,8 @@ mod colour_emoji {
     use super::*;
     use sagui_core::geometry::Point;
 
+    // The bitmap font is only drawn by the test that Windows has.
+    #[cfg_attr(not(windows), allow(dead_code))]
     mod test_font {
         include!("../../sagui-core/src/render/text_service/test_font.rs");
     }

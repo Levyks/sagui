@@ -60,6 +60,23 @@ fn a_view_out_of_sight_is_not_made() {
     assert_eq!(pages.count(), 0);
 }
 
+/// No engine takes the headless host, as none takes Android.
+#[test]
+fn where_no_page_can_be_shown_the_view_says_so_at_once() {
+    let log = Log::default();
+    let seen = log.clone();
+    let mut ui = app(move || {
+        web_view("")
+            .html("<p>Hello</p>")
+            .on_error(move |e| seen.push(e.to_string()))
+            .frame_height(200)
+    });
+    ui.by_text("Web pages cannot be shown here")
+        .expect_visible();
+    ui.by_text("Loading…").expect_count(0);
+    assert_eq!(log.take(), ["Web pages cannot be shown here"]);
+}
+
 #[test]
 fn a_failed_view_says_so_and_retry_makes_another() {
     let pages = testing::install();
