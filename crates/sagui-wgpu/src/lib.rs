@@ -17,12 +17,18 @@ use swash::zeno::{Angle, Format, Transform as GlyphTransform};
 pub use wgpu;
 
 const ATLAS_SIZE: u32 = 1024;
+/// The page for colour emoji, 4 bytes a texel, made when the first one shows.
+const COLOUR_ATLAS_SIZE: u32 = 512;
+/// Colour glyphs are kept no larger than this, and stretched past it.
+const COLOUR_GLYPH_PX: u16 = 256;
 const ATLAS_PADDING: u32 = 1;
 
 pub use sagui_core::render::text_service::{
     FontData, Glyph, SwashTextMeasurer as WgpuTextMeasurer, load_default_system_font,
 };
-use sagui_core::render::text_service::{ITALIC_SKEW_DEGREES, char_advance, glyph_rows};
+use sagui_core::render::text_service::{
+    ITALIC_SKEW_DEGREES, char_advance, color_glyph, glyph_rows,
+};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -90,21 +96,28 @@ struct GlyphAtlas {
     row_height: u32,
     entries: FxHashMap<(u64, u16, u16), CachedGlyph>,
     scale_cx: ScaleContext,
+    /// Holds RGBA colour glyphs, else coverage.
+    color: bool,
 }
 
 impl GlyphAtlas {
-    fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> Self {
+    fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, color: bool) -> Self {
+        let (extent, format) = if color {
+            (COLOUR_ATLAS_SIZE, wgpu::TextureFormat::Rgba8Unorm)
+        } else {
+            (ATLAS_SIZE, wgpu::TextureFormat::R8Unorm)
+        };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("sagui_glyph_atlas"),
             size: wgpu::Extent3d {
-                width: ATLAS_SIZE,
-                height: ATLAS_SIZE,
+                width: extent,
+                height: extent,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
+            format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -139,6 +152,7 @@ impl GlyphAtlas {
             row_height: 0,
             entries: FxHashMap::default(),
             scale_cx: ScaleContext::new(),
+            color,
         }
     }
 
@@ -157,20 +171,46 @@ impl GlyphAtlas {
             return Some(cached);
         }
 
-        let mut scaler = self
-            .scale_cx
-            .builder(font)
-            .size(size_key as f32)
-            .hint(true)
-            .build();
-        let image = Render::new(&[Source::Outline])
-            .format(Format::Alpha)
-            .transform(drawn.slant.then(|| {
-                let angle = Angle::from_degrees(ITALIC_SKEW_DEGREES);
-                GlyphTransform::skew(angle, Angle::ZERO)
-            }))
-            .embolden(drawn.strength(f32::from(size_key)))
-            .render(&mut scaler, gid)?;
+        // A colour glyph past the largest size is kept at that size.
+        let (size_key, stretch) = if self.color {
+            let kept = size_key.min(COLOUR_GLYPH_PX);
+            (kept, f32::from(size_key) / f32::from(kept))
+        } else {
+            (size_key, 1.0)
+        };
+        let mut image = if self.color {
+            color_glyph(&mut self.scale_cx, drawn.face, gid, f32::from(size_key))?
+        } else {
+            let mut scaler = self
+                .scale_cx
+                .builder(font)
+                .size(size_key as f32)
+                .hint(true)
+                .build();
+            Render::new(&[Source::Outline])
+                .format(Format::Alpha)
+                .transform(drawn.slant.then(|| {
+                    let angle = Angle::from_degrees(ITALIC_SKEW_DEGREES);
+                    GlyphTransform::skew(angle, Angle::ZERO)
+                }))
+                .embolden(drawn.strength(f32::from(size_key)))
+                .render(&mut scaler, gid)?
+        };
+        if self.color {
+            // Premultiplied, as images are, so that filtering does not bleed.
+            for pixel in image.data.as_chunks_mut::<4>().0 {
+                let alpha = u16::from(pixel[3]);
+                for c in &mut pixel[..3] {
+                    *c = ((u16::from(*c) * alpha + 127) / 255) as u8;
+                }
+            }
+        }
+        let extent = if self.color {
+            COLOUR_ATLAS_SIZE
+        } else {
+            ATLAS_SIZE
+        };
+        let stretched = |length: f32| (length * stretch).round();
 
         let gw = image.placement.width;
         let gh = image.placement.height;
@@ -186,18 +226,18 @@ impl GlyphAtlas {
             return Some(empty);
         }
 
-        if gw > ATLAS_SIZE - 2 * ATLAS_PADDING || gh > ATLAS_SIZE - 2 * ATLAS_PADDING {
+        if gw > extent - 2 * ATLAS_PADDING || gh > extent - 2 * ATLAS_PADDING {
             return None;
         }
-        if self.cursor_x + gw + ATLAS_PADDING > ATLAS_SIZE {
+        if self.cursor_x + gw + ATLAS_PADDING > extent {
             self.cursor_x = ATLAS_PADDING;
             self.cursor_y += self.row_height + ATLAS_PADDING;
             self.row_height = 0;
         }
-        if self.cursor_y + gh + ATLAS_PADDING > ATLAS_SIZE {
+        if self.cursor_y + gh + ATLAS_PADDING > extent {
             // Earlier batches keep their original page alive through their
             // bind group. Never reuse the texels of a still-pending draw.
-            *self = Self::new(device, layout);
+            *self = Self::new(device, layout, self.color);
         }
 
         let ax = self.cursor_x;
@@ -215,7 +255,7 @@ impl GlyphAtlas {
             &image.data,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(gw),
+                bytes_per_row: Some(if self.color { 4 * gw } else { gw }),
                 rows_per_image: Some(gh),
             },
             wgpu::Extent3d {
@@ -225,7 +265,7 @@ impl GlyphAtlas {
             },
         );
 
-        let inv = 1.0 / ATLAS_SIZE as f32;
+        let inv = 1.0 / extent as f32;
         let cached = CachedGlyph {
             uv: [
                 ax as f32 * inv,
@@ -233,10 +273,10 @@ impl GlyphAtlas {
                 (ax + gw) as f32 * inv,
                 (ay + gh) as f32 * inv,
             ],
-            left: image.placement.left,
-            top: image.placement.top,
-            width: gw,
-            height: gh,
+            left: stretched(image.placement.left as f32) as i32,
+            top: stretched(image.placement.top as f32) as i32,
+            width: stretched(gw as f32) as u32,
+            height: stretched(gh as f32) as u32,
         };
         self.entries.insert(key, cached);
         Some(cached)
@@ -279,6 +319,7 @@ pub struct WgpuRenderer {
     instance_buf: wgpu::Buffer,
     instance_cap: usize,
     atlas: GlyphAtlas,
+    colour_atlas: Option<GlyphAtlas>,
     texture_layout: wgpu::BindGroupLayout,
     images: FxHashMap<(usize, u32, u32), ImageBinding>,
     text: WgpuTextMeasurer,
@@ -539,7 +580,7 @@ impl WgpuRenderer {
             mapped_at_creation: false,
         });
 
-        let atlas = GlyphAtlas::new(&device, &atlas_layout);
+        let atlas = GlyphAtlas::new(&device, &atlas_layout, false);
         let font = load_default_system_font();
 
         Self {
@@ -553,6 +594,7 @@ impl WgpuRenderer {
             instance_buf,
             instance_cap,
             atlas,
+            colour_atlas: None,
             texture_layout: atlas_layout,
             images: FxHashMap::default(),
             text: WgpuTextMeasurer::new(font),
@@ -1076,7 +1118,14 @@ impl WgpuRenderer {
                     // A copy of the service, as each quad borrows the renderer.
                     let service = self.text.clone();
                     for drawn in service.glyphs(spec, &font_data, text, *font_size) {
-                        if let Some(glyph) = self.atlas.get_or_rasterize(
+                        let atlas = if drawn.color {
+                            self.colour_atlas.get_or_insert_with(|| {
+                                GlyphAtlas::new(&self.device, &self.texture_layout, true)
+                            })
+                        } else {
+                            &mut self.atlas
+                        };
+                        if let Some(glyph) = atlas.get_or_rasterize(
                             &self.device,
                             &self.texture_layout,
                             &self.queue,
@@ -1085,16 +1134,25 @@ impl WgpuRenderer {
                         ) && glyph.width > 0
                             && glyph.height > 0
                         {
+                            let group = atlas.bind_group.clone();
                             let gx = pen_x.round() as f32 + glyph.left as f32;
                             let gy = baseline_y.round() - glyph.top as f32;
-                            self.push_instance(
+                            // A colour glyph is drawn as an image is, faded by
+                            // the alpha of the text.
+                            let (color, kind) = if drawn.color {
+                                ([1., 1., 1., col[3]], 4.0)
+                            } else {
+                                (col, 2.0)
+                            };
+                            self.push_textured(
                                 QuadInstance {
                                     rect: [gx, gy, glyph.width as f32, glyph.height as f32],
                                     uv: glyph.uv,
-                                    color: col,
-                                    params: [0.0, 0.0, 2.0, 0.0],
+                                    color,
+                                    params: [0.0, 0.0, kind, 0.0],
                                 },
                                 sc,
+                                group,
                             );
                         }
                         pen_x += drawn.advance * dpi_scale;
@@ -1508,5 +1566,64 @@ fn a_direct3d_12_machine_loads_no_opengl_driver() {
         // SAFETY: the name is a terminated string and the handle is only compared.
         let loaded = unsafe { GetModuleHandleA(driver.as_ptr().cast()) };
         assert!(loaded.is_null(), "{driver:?} was loaded");
+    }
+}
+
+#[cfg(test)]
+mod colour_emoji {
+    use super::*;
+    use sagui_core::geometry::Point;
+
+    mod test_font {
+        include!("../../sagui-core/src/render/text_service/test_font.rs");
+    }
+
+    fn scene(text: &str, size: f64, color: Color) -> RenderList {
+        let mut scene = RenderList::new();
+        scene.push(RenderCommand::DrawText {
+            text: text.into(),
+            origin: Point::new(2., 2.),
+            font_size: size,
+            font: Default::default(),
+            color,
+        });
+        scene
+    }
+
+    fn font() -> Option<FontData> {
+        FontData::from_bytes(test_font::font(true))
+    }
+
+    /// The pixels of one colour, give or take the rounding of blending.
+    fn count(pixels: &[u8], rgb: [u8; 3]) -> usize {
+        let near = |p: &&[u8]| p.iter().zip(rgb).all(|(a, b)| a.abs_diff(b) <= 2);
+        let (pixels, _) = pixels.as_chunks::<4>();
+        pixels.iter().map(|p| &p[..3]).filter(near).count()
+    }
+
+    fn draw(gpu: &mut WgpuRenderer, text: &str, size: f64, color: Color) -> Vec<u8> {
+        gpu.render_and_present(128, 48, 1., Color::WHITE, &scene(text, size, color))
+            .unwrap();
+        gpu.readback().unwrap()
+    }
+
+    #[test]
+    fn an_emoji_is_drawn_in_colour_beside_text() {
+        let Ok(mut gpu) = WgpuRenderer::new_headless(128, 48) else {
+            eprintln!("skipped: no GPU adapter");
+            return;
+        };
+        gpu.text = WgpuTextMeasurer::new(font());
+        let pixels = draw(&mut gpu, "👍🏽❤", 20., Color::BLACK);
+        assert!(count(&pixels, [255, 0, 0]) > 300);
+        assert_eq!(count(&pixels, [0, 0, 255]), 0);
+        // Text presentation has no outline in this font, so one emoji shows.
+        assert!(count(&pixels, [255, 0, 0]) < 700);
+        let faded = draw(&mut gpu, "👍🏽", 20., Color::rgba(0, 0, 0, 51));
+        assert!(count(&faded, [255, 204, 204]) > 300);
+        assert_eq!(count(&faded, [255, 0, 0]), 0);
+        // Past the size of the bitmaps in the atlas they are stretched.
+        let large = draw(&mut gpu, "😀", 400., Color::BLACK);
+        assert!(count(&large, [255, 200, 0]) > 1000);
     }
 }
