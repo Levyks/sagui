@@ -67,6 +67,7 @@ $symbols = [ordered]@{
     'table height by rows' = 'rows_height', 'RowsHeight'
     'table row tones'     = 'tone', 'paint'
     'counting new rows'   = 'scroll', 'count'
+    'counting new rows of a table' = 'arrivals', 'Newest'
     'cutting in the middle' = 'rich_text', 'trim_middle'
     'tooltip when cut'    = 'cut_tip', 'cut_tip'
     'code box marks'      = 'code_marks', 'Marks'
