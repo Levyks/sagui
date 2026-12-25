@@ -657,7 +657,7 @@ mod text_layout_tests;
 #[cfg(test)]
 mod touch_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "a11y"))]
 mod system_tests;
 
 #[cfg(test)]
@@ -687,10 +687,10 @@ mod popup_placement_tests;
 #[cfg(all(test, feature = "a11y"))]
 mod popup_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "a11y"))]
 mod control_fix_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "a11y"))]
 mod read_only_tests;
 #[cfg(test)]
 mod text_model_tests;

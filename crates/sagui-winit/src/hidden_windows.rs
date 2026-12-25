@@ -136,13 +136,18 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
         if app.initialized {
             return;
         }
-        // Without an `App::theme` signal the tree starts on the OS theme,
-        // whatever it held before the first window existed.
+        // Without an `App::theme` signal the tree starts on the OS theme.
         app.tree.set_theme(marked());
         app.resumed(el);
         let main = app.window.as_ref().expect("main window");
         let os = main.theme().expect("Windows reports a theme");
-        assert_eq!(app.tree.theme(), builtin(os), "startup theme");
+        // `set_theme` holds until the system changes the theme, which a light
+        // system does not.
+        let expected = match os {
+            winit::window::Theme::Light => marked(),
+            winit::window::Theme::Dark => builtin(os),
+        };
+        assert_eq!(app.tree.theme(), expected, "startup theme");
         assert_eq!(main.is_visible(), Some(false));
         let id = main.id();
         app.window_event(el, id, WindowEvent::RedrawRequested);
@@ -301,12 +306,19 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
             assert_eq!(app.tree.language_tag(), Some("pt-BR"));
             assert_eq!(app.secondary_windows[0].tree.language_tag(), Some("pt-BR"));
         }
+        // From a light system, whatever this machine is set to.
+        app.window_event(
+            el,
+            main,
+            WindowEvent::ThemeChanged(winit::window::Theme::Light),
+        );
         app.tree.set_theme(Theme::sagui().dark());
         app.request_reactive_redraws();
         app.window_event(el, child, WindowEvent::RedrawRequested);
         assert_eq!(app.secondary_windows[0].tree.theme(), Theme::sagui().dark());
         // An OS change reaches every window, whichever one reports it.
-        for os in [winit::window::Theme::Light, winit::window::Theme::Dark] {
+        use winit::window::Theme::{Dark, Light};
+        for os in [Dark, Light, Dark] {
             app.window_event(el, child, WindowEvent::ThemeChanged(os));
             assert_eq!(app.tree.theme(), builtin(os));
             assert_eq!(app.secondary_windows[0].tree.theme(), builtin(os));

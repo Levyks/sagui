@@ -7,14 +7,16 @@ use sagui_core::style::{Alignment, Theme};
 use sagui_core::tree::{ViewExt, WindowCommand};
 use sagui_widgets::{
     DockExt, GridCellExt, GridLength, MenuItem, SimpleDate, border, button, card, checkbox,
-    color_picker, context_menu, custom_paint, date_picker, dock_panel, drop_down_button, expander,
-    grid, group_box, hseparator, hsplitter, hstack, image_view, label, list, menu_bar,
-    multi_line_text_box, nav_factory_item, nav_item, navigation_view, numeric_up_down,
-    password_box, progress_bar, progress_ring, radio_button, scroll_viewer, segmented, select,
-    slider, split_button, tab_control, tab_factory_item, tab_item, text_box, toast_host, toasts,
-    toggle_button, toggle_switch, tool_bar, tooltip, uniform_grid, vseparator, vstack,
-    window_drag_area, wrap_panel,
+    context_menu, custom_paint, dock_panel, drop_down_button, expander, grid, group_box,
+    hseparator, hsplitter, hstack, image_view, label, list, menu_bar, multi_line_text_box,
+    nav_factory_item, nav_item, navigation_view, numeric_up_down, password_box, progress_bar,
+    progress_ring, radio_button, scroll_viewer, segmented, select, slider, split_button,
+    tab_control, tab_factory_item, tab_item, text_box, toast_host, toasts, toggle_button,
+    toggle_switch, tool_bar, tooltip, uniform_grid, vseparator, vstack, window_drag_area,
+    wrap_panel,
 };
+#[cfg(feature = "a11y")]
+use sagui_widgets::{color_picker, date_picker};
 
 #[test]
 fn chained_memo_and_custom_paint_refresh_from_the_same_write() {
@@ -1351,6 +1353,7 @@ fn numeric_up_down_steps_clamps_and_handles_keys() {
     assert_eq!(val.get(), 0.0);
 }
 
+#[cfg(feature = "a11y")]
 #[test]
 fn date_picker_opens_calendar_and_selects_date() {
     let date = RwSignal::new(SimpleDate::new(2026, 12, 1));
@@ -1378,6 +1381,7 @@ fn date_picker_opens_calendar_and_selects_date() {
     assert_eq!(date.get(), SimpleDate::new(2026, 12, 17));
 }
 
+#[cfg(feature = "a11y")]
 #[cfg(feature = "locale-pt-br")]
 #[test]
 fn brazilian_portuguese_localizes_controls_and_accessibility_values() {
@@ -1476,6 +1480,7 @@ fn brazilian_portuguese_localizes_controls_and_accessibility_values() {
     }
 }
 
+#[cfg(feature = "a11y")]
 #[cfg(all(feature = "locale-en", feature = "locale-pt-br"))]
 #[test]
 fn live_locale_updates_open_menus_and_preserves_focus_and_edits() {
@@ -1662,6 +1667,7 @@ fn live_locale_binding_is_inherited_by_existing_and_new_child_trees() {
     assert_eq!(existing_child.language_tag(), Some("en-US"));
 }
 
+#[cfg(feature = "a11y")]
 #[test]
 fn custom_localization_validates_and_aligns_calendar_days() {
     use sagui_core::localization::{DateOrder, LocaleFormats, MissingMessage, Weekday};
@@ -1736,6 +1742,7 @@ fn custom_localization_validates_and_aligns_calendar_days() {
     assert!(!app.has_open_popups());
 }
 
+#[cfg(feature = "a11y")]
 #[test]
 fn color_picker_opens_popup_and_selects_preset_color() {
     let color = RwSignal::new(Color::rgb(37, 99, 235));
