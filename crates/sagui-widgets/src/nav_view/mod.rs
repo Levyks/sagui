@@ -3,6 +3,7 @@
 mod geometry;
 mod paint;
 mod parts;
+mod routes;
 #[cfg(feature = "a11y")]
 mod semantics;
 #[cfg(all(test, feature = "a11y"))]
@@ -11,6 +12,7 @@ mod tests;
 use crate::badge::BadgeTone;
 use geometry::{NavLook, Spot};
 use parts::{Backdrop, Section, Shade, Tip};
+pub use routes::{nav_route, nav_routes};
 
 use crate::chrome;
 use crate::label::{IntoTextSource, TextSource};
@@ -55,6 +57,8 @@ pub struct NavItem {
     section: Option<Rc<Section>>,
     enabled: ReactiveProp<bool>,
     builder: std::rc::Rc<NavBuilder>,
+    /// Set by [`nav_route`].
+    route: Option<routes::Target>,
 }
 
 impl Clone for NavItem {
@@ -68,6 +72,7 @@ impl Clone for NavItem {
             section: self.section.clone(),
             enabled: self.enabled.clone(),
             builder: self.builder.clone(),
+            route: self.route.clone(),
         }
     }
 }
@@ -111,6 +116,7 @@ pub fn nav_factory_item(
         section: None,
         enabled: true.into_reactive(),
         builder: std::rc::Rc::new(builder),
+        route: None,
     }
 }
 
@@ -235,8 +241,8 @@ enum Choice {
     Pages(Binding<usize>),
     /// Somebody else keeps it, and shows the content.
     Outside {
-        selected: Box<dyn Fn() -> Option<usize>>,
-        choose: Box<dyn Fn(usize)>,
+        selected: Box<Selected>,
+        choose: Box<Choose>,
     },
 }
 
@@ -257,16 +263,18 @@ pub fn navigation_view(
     NavigationView::new(Choice::Pages(selected.bind()), items.into_reactive())
 }
 
+/// Which destination is marked, of the items and then the footer items.
+type Selected = dyn Fn(&[NavItem]) -> Option<usize>;
+type Choose = dyn Fn(&NavItem);
+
 /// A pane beside `content`, which stays whatever is chosen. `selected` is read
 /// like a memo and may be nothing; an index past the last item is nothing too.
-/// `choose` is called for each choice, also of the selected item. Indices count
-/// the items, then the footer items; their pages are never built.
-// For the router.
-#[allow(dead_code)]
+/// `choose` is called for each choice, also of the selected item. Both see the
+/// items followed by the footer items; their pages are never built.
 pub(crate) fn navigation_shell<V: View + 'static>(
     items: impl IntoReactive<Vec<NavItem>>,
-    selected: impl Fn() -> Option<usize> + 'static,
-    choose: impl Fn(usize) + 'static,
+    selected: impl Fn(&[NavItem]) -> Option<usize> + 'static,
+    choose: impl Fn(&NavItem) + 'static,
     content: V,
 ) -> NavigationView {
     let content = Cell::new(Some(content));
@@ -594,7 +602,7 @@ impl NavigationViewWidget {
                     cx.request_layout();
                 }
             }
-            Choice::Outside { choose, .. } => choose(i),
+            Choice::Outside { choose, .. } => choose(&self.items[i]),
         }
         self.set_open(cx, false);
     }
@@ -861,7 +869,9 @@ impl Widget for NavigationViewWidget {
                     Some(clamped)
                 }
                 Choice::Pages(_) => None,
-                Choice::Outside { selected, .. } => selected().filter(|&at| at < self.items.len()),
+                Choice::Outside { selected, .. } => {
+                    selected(&self.items).filter(|&at| at < self.items.len())
+                }
             };
             if next_selected != self.cached_selected {
                 self.open = false;

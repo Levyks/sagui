@@ -29,8 +29,8 @@ fn a_shell_shows_one_view_and_may_select_nothing() {
         let items = vec![nav_item("Meters", label("")), nav_item("Lines", label(""))];
         navigation_shell(
             items,
-            move || chosen.get(),
-            move |at| asked.update(|asked| asked.push(at)),
+            move |_| chosen.get(),
+            move |item| asked.update(|asked| asked.push(item.title.eval())),
             label("The content"),
         )
         .footer_items(vec![nav_item("Settings", label(""))])
@@ -54,7 +54,11 @@ fn a_shell_shows_one_view_and_may_select_nothing() {
     press(&mut tree, Key::Enter);
     press(&mut tree, Key::End);
     press(&mut tree, Key::Enter);
-    assert_eq!(asked.get_untracked(), [0, 2], "footer items count after");
+    assert_eq!(
+        asked.get_untracked(),
+        ["Meters", "Settings"],
+        "footer items count after"
+    );
     assert!(selected(&tree).is_empty(), "only the owner selects");
 
     chosen.set(Some(1));
@@ -65,7 +69,7 @@ fn a_shell_shows_one_view_and_may_select_nothing() {
     tree.set_focus(Some(root));
     frame(&mut tree);
     press(&mut tree, Key::Enter);
-    assert_eq!(asked.get_untracked(), [0, 2, 1]);
+    assert_eq!(asked.get_untracked(), ["Meters", "Settings", "Lines"]);
     assert!(content(&tree));
 
     chosen.set(Some(9));
