@@ -15,7 +15,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 144/151 tasks. 0.4.1: 16/16, 0.5.0: 128/135 |
+| Progress | 144/152 tasks. 0.4.1: 16/16, 0.5.0: 128/136 |
 | Next action | M29 to M32, then E04, E07, E08 |
 | Last verified task | N06 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
@@ -402,6 +402,7 @@ table(orders, |o| o.id)
 - [ ] **M31** The documentation site (the author wants it in 0.5.0; built in another session on `wip/w-site`) replaces the web catalog, updated to the final state of everything else. Publishing it needs the author's yes.
 - [ ] **M32** The best experience on touch screens (the author: "all of it, I want it to be the best possible experience", 2026-12-24; built in the Android session, in pieces): selecting text by touch with handles and a Cut, Copy, Paste bar, the user's font size; a page stack tied to Back, a bottom bar and a side pane that becomes one; sheets that dialogs and dropdowns use on small screens, pull to refresh, swipe actions; vibration, stretch at the end of a scroll, pinch to zoom; links, sharing, files and photos, permissions, notifications. In core and widgets for every touch screen, and not linked where unused. iOS is not part of 0.5.0 (the author, 2026-12-24).
 - [x] **M33** Emoji in colour: Direct2D, and the software renderer and wgpu with bitmap and COLR fonts, joined sequences, text symbols unchanged (found while running on Linux, 2026-12-24).
+- [ ] **M34** What a desktop application needs of the system (the author: "Yes, all six", 2026-12-25): notifications on Windows and Linux, sharing through Windows, opening a file in its application and showing it in its folder, choosing a folder without stopping the window, the window's size and place remembered, and one running copy. On one identity, `App::app_id`. macOS compiled only.
 
 ### Verification and release
 
