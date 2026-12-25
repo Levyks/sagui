@@ -410,7 +410,9 @@ impl WindowRenderer {
                         // Older or newly allocated buffers must receive all pixels.
                         let parts = dirty.filter(|_| buffer.age() == 1).map(|damage| {
                             let parts = damage.snapped(scale);
-                            let px = |v: f64, most: u32| (v * scale).round().clamp(0.0, most as f64) as u32;
+                            let px = |v: f64, most: u32| {
+                                (v * scale).round().clamp(0.0, most as f64) as u32
+                            };
                             let mut out = Vec::with_capacity(parts.rects().len());
                             for r in parts.rects() {
                                 let (x, y) = (px(r.x0, width), px(r.y0, height));

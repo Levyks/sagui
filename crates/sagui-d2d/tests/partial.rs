@@ -75,7 +75,12 @@ fn nothing_outside_the_damage_is_cleared() {
     let before = kept.pixels_bgra();
     // Only the damage is cleared, whatever the list holds.
     let empty = RenderList::new();
-    draw(&mut kept, &empty, 1., Some(Rect::new(0., 0., 10., 10.).into()));
+    draw(
+        &mut kept,
+        &empty,
+        1.,
+        Some(Rect::new(0., 0., 10., 10.).into()),
+    );
     let after = kept.pixels_bgra();
     assert_eq!(after[..4], [255, 255, 255, 255]);
     let last = before.len() - 200 * 4 * 20;

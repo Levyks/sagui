@@ -45,7 +45,7 @@ use crate::id::{NodeId, SignalId};
 use crate::localization::Localization;
 use crate::platform::{Clipboard, MemoryClipboard, UiDispatcher};
 use crate::reactive::{self, IntoReactive, ReactiveProp, ReactiveScope, ReadSignal, RwSignal};
-use crate::render::{Damage, ApproximateTextMeasurer, PaintCx, RenderList, TextMeasurer};
+use crate::render::{ApproximateTextMeasurer, Damage, PaintCx, RenderList, TextMeasurer};
 use crate::style::{Theme, ThemeMode, ThemeSource};
 use crate::timer::Timers;
 use bitflags::bitflags;
@@ -2844,7 +2844,11 @@ impl UiTree {
     /// around it: something scrolled away needs no frames.
     fn is_in_view(&self, id: NodeId) -> bool {
         let shown = !self.window_hidden.1.get_untracked();
-        let Some(node) = self.nodes.get(id).filter(|node| shown && node.props.cached_visible) else {
+        let Some(node) = self
+            .nodes
+            .get(id)
+            .filter(|node| shown && node.props.cached_visible)
+        else {
             return false;
         };
         let mut area = node

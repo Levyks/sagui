@@ -49,10 +49,8 @@ impl Damage {
         let mut new = rect;
         loop {
             let near = self.rects().iter().position(|&old| {
-                let overlap = new.x0 < old.x1
-                    && new.x1 > old.x0
-                    && new.y0 < old.y1
-                    && new.y1 > old.y0;
+                let overlap =
+                    new.x0 < old.x1 && new.x1 > old.x0 && new.y0 < old.y1 && new.y1 > old.y0;
                 overlap || waste(old, new) <= (old.area() + new.area()) * 0.25
             });
             if let Some(i) = near {
@@ -182,7 +180,10 @@ mod tests {
                 all.push(rect);
                 let parts = damage.rects();
                 for r in &all {
-                    assert!(parts.iter().any(|p| p.union(*r) == *p), "{r:?} in {parts:?}");
+                    assert!(
+                        parts.iter().any(|p| p.union(*r) == *p),
+                        "{r:?} in {parts:?}"
+                    );
                 }
                 for (i, a) in parts.iter().enumerate() {
                     for b in &parts[i + 1..] {

@@ -6,8 +6,8 @@
 
 use sagui_core::color::{Brush, Color, GradientStop, StrokeLineCap, StrokeLineJoin};
 use sagui_core::geometry::{Point, Rect, Size};
-use sagui_core::render::{Damage, 
-    FillRule, PathGeometry, PathOp, RenderCommand, RenderList, Renderer, TextMeasurer,
+use sagui_core::render::{
+    Damage, FillRule, PathGeometry, PathOp, RenderCommand, RenderList, Renderer, TextMeasurer,
 };
 use sagui_core::style::{FontFamily, FontSpec, FontWeight};
 use std::borrow::Cow;

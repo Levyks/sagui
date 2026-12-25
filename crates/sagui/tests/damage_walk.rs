@@ -4,6 +4,7 @@
 //! not report shows up too.
 #![cfg(any(
     feature = "sw",
+    feature = "wgpu",
     all(windows, any(feature = "gdi", feature = "d2d-offscreen"))
 ))]
 
@@ -64,6 +65,17 @@ impl Surface for sagui::d2d::D2dRenderer {
     }
 }
 
+// It draws every frame whole, so this finds changes the tree asks no frame for.
+#[cfg(feature = "wgpu")]
+impl Surface for sagui::wgpu::WgpuRenderer {
+    fn measurer(&self) -> Box<dyn TextMeasurer> {
+        Box::new(self.text_measurer())
+    }
+    fn pixels(&self) -> Vec<u8> {
+        self.readback().unwrap()
+    }
+}
+
 /// What the walk may change from outside the pointer and the keyboard.
 #[derive(Clone, Copy)]
 struct Model {
@@ -92,9 +104,8 @@ fn page(model: Model) -> impl View {
         .gap(8),
         show(
             move || model.banner.get(),
-            info_bar("A banner that moves what is under it").on_close(move || {
-                model.banner.set(false)
-            }),
+            info_bar("A banner that moves what is under it")
+                .on_close(move || { model.banner.set(false) }),
         ),
         row![
             text_input(name).label("Name").width(150.0),
@@ -113,12 +124,18 @@ fn page(model: Model) -> impl View {
         ]
         .gap(8),
         segmented([0_u32, 1], tab).format_label(|n| format!("Tab {n}")),
-        expander("Details, italic below", model.open, col![
-            label(move || name.get()).italic().font_size(28.0),
-            button("Inside"),
-        ]),
+        expander(
+            "Details, italic below",
+            model.open,
+            col![
+                label(move || name.get()).italic().font_size(28.0),
+                button("Inside"),
+            ]
+        ),
         scroll_viewer(col![
-            shadow_decorator(button("Shadow")).blur(12.0).offset(8.0, 6.0),
+            shadow_decorator(button("Shadow"))
+                .blur(12.0)
+                .offset(8.0, 6.0),
             list(rows, |&n| n)
                 .format_label(|n| format!("Row {n} jf"))
                 .height(120.0),
@@ -349,6 +366,16 @@ fn direct2d() {
     for (seed, scale) in SEEDS {
         walk("direct2d", seed, scale, |w, h| {
             sagui::d2d::D2dRenderer::offscreen(w, h, None).unwrap()
+        });
+    }
+}
+
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu() {
+    for (seed, scale) in SEEDS {
+        walk("wgpu", seed, scale, |w, h| {
+            sagui::wgpu::WgpuRenderer::new_headless(w, h).unwrap()
         });
     }
 }

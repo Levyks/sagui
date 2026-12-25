@@ -4,7 +4,7 @@ use crate::{css, text};
 use sagui_core::color::{Brush, Color, GradientStop, StrokeLineCap, StrokeLineJoin};
 use sagui_core::geometry::{Rect, RoundedRect};
 use sagui_core::render::{
-    FillRule, ImageData, PathGeometry, PathOp, Damage, RenderCommand, RenderList, Renderer,
+    Damage, FillRule, ImageData, PathGeometry, PathOp, RenderCommand, RenderList, Renderer,
 };
 use sagui_core::style::FontSpec;
 use std::cell::{Cell, RefCell};
