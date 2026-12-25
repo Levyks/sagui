@@ -16,13 +16,16 @@ mod keyboard;
 mod layout;
 mod menu;
 mod model;
+mod opening;
 mod picks;
 mod reorder;
+mod rows_height;
 mod search;
 #[cfg(feature = "a11y")]
 mod semantics;
 mod state;
 pub(crate) mod tip;
+mod tone;
 
 pub use column::Column;
 pub use edit::CellEditor;
@@ -30,13 +33,14 @@ pub use state::{TableSelection, TableState, table_state};
 
 use crate::engine::{Engine, Grouping, IntoSource, Keyed, Row, SelectedKeys, Selection};
 use crate::scroll::{ScrollHandle, ScrollLink};
-use crate::{CheckState, MenuItem};
+use crate::{BadgeTone, CheckState, MenuItem};
 use column::{Data, Kind, Spec};
 use grid::{Core, Inner, Plugin, Slots, TableWidget, Words};
 use sagui_core::{
     geometry::{Point, Rect},
     id::NodeId,
     reactive::{Bind, Binding, IntoReactive, signal},
+    style::TextStyle,
     tree::{UiTree, View, ViewExt},
 };
 use std::{cell::Cell, collections::HashSet, hash::Hash, rc::Rc};
@@ -49,6 +53,7 @@ type Predicate<T> = Rc<dyn Fn(&T) -> bool>;
 type MakeSearch<T, K> =
     Box<dyn FnOnce(Engine<T, K>, Vec<column::MarkedText<T>>, Marks) -> Box<dyn Plugin>>;
 type Marks = Rc<Cell<column::Marks>>;
+type MakeTone<T, K> = Box<dyn FnOnce(Engine<T, K>) -> tone::Paint>;
 
 /// A keyed table of any item type. See [`table`].
 pub struct Table<T: 'static, K: 'static> {
@@ -80,6 +85,13 @@ pub struct Table<T: 'static, K: 'static> {
     copy_headers: bool,
     scroll: Option<ScrollHandle>,
     slots: Slots,
+    /// Function pointers and closures, so that only their methods link them.
+    open: Option<fn() -> Box<dyn Plugin>>,
+    max_rows: Option<(usize, fn(usize) -> Box<dyn Plugin>)>,
+    tone: Option<MakeTone<T, K>>,
+    frameless: bool,
+    header_style: Option<TextStyle>,
+    cell_padding: Option<f64>,
 }
 
 /// A table of the items of a signal, a memo or a [`remote`](crate::remote)
@@ -151,6 +163,12 @@ pub fn table<T: 'static, K: Clone + Eq + Hash + 'static>(
         copy_headers: false,
         scroll: None,
         slots: Slots::default(),
+        open: None,
+        max_rows: None,
+        tone: None,
+        frameless: false,
+        header_style: None,
+        cell_padding: None,
     }
 }
 
@@ -290,6 +308,119 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Table<T, K> {
         self
     }
 
+    /// One click or tap on a row runs [`on_activate`](Self::on_activate), and
+    /// rows that open something show a hand cursor. A double click then
+    /// activates once, not twice.
+    ///
+    /// The click still selects the row. These do not activate: a press on a
+    /// button, link, check box or field inside a row (it does only that, and
+    /// does not select either), Ctrl or Shift clicks, a drag, a press that moved,
+    /// the check and chevron columns, and disabled rows. Without `on_activate`
+    /// this does nothing.
+    ///
+    /// ```
+    /// use sagui_widgets::{Column, table};
+    /// # use sagui_core::reactive::signal;
+    /// let names = signal(vec!["Ada".to_owned()]);
+    /// table(names, |name| name.clone())
+    ///     .columns([Column::text("Name", |name: &String| name)])
+    ///     .on_activate(|name| println!("open {name}"))
+    ///     .activate_on_click();
+    /// ```
+    pub fn activate_on_click(mut self) -> Self {
+        self.open = Some(opening::plugin);
+        self
+    }
+
+    /// As tall as its rows, up to `rows` of them, instead of a height of its
+    /// own. More rows scroll. The header, footer and sideways scroll bar are on
+    /// top of that, a group header counts as a row, and an empty table is tall
+    /// enough for what it says. A height the table is given, or a lower limit of
+    /// its parent, still wins.
+    ///
+    /// ```
+    /// use sagui_widgets::{Column, table};
+    /// # use sagui_core::reactive::signal;
+    /// let names = signal(vec!["Ada".to_owned()]);
+    /// table(names, |name| name.clone())
+    ///     .columns([Column::text("Name", |name: &String| name)])
+    ///     .max_rows(8);
+    /// ```
+    pub fn max_rows(mut self, rows: usize) -> Self {
+        self.max_rows = Some((rows.max(1), rows_height::plugin));
+        self
+    }
+
+    /// Without its border, background and rounded corners, for a table inside
+    /// a card. Keyboard focus still shows.
+    ///
+    /// ```
+    /// use sagui_widgets::{Column, table};
+    /// # use sagui_core::reactive::signal;
+    /// let names = signal(vec!["Ada".to_owned()]);
+    /// table(names, |name| name.clone())
+    ///     .columns([Column::text("Name", |name: &String| name)])
+    ///     .frameless();
+    /// ```
+    pub fn frameless(mut self) -> Self {
+        self.frameless = true;
+        self
+    }
+
+    /// Tints single rows. `None` leaves a row as it is. The tint is see-through,
+    /// so selection and hover stay visible under it. Signals the function reads
+    /// are followed. Colour is not enough on its own: say the same in a cell.
+    ///
+    /// ```
+    /// use sagui_widgets::{BadgeTone, Column, table};
+    /// # use sagui_core::reactive::signal;
+    /// let used = signal(vec![40_u32, 100]);
+    /// table(used, |n| *n)
+    ///     .columns([Column::number("Used", |n: &u32| *n)])
+    ///     .row_tone(|n| (*n >= 100).then_some(BadgeTone::Warning));
+    /// ```
+    pub fn row_tone(mut self, tone: impl Fn(&T) -> Option<BadgeTone> + 'static) -> Self {
+        self.tone = Some(Box::new(move |engine| tone::paint(engine, tone)));
+        self
+    }
+
+    /// The text of the column titles of this table. Default: the theme's label
+    /// size in semibold.
+    ///
+    /// ```
+    /// use sagui_core::style::{FontWeight, TextStyle};
+    /// use sagui_widgets::{Column, table};
+    /// # use sagui_core::reactive::signal;
+    /// let names = signal(vec!["Ada".to_owned()]);
+    /// table(names, |name| name.clone())
+    ///     .columns([Column::text("Name", |name: &String| name)])
+    ///     .header_style(TextStyle {
+    ///         size: 11.0,
+    ///         line_height: 14.0,
+    ///         weight: FontWeight::Bold,
+    ///     });
+    /// ```
+    pub fn header_style(mut self, style: TextStyle) -> Self {
+        self.header_style = Some(style);
+        self
+    }
+
+    /// The space left and right inside each cell of this table. Default: the
+    /// theme's row padding. The height of a row is [`row_height`](Self::row_height).
+    ///
+    /// ```
+    /// use sagui_widgets::{Column, table};
+    /// # use sagui_core::reactive::signal;
+    /// let names = signal(vec!["Ada".to_owned()]);
+    /// table(names, |name| name.clone())
+    ///     .columns([Column::text("Name", |name: &String| name)])
+    ///     .cell_padding(6.0);
+    /// ```
+    pub fn cell_padding(mut self, padding: impl Into<f64>) -> Self {
+        self.cell_padding = Some(padding.into().max(0.));
+        self
+    }
+
     /// The context menu of a row: right click, the menu key or Shift+F10. The
     /// row is selected first, so the menu can act on the selection.
     pub fn row_menu(mut self, menu: impl Fn(&T) -> Vec<MenuItem> + 'static) -> Self {
@@ -397,6 +528,12 @@ struct Parts {
     slots: Slots,
     marks: Marks,
     search: Option<Box<dyn Plugin>>,
+    open: Option<fn() -> Box<dyn Plugin>>,
+    max_rows: Option<(usize, fn(usize) -> Box<dyn Plugin>)>,
+    tone: Option<tone::Paint>,
+    frameless: bool,
+    header_style: Option<TextStyle>,
+    cell_padding: Option<f64>,
 }
 
 /// Number and date marks of the app's language, before anything reads a cell.
@@ -482,6 +619,11 @@ fn assemble(
         strip: Rect::ZERO,
         marks,
         footer: Rect::ZERO,
+        opens: parts.open.is_some() && model.has_activate(),
+        border: if parts.frameless { 0. } else { 1. },
+        header_style: parts.header_style,
+        cell_padding: parts.cell_padding,
+        tone: parts.tone,
     };
     core.saved = sagui_core::reactive::untracked(|| state.saved.with(|s| s.0.clone()));
     grid::apply_sort(&mut core, &mut *model);
@@ -502,8 +644,15 @@ fn assemble(
     if let Some(configure) = parts.configurable {
         plugins.push(configure(columns));
     }
+    // Before reordering, which keeps some presses to itself.
+    if let Some(open) = parts.open.filter(|_| core.opens) {
+        plugins.push(open());
+    }
     if let Some(reorder) = reorder {
         plugins.push(reorder(tree));
+    }
+    if let Some((rows, plugin)) = parts.max_rows {
+        plugins.push(plugin(rows));
     }
     plugins.push(Box::new(tip::Tip::new(move || waker.update(|n| *n += 1))));
 
@@ -591,6 +740,12 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
                 row_height: self.row_height,
                 slots: self.slots,
                 marks: marks.clone(),
+                open: self.open,
+                max_rows: self.max_rows,
+                tone: self.tone.map(|make| make(engine.clone())),
+                frameless: self.frameless,
+                header_style: self.header_style,
+                cell_padding: self.cell_padding,
             };
             let cells = model::Typed {
                 engine: engine.clone(),

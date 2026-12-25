@@ -1,7 +1,7 @@
 //! The header row: titles, sort marks, the select-all box, resizing and the
 //! click that sorts.
 use super::column::Kind;
-use super::grid::{Core, Fitted, Hover, Inner, SEMIBOLD};
+use super::grid::{Core, Fitted, Hover, Inner};
 use crate::CheckState;
 use crate::engine::Sort;
 use sagui_core::{
@@ -230,12 +230,9 @@ fn title(
     let color = if sorted.is_some() { c.text } else { c.muted };
     cx.draw_text_styled(
         text.clone(),
-        Point::new(
-            x,
-            middle - f64::from(theme.typography.label.line_height) * 0.5,
-        ),
+        Point::new(x, middle - look.heading_line * 0.5),
         look.heading,
-        SEMIBOLD,
+        look.heading_face(),
         color,
     );
     if let Some((order, descending)) = sorted {
@@ -331,9 +328,9 @@ pub(crate) fn paint(table: &Inner, cx: &mut PaintCx<'_>, state: NodeFlags) {
     });
     cx.fill_rect(
         Rect::new(
-            core.bounds.x0 + 1.,
+            core.bounds.x0 + core.border,
             core.header.y1 - 1.,
-            core.bounds.x1 - 1.,
+            core.bounds.x1 - core.border,
             core.header.y1,
         ),
         c.hairline,

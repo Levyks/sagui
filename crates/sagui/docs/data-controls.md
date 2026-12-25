@@ -113,6 +113,29 @@ fn orders(rows: Signal<Vec<Order>>, open: Signal<Option<u64>>) -> impl View {
 
 **Keys.** Arrows, Home, End and Page Up and Down move; Shift extends and Ctrl moves without selecting. Space toggles, Ctrl+A selects all, Escape clears a multiple selection, Ctrl+C copies. Left and Right scroll, or open and close a detail or group. Up from the first row reaches the header: Enter sorts, Shift+Left and Right resize, Ctrl+Left and Right reorder, the menu key opens the column menu.
 
+**Rows that open something.** `.on_activate` runs on a double click or Enter. Add `.activate_on_click()` to run it on one click or tap, with a hand cursor over the rows. The click also selects the row. A press on a button, link, check box or field inside a row does only that. A drag, a Ctrl or Shift click, the check and chevron columns and disabled rows do not activate, and a double click activates once.
+
+**On a page.** `.max_rows(n)` makes the table as tall as its rows, up to `n` of them, and then it scrolls. The header, footer and sideways scroll bar are on top of that, a group header counts as a row, and an empty table is tall enough for what it says. `.frameless()` removes the border, background and corners, for a table inside a card. A wheel turn over a table that cannot scroll that way moves the page around it.
+
+**Looks of one table.** `.header_style(TextStyle { .. })` sets the text of the column titles and `.cell_padding(px)` the space left and right inside cells, without a theme change. `.row_tone(|item| ..)` tints single rows with a `BadgeTone`; selection and hover stay visible. Say the same in a cell too, since colour is not enough on its own.
+
+```rust
+use sagui::prelude::*;
+
+fn consumers(rows: Signal<Vec<(u32, u32)>>, open: Signal<Option<u32>>) -> impl View {
+    table(rows, |c| c.0)
+        .columns([
+            Column::number("Consumer", |c: &(u32, u32)| c.0),
+            Column::number("Used", |c: &(u32, u32)| c.1),
+        ])
+        .on_activate(move |id| open.set(Some(id)))
+        .activate_on_click()
+        .row_tone(|c| (c.1 >= 100).then_some(BadgeTone::Warning))
+        .max_rows(8)
+        .frameless()
+}
+```
+
 Coming from 0.4: `.column_text`, `.column`, `.column_view`, `.cell_view`, `.column_width` and `.sort_by` on the table are now `Column` values passed to `.columns`.
 
 ## Select

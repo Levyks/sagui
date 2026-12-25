@@ -216,6 +216,9 @@ pub(crate) fn action(widget: &mut TableWidget, cx: &mut Cx<'_>, key: &str, actio
                     // As in a list: a screen reader has no Ctrl, so a multiple
                     // selection is ticked one by one.
                     table.model.choose(row, table.model.multiple(), false);
+                    if table.core.opens {
+                        table.model.activate(row);
+                    }
                 }
             }
         }

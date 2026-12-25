@@ -580,6 +580,7 @@ impl UiTree {
 
 pub(super) struct Interaction<'a> {
     pub(super) pointer_rested: bool,
+    pub(super) pressed: Option<NodeId>,
     pub(super) finger: bool,
     pub(super) fling: bool,
     pub(super) pan_start: bool,
@@ -659,6 +660,7 @@ impl UiTree {
             overlays: &self.overlays,
             raised: &self.raised,
             pointer_rested: self.pointer_rested,
+            pressed: self.pressed,
             finger: self.finger.touching,
             fling: self.finger.fling,
             pan_start: self.finger.pan_start,
@@ -1636,6 +1638,7 @@ impl UiTree {
                 overlays: &self.overlays,
                 raised: &self.raised,
                 pointer_rested: self.pointer_rested,
+                pressed: self.pressed,
                 finger: self.finger.touching,
                 fling: self.finger.fling,
                 pan_start: self.finger.pan_start,
