@@ -190,6 +190,9 @@ impl NavigationView {
     /// destinations in a bar along the bottom instead, as phones do. With more than
     /// five, the last place opens the pane with all of them. Use it with
     /// [`PaneDisplayMode::Auto`], or `LeftMinimal` for a bar at any width.
+    ///
+    /// Above the bar a page has the whole width and height, so that it scrolls up to
+    /// the bar. Give its content padding of its own.
     pub fn bottom_bar(mut self) -> Self {
         self.bottom_bar = true;
         self
@@ -373,19 +376,28 @@ impl NavigationViewWidget {
         }
     }
 
+    /// Room beside the page. On a phone the page goes from edge to edge, or what scrolls
+    /// would be cut off before it reaches the bar.
+    fn inset(&self) -> f64 {
+        match self.room {
+            Room::Bar => 0.0,
+            _ => self.look.inset,
+        }
+    }
+
     /// Room above the page, which the pane button takes when there is no pane.
     fn above_page(&self) -> f64 {
         match self.room {
             Room::Narrow => self.look.margin * 2.0 + self.look.row,
-            _ => self.look.inset,
+            _ => self.inset(),
         }
     }
 
     /// Room under the page, which the bar takes.
     fn below_page(&self) -> f64 {
         match self.room {
-            Room::Bar => self.look.bar + self.look.inset,
-            _ => self.look.inset,
+            Room::Bar => self.look.bar,
+            _ => self.inset(),
         }
     }
 
@@ -861,10 +873,11 @@ impl Widget for NavigationViewWidget {
             self.jump = true;
         }
         let pane_w = self.reserved();
-        let above = self.above_page() + self.below_page() - look.inset;
+        let inset = self.inset();
+        let around = self.above_page() + self.below_page();
         let content_max = Size::new(
-            (constraints.max.width - pane_w - look.inset * 2.0).max(0.0),
-            (constraints.max.height - above - look.inset).max(0.0),
+            (constraints.max.width - pane_w - inset * 2.0).max(0.0),
+            (constraints.max.height - around).max(0.0),
         );
         let mut content_sz = Size::ZERO;
         if let Some(&child) = children.get(self.cached_selected) {
@@ -875,12 +888,12 @@ impl Widget for NavigationViewWidget {
         let w = if constraints.max.width.is_finite() {
             constraints.max.width
         } else {
-            pane_w + content_sz.width + look.inset * 2.0
+            pane_w + content_sz.width + inset * 2.0
         };
         let h = if constraints.max.height.is_finite() {
             constraints.max.height
         } else {
-            (content_sz.height + above + look.inset).max(min_h)
+            (content_sz.height + around).max(min_h)
         };
         Size::new(w, h)
     }
@@ -900,7 +913,7 @@ impl Widget for NavigationViewWidget {
         }
         // The page is laid out once, at its final width, and slides with a pane
         // that is beside it.
-        let inset = self.look.inset;
+        let inset = self.inset();
         let reserved = self.reserved();
         let width = (bounds.width() - reserved - inset * 2.0).max(0.0);
         let beside = if self.room == Room::Wide {

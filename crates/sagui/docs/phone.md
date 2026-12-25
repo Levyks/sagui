@@ -54,6 +54,8 @@ fn app() -> impl View {
 
 With more than five destinations the last place opens a pane with all of them.
 
+Above the bar a page goes from edge to edge, so that what scrolls runs up to the bar and not to a margin before it. Put padding on the content, inside the `scroll_viewer`: `scroll_viewer(col![..].padding(16))`.
+
 ## Lists
 
 ```rust

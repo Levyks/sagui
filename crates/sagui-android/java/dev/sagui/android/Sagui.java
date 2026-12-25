@@ -54,10 +54,10 @@ final class Sagui {
         return paint;
     }
 
-    static void attach(SaguiView shown, boolean dark, boolean reducedMotion, float textScale) {
+    static void attach(SaguiView shown, boolean dark, boolean reducedMotion, float textScale, int hold) {
         view = new WeakReference<>(shown);
         Services.attach(shown.getContext());
-        int format = start(shown, dark, reducedMotion, textScale);
+        int format = start(shown, dark, reducedMotion, textScale, hold);
         if (format != FORMAT) {
             throw new IllegalStateException("The Rust and Java halves of sagui-android are of "
                     + "different versions (" + format + " and " + FORMAT + "). Rebuild both.");
@@ -69,7 +69,9 @@ final class Sagui {
         return view.get() == shown;
     }
 
-    static native int start(SaguiView view, boolean dark, boolean reducedMotion, float textScale);
+    /** {@code hold} is how long a long press takes, in milliseconds. */
+    static native int start(
+            SaguiView view, boolean dark, boolean reducedMotion, float textScale, int hold);
 
     /** The commands of a frame, to be read before the next native call. */
     static native ByteBuffer frame(long nanos, int width, int height, float scale);
@@ -81,7 +83,7 @@ final class Sagui {
     /** What continues behind the bars. */
     static native int edgeColor();
 
-    static native void setLook(boolean dark, float textScale);
+    static native void setLook(boolean dark, float textScale, int hold);
 
     /** Where to show the magnifier, x and y as floats in the upper and lower half. */
     static native long magnified();

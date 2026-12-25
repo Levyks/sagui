@@ -234,6 +234,12 @@ impl Host {
         self.tree.set_text_scale(text_scale);
     }
 
+    /// Milliseconds a finger rests for a long press, from the system's settings.
+    pub fn set_hold_time(&mut self, ms: i32) {
+        let ms = ms.max(1).unsigned_abs();
+        self.tree.set_hold_time(Duration::from_millis(ms.into()));
+    }
+
     /// Where the text is that a finger hides while it moves an end of the selection.
     pub fn magnified(&self) -> Point {
         self.tree.magnified().unwrap_or(Point::ORIGIN)
@@ -574,6 +580,20 @@ mod tests {
 
     fn vibrates(state: State) -> u64 {
         state.0 >> State::HAPTIC_AT & 7
+    }
+
+    #[test]
+    fn a_long_press_takes_as_long_as_the_system_says() {
+        for (hold, early, late) in [(300, 290, 320), (1000, 700, 1020)] {
+            let text = signal(String::from("one two three"));
+            sagui_widgets::use_text_tools();
+            let mut host = host(move || vstack((text_box(text).width(300.0),)));
+            host.set_hold_time(hold);
+            host.touch(TouchPhase::Started, 0, Point::new(47.0, 16.0), ms(0));
+            host.state(ms(0));
+            assert_eq!(vibrates(host.state(ms(early))), 0);
+            assert_eq!(vibrates(host.state(ms(late))), 1);
+        }
     }
 
     #[test]

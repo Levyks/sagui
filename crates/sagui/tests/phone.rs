@@ -411,3 +411,19 @@ fn one_dialog_can_choose_for_itself() {
     wait(&mut ui, 400);
     assert!(ui.by_role(Role::Dialog).bounds().y1 < 600.0);
 }
+
+#[test]
+fn a_page_over_the_bar_goes_from_edge_to_edge() {
+    let page = NodeRef::new();
+    let content = scroll_viewer(label("Tall").height(2000.0)).bind_ref(page.clone());
+    let ui = phone(
+        navigation_view(signal(0), vec![nav_item("Home", content)])
+            .display_mode(PaneDisplayMode::Auto)
+            .bottom_bar(),
+    );
+    let area = ui.bounds_of(page.id().unwrap());
+    let mut ui = ui;
+    let bar = ui.by_role(Role::Link).name("Home").bounds();
+    assert_eq!((area.x0, area.y0, area.x1), (0.0, 0.0, 360.0));
+    assert_eq!(area.y1, bar.y0);
+}
