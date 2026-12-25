@@ -626,14 +626,18 @@ fn fields(style: bool) -> impl View {
     if style {
         (one, two, three) = (one.style(pink), two.style(pink), three.style(pink));
     }
-    vstack((one, two, three))
+    let mut four = password_box(signal(String::from("c")));
+    if style {
+        four = four.style(pink);
+    }
+    vstack((one, two, three, four))
 }
 
 #[test]
-fn a_style_changes_the_three_text_fields_and_only_them() {
+fn a_style_changes_the_four_text_fields_and_only_them() {
     let ui = mount(Theme::sagui(), || vstack((fields(true), fields(false))));
     let pink = fills(&ui).iter().filter(|c| **c == PINK).count();
-    assert_eq!(pink, 3);
+    assert_eq!(pink, 4);
 }
 
 #[test]

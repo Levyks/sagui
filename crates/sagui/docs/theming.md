@@ -120,7 +120,7 @@ toggle_switch("Wi-Fi", wifi).style(|style, theme, _state, on| ToggleStyle {
 | `progress_bar` | `ProgressStyle` | `track`, `fill`, `radius` |
 | `badge`, `count_pill` | `BadgeStyle` | `background`, `foreground`, `border`, `radius` |
 | `tab_control`, with `.strip_style` | `TabsStyle` | `indicator`, `text`, `selected_text`, `selected_fill`, `hover`, `radius` |
-| `text_box`, `multi_line_text_box`, `numeric_up_down` | `InputStyle` | `background`, `border`, `radius` |
+| `text_box`, `password_box`, `multi_line_text_box`, `numeric_up_down` | `InputStyle` | `background`, `border`, `radius` |
 
 - A check box also tells the closure its `CheckState`, which may be `Mixed`, and
   a switch or radio button whether it is on. A radio group calls it for each
@@ -131,6 +131,8 @@ toggle_switch("Wi-Fi", wifi).style(|style, theme, _state, on| ToggleStyle {
 - On a tab control `.style` picks underline, card or pill, so its colours are
   `.strip_style`.
 - A field with a wrong value keeps the line that says so.
+- Select, date, time, colour and code fields have no `.style`: `theme.input`
+  changes them together with the other fields.
 - A style changes paint only. Sizes that take room are tokens, below.
 - Later releases may add fields: write a style from the given one, with `..`.
 
