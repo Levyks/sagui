@@ -18,6 +18,7 @@ mod win32 {
     };
     use sagui_core::style::{FontFamily, FontSpec, FontWeight};
     use std::cell::RefCell;
+    use std::hash::{Hash, Hasher};
     use windows::Foundation::Numerics::Vector2 as D2D_POINT_2F;
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Direct2D::Common::{
@@ -146,9 +147,9 @@ mod win32 {
         }
     }
 
-    /// What an emoji bitmap was made from: the sequence, the font family, size
-    /// and weight, the scale and the colour a sequence without colour takes.
-    type EmojiKey = (String, String, u32, FontWeight, u32, [u8; 3]);
+    /// What an emoji bitmap was made from: the sequence, then the family, size,
+    /// weight, scale and the colour a sequence without colour takes.
+    type EmojiKey = (Vec<u16>, u64);
 
     /// One emoji drawn once, as Direct2D takes half a millisecond for each
     /// colour glyph, every time.
@@ -373,7 +374,7 @@ mod win32 {
         language_tag: String,
         formats: FxHashMap<FormatKey, IDWriteTextFormat>,
         /// Belong to the target, so they go when it does.
-        emoji: FxHashMap<EmojiKey, EmojiBitmap>,
+        emoji: Vec<(EmojiKey, EmojiBitmap)>,
         width: u32,
         height: u32,
         dpi_scale: f64,
@@ -418,7 +419,7 @@ mod win32 {
                 default_family: family.unwrap_or_else(|| "Segoe UI".to_owned()),
                 language_tag: language_tag.to_owned(),
                 formats: FxHashMap::default(),
-                emoji: FxHashMap::default(),
+                emoji: Vec::new(),
                 width: width.max(1),
                 height: height.max(1),
                 dpi_scale: 1.0,
@@ -575,16 +576,13 @@ mod win32 {
                         &mut count,
                     )?;
                     let units = &wide[range.start as usize..][..range.len as usize];
-                    let key = (
-                        String::from_utf16_lossy(units),
-                        family.to_owned(),
-                        size.to_bits(),
-                        weight,
-                        scale.to_bits(),
-                        [color.r, color.g, color.b],
-                    );
-                    let drawn = match self.emoji.get(&key) {
-                        Some(drawn) => drawn.clone(),
+                    let mut hasher = rustc_hash::FxHasher::default();
+                    (family, size.to_bits(), weight, scale.to_bits()).hash(&mut hasher);
+                    (color.r, color.g, color.b).hash(&mut hasher);
+                    let key = (units.to_vec(), hasher.finish());
+                    // A screen holds few different emoji, so a list will do.
+                    let drawn = match self.emoji.iter().find(|(made, _)| *made == key) {
+                        Some((_, drawn)) => drawn.clone(),
                         None => {
                             let own =
                                 self.dwrite
@@ -595,7 +593,7 @@ mod win32 {
                             if self.emoji.len() >= 256 {
                                 self.emoji.clear();
                             }
-                            self.emoji.insert(key, drawn.clone());
+                            self.emoji.push((key, drawn.clone()));
                             drawn
                         }
                     };
