@@ -65,9 +65,9 @@ for the first time adds its code once. Then each further page adds:
 | a form of five fields with its own struct | 22 KiB | 10 KiB |
 | a table of an item type used before | 10 KiB | 5 KiB |
 | a table of a new item type | 73 KiB | 30 KiB |
-| a list of a new item type | 42 KiB | 22 KiB |
-| a tree of a new item type | 39 KiB | 21 KiB |
-| a select of a new item type | 51 KiB | 27 KiB |
+| a list of a new item type | 30 KiB | 15 KiB |
+| a tree of a new item type | 38 KiB | 21 KiB |
+| a select of a new item type | 36 KiB | 18 KiB |
 
 Growth is linear in the number of pages. Measure it for your toolchain with
 `python benchmarks/growth.py --profiles stock abort`.
