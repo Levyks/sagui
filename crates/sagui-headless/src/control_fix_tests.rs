@@ -446,7 +446,8 @@ fn stepping_from_a_maximum_off_the_grid_returns_to_the_grid() {
     let one = signal(9.0);
     let two = signal((3.0, 9.0));
     let count = signal(9);
-    let views: [(TestHarness, Role, Box<dyn Fn() -> f64>); 3] = [
+    type Read = Box<dyn Fn() -> f64>;
+    let views: [(TestHarness, Role, Read); 3] = [
         (
             TestHarness::new(vstack((slider(one, 0.0, 10.0).step(3.0),))),
             Role::Slider,

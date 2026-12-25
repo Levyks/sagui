@@ -310,18 +310,19 @@ fn fraction(value: f64, min: f64, max: f64) -> f64 {
     }
 }
 
-/// Where one arrow key press or assistive step from `value` leads: the next
-/// value up or down on the grid of `step` from `min`. The result may lie past
-/// the ends, where the slider stops it.
+/// Where one arrow key press or assistive step from `value` leads. The result
+/// may lie past the ends, where the slider stops it. The maximum may lie between
+/// two steps of the grid from `min`: the way down from it goes back to the grid.
 fn stepped(value: f64, up: bool, step: f64, min: f64, max: f64) -> f64 {
-    let way = if up { 1.0 } else { -1.0 };
-    if step <= 0.0 {
-        return value + way * (max - min) * 0.05;
+    let by = if step > 0.0 { step } else { (max - min) * 0.05 };
+    if up {
+        value + by
+    } else if step > 0.0 && value == max {
+        let at = (max - min) / step;
+        min + ((at - 1e-9 * at.abs().max(1.0)).ceil() - 1.0) * step
+    } else {
+        value - by
     }
-    // Where on the grid, seen in the direction of travel.
-    let at = way * (value - min) / step;
-    let next = (at + 1e-9 * at.abs().max(1.0)).floor() + 1.0;
-    min + way * next * step
 }
 
 // ---------------------------------------------------------------------------
