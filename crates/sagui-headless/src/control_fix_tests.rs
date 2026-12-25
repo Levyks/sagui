@@ -67,7 +67,11 @@ fn a_typed_bound_of_an_f32_range_applies_while_typing() {
 fn integers_are_stored_exactly_or_refused() {
     let value = signal(0i64);
     let mut ui = field(numeric_up_down(value).grouping(false));
-    for typed in ["9007199254740993", "-9223372036854775808", "9223372036854775807"] {
+    for typed in [
+        "9007199254740993",
+        "-9223372036854775808",
+        "9223372036854775807",
+    ] {
         retype(&mut ui, typed);
         enter(&mut ui);
         assert_eq!(value.get().to_string(), typed);
@@ -75,7 +79,11 @@ fn integers_are_stored_exactly_or_refused() {
     retype(&mut ui, "9223372036854775808");
     enter(&mut ui);
     assert_eq!(value.get(), i64::MAX, "not a prefix of what was refused");
-    assert!(shown(&ui).contains("9223372036854775808|"), "{}", shown(&ui));
+    assert!(
+        shown(&ui).contains("9223372036854775808|"),
+        "{}",
+        shown(&ui)
+    );
 
     let value = signal(7u8);
     let mut ui = field(numeric_up_down(value));
@@ -120,7 +128,11 @@ fn lossy(kind: &str, stored: RwSignal<i32>) -> Binding<i32> {
 
 #[test]
 fn a_lossy_model_leaves_typing_alone_and_shows_what_it_kept_after_enter_or_blur() {
-    for (kind, typed, kept) in [("rounds", "123", 125), ("clamps", "999", 100), ("refuses", "25", 2)] {
+    for (kind, typed, kept) in [
+        ("rounds", "123", 125),
+        ("clamps", "999", 100),
+        ("refuses", "25", 2),
+    ] {
         for blur in [false, true] {
             let stored = signal(0);
             let mut ui = TestHarness::new(vstack((
@@ -129,7 +141,11 @@ fn a_lossy_model_leaves_typing_alone_and_shows_what_it_kept_after_enter_or_blur(
             )));
             ui.press_key(Key::Tab, NONE);
             retype(&mut ui, typed);
-            assert!(shown(&ui).starts_with(typed), "{kind} typing: {}", shown(&ui));
+            assert!(
+                shown(&ui).starts_with(typed),
+                "{kind} typing: {}",
+                shown(&ui)
+            );
             if blur {
                 ui.press_key(Key::Tab, NONE);
                 ui.pump_frame();
@@ -137,7 +153,11 @@ fn a_lossy_model_leaves_typing_alone_and_shows_what_it_kept_after_enter_or_blur(
                 enter(&mut ui);
             }
             assert_eq!(stored.get(), kept, "{kind}");
-            assert!(shown(&ui).starts_with(&format!("{kept}|")), "{kind}: {}", shown(&ui));
+            assert!(
+                shown(&ui).starts_with(&format!("{kept}|")),
+                "{kind}: {}",
+                shown(&ui)
+            );
         }
     }
 }
@@ -150,7 +170,9 @@ struct Order {
 #[test]
 fn a_projected_field_is_read_back_at_once() {
     let order = signal(Order::default());
-    let mut ui = field(numeric_up_down(order.slice(|o| &o.quantity, |o| &mut o.quantity)));
+    let mut ui = field(numeric_up_down(
+        order.slice(|o| &o.quantity, |o| &mut o.quantity),
+    ));
     retype(&mut ui, "123");
     assert_eq!(shown(&ui), "123");
     enter(&mut ui);
@@ -225,9 +247,45 @@ fn reset_drops_a_half_typed_time() {
     for validated in [false, true] {
         let plain = signal(None::<SimpleTime>);
         let checked = ValidatedSignal::new(None::<SimpleTime>, |_| Ok::<(), String>(()));
-        let input = if validated { time_input(&checked) } else { time_input(plain) };
+        let input = if validated {
+            time_input(&checked)
+        } else {
+            time_input(plain)
+        };
         let (ui, state) = reject_then_reset("12", input);
         assert!(state.is_valid());
         assert!(shown(&ui).starts_with("--|--"), "{}", shown(&ui));
     }
+}
+
+#[test]
+fn a_lossy_colour_model_leaves_the_hex_being_typed() {
+    use sagui_core::color::Color;
+    let stored = signal(Color::rgb(0, 0, 0));
+    let coarse = Binding::new(
+        move || stored.get(),
+        move |c: Color| stored.set(Color::rgb(c.r & 0xF0, c.g & 0xF0, c.b & 0xF0)),
+    );
+    let mut ui =
+        TestHarness::new(vstack((sagui_widgets::color_picker(coarse),))).with_size(600.0, 600.0);
+    ui.press_key(Key::Tab, NONE);
+    ui.press_key(Key::Enter, NONE);
+    ui.pump_frame();
+    let hex = |ui: &mut TestHarness| {
+        ui.input("Hex color")
+            .resolve()
+            .node
+            .value()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    ui.input("Hex color").click();
+    ui.press_key(Key::Char('a'), CTRL);
+    for c in "#2563EB".chars() {
+        ui.type_text(&c.to_string());
+        ui.pump_frame();
+    }
+    assert_eq!(hex(&mut ui), "#2563EB");
+    enter(&mut ui);
+    assert_eq!(hex(&mut ui), "#2060E0");
 }
