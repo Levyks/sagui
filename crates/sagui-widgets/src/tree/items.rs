@@ -10,7 +10,7 @@ use crate::{
     engine::{Engine, Many, Status},
     scroll::RowKey,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::{
     id::NodeId,
     platform::UiDispatcher,
@@ -133,6 +133,11 @@ pub(super) struct Keyed<T: 'static, K: 'static> {
     index: FxHashMap<K, usize>,
     /// The keys before the last walk.
     old: Vec<Option<K>>,
+    /// What each loaded branch of a local tree last answered with, kept after
+    /// its rows are dropped so that they stay selected and checked.
+    answers: FxHashMap<K, Vec<K>>,
+    /// The keys of those answers that have no row now.
+    unloaded: FxHashSet<K>,
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
@@ -145,6 +150,8 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
             keys: Vec::new(),
             index: FxHashMap::default(),
             old: Vec::new(),
+            answers: FxHashMap::default(),
+            unloaded: FxHashSet::default(),
             engine: Rc::new(engine),
             config,
         }
@@ -176,6 +183,13 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
             "duplicate tree key at position {index}"
         );
         let load = loads.get(&key);
+        let ready = matches!(load, Some(Load::Ready(_))) && !self.engine.is_remote();
+        // A branch the source now fills itself has no answer to remember.
+        if !self.answers.is_empty()
+            && !((self.config.lazy)(item) && (self.config.children)(item).is_empty())
+        {
+            self.answers.remove(&key);
+        }
         let children = match load {
             Some(Load::Ready(children)) => children.as_slice(),
             _ => (self.config.children)(item),
@@ -212,6 +226,49 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Keyed<T, K> {
         if model.close(index) {
             self.keys.push(None);
         }
+        if ready && let Some(key) = self.keys[index].clone() {
+            let mut answer = Vec::new();
+            let mut at = index + 1;
+            while at < model.entries[index].end {
+                let Some(key) = &self.keys[at] else {
+                    at += 1;
+                    continue;
+                };
+                answer.push(key.clone());
+                // A branch loaded further down answers for itself.
+                at = match loads.get(key) {
+                    Some(Load::Ready(_)) => model.entries[at].end,
+                    _ => at + 1,
+                };
+            }
+            self.answers.insert(key, answer);
+        }
+    }
+
+    /// Forgets the answers of branches that left, and notes what of the others
+    /// has no row.
+    fn note_unloaded(&mut self) {
+        self.unloaded.clear();
+        let mut branches: Vec<&K> = self
+            .answers
+            .keys()
+            .filter(|&key| self.index.contains_key(key))
+            .collect();
+        while let Some(branch) = branches.pop() {
+            for key in self.answers.get(branch).into_iter().flatten() {
+                if !self.index.contains_key(key) && self.unloaded.insert(key.clone()) {
+                    branches.push(key);
+                }
+            }
+        }
+        let (index, unloaded) = (&self.index, &self.unloaded);
+        self.answers
+            .retain(|key, _| index.contains_key(key) || unloaded.contains(key));
+    }
+
+    /// Whether `key` has a row, or had one that a load can bring back.
+    fn present(&self, key: &K) -> bool {
+        self.index.contains_key(key) || self.unloaded.contains(key)
     }
 }
 
@@ -263,6 +320,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
                 }
             })
         });
+        self.note_unloaded();
     }
     fn moved(&self, old: usize) -> Option<usize> {
         self.index.get(self.old.get(old)?.as_ref()?).copied()
@@ -386,16 +444,15 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
         if self.engine.is_remote() {
             return;
         }
-        let index = &self.index;
         let mut gone = false;
         read(self.selected, &mut |s| {
-            gone = s.as_ref().is_some_and(|key| !index.contains_key(key));
+            gone = s.as_ref().is_some_and(|key| !self.present(key));
         });
         if gone {
             write(self.selected, &mut |s| *s = None);
         }
         if let Some(multi) = &self.multi {
-            multi.retain(&|key| index.contains_key(key));
+            multi.retain(&|key| self.present(key));
         }
     }
     fn select(&mut self, i: usize, toggle: bool, range: Option<&[usize]>) {
@@ -445,16 +502,22 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
         };
         let mut stale = false;
         read(checks, &mut |set| {
-            stale = set.states.len() != self.index.len()
+            // Rows that are not loaded keep the mark they had.
+            let kept = self
+                .unloaded
+                .iter()
+                .filter(|&key| set.states.contains_key(key))
+                .count();
+            stale = set.states.len() != self.index.len() + kept
                 || states().any(|(key, mark)| set.states.get(key) != Some(&mark))
-                || prune && set.rules.keys().any(|key| !self.index.contains_key(key));
+                || prune && set.rules.keys().any(|key| !self.present(key));
         });
         if stale {
             write(checks, &mut |set| {
                 if prune {
-                    set.rules.retain(|key, _| self.index.contains_key(key));
+                    set.rules.retain(|key, _| self.present(key));
                 }
-                set.states.clear();
+                set.states.retain(|key, _| self.unloaded.contains(key));
                 set.states.reserve(self.index.len());
                 set.states
                     .extend(states().map(|(key, mark)| (key.clone(), mark)));
@@ -479,6 +542,22 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> TreeItems for Keyed<T, K> {
                         c.rules.remove(key);
                     }
                     Some(None) | None => {}
+                }
+                // A box that rules all under it rules the rows not loaded too.
+                if rule.is_some()
+                    && let Some(mark) = mark
+                    && self.config.behavior == super::CheckBehavior::Cascade
+                {
+                    let mut branches = vec![key];
+                    while let Some(branch) = branches.pop() {
+                        for key in self.answers.get(branch).into_iter().flatten() {
+                            if self.unloaded.contains(key) {
+                                c.rules.remove(key);
+                                c.states.insert(key.clone(), mark);
+                                branches.push(key);
+                            }
+                        }
+                    }
                 }
                 if let Some(mark) = mark {
                     // Most items have a mark already, and keeping it spares
