@@ -1,6 +1,5 @@
 //! Notifications, and showing a file in the file manager, over the session bus.
 
-use super::Window;
 use crate::dbus::{
     self, ERROR, Message, RETURN, SIGNAL, connect, daemon, greet, put_array, put_string, put_u32,
     read_message,
@@ -264,7 +263,6 @@ pub(super) fn state() -> PermissionState {
 }
 
 pub(super) fn notify(
-    _: &Window,
     dispatcher: &UiDispatcher,
     notification: Notification,
 ) -> Result<(), SystemError> {

@@ -6,12 +6,16 @@ use sagui_core::platform::UiDispatcher;
 use sagui_core::system::{self, SystemError, SystemHost};
 #[cfg(any(windows, x11))]
 use sagui_core::system::{Notification, Permission, PermissionState};
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
+#[cfg(any(feature = "dialogs", x11))]
+use std::cell::RefCell;
 use std::path::Path;
 #[cfg(feature = "dialogs")]
 use std::path::PathBuf;
 use std::rc::Rc;
+#[cfg(any(feature = "dialogs", x11))]
 use std::sync::{Arc, Weak};
+#[cfg(any(feature = "dialogs", x11))]
 use winit::window::Window as WinitWindow;
 
 #[cfg(x11)]
@@ -51,22 +55,13 @@ struct Files {
 type Folder = fn(system::Reply<Option<PathBuf>>, UiDispatcher) -> Result<(), SystemError>;
 type ByPath = fn(&Path) -> Result<(), SystemError>;
 #[cfg(windows)]
-type Sharer = fn(&Window, &UiDispatcher, system::Share) -> Result<(), SystemError>;
+type Sharer = fn(&UiDispatcher, system::Share) -> Result<(), SystemError>;
 
 #[cfg(any(windows, x11))]
 struct Notices {
     state: fn() -> PermissionState,
-    notify: fn(&Window, &UiDispatcher, Notification) -> Result<(), SystemError>,
+    notify: fn(&UiDispatcher, Notification) -> Result<(), SystemError>,
     cancel: fn(u32) -> Result<(), SystemError>,
-}
-
-/// What a service needs of the focused window.
-#[cfg(any(windows, x11))]
-struct Window {
-    #[cfg(windows)]
-    title: String,
-    #[cfg(windows)]
-    hwnd: Option<isize>,
 }
 
 thread_local! {
@@ -80,15 +75,18 @@ thread_local! {
     static SHARE: Cell<Option<Sharer>> = const { Cell::new(None) };
     #[cfg(any(windows, x11))]
     static NOTICES: Cell<Option<&'static Notices>> = const { Cell::new(None) };
-    /// The window that dialogs belong to and that a tap brings forward. Weak, so
-    /// that it can still close.
+    /// The window that dialogs belong to, and on Linux the one a tap brings
+    /// forward. Weak, so that it can still close.
+    #[cfg(any(feature = "dialogs", x11))]
     static PARENT: RefCell<Weak<WinitWindow>> = const { RefCell::new(Weak::new()) };
 }
 
+#[cfg(any(feature = "dialogs", x11))]
 pub(crate) fn set_parent(window: &Arc<WinitWindow>) {
     PARENT.set(Arc::downgrade(window));
 }
 
+#[cfg(any(feature = "dialogs", x11))]
 fn parent_window() -> Option<Arc<WinitWindow>> {
     PARENT.with_borrow(Weak::upgrade)
 }
@@ -98,30 +96,12 @@ pub(crate) fn parent() -> Option<Arc<WinitWindow>> {
     parent_window()
 }
 
-#[cfg(any(windows, x11))]
-fn window() -> Window {
-    #[cfg(windows)]
-    let window = parent_window();
-    Window {
-        #[cfg(windows)]
-        title: window
-            .as_ref()
-            .map(|window| window.title())
-            .unwrap_or_default(),
-        #[cfg(windows)]
-        hwnd: window.and_then(|window| {
-            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-            match window.window_handle().ok()?.as_raw() {
-                RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
-                _ => None,
-            }
-        }),
-    }
-}
-
 /// The user clicked a notification: the application comes forward and is told.
 #[cfg(any(windows, x11))]
 fn tapped(id: u32) {
+    #[cfg(windows)]
+    windows::bring_forward();
+    #[cfg(x11)]
     if let Some(window) = parent_window() {
         window.set_visible(true);
         window.set_minimized(false);
@@ -208,7 +188,7 @@ impl SystemHost for Desktop {
     #[cfg(windows)]
     fn share(&self, share: system::Share) -> Result<(), SystemError> {
         let linked = SHARE.get().ok_or(SystemError::Unsupported)?;
-        linked(&window(), &self.dispatcher, share)
+        linked(&self.dispatcher, share)
     }
 
     #[cfg(any(windows, x11))]
@@ -236,7 +216,7 @@ impl SystemHost for Desktop {
 
     #[cfg(any(windows, x11))]
     fn notify(&self, notification: Notification) -> Result<(), SystemError> {
-        (notices_linked()?.notify)(&window(), &self.dispatcher, notification)
+        (notices_linked()?.notify)(&self.dispatcher, notification)
     }
 
     #[cfg(any(windows, x11))]

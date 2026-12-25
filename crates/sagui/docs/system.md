@@ -129,7 +129,7 @@ A notification is handed over on another thread, so `Ok` means it is on its way;
 
 "No" means the call answers `Unsupported`.
 
-- **Sharing on Windows:** the share window belongs to the focused window. Files are written to a folder of the application's in the temporary folder, and removed by a later share after a day.
+- **Sharing on Windows:** call `share` while your window is in front, as it is from a click; otherwise Windows would show nothing and the call answers an error. Files are written to a folder of the application's in the temporary folder, and removed by a later share after a day.
 - **Permissions on a desktop:** nothing is asked. `request_permission(Permission::Notifications, ..)` answers how things stand: `Granted`, `Denied` where Windows has them turned off (known after the first one), or `Unsupported`.
 - **Desktop:** the file dialogs need the `dialogs` feature, which is on by default. A dialog belongs to the window that has the focus, and its filter is named after the patterns, such as `*.png, *.jpg`. The system does not say whether a dialog was cancelled or could not be shown, so both look cancelled. macOS and Linux are only compiled, never tried.
 - **Browser:** most of these only work from a click or a key press. `open_url` says `Ok` also when a popup blocker stopped it. A download cannot be followed, so saving always ends in `Ok`. An old browser does not report a cancelled file field; its callback then gets no files when the next picker opens. Picked files are read into memory before the callback. Chrome on Android shows notifications only from a service worker, so `notify` fails there.

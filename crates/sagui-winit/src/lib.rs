@@ -288,7 +288,7 @@ impl WinitPlatformHost {
 impl PlatformHost for WinitPlatformHost {
     fn run(self, config: AppConfig, build_root: Option<RootBuilder>) {
         if let Some(id) = &config.app_id {
-            identity::name_process(id, config.icon_rgba.as_ref());
+            identity::name_process(id);
         }
         #[cfg(x11)]
         identity::keep_title(&config.title);
@@ -1437,7 +1437,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             self.proxy.clone(),
         );
         window.set_ime_allowed(true);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(any(all(feature = "dialogs", not(target_arch = "wasm32")), x11))]
         system::set_parent(&window);
         #[cfg(windows)]
         {
@@ -1694,7 +1694,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             }
             // A file dialog belongs to the window the user works in. A menu from the
             // tray is gone by the time one opens.
-            #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+            #[cfg(any(all(feature = "dialogs", not(target_arch = "wasm32")), x11))]
             {
                 let secondary = self.secondary_windows.iter().map(|w| &w.window);
                 let mut windows = self.window.iter().chain(secondary);
