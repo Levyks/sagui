@@ -141,6 +141,33 @@ fn visible_part(canvas: &HtmlCanvasElement) -> Option<Rect> {
     Some(Rect::new(x, y, x + number("width")?, y + number("height")?))
 }
 
+/// Whether the browser pastes on this key. Apple's keyboards do it with Command, and
+/// their Ctrl+V stays an ordinary key.
+fn pastes(event: &KeyboardEvent) -> bool {
+    let apple = || {
+        let platform = web_sys::window()
+            .and_then(|window| window.navigator().platform().ok())
+            .unwrap_or_default();
+        platform.starts_with("Mac") || platform.starts_with("iP")
+    };
+    let key = event.key();
+    let v = key.eq_ignore_ascii_case("v")
+        && !event.alt_key()
+        && (event.meta_key() || event.ctrl_key() && !apple());
+    v || key == "Insert" && event.shift_key() && !event.ctrl_key()
+}
+
+/// The size of what shows as if the page were not zoomed.
+fn window_size(window: &web_sys::Window) -> (f64, f64) {
+    let size = || {
+        let view = js_sys::Reflect::get(window, &"visualViewport".into()).ok()?;
+        let number = |name: &str| js_sys::Reflect::get(&view, &name.into()).ok()?.as_f64();
+        let scale = number("scale")?;
+        Some((number("width")? * scale, number("height")? * scale))
+    };
+    size().unwrap_or_default()
+}
+
 fn focused(element: &Element) -> bool {
     element.matches(":focus").unwrap_or(false)
 }
@@ -276,6 +303,11 @@ impl Shared {
 
     fn key(&self, event: &KeyboardEvent) {
         let key = event.key();
+        // The browser's own paste, which brings the system's text without asking the
+        // reader. It fires `paste` on the field.
+        if event.type_() == "keydown" && pastes(event) {
+            return;
+        }
         // The input method or the on-screen keyboard is busy with this one.
         if event.is_composing()
             || event.key_code() == 229
@@ -529,6 +561,20 @@ impl TextAgent {
                 });
             }
             let holder = shared.clone();
+            agent.listen(field, "paste", false, move |event| {
+                let get = |of: &wasm_bindgen::JsValue, name: &str| {
+                    js_sys::Reflect::get(of, &name.into()).unwrap_or_default()
+                };
+                let data = get(&event, "clipboardData");
+                let read = get(&data, "getData").dyn_into::<js_sys::Function>().ok();
+                let text = read.and_then(|read| read.call1(&data, &"text/plain".into()).ok());
+                event.prevent_default();
+                // The application pastes it, with its own rules and undo.
+                crate::web_clipboard::give(text.and_then(|t| t.as_string()).unwrap_or_default());
+                holder.stroke("v", true, false);
+                crate::web_clipboard::drop_given();
+            });
+            let holder = shared.clone();
             agent.listen(field, "beforeinput", false, move |event| {
                 if let Some(event) = event.dyn_ref::<InputEvent>() {
                     holder.before_input(event);
@@ -573,8 +619,16 @@ impl TextAgent {
             && let Ok(view) = view.dyn_into::<web_sys::EventTarget>()
         {
             let holder = shared.clone();
+            let at_start = window_size(&window);
+            let last = Cell::new(at_start);
+            let own = window.clone();
             agent.listen(&view, "resize", false, move |_| {
-                if holder.field().is_some() {
+                // A pinch resizes what shows too, and the reader chose where to
+                // look: only a keyboard, or the window, calls for the caret.
+                let now = window_size(&own);
+                let before = last.replace(now);
+                let moved = (now.0 - before.0).abs() > 2.0 || (now.1 - before.1).abs() > 2.0;
+                if moved && holder.field().is_some() {
                     holder.resized.set(true);
                     (holder.wake)();
                 }

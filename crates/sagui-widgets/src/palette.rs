@@ -163,7 +163,7 @@ impl Shared {
                 let command = &self.commands[i];
                 in_label(i).is_some()
                     || command.group.as_ref().is_some_and(|g| found(g.eval()))
-                    || command.action.keyword_text().is_some_and(&found)
+                    || command.action.keyword_text().is_some_and(found)
             })
             .collect();
         // What the label says comes before what only the group or keywords do.
@@ -597,6 +597,10 @@ impl Widget for SearchBox {
         let y = ((bounds.height() - line) * 0.5).max(0.);
         self.text = bounds - Insets::new(x, y, x, y);
         self.editor.layout(cx, self.text);
+    }
+
+    fn touch_info(&self, _: Rect) -> sagui_core::tree::TouchInfo {
+        sagui_core::tree::TouchInfo::selection(self.editor.selection_ends(self.text))
     }
 
     fn text_input_state(&self) -> Option<TextInputState<'_>> {

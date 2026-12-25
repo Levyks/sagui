@@ -40,6 +40,9 @@ impl UiTree {
             if i == split {
                 self.paint_raised(list, dpi_scale, &theme, &diagnostics);
             }
+            if let Some(sheet) = self.overlays.get(i).and_then(|o| o.sheet()) {
+                (sheet.dim)(self, list, theme.colors.scrim);
+            }
             if preview == Some(node_id) {
                 self.paint_dnd(list, &theme);
             }
@@ -51,6 +54,7 @@ impl UiTree {
         if preview.is_none() {
             self.paint_dnd(list, &theme);
         }
+        self.paint_finger(list, &theme);
         self.needs_paint = deferred_snapshot_write;
         self.frozen_reactive_epoch = None;
         let node_count = self.nodes.len();

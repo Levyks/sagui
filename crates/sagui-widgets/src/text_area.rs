@@ -183,6 +183,7 @@ impl Area {
 /// The builder methods that both boxes have, on a type with an `area` field.
 macro_rules! area_methods {
     () => {
+        /// A hint shown while the box is empty.
         pub fn placeholder(mut self, text: impl crate::label::IntoTextSource) -> Self {
             self.area.placeholder = text.into_text_source();
             self
@@ -250,7 +251,7 @@ macro_rules! area_methods {
 }
 pub(crate) use area_methods;
 
-struct TextAreaWidget {
+pub(crate) struct TextAreaWidget {
     buf: TextBuffer,
     shown: bool,
     placeholder_source: TextSource,
@@ -303,6 +304,44 @@ struct TextAreaWidget {
 }
 
 impl TextAreaWidget {
+    pub(crate) fn finger_event(
+        &mut self,
+        cx: &mut Cx<'_>,
+        event: &Event,
+        bounds: Rect,
+    ) -> Propagation {
+        match *event {
+            Event::LongPress { pos } => {
+                let (idx, _, under) = self.hit(pos, bounds);
+                self.buf.hold(idx, under, false);
+                self.upstream = false;
+                self.goal_x = None;
+                cx.request_paint();
+            }
+            Event::MoveSelection { end, pos } => {
+                let (idx, upstream, _) = self.hit(pos, bounds);
+                self.buf.move_end(end, idx);
+                self.upstream = upstream && self.buf.caret == idx;
+                self.goal_x = None;
+                self.after_move(cx, bounds);
+            }
+            Event::TextTools { area } => self.buf.open_tools(cx, area, self.policy()),
+            _ => return Propagation::Continue,
+        }
+        Propagation::Stop
+    }
+
+    /// The caret at both ends of the selection, `None` for one out of view.
+    pub(crate) fn selection_ends(&self, bounds: Rect) -> [Option<Rect>; 2] {
+        let (start, end) = self.buf.selection_or_caret();
+        [(start, false), (end, end > start)].map(|(idx, upstream)| {
+            let row = self.row_of(idx, upstream);
+            let caret = self.caret_at(self.x_in_row(idx, row), row, bounds);
+            let shown = bounds.inflate(2.0, 0.0).contains(caret.center());
+            shown.then_some(caret)
+        })
+    }
+
     fn font(&self) -> FontSpec {
         if self.code.is_some() {
             FontSpec::new(FontFamily::Monospace, FontWeight::Normal)
@@ -471,8 +510,7 @@ impl TextAreaWidget {
             self.layout.line_first_row[li],
             self.layout.line_first_row[li + 1],
         );
-        for r in r0..r1 {
-            let row = self.layout.rows[r];
+        for (r, row) in self.layout.rows.iter().enumerate().take(r1).skip(r0) {
             if col < row.end || (col == row.end && (upstream || r + 1 == r1)) {
                 return r;
             }
@@ -692,9 +730,13 @@ impl TextAreaWidget {
     }
 
     fn caret_rect(&self, bounds: Rect) -> Rect {
-        let x = self.text_left(bounds) - self.scroll_x + self.caret_x_in_row();
-        let y = bounds.y0 + self.padding.y0 - self.scroll_y
-            + self.caret_row() as f64 * self.line_height;
+        self.caret_at(self.caret_x_in_row(), self.caret_row(), bounds)
+    }
+
+    /// The caret at `x` in visual row `row`.
+    fn caret_at(&self, x: f64, row: usize, bounds: Rect) -> Rect {
+        let x = self.text_left(bounds) - self.scroll_x + x;
+        let y = bounds.y0 + self.padding.y0 - self.scroll_y + row as f64 * self.line_height;
         Rect::new(x, y + 1.0, x + 1.5, y + self.line_height - 2.0)
     }
 
@@ -880,6 +922,11 @@ impl TextAreaWidget {
                 cx.request_paint();
                 Propagation::Stop
             }
+            Event::LongPress { .. } | Event::MoveSelection { .. } | Event::TextTools { .. } => {
+                crate::text_edit::fingers().map_or(Propagation::Continue, |fingers| {
+                    (fingers.on_area)(self, cx, event, bounds)
+                })
+            }
             Event::PointerMove { pos, .. } if self.buf.is_dragging() => {
                 self.drag_to(*pos, bounds);
                 self.goal_x = None;
@@ -896,7 +943,7 @@ impl TextAreaWidget {
                 delta_y,
                 modifiers,
                 ..
-            } => {
+            } if event.scroll_delta(1.0).is_some() => {
                 let (mut dx, mut dy) = (*delta_x, *delta_y);
                 if modifiers.contains(Modifiers::SHIFT) && dx.abs() < 1e-6 {
                     dx = dy;
@@ -1095,6 +1142,13 @@ impl Widget for TextAreaWidget {
             self.stale = true;
         }
         self.rebuild_lines(&|s, f| cx.measure_text_styled(s, font_size, f));
+        if self.grow.is_some() {
+            // One row is as high as an input, with its text where the input has it.
+            let glyphs = cx.measure_text_styled("Ag", font_size, &self.font()).height;
+            let above = ((f64::from(input.height) - glyphs) * 0.5).max(0.0);
+            let below = (f64::from(input.height) - self.line_height - above).max(0.0);
+            self.padding = Insets::new(x, above, x, below);
+        }
         let width = self.width.min(constraints.max.width);
         let height = match self.grow {
             Some((min, max)) => {
@@ -1249,6 +1303,12 @@ impl Widget for TextAreaWidget {
 
     fn text_input_state(&self) -> Option<TextInputState<'_>> {
         (!self.read_only).then(|| self.buf.input_state())
+    }
+
+    fn touch_info(&self, bounds: Rect) -> sagui_core::tree::TouchInfo {
+        let ends = crate::text_edit::fingers().map(|fingers| (fingers.area_ends)(self, bounds));
+        let (x, y) = (self.max_scroll_x(bounds), self.max_scroll_y(bounds));
+        sagui_core::tree::TouchInfo::selection(ends).and_scrolls(bounds, x > 0.5, y > 0.5)
     }
 
     fn text_input_kind(&self) -> TextInputKind {

@@ -7,18 +7,27 @@ pub struct TestBuilder {
     viewport: Size,
     clock: VirtualClock,
     tasks: TaskQueue,
+    system: FakeSystem,
     #[cfg(feature = "pixels")]
     renderer: Option<sagui_sw::SoftwareRenderer>,
 }
 impl TestBuilder {
-    pub(super) fn new(mut tree: UiTree) -> Self {
+    pub(super) fn new(tree: UiTree) -> Self {
+        let tasks = TaskQueue::default();
+        let system = FakeSystem::new(tasks.dispatcher());
+        system.install();
+        Self::sharing(tree, tasks, system)
+    }
+    /// Another window of an application: the same event loop and system.
+    pub(super) fn sharing(mut tree: UiTree, tasks: TaskQueue, system: FakeSystem) -> Self {
+        tree.set_clipboard(crate::clipboard::TestClipboard::default());
         tree.set_redact_secrets(true);
         // Tests see where things end up, unless they ask to watch them move.
         tree.set_reduced_motion(true);
-        let tasks = TaskQueue::default();
         tree.set_dispatcher(tasks.dispatcher());
         Self {
             tasks,
+            system,
             tree,
             viewport: Size::new(400., 300.),
             clock: VirtualClock::new(),
@@ -103,6 +112,7 @@ impl TestBuilder {
             renderer: RecordingRenderer::new(),
             touch: TouchGesture::new(),
             tasks: self.tasks,
+            system: self.system,
             #[cfg(feature = "pixels")]
             pixels: self.renderer,
         };
@@ -127,16 +137,15 @@ impl TestHarness {
             .take_new_window_requests()
             .into_iter()
             .map(|request| {
-                let mut builder = TestBuilder::new(self.tree.new_child_tree())
+                // Child windows post to the opener's queue and ask the same
+                // system, as they share one event loop on a real host.
+                let (tasks, system) = (self.tasks.clone(), self.system.clone());
+                TestBuilder::sharing(self.tree.new_child_tree(), tasks, system)
                     .size(request.size.width, request.size.height)
                     .scale(self.tree.dpi_scale())
                     .theme(self.tree.theme())
-                    .clock(self.clock.clone());
-                // Child windows post to the opener's queue, as they share one
-                // event loop on a real host.
-                builder.tree.set_dispatcher(self.tasks.dispatcher());
-                builder.tasks = self.tasks.clone();
-                builder.mount(|| RootFactory(request.builder))
+                    .clock(self.clock.clone())
+                    .mount(|| RootFactory(request.builder))
             })
             .collect()
     }

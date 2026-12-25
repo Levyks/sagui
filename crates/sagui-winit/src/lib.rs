@@ -1,39 +1,108 @@
 //! Cross-platform desktop and WebAssembly platform host for `sagui` via `winit`.
 // A build without a renderer for its target, such as `canvas` alone on a desktop,
 // still compiles, so that tests run there. Most of the host is then never reached.
-#![cfg_attr(
-    not(any(
-        feature = "sw",
-        all(feature = "gdi", windows),
-        all(feature = "d2d", windows),
-        feature = "wgpu",
-        all(feature = "canvas", target_arch = "wasm32"),
-    )),
-    allow(unused, unreachable_code)
-)]
+#![cfg_attr(not(has_renderer), allow(unused, unreachable_code))]
+
+#[cfg(not(any(
+    feature = "native",
+    feature = "sw",
+    feature = "gdi",
+    feature = "d2d",
+    feature = "canvas",
+    feature = "wgpu",
+    // `sagui-webview` alone, which leaves the choice to the application.
+    feature = "for-webview",
+)))]
+compile_error!(
+    "sagui's windows need a renderer: enable the `native` feature, on by default, for the best \
+     ones of the target, or name one of `sw`, `gdi`, `d2d`, `canvas` and `wgpu`"
+);
 
 pub mod backend;
-#[cfg(all(feature = "sw", target_arch = "wasm32"))]
+/// The renderers to try for an app which named `backend`.
+///
+/// Only that one, except where `WGPU_BACKEND` asks `wgpu` for OpenGL alone on
+/// Windows, which is not built: `wgpu` says so and the other renderers follow.
+#[cfg(all(windows, has_wgpu))]
+fn chosen_chain(backend: RenderBackend, wgpu_backend: Option<&str>) -> Vec<RenderBackend> {
+    let mut chain = vec![backend];
+    if backend == RenderBackend::Wgpu
+        && wgpu_backend.is_some_and(|asked| {
+            ["gl", "gles", "opengl"]
+                .iter()
+                .any(|gl| asked.trim().eq_ignore_ascii_case(gl))
+        })
+    {
+        let others = RenderBackend::fallback_chain();
+        chain.extend(others.into_iter().filter(|&other| other != backend));
+    }
+    chain
+}
+
+#[cfg(not(all(windows, has_wgpu)))]
+fn chosen_chain(backend: RenderBackend, _: Option<&str>) -> Vec<RenderBackend> {
+    vec![backend]
+}
+
+#[cfg(test)]
+mod chain_tests;
+/// The renderer crates of this build, each from its own feature or from `native`.
+mod renderers {
+    #[cfg(all(has_canvas, feature = "canvas"))]
+    pub(crate) use sagui_canvas as canvas;
+    #[cfg(all(has_d2d, feature = "d2d"))]
+    pub(crate) use sagui_d2d as d2d;
+    #[cfg(all(has_gdi, feature = "gdi"))]
+    pub(crate) use sagui_gdi as gdi;
+    #[cfg(all(has_canvas, not(feature = "canvas")))]
+    pub(crate) use sagui_native::canvas;
+    #[cfg(all(has_d2d, not(feature = "d2d")))]
+    pub(crate) use sagui_native::d2d;
+    #[cfg(all(has_gdi, not(feature = "gdi")))]
+    pub(crate) use sagui_native::gdi;
+    #[cfg(all(has_sw, not(feature = "sw")))]
+    pub(crate) use sagui_native::sw;
+    #[cfg(feature = "sw")]
+    pub(crate) use sagui_sw as sw;
+}
+#[cfg(all(has_sw, target_arch = "wasm32"))]
 mod canvas;
 #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
 pub mod dialogs;
 mod files;
-#[cfg(all(test, windows, feature = "sw"))]
+#[cfg(all(test, windows, has_sw))]
 mod hidden_windows;
 mod input;
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub use input::set_files_on;
+#[cfg(all(x11, feature = "gtk-loop"))]
+#[doc(hidden)]
+pub mod gtk_loop;
 #[cfg(any(target_arch = "wasm32", test))]
 mod mirror;
 mod motion;
 #[cfg(target_arch = "wasm32")]
 mod page_share;
+#[cfg(x11)]
+mod portal;
+mod recovery;
 mod secondary;
+#[cfg(not(target_arch = "wasm32"))]
+mod system;
 #[cfg(target_arch = "wasm32")]
 mod text_agent;
 mod today;
 #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
 pub mod tray;
+#[cfg(target_arch = "wasm32")]
+mod web_clipboard;
+#[cfg(target_arch = "wasm32")]
+mod web_system;
 #[cfg(windows)]
 mod win32;
+#[cfg(x11)]
+mod x11;
 
 pub use backend::RenderBackend;
 
@@ -50,6 +119,7 @@ use win32::{
     install_win32_ctrl_c_handler,
 };
 
+use recovery::Slot;
 use sagui_core::color::Color;
 use sagui_core::event::{ClickTracker, Event, Key, Modifiers, MouseButton};
 use sagui_core::geometry::{Point, Rect, Size};
@@ -106,6 +176,55 @@ impl From<accesskit_winit::Event> for TrayUserEvent {
     }
 }
 
+// What `sagui::system` calls before a service, so that only the code of the
+// services an application calls is linked into it. A program that uses
+// `sagui_core::system` without `sagui` calls these itself.
+
+thread_local! {
+    /// What the services need, until the first of them is called. Never dropped if none
+    /// is, which saves every other application the code to do so when a thread ends.
+    static SYSTEM: std::cell::Cell<Option<std::mem::ManuallyDrop<UiDispatcher>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Makes the services answer at all, and `open_url` work. The others here do it too.
+#[doc(hidden)]
+pub fn link_system() {
+    if let Some(dispatcher) = SYSTEM.take().map(std::mem::ManuallyDrop::into_inner) {
+        #[cfg(not(target_arch = "wasm32"))]
+        system::install(dispatcher);
+        #[cfg(target_arch = "wasm32")]
+        web_system::install(dispatcher);
+    }
+}
+
+/// Makes `pick_files` and `save_file` work.
+#[doc(hidden)]
+pub fn link_files() {
+    link_system();
+    #[cfg(not(target_arch = "wasm32"))]
+    system::link_files();
+    #[cfg(target_arch = "wasm32")]
+    web_system::link_files();
+}
+
+/// Makes `share` work, where there is a share sheet: in a browser.
+#[doc(hidden)]
+pub fn link_share() {
+    link_system();
+    #[cfg(target_arch = "wasm32")]
+    web_system::link_share();
+}
+
+/// Makes notifications and their permission work, where there are any: in a
+/// browser.
+#[doc(hidden)]
+pub fn link_notifications() {
+    link_system();
+    #[cfg(target_arch = "wasm32")]
+    web_system::link_notifications();
+}
+
 /// `PlatformHost` backed by `winit` (Windows, macOS, Linux X11/Wayland, and WebAssembly).
 #[derive(Debug, Clone, Copy)]
 pub struct WinitPlatformHost {
@@ -134,14 +253,14 @@ impl PlatformHost for WinitPlatformHost {
     fn run(self, config: AppConfig, build_root: Option<RootBuilder>) {
         let backend_chain = match self.backend {
             // Explicit selection is strict: exactly this backend, no fallback.
-            Some(backend) => vec![backend],
+            Some(backend) => chosen_chain(backend, std::env::var("WGPU_BACKEND").ok().as_deref()),
             None => {
                 let chain = RenderBackend::fallback_chain();
                 assert!(
                     !chain.is_empty(),
-                    "sagui has no renderer for this target in this build: enable one of the \
-                     features sw, gdi, d2d or wgpu (gdi and d2d are for Windows, canvas is \
-                     for the browser only)"
+                    "sagui has no renderer for this target in this build: enable the `native` \
+                     feature, which picks the best ones (`canvas` alone draws in the browser \
+                     only, `gdi` and `d2d` on Windows only)"
                 );
                 chain
             }
@@ -160,10 +279,13 @@ impl PlatformHost for WinitPlatformHost {
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut handler = WinitAppHandler::new(config, build_root, backend_chain, proxy);
 
+        // An error here is the display going away, a compositor or a server
+        // that stopped: nothing is left to draw on, and it is no bug to panic
+        // about. The application's code after `run` still gets to run.
         #[cfg(not(target_arch = "wasm32"))]
-        event_loop
-            .run_app(&mut handler)
-            .unwrap_or_else(|error| panic!("run winit event loop: {error}"));
+        if let Err(error) = event_loop.run_app(&mut handler) {
+            eprintln!("sagui: the window system ended the application: {error}");
+        }
 
         #[cfg(target_arch = "wasm32")]
         {
@@ -211,6 +333,9 @@ pub(crate) struct WinitAppHandler {
     #[cfg_attr(not(windows), allow(dead_code))]
     backdrop: WindowBackdrop,
     on_file_drop: Option<Box<dyn FnMut(PathBuf)>>,
+    on_backend: Option<sagui_core::platform::BackendCallback>,
+    /// Set while no backend of the fallback order can draw.
+    all_failed: bool,
     on_dispatcher_ready: Option<Box<dyn FnOnce(UiDispatcher)>>,
     dispatcher: UiDispatcher,
     min_size: Option<Size>,
@@ -223,7 +348,7 @@ pub(crate) struct WinitAppHandler {
     build_root: Option<RootBuilder>,
     initialized: bool,
     pending_tray: Option<TrayIconConfig>,
-    #[cfg(any(feature = "a11y", feature = "tray", target_arch = "wasm32"))]
+    #[cfg(any(x11, feature = "a11y", feature = "tray", target_arch = "wasm32"))]
     proxy: EventLoopProxy<TrayUserEvent>,
     wake_pending: Rc<Cell<bool>>,
     _write_observer: sagui_core::reactive::SignalObserver,
@@ -286,12 +411,15 @@ struct FrameSchedule {
     occluded: bool,
     failures: u8,
     deadline: Option<Instant>,
+    /// When the renderer was last made anew after failing.
+    recreated: Option<Instant>,
 }
 
 impl FrameSchedule {
     fn reset(&mut self, tree: &mut UiTree, window: &Window, occluded: bool) {
         *self = Self {
             occluded,
+            recreated: self.recreated,
             ..Self::default()
         };
         if !occluded {
@@ -310,12 +438,14 @@ impl FrameSchedule {
         self.deadline = animating.then(|| Instant::now() + Duration::from_millis(8));
     }
 
-    fn failed(&mut self, error: &sagui_core::render::FrameError, tree: &mut UiTree) {
+    /// Whether the renderer gave up: it is out of retries, or has none.
+    fn failed(&mut self, error: &sagui_core::render::FrameError, tree: &mut UiTree) -> bool {
+        use sagui_core::render::FrameError;
         self.deadline = None;
         self.failures = self.failures.saturating_add(1);
-        if matches!(error, sagui_core::render::FrameError::Occluded) {
+        if matches!(error, FrameError::Occluded) {
             self.occluded = true;
-            return;
+            return false;
         }
         eprintln!("sagui: frame failed: {error}");
         if error.is_retryable() {
@@ -326,7 +456,10 @@ impl FrameSchedule {
                 let delay = 16_u64 << (self.failures - 1);
                 self.deadline = Some(Instant::now() + Duration::from_millis(delay));
             }
+            return self.failures > 3;
         }
+        // A frame which is wrong in itself would be wrong for any renderer.
+        matches!(error, FrameError::Failed(_))
     }
 
     fn wake(&mut self, window: &Window, now: Instant, next: &mut Option<Instant>) {
@@ -378,6 +511,11 @@ impl WinitAppHandler {
             })
         };
         tree.set_dispatcher(dispatcher.clone());
+        // Before the root is built, so that views can use the system.
+        SYSTEM.set(Some(std::mem::ManuallyDrop::new(dispatcher.clone())));
+        if let Some(prepare) = config.prepare_tree {
+            prepare(&mut tree);
+        }
         tree.set_reduced_motion(
             config
                 .reduced_motion
@@ -395,6 +533,15 @@ impl WinitAppHandler {
         #[cfg(not(target_arch = "wasm32"))]
         if let Ok(clip) = arboard::Clipboard::new() {
             tree.set_clipboard(OsClipboard(clip));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let proxy = proxy.clone();
+            tree.set_clipboard(web_clipboard::WebClipboard {
+                wake: Rc::new(move || {
+                    let _ = proxy.send_event(TrayUserEvent::ReactiveWake);
+                }),
+            });
         }
 
         WinitAppHandler {
@@ -418,6 +565,8 @@ impl WinitAppHandler {
             icon_rgba: config.icon_rgba,
             backdrop: config.backdrop,
             on_file_drop: config.on_file_drop,
+            on_backend: config.on_backend,
+            all_failed: false,
             on_dispatcher_ready: config.on_dispatcher_ready,
             dispatcher,
             min_size: config.min_size,
@@ -430,7 +579,7 @@ impl WinitAppHandler {
             build_root,
             initialized: false,
             pending_tray: config.tray,
-            #[cfg(any(feature = "a11y", feature = "tray", target_arch = "wasm32"))]
+            #[cfg(any(x11, feature = "a11y", feature = "tray", target_arch = "wasm32"))]
             proxy,
             wake_pending,
             _write_observer: write_observer,
@@ -487,12 +636,20 @@ impl WinitAppHandler {
     }
 
     /// Tells the tree what the system looks like. winit knows on Windows, macOS
-    /// and the web.
+    /// and the web; elsewhere the desktop portal is asked.
     fn read_system_theme(&mut self, event_loop: &ActiveEventLoop) {
         self.read_system_theme = false;
         if let Some(os) = event_loop.system_theme() {
             self.tree
                 .set_system_dark(Some(os == winit::window::Theme::Dark));
+        }
+        #[cfg(x11)]
+        if self.tree.follows_system_theme() {
+            let proxy = self.proxy.clone();
+            let dark = portal::dark(move || {
+                let _ = proxy.send_event(TrayUserEvent::ReactiveWake);
+            });
+            self.tree.set_system_dark(dark);
         }
     }
 
@@ -652,12 +809,14 @@ impl WinitAppHandler {
             &self.render_list,
             Some(&mut frame_timings),
         ) {
-            self.schedule.failed(&error, &mut self.tree);
+            let gave_up = self.schedule.failed(&error, &mut self.tree);
+            self.frame_failed(Slot::Main, &error, gave_up);
             return;
         }
         self.schedule
             .presented(animating || self.tree.is_animating());
         self.tree.take_dirty_region();
+        self.frame_presented();
         let render_us = phase_start.elapsed().as_secs_f64() * 1e6;
 
         self.tree
@@ -769,7 +928,8 @@ impl WinitAppHandler {
             &popup.render_list,
             None,
         ) {
-            popup.schedule.failed(&error, &mut popup.tree);
+            let gave_up = popup.schedule.failed(&error, &mut popup.tree);
+            self.frame_failed(Slot::Popup(index), &error, gave_up);
             return;
         }
         popup
@@ -777,6 +937,19 @@ impl WinitAppHandler {
             .presented(animating || popup.tree.is_animating());
         popup.tree.take_dirty_region();
         popup.tree.finish_frame(Default::default());
+        self.frame_presented();
+    }
+
+    /// Tells a new window's tree which backend draws it. It was given the
+    /// measurer of `assumed` before the renderer was made.
+    fn name_backend(&self, tree: &mut UiTree, assumed: RenderBackend) {
+        let backend = self.active_backend();
+        if backend != assumed {
+            tree.set_text_measurer(
+                backend.create_text_measurer(self.font_family.as_deref(), self.font_bytes.clone()),
+            );
+        }
+        tree.set_backend_name(backend.name());
     }
 
     /// The backend actually in use: the resolved fallback winner once the
@@ -802,7 +975,7 @@ impl WinitAppHandler {
         let font_family = self.font_family.clone();
         let font_bytes = self.font_bytes.clone();
         if let Some(backend) = self.resolved_backend {
-            return WindowRenderer::create(
+            let made = WindowRenderer::create(
                 backend,
                 window,
                 width,
@@ -811,6 +984,9 @@ impl WinitAppHandler {
                 font_bytes,
                 None,
             );
+            // A later window keeps going: its first frame fails, which brings it
+            // into the recovery.
+            return Some(made.unwrap_or(WindowRenderer::Lost));
         }
         let chain = self.backend_chain.clone();
         let (backend, renderer) = WindowRenderer::create_with_fallback(
@@ -822,17 +998,19 @@ impl WinitAppHandler {
             font_bytes.clone(),
             None,
         )?;
+        let mut reason = None;
         if backend != chain[0] {
             let failed: Vec<&str> = chain
                 .iter()
                 .take_while(|&&b| b != backend)
                 .map(|b| b.name())
                 .collect();
+            let failed = format!("{} failed to initialize", failed.join(", "));
             eprintln!(
-                "sagui: render backend(s) {} failed to initialize; falling back to '{}'",
-                failed.join(", "),
+                "sagui: render backend(s) {failed}; falling back to '{}'",
                 backend.name()
             );
+            reason = Some(failed);
             self.tree.set_text_measurer(
                 backend.create_text_measurer(self.font_family.as_deref(), font_bytes),
             );
@@ -842,6 +1020,7 @@ impl WinitAppHandler {
         }
         self.tree.set_backend_name(backend.name());
         self.resolved_backend = Some(backend);
+        self.report_backend(reason.as_deref());
         Some(renderer)
     }
 
@@ -855,9 +1034,9 @@ impl WinitAppHandler {
         take_focus: bool,
     ) {
         let mut tree = self.tree.new_child_tree();
+        let assumed = self.active_backend();
         tree.set_text_measurer(
-            self.active_backend()
-                .create_text_measurer(self.font_family.as_deref(), self.font_bytes.clone()),
+            assumed.create_text_measurer(self.font_family.as_deref(), self.font_bytes.clone()),
         );
         tree.set_theme(self.tree.theme());
         tree.set_external_popups(true);
@@ -913,6 +1092,7 @@ impl WinitAppHandler {
         ) else {
             return;
         };
+        self.name_backend(&mut tree, assumed);
 
         #[cfg(feature = "a11y")]
         let a11y_adapter = accesskit_winit::Adapter::with_event_loop_proxy(
@@ -952,6 +1132,7 @@ impl WinitAppHandler {
             return;
         }
         for req in requests {
+            // handles every ExternalPopupRequest
             match req {
                 ExternalPopupRequest::CloseAll => {
                     self.tray_popups.clear();
@@ -993,6 +1174,7 @@ impl WinitAppHandler {
                     };
                     self.spawn_popup_window(event_loop, builder, anchor, open_left, false, false);
                 }
+                _ => debug_assert!(false, "a new ExternalPopupRequest is not handled here"),
             }
         }
     }
@@ -1015,6 +1197,7 @@ impl WinitAppHandler {
         fn convert_tray_items(items: Vec<sagui_core::platform::TrayMenuItem>) -> Vec<MenuItem> {
             items
                 .into_iter()
+                // handles every TrayMenuItem
                 .map(|item| match item {
                     sagui_core::platform::TrayMenuItem::Separator => MenuItem::separator(),
                     sagui_core::platform::TrayMenuItem::Action {
@@ -1036,6 +1219,10 @@ impl WinitAppHandler {
                         enabled,
                         items,
                     } => MenuItem::submenu(label, convert_tray_items(items)).enabled(enabled),
+                    _ => {
+                        debug_assert!(false, "a new TrayMenuItem is not handled here");
+                        MenuItem::separator()
+                    }
                 })
                 .collect()
         }
@@ -1075,6 +1262,9 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             return;
         }
         self.initialized = true;
+
+        #[cfg(all(x11, feature = "gtk-loop"))]
+        gtk_loop::set_host(self.proxy.clone(), x11_display(event_loop));
 
         #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
         if let Some(tray_cfg) = self.pending_tray.take() {
@@ -1187,6 +1377,8 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             self.proxy.clone(),
         );
         window.set_ime_allowed(true);
+        #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+        system::set_parent(&window);
         #[cfg(windows)]
         {
             if !self.decorations {
@@ -1224,8 +1416,17 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // What ran may have written what the tree shows.
+        #[cfg(all(x11, feature = "gtk-loop"))]
+        if gtk_loop::turn() {
+            self.request_reactive_redraws();
+        }
         #[cfg(target_arch = "wasm32")]
         self.type_and_follow();
+        #[cfg(x11)]
+        {
+            self.read_system_theme |= portal::take_changed();
+        }
         if self.read_system_theme {
             self.read_system_theme(event_loop);
             self.request_reactive_redraws();
@@ -1424,6 +1625,16 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             if self.reduced_motion.is_none() {
                 self.tree
                     .set_reduced_motion(motion::system_reduced_motion());
+            }
+            // A file dialog belongs to the window the user works in. A menu from the
+            // tray is gone by the time one opens.
+            #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+            {
+                let secondary = self.secondary_windows.iter().map(|w| &w.window);
+                let mut windows = self.window.iter().chain(secondary);
+                if let Some(window) = windows.find(|w| w.id() == window_id) {
+                    system::set_parent(window);
+                }
             }
         }
         if let WindowEvent::ModifiersChanged(mods) = &event {
@@ -1720,6 +1931,10 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             WindowEvent::MouseWheel { delta, .. } => {
                 let scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor());
                 let (dx, dy) = wheel_lines(delta, scale);
+                #[cfg(target_arch = "wasm32")]
+                if let Some(page) = &self.page_share {
+                    self.cursor_pos = page.wheel_at();
+                }
                 self.tree.dispatch_event(&Event::PointerWheel {
                     pos: self.cursor_pos,
                     delta_x: dx,
@@ -1874,6 +2089,7 @@ fn drain_window_commands(
     let mut close = tree.close_requested();
     tree.cancel_close_request();
     for command in tree.take_window_commands() {
+        // handles every WindowCommand
         match command {
             WindowCommand::Close => close = true,
             WindowCommand::Minimize => {
@@ -1895,6 +2111,7 @@ fn drain_window_commands(
                     let _ = w.drag_window();
                 }
             }
+            _ => debug_assert!(false, "a new WindowCommand is not handled here"),
         }
     }
     close
@@ -1902,6 +2119,7 @@ fn drain_window_commands(
 
 fn map_cursor_type(c: sagui_core::tree::CursorType) -> CursorIcon {
     use sagui_core::tree::CursorType;
+    // handles every CursorType
     match c {
         CursorType::Default => CursorIcon::Default,
         CursorType::Pointer => CursorIcon::Pointer,
@@ -1917,6 +2135,10 @@ fn map_cursor_type(c: sagui_core::tree::CursorType) -> CursorIcon {
         CursorType::ResizeNWSE => CursorIcon::NwseResize,
         CursorType::Grab => CursorIcon::Grab,
         CursorType::Grabbing => CursorIcon::Grabbing,
+        _ => {
+            debug_assert!(false, "a new CursorType is not handled here");
+            CursorIcon::Default
+        }
     }
 }
 
@@ -1931,12 +2153,34 @@ impl WinitAppHandler {
         for event in agent.take() {
             self.tree.dispatch_event(&event);
         }
+        if web_clipboard::take_read(self.tree.focused()) {
+            let (key, modifiers) = (Key::Char('v'), Modifiers::CTRL);
+            self.tree.dispatch_event(&Event::KeyDown { key, modifiers });
+            self.tree.dispatch_event(&Event::KeyUp { key, modifiers });
+            web_clipboard::drop_given();
+        }
+        // A menu that opened over a field leaves it the one to paste into.
+        if self.tree.ime_cursor_area().is_some() {
+            web_clipboard::set_field(self.tree.focused());
+        } else if !self.tree.has_open_popups() {
+            web_clipboard::set_field(None);
+        }
         agent.sync(&mut self.tree);
         if self.tree.needs_redraw()
             && let Some(window) = &self.window
         {
             window.request_redraw();
         }
+    }
+}
+
+/// The connection to the X server, unless the window is on something else.
+#[cfg(all(x11, feature = "gtk-loop"))]
+fn x11_display(event_loop: &ActiveEventLoop) -> Option<*mut std::ffi::c_void> {
+    use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+    match event_loop.display_handle().ok()?.as_raw() {
+        RawDisplayHandle::Xlib(handle) => handle.display.map(std::ptr::NonNull::as_ptr),
+        _ => None,
     }
 }
 
@@ -1969,22 +2213,24 @@ mod theme_tests {
     }
 }
 
-#[cfg(all(
-    test,
-    not(any(
-        feature = "sw",
-        all(feature = "gdi", windows),
-        all(feature = "d2d", windows),
-        feature = "wgpu",
-        all(feature = "canvas", target_arch = "wasm32"),
-    ))
-))]
+#[cfg(all(test, not(has_renderer)))]
 mod no_renderer {
     use super::*;
 
     #[test]
-    #[should_panic(expected = "sw, gdi, d2d or wgpu")]
+    #[should_panic(expected = "enable the `native`")]
     fn starting_a_window_says_which_features_bring_a_renderer() {
         WinitPlatformHost::new().run(AppConfig::default(), None);
     }
+}
+
+#[cfg(all(test, windows, has_wgpu))]
+#[test]
+fn asking_wgpu_for_opengl_on_windows_goes_on_to_the_other_renderers() {
+    let wgpu = RenderBackend::Wgpu;
+    assert_eq!(chosen_chain(wgpu, None), [wgpu]);
+    assert_eq!(chosen_chain(wgpu, Some("dx12,gl")), [wgpu]);
+    let chain = chosen_chain(wgpu, Some(" GL "));
+    assert_eq!(chain[0], wgpu, "wgpu says why it refuses");
+    assert_eq!(chain.len(), RenderBackend::fallback_chain().len());
 }

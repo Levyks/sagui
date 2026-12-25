@@ -74,6 +74,17 @@ macro_rules! date_methods {
 }
 pub(crate) use date_methods;
 
+/// A date field with a calendar popup. Made by [`date_picker`].
+///
+/// ```
+/// use sagui_core::reactive::signal;
+/// use sagui_widgets::{SimpleDate, date_picker};
+///
+/// let due = signal(SimpleDate::new(2026, 12, 24));
+/// let field = date_picker(due)
+///     .label("Due date")
+///     .min(SimpleDate::new(2026, 1, 1));
+/// ```
 pub struct DatePicker<T: DateValue = SimpleDate> {
     modifiers: sagui_core::tree::Modifiers,
     options: crate::form::InputOptions<T>,
@@ -385,7 +396,7 @@ impl DateWidget {
         let panel = Panel {
             source: Source {
                 value: Rc::new(move || value.get()),
-                choose: Rc::new(move |from, to| pick.set(Some((from, to)))),
+                choose: Rc::new(move |from, to, _| pick.set(Some((from, to)))),
                 limits: self.limits.clone(),
             },
             range: self.range,
@@ -399,7 +410,10 @@ impl DateWidget {
             content: panel,
             width: Box::new(move |theme, max| Geometry::new(theme, max, months).width()),
         };
-        cx.popup(surface).focus(PopupFocus::MoveInside).open();
+        cx.popup(surface)
+            .focus(PopupFocus::MoveInside)
+            .sheet_on_phone()
+            .open();
     }
 
     fn has_clear(&self) -> bool {
@@ -545,6 +559,10 @@ impl Widget for DateWidget {
 
     fn ime_cursor_area(&self, bounds: Rect) -> Option<Rect> {
         (!self.editor.read_only).then(|| self.editor.caret_rect(bounds))
+    }
+
+    fn touch_info(&self, bounds: Rect) -> sagui_core::tree::TouchInfo {
+        sagui_core::tree::TouchInfo::selection(self.editor.selection_ends(bounds))
     }
 
     fn text_input_state(&self) -> Option<TextInputState<'_>> {

@@ -78,6 +78,21 @@ pub trait Clipboard {
     fn get_text(&mut self) -> Option<String>;
     fn set_text(&mut self, text: &str);
 
+    /// The text for a paste into a text field. A host that can only get it later
+    /// returns `None` and has the field paste again when it has it.
+    #[doc(hidden)]
+    fn paste_text(&mut self) -> Option<String> {
+        self.get_text()
+    }
+
+    /// The clipboard itself, for what only some can do, such as files: the
+    /// caller asks for a type it knows, so that the code for it is linked only
+    /// where it is called.
+    #[doc(hidden)]
+    fn as_any(&mut self) -> Option<&mut dyn std::any::Any> {
+        None
+    }
+
     fn get_data(&mut self) -> crate::event::DataObject {
         let mut obj = crate::event::DataObject::new();
         if let Some(t) = self.get_text() {
@@ -129,6 +144,7 @@ impl Clipboard for MemoryClipboard {
 
 /// Recursive menu entry for a system tray icon (works in both `TrayMenuMode::Native` and `TrayMenuMode::Rendered`).
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum TrayMenuItem {
     Action {
         label: String,
@@ -443,6 +459,9 @@ fn disposing_owner_cancels_queued_timer_callback() {
 }
 
 /// Configuration for launching a `sagui` application window.
+/// See [`App::on_backend`](crate::app::App::on_backend).
+pub type BackendCallback = Box<dyn FnMut(&'static str, Option<&str>)>;
+
 pub struct AppConfig {
     pub benchmark: bool,
     pub console_shutdown: bool,
@@ -475,6 +494,10 @@ pub struct AppConfig {
     pub backdrop: crate::style::WindowBackdrop,
     /// Optional callback invoked when the user drops an OS file onto the window.
     pub on_file_drop: Option<Box<dyn FnMut(std::path::PathBuf)>>,
+    /// See [`App::on_backend`](crate::app::App::on_backend).
+    pub on_backend: Option<BackendCallback>,
+    /// See [`App::prepare_tree`](crate::app::App::prepare_tree).
+    pub prepare_tree: Option<fn(&mut crate::tree::UiTree)>,
     /// Optional callback invoked once the event loop's thread-safe `UiDispatcher` is ready.
     pub on_dispatcher_ready: Option<Box<dyn FnOnce(UiDispatcher)>>,
     /// Optional minimum window size constraint in logical DIPs.
@@ -515,6 +538,8 @@ impl Default for AppConfig {
             icon_rgba: None,
             backdrop: crate::style::WindowBackdrop::None,
             on_file_drop: None,
+            on_backend: None,
+            prepare_tree: None,
             on_dispatcher_ready: None,
             min_size: None,
             max_size: None,

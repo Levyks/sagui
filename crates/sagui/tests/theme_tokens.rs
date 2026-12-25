@@ -111,6 +111,15 @@ fn theme() -> Theme {
         t.floating.padding = 11.0;
         t.floating.row_height = 84.0;
         t.floating.row_radius = 25.0;
+        t.slider.thumb = 48.0;
+        t.slider.track = 12.5;
+        t.toggle.width = 96.0;
+        t.toggle.height = 52.0;
+        t.progress.height = 17.0;
+        t.badge.radius = Some(26.0);
+        t.badge.padding_x = 19.0;
+        t.badge.padding_y = 3.0;
+        t.toast.width = 900.0;
     })
 }
 
@@ -126,6 +135,7 @@ fn leaks(ui: &TestApp) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     for command in ui.commands() {
         let mut colors: Vec<Color> = Vec::new();
+        // handles every Brush
         let mut brush = |b: &sagui::core::color::Brush| match b {
             sagui::core::color::Brush::Solid(c) => colors.push(*c),
             sagui::core::color::Brush::LinearGradient(g) => {
@@ -134,6 +144,7 @@ fn leaks(ui: &TestApp) -> BTreeSet<String> {
             sagui::core::color::Brush::RadialGradient(g) => {
                 colors.extend(g.stops.iter().map(|s| s.color))
             }
+            _ => panic!("a new Brush is not handled here"),
         };
         match command {
             RenderCommand::FillRect { brush: b, .. }

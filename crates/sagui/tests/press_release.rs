@@ -135,6 +135,7 @@ fn drop_down_split_and_repeat_buttons_and_menu_items() {
     ui.release_at(at);
 }
 
+#[cfg(feature = "pixels")]
 #[test]
 fn the_pressed_look_stays_while_held() {
     let push = Push::new();

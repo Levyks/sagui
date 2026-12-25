@@ -25,7 +25,7 @@ impl sagui::core::tree::NativeContent for Content {
 }
 
 fn main() {
-    App::new().run(|| {
+    App::new().touch_screen().run(|| {
         let items = signal(vec![Item {
             id: 1,
             name: "one".into(),
@@ -43,7 +43,12 @@ fn main() {
         vstack((
             vstack((
                 label("label").tooltip("tip"),
+                markup_text_block(vec![Run::new("link").link(|_| {})]),
+                text_block("copy me").selectable(true),
                 button("drag").draggable(|| 1u32),
+                button("copy").on_click_with(|cx| {
+                    cx.clipboard_set_files(&["a".into()]);
+                }),
                 label("drop").on_drop(|_: u32, _| {}),
                 sagui::core::tree::native_view(Content).frame_height(20.0),
                 text_box(text)
@@ -87,6 +92,12 @@ fn main() {
                 keyed_tabs(items, open, |i| i.id, |i| i.name.clone(), |_| label("page"))
                     .on_reorder(|_| {})
                     .linked(&link, 0),
+                keyed_tabs(items, open, |i| i.id, |i| i.name.clone(), |_| label("page"))
+                    .closable(true),
+                hstack((label("a"), button("b"))).align_controls(),
+                wrap_panel((label("a"), button("b"))).align_controls(),
+                button_group((button("a"), button("b"))),
+                zoomable(button("a").on_click(|| drop(system::open_url("https://example.com")))),
             )),
         ))
     });

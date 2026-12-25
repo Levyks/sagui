@@ -4,17 +4,11 @@ use sagui_core::color::Color;
 use sagui_core::geometry::Rect;
 use sagui_core::render::{RenderList, TextMeasurer};
 use std::sync::Arc;
-#[cfg(feature = "sw")]
+#[cfg(has_sw)]
 use web_time::Instant;
 use winit::window::Window;
 
-#[cfg(any(
-    feature = "sw",
-    all(feature = "gdi", windows),
-    all(feature = "d2d", windows),
-    feature = "wgpu",
-    all(feature = "canvas", target_arch = "wasm32"),
-))]
+#[cfg(has_renderer)]
 use sagui_core::render::FrameRenderer;
 use sagui_core::render::{Frame, FrameError};
 
@@ -22,19 +16,19 @@ use sagui_core::render::{Frame, FrameError};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RenderBackend {
     /// The browser's Canvas 2D context (`sagui-canvas`), with its fonts and text shaping.
-    #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
+    #[cfg(has_canvas)]
     Canvas,
     /// CPU software renderer (`tiny-skia` + `swash` + `softbuffer`).
-    #[cfg(feature = "sw")]
+    #[cfg(has_sw)]
     Software,
     /// Native Win32 GDI/GDI+ renderer (`tiny-gdi` + ClearType).
-    #[cfg(all(feature = "gdi", windows))]
+    #[cfg(has_gdi)]
     Gdi,
     /// Native Win32 Direct2D + DirectWrite GPU renderer (`sagui-d2d`).
-    #[cfg(all(feature = "d2d", windows))]
+    #[cfg(has_d2d)]
     Direct2D,
     /// GPU-accelerated renderer (`wgpu` — DX12 / Metal / Vulkan).
-    #[cfg(feature = "wgpu")]
+    #[cfg(has_wgpu)]
     Wgpu,
 }
 
@@ -47,23 +41,23 @@ impl RenderBackend {
     /// render when the OS offers something hardware-accelerated.
     #[allow(unreachable_code)]
     pub fn default_backend() -> Option<Self> {
-        #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
+        #[cfg(has_canvas)]
         {
             return Some(Self::Canvas);
         }
-        #[cfg(all(feature = "d2d", windows))]
+        #[cfg(has_d2d)]
         {
             return Some(Self::Direct2D);
         }
-        #[cfg(all(feature = "gdi", windows))]
+        #[cfg(has_gdi)]
         {
             return Some(Self::Gdi);
         }
-        #[cfg(feature = "wgpu")]
+        #[cfg(has_wgpu)]
         {
             return Some(Self::Wgpu);
         }
-        #[cfg(feature = "sw")]
+        #[cfg(has_sw)]
         {
             return Some(Self::Software);
         }
@@ -77,15 +71,15 @@ impl RenderBackend {
     /// tries each in turn and sticks with the first that initializes.
     pub fn fallback_chain() -> Vec<Self> {
         [
-            #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
+            #[cfg(has_canvas)]
             Self::Canvas,
-            #[cfg(all(feature = "d2d", windows))]
+            #[cfg(has_d2d)]
             Self::Direct2D,
-            #[cfg(all(feature = "gdi", windows))]
+            #[cfg(has_gdi)]
             Self::Gdi,
-            #[cfg(feature = "wgpu")]
+            #[cfg(has_wgpu)]
             Self::Wgpu,
-            #[cfg(feature = "sw")]
+            #[cfg(has_sw)]
             Self::Software,
         ]
         .to_vec()
@@ -93,15 +87,15 @@ impl RenderBackend {
 
     pub fn name(self) -> &'static str {
         match self {
-            #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
+            #[cfg(has_canvas)]
             Self::Canvas => "canvas",
-            #[cfg(feature = "sw")]
+            #[cfg(has_sw)]
             Self::Software => "sw",
-            #[cfg(all(feature = "gdi", windows))]
+            #[cfg(has_gdi)]
             Self::Gdi => "gdi",
-            #[cfg(all(feature = "d2d", windows))]
+            #[cfg(has_d2d)]
             Self::Direct2D => "d2d",
-            #[cfg(feature = "wgpu")]
+            #[cfg(has_wgpu)]
             Self::Wgpu => "wgpu",
         }
     }
@@ -114,23 +108,27 @@ impl RenderBackend {
     ) -> Box<dyn TextMeasurer> {
         let _ = (font_family, &font_bytes);
         match self {
-            #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
-            Self::Canvas => Box::new(sagui_canvas::CanvasTextMeasurer::new(
+            #[cfg(has_canvas)]
+            Self::Canvas => Box::new(crate::renderers::canvas::CanvasTextMeasurer::new(
                 font_family,
                 font_bytes.as_deref(),
             )),
-            #[cfg(feature = "sw")]
+            #[cfg(has_sw)]
             Self::Software => {
                 let font = font_bytes
-                    .and_then(sagui_sw::FontData::from_arc)
-                    .or_else(sagui_sw::load_default_system_font);
-                Box::new(sagui_sw::SwashTextMeasurer::new(font))
+                    .and_then(crate::renderers::sw::FontData::from_arc)
+                    .or_else(crate::renderers::sw::load_default_system_font);
+                Box::new(crate::renderers::sw::SwashTextMeasurer::new(font))
             }
-            #[cfg(all(feature = "gdi", windows))]
-            Self::Gdi => Box::new(sagui_gdi::GdiTextMeasurer::with_family(font_family)),
-            #[cfg(all(feature = "d2d", windows))]
-            Self::Direct2D => Box::new(sagui_d2d::D2dTextMeasurer::with_family(font_family)),
-            #[cfg(feature = "wgpu")]
+            #[cfg(has_gdi)]
+            Self::Gdi => Box::new(crate::renderers::gdi::GdiTextMeasurer::with_family(
+                font_family,
+            )),
+            #[cfg(has_d2d)]
+            Self::Direct2D => Box::new(crate::renderers::d2d::D2dTextMeasurer::with_family(
+                font_family,
+            )),
+            #[cfg(has_wgpu)]
             Self::Wgpu => {
                 let font = font_bytes
                     .and_then(sagui_wgpu::FontData::from_arc)
@@ -141,29 +139,36 @@ impl RenderBackend {
     }
 }
 
+// A window has one, so the size of the empty variant does not matter.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum WindowRenderer {
-    #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
+    /// No renderer could be made. Every frame fails, which makes the host try
+    /// again.
+    Lost,
+    #[cfg(has_canvas)]
     Canvas {
-        renderer: sagui_canvas::CanvasRenderer,
+        renderer: crate::renderers::canvas::CanvasRenderer,
     },
-    #[cfg(feature = "sw")]
+    #[cfg(has_sw)]
     Software {
-        renderer: Box<sagui_sw::SoftwareRenderer>,
+        renderer: Box<crate::renderers::sw::SoftwareRenderer>,
         #[cfg(not(target_arch = "wasm32"))]
-        surface: sagui_sw::softbuffer::Surface<Arc<Window>, Arc<Window>>,
+        surface: crate::renderers::sw::softbuffer::Surface<Arc<Window>, Arc<Window>>,
         #[cfg(target_arch = "wasm32")]
         surface: crate::canvas::CanvasSurface,
         last_size: (u32, u32),
         last_scale: f64,
     },
-    #[cfg(all(feature = "gdi", windows))]
+    #[cfg(has_gdi)]
     Gdi {
-        renderer: sagui_gdi::GdiRenderer,
+        renderer: crate::renderers::gdi::GdiRenderer,
         hwnd: isize,
     },
-    #[cfg(all(feature = "d2d", windows))]
-    Direct2D { renderer: sagui_d2d::D2dRenderer },
-    #[cfg(feature = "wgpu")]
+    #[cfg(has_d2d)]
+    Direct2D {
+        renderer: crate::renderers::d2d::D2dRenderer,
+    },
+    #[cfg(has_wgpu)]
     Wgpu {
         renderer: Option<Box<sagui_wgpu::WgpuRenderer>>,
         window: Arc<Window>,
@@ -224,36 +229,43 @@ impl WindowRenderer {
             &font_bytes,
             language_tag,
         );
+        #[cfg(all(test, has_gdi, has_sw))]
+        if fault::creation_fails(backend) {
+            return None;
+        }
         match backend {
-            #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
+            #[cfg(has_canvas)]
             RenderBackend::Canvas => {
                 use winit::platform::web::WindowExtWebSys;
                 let canvas = window.canvas()?;
-                let renderer =
-                    sagui_canvas::CanvasRenderer::new(canvas, move || window.request_redraw())?;
+                let renderer = crate::renderers::canvas::CanvasRenderer::new(canvas, move || {
+                    window.request_redraw()
+                })?;
                 Some(Self::Canvas { renderer })
             }
-            #[cfg(feature = "sw")]
+            #[cfg(has_sw)]
             RenderBackend::Software => {
                 #[cfg(not(target_arch = "wasm32"))]
                 let surface = {
-                    let context = sagui_sw::softbuffer::Context::new(window.clone())
+                    let context = crate::renderers::sw::softbuffer::Context::new(window.clone())
                         .inspect_err(|e| eprintln!("sagui sw context: {e}"))
                         .ok()?;
-                    sagui_sw::softbuffer::Surface::new(&context, window)
+                    crate::renderers::sw::softbuffer::Surface::new(&context, window)
                         .inspect_err(|e| eprintln!("sagui sw surface: {e}"))
                         .ok()?
                 };
                 #[cfg(target_arch = "wasm32")]
                 let surface = crate::canvas::CanvasSurface::new(&window)?;
                 Some(Self::Software {
-                    renderer: Box::new(sagui_sw::SoftwareRenderer::with_font_bytes(font_bytes)),
+                    renderer: Box::new(crate::renderers::sw::SoftwareRenderer::with_font_bytes(
+                        font_bytes,
+                    )),
                     surface,
                     last_size: (0, 0),
                     last_scale: 0.,
                 })
             }
-            #[cfg(all(feature = "gdi", windows))]
+            #[cfg(has_gdi)]
             RenderBackend::Gdi => {
                 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
                 let hwnd = match window.window_handle().ok()?.as_raw() {
@@ -261,18 +273,18 @@ impl WindowRenderer {
                     _ => return None,
                 };
                 Some(Self::Gdi {
-                    renderer: sagui_gdi::GdiRenderer::with_default_family(font_family),
+                    renderer: crate::renderers::gdi::GdiRenderer::with_default_family(font_family),
                     hwnd,
                 })
             }
-            #[cfg(all(feature = "d2d", windows))]
+            #[cfg(has_d2d)]
             RenderBackend::Direct2D => {
                 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
                 let hwnd = match window.window_handle().ok()?.as_raw() {
                     RawWindowHandle::Win32(h) => h.hwnd.get(),
                     _ => return None,
                 };
-                let renderer = sagui_d2d::D2dRenderer::with_default_family_and_locale(
+                let renderer = crate::renderers::d2d::D2dRenderer::with_default_family_and_locale(
                     hwnd,
                     width.max(1),
                     height.max(1),
@@ -283,7 +295,7 @@ impl WindowRenderer {
                 .ok()?;
                 Some(Self::Direct2D { renderer })
             }
-            #[cfg(feature = "wgpu")]
+            #[cfg(has_wgpu)]
             RenderBackend::Wgpu => {
                 let renderer = sagui_wgpu::WgpuRenderer::new_with_font(
                     window.clone(),
@@ -306,7 +318,7 @@ impl WindowRenderer {
     /// must be laid out and painted from scratch.
     pub(crate) fn take_stale(&mut self) -> bool {
         match self {
-            #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
+            #[cfg(has_canvas)]
             Self::Canvas { renderer } => renderer.take_stale(),
             #[allow(unreachable_patterns)]
             _ => false,
@@ -315,13 +327,13 @@ impl WindowRenderer {
 
     pub(crate) fn set_language_tag(&mut self, language_tag: Option<&str>) {
         match self {
-            #[cfg(all(feature = "d2d", windows))]
+            #[cfg(has_d2d)]
             Self::Direct2D { renderer } => {
                 renderer.set_language_tag(language_tag.unwrap_or("en-US"));
             }
-            #[cfg(feature = "sw")]
+            #[cfg(has_sw)]
             Self::Software { renderer, .. } => renderer.set_language_tag(language_tag),
-            #[cfg(feature = "wgpu")]
+            #[cfg(has_wgpu)]
             Self::Wgpu {
                 renderer: Some(renderer),
                 ..
@@ -352,10 +364,14 @@ impl WindowRenderer {
             list,
         };
         let _ = &timings;
+        #[cfg(all(test, has_gdi, has_sw))]
+        if fault::frame_fails(self) {
+            return Err(FrameError::Retry("injected"));
+        }
         match self {
-            #[cfg(all(feature = "canvas", target_arch = "wasm32"))]
+            #[cfg(has_canvas)]
             Self::Canvas { renderer } => renderer.render(frame)?,
-            #[cfg(feature = "sw")]
+            #[cfg(has_sw)]
             Self::Software {
                 renderer,
                 surface,
@@ -403,7 +419,7 @@ impl WindowRenderer {
                             let w = x1.saturating_sub(x0);
                             let h = y1.saturating_sub(y0);
                             Some((
-                                sagui_sw::softbuffer::Rect {
+                                crate::renderers::sw::softbuffer::Rect {
                                     x: x0,
                                     y: y0,
                                     width: std::num::NonZeroU32::new(w)?,
@@ -439,18 +455,18 @@ impl WindowRenderer {
                     timings.present_us = phase_start.elapsed().as_secs_f64() * 1e6;
                 }
             }
-            #[cfg(all(feature = "gdi", windows))]
+            #[cfg(has_gdi)]
             Self::Gdi { renderer, hwnd } => {
                 renderer.render(frame)?;
                 if !renderer.present_to_hwnd(*hwnd) {
                     return Err(FrameError::Retry("GDI BitBlt"));
                 }
             }
-            #[cfg(all(feature = "d2d", windows))]
+            #[cfg(has_d2d)]
             Self::Direct2D { renderer } => {
                 renderer.render(frame)?;
             }
-            #[cfg(feature = "wgpu")]
+            #[cfg(has_wgpu)]
             Self::Wgpu {
                 renderer,
                 window,
@@ -474,10 +490,60 @@ impl WindowRenderer {
                 }
                 result?;
             }
-            // Without a variant there is nothing to draw, and no value to draw it on.
-            #[allow(unreachable_patterns)]
-            _ => {}
+            Self::Lost => return Err(FrameError::Failed("no renderer")),
         }
         Ok(())
+    }
+}
+
+/// Makes a backend fail on purpose, so that tests can lose a device. Not part
+/// of any build but the tests'.
+#[cfg(all(test, has_gdi, has_sw))]
+pub(crate) mod fault {
+    use super::{RenderBackend, WindowRenderer};
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    struct Faults {
+        creation: Vec<RenderBackend>,
+        /// How many more frames of a backend fail.
+        frames: Vec<(RenderBackend, u32)>,
+    }
+
+    thread_local!(static FAULTS: RefCell<Faults> = RefCell::default());
+
+    pub(crate) fn fail_creation(backend: RenderBackend) {
+        FAULTS.with_borrow_mut(|f| f.creation.push(backend));
+    }
+
+    /// `u32::MAX` frames is for good.
+    pub(crate) fn fail_frames(backend: RenderBackend, frames: u32) {
+        FAULTS.with_borrow_mut(|f| f.frames.push((backend, frames)));
+    }
+
+    pub(crate) fn clear() {
+        FAULTS.take();
+    }
+
+    pub(super) fn creation_fails(backend: RenderBackend) -> bool {
+        FAULTS.with_borrow(|f| f.creation.contains(&backend))
+    }
+
+    pub(super) fn frame_fails(renderer: &WindowRenderer) -> bool {
+        let backend = match renderer {
+            WindowRenderer::Software { .. } => RenderBackend::Software,
+            #[cfg(has_gdi)]
+            WindowRenderer::Gdi { .. } => RenderBackend::Gdi,
+            #[cfg(has_d2d)]
+            WindowRenderer::Direct2D { .. } => RenderBackend::Direct2D,
+            #[allow(unreachable_patterns)]
+            _ => return false,
+        };
+        FAULTS.with_borrow_mut(|f| {
+            let fault = f.frames.iter_mut().find(|(b, n)| *b == backend && *n > 0);
+            fault
+                .map(|(_, n)| *n -= u32::from(*n != u32::MAX))
+                .is_some()
+        })
     }
 }

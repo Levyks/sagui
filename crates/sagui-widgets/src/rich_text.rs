@@ -5,9 +5,11 @@ use crate::label::{IntoTextSource, TextSource};
 use crate::text_role::{TextRole, Tone, text_color};
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
-use sagui_core::event::{Event, MouseButton, Propagation};
+use sagui_core::event::{Event, Key, Modifiers, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
+use sagui_core::line_break::{self, LineBreaks, is_break_space, largest_fit};
+use sagui_core::localization::{Localization, Message};
 use sagui_core::reactive::{self, IntoReactive, ReactiveProp};
 use sagui_core::render::PaintCx;
 use sagui_core::style::{FontFamily, FontSpec, FontWeight};
@@ -15,6 +17,8 @@ use sagui_core::tree::{
     CursorType, Cx, NodeFlags, ReactiveInvalidation, TreeLayoutCx, UiTree, View, Widget,
 };
 use smallvec::SmallVec;
+use std::cell::RefCell;
+use std::ops::Range;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextWrapping {
@@ -67,13 +71,20 @@ pub struct TextBlock {
     italic: bool,
     color: ReactiveProp<Option<Color>>,
     wrapping: ReactiveProp<TextWrapping>,
+    /// Set by [`wrapping`](TextBlock::wrapping), so that an application whose text blocks
+    /// never wrap links no line breaking.
+    breaker: Option<Breaker>,
     trimming: ReactiveProp<TextTrimming>,
     alignment: ReactiveProp<TextAlignment>,
     mnemonic: ReactiveProp<bool>,
     underline: ReactiveProp<bool>,
     strikethrough: ReactiveProp<bool>,
-    selectable: ReactiveProp<bool>,
+    /// Set by [`selectable`](TextBlock::selectable), so that an application which
+    /// copies no text block links none of that.
+    selectable: Option<(ReactiveProp<bool>, MountSelectable)>,
 }
+
+type MountSelectable = fn(&mut UiTree, TextBlockWidget, ReactiveProp<bool>) -> NodeId;
 
 pub fn text_block(text: impl IntoTextSource) -> TextBlock {
     TextBlock {
@@ -89,12 +100,13 @@ pub fn text_block(text: impl IntoTextSource) -> TextBlock {
         italic: false,
         color: ReactiveProp::Static(None),
         wrapping: ReactiveProp::Static(TextWrapping::NoWrap),
+        breaker: None,
         trimming: ReactiveProp::Static(TextTrimming::None),
         alignment: ReactiveProp::Static(TextAlignment::Left),
         mnemonic: ReactiveProp::Static(false),
         underline: ReactiveProp::Static(false),
         strikethrough: ReactiveProp::Static(false),
-        selectable: ReactiveProp::Static(false),
+        selectable: None,
     }
 }
 
@@ -160,6 +172,7 @@ impl TextBlock {
 
     pub fn wrapping(mut self, wrapping: impl IntoReactive<TextWrapping>) -> Self {
         self.wrapping = wrapping.into_reactive();
+        self.breaker = Some(broken);
         self
     }
 
@@ -188,8 +201,23 @@ impl TextBlock {
         self
     }
 
+    /// Lets the user copy the whole text while `enabled`: a click copies it and
+    /// marks it, a second click removes the mark, and from the keyboard the block
+    /// is a Tab stop where Ctrl+C (Cmd+C) copies. Screen readers are offered a
+    /// Copy action. Parts of the text cannot be selected. Off by default.
     pub fn selectable(mut self, enabled: impl IntoReactive<bool>) -> Self {
-        self.selectable = enabled.into_reactive();
+        self.selectable = Some((enabled.into_reactive(), |tree, text, on| {
+            tree.insert_widget(
+                Selectable {
+                    text,
+                    source: on,
+                    on: false,
+                    marked: false,
+                    copy_name: String::new(),
+                },
+                SmallVec::new(),
+            )
+        }));
         self
     }
 }
@@ -226,97 +254,55 @@ fn parse_mnemonic(input: &str) -> (String, Option<usize>) {
 /// at exactly its own desired width is not wrapped or trimmed by rounding errors.
 const FIT_TOLERANCE: f64 = 0.01;
 
-/// Largest `n` in `0..=count` for which `fits(n)` holds (`fits` must be monotone).
-///
-/// Gallops outwards from `guess` instead of bisecting the whole range, so a probe is never
-/// much longer than the answer and breaking a long text stays linear overall.
-fn largest_fit(count: usize, guess: usize, fits: impl Fn(usize) -> bool) -> usize {
-    let (mut lo, mut hi) = (0, count + 1);
-    let mut probe = guess.max(1);
-    while lo + 1 < hi {
-        // Until something overflows, `hi` is only the end of the text: keep doubling.
-        let n = probe.clamp(lo + 1, hi - 1);
-        if fits(n) {
-            lo = n;
-        } else {
-            hi = n;
-        }
-        probe = if hi > count { lo * 2 } else { (lo + hi) / 2 };
+/// What breaks the paragraphs of a text block: [`broken`].
+type Breaker = fn(&str, bool, &dyn Fn(&str) -> bool) -> Vec<String>;
+
+/// Splits `text` into lines no wider than `max_width` according to `measure`, which returns
+/// the width of a string in the font it is painted with.
+pub(crate) fn wrap_lines(
+    text: &str,
+    max_width: f64,
+    wrapping: TextWrapping,
+    measure: &dyn Fn(&str) -> f64,
+    breaker: Option<Breaker>,
+) -> Vec<String> {
+    let breaker = breaker.filter(|_| wrapping != TextWrapping::NoWrap && max_width.is_finite());
+    let Some(breaker) = breaker else {
+        return text.lines().map(ToString::to_string).collect();
+    };
+    let fits = |s: &str| measure(s) <= max_width + FIT_TOLERANCE;
+    breaker(text, wrapping == TextWrapping::Wrap, &fits)
+}
+
+/// The lines of `text` where each is narrow enough for `fits`; `split` is as in
+/// [`line_break::wrap`].
+pub(crate) fn broken(text: &str, split: bool, fits: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    for para in text.split('\n') {
+        let joined = collapsed(para);
+        let ranges = line_break::wrap(&joined, split, fits);
+        lines.extend(ranges.into_iter().map(|r| joined[r].to_string()));
     }
-    lo
+    lines
+}
+
+/// `text` with each run of the spaces that may break made one space, and none at the ends.
+pub(crate) fn collapsed(text: &str) -> String {
+    let mut joined = String::with_capacity(text.len());
+    for word in text.split(line_break::is_break_space) {
+        if !word.is_empty() {
+            if !joined.is_empty() {
+                joined.push(' ');
+            }
+            joined.push_str(word);
+        }
+    }
+    joined
 }
 
 /// Byte offset of the end of every char of `text`.
 fn char_ends(text: &str) -> Vec<usize> {
     text.char_indices().map(|(i, c)| i + c.len_utf8()).collect()
-}
-
-/// Splits `text` into lines no wider than `max_width` according to `measure`, which returns
-/// the width of a string in the font it is painted with.
-fn wrap_lines(
-    text: &str,
-    max_width: f64,
-    wrapping: TextWrapping,
-    measure: &dyn Fn(&str) -> f64,
-) -> Vec<String> {
-    if wrapping == TextWrapping::NoWrap || !max_width.is_finite() {
-        return text.lines().map(ToString::to_string).collect();
-    }
-    let fits = |s: &str| measure(s) <= max_width + FIT_TOLERANCE;
-    let mut lines = Vec::new();
-    // The previous line's length is a good first guess for the next one.
-    let (mut words_guess, mut chars_guess) = (8, 16);
-    for para in text.split('\n') {
-        // Runs of whitespace collapse to one space; `words` are byte ranges of `joined`.
-        let mut joined = String::with_capacity(para.len());
-        let mut words = Vec::new();
-        for word in para.split_whitespace() {
-            if !joined.is_empty() {
-                joined.push(' ');
-            }
-            let start = joined.len();
-            joined.push_str(word);
-            words.push(start..joined.len());
-        }
-
-        if words.is_empty() {
-            lines.push(String::new());
-        }
-        let mut next = 0;
-        while next < words.len() {
-            let start = words[next].start;
-            let count = largest_fit(words.len() - next, words_guess, |n| {
-                fits(&joined[start..words[next + n - 1].end])
-            });
-            let word = &joined[words[next].clone()];
-            if count == 0 && wrapping == TextWrapping::Wrap && word.chars().nth(1).is_some() {
-                // Too long for a line: it fills lines of its own, and what is left of it
-                // is laid out like a word that starts the next.
-                let ends = char_ends(word);
-                let (mut done, mut from) = (0, 0);
-                loop {
-                    let n = largest_fit(ends.len() - done, chars_guess, |n| {
-                        fits(&word[from..ends[done + n - 1]])
-                    })
-                    .max(1);
-                    chars_guess = n;
-                    done += n;
-                    if done == ends.len() {
-                        break;
-                    }
-                    lines.push(word[from..ends[done - 1]].to_string());
-                    from = ends[done - 1];
-                }
-                words[next].start += from;
-                continue;
-            }
-            let count = count.max(1);
-            words_guess = count;
-            lines.push(joined[start..words[next + count - 1].end].to_string());
-            next += count;
-        }
-    }
-    lines
 }
 
 /// Ellipsizes `line` so that it is no wider than `max_width` according to `measure`.
@@ -390,8 +376,6 @@ struct TextBlockWidget {
     mnemonic: bool,
     underline: bool,
     strikethrough: bool,
-    selectable: bool,
-    selected_all: bool,
     layout_changed: bool,
     cached_lines: Vec<TextLine>,
     /// Offset and width of the mnemonic underline within the first line.
@@ -411,34 +395,34 @@ impl View for TextBlock {
             italic: self.italic,
             ..Default::default()
         };
+        let selectable = self.selectable.take();
         let id = {
-            tree.insert_widget(
-                TextBlockWidget {
-                    muted: false,
-                    padding: Insets::ZERO,
-                    line_height: 0.0,
-                    glyph_height: 0.0,
-                    source: self,
-                    raw_text: String::new(),
-                    display_text: String::new(),
-                    mnemonic_idx: None,
-                    font_size: 0.0,
-                    font,
-                    color: None,
-                    wrapping: TextWrapping::NoWrap,
-                    trimming: TextTrimming::None,
-                    alignment: TextAlignment::Left,
-                    mnemonic: false,
-                    underline: false,
-                    strikethrough: false,
-                    selectable: false,
-                    selected_all: false,
-                    layout_changed: false,
-                    cached_lines: Vec::new(),
-                    mnemonic_span: None,
-                },
-                SmallVec::new(),
-            )
+            let widget = TextBlockWidget {
+                muted: false,
+                padding: Insets::ZERO,
+                line_height: 0.0,
+                glyph_height: 0.0,
+                source: self,
+                raw_text: String::new(),
+                display_text: String::new(),
+                mnemonic_idx: None,
+                font_size: 0.0,
+                font,
+                color: None,
+                wrapping: TextWrapping::NoWrap,
+                trimming: TextTrimming::None,
+                alignment: TextAlignment::Left,
+                mnemonic: false,
+                underline: false,
+                strikethrough: false,
+                layout_changed: false,
+                cached_lines: Vec::new(),
+                mnemonic_span: None,
+            };
+            match selectable {
+                Some((on, mount)) => mount(tree, widget, on),
+                None => tree.insert_widget(widget, SmallVec::new()),
+            }
         };
         modifiers.apply(tree, id)
     }
@@ -490,12 +474,7 @@ impl Widget for TextBlockWidget {
                 | self.source.color.update(&mut self.color)
                 | self.source.underline.update(&mut self.underline)
                 | self.source.strikethrough.update(&mut self.strikethrough)
-                | self.source.selectable.update(&mut self.selectable)
         })
-    }
-
-    fn cursor(&self) -> Option<CursorType> {
-        self.selectable.then_some(CursorType::Text)
     }
 
     fn measure(
@@ -522,14 +501,20 @@ impl Widget for TextBlockWidget {
         let max_width = (constraints.max.width - self.padding.x_value()).max(0.0);
         let advance = |s: &str| cx.measure_text_styled(s, self.font_size, &self.font).width;
         let measure = |s: &str| inked_width(advance(s), &self.font, self.font_size);
-        self.cached_lines = wrap_lines(&self.display_text, max_width, self.wrapping, &measure)
-            .into_iter()
-            .map(|line| {
-                let text = trim_line(&line, max_width, self.trimming, &measure);
-                let width = measure(&text);
-                TextLine { text, width }
-            })
-            .collect();
+        self.cached_lines = wrap_lines(
+            &self.display_text,
+            max_width,
+            self.wrapping,
+            &measure,
+            self.source.breaker,
+        )
+        .into_iter()
+        .map(|line| {
+            let text = trim_line(&line, max_width, self.trimming, &measure);
+            let width = measure(&text);
+            TextLine { text, width }
+        })
+        .collect();
         self.mnemonic_span = self.mnemonic_idx.and_then(|idx| {
             let text = &self.cached_lines.first()?.text;
             let (start, ch) = text.char_indices().nth(idx)?;
@@ -558,11 +543,6 @@ impl Widget for TextBlockWidget {
         let line_h = self.line_height;
         // Centred as `label` and the table centre theirs, so that they line up.
         let leading = (line_h - self.glyph_height) * 0.5;
-
-        if self.selected_all {
-            let sel_bg = theme.colors.accent.with_alpha(60);
-            cx.fill_rect(bounds, sel_bg);
-        }
 
         let bounds = Rect::new(
             bounds.x0 + self.padding.x0,
@@ -616,31 +596,6 @@ impl Widget for TextBlockWidget {
         }
     }
 
-    fn event(
-        &mut self,
-        cx: &mut Cx<'_>,
-        event: &Event,
-        _bounds: Rect,
-        _state: NodeFlags,
-    ) -> Propagation {
-        if !self.selectable {
-            return Propagation::Continue;
-        }
-        if let Event::PointerDown {
-            button: MouseButton::Left,
-            ..
-        } = *event
-        {
-            self.selected_all = !self.selected_all;
-            if self.selected_all {
-                cx.clipboard_set(&self.display_text);
-            }
-            cx.request_paint();
-            return Propagation::Stop;
-        }
-        Propagation::Continue
-    }
-
     #[cfg(feature = "a11y")]
     fn accessibility(
         &self,
@@ -650,6 +605,138 @@ impl Widget for TextBlockWidget {
         let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Label);
         node.set_value(self.display_text.clone());
         Some(node)
+    }
+}
+
+/// A [`TextBlock`] whose text can be copied.
+struct Selectable {
+    text: TextBlockWidget,
+    source: ReactiveProp<bool>,
+    on: bool,
+    marked: bool,
+    /// The name of the action for screen readers.
+    copy_name: String,
+}
+
+impl Selectable {
+    fn copy(&self, cx: &mut Cx<'_>) {
+        cx.clipboard_set(&self.text.display_text);
+    }
+}
+
+impl Widget for Selectable {
+    fn localization_changed(&mut self, localization: &Localization) {
+        localization
+            .message(Message::Copy)
+            .clone_into(&mut self.copy_name);
+    }
+
+    // A Tab stop only while it can be copied, which may change.
+    fn focus_to_scroll(&self) -> bool {
+        self.on
+    }
+
+    fn cursor(&self) -> Option<CursorType> {
+        self.on.then_some(CursorType::Text)
+    }
+
+    fn reactive_invalidation(&self) -> ReactiveInvalidation {
+        self.text.reactive_invalidation()
+    }
+
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        let (text_changed, mut read) = self.text.update_reactive();
+        let (on_changed, more) = reactive::track_reads(|| self.source.update(&mut self.on));
+        read.extend(more);
+        (text_changed | on_changed, read)
+    }
+
+    fn measure(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        children: &[NodeId],
+        constraints: BoxConstraints,
+    ) -> Size {
+        self.text.measure(cx, children, constraints)
+    }
+
+    fn paint_bounds(&self, bounds: Rect) -> Rect {
+        let ring = bounds.inflate(crate::button::RING_ROOM, crate::button::RING_ROOM);
+        self.text.paint_bounds(bounds).union(ring)
+    }
+
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
+        if self.marked {
+            let mark = cx.theme().colors.accent.with_alpha(60);
+            cx.fill_rect(bounds, mark);
+        }
+        self.text.paint(cx, bounds, state);
+        if state.contains(NodeFlags::FOCUS_VISIBLE) {
+            let radius = cx.theme().row.radius;
+            crate::chrome::focus_ring(cx, bounds, radius);
+        }
+    }
+
+    fn event(
+        &mut self,
+        cx: &mut Cx<'_>,
+        event: &Event,
+        _bounds: Rect,
+        state: NodeFlags,
+    ) -> Propagation {
+        if !self.on {
+            return Propagation::Continue;
+        }
+        match *event {
+            Event::PointerDown {
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.marked = !self.marked;
+                if self.marked {
+                    self.copy(cx);
+                }
+                cx.request_paint();
+                Propagation::Stop
+            }
+            Event::KeyDown {
+                key: Key::Char('c' | 'C'),
+                modifiers,
+            } if state.contains(NodeFlags::FOCUSED)
+                && modifiers.intersects(Modifiers::CTRL | Modifiers::META) =>
+            {
+                self.copy(cx);
+                Propagation::Stop
+            }
+            _ => Propagation::Continue,
+        }
+    }
+
+    #[cfg(feature = "a11y")]
+    fn accessibility(&self, bounds: Rect, state: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+        use sagui_core::accesskit::{Action, CustomAction};
+        let mut node = self.text.accessibility(bounds, state)?;
+        if self.on {
+            node.set_custom_actions(vec![CustomAction {
+                id: 0,
+                description: self.copy_name.as_str().into(),
+            }]);
+            node.add_action(Action::CustomAction);
+        }
+        Some(node)
+    }
+
+    #[cfg(feature = "a11y")]
+    fn on_accessibility_action(
+        &mut self,
+        cx: &mut Cx<'_>,
+        req: &sagui_core::accesskit::ActionRequest,
+        _bounds: Rect,
+        _state: NodeFlags,
+    ) {
+        if self.on && req.action == sagui_core::accesskit::Action::CustomAction {
+            self.copy(cx);
+        }
     }
 }
 
@@ -664,7 +751,7 @@ pub struct Run {
     pub color: Option<Color>,
     pub underline: bool,
     pub strikethrough: bool,
-    pub on_click: Option<crate::button::ClickHandler>,
+    link: Option<crate::markup_link::Link>,
 }
 
 impl Run {
@@ -675,7 +762,7 @@ impl Run {
             color: None,
             underline: false,
             strikethrough: false,
-            on_click: None,
+            link: None,
         }
     }
 
@@ -689,6 +776,7 @@ impl Run {
         self
     }
 
+    /// Slants the run, in the family's italic face if it has one.
     pub fn italic(mut self) -> Self {
         self.font.italic = true;
         self
@@ -709,9 +797,13 @@ impl Run {
         self
     }
 
+    /// Makes the run a link: underlined and in the accent colour, a Tab stop, and
+    /// a link to screen readers, named by its text. `on_click` runs on Enter, on
+    /// the screen reader's click, and when the mouse is released over the link it
+    /// was pressed on.
     pub fn link(mut self, on_click: impl FnMut(&mut Cx<'_>) + 'static) -> Self {
         self.underline = true;
-        self.on_click = Some(Box::new(on_click));
+        self.link = Some(crate::markup_link::Link::new(Box::new(on_click)));
         self
     }
 }
@@ -774,9 +866,22 @@ struct MarkupTextBlockWidget {
     runs: Vec<Run>,
     font_size: f64,
     layout_changed: bool,
-    run_rects: Vec<(usize, Rect)>,
+    /// The pieces drawn: the run, the bytes of its text, and where.
+    run_rects: Vec<(usize, Range<usize>, Rect)>,
     /// How far down each run is drawn to reach the shared baseline.
     drops: Vec<f64>,
+    /// The nodes of the links, in the order of their runs.
+    links: Vec<MountedLink>,
+    /// The runs were read again since the nodes of the links were last matched.
+    runs_changed: bool,
+}
+
+struct MountedLink {
+    run: usize,
+    node: NodeId,
+    place: std::rc::Rc<crate::markup_link::LinkPlace>,
+    /// Where the node is, from the block's corner.
+    area: Rect,
 }
 
 impl MarkupTextBlock {
@@ -804,6 +909,8 @@ impl View for MarkupTextBlock {
                     layout_changed: false,
                     run_rects: Vec::new(),
                     drops: Vec::new(),
+                    links: Vec::new(),
+                    runs_changed: true,
                 },
                 SmallVec::new(),
             )
@@ -817,6 +924,7 @@ impl Widget for MarkupTextBlockWidget {
         reactive::track_reads(|| {
             let runs_changed = if let Some(read) = &self.source_runs {
                 self.runs = read();
+                self.runs_changed = true;
                 true
             } else {
                 false
@@ -831,10 +939,48 @@ impl Widget for MarkupTextBlockWidget {
         })
     }
 
+    fn update_dynamic_children(&mut self, tree: &mut UiTree, self_id: NodeId) -> bool {
+        if !std::mem::take(&mut self.runs_changed) {
+            return false;
+        }
+        let before = self.links.len();
+        let mut count = 0;
+        for (run, link) in self
+            .runs
+            .iter()
+            .enumerate()
+            .filter_map(|(run, r)| r.link.as_ref().map(|link| (run, link)))
+        {
+            // A node stays for as long as there is a link in its place, so that
+            // the focus stays on it.
+            if count == self.links.len() {
+                let place = std::rc::Rc::default();
+                let node = (link.mount)(tree, std::rc::Rc::clone(&place));
+                self.links.push(MountedLink {
+                    run,
+                    node,
+                    place,
+                    area: Rect::ZERO,
+                });
+            }
+            let mounted = &mut self.links[count];
+            mounted.run = run;
+            *mounted.place.name.borrow_mut() = self.runs[run].text.clone();
+            *mounted.place.on_click.borrow_mut() = Some(link.on_click.clone());
+            count += 1;
+        }
+        self.links.truncate(count);
+        if count == before {
+            return false;
+        }
+        tree.replace_children(self_id, self.links.iter().map(|l| l.node).collect());
+        true
+    }
+
     fn measure(
         &mut self,
         cx: &mut TreeLayoutCx<'_>,
-        _children: &[NodeId],
+        children: &[NodeId],
         constraints: BoxConstraints,
     ) -> Size {
         if self.source_font_size.is_none() {
@@ -842,7 +988,7 @@ impl Widget for MarkupTextBlockWidget {
         }
         let line_h = self.font_size * 1.4;
         let max_w = (constraints.max.width - self.padding.x_value()).max(0.0);
-        let mut x = 0.0_f64;
+        let mut x;
         let mut y = 0.0_f64;
         let mut used_w = 0.0_f64;
         self.run_rects.clear();
@@ -859,25 +1005,93 @@ impl Widget for MarkupTextBlockWidget {
             .map(|own| own.map_or(0.0, |own| shared - own))
             .collect();
 
-        for (idx, run) in self.runs.iter().enumerate() {
-            let sz = cx.measure_text_styled(&run.text, self.font_size, &run.font);
-            let lean = overhang(&run.font, self.font_size);
-            if x > 0.0 && x + sz.width + lean > max_w {
-                x = 0.0;
+        // The runs are one text to wrap: a line may end inside a run, and not just
+        // anywhere between two.
+        let text: String = self.runs.iter().map(|run| run.text.as_str()).collect();
+        let bytes: Vec<usize> = text
+            .char_indices()
+            .map(|(i, _)| i)
+            .chain([text.len()])
+            .collect();
+        let chars = bytes.len() - 1;
+        let breaks = LineBreaks::new(&text);
+        // What each run has of the bytes `from..to` of the whole text.
+        let pieces = |from: usize, to: usize| {
+            let mut at = 0;
+            self.runs.iter().enumerate().filter_map(move |(idx, run)| {
+                let start = at;
+                at += run.text.len();
+                let (a, b) = (from.max(start), to.min(at));
+                (a < b).then(|| (idx, a - start..b - start))
+            })
+        };
+        let (mut start, mut guess) = (0, 16);
+        while start < chars {
+            let width = |end: usize| {
+                let line = text[bytes[start]..bytes[end]].trim_end_matches(is_break_space);
+                let mut width = 0.0;
+                let mut lean = 0.0;
+                for (idx, range) in pieces(bytes[start], bytes[start] + line.len()) {
+                    let run = &self.runs[idx];
+                    width += cx
+                        .measure_text_styled(&run.text[range], self.font_size, &run.font)
+                        .width;
+                    lean = overhang(&run.font, self.font_size);
+                }
+                width + lean
+            };
+            // Measuring needs `cx`, which `largest_fit` cannot borrow mutably.
+            let width = RefCell::new(width);
+            let fit = start
+                + largest_fit(chars - start, guess, |n| {
+                    (width.borrow_mut())(start + n) <= max_w
+                });
+            let end = breaks.end(start, fit, true);
+            let last = end == chars;
+            x = 0.0;
+            for (idx, range) in pieces(bytes[start], bytes[end]) {
+                let run = &self.runs[idx];
+                let sz =
+                    cx.measure_text_styled(&run.text[range.clone()], self.font_size, &run.font);
+                let origin = Point::new(self.padding.x0 + x, self.padding.y0 + y);
+                self.run_rects.push((
+                    idx,
+                    range,
+                    Rect::from_origin_size(origin, Size::new(sz.width, line_h)),
+                ));
+                x += sz.width;
+                used_w = used_w.max(x + overhang(&run.font, self.font_size));
+            }
+            if !last {
                 y += line_h;
             }
-            let origin = Point::new(self.padding.x0 + x, self.padding.y0 + y);
-            self.run_rects.push((
-                idx,
-                Rect::from_origin_size(origin, Size::new(sz.width, line_h)),
-            ));
-            x += sz.width;
-            used_w = used_w.max(x + lean);
+            guess = end - start;
+            start = end;
+        }
+        for (link, &child) in self.links.iter_mut().zip(children) {
+            let pieces = || {
+                self.run_rects
+                    .iter()
+                    .filter(|(run, ..)| *run == link.run)
+                    .map(|&(.., rect)| rect)
+            };
+            // The node is on the first piece, so that a click at its middle, such
+            // as some screen readers send, lands on the words.
+            link.area = pieces().next().unwrap_or(Rect::ZERO);
+            let origin = link.area.origin().to_vec2();
+            *link.place.pieces.borrow_mut() = pieces().map(|piece| piece - origin).collect();
+            cx.measure_child(child, BoxConstraints::tight(link.area.size()));
         }
         constraints.constrain(Size::new(
             used_w + self.padding.x_value(),
             y + line_h + self.padding.y_value(),
         ))
+    }
+
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        for (link, &child) in self.links.iter().zip(children) {
+            cx.arrange_child(child, link.area + bounds.origin().to_vec2());
+        }
     }
 
     fn paint_bounds(&self, bounds: Rect) -> Rect {
@@ -891,11 +1105,11 @@ impl Widget for MarkupTextBlockWidget {
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         let theme = *cx.theme();
-        for &(idx, rel) in &self.run_rects {
+        for &(idx, ref range, rel) in &self.run_rects {
             let run = &self.runs[idx];
             let pos = Point::new(bounds.x0 + rel.x0, bounds.y0 + rel.y0);
             let col = run.color.unwrap_or_else(|| {
-                if run.on_click.is_some() {
+                if run.link.is_some() {
                     theme.colors.accent
                 } else {
                     theme.colors.text
@@ -903,7 +1117,7 @@ impl Widget for MarkupTextBlockWidget {
             });
             let drop = self.drops.get(idx).copied().unwrap_or(0.0);
             cx.draw_text_styled(
-                run.text.clone(),
+                run.text[range.clone()].to_string(),
                 Point::new(pos.x, pos.y + drop),
                 self.font_size,
                 run.font.clone(),
@@ -930,41 +1144,32 @@ impl Widget for MarkupTextBlockWidget {
         }
     }
 
-    fn event(
-        &mut self,
-        cx: &mut Cx<'_>,
-        event: &Event,
-        bounds: Rect,
+    #[cfg(feature = "a11y")]
+    fn accessibility(
+        &self,
+        _bounds: Rect,
         _state: NodeFlags,
-    ) -> Propagation {
-        if let Event::PointerDown {
-            pos,
-            button: MouseButton::Left,
-            ..
-        } = *event
-        {
-            let local = Point::new(pos.x - bounds.x0, pos.y - bounds.y0);
-            for &(idx, rel) in &self.run_rects {
-                if rel.contains(local)
-                    && let Some(cb) = self.runs[idx].on_click.as_mut()
-                {
-                    cb(cx);
-                    cx.request_paint();
-                    return Propagation::Stop;
-                }
-            }
-        }
-        Propagation::Continue
+    ) -> Option<sagui_core::accesskit::Node> {
+        let mut node = sagui_core::accesskit::Node::new(sagui_core::accesskit::Role::Label);
+        node.set_value(
+            self.runs
+                .iter()
+                .map(|r| r.text.as_str())
+                .collect::<String>(),
+        );
+        Some(node)
     }
 }
 
 #[cfg(test)]
 mod wrap_tests {
-    use super::{TextWrapping, wrap_lines};
+    use super::{TextWrapping, broken, wrap_lines};
+    use unicode_segmentation::UnicodeSegmentation;
 
     /// Every char is one wide.
     fn wrap(text: &str, width: usize, how: TextWrapping) -> Vec<String> {
-        wrap_lines(text, width as f64, how, &|s| s.chars().count() as f64)
+        let chars = |s: &str| s.chars().count() as f64;
+        wrap_lines(text, width as f64, how, &chars, Some(broken))
     }
 
     #[test]
@@ -986,6 +1191,28 @@ mod wrap_tests {
 
     #[test]
     fn random_text_keeps_every_letter_and_stays_within_the_width() {
+        const PIECES: [&str; 20] = [
+            "a",
+            "é",
+            "word",
+            " ",
+            "  ",
+            "-",
+            "/",
+            "\\",
+            ".",
+            ":",
+            "5",
+            "漢",
+            "。",
+            "「",
+            "っ",
+            "한",
+            "e\u{301}",
+            "👩\u{200d}👧",
+            "\u{a0}",
+            "\u{2011}",
+        ];
         let mut state = 7u64;
         let mut below = |n: u64| {
             state = state
@@ -993,19 +1220,114 @@ mod wrap_tests {
                 .wrapping_add(1);
             (state >> 33) % n
         };
-        for _ in 0..5_000 {
-            let text: String = (0..below(40))
-                .map(|_| ['a', 'é', '漢', 'b', ' '][below(5) as usize])
+        for round in 0..20_000 {
+            let text: String = (0..below(30))
+                .map(|_| PIECES[below(PIECES.len() as u64) as usize])
                 .collect();
             let width = 1 + below(12) as usize;
-            let lines = wrap(&text, width, TextWrapping::Wrap);
+            let how = if round % 4 == 0 {
+                TextWrapping::WrapWithOverflow
+            } else {
+                TextWrapping::Wrap
+            };
+            let lines = wrap(&text, width, how);
+            let context = format!("{text:?} {width} {how:?}: {lines:?}");
+            // Only what cannot be broken may run over.
+            let unbreakable = text.contains(['\u{a0}', '\u{2011}', '\u{200d}', '\u{301}'])
+                || how == TextWrapping::WrapWithOverflow;
             assert!(
-                lines.iter().all(|l| l.chars().count() <= width),
-                "{text:?} {width}: {lines:?}"
+                unbreakable || lines.iter().all(|l| l.chars().count() <= width),
+                "{context}"
             );
-            let bare = |s: &str| s.split_whitespace().collect::<String>();
-            assert_eq!(bare(&lines.concat()), bare(&text));
-            assert!(bare(&text).is_empty() || lines.iter().all(|l| !l.is_empty()));
+            // Every letter is kept, in order, and no line ends inside a grapheme or
+            // next to a no-break character.
+            let joined = super::collapsed(&text);
+            let starts: std::collections::HashSet<usize> =
+                joined.grapheme_indices(true).map(|(i, _)| i).collect();
+            let mut at = 0;
+            for line in lines.iter().filter(|l| !l.is_empty()) {
+                let from = at + joined[at..].find(line.as_str()).expect(&context);
+                assert!(joined[at..from].trim().is_empty(), "{context}");
+                at = from + line.len();
+                assert!(starts.contains(&from), "{context}");
+                assert!(at == joined.len() || starts.contains(&at), "{context}");
+                let glue = |c| matches!(c, '\u{a0}' | '\u{2011}');
+                if from > 0 && !joined[..from].ends_with(' ') {
+                    assert!(!line.starts_with(glue), "{context}");
+                    assert!(!joined[..from].ends_with(glue), "{context}");
+                }
+            }
+            assert!(joined[at..].trim().is_empty(), "{context}");
         }
+    }
+
+    #[test]
+    fn paths_and_addresses_break_after_their_punctuation() {
+        let wrap = |text, width| wrap(text, width, TextWrapping::Wrap);
+        assert_eq!(
+            wrap("C:/Users/maria/report.pdf", 10),
+            ["C:/Users/", "maria/", "report.pdf"]
+        );
+        assert_eq!(
+            wrap(r"C:\Users\maria\notes", 10),
+            [r"C:\Users\", r"maria\", "notes"]
+        );
+        assert_eq!(
+            wrap("https://example.com/a?page=2&sort=name", 12),
+            ["https://", "example.com/", "a?page=2&", "sort=name"]
+        );
+        assert_eq!(
+            wrap("alpha_beta_gamma,delta", 11),
+            ["alpha_beta_", "gamma,delta"]
+        );
+        // Not a piece of one or two letters on its own, and not inside a number.
+        assert_eq!(wrap("x.abcdefgh", 6), ["x.abcd", "efgh"]);
+        assert_eq!(wrap("abcdefgh.py", 9), ["abcdefgh.", "py"]);
+        assert_eq!(wrap("total:3.14159265", 8), ["total:", "3.141592", "65"]);
+    }
+
+    #[test]
+    fn a_hyphen_between_letters_ends_a_line() {
+        let wrap = |text, width| wrap(text, width, TextWrapping::Wrap);
+        assert_eq!(wrap("a well-known fact", 8), ["a well-", "known", "fact"]);
+        assert_eq!(
+            wrap("it is -5 or 2024-01-05", 7),
+            ["it is", "-5 or", "2024-01", "-05"]
+        );
+        assert_eq!(wrap("on the e-mail", 9), ["on the", "e-mail"]);
+        assert_eq!(wrap("run --verbose now", 8), ["run", "--verbos", "e now"]);
+    }
+
+    #[test]
+    fn chinese_and_japanese_break_between_characters_but_not_around_punctuation() {
+        let wrap = |text, width| wrap(text, width, TextWrapping::Wrap);
+        assert_eq!(wrap("Name 漢字漢字漢字", 8), ["Name 漢字漢", "字漢字"]);
+        assert_eq!(wrap("漢字漢字。漢字", 4), ["漢字漢", "字。漢字"]);
+        assert_eq!(wrap("漢字漢「字」漢", 4), ["漢字漢", "「字」漢"]);
+        assert_eq!(wrap("ひらがなっぽい", 4), ["ひらが", "なっぽい"]);
+        assert_eq!(wrap("コンピューター", 5), ["コンピュー", "ター"]);
+        // Korean breaks at its spaces.
+        assert_eq!(wrap("안녕 하세요", 4), ["안녕", "하세요"]);
+    }
+
+    #[test]
+    fn no_break_characters_and_graphemes_stay_whole() {
+        let wrap = |text, width| wrap(text, width, TextWrapping::Wrap);
+        assert_eq!(wrap("is 10\u{a0}km far", 6), ["is", "10\u{a0}km", "far"]);
+        assert_eq!(
+            wrap("an x\u{2011}ray scan", 6),
+            ["an", "x\u{2011}ray", "scan"]
+        );
+        assert_eq!(wrap("abce\u{301}fg", 4), ["abc", "e\u{301}fg"]);
+        assert_eq!(wrap("ab👩\u{200d}👧cd", 3), ["ab", "👩\u{200d}👧", "cd"]);
+    }
+
+    #[test]
+    fn overflow_wrapping_still_uses_the_places_inside_a_word() {
+        let wrap = |text, width| wrap(text, width, TextWrapping::WrapWithOverflow);
+        assert_eq!(
+            wrap("see docs/abcdefghij", 6),
+            ["see", "docs/", "abcdefghij"]
+        );
     }
 }

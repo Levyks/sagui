@@ -3,7 +3,7 @@
 //!
 //! Open popups form a tree. A popup opened by a widget inside another popup is its
 //! child; opening one closes its siblings (and their children), never its ancestors,
-//! and closing one closes its children. See `docs/popups.md`.
+//! and closing one closes its children. See `crates/sagui/docs/popups.md`.
 
 use super::{Cx, NodeFlags, PendingAction, UiTree, View};
 use crate::event::{Key, Modifiers};
@@ -113,8 +113,10 @@ pub enum Dismiss {
 
 /// Why a popup closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CloseReason {
     Escape,
+    /// The pointer was pressed outside the popup.
     OutsidePress,
     /// The opener or the anchor was removed, hidden, disabled or scrolled away.
     OwnerGone,
@@ -147,6 +149,8 @@ pub struct PopupOptions {
     modal: bool,
     fill_window: bool,
     press_through: bool,
+    beside_own: bool,
+    sheet: Option<&'static Sheet>,
     tab_into: bool,
     on_close: Option<CloseHandler>,
     on_key: Option<KeyHandler>,
@@ -166,6 +170,8 @@ impl Default for PopupOptions {
             modal: false,
             fill_window: false,
             press_through: false,
+            beside_own: false,
+            sheet: None,
             tab_into: false,
             on_close: None,
             on_key: None,
@@ -236,6 +242,18 @@ macro_rules! option_setters {
             self.options_mut().press_through = true;
             self
         }
+        /// Leaves the popup that the same widget has open already, and closes with it.
+        /// Default: a new popup takes the place of the one before.
+        pub fn beside_own(mut self) -> Self {
+            self.options_mut().beside_own = true;
+            self
+        }
+        /// On a phone ([`UiTree::is_phone`]), show it at the bottom of the window, as wide
+        /// as that, over a dimmed background, instead of at its anchor.
+        pub fn sheet_on_phone(mut self) -> Self {
+            self.options_mut().sheet = Some(&SHEET);
+            self
+        }
         /// Cover the whole window and ignore the anchor's position, for content that
         /// draws its own backdrop, such as a dialog.
         pub fn fill_window(mut self) -> Self {
@@ -288,6 +306,17 @@ pub(super) struct PopupLayer {
     dismiss: fn(&mut UiTree),
     close_all: fn(&mut UiTree),
 }
+
+/// How a popup is a sheet, reached through the option that asks for it.
+pub(super) struct Sheet {
+    place: fn(&mut UiTree, usize, Size) -> bool,
+    pub(super) dim: fn(&UiTree, &mut crate::render::RenderList, crate::color::Color),
+}
+
+static SHEET: Sheet = Sheet {
+    place: UiTree::place_sheet,
+    dim: UiTree::dim_for_sheet,
+};
 
 static LAYER: PopupLayer = PopupLayer {
     mount: UiTree::mount_popup,
@@ -374,6 +403,13 @@ impl<'a> Cx<'a> {
         self.popup(view).anchor(origin).gap(0.0).open()
     }
 
+    /// The render backend drawing the window, such as `"d2d"`, as
+    /// [`App::on_backend`](crate::app::App::on_backend) reports it. `None`
+    /// outside a real event.
+    pub fn backend_name(&self) -> Option<&'static str> {
+        self.interaction.as_ref().and_then(|cx| cx.backend_name)
+    }
+
     /// The popup the calling widget is in, or `None` in the window itself.
     pub fn current_popup(&self) -> Option<PopupHandle> {
         self.popup
@@ -415,6 +451,7 @@ impl<'a> Cx<'a> {
 
 /// Request for the host, emitted when `UiTree::set_external_popups(true)` is enabled
 /// and each popup is its own window.
+#[non_exhaustive]
 pub enum ExternalPopupRequest {
     /// Open a window for this popup beside the one whose tree sent the request.
     Open {
@@ -441,6 +478,10 @@ pub(super) struct Overlay {
 }
 
 impl Overlay {
+    pub(super) fn sheet(&self) -> Option<&'static Sheet> {
+        self.options.sheet
+    }
+
     pub(super) fn is_passive(&self) -> bool {
         self.options.focus == PopupFocus::None
     }
@@ -468,12 +509,64 @@ pub(super) fn modal_floor(overlays: &[Overlay]) -> Option<usize> {
     overlays.iter().rposition(|o| o.options.modal)
 }
 
+/// Where the topmost modal popup is, for what is kept above it.
+#[doc(hidden)]
+#[derive(Debug, Clone, Default)]
+pub struct ModalArea {
+    /// What it shows: for one that fills the window, what is in it, not the scrim.
+    pub surface: Rect,
+    /// The controls in it that take the keyboard focus.
+    pub controls: Vec<Rect>,
+    /// The one that has the focus.
+    pub focused: Option<Rect>,
+}
+
+impl UiTree {
+    pub(super) fn modal_area(&self) -> Option<ModalArea> {
+        let overlay = &self.overlays[modal_floor(&self.overlays)?];
+        let node = self.nodes.get(overlay.node)?;
+        let surface = if overlay.options.fill_window {
+            node.children
+                .iter()
+                .filter_map(|&child| self.bounds(child))
+                .reduce(|all, next| all.union(next))?
+        } else {
+            node.bounds
+        };
+        if surface.width() <= 0.0 || surface.height() <= 0.0 {
+            return None;
+        }
+        let mut area = ModalArea {
+            surface,
+            ..Default::default()
+        };
+        let mut stack = vec![overlay.node];
+        while let Some(id) = stack.pop() {
+            let Some(node) = self.nodes.get(id) else {
+                continue;
+            };
+            if node.flags.contains(NodeFlags::FOCUSABLE) && node.props.cached_visible {
+                area.controls.push(node.bounds);
+                if self.focused == Some(id) {
+                    area.focused = Some(node.bounds);
+                }
+            }
+            stack.extend(node.children.iter().copied());
+        }
+        Some(area)
+    }
+}
+
 pub(super) struct Interaction<'a> {
     pub(super) pointer_rested: bool,
+    pub(super) finger: bool,
+    pub(super) fling: bool,
+    pub(super) pan_start: bool,
     pub(super) nodes: &'a SlotMap<NodeId, super::Node>,
     pub(super) root: Option<NodeId>,
     pub(super) overlays: &'a [Overlay],
     pub(super) raised: &'a [NodeId],
+    pub(super) backend_name: Option<&'static str>,
 }
 
 impl Interaction<'_> {
@@ -545,6 +638,10 @@ impl UiTree {
             overlays: &self.overlays,
             raised: &self.raised,
             pointer_rested: self.pointer_rested,
+            finger: self.finger.touching,
+            fling: self.finger.fling,
+            pan_start: self.finger.pan_start,
+            backend_name: self.backend_name,
         }
     }
 
@@ -552,6 +649,7 @@ impl UiTree {
         !self.overlays.is_empty()
     }
 
+    /// Whether the popup is open, or about to open.
     pub fn is_popup_open(&self, popup: PopupHandle) -> bool {
         self.overlays.iter().any(|o| o.handle == popup)
             || self.queued_popups.iter().any(|r| r.handle == popup)
@@ -681,6 +779,12 @@ impl UiTree {
         id
     }
 
+    /// The popup that `owner` opened last.
+    pub(super) fn popup_of(&self, owner: NodeId) -> Option<PopupHandle> {
+        let mut popups = self.overlays.iter().rev();
+        popups.find(|o| o.owner == Some(owner)).map(|o| o.handle)
+    }
+
     /// Index of the overlay holding `id`.
     pub(super) fn overlay_of(&self, id: NodeId) -> Option<usize> {
         let top = self.top_ancestor(id);
@@ -735,7 +839,10 @@ impl UiTree {
         self.close_overlays(&tooltips, CloseReason::Closed);
 
         let holder = owner.and_then(|id| self.overlay_of(id));
-        let parent = holder.map(|i| self.overlays[i].handle);
+        let own = owner.filter(|_| options.beside_own);
+        let parent = own
+            .and_then(|id| self.popup_of(id))
+            .or_else(|| holder.map(|i| self.overlays[i].handle));
         if !passive {
             let siblings: SmallVec<[PopupHandle; 2]> = self
                 .overlays
@@ -910,6 +1017,13 @@ impl UiTree {
         for index in 0..self.overlays.len() {
             self.place_popup(index, viewport);
         }
+        // What is above the popups makes way for a modal one, now that it has
+        // its place.
+        for id in self.raised.clone() {
+            if let Some(bounds) = self.bounds(id) {
+                self.arrange_node(id, bounds);
+            }
+        }
     }
 
     /// Closes popups whose anchor view is scrolled or clipped out of sight.
@@ -927,6 +1041,34 @@ impl UiTree {
         }
     }
 
+    /// Places popup `index` at the bottom of a phone. `false` on anything else.
+    fn place_sheet(&mut self, index: usize, viewport: Size) -> bool {
+        if !self.is_phone() {
+            return false;
+        }
+        let node = self.overlays[index].node;
+        let width = (viewport.width - 2.0 * MARGIN).max(0.0);
+        let max = Size::new(width, viewport.height * 0.7);
+        let fill = self.overlays[index].options.match_width;
+        let min = Size::new(if fill { width } else { 0.0 }, 0.0);
+        self.overlays[index].natural = None;
+        let size = self.measure_node(node, BoxConstraints::new(min, max));
+        let origin = Point::new(
+            (viewport.width - size.width) * 0.5,
+            viewport.height - MARGIN - size.height,
+        );
+        self.arrange_node(node, Rect::from_origin_size(origin, size));
+        true
+    }
+
+    /// Dims the window behind a sheet.
+    fn dim_for_sheet(&self, list: &mut crate::render::RenderList, scrim: crate::color::Color) {
+        if self.is_phone() {
+            let window = Rect::from_origin_size(Point::ORIGIN, self.viewport);
+            crate::render::PaintCx::new(list, self.dpi_scale).fill_rect(window, scrim);
+        }
+    }
+
     fn place_popup(&mut self, index: usize, viewport: Size) {
         let overlay = &self.overlays[index];
         let node = overlay.node;
@@ -935,6 +1077,12 @@ impl UiTree {
             self.arrange_node(node, Rect::from_origin_size(Point::ORIGIN, viewport));
             return;
         }
+        if let Some(sheet) = overlay.sheet()
+            && (sheet.place)(self, index, viewport)
+        {
+            return;
+        }
+        let overlay = &self.overlays[index];
         let o = &overlay.options;
         let (side, align, shift) = (o.side, o.align, o.shift);
         let mut gap = o.gap;
@@ -1376,7 +1524,7 @@ impl UiTree {
         order
     }
 
-    fn focusable_in(&self, scope: Option<NodeId>) -> Vec<NodeId> {
+    pub(super) fn focusable_in(&self, scope: Option<NodeId>) -> Vec<NodeId> {
         let mut out = Vec::new();
         if let Some(root) = scope {
             self.collect_focusable(root, &mut out);
@@ -1444,6 +1592,10 @@ impl UiTree {
                 overlays: &self.overlays,
                 raised: &self.raised,
                 pointer_rested: self.pointer_rested,
+                finger: self.finger.touching,
+                fling: self.finger.fling,
+                pan_start: self.finger.pan_start,
+                backend_name: self.backend_name,
             }),
             needs_layout: &mut requested_layout,
             needs_paint: &mut requested_paint,

@@ -1,7 +1,7 @@
 //! The examples in `docs/`, copied so that they are compiled and run.
 #![cfg(feature = "headless")]
 
-/// docs/data-controls.md
+/// crates/sagui/docs/data-controls.md
 mod cells {
     use sagui::prelude::*;
 
@@ -63,7 +63,7 @@ mod cells {
     }
 }
 
-/// docs/forms.md
+/// crates/sagui/docs/forms.md
 mod search {
     use sagui::prelude::*;
 
@@ -101,7 +101,7 @@ mod search {
     }
 }
 
-/// docs/reactivity.md
+/// crates/sagui/docs/reactivity.md
 mod layers {
     use sagui::prelude::*;
 
@@ -124,7 +124,7 @@ mod layers {
     }
 }
 
-/// docs/headless-testing.md
+/// crates/sagui/docs/headless-testing.md
 mod locate {
     use sagui::{
         headless::{Role, TestApp},
@@ -148,7 +148,7 @@ mod locate {
     }
 }
 
-/// docs/popups.md
+/// crates/sagui/docs/popups.md
 mod popups {
     use sagui::prelude::*;
 
@@ -219,7 +219,7 @@ mod popups {
     }
 }
 
-/// docs/data-controls.md
+/// crates/sagui/docs/data-controls.md
 mod lists {
     use sagui::prelude::*;
 
@@ -265,7 +265,7 @@ mod lists {
     }
 }
 
-/// docs/data-controls.md
+/// crates/sagui/docs/data-controls.md
 mod virtual_lists {
     use sagui::prelude::*;
 
@@ -292,7 +292,7 @@ mod virtual_lists {
     }
 }
 
-/// docs/data-controls.md
+/// crates/sagui/docs/data-controls.md
 mod selects {
     mod address {
         use sagui::prelude::*;
@@ -408,7 +408,7 @@ mod selects {
     }
 }
 
-/// docs/data-controls.md
+/// crates/sagui/docs/data-controls.md
 mod suggestions {
     use sagui::prelude::*;
 
@@ -423,7 +423,7 @@ mod suggestions {
     }
 }
 
-/// docs/forms.md
+/// crates/sagui/docs/forms.md
 mod own_language {
     use sagui::prelude::syntax::{CLike, Language, LineState, Quote, Token, TokenKind};
     use sagui::prelude::*;
@@ -472,7 +472,7 @@ mod own_language {
     }
 }
 
-/// docs/forms.md
+/// crates/sagui/docs/forms.md
 mod handle {
     use sagui::prelude::*;
 
@@ -508,5 +508,214 @@ mod handle {
         assert_eq!(json.get(), "{\"a\":1,\"b\":2}");
         ui.button("Redo").click();
         assert_eq!(json.get(), "{\"a\":1,\n\"b\":2}");
+    }
+}
+
+/// crates/sagui/docs/layout-contract.md and crates/sagui/docs/getting-started.md
+mod centred_page {
+    use sagui::headless::TestApp;
+    use sagui::prelude::*;
+
+    fn page(name: Signal<String>) -> impl View {
+        scroll(
+            col![
+                col![text("Settings").heading(), text_input(name).label("Name")]
+                    .gap(12)
+                    .centered(560.)
+            ]
+            .padding(16),
+        )
+    }
+
+    #[test]
+    fn the_page_is_centred_and_takes_a_narrow_window() {
+        for (window, expected) in [(900., (170., 730.)), (400., (16., 384.))] {
+            let name = signal(String::new());
+            let mut ui = TestApp::builder()
+                .size(window, 400)
+                .mount(move || page(name));
+            let field = ui.input("Name").bounds();
+            assert_eq!((field.x0, field.x1), expected, "window {window}");
+        }
+    }
+}
+
+/// docs/system.md
+mod system_services {
+    use sagui::headless::TestHarness;
+    use sagui::prelude::*;
+
+    fn view() -> impl View {
+        let said = signal(String::new());
+        col![
+            button("Open the website").on_click(move || {
+                if let Err(error) = system::open_url("https://example.com") {
+                    said.set(error.to_string());
+                }
+            }),
+            button("Choose a picture").on_click(move || {
+                let picker = system::FilePicker::new().images();
+                let asked = system::pick_files(picker, move |files| {
+                    said.set(match files.first() {
+                        Some(file) => file.name().to_owned(),
+                        None => "Nothing chosen".to_owned(),
+                    });
+                });
+                if let Err(error) = asked {
+                    said.set(error.to_string());
+                }
+            }),
+            text(move || said.get()),
+        ]
+    }
+
+    #[test]
+    fn links_and_pictures_work_and_say_when_they_cannot() {
+        let mut app = TestHarness::new(view());
+        let system = app.system();
+        app.button("Open the website").click();
+        assert_eq!(system.opened(), ["https://example.com"]);
+        app.button("Choose a picture").click();
+        app.run_tasks();
+        assert!(app.drawn_texts().contains(&"Nothing chosen"));
+        system.fail_with(system::SystemError::Unsupported);
+        app.button("Choose a picture").click();
+        assert!(
+            app.drawn_texts()
+                .contains(&"not supported on this platform")
+        );
+    }
+}
+
+/// crates/sagui/docs/phone.md
+mod phone {
+    use sagui::core::accesskit::Role;
+    use sagui::core::geometry::Vec2;
+    use sagui::core::touch::TouchPhase::{Ended, Moved, Started};
+    use sagui::headless::TestHarness;
+    use sagui::prelude::*;
+    use std::time::Duration;
+
+    fn pages() -> impl View {
+        let pages = Pages::new();
+        page_stack(
+            pages,
+            button("Details").on_click(move || pages.push("Details", || label("More here"))),
+        )
+    }
+
+    fn places() -> impl View {
+        navigation_view(
+            signal(0),
+            vec![
+                nav_item("Home", label("Home")),
+                nav_item("Settings", label("Settings")),
+            ],
+        )
+        .display_mode(PaneDisplayMode::Auto)
+        .bottom_bar()
+    }
+
+    fn inbox(busy: RwSignal<bool>) -> impl View {
+        let row = swipe_actions(row![label("Message")].padding(16)).trailing([swipe_action(
+            "Delete",
+            || println!("deleted"),
+        )
+        .danger()]);
+        pull_to_refresh(scroll_viewer(row), busy, move || busy.set(true))
+    }
+
+    fn phone(view: impl View) -> TestHarness {
+        let theme = Theme::sagui().density(Density::Touch);
+        let ui = TestHarness::new(view).with_size(360.0, 720.0);
+        let mut ui = ui.bind_theme(theme);
+        ui.pump_frame();
+        ui
+    }
+
+    #[test]
+    fn the_examples_do_what_the_page_says() {
+        let mut ui = phone(pages());
+        ui.button("Details").click();
+        ui.advance_time(Duration::from_secs(1));
+        assert!(ui.drawn_texts().contains(&"More here"));
+        assert!(ui.go_back());
+
+        let mut ui = phone(places());
+        assert!(ui.by_role(Role::Link).name("Settings").center().y > 600.0);
+
+        let busy = signal(false);
+        let mut ui = phone(inbox(busy));
+        let top = Point::new(100.0, 20.0);
+        ui.touch(Started, 0, top);
+        for step in 1..=30 {
+            ui.advance_time(Duration::from_millis(16));
+            ui.touch(Moved, 0, top + Vec2::new(0.0, f64::from(step) * 10.0));
+        }
+        ui.touch(Ended, 0, top + Vec2::new(0.0, 300.0));
+        assert!(busy.get());
+    }
+}
+
+/// crates/sagui/docs/android.md
+#[cfg(feature = "native")]
+#[allow(dead_code)]
+mod android {
+    use sagui::prelude::*;
+
+    sagui::android_main!(run);
+
+    // Opens a window, so it is only compiled.
+    pub fn run() {
+        App::new().title("Hello").run(|| text("Hello"));
+    }
+}
+
+/// crates/sagui/docs/theming.md
+mod look {
+    use sagui::prelude::*;
+
+    fn paper() -> Theme {
+        Theme::sagui().radius(2.0).configure(|t| {
+            t.slider.thumb = 20.0;
+            t.slider.track = 6.0;
+            t.toggle.width = 44.0;
+            t.toggle.height = 24.0;
+            t.progress.height = 10.0;
+            t.badge.radius = Some(2.0);
+        })
+    }
+
+    fn network(volume: Signal<f64>, wifi: Signal<bool>) -> impl View {
+        let form = col![
+            toggle_switch("Wi-Fi", wifi).style(|style, theme, _state, on| ToggleStyle {
+                track: if on {
+                    theme.colors.success
+                } else {
+                    style.track
+                },
+                ..style
+            }),
+            slider(volume, 0.0, 100.0).style(|style, theme, _state| SliderStyle {
+                fill: theme.colors.text,
+                border: theme.colors.text,
+                ..style
+            }),
+            progress_bar(volume),
+            badge("Connected").success(),
+        ]
+        .gap(12.0);
+        theme_scope(paper(), form)
+    }
+
+    #[test]
+    fn the_look_reaches_the_controls() {
+        let mut ui = sagui::headless::TestApp::new(network(signal(40.0), signal(true)));
+        ui.expect_text("Connected");
+        assert_eq!(
+            ui.by_role(sagui::headless::Role::Switch).bounds().height(),
+            32.0
+        );
+        ui.assert_accessible();
     }
 }

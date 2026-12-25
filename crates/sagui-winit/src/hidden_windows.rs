@@ -145,6 +145,12 @@ impl ApplicationHandler<TrayUserEvent> for Fixture {
         assert_ne!(id, second);
         assert_eq!(secondary.window.is_visible(), Some(false));
         secondary.cursor_pos = Point::new(16., 16.);
+        // A file dialog belongs to the window that has the focus.
+        #[cfg(feature = "dialogs")]
+        for focused in [second, id, second] {
+            app.window_event(el, focused, WindowEvent::Focused(true));
+            assert_eq!(system::parent().map(|w| w.id()), Some(focused));
+        }
         app.window_event(el, second, WindowEvent::RedrawRequested);
         assert_eq!(
             app.secondary_windows[0]
@@ -504,7 +510,13 @@ fn hidden_native_window_lifecycle() {
     };
     services.app.hidden = true;
     event_loop.run_app_on_demand(&mut services).unwrap();
+
+    #[cfg(has_gdi)]
+    recovery::cases(&mut event_loop);
 }
+
+#[cfg(has_gdi)]
+mod recovery;
 
 struct ServicesCase {
     app: WinitAppHandler,

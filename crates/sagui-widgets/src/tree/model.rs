@@ -53,8 +53,7 @@ pub(super) struct Item {
     /// A branch whose children are loaded when it opens.
     pub lazy: bool,
     pub load: LoadState,
-    /// Stays with the item across walks, for assistive technology.
-    #[cfg(feature = "a11y")]
+    /// Stays with the item across walks, for double clicks and assistive technology.
     pub identity: u64,
 }
 
@@ -107,7 +106,6 @@ pub(super) struct Entry {
     /// No later sibling is on screen, so its tree line ends here.
     pub last: bool,
     pub mark: CheckState,
-    #[cfg(feature = "a11y")]
     pub identity: u64,
 }
 impl Entry {
@@ -136,7 +134,6 @@ impl Entry {
             open: false,
             last: false,
             mark: CheckState::Unchecked,
-            #[cfg(feature = "a11y")]
             identity: 0,
         }
     }
@@ -181,10 +178,7 @@ impl Model {
             let at = self.entries.len();
             self.pending.extend(note.map(|note| (at, note)));
         }
-        #[cfg(feature = "a11y")]
-        {
-            entry.identity = item.identity;
-        }
+        entry.identity = item.identity;
         self.entries.push(entry);
     }
 
@@ -200,10 +194,7 @@ impl Model {
             let mut entry = Entry::new(Some(index), self.entries[index].depth + 1);
             entry.note = Some(Box::new(note));
             entry.end = self.entries.len() + 1;
-            #[cfg(feature = "a11y")]
-            {
-                entry.identity = self.entries[index].identity;
-            }
+            entry.identity = self.entries[index].identity;
             self.entries.push(entry);
         }
         self.entries[index].end = self.entries.len();
@@ -353,8 +344,7 @@ impl Model {
         }
         // A parent gesture supersedes old descendant exceptions, even under
         // collapsed branches. Disabled branches remain untouched.
-        for j in i..end {
-            let e = &mut self.entries[j];
+        for (j, e) in self.entries.iter_mut().enumerate().take(end).skip(i) {
             if !e.enabled {
                 continue;
             }

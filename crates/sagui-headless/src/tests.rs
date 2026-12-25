@@ -1566,7 +1566,8 @@ fn live_locale_updates_open_menus_and_preserves_focus_and_edits() {
         }
     }
 
-    app.click_at(Point::new(menu_origin.x + 12.0, menu_origin.y + 46.0));
+    let copy = app.by_text("Copiar o texto selecionado").bounds().center();
+    app.click_at(copy);
     assert_eq!(app.clipboard_text().as_deref(), Some("draft"));
     assert!(!app.has_open_popups());
 

@@ -11,6 +11,15 @@ use std::rc::Rc;
 
 type OnFiles = Box<dyn FnMut(Vec<PathBuf>, DropInfo)>;
 
+/// An area that files can be dropped on. Made by [`drop_zone`].
+///
+/// ```
+/// use sagui_widgets::{drop_zone, label};
+///
+/// let target = drop_zone(label("Drop pictures here"))
+///     .accept_extensions(["png", "jpg"])
+///     .on_files(|paths, _| println!("{} files", paths.len()));
+/// ```
 pub struct DropZone<C> {
     modifiers: sagui_core::tree::Modifiers,
     child: C,
@@ -26,7 +35,7 @@ pub struct DropZone<C> {
 ///
 /// Values dragged inside the window are taken with
 /// [`ViewExt::on_drop`], which works on this view like on any other. See
-/// `docs/drag-and-drop.md` for what each platform reports.
+/// `crates/sagui/docs/drag-and-drop.md` for what each platform reports.
 pub fn drop_zone<C: View>(child: C) -> DropZone<C> {
     DropZone {
         modifiers: Default::default(),

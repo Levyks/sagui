@@ -9,6 +9,7 @@ use smallvec::SmallVec;
 
 impl UiTree {
     /// Hit-tests the deepest node containing `point` (checking overlays first, respecting clip rects).
+    #[inline(never)]
     pub fn hit_test(&self, point: Point) -> Option<NodeId> {
         self.visual_hit(point).filter(|&id| self.can_interact(id))
     }
@@ -118,6 +119,7 @@ impl UiTree {
     }
 
     /// Applies pending reactive and layout changes, so input hits what is current.
+    #[inline(never)]
     pub(super) fn prepare_dispatch(&mut self) {
         self.process_reactive_updates();
         if self.needs_layout && self.viewport != crate::geometry::Size::ZERO {
@@ -129,6 +131,7 @@ impl UiTree {
     pub fn dispatch_event(&mut self, event: &Event) {
         self.prepare_dispatch();
         self.event_used = false;
+        self.before_event(event);
         self.pointer_rested =
             matches!(*event, Event::PointerMove { pos, .. } if pos == self.pointer);
         if let Event::PointerMove { pos, .. }
@@ -137,54 +140,77 @@ impl UiTree {
         {
             self.pointer = pos;
         }
-        // Before a drag, which may swallow the event, has its say.
+        // Before a drag, which may swallow the event, has its say. `rest` is the
+        // press this event belongs to, while the pointer has stayed where it was.
+        let mut rest = None;
         match *event {
-            Event::PointerMove { pos, .. } => {
-                if let Some(press) = &mut self.press {
+            Event::PointerMove { pos, .. } | Event::PointerUp { pos, .. } => {
+                let released = match *event {
+                    Event::PointerUp { button, .. } => Some(button),
+                    _ => None,
+                };
+                if let Some(press) = &mut self.press
+                    && released.is_none_or(|button| button == press.button)
+                {
                     press.rested &= pos.distance(press.pos) < press::SLOP;
+                    if press.rested && (released.is_some() || self.pressed == Some(press.target)) {
+                        rest = Some((*press, pos));
+                    }
+                    if released.is_some() {
+                        self.press = None;
+                    }
                 }
             }
             Event::PointerWheel { .. } | Event::PointerPan { .. } => self.scrolled_under_press(),
             _ => {}
         }
-        let released = match *event {
-            Event::PointerUp { pos, button, .. } => {
-                let press = self.press.take_if(|p| p.button == button);
-                press.map(|mut press| {
-                    press.rested &= pos.distance(press.pos) < press::SLOP;
-                    press
-                })
-            }
-            _ => None,
-        };
         if self.gesture_event(event) {
             self.process_reactive_updates();
             return;
         }
+        // A pointer at rest is where the pressed node has gone to.
+        let rest = rest.map(|(press, pos)| (press.target, self.moved_with(&press, pos)));
+        let moved;
+        let event = match (rest, event) {
+            (Some((_, pos)), &Event::PointerMove { modifiers, .. }) => {
+                moved = Event::PointerMove { pos, modifiers };
+                &moved
+            }
+            (
+                Some((_, pos)),
+                &Event::PointerUp {
+                    button, modifiers, ..
+                },
+            ) => {
+                moved = Event::PointerUp {
+                    pos,
+                    button,
+                    modifiers,
+                };
+                &moved
+            }
+            _ => event,
+        };
 
         match *event {
             Event::PointerMove { pos, .. } => {
                 let hit = self.passive_hit(pos);
-                let held = self
-                    .press
-                    .take_if(|p| p.rested && Some(p.target()) == self.pressed);
                 // A pointer at rest stays on what it pressed, wherever that went.
-                if held.is_none() {
+                if rest.is_none() {
                     self.set_hovered(hit);
                 }
-                self.tooltip_pointer(Some(pos));
+                self.tooltip_pointer(Some(self.pointer));
                 // If a node is currently pressed (pointer capture), route drags to it even outside its bounds.
                 if let Some(target) = self.pressed.or(hit) {
-                    self.bubble_pressed(target, event, held.as_ref());
-                }
-                if let Some(press) = held {
-                    // Unless the widget ended the press.
-                    if self.pressed == Some(press.target()) {
-                        self.press = Some(press);
-                    }
+                    self.bubble_event(target, event);
                 }
             }
-            Event::PointerDown { pos, button, .. } => {
+            Event::PointerDown {
+                pos,
+                button,
+                mut click_count,
+                modifiers,
+            } => {
                 // A press means the user knows what this is.
                 self.hide_tooltip();
                 // Clicking outside open popups dismisses them first, from the top
@@ -228,6 +254,18 @@ impl UiTree {
                 }
                 // After a press already under way, if any, was given up.
                 self.press = press;
+                if let Some(press) = press {
+                    if click_count > 1 {
+                        click_count = self.click_count(&press, click_count);
+                    }
+                    self.last_click = Some((press.target, press.parent, click_count));
+                }
+                let event = &Event::PointerDown {
+                    pos,
+                    button,
+                    click_count,
+                    modifiers,
+                };
                 if let Some(native) = self.native.take() {
                     native.press(self, hit);
                 }
@@ -258,7 +296,7 @@ impl UiTree {
                     // A release never starts a new gesture. If another target
                     // now covers the pressed point, cancel instead of activating.
                     if let Some(old) = prev_pressed
-                        && released.as_ref().is_none_or(|p| !p.rested)
+                        && rest.is_none()
                         && hit != Some(old)
                         && self.nodes[old].bounds.contains(pos)
                     {
@@ -269,17 +307,17 @@ impl UiTree {
                         prev_pressed
                     }
                 } else {
-                    match &released {
-                        Some(press) if press.rested => Some(press.target()),
-                        _ => hit,
-                    }
+                    rest.map_or(hit, |(target, _)| Some(target))
                 };
-                if let Some(target) = target.filter(|&id| self.is_shown(id)) {
-                    let rested = released.as_ref().filter(|p| p.rested);
-                    self.bubble_pressed(target, event, rested);
+                if let Some(target) = target
+                    && self.is_shown(target)
+                {
+                    self.bubble_event(target, event);
                 }
             }
-            Event::PointerWheel { pos, .. } | Event::PointerPan { pos, .. } => {
+            Event::PointerWheel { pos, .. }
+            | Event::PointerPan { pos, .. }
+            | Event::Pinch { pos, .. } => {
                 if let Some(target) = self.passive_hit(pos) {
                     self.event_used = self.bubble_event(target, event) == Propagation::Stop;
                 }
@@ -313,7 +351,10 @@ impl UiTree {
             | Event::Drop(_)
             | Event::DragEnd { .. }
             | Event::DragScroll { .. }
-            | Event::LongPress { .. } => {}
+            | Event::LongPress { .. }
+            | Event::PanEnd { .. }
+            | Event::MoveSelection { .. }
+            | Event::TextTools { .. } => {}
             Event::DragLeave => {
                 if let Some(driver) = self.dnd {
                     (driver.end_files)(self);
@@ -479,6 +520,11 @@ impl UiTree {
             delta_x,
             delta_y,
         };
+        if let Some((owner, pan)) = self.finger.pan_owner
+            && self.nodes.contains_key(owner)
+        {
+            return (pan.moved)(self, owner, &event);
+        }
         // Virtualized or dynamic content may have been replaced since the pan began.
         let target = Some(target)
             .filter(|&id| self.can_interact(id))
@@ -704,6 +750,8 @@ impl UiTree {
                 PendingAction::AllowDrop(effect) => self.drop_allowed = Some(effect),
                 PendingAction::KeepPointer => self.keep_pointer = true,
                 PendingAction::Announce(text) => self.announce(text),
+                PendingAction::Haptic(haptic) => self.finger.haptic = Some(haptic),
+                PendingAction::CapturePan(end) => self.finger.pan_owner = Some((id, end)),
                 popup => popups.push(popup),
             }
         }
@@ -718,16 +766,6 @@ impl UiTree {
     }
 
     pub(super) fn bubble_event(&mut self, start: NodeId, event: &Event) -> Propagation {
-        self.bubble_pressed(start, event, None)
-    }
-
-    /// Bubbles `event`, each node seeing the pointer moved along with it since `press`.
-    fn bubble_pressed(
-        &mut self,
-        start: NodeId,
-        event: &Event,
-        press: Option<&press::Press>,
-    ) -> Propagation {
         let mut path: SmallVec<[NodeId; 16]> = SmallVec::new();
         let mut cur = Some(start);
         while let Some(id) = cur {
@@ -736,17 +774,8 @@ impl UiTree {
         }
 
         for id in path {
-            if !self.can_interact(id) {
-                continue;
-            }
-            let taken = match press {
-                Some(press) => {
-                    let event = self.pressed_event(press, id, event);
-                    self.dispatch_direct(id, &event)
-                }
-                None => self.dispatch_direct(id, event),
-            };
-            if taken == Propagation::Stop {
+            if self.can_interact(id) && self.dispatch_direct(id, event) == Propagation::Stop {
+                self.finger.taken_by = Some(id);
                 return Propagation::Stop;
             }
         }

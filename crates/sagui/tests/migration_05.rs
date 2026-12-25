@@ -1,4 +1,4 @@
-//! The examples in `docs/migrating-to-0.5.md`, copied so that they are compiled
+//! The examples in `crates/sagui/docs/migrating-to-0.5.md`, copied so that they are compiled
 //! and run.
 #![cfg(feature = "headless")]
 use sagui::{
@@ -45,6 +45,10 @@ mod combo {
             .width(220)
     }
 
+    fn by_name(chosen: Signal<Option<String>>) -> impl View {
+        select_of(signal(names())).selected(chosen)
+    }
+
     #[test]
     fn the_closed_field_shows_the_chosen_fruit() {
         let mut new = TestApp::new(after(signal(Some(1))));
@@ -55,7 +59,7 @@ mod combo {
     #[test]
     fn strings_are_their_own_key() {
         let chosen = signal(Some("Cherry".to_owned()));
-        let mut ui = TestApp::new(select_of(signal(names())).selected(chosen));
+        let mut ui = TestApp::new(by_name(chosen));
         ui.by_role(Role::ComboBox).expect_value("Cherry");
     }
 }
@@ -386,6 +390,50 @@ mod other_changes {
                 Ok(())
             }
         })
+    }
+
+    fn toggle(theme: Signal<Theme>) -> impl View {
+        button("Toggle").on_click(move || {
+            theme.update(|t| {
+                let next = Theme::sagui();
+                *t = if t.dark { next.light() } else { next.dark() };
+            });
+        })
+    }
+
+    #[test]
+    fn the_button_toggles_the_theme() {
+        let theme = signal(Theme::sagui().light());
+        let mut ui = TestApp::new(toggle(theme));
+        ui.button("Toggle").click();
+        assert!(theme.get().dark);
+        ui.button("Toggle").click();
+        assert!(!theme.get().dark);
+    }
+
+    fn notes(text: Signal<String>) -> impl View {
+        multi_line_text_box(text).word_wrap(false)
+    }
+
+    /// How many lines the text of a box is drawn on.
+    fn lines(view: impl View) -> usize {
+        let ui = TestApp::new(view);
+        let runs = ui.text_runs();
+        let mut tops: Vec<i64> = runs
+            .iter()
+            .filter(|run| run.text.contains("long"))
+            .map(|run| run.bounds.y0 as i64)
+            .collect();
+        tops.sort_unstable();
+        tops.dedup();
+        tops.len()
+    }
+
+    #[test]
+    fn a_text_box_can_keep_long_lines() {
+        let text = signal("a long line ".repeat(20));
+        assert!(lines(multi_line_text_box(text)) > 1);
+        assert_eq!(lines(notes(text)), 1);
     }
 
     #[test]

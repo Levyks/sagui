@@ -65,6 +65,10 @@ pub(crate) trait VirtualModel: RowViews {
     fn is_remote(&self) -> bool {
         false
     }
+    /// Whether items are told apart by their place alone.
+    fn by_place(&self) -> bool {
+        false
+    }
 }
 
 struct Counted {
@@ -98,6 +102,10 @@ impl VirtualModel for Counted {
     fn position(&self, id: u64) -> Option<usize> {
         let key = self.key.as_ref()?;
         (0..self.last).find(|item| key(item) == id)
+    }
+
+    fn by_place(&self) -> bool {
+        self.key.is_none()
     }
 }
 
@@ -253,6 +261,10 @@ impl<T: 'static> VirtualModel for Positional<T> {
     fn position(&self, _: u64) -> Option<usize> {
         None
     }
+
+    fn by_place(&self) -> bool {
+        true
+    }
 }
 
 macro_rules! local {
@@ -337,6 +349,9 @@ struct VirtualPane {
     min_width: Option<f64>,
     gap: Option<f64>,
     version: u64,
+    /// See `TouchInfo::places`.
+    places: Option<RwSignal<u64>>,
+    overlay: bool,
     sized: Option<u64>,
     count: usize,
     row_height: f64,
@@ -372,6 +387,9 @@ impl Widget for VirtualPane {
             if let Some(removed) = removed {
                 self.version += 1;
                 self.rows.touch(&removed);
+                if let Some(places) = self.places {
+                    places.set(self.version);
+                }
             }
         });
         dependencies.extend(more);
@@ -391,14 +409,25 @@ impl Widget for VirtualPane {
         let theme = *cx.theme();
         self.row_height = f64::from(theme.row.height);
         let count = self.count;
+        self.rows.bar_room = if self.overlay {
+            0.
+        } else {
+            crate::chrome::scrollbar_gutter(&theme)
+        };
         if let Some(min_width) = self.min_width {
             let gap = self
                 .gap
                 .unwrap_or_else(|| f64::from(theme.metrics.gap_label));
             self.rows.gap = gap;
-            self.rows.lanes = (((bounds.width() + gap) / (min_width + gap)) as usize).max(1);
-            let height = self.length.unwrap_or(self.row_height);
-            self.rows.set_uniform(count, height + gap);
+            let height = self.length.unwrap_or(self.row_height) + gap;
+            let columns = |width: f64| (((width + gap) / (min_width + gap)) as usize).max(1);
+            // The columns beside the bar, unless everything fits without one.
+            let mut lanes = columns((bounds.width() - self.rows.bar_room).max(0.));
+            if count.div_ceil(lanes) as f64 * height - gap <= bounds.height() + 0.5 {
+                lanes = columns(bounds.width());
+            }
+            self.rows.lanes = lanes;
+            self.rows.set_uniform(count, height);
         } else {
             self.rows.gap = self.gap.unwrap_or(0.);
             match self.length {
@@ -431,6 +460,13 @@ impl Widget for VirtualPane {
 
     fn hit_test_overlay(&self, _: Rect, position: Point) -> bool {
         self.rows.on_scrollbar(position)
+    }
+
+    fn touch_info(&self, _: Rect) -> sagui_core::tree::TouchInfo {
+        let (view, x, y) = self.rows.scroll_viewport();
+        let mut info = sagui_core::tree::TouchInfo::scrolls(view, x, y);
+        info.places = self.places;
+        info
     }
 
     fn claims_touch_drag(&self, position: Point, _: f64, _: f64, _: Rect) -> bool {
@@ -515,6 +551,7 @@ struct Options {
     length: Option<f64>,
     min_width: Option<f64>,
     gap: Option<f64>,
+    overlay: bool,
     handle: Option<ScrollHandle>,
     status: StatusViews,
     find: Option<Find>,
@@ -525,8 +562,10 @@ fn build_pane(tree: &mut UiTree, model: Model, options: Options) -> NodeId {
     rows.lanes = 1;
     let mut status = StatusArea::new(options.status, tree);
     status.show_empty = model.0.is_remote();
+    let places = model.0.by_place().then(|| reactive::signal(1));
     tree.insert_widget(
         VirtualPane {
+            places,
             items: Items {
                 model: model.0,
                 find: options.find,
@@ -537,6 +576,7 @@ fn build_pane(tree: &mut UiTree, model: Model, options: Options) -> NodeId {
             min_width: options.min_width,
             gap: options.gap,
             version: 1,
+            overlay: options.overlay,
             sized: None,
             count: 0,
             row_height: 1.,
@@ -561,7 +601,9 @@ pub struct VirtualList<S: VirtualItems> {
 /// A view is dropped when it scrolls out of sight, with any state inside it
 /// (focus, a half typed draft, an open section). Keep what must last in your
 /// model. Views are told apart by position unless [`key`](VirtualList::key)
-/// is set.
+/// is set. A row that a [`swipe_actions`](crate::swipe_actions) has open then closes
+/// when the items change, since another one may have taken its place; with a count, only
+/// when the count changes.
 ///
 /// Items take the length of their view; set [`item_size`](VirtualList::item_size)
 /// when they are all the same. Arrows, Page Up, Page Down, Home and End scroll
@@ -585,6 +627,7 @@ pub fn virtual_list<S: VirtualItems, V: View + 'static>(
             length: None,
             min_width: None,
             gap: None,
+            overlay: false,
             handle: None,
             status: StatusViews::default(),
             find: None,
@@ -614,6 +657,13 @@ impl<S: VirtualItems> VirtualList<S> {
     /// Space between items (default 0).
     pub fn gap(mut self, gap: f64) -> Self {
         self.options.gap = Some(gap);
+        self
+    }
+
+    /// Draws the scrollbar over the items, which then take the whole width (the
+    /// height when horizontal). By default they end beside it while it is shown.
+    pub fn overlay_scrollbars(mut self, overlay: bool) -> Self {
+        self.options.overlay = overlay;
         self
     }
 
@@ -706,6 +756,12 @@ impl<S: VirtualItems> VirtualGrid<S> {
         self
     }
 
+    /// See [`VirtualList::overlay_scrollbars`].
+    pub fn overlay_scrollbars(mut self, overlay: bool) -> Self {
+        self.list = self.list.overlay_scrollbars(overlay);
+        self
+    }
+
     /// See [`VirtualList::key`].
     pub fn key<K: Hash + 'static>(mut self, key: impl Fn(&S::Item) -> K + 'static) -> Self {
         self.list = self.list.key(key);
@@ -748,6 +804,7 @@ impl<S: VirtualItems> VirtualGrid<S> {
         self
     }
 
+    /// A fixed height in DIPs, instead of the height the parent gives.
     pub fn height(mut self, h: impl sagui_core::reactive::IntoReactive<f64>) -> Self {
         self.list = self.list.height(h);
         self

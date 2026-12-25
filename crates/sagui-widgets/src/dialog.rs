@@ -4,6 +4,7 @@ use crate::label::{IntoTextSource, TextSource, label};
 use crate::scroll::scroll_viewer;
 use crate::stack::vstack;
 use rustc_hash::FxHashSet;
+use sagui_core::animation::Transition;
 use sagui_core::event::{Event, Key, Propagation};
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
@@ -43,6 +44,7 @@ struct Handlers {
     cancel: Option<Action>,
 }
 
+/// A modal dialog inside the window. Made by [`dialog`], which has an example.
 pub struct Dialog<V> {
     open: Binding<bool>,
     /// Lives as long as the scope that declared the dialog, and so `open`.
@@ -50,6 +52,9 @@ pub struct Dialog<V> {
     content: Rc<dyn Fn() -> V>,
     title: Option<TextSource>,
     width: Option<f64>,
+    sheet: Option<bool>,
+    /// A press beside it closes it.
+    light: bool,
     handlers: Handlers,
 }
 
@@ -61,6 +66,9 @@ pub struct Dialog<V> {
 /// [`on_close_request`](Dialog::on_close_request) agrees; a press on the dimmed area
 /// does nothing. The content is built each time the dialog opens and scrolls when the
 /// window is too small for it.
+///
+/// On a phone it is a sheet that comes from the bottom of the window. Pulling it down
+/// closes it as Escape does.
 ///
 /// The dialog takes no space where it is placed, and closes if that place is hidden.
 ///
@@ -78,8 +86,25 @@ pub fn dialog<V: View + 'static>(
         content: Rc::new(content),
         title: None,
         width: None,
+        sheet: None,
+        light: false,
         handlers: Handlers::default(),
     }
+}
+
+/// A [`dialog`] that is a sheet at the bottom of the window whatever its size, and that a
+/// press beside it closes: for choices and details that come and go easily.
+///
+/// ```ignore
+/// bottom_sheet(open, move || button("Share").on_click(move || open.set(false)))
+/// ```
+pub fn bottom_sheet<V: View + 'static>(
+    open: impl Bind<bool>,
+    content: impl Fn() -> V + 'static,
+) -> Dialog<V> {
+    let mut sheet = dialog(open, content);
+    sheet.light = true;
+    sheet.sheet(true)
 }
 
 impl<V> Dialog<V> {
@@ -93,6 +118,14 @@ impl<V> Dialog<V> {
     /// less in a narrower window.
     pub fn width(mut self, width: f64) -> Self {
         self.width = Some(width);
+        self
+    }
+
+    /// Whether it is a sheet at the bottom of the window. By itself a [`dialog`] is one on
+    /// a phone: in a window narrower than 600 DIP with a theme of touch density. The
+    /// screen having touch does not matter.
+    pub fn sheet(mut self, sheet: bool) -> Self {
+        self.sheet = Some(sheet);
         self
     }
 
@@ -179,6 +212,8 @@ impl<V: View + 'static> Widget for Host<V> {
             content: self.dialog.content.clone(),
             title: self.dialog.title.clone(),
             width: self.dialog.width,
+            sheet: self.dialog.sheet,
+            light: self.dialog.light,
             handlers: self.dialog.handlers.clone(),
         };
         self.handle = Some(tree.show_popup(Some(self_id), Point::ORIGIN, options, content));
@@ -197,6 +232,9 @@ struct Content<V> {
     content: Rc<dyn Fn() -> V>,
     title: Option<TextSource>,
     width: Option<f64>,
+    sheet: Option<bool>,
+    /// A press beside it closes it.
+    light: bool,
     handlers: Handlers,
 }
 
@@ -220,9 +258,13 @@ impl<V: View> View for Content<V> {
             let column = vstack((heading, Built(body)))
                 .spacing(f64::from(metrics.gap_section))
                 .padding(Insets::uniform(metrics.window_padding.into()));
-            let scroll = scroll_viewer(column).build(tree);
+            // The column's padding is wider than a scrollbar, which goes in it: a
+            // tall dialog keeps the same room on both sides.
+            let scroll = scroll_viewer(column).overlay_scrollbars(true).build(tree);
+            let is_sheet = Rc::new(Cell::new(false));
             let surface = tree.insert_widget(
                 Surface {
+                    is_sheet: is_sheet.clone(),
                     title: self.title.or(offered),
                 },
                 smallvec![scroll],
@@ -233,6 +275,13 @@ impl<V: View> View for Content<V> {
                     width: self.width,
                     handlers: self.handlers,
                     surface: Rect::ZERO,
+                    sheet: self.sheet,
+                    light: self.light,
+                    is_sheet,
+                    pulled: 0.0,
+                    held: false,
+                    slide: Transition::default(),
+                    step: 0,
                 },
                 smallvec![surface],
             )
@@ -246,6 +295,32 @@ struct Backdrop {
     width: Option<f64>,
     handlers: Handlers,
     surface: Rect,
+    sheet: Option<bool>,
+    light: bool,
+    is_sheet: Rc<Cell<bool>>,
+    /// How far a finger has pulled the sheet down.
+    pulled: f64,
+    held: bool,
+    slide: Transition,
+    step: u32,
+}
+
+/// The widest a sheet gets.
+const SHEET: f64 = 640.0;
+
+impl Backdrop {
+    /// Closes the dialog if it agrees, as the user asked.
+    fn dismiss(&mut self, cx: &mut Cx<'_>) -> bool {
+        let guard = self.handlers.guard.as_ref();
+        if !guard.is_none_or(|guard| (guard.borrow_mut())()) {
+            return false;
+        }
+        if let Some(cancel) = &self.handlers.cancel {
+            (cancel.borrow_mut())(cx);
+        }
+        self.open.set(false);
+        true
+    }
 }
 
 impl Widget for Backdrop {
@@ -264,6 +339,16 @@ impl Widget for Backdrop {
             .unwrap_or_else(|| f64::from(theme.metrics.control_height) * 11.25)
             .min((window.width - 2.0 * edge).max(0.0));
         let height = (window.height - 2.0 * edge).max(0.0);
+        let sheet = self.sheet.unwrap_or_else(|| cx.is_phone());
+        self.is_sheet.set(sheet);
+        let (width, height) = if sheet {
+            // On a phone it goes from edge to edge, whatever width it has elsewhere.
+            let width = self.width.filter(|_| window.width >= SHEET);
+            let width = width.unwrap_or(SHEET).min(window.width);
+            (width, window.height * 0.92)
+        } else {
+            (width, height)
+        };
         let size = cx.measure_child(
             children[0],
             BoxConstraints::new(Size::new(width, 0.0), Size::new(width, height)),
@@ -274,11 +359,26 @@ impl Widget for Backdrop {
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
         let size = self.surface.size();
-        let origin = Point::new(
+        let mut origin = Point::new(
             bounds.x0 + ((bounds.width() - size.width) * 0.5).max(0.0),
             bounds.y0 + ((bounds.height() - size.height) * 0.5).max(0.0),
         );
-        cx.arrange_child(children[0], Rect::from_origin_size(origin, size));
+        if self.is_sheet.get() {
+            if self.step == 0 {
+                // It comes from below the window.
+                self.slide.jump(0, size.height);
+                self.step = 1;
+            }
+            let down = if self.held {
+                self.pulled
+            } else {
+                let time = cx.theme().motion.slide;
+                self.slide.toward(cx, self.step, 0.0, time)
+            };
+            origin.y = bounds.y1 - size.height + down;
+        }
+        self.surface = Rect::from_origin_size(origin, size);
+        cx.arrange_child(children[0], self.surface);
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _: NodeFlags) {
@@ -286,22 +386,45 @@ impl Widget for Backdrop {
     }
 
     fn event(&mut self, cx: &mut Cx<'_>, event: &Event, _: Rect, _: NodeFlags) -> Propagation {
+        match *event {
+            Event::PointerDown { pos, .. } if self.light && !self.surface.contains(pos) => {
+                self.dismiss(cx);
+                return Propagation::Stop;
+            }
+            // What the content had no use for, being at its start.
+            Event::PointerPan {
+                delta_x, delta_y, ..
+            } if self.held || self.is_sheet.get() && delta_y > delta_x.abs() && !cx.is_fling() => {
+                if !self.held {
+                    self.held = true;
+                    cx.capture_pan();
+                }
+                self.pulled = (self.pulled + delta_y).max(0.0);
+                cx.request_layout();
+                return Propagation::Stop;
+            }
+            Event::PanEnd { .. } | Event::PointerCancel if self.held => {
+                self.held = false;
+                self.slide.jump(self.step, self.pulled);
+                self.step += 1;
+                let far = self.pulled > self.surface.height() * 0.3;
+                self.pulled = 0.0;
+                if let Event::PanEnd { velocity_y, .. } = *event
+                    && (velocity_y > 700.0 || far && velocity_y > -200.0)
+                {
+                    self.dismiss(cx);
+                }
+                cx.request_layout();
+                return Propagation::Stop;
+            }
+            _ => {}
+        }
         let Event::KeyDown { key, modifiers } = *event else {
             return Propagation::Continue;
         };
         match key {
             Key::Escape => {
-                let allowed = self
-                    .handlers
-                    .guard
-                    .as_ref()
-                    .is_none_or(|guard| (guard.borrow_mut())());
-                if allowed {
-                    if let Some(cancel) = &self.handlers.cancel {
-                        (cancel.borrow_mut())(cx);
-                    }
-                    self.open.set(false);
-                }
+                self.dismiss(cx);
                 Propagation::Stop
             }
             Key::Enter if modifiers.is_empty() => match &self.handlers.default_action {
@@ -316,7 +439,11 @@ impl Widget for Backdrop {
     }
 }
 
+/// Room over the content of a sheet for the bar that says it can be pulled.
+const GRIP: f64 = 14.0;
+
 struct Surface {
+    is_sheet: Rc<Cell<bool>>,
     #[cfg_attr(not(feature = "a11y"), allow(dead_code))]
     title: Option<TextSource>,
 }
@@ -328,11 +455,19 @@ impl Widget for Surface {
         children: &[NodeId],
         c: BoxConstraints,
     ) -> Size {
-        cx.measure_child(children[0], c)
+        if !self.is_sheet.get() {
+            return cx.measure_child(children[0], c);
+        }
+        let max = Size::new(c.max.width, (c.max.height - GRIP).max(0.0));
+        let size = cx.measure_child(children[0], BoxConstraints::new(c.min.min(max), max));
+        Size::new(size.width, size.height + GRIP)
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
-        cx.arrange_child(children[0], bounds);
+        let grip = if self.is_sheet.get() { GRIP } else { 0.0 };
+        let top = bounds.y0 + grip;
+        let rect = Rect::new(bounds.x0, top, bounds.x1, bounds.y1.max(top));
+        cx.arrange_child(children[0], rect);
     }
 
     fn paint_bounds(&self, bounds: Rect) -> Rect {
@@ -340,7 +475,21 @@ impl Widget for Surface {
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _: NodeFlags) {
-        crate::chrome::floating(cx, bounds);
+        if !self.is_sheet.get() {
+            crate::chrome::floating(cx, bounds);
+            return;
+        }
+        // Its lower corners are below the window.
+        let theme = *cx.theme();
+        let below = f64::from(theme.floating.radius) + 2.0;
+        let rect = Rect::new(bounds.x0, bounds.y0, bounds.x1, bounds.y1 + below);
+        crate::chrome::floating(cx, rect);
+        let grip = Point::new(bounds.center().x, bounds.y0 + GRIP * 0.6);
+        let grip = Rect::from_center_size(grip, (36.0, 4.0));
+        cx.fill_rounded_rect(
+            crate::chrome::rounded(grip, grip.height() as f32 * 0.5),
+            theme.colors.track,
+        );
     }
 
     #[cfg(feature = "a11y")]

@@ -85,6 +85,7 @@ impl DataObject {
 
 /// IME text composition lifecycle event (CJK & dead-key input).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ImeEvent {
     Enabled,
     Preedit {
@@ -96,6 +97,7 @@ pub enum ImeEvent {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum MouseButton {
     Left,
     Right,
@@ -105,6 +107,7 @@ pub enum MouseButton {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Key {
     Tab,
     Enter,
@@ -129,6 +132,7 @@ pub enum Key {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Event {
     PointerMove {
         pos: Point,
@@ -196,11 +200,13 @@ pub enum Event {
     /// [`Propagation::Stop`] to be their target. Sent again as they move.
     FilesHovered {
         pos: Point,
+        /// The full path of each file.
         paths: Rc<[std::path::PathBuf]>,
     },
     /// The files of one drop, all together. Return [`Propagation::Stop`] to take them.
     FilesDropped {
         pos: Point,
+        /// The full path of each file.
         paths: Rc<[std::path::PathBuf]>,
     },
     /// A drag started by this widget ([`Cx::start_drag`](crate::tree::Cx::start_drag))
@@ -218,17 +224,49 @@ pub enum Event {
     /// A drag started by this widget is over: the effect of the drop, or `None` if it
     /// was cancelled or nothing took it.
     DragEnd {
+        /// What the target did with the value, such as a copy or a move.
         effect: Option<DragDropEffects>,
     },
     /// A drag rests at `pos` while `seconds` pass. A scrolling widget near the pointer
     /// scrolls with [`Event::drag_scroll`] and returns [`Propagation::Stop`].
     DragScroll {
         pos: Point,
+        /// The time since the last of these events, to scroll at the same speed at any frame rate.
         seconds: f64,
     },
-    /// A finger has rested in one place. A widget may start a drag from it.
+    /// A finger has rested in one place. A widget may start a drag from it. One that
+    /// takes it otherwise gets the finger's movement and release as those of a pointer.
     LongPress {
         pos: Point,
+    },
+    /// The finger of a pan that this widget captured
+    /// ([`Cx::capture_pan`](crate::tree::Cx::capture_pan)) lifted, moving at this many
+    /// DIPs per second. A gesture that is given up ends with
+    /// [`PointerCancel`](Self::PointerCancel) instead, and should do nothing.
+    PanEnd {
+        velocity_x: f64,
+        velocity_y: f64,
+    },
+    /// Two fingers around `pos` moved apart by the factor `scale` since the last such
+    /// event, and together by the deltas. The first one of a gesture goes to what the first
+    /// finger is on and changes nothing:
+    /// return [`Propagation::Stop`] to get the others.
+    Pinch {
+        pos: Point,
+        scale: f64,
+        delta_x: f64,
+        delta_y: f64,
+    },
+    /// A finger moves the handle at the start or the `end` of the selection to `pos`.
+    /// Sent to a widget that answers
+    /// [`TouchInfo::selection`](crate::tree::TouchInfo).
+    MoveSelection {
+        end: bool,
+        pos: Point,
+    },
+    /// Show the bar with Cut, Copy and Paste next to `area`, the selected text.
+    TextTools {
+        area: Rect,
     },
 }
 
@@ -240,6 +278,7 @@ pub struct DragData {
 }
 
 impl DragData {
+    /// Wraps `value` to be dragged; only a target that asks for the type `T` can read it.
     pub fn new<T: 'static>(value: T) -> Self {
         Self {
             kind: TypeId::of::<T>(),
@@ -252,6 +291,7 @@ impl DragData {
         self.kind
     }
 
+    /// Whether the value dragged is a `T`.
     pub fn is<T: 'static>(&self) -> bool {
         self.kind == TypeId::of::<T>()
     }
@@ -293,6 +333,7 @@ pub struct DragEvent {
     pub allowed: DragDropEffects,
     /// The one effect the keys held ask for. In [`Event::Drop`], the one allowed.
     pub effect: DragDropEffects,
+    /// The value being dragged.
     pub data: DragData,
 }
 
@@ -313,9 +354,16 @@ const EDGE_SPEED: (f64, f64) = (80.0, 900.0);
 impl Event {
     /// `(x, y)` in DIPs by which a wheel or pan event moves the content of a scrollable
     /// whose wheel step is `wheel_step`. Scroll offsets change by the opposite amount.
-    /// `None` for every other event.
+    /// `None` for every other event, and in the browser build for a wheel with Ctrl
+    /// held, which zooms the page (as does a pinch on a touchpad) unless a widget
+    /// reads the event itself and takes it.
     pub fn scroll_delta(&self, wheel_step: f64) -> Option<(f64, f64)> {
         match *self {
+            Event::PointerWheel { modifiers, .. }
+                if cfg!(target_arch = "wasm32") && modifiers.contains(Modifiers::CTRL) =>
+            {
+                None
+            }
             Event::PointerWheel {
                 delta_x, delta_y, ..
             } => Some((delta_x * wheel_step, delta_y * wheel_step)),

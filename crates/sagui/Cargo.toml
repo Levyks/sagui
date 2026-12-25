@@ -6,6 +6,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+# The one at the root of the repository. Cargo copies it into the package.
+readme = "../../README.md"
 homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
@@ -17,7 +19,7 @@ workspace = true
 derive = ["dep:sagui-derive"]
 icons = ["dep:sagui-icons"]
 pixels = ["headless","sw","sagui-headless/pixels"]
-default = ["winit", "sw", "a11y", "dialogs", "locale-en", "devtools"]
+default = ["winit", "native", "a11y", "dialogs", "locale-en", "devtools"]
 locale-en = ["sagui-widgets/locale-en"]
 locale-pt-br = ["sagui-widgets/locale-pt-br"]
 locale-de-de = ["sagui-widgets/locale-de-de"]
@@ -26,12 +28,17 @@ locale-fr-fr = ["sagui-widgets/locale-fr-fr"]
 locale-ja-jp = ["sagui-widgets/locale-ja-jp"]
 locale-zh-cn = ["sagui-widgets/locale-zh-cn"]
 winit = ["dep:sagui-winit"]
+# The host on Android, also part of `native`. Harmless elsewhere, as `winit` is there.
+android = ["dep:sagui-android"]
+# The best renderers for the target; see crates/sagui/docs/rendering.md.
+native = ["sagui-winit?/native", "android"]
 wgpu = ["dep:sagui-wgpu", "sagui-winit?/wgpu"]
 sw = ["dep:sagui-sw", "sagui-winit?/sw"]
 canvas = ["sagui-winit?/canvas"]
 gdi = ["dep:sagui-gdi", "sagui-winit?/gdi"]
 d2d = ["dep:sagui-d2d", "sagui-winit?/d2d"]
-a11y = ["sagui-core/a11y", "sagui-widgets/a11y", "sagui-winit?/a11y"]
+d2d-offscreen = ["d2d", "sagui-d2d/offscreen"]
+a11y = ["sagui-core/a11y", "sagui-widgets/a11y", "sagui-winit?/a11y", "sagui-android?/a11y"]
 dialogs = ["sagui-winit?/dialogs"]
 headless = ["dep:sagui-headless", "sagui-headless/a11y", "sagui-widgets/a11y"]
 tray = ["winit", "sagui-winit/tray"]
@@ -43,12 +50,23 @@ sagui-derive = { workspace = true, optional = true }
 sagui-core.workspace = true
 sagui-widgets.workspace = true
 sagui-icons = { workspace = true, optional = true }
-sagui-winit = { workspace = true, optional = true }
 sagui-wgpu = { workspace = true, optional = true }
 sagui-sw = { workspace = true, optional = true }
 sagui-gdi = { workspace = true, optional = true }
 sagui-d2d = { workspace = true, optional = true }
 sagui-headless = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+sagui-android = { workspace = true, optional = true }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+sagui-winit = { workspace = true, optional = true }
+# docs.rs shows the Windows documentation first: it has the most of the API.
+[package.metadata.docs.rs]
+all-features = true
+default-target = "x86_64-pc-windows-msvc"
+targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"]
+rustdoc-args = ["--cfg", "docsrs"]
 
 # Desktop examples also need a renderer for the target (sw, gdi, d2d or wgpu).
 [[example]]

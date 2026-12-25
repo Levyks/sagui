@@ -17,9 +17,12 @@ not see it; the binary does.
 #>
 $ErrorActionPreference = 'Stop'
 
-# Feature = module and type, as their names appear in symbols.
+# Feature = module and type, and the method where the type is in every app, as their
+# names appear in symbols.
 $symbols = [ordered]@{
     'code box'            = 'code_box', 'Code'
+    'markup links'        = 'markup_link', 'LinkWidget'
+    'copyable text'       = 'rich_text', 'Selectable'
     'Rust highlighting'   = 'syntax', 'rust'
     'XML highlighting'    = 'syntax', 'xml'
     'keyword highlighting' = 'syntax', 'c_like'
@@ -42,6 +45,17 @@ $symbols = [ordered]@{
     'drag and drop'       = 'drag', 'Session'
     'native views'        = 'native', 'NativeState'
     'async validation'    = 'form', 'start_check'
+    'clipboard files'     = 'input', 'set_files_on'
+    'closing from the tab menu' = 'menu', 'PopupMenuWidget', 'closing_event'
+    'row alignment by controls' = 'stack', 'StackPanelWidget', 'measure_controls'
+    'wrap alignment by controls' = 'wrap', 'WrapPanelWidget', 'measure_controls'
+    'button name cutting' = 'button', 'ButtonWidget', 'shorten'
+    'handles on text'     = 'finger', 'UiTree', 'paint_text_handles'
+    'fingers in a line'   = 'text_edit', 'SingleLineEditor', 'finger_event'
+    'fingers in a text area' = 'text_area', 'TextAreaWidget', 'finger_event'
+    'bar of selected text' = 'text_tools', 'BarWidget'
+    'two fingers'         = 'touch', 'TouchGesture', 'pinch_touch'
+    'system services'     = 'system', 'Desktop'
 }
 
 $flags = $env:RUSTFLAGS
@@ -65,9 +79,10 @@ foreach ($app in 'minimal', 'full') {
 $leaked = @()
 $stale = @()
 foreach ($feature in $symbols.Keys) {
-    $module, $type = $symbols[$feature]
+    $module, $type, $method = $symbols[$feature]
     # `<length><name>`, maybe with a back reference to the module between the two.
     $pattern = "$($module.Length)$module(I?NtB[0-9A-Za-z]*_)?$($type.Length)$type"
+    if ($method) { $pattern += "$($method.Length)$method" }
     if ($maps.minimal -cmatch $pattern) { $leaked += $feature }
     if ($maps.full -cnotmatch $pattern) { $stale += $feature }
 }

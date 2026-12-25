@@ -1,15 +1,21 @@
 //! [`RadioButton`], and [`RadioGroup`] with the typed choice core it shares with
 //! the segmented control.
 
+use crate::CheckState;
+use crate::checkbox::{CheckStyle, blended};
+use crate::chrome::{Restyle, check_style};
 use crate::form::InputOptions;
 use crate::label::{IntoTextSource, TextSource};
+use crate::table::tip::Tip;
 use rustc_hash::FxHashSet;
 use sagui_core::animation::Transition;
+use sagui_core::color::Color;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
+use sagui_core::geometry::RoundedRect;
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
 use sagui_core::reactive::{
-    self, Bind, Binding, IntoReactive, Memo, ReactiveProp, ReadSignal, RwSignal,
+    self, Bind, Binding, IntoReactive, Memo, ReactiveProp, ReadSignal, RwSignal, signal,
 };
 use sagui_core::render::{Icon, PaintCx};
 use sagui_core::style::Theme;
@@ -24,20 +30,85 @@ use std::rc::Rc;
 // The look of one radio
 // ---------------------------------------------------------------------------
 
+/// Paints a radio as its style says and returns the corner radius it used. Set
+/// only by `.style(...)`, so that other radios do not carry it.
+type Custom = dyn Fn(&mut PaintCx<'_>, Point, bool, NodeFlags, f64, bool) -> f64;
+
+/// `f` with what a styled radio needs around it.
+fn restyle(
+    f: impl Fn(CheckStyle, &Theme, NodeFlags, bool) -> CheckStyle + 'static,
+) -> Restyle<Custom> {
+    Some(Rc::new(Box::new(
+        move |cx: &mut PaintCx<'_>, center, selected, state: NodeFlags, hover, invalid| {
+            let theme = *cx.theme();
+            let radius = f64::from(theme.check.size) * 0.5;
+            let disabled = state.contains(NodeFlags::DISABLED);
+            let check = if selected {
+                CheckState::Checked
+            } else {
+                CheckState::Unchecked
+            };
+            let style = blended(
+                |hover| CheckStyle {
+                    radius,
+                    ..check_style(&theme, check, disabled, hover)
+                },
+                |style, state| f(style, &theme, state, selected),
+                state,
+                hover,
+            );
+            // Round unless the style asks for less than a circle.
+            let corner = style.radius.min(radius);
+            let shape = |cx: &mut PaintCx<'_>, r: f64, corner: f64, color: Color| {
+                if corner >= r {
+                    cx.fill_circle(center, r, color);
+                } else {
+                    let square = Rect::from_center_size(center, Size::new(r * 2.0, r * 2.0));
+                    cx.fill_rounded_rect(RoundedRect::from_rect(square, corner), color);
+                }
+            };
+            let outline = |cx: &mut PaintCx<'_>, color: Color| {
+                if corner >= radius {
+                    cx.stroke_circle(center, radius - 0.5, color, 1.0);
+                } else {
+                    let side = radius * 2.0 - 1.0;
+                    let square = Rect::from_center_size(center, Size::new(side, side));
+                    cx.stroke_rounded_rect(RoundedRect::from_rect(square, corner), color, 1.0);
+                }
+            };
+            shape(cx, radius, corner, style.background);
+            if selected {
+                shape(cx, radius * 0.4, corner * 0.4, style.mark);
+            }
+            if let Some(edge) = style.border {
+                outline(cx, edge);
+            }
+            if invalid && !disabled {
+                outline(cx, theme.colors.danger);
+            }
+            corner
+        },
+    )))
+}
+
 /// The circle of a radio, centred on `center`.
 fn radio_mark(
     cx: &mut PaintCx<'_>,
     center: Point,
     selected: bool,
-    disabled: bool,
+    state: NodeFlags,
     hover: f64,
-    focused: bool,
     invalid: bool,
+    custom: &Restyle<Custom>,
 ) {
     let theme = *cx.theme();
     let c = theme.colors;
     let radius = f64::from(theme.check.size) * 0.5;
-    if selected {
+    let disabled = state.contains(NodeFlags::DISABLED);
+    let mut corner = radius;
+    if let Some(custom) = custom {
+        corner = custom(cx, center, selected, state, hover, invalid);
+    } else if selected {
         let (fill, dot) = if disabled {
             (c.field, c.surface)
         } else {
@@ -60,9 +131,9 @@ fn radio_mark(
         cx.fill_circle(center, radius, fill);
         cx.stroke_circle(center, radius - 0.5, edge, 1.0);
     }
-    if focused {
+    if state.contains(NodeFlags::FOCUS_VISIBLE) {
         let square = Rect::from_center_size(center, Size::new(radius * 2.0, radius * 2.0));
-        crate::chrome::focus_ring(cx, square, radius as f32);
+        crate::chrome::focus_ring(cx, square, corner as f32);
     }
 }
 
@@ -77,12 +148,18 @@ pub struct RadioButton<T: PartialEq + Clone + 'static> {
     selected: Binding<T>,
     /// `None` follows the theme.
     font_size: Option<ReactiveProp<f64>>,
+    change: Option<Change<T>>,
+    style: Restyle<Custom>,
 }
+
+type Change<T> = Box<dyn FnMut(T, &mut Cx<'_>)>;
 
 /// Creates a `RadioButton` bound to a shared model (no string group names needed).
 ///
-/// For a set of choices prefer [`radio_group`]: it is one Tab stop, arrow keys
-/// move the choice and it takes part in forms.
+/// This is the bare building block, for a choice laid out by hand. It has no
+/// label, hint, validation or place in a form: those belong to [`radio_group`],
+/// which is also one Tab stop in which the arrow keys move the choice. Prefer it
+/// for a set of choices.
 pub fn radio_button<T: PartialEq + Clone + 'static>(
     text: impl IntoTextSource,
     value: T,
@@ -94,10 +171,34 @@ pub fn radio_button<T: PartialEq + Clone + 'static>(
         value,
         selected: selected.bind(),
         font_size: None,
+        change: None,
+        style: None,
     }
 }
 
 impl<T: PartialEq + Clone + 'static> RadioButton<T> {
+    /// Called with this button's value when the user chooses it and it was not
+    /// chosen already. Application writes are excluded.
+    pub fn on_change(self, mut handler: impl FnMut(T) + 'static) -> Self {
+        self.on_change_with(move |value, _| handler(value))
+    }
+    /// Like [`on_change`](Self::on_change), with the event context.
+    pub fn on_change_with(mut self, handler: impl FnMut(T, &mut Cx<'_>) + 'static) -> Self {
+        self.change = Some(Box::new(handler));
+        self
+    }
+    /// Adjusts the look. `f` receives the style of the theme, the state of the
+    /// widget and whether it is chosen, and returns the style to paint. Under the
+    /// pointer it is called for the hovered and the resting state and the two
+    /// are blended. A disabled radio keeps the disabled colours. A `radius`
+    /// below half of `check.size` squares the circle off.
+    pub fn style(
+        mut self,
+        f: impl Fn(CheckStyle, &Theme, NodeFlags, bool) -> CheckStyle + 'static,
+    ) -> Self {
+        self.style = restyle(f);
+        self
+    }
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
         self.font_size = Some(size.into_reactive());
         self
@@ -109,6 +210,7 @@ struct RadioButtonWidget<T: PartialEq + Clone + 'static> {
     text: String,
     value: T,
     selected: Binding<T>,
+    change: Option<Change<T>>,
     is_selected: bool,
     font_size_prop: Option<ReactiveProp<f64>>,
     font_size: Option<f64>,
@@ -116,6 +218,7 @@ struct RadioButtonWidget<T: PartialEq + Clone + 'static> {
     text_size: Size,
     scale: f64,
     hover: Transition,
+    style: Restyle<Custom>,
 }
 
 impl<T: PartialEq + Clone + 'static> RadioButton<T> {
@@ -133,6 +236,7 @@ impl<T: PartialEq + Clone + 'static> View for RadioButton<T> {
                 text: String::new(),
                 value: self.value,
                 selected: self.selected,
+                change: self.change,
                 is_selected: false,
                 font_size_prop: self.font_size,
                 font_size: None,
@@ -140,6 +244,7 @@ impl<T: PartialEq + Clone + 'static> View for RadioButton<T> {
                 text_size: Size::ZERO,
                 scale: 1.0,
                 hover: Default::default(),
+                style: self.style,
             },
             SmallVec::new(),
         );
@@ -153,8 +258,12 @@ impl<T: PartialEq + Clone + 'static> RadioButtonWidget<T> {
             .unwrap_or_else(|| f64::from(theme.typography.body.size))
     }
     fn choose(&mut self, cx: &mut Cx<'_>) {
+        let chosen = self.selected.with(|v| *v == self.value);
         self.selected.set(self.value.clone());
         cx.request_paint();
+        if !chosen && let Some(change) = &mut self.change {
+            change(self.value.clone(), cx);
+        }
     }
 }
 
@@ -221,10 +330,10 @@ impl<T: PartialEq + Clone + 'static> Widget for RadioButtonWidget<T> {
             cx,
             crate::chrome::mark_center(bounds, d, d, self.scale),
             self.is_selected,
-            disabled,
+            state,
             hover,
-            state.contains(NodeFlags::FOCUS_VISIBLE),
             false,
+            &self.style,
         );
         let color = if disabled {
             theme.colors.disabled_text
@@ -309,6 +418,7 @@ impl<T: PartialEq + Clone + 'static> Widget for RadioButtonWidget<T> {
 /// `Vec`, array or iterator, or a signal, memo or closure giving a `Vec`, which
 /// keeps the choices up to date. `M` only tells these apart and is inferred.
 pub trait IntoOptions<T: 'static, M> {
+    /// Turns the value into the choices, which follow it if it is reactive.
     fn into_options(self) -> ReactiveProp<Vec<T>>;
 }
 
@@ -398,6 +508,7 @@ macro_rules! choice_methods {
             self.choices.options.hint = Some(text.into_text_source());
             self
         }
+        /// Adds a rule for the value chosen; the message of an error is shown under the control.
         pub fn validate<E: Into<sagui_core::reactive::ValidationError>>(
             mut self,
             f: impl Fn(&T) -> Result<(), E> + 'static,
@@ -496,6 +607,16 @@ pub(crate) trait Look: 'static {
     ) -> Size;
     /// The area of option `index`, which the pointer and assistive technology use.
     fn item_rect(&self, bounds: Rect, index: usize) -> Rect;
+    /// See [`Widget::control_box`].
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        (0.0, size.height)
+    }
+    /// Fits the options into `bounds`, cutting texts where they must be.
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, state: &ChoiceState, bounds: Rect);
+    /// Whether the text of option `index` is cut.
+    fn cut(&self, index: usize) -> bool;
+    /// How much narrower the control is than its options can be.
+    fn unfit_width(&self) -> f64;
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: &ChoiceState, flags: NodeFlags);
     #[cfg(feature = "a11y")]
     fn horizontal(&self) -> bool;
@@ -507,6 +628,10 @@ struct ChoiceWidget<T: 'static, L> {
     state: ChoiceState,
     look: L,
     layout_changed: bool,
+    /// The whole text of a cut option.
+    tip: Tip,
+    /// Written by the tip when its wait is over.
+    waker: RwSignal<u64>,
 }
 
 /// Mounts the control, with its caption and form registration when it has them.
@@ -521,7 +646,10 @@ pub(crate) fn insert_choices<T: Clone + PartialEq + Default + 'static, L: Look>(
         invalid: choices.invalid.clone(),
         ..Default::default()
     };
+    let waker = signal(0_u64);
     let widget = ChoiceWidget {
+        tip: Tip::new(move || waker.update(|n| *n += 1)),
+        waker,
         choices,
         items: Vec::new(),
         state,
@@ -572,6 +700,7 @@ impl<T: Clone + PartialEq + 'static, L: Look> Widget for ChoiceWidget<T, L> {
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
         reactive::track_reads(|| {
+            self.waker.get();
             self.items = self.choices.items.eval();
             let items = &self.items;
             let labels: Vec<String> = items.iter().map(|t| (self.choices.label)(t)).collect();
@@ -609,8 +738,24 @@ impl<T: Clone + PartialEq + 'static, L: Look> Widget for ChoiceWidget<T, L> {
         constraints.constrain(self.look.measure(cx, &self.state, constraints))
     }
 
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, _children: &[NodeId], bounds: Rect) {
+        self.look.arrange(cx, &self.state, bounds);
+    }
+
+    fn unfit_width(&self) -> f64 {
+        self.look.unfit_width()
+    }
+
+    fn has_pending_change(&self) -> bool {
+        self.tip.is_due()
+    }
+
     fn paint_bounds(&self, bounds: Rect) -> Rect {
         bounds.inflate(crate::button::RING_ROOM, crate::button::RING_ROOM)
+    }
+
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        self.look.control_box(size)
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, flags: NodeFlags) {
@@ -624,6 +769,25 @@ impl<T: Clone + PartialEq + 'static, L: Look> Widget for ChoiceWidget<T, L> {
         bounds: Rect,
         flags: NodeFlags,
     ) -> Propagation {
+        match *event {
+            Event::PendingChange => {
+                self.tip.open(cx);
+                return Propagation::Stop;
+            }
+            // A disabled option can still be read.
+            Event::PointerMove { pos, .. } => {
+                let cut = self.item_at(bounds, pos).filter(|&i| self.look.cut(i));
+                let found = cut.map(|i| {
+                    let text = self.state.labels[i].clone();
+                    ((None, i), text, self.look.item_rect(bounds, i))
+                });
+                self.tip.over(cx, found);
+            }
+            Event::PointerLeave | Event::PointerDown { .. } | Event::KeyDown { .. } => {
+                self.tip.hide(cx);
+            }
+            _ => {}
+        }
         if flags.contains(NodeFlags::DISABLED) {
             return Propagation::Continue;
         }
@@ -740,6 +904,7 @@ pub struct RadioGroup<T: 'static> {
     modifiers: sagui_core::tree::Modifiers,
     choices: Choices<T>,
     horizontal: bool,
+    style: Restyle<Custom>,
 }
 
 /// One radio per option, choosing the value of `selected`.
@@ -762,6 +927,7 @@ pub fn radio_group<T: Clone + PartialEq + Default + 'static, M>(
         modifiers: Default::default(),
         choices: Choices::new(options.into_options(), selected.bind()),
         horizontal: false,
+        style: None,
     }
 }
 
@@ -771,6 +937,19 @@ impl<T: Clone + PartialEq + Default + 'static> RadioGroup<T> {
     common_width!();
     common_size!();
     choice_methods!();
+
+    /// Adjusts the look. `f` receives the style of the theme, the state of the
+    /// option and whether it is chosen, and returns the style to paint. Under the
+    /// pointer it is called for the hovered and the resting state and the two
+    /// are blended. A disabled radio keeps the disabled colours. A `radius`
+    /// below half of `check.size` squares the circle off.
+    pub fn style(
+        mut self,
+        f: impl Fn(CheckStyle, &Theme, NodeFlags, bool) -> CheckStyle + 'static,
+    ) -> Self {
+        self.style = restyle(f);
+        self
+    }
 
     /// Lays the radios in a row instead of a column.
     pub fn horizontal(mut self) -> Self {
@@ -785,6 +964,7 @@ impl<T: Clone + PartialEq + Default + 'static> View for RadioGroup<T> {
         self.choices.options.invalid = Some(self.choices.invalid.clone());
         let look = RadioLook {
             horizontal: self.horizontal,
+            style: self.style,
             ..Default::default()
         };
         let id = insert_choices(tree, self.choices, look);
@@ -798,9 +978,14 @@ struct RadioLook {
     /// Item areas from the origin of the group.
     items: Vec<Rect>,
     text_sizes: Vec<Size>,
+    /// The text of each option as shown.
+    shown: Vec<String>,
+    shown_sizes: Vec<Size>,
+    unfit: f64,
     scale: f64,
     /// One per option.
     hover: Vec<Transition>,
+    style: Restyle<Custom>,
 }
 
 impl Look for RadioLook {
@@ -846,33 +1031,124 @@ impl Look for RadioLook {
         size
     }
 
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        // The first option stands for a stack of them.
+        self.items
+            .first()
+            .map_or((0.0, size.height), |first| (first.y0, first.height()))
+    }
+
     fn item_rect(&self, bounds: Rect, index: usize) -> Rect {
         self.items
             .get(index)
             .map_or(Rect::ZERO, |r| *r + bounds.origin().to_vec2())
     }
 
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, state: &ChoiceState, bounds: Rect) {
+        let theme = *cx.theme();
+        let font = f64::from(theme.typography.body.size);
+        let lead = f64::from(theme.check.size) + f64::from(theme.check.gap);
+        let mut spacing = f64::from(theme.metrics.gap_field);
+        let dots = cx.measure_text("...", font).width;
+        let natural: Vec<f64> = self.text_sizes.iter().map(|t| lead + t.width).collect();
+        let floor = vec![lead + dots; natural.len()];
+        let (widths, unfit) = if self.horizontal {
+            // The room between options gives way first.
+            let gaps = natural.len().saturating_sub(1) as f64;
+            if gaps > 0.0 {
+                let room = (bounds.width() - natural.iter().sum::<f64>()) / gaps;
+                spacing = spacing.min(room.max(f64::from(theme.metrics.gap_label)));
+            }
+            let between = spacing * gaps;
+            crate::fit::share(&natural, &floor, bounds.width() - between)
+        } else {
+            let widths = natural
+                .iter()
+                .zip(&floor)
+                .map(|(n, f)| n.min(bounds.width().max(*f)))
+                .collect();
+            let widest = natural.iter().zip(&floor).map(|(n, f)| n.min(*f));
+            let unfit = (widest.fold(0.0, f64::max) - bounds.width()).max(0.0);
+            (widths, unfit)
+        };
+        self.unfit = unfit;
+        let mut x = 0.0;
+        self.shown.clear();
+        for (i, width) in widths.into_iter().enumerate() {
+            let item = &mut self.items[i];
+            if self.horizontal {
+                *item = Rect::new(x, item.y0, x + width, item.y1);
+                x = item.x1 + spacing;
+            } else {
+                item.x1 = item.x0 + width;
+            }
+            let label = &state.labels[i];
+            self.shown.push(if width + 0.5 < natural[i] {
+                crate::rich_text::trim_line(
+                    label,
+                    width - lead,
+                    crate::rich_text::TextTrimming::CharacterEllipsis,
+                    &|s| cx.measure_text(s, font).width,
+                )
+            } else {
+                label.clone()
+            });
+        }
+        self.shown_sizes.clone_from(&self.text_sizes);
+        for i in 0..self.shown.len() {
+            if self.cut(i) {
+                self.shown_sizes[i].width = cx.measure_text(&self.shown[i], font).width;
+            }
+        }
+    }
+
+    fn cut(&self, index: usize) -> bool {
+        self.shown.get(index).is_some_and(|s| s.ends_with("..."))
+    }
+
+    fn unfit_width(&self) -> f64 {
+        self.unfit
+    }
+
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: &ChoiceState, flags: NodeFlags) {
+        if self.unfit > 0.5 {
+            cx.with_clip(bounds, |cx| self.draw(cx, bounds, state, flags));
+        } else {
+            self.draw(cx, bounds, state, flags);
+        }
+    }
+}
+
+impl RadioLook {
+    fn draw(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: &ChoiceState, flags: NodeFlags) {
         let theme = *cx.theme();
         let d = f64::from(theme.check.size);
         let font = f64::from(theme.typography.body.size);
+        let group = flags - NodeFlags::HOVERED - NodeFlags::FOCUS_VISIBLE - NodeFlags::FOCUSED;
         let focused = flags
             .contains(NodeFlags::FOCUS_VISIBLE)
             .then(|| state.cursor())
             .flatten();
-        for (i, text_size) in self.text_sizes.iter().enumerate().take(state.len()) {
+        for (i, text_size) in self.shown_sizes.iter().enumerate().take(state.len()) {
             let item = self.item_rect(bounds, i);
             let disabled = flags.contains(NodeFlags::DISABLED) || state.disabled[i];
             let over = state.hovered == Some(i);
             let hover = self.hover.get(i).map_or(0.0, |t| t.highlight(cx, over));
+            // The state of this option alone.
+            let mut option = group;
+            option.set(NodeFlags::DISABLED, disabled);
+            option.set(NodeFlags::HOVERED, over && !disabled);
+            if focused == Some(i) {
+                option |= flags & (NodeFlags::FOCUSED | NodeFlags::FOCUS_VISIBLE);
+            }
             radio_mark(
                 cx,
                 crate::chrome::mark_center(item, d, d, self.scale),
                 state.selected == Some(i),
-                disabled,
+                option,
                 hover,
-                focused == Some(i),
                 state.invalid.get(),
+                &self.style,
             );
             let color = if disabled {
                 theme.colors.disabled_text
@@ -883,7 +1159,7 @@ impl Look for RadioLook {
                 cx,
                 item,
                 d + f64::from(theme.check.gap),
-                &state.labels[i],
+                &self.shown[i],
                 *text_size,
                 font,
                 color,

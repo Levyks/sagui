@@ -1,87 +1,90 @@
 //! A press belongs to what was pressed. While the pointer has not moved since, what
-//! it does is measured from the pressed nodes, wherever layout has put them.
+//! it does goes to the pressed node, moved along with that node wherever layout has
+//! put it.
 
 use super::UiTree;
-use crate::event::{Event, MouseButton};
+use crate::event::MouseButton;
 use crate::geometry::{Point, Rect};
 use crate::id::NodeId;
-use smallvec::SmallVec;
 
 /// How far the pointer may wander before it counts as moved, as before a drag.
 pub(super) const SLOP: f64 = 4.0;
 
-#[derive(Debug, Clone)]
-pub(crate) struct Press {
+#[derive(Clone, Copy)]
+pub(super) struct Press {
     pub(super) button: MouseButton,
     pub(super) pos: Point,
-    /// The pressed node and its ancestors, with their bounds at the press.
-    path: SmallVec<[(NodeId, Rect); 8]>,
+    pub(super) target: NodeId,
+    /// The target's parent and bounds at the press.
+    pub(super) parent: Option<NodeId>,
+    was: Rect,
     /// Neither the pointer has moved nor has anything been scrolled.
     pub(super) rested: bool,
 }
 
-impl Press {
-    pub(super) fn target(&self) -> NodeId {
-        self.path[0].0
-    }
-}
-
 impl UiTree {
     pub(super) fn press_on(&self, target: NodeId, pos: Point, button: MouseButton) -> Press {
-        let path = self
-            .ancestor_path(target)
-            .into_iter()
-            .map(|id| (id, self.nodes[id].bounds))
-            .collect();
+        let node = &self.nodes[target];
         Press {
             button,
             pos,
-            path,
+            target,
+            parent: node.parent,
+            was: node.bounds,
             rested: true,
         }
     }
 
-    /// What is under a finger that came down at `pos`, to send its tap or long press to.
-    pub(crate) fn touch_press(&mut self, pos: Point) -> Option<Press> {
+    /// A finger came down at `pos`: its tap or long press goes to what is there.
+    pub(crate) fn touch_press(&mut self, pos: Point) {
         self.prepare_dispatch();
-        let hit = self.hit_test(pos)?;
-        Some(self.press_on(hit, pos, MouseButton::Left))
+        self.press = self
+            .hit_test(pos)
+            .map(|hit| self.press_on(hit, pos, MouseButton::Left));
     }
 
-    /// Where the pressed point is now, or `None` if its node went, was hidden or
-    /// can no longer be used.
-    pub(crate) fn pressed_point(&mut self, press: &Press) -> Option<Point> {
+    /// What was pressed and where that point is now, or `None` if it went, was
+    /// hidden or can no longer be used. With nothing pressed it is `pos` still.
+    pub(crate) fn pressed_point(&mut self, pos: Point) -> Option<(Option<NodeId>, Point)> {
         self.prepare_dispatch();
-        let id = press.target();
-        (self.can_interact(id) && self.is_shown(id)).then(|| self.moved_with(press, id, press.pos))
+        let Some(press) = self.press else {
+            return Some((None, pos));
+        };
+        let id = press.target;
+        (self.can_interact(id) && self.is_shown(id))
+            .then(|| (Some(id), self.moved_with(&press, press.pos)))
     }
 
-    /// `pos` as node `id` is to see it: where it would be had the node stayed put.
-    /// Inside a node that was pressed inside, also when that node shrank.
-    fn moved_with(&self, press: &Press, id: NodeId, pos: Point) -> Point {
-        let Some(&(_, was)) = press.path.iter().find(|(node, _)| *node == id) else {
+    /// `pos` moved by as much as the pressed node has moved since the press. It stays
+    /// inside the node, which was pressed inside, also when the node shrank.
+    #[inline(never)]
+    pub(super) fn moved_with(&self, press: &Press, pos: Point) -> Point {
+        let Some(now) = self.nodes.get(press.target).map(|node| node.bounds) else {
             return pos;
         };
-        let Some(now) = self.nodes.get(id).map(|node| node.bounds) else {
-            return pos;
-        };
-        if now == was {
-            return pos;
-        }
-        let mut at = pos + (now.origin() - was.origin());
-        if was.contains(press.pos) && !now.contains(at) {
-            at.x = at.x.min(now.x1 - 0.01).max(now.x0);
-            at.y = at.y.min(now.y1 - 0.01).max(now.y0);
-        }
+        let mut at = pos + (now.origin() - press.was.origin());
+        at.x = at.x.min(now.x1 - 0.01).max(now.x0);
+        at.y = at.y.min(now.y1 - 0.01).max(now.y0);
         at
     }
 
-    /// The event as node `id` is to see it.
-    pub(super) fn pressed_event(&self, press: &Press, id: NodeId, event: &Event) -> Event {
-        let mut event = event.clone();
-        if let Event::PointerMove { pos, .. } | Event::PointerUp { pos, .. } = &mut event {
-            *pos = self.moved_with(press, id, *pos);
+    /// The click a press on `press` counts as, given the host's `count`: a second or
+    /// third click needs the node of the one before. When that node was rebuilt, a
+    /// press within its parent will do.
+    pub(super) fn click_count(&self, press: &Press, count: u8) -> u8 {
+        // With no press before, there is only the host's word to go by.
+        let Some((target, parent, before)) = self.last_click else {
+            return count;
+        };
+        let same = if self.nodes.contains_key(target) {
+            press.target == target
+        } else {
+            parent.is_some_and(|parent| self.is_descendant_of(press.target, parent))
+        };
+        if same {
+            count.min(before.saturating_add(1))
+        } else {
+            1
         }
-        event
     }
 }

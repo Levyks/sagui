@@ -38,17 +38,24 @@ async function chrome({deviceScaleFactor, width, height, preload, touch}) {
     return {
         name: 'chrome ' + browser.version(), errors, page,
         goto: url => page.goto(url),
+        // Permissions the user would be asked for, such as `clipboard-read`.
+        allow: permissions => page.context().grantPermissions(permissions),
         eval: expression => page.evaluate(expression),
         click: (x, y) => page.mouse.click(x, y),
         middleClick: (x, y) => page.mouse.click(x, y, {button: 'middle'}),
         move: (x, y) => page.mouse.move(x, y),
         wheel: async (x, y, dy) => { await page.mouse.move(x, y); await page.mouse.wheel(0, dy); },
+        // A wheel step alone, with no movement to it: as when the page has moved
+        // under a pointer that rests.
+        wheelAt: (x, y, dy) => cdp.send('Input.dispatchMouseEvent', {type: 'mouseWheel', x, y, deltaX: 0, deltaY: dy}),
         type: text => page.keyboard.type(text),
         insert,
         tap: (x, y) => page.touchscreen.tap(x, y),
         // What an input method or an on-screen keyboard does, as the browser sees it.
         cdp: (method, params) => cdp.send(method, params),
         key: chord => page.keyboard.press(chord),
+        hold: key => page.keyboard.down(key),
+        release: key => page.keyboard.up(key),
         resize: (width, height) => page.setViewportSize({width, height}),
         close: () => browser.close(),
     };
@@ -130,11 +137,15 @@ async function firefox({deviceScaleFactor, width, height, preload}) {
         move: (x, y) => pointer([move(x, y)]),
         wheel: (x, y, dy) => act({type: 'wheel', id: 'wheel', actions: [
             {type: 'scroll', x: Math.round(x), y: Math.round(y), deltaX: 0, deltaY: dy}]}),
+        wheelAt: (x, y, dy) => act({type: 'wheel', id: 'wheel', actions: [
+            {type: 'scroll', x: Math.round(x), y: Math.round(y), deltaX: 0, deltaY: dy}]}),
         type,
         insert: type,
         tap: (x, y) => act({type: 'pointer', id: 'finger', parameters: {pointerType: 'touch'},
             actions: [move(x, y), {type: 'pointerDown', button: 0}, {type: 'pointerUp', button: 0}]}),
         key: chord => press(chord.split('+').map(k => KEYS[k] || k)),
+        hold: key => act({type: 'key', id: 'keyboard', actions: [{type: 'keyDown', value: KEYS[key] || key}]}),
+        release: key => act({type: 'key', id: 'keyboard', actions: [{type: 'keyUp', value: KEYS[key] || key}]}),
         resize: (width, height) => send('browsingContext.setViewport', {context, viewport: {width, height}}),
         close: async () => {
             await send('browser.close').catch(() => {});

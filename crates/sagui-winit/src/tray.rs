@@ -55,6 +55,12 @@ pub struct LiveTray {
     on_click: Option<Box<dyn FnMut()>>,
     on_double_click: Option<Box<dyn FnMut()>>,
     on_menu_opening: Option<Box<dyn FnMut() -> bool>>,
+    /// What the menu reads as, to know when it has to be made again.
+    #[cfg(x11)]
+    menu_shape: String,
+    // Declared last, so that GTK still runs while the icon is taken down.
+    #[cfg(x11)]
+    _gtk: crate::gtk_loop::GtkLoop,
 }
 
 /// Actions requested by `LiveTray` for the `winit` host to execute.
@@ -70,6 +76,16 @@ pub enum TrayHostAction {
 
 impl LiveTray {
     pub fn new(config: TrayIconConfig, proxy: EventLoopProxy<TrayUserEvent>) -> Option<Self> {
+        // Before anything of muda or tray-icon, which are GTK here.
+        #[cfg(x11)]
+        let gtk = match linux::start() {
+            Ok(gtk) => gtk,
+            Err(why) => {
+                eprintln!("sagui: no tray icon: {why}");
+                return None;
+            }
+        };
+
         let icon = match config.icon_rgba {
             Some((rgba, w, h)) => Icon::from_rgba(rgba, w, h).ok()?,
             None => default_sagui_icon()?,
@@ -80,10 +96,18 @@ impl LiveTray {
             .with_tooltip(&config.tooltip)
             .with_icon(icon);
 
-        if config.menu_mode == TrayMenuMode::Native && !config.menu_items.is_empty() {
-            let menu = Menu::new();
-            append_native_items(&menu, &config.menu_items, &mut native_callbacks);
-            builder = builder.with_menu(Box::new(menu));
+        let initial_items = config
+            .menu_builder
+            .as_ref()
+            .map(|builder| builder())
+            .unwrap_or_else(|| config.menu_items.clone());
+
+        // AppIndicator says nothing of clicks and shows no icon without a menu,
+        // so on Linux the menu is the system's own whatever the mode.
+        let native = cfg!(x11) || config.menu_mode == TrayMenuMode::Native;
+        if native && !initial_items.is_empty() {
+            builder =
+                builder.with_menu(Box::new(native_menu(&initial_items, &mut native_callbacks)));
         }
 
         let proxy_tray = proxy.clone();
@@ -95,13 +119,12 @@ impl LiveTray {
             let _ = proxy.send_event(TrayUserEvent::Menu(ev));
         })));
 
-        let tray = builder.build().ok()?;
-
-        let initial_items = config
-            .menu_builder
-            .as_ref()
-            .map(|builder| builder())
-            .unwrap_or_else(|| config.menu_items.clone());
+        let tray = builder
+            .build()
+            .map_err(|error| eprintln!("sagui: no tray icon: {error}"))
+            .ok()?;
+        #[cfg(x11)]
+        let menu_shape = linux::shape(&initial_items);
         let cached_tooltip = config
             .tooltip_signal
             .map(|signal| signal.get_untracked())
@@ -119,11 +142,16 @@ impl LiveTray {
             on_click: config.on_click,
             on_double_click: config.on_double_click,
             on_menu_opening: config.on_menu_opening,
+            #[cfg(x11)]
+            menu_shape,
+            #[cfg(x11)]
+            _gtk: gtk,
         })
     }
 
     /// Applies the explicit live tray model after the host is woken by reactive writes.
-    /// Rendered menus use the latest snapshot; native OS menus remain creation-time structures.
+    /// Rendered menus use the latest snapshot; native OS menus remain creation-time
+    /// structures, except on Linux, where a rendered menu is shown as a native one.
     pub fn sync_live_model(&mut self) {
         if let Some(signal) = self.tooltip_signal {
             let next = signal.get_untracked();
@@ -134,6 +162,18 @@ impl LiveTray {
         }
         if let Some(builder) = &self.menu_builder {
             self.menu_items = builder();
+            #[cfg(x11)]
+            if self.menu_mode == TrayMenuMode::Rendered {
+                let mut callbacks = HashMap::new();
+                let menu = native_menu(&self.menu_items, &mut callbacks);
+                let shape = linux::shape(&self.menu_items);
+                if shape != self.menu_shape {
+                    self.tray.set_menu(Some(Box::new(menu)));
+                    self.menu_shape = shape;
+                }
+                // The ids follow the order, so these fit the menu that stayed.
+                self.native_callbacks = callbacks;
+            }
         }
     }
 
@@ -206,6 +246,58 @@ impl LiveTray {
     }
 }
 
+fn native_menu(items: &[TrayMenuItem], callbacks: &mut HashMap<MenuId, Rc<dyn Fn()>>) -> Menu {
+    let menu = Menu::new();
+    append_native_items(&menu, items, callbacks);
+    menu
+}
+
+#[cfg(x11)]
+mod linux {
+    use super::TrayMenuItem;
+    use std::fmt::Write;
+
+    /// GTK running, and the library AppIndicator is in, which the crate loading
+    /// it later would panic without.
+    pub(super) fn start() -> Result<crate::gtk_loop::GtkLoop, String> {
+        let found = [c"libayatana-appindicator3.so.1", c"libappindicator3.so.1"]
+            .iter()
+            // SAFETY: a name ending in zero; the library is one tray-icon loads anyway.
+            .any(|name| !unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_LAZY) }.is_null());
+        if !found {
+            return Err("libayatana-appindicator3 is not installed".to_owned());
+        }
+        crate::gtk_loop::start()
+    }
+
+    /// Everything of a menu that is seen.
+    pub(super) fn shape(items: &[TrayMenuItem]) -> String {
+        let mut out = String::new();
+        add(items, &mut out);
+        out
+    }
+
+    fn add(items: &[TrayMenuItem], out: &mut String) {
+        for item in items {
+            match item {
+                TrayMenuItem::Action { label, enabled, .. } => {
+                    let _ = write!(out, "{enabled}{label:?};");
+                }
+                TrayMenuItem::Submenu {
+                    label,
+                    enabled,
+                    items,
+                } => {
+                    let _ = write!(out, "{enabled}{label:?}(");
+                    add(items, out);
+                    out.push(')');
+                }
+                _ => out.push('-'),
+            }
+        }
+    }
+}
+
 /// Recursively appends `TrayMenuItem`s (including nested submenus) to a `muda::Menu`.
 fn append_native_items(
     menu: &Menu,
@@ -213,6 +305,7 @@ fn append_native_items(
     callbacks: &mut HashMap<MenuId, Rc<dyn Fn()>>,
 ) {
     for item in items {
+        // handles every TrayMenuItem
         match item {
             TrayMenuItem::Separator => {
                 let _ = menu.append(&PredefinedMenuItem::separator());
@@ -222,7 +315,8 @@ fn append_native_items(
                 enabled,
                 on_click,
             } => {
-                let mi = MudaItem::new(label, *enabled, None);
+                let id = callbacks.len().to_string();
+                let mi = MudaItem::with_id(id, label, *enabled, None);
                 callbacks.insert(mi.id().clone(), on_click.clone());
                 let _ = menu.append(&mi);
             }
@@ -234,6 +328,7 @@ fn append_native_items(
                 let sub = build_native_submenu(label, *enabled, children, callbacks);
                 let _ = menu.append(&sub);
             }
+            _ => debug_assert!(false, "a new TrayMenuItem is not handled here"),
         }
     }
 }
@@ -246,6 +341,7 @@ fn build_native_submenu(
 ) -> Submenu {
     let sub = Submenu::new(label, enabled);
     for item in items {
+        // handles every TrayMenuItem
         match item {
             TrayMenuItem::Separator => {
                 let _ = sub.append(&PredefinedMenuItem::separator());
@@ -255,7 +351,8 @@ fn build_native_submenu(
                 enabled,
                 on_click,
             } => {
-                let mi = MudaItem::new(label, *enabled, None);
+                let id = callbacks.len().to_string();
+                let mi = MudaItem::with_id(id, label, *enabled, None);
                 callbacks.insert(mi.id().clone(), on_click.clone());
                 let _ = sub.append(&mi);
             }
@@ -267,6 +364,7 @@ fn build_native_submenu(
                 let child_sub = build_native_submenu(label, *enabled, children, callbacks);
                 let _ = sub.append(&child_sub);
             }
+            _ => debug_assert!(false, "a new TrayMenuItem is not handled here"),
         }
     }
     sub

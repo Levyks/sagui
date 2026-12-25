@@ -14,7 +14,10 @@ categories.workspace = true
 workspace = true
 
 [features]
-default = ["sw", "locale-en"]
+default = ["native", "locale-en"]
+# The best renderers for the target: Direct2D and GDI on Windows, Canvas 2D in
+# the browser, software elsewhere. Each renderer also has a feature of its own.
+native = ["dep:sagui-native"]
 locale-en = ["sagui-core/locale-en"]
 locale-pt-br = ["sagui-core/locale-pt-br"]
 locale-de-de = ["sagui-core/locale-de-de"]
@@ -28,7 +31,13 @@ gdi = ["dep:sagui-gdi"]
 d2d = ["dep:sagui-d2d"]
 wgpu = ["dep:sagui-wgpu"]
 a11y = ["dep:accesskit", "dep:accesskit_winit", "sagui-core/a11y"]
-tray = ["dep:tray-icon", "dep:muda", "dep:sagui-widgets"]
+tray = ["dep:tray-icon", "dep:muda", "dep:sagui-widgets", "gtk-loop"]
+# GTK's event loop beside the window's, on Linux and the BSDs, for the tray and
+# for `sagui-webview`. Nothing elsewhere.
+gtk-loop = ["dep:gtk", "dep:libc", "dep:x11-dl"]
+# What `sagui-webview` enables: a library that builds on the host without
+# choosing the application's renderer.
+for-webview = ["gtk-loop"]
 dialogs = ["dep:rfd"]
 
 [dependencies]
@@ -36,6 +45,7 @@ sagui-core.workspace = true
 sagui-sw = { workspace = true, optional = true }
 sagui-gdi = { workspace = true, optional = true }
 sagui-d2d = { workspace = true, optional = true }
+sagui-native = { workspace = true, optional = true }
 sagui-wgpu = { workspace = true, optional = true }
 sagui-widgets = { workspace = true, optional = true }
 winit.workspace = true
@@ -54,10 +64,18 @@ rfd = { workspace = true, optional = true }
 objc2-app-kit = { version = "0.2.2", default-features = false, features = ["NSAccessibility", "NSWorkspace"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
+windows-sys = { workspace = true, features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+# The crate winit already links, to ask where the pointer is during a file drag.
+[target.'cfg(all(unix, not(any(target_vendor = "apple", target_os = "android", target_os = "emscripten"))))'.dependencies]
+x11rb = "0.13"
+# The versions `muda` and `wry` link.
+gtk = { version = "0.19", optional = true }
+libc = { version = "0.2", optional = true }
+x11-dl = { version = "2.21", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 sagui-canvas = { workspace = true, optional = true }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["CanvasRenderingContext2d", "CompositionEvent", "ContextAttributes2d", "CssStyleDeclaration", "DataTransfer", "Document", "AddEventListenerOptions", "DomRect", "Element", "Event", "EventTarget", "FocusEvent", "HtmlCanvasElement", "HtmlElement", "ImageData", "InputEvent", "KeyboardEvent", "KeyboardEventInit", "MediaQueryList", "MouseEvent", "Node", "ScrollIntoViewOptions", "ScrollLogicalPosition", "WheelEvent", "WheelEventInit", "Window"] }
+web-sys = { version = "0.3", features = ["AddEventListenerOptions", "Blob", "BlobPropertyBag", "CanvasRenderingContext2d", "CompositionEvent", "console", "ContextAttributes2d", "CssStyleDeclaration", "DataTransfer", "Document", "DomRect", "Element", "Event", "EventTarget", "File", "FileList", "FilePropertyBag", "FocusEvent", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlElement", "HtmlInputElement", "ImageData", "InputEvent", "KeyboardEvent", "KeyboardEventInit", "Location", "MediaQueryList", "MouseEvent", "Navigator", "Node", "Notification", "NotificationOptions", "NotificationPermission", "ScrollIntoViewOptions", "ScrollLogicalPosition", "TouchEvent", "TouchList", "Url", "WheelEvent", "WheelEventInit", "Window"] }

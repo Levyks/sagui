@@ -254,6 +254,15 @@ fn bounds(min: &Limit, max: &Limit, (low, high): (Number, Number)) -> (Number, N
     (min, if max >= min { max } else { min })
 }
 
+/// A numeric field with minus and plus buttons. Made by [`numeric_up_down`].
+///
+/// ```
+/// use sagui_core::reactive::signal;
+/// use sagui_widgets::numeric_up_down;
+///
+/// let copies = signal(1u32);
+/// let field = numeric_up_down(copies).label("Copies").range(1, 99);
+/// ```
 pub struct NumericUpDown<T: NumberValue = f64> {
     modifiers: sagui_core::tree::Modifiers,
     options: crate::form::InputOptions<T>,
@@ -762,6 +771,10 @@ impl Widget for NumericWidget {
         (!self.editor.read_only).then(|| self.editor.caret_rect(bounds))
     }
 
+    fn touch_info(&self, bounds: Rect) -> sagui_core::tree::TouchInfo {
+        sagui_core::tree::TouchInfo::selection(self.editor.selection_ends(bounds))
+    }
+
     fn text_input_state(&self) -> Option<TextInputState<'_>> {
         self.editor.input_state()
     }
@@ -848,7 +861,7 @@ impl Widget for NumericWidget {
                     return Propagation::Stop;
                 }
             }
-            Event::PointerWheel { delta_y, .. } => {
+            Event::PointerWheel { delta_y, .. } if event.scroll_delta(1.0).is_some() => {
                 if delta_y.abs() > 0.01 && !self.editor.read_only {
                     self.bump(cx, if delta_y > 0.0 { 1 } else { -1 });
                     return Propagation::Stop;

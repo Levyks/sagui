@@ -92,6 +92,9 @@ impl UiTree {
                     continue;
                 }
                 let parent_bounds = node.bounds;
+                if node.widget.as_ref().is_some_and(|w| w.unfit_width() > 0.5) {
+                    self.overflow.push((id, id));
+                }
                 for (idx, &child) in node.children.iter().enumerate() {
                     if node
                         .widget
@@ -311,6 +314,9 @@ impl UiTree {
             Size::new(max_width, max_height),
         );
 
+        // A width of its own is all for what is inside.
+        let in_line = self.in_line;
+        self.in_line &= width.is_none();
         let size = {
             let mut cx = TreeLayoutCx {
                 tree: self,
@@ -318,6 +324,7 @@ impl UiTree {
             };
             widget.measure(&mut cx, &children, inner_constraints)
         };
+        self.in_line = in_line;
 
         let measured = inner_constraints.constrain(size);
         let total = constraints.constrain(Size::new(measured.width + mh, measured.height + mv));

@@ -2,15 +2,19 @@
 
 use crate::button::{ButtonVariant, RING_ROOM};
 use crate::label::{IntoTextSource, TextSource};
+use crate::table::tip::Tip;
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
 use sagui_core::geometry::{BoxConstraints, Point, Rect, Size};
 use sagui_core::id::{NodeId, SignalId};
-use sagui_core::reactive;
+use sagui_core::reactive::{self, RwSignal, signal};
 use sagui_core::render::PaintCx;
 use sagui_core::style::{FontFamily, FontSpec, FontWeight};
-use sagui_core::tree::{CursorType, Cx, NodeFlags, TreeLayoutCx, UiTree, View, ViewTuple, Widget};
+use sagui_core::tree::{
+    ChildClip, CursorType, Cx, NodeFlags, TreeLayoutCx, UiTree, View, ViewTuple, Widget,
+};
 use smallvec::SmallVec;
+use std::rc::Rc;
 use std::time::Duration;
 
 // ---------------------------------------------------------------------------
@@ -333,6 +337,16 @@ struct ButtonGroupWidget {
     outlined: bool,
     vertical: bool,
     child_sizes: SmallVec<[Size; 8]>,
+    /// Where the children are.
+    children: SmallVec<[NodeId; 8]>,
+    arranged: SmallVec<[Rect; 8]>,
+    buttons: Vec<Rc<crate::button::Slot>>,
+    /// How much narrower the group is than it can be.
+    unfit: f64,
+    /// The whole text of a cut button.
+    tip: Tip,
+    /// Written by the tip when its wait is over.
+    waker: RwSignal<u64>,
 }
 
 impl<C: ViewTuple> ButtonGroup<C> {
@@ -345,12 +359,23 @@ impl<C: ViewTuple> View for ButtonGroup<C> {
     fn build(mut self, tree: &mut UiTree) -> NodeId {
         let modifiers = std::mem::take(&mut self.modifiers);
         let id = {
-            let (children, outlined) = crate::button::joined(|| self.children.build_all(tree));
+            let (children, outlined, buttons) =
+                crate::button::joined(|| self.children.build_all(tree));
+            for slot in &buttons {
+                crate::button::cuts_its_name(slot);
+            }
+            let waker = signal(0_u64);
             tree.insert_widget(
                 ButtonGroupWidget {
                     outlined,
                     vertical: self.vertical,
                     child_sizes: SmallVec::new(),
+                    children: children.clone(),
+                    arranged: SmallVec::new(),
+                    buttons,
+                    unfit: 0.0,
+                    tip: Tip::new(move || waker.update(|n| *n += 1)),
+                    waker,
                 },
                 children,
             )
@@ -371,7 +396,13 @@ impl Widget for ButtonGroupWidget {
         let mut total_w = 0.0_f64;
         let mut total_h = 0.0_f64;
         for &c in children {
-            let sz = cx.measure_child(c, loose);
+            // A button says what it would like; the group decides what it gets.
+            let room = if !self.vertical && self.slot(c).is_some() {
+                BoxConstraints::loose(Size::new(f64::INFINITY, constraints.max.height))
+            } else {
+                loose
+            };
+            let sz = cx.measure_child(c, room);
             self.child_sizes.push(sz);
             if self.vertical {
                 total_w = total_w.max(sz.width);
@@ -387,33 +418,96 @@ impl Widget for ButtonGroupWidget {
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
         let pad = self.padding(cx.theme());
-        let mut cursor = if self.vertical {
-            bounds.y0 + pad
+        let (width, height) = (
+            (bounds.width() - pad * 2.0).max(0.0),
+            (bounds.height() - pad * 2.0).max(0.0),
+        );
+        let sizes: SmallVec<[Size; 8]> = (0..children.len())
+            .map(|i| self.child_sizes.get(i).copied().unwrap_or(Size::ZERO))
+            .collect();
+        // What a child is spared of, and the least it can be. Only a button
+        // gives way.
+        let limits: SmallVec<[(f64, f64); 8]> = children
+            .iter()
+            .zip(&sizes)
+            .map(|(&c, size)| match self.slot(c) {
+                Some(slot) if slot.floor.get() > 0.0 => (slot.spare.get(), slot.floor.get()),
+                _ => (0.0, size.width),
+            })
+            .collect();
+        let widths = if self.vertical {
+            let least = limits.iter().map(|l| l.1).fold(0.0, f64::max);
+            self.unfit = (least - width).max(0.0);
+            vec![width.max(least); children.len()]
         } else {
-            bounds.x0 + pad
+            let natural: Vec<f64> = sizes.iter().map(|s| s.width).collect();
+            let tight: Vec<f64> = natural.iter().zip(&limits).map(|(n, l)| n - l.0).collect();
+            let floor: Vec<f64> = limits.iter().map(|l| l.1).collect();
+            let (widths, unfit) = crate::fit::squeeze(&natural, &tight, &floor, width);
+            self.unfit = unfit;
+            widths
         };
-        for (i, &c) in children.iter().enumerate() {
-            let sz = self.child_sizes.get(i).copied().unwrap_or(Size::ZERO);
-            if self.vertical {
-                cx.arrange_child(
-                    c,
-                    Rect::from_origin_size(
-                        Point::new(bounds.x0 + pad, cursor),
-                        Size::new((bounds.width() - pad * 2.0).max(0.0), sz.height),
-                    ),
-                );
-                cursor += sz.height;
+        let mut cursor = Point::new(bounds.x0 + pad, bounds.y0 + pad);
+        self.arranged.clear();
+        for ((&c, size), width) in children.iter().zip(sizes).zip(widths) {
+            let size = if self.vertical {
+                Size::new(width, size.height)
             } else {
-                cx.arrange_child(
-                    c,
-                    Rect::from_origin_size(
-                        Point::new(cursor, bounds.y0 + pad),
-                        Size::new(sz.width, (bounds.height() - pad * 2.0).max(0.0)),
-                    ),
-                );
-                cursor += sz.width;
+                Size::new(width, height)
+            };
+            let rect = Rect::from_origin_size(cursor, size);
+            cx.arrange_child(c, rect);
+            self.arranged.push(rect);
+            if self.vertical {
+                cursor.y += size.height;
+            } else {
+                cursor.x += size.width;
             }
         }
+    }
+
+    fn unfit_width(&self) -> f64 {
+        self.unfit
+    }
+
+    fn child_clip(&self, bounds: Rect, _: usize) -> Option<ChildClip> {
+        (self.unfit > 0.5).then(|| ChildClip::rect(bounds))
+    }
+
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        let ((), read) = reactive::track_reads(|| {
+            self.waker.get();
+        });
+        (false, read)
+    }
+
+    fn has_pending_change(&self) -> bool {
+        self.tip.is_due()
+    }
+
+    fn event(&mut self, cx: &mut Cx<'_>, event: &Event, _: Rect, _: NodeFlags) -> Propagation {
+        match *event {
+            Event::PendingChange => {
+                self.tip.open(cx);
+                return Propagation::Stop;
+            }
+            Event::PointerMove { pos, .. } => {
+                let found = self
+                    .arranged
+                    .iter()
+                    .position(|r| r.contains(pos))
+                    .and_then(|i| {
+                        let cut = self.slot(*self.children.get(i)?)?.cut.borrow().clone()?;
+                        Some(((None, i), cut, self.arranged[i]))
+                    });
+                self.tip.over(cx, found);
+            }
+            Event::PointerLeave | Event::PointerDown { .. } | Event::KeyDown { .. } => {
+                self.tip.hide(cx);
+            }
+            _ => {}
+        }
+        Propagation::Continue
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
@@ -434,24 +528,14 @@ impl Widget for ButtonGroupWidget {
         }
         // Dividers run between the two sides of the outline, not over them.
         let inner = bounds.inset(-1.0);
-        let mut at = 0.0;
-        for size in self
-            .child_sizes
-            .iter()
-            .take(self.child_sizes.len().saturating_sub(1))
-        {
+        let between = self.arranged.len().saturating_sub(1);
+        for rect in self.arranged.iter().take(between) {
             let (from, to) = if self.vertical {
-                at += size.height;
-                (
-                    Point::new(inner.x0, bounds.y0 + at),
-                    Point::new(inner.x1, bounds.y0 + at),
-                )
+                (Point::new(inner.x0, rect.y1), Point::new(inner.x1, rect.y1))
+            } else if rect.x1 < bounds.x1 {
+                (Point::new(rect.x1, inner.y0), Point::new(rect.x1, inner.y1))
             } else {
-                at += size.width;
-                (
-                    Point::new(bounds.x0 + at, inner.y0),
-                    Point::new(bounds.x0 + at, inner.y1),
-                )
+                continue;
             };
             cx.draw_line(from, to, theme.colors.field, 1.0);
         }
@@ -459,6 +543,11 @@ impl Widget for ButtonGroupWidget {
 }
 
 impl ButtonGroupWidget {
+    fn slot(&self, node: NodeId) -> Option<&crate::button::Slot> {
+        let slot = self.buttons.iter().find(|s| s.node.get() == Some(node));
+        slot.map(|slot| &**slot)
+    }
+
     /// Space between the group's outline and its buttons. Outlined buttons get
     /// none, so that the group is as tall as a button beside it.
     fn padding(&self, theme: &sagui_core::style::Theme) -> f64 {

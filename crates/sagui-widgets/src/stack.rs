@@ -1,3 +1,4 @@
+use crate::control_line::ControlLine;
 use rustc_hash::FxHashSet;
 use sagui_core::color::Color;
 use sagui_core::geometry::{BoxConstraints, Insets, Point, Rect, Size};
@@ -28,6 +29,10 @@ pub struct StackPanel<C> {
     padding: ReactiveProp<Insets>,
     explicit_alignment: bool,
     align: ReactiveProp<Alignment>,
+    /// Set by [`align_controls`](StackPanel::align_controls), so that applications
+    /// without it link none of it.
+    line_up: Option<LineUp>,
+    control_child: Option<ControlChild>,
     background: ReactiveProp<Option<Color>>,
     children: C,
 }
@@ -41,6 +46,8 @@ pub fn vstack<C: ViewTuple>(children: C) -> StackPanel<C> {
         padding: ReactiveProp::Static(Insets::ZERO),
         explicit_alignment: false,
         align: ReactiveProp::Static(Alignment::Start),
+        line_up: None,
+        control_child: None,
         background: ReactiveProp::Static(None),
         children,
     }
@@ -55,6 +62,8 @@ pub fn hstack<C: ViewTuple>(children: C) -> StackPanel<C> {
         padding: ReactiveProp::Static(Insets::ZERO),
         explicit_alignment: false,
         align: ReactiveProp::Static(Alignment::Start),
+        line_up: None,
+        control_child: None,
         background: ReactiveProp::Static(None),
         children,
     }
@@ -93,6 +102,46 @@ impl<C> StackPanel<C> {
         self.background = color.into_reactive().map(Some);
         self
     }
+
+    /// In a row, places the children so that the middles of their controls line
+    /// up: a button stands beside the box of a labelled field, not beside its
+    /// label or its error. Labels stand above, messages hang below, the row is as
+    /// tall as all of that needs, and a message that appears moves nothing beside
+    /// it. A view without a control of its own counts as a whole. Takes the place
+    /// of [`align`](Self::align); a view with its own `v_align` is placed by that
+    /// instead. A column is not affected.
+    pub fn align_controls(mut self) -> Self {
+        self.line_up = Some(LineUp {
+            measure: StackPanelWidget::measure_controls,
+            arrange: StackPanelWidget::arrange_controls,
+        });
+        self
+    }
+
+    /// Makes the control of the child at `index` the control of this column, as in
+    /// [`field`](crate::form::field).
+    pub(crate) fn control_child(mut self, index: usize) -> Self {
+        self.control_child = Some(ControlChild {
+            index,
+            measure: StackPanelWidget::measure_control_child,
+        });
+        self
+    }
+}
+
+/// How a row places its children by their controls.
+#[derive(Clone, Copy)]
+struct LineUp {
+    /// Returns the height of the row.
+    measure: fn(&mut StackPanelWidget, &mut TreeLayoutCx<'_>, &[NodeId]) -> f64,
+    arrange: fn(&StackPanelWidget, &mut TreeLayoutCx<'_>, &[NodeId], Rect),
+}
+
+/// The child of a column whose control is the column's.
+#[derive(Clone, Copy)]
+struct ControlChild {
+    index: usize,
+    measure: fn(&mut StackPanelWidget, &mut TreeLayoutCx<'_>, &[NodeId], usize),
 }
 
 struct StackPanelWidget {
@@ -108,6 +157,13 @@ struct StackPanelWidget {
     align: Alignment,
     background: Option<Color>,
     child_sizes: Vec<Size>,
+    line_up: Option<LineUp>,
+    control_child: Option<ControlChild>,
+    /// Each child's control, when the row lines them up, and the line they make.
+    controls: Vec<(Alignment, (f64, f64))>,
+    line: ControlLine,
+    /// What [`Widget::control_box`] answers, if not the whole panel.
+    control: Option<(f64, f64)>,
 }
 
 impl<C: ViewTuple> StackPanel<C> {
@@ -135,6 +191,11 @@ impl<C: ViewTuple> View for StackPanel<C> {
                     align: Alignment::Start,
                     background: None,
                     child_sizes: Vec::new(),
+                    line_up: self.line_up,
+                    control_child: self.control_child,
+                    controls: Vec::new(),
+                    line: ControlLine::default(),
+                    control: None,
                 },
                 child_ids,
             )
@@ -245,6 +306,15 @@ impl Widget for StackPanelWidget {
             main_axis += allocation;
             weight -= w;
         }
+        self.control = None;
+        if let Some(line_up) = self.line_up
+            && !vertical
+        {
+            cross_axis = (line_up.measure)(self, cx, children);
+        }
+        if let Some(child) = self.control_child {
+            (child.measure)(self, cx, children, child.index);
+        }
         let content = match self.orientation {
             Orientation::Vertical => Size::new(cross_axis, main_axis),
             Orientation::Horizontal => Size::new(main_axis, cross_axis),
@@ -252,7 +322,16 @@ impl Widget for StackPanelWidget {
         Size::new(content.width + pad_w, content.height + pad_h)
     }
 
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        self.control.unwrap_or((0.0, size.height))
+    }
+
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        if let Some(line_up) = self.line_up
+            && self.orientation == Orientation::Horizontal
+        {
+            return (line_up.arrange)(self, cx, children, bounds);
+        }
         let inner_w = (bounds.width() - self.padding.x_value()).max(0.0);
         let inner_h = (bounds.height() - self.padding.y_value()).max(0.0);
         let mut x = bounds.x0 + self.padding.x0;
@@ -266,8 +345,15 @@ impl Widget for StackPanelWidget {
             let size = self.child_sizes.get(idx).copied().unwrap_or(Size::ZERO);
             let child_rect = match self.orientation {
                 Orientation::Vertical => {
-                    let align = if !self.explicit_alignment && cx.preferred_fill_width(child) {
+                    // A child that fills the width gets all of it and places itself
+                    // inside, up to its maximum. One that asked for a side gets it
+                    // at its own size, whatever the column does with the others.
+                    let fills = cx.preferred_fill_width(child);
+                    let (own, _) = cx.alignment(child);
+                    let align = if fills && !self.explicit_alignment {
                         Alignment::Stretch
+                    } else if !fills && own != Alignment::Stretch {
+                        own
                     } else {
                         self.align
                     };
@@ -284,7 +370,13 @@ impl Widget for StackPanelWidget {
                     r
                 }
                 Orientation::Horizontal => {
-                    let (cy0, ch) = match self.align {
+                    let (_, own) = cx.alignment(child);
+                    let align = if own != Alignment::Stretch {
+                        own
+                    } else {
+                        self.align
+                    };
+                    let (cy0, ch) = match align {
                         Alignment::Start => (y, size.height),
                         Alignment::Center => {
                             (y + (inner_h - size.height).max(0.0) * 0.5, size.height)
@@ -304,6 +396,63 @@ impl Widget for StackPanelWidget {
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, _state: NodeFlags) {
         if let Some(bg) = self.background {
             cx.fill_rect(bounds, bg);
+        }
+    }
+}
+
+impl StackPanelWidget {
+    /// Returns the height of the row.
+    fn measure_controls(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId]) -> f64 {
+        self.controls.clear();
+        self.line = ControlLine::default();
+        for (&child, &size) in children.iter().zip(&self.child_sizes) {
+            let control = cx.control_box(child, size);
+            let own = cx.alignment(child).1;
+            self.controls.push((own, control));
+            if cx.participates(child) {
+                self.line.add(own, size.height, control);
+            }
+        }
+        let (top, height) = self.line.control_box();
+        self.control = Some((self.padding.y0 + top, height));
+        self.line.height()
+    }
+
+    fn arrange_controls(&self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        let mut x = bounds.x0 + self.padding.x0;
+        let y = bounds.y0 + self.padding.y0;
+        for (idx, &child) in children.iter().enumerate() {
+            if !cx.participates(child) {
+                cx.arrange_child(child, Rect::ZERO);
+                continue;
+            }
+            let size = self.child_sizes.get(idx).copied().unwrap_or(Size::ZERO);
+            let (own, control) = self
+                .controls
+                .get(idx)
+                .copied()
+                .unwrap_or((Alignment::Stretch, (0.0, size.height)));
+            let at = Point::new(x, y + self.line.offset(own, size.height, control));
+            cx.arrange_child(child, Rect::from_origin_size(at, size));
+            x += size.width + self.spacing;
+        }
+    }
+
+    fn measure_control_child(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        children: &[NodeId],
+        index: usize,
+    ) {
+        let mut y = self.padding.y0;
+        for (&child, &size) in children.iter().zip(&self.child_sizes).take(index) {
+            if cx.participates(child) {
+                y += size.height + self.spacing;
+            }
+        }
+        if let (Some(&child), Some(&size)) = (children.get(index), self.child_sizes.get(index)) {
+            let (top, height) = cx.control_box(child, size);
+            self.control = Some((y + top, height));
         }
     }
 }
@@ -382,6 +531,37 @@ impl Widget for LayerPanel {
     }
 }
 
+/// The part of `cell` for a child of a grid. It fills the cell, except along an
+/// axis it asks for a side on, where it has its own size. A child that fills the
+/// width gets all of it and places itself inside, as in a column.
+pub(crate) fn aligned_in_cell(cx: &mut TreeLayoutCx<'_>, child: NodeId, cell: Rect) -> Rect {
+    let (h, v) = cx.alignment(child);
+    let h = if cx.preferred_fill_width(child) {
+        Alignment::Stretch
+    } else {
+        h
+    };
+    if h == Alignment::Stretch && v == Alignment::Stretch {
+        return cell;
+    }
+    let own = cx.measure_child(child, BoxConstraints::loose(cell.size()));
+    let place = |align, start: f64, end: f64, own: f64| {
+        let own = own.min(end - start);
+        match align {
+            Alignment::Stretch => (start, end),
+            Alignment::Start => (start, start + own),
+            Alignment::Center => {
+                let from = start + (end - start - own) * 0.5;
+                (from, from + own)
+            }
+            Alignment::End => (end - own, end),
+        }
+    };
+    let (x0, x1) = place(h, cell.x0, cell.x1, own.width);
+    let (y0, y1) = place(v, cell.y0, cell.y1, own.height);
+    Rect::new(x0, y0, x1, y1)
+}
+
 /// Puts `padding` around `child`, for a container that has no insets of its own.
 pub(crate) fn padded(
     tree: &mut UiTree,
@@ -393,6 +573,7 @@ pub(crate) fn padded(
         return child;
     };
     let inset = Inset {
+        control: None,
         source,
         padding: Insets::ZERO,
         fill,
@@ -401,6 +582,8 @@ pub(crate) fn padded(
 }
 
 struct Inset {
+    /// The child's control, moved down by the padding.
+    control: Option<(f64, f64)>,
     source: ReactiveProp<Insets>,
     padding: Insets,
     fill: bool,
@@ -428,7 +611,12 @@ impl Widget for Inset {
             max: less(c.max),
         };
         let size = cx.measure_child(children[0], inner);
+        let (top, height) = cx.control_box(children[0], size);
+        self.control = Some((self.padding.y0 + top, height));
         c.constrain(Size::new(size.width + w, size.height + h))
+    }
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        self.control.unwrap_or((0.0, size.height))
     }
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
         let p = self.padding;

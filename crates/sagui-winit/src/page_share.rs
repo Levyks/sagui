@@ -5,13 +5,14 @@
 //! so they run first and decide whether winit's gets the event and whether the
 //! browser still acts on it.
 
+use sagui_core::geometry::Point;
 use std::cell::Cell;
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{
     AddEventListenerOptions, Element, Event, EventTarget, HtmlCanvasElement, KeyboardEvent,
-    KeyboardEventInit, WheelEvent, WheelEventInit,
+    KeyboardEventInit, TouchEvent, WheelEvent, WheelEventInit, Window,
 };
 
 /// A wheel that rests this long ends its gesture, in milliseconds.
@@ -23,9 +24,13 @@ struct Shared {
     used: Rc<Cell<bool>>,
     /// Whether the finger that is down is the application's, `None` until it moved.
     claimed: Cell<Option<bool>>,
+    /// Whether a second finger came, so that the fingers zoom the page.
+    pinching: Cell<bool>,
     /// Whose the current wheel gesture is (`true`, the application's) and when it
     /// last moved.
     wheel: Cell<Option<(bool, f64)>>,
+    /// Where the last wheel step was, from the canvas's corner in CSS pixels.
+    wheel_at: Cell<(i32, i32)>,
     /// Whether the canvas had the focus when the last press began.
     focused: Cell<bool>,
 }
@@ -46,6 +51,9 @@ fn page_scrolls(canvas: &HtmlCanvasElement) -> bool {
     };
     let top = window.parent().ok().flatten();
     if top.is_some_and(|parent| !js_sys::Object::is(&parent, &window)) {
+        return true;
+    }
+    if zoomed(&window) {
         return true;
     }
     let larger = |e: &Element| {
@@ -72,6 +80,22 @@ fn page_scrolls(canvas: &HtmlCanvasElement) -> bool {
         at = element.parent_element();
     }
     false
+}
+
+/// Whether the reader has zoomed in, and so has somewhere to pan to.
+fn zoomed(window: &Window) -> bool {
+    js_sys::Reflect::get(window, &"visualViewport".into())
+        .and_then(|view| js_sys::Reflect::get(&view, &"scale".into()))
+        .ok()
+        .and_then(|scale| scale.as_f64())
+        .is_some_and(|scale| scale > 1.01)
+}
+
+/// How many fingers are down.
+fn fingers(event: &Event) -> u32 {
+    event
+        .dyn_ref::<TouchEvent>()
+        .map_or(1, |touch| touch.touches().length())
 }
 
 /// A combination that browsers act on and applications seldom do.
@@ -128,18 +152,30 @@ impl PageShare {
         };
         let target: &EventTarget = canvas;
 
-        // The browser pans with a finger the application has no use for, and then
-        // cancels the application's touch.
-        let _ = canvas.style().set_property("touch-action", "pan-x pan-y");
+        // The browser pans with a finger the application has no use for, and zooms
+        // with two, and then cancels the application's touch. A double tap stays a
+        // double tap. A page whose application needs two fingers itself sets
+        // `touch-action: pan-x pan-y !important` on the canvas.
+        let _ = canvas.style().set_property("touch-action", "manipulation");
         let held = shared.clone();
         share.listen(target, "touchstart", move |event| {
-            held.claimed.set(None);
+            if fingers(&event) < 2 {
+                held.claimed.set(None);
+                held.pinching.set(false);
+            } else if held.claimed.get() != Some(true) {
+                // A gesture the application has begun stays with it.
+                held.pinching.set(true);
+            }
             event.stop_immediate_propagation();
         });
         // A touch focused the canvas, and then only scrolled the page.
         let (held, own) = (shared.clone(), canvas.clone());
-        share.listen(target, "pointerdown", move |_| {
-            held.focused.set(own.matches(":focus").unwrap_or(false));
+        share.listen(target, "pointerdown", move |event| {
+            // A second finger comes after the first press focused the canvas.
+            let primary = js_sys::Reflect::get(&event, &"isPrimary".into());
+            if primary.ok().and_then(|p| p.as_bool()) != Some(false) {
+                held.focused.set(own.matches(":focus").unwrap_or(false));
+            }
         });
         let (held, own) = (shared.clone(), canvas.clone());
         share.listen(target, "pointercancel", move |_| {
@@ -150,7 +186,7 @@ impl PageShare {
         let (held, own) = (shared.clone(), canvas.clone());
         share.listen(target, "touchmove", move |event| {
             // The first move decides, and may come before the application could.
-            if held.claimed.get() != Some(false) || !page_scrolls(&own) {
+            if !held.pinching.get() && (held.claimed.get() != Some(false) || !page_scrolls(&own)) {
                 event.prevent_default();
             }
         });
@@ -166,6 +202,19 @@ impl PageShare {
                 return;
             };
             event.stop_immediate_propagation();
+            held.wheel_at.set((wheel.offset_x(), wheel.offset_y()));
+            // Zooming, and a pinch on a touchpad, are the reader's unless the
+            // application takes them, like its shortcuts.
+            if wheel.ctrl_key() {
+                held.used.set(false);
+                if let Some(copy) = wheel_copy(wheel) {
+                    let _ = own.dispatch_event(&copy);
+                }
+                if held.used.get() {
+                    event.prevent_default();
+                }
+                return;
+            }
             let now = event.time_stamp();
             let running = held.wheel.get().filter(|(_, at)| now - at < PAUSE);
             // A gesture that began on the page stays with it.
@@ -180,8 +229,7 @@ impl PageShare {
             };
             let mine = running.map_or(used, |(own, _)| own);
             held.wheel.set(Some((mine, now)));
-            // Zooming stays with the application, as it was.
-            if mine || wheel.ctrl_key() || !page_scrolls(&own) {
+            if mine || !page_scrolls(&own) {
                 event.prevent_default();
             }
         });
@@ -235,6 +283,14 @@ impl PageShare {
     /// Where [`used`](Self::used) is kept, for who else sends the canvas keys.
     pub(crate) fn used_flag(&self) -> Rc<Cell<bool>> {
         self.shared.used.clone()
+    }
+
+    /// Where the wheel step being given to the application is. winit does not
+    /// say, and the pointer need not have moved there: the page may have scrolled
+    /// under it.
+    pub(crate) fn wheel_at(&self) -> Point {
+        let (x, y) = self.shared.wheel_at.get();
+        Point::new(x.into(), y.into())
     }
 
     /// Records whether the application used the wheel step or key press it was

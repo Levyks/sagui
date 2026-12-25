@@ -8,8 +8,8 @@ use sagui_core::geometry::{Rect, RoundedRect};
 use sagui_core::render::{RenderCommand, RenderList, Renderer};
 use sagui_core::style::FontSpec;
 use std::sync::Arc;
-use swash::scale::{Render, ScaleContext, Source};
-use swash::zeno::{Angle, Format, Transform as GlyphTransform};
+use swash::scale::ScaleContext;
+use swash::zeno::{Angle, Transform as GlyphTransform};
 use tiny_skia::{
     Color as SkColor, FillRule, Mask, Paint, Path, PathBuilder, Pixmap, Stroke, Transform,
 };
@@ -17,16 +17,19 @@ use tiny_skia::{
 pub use {softbuffer, tiny_skia};
 
 pub use sagui_core::render::text_service::{
-    FontData, ITALIC_SKEW_DEGREES, SwashTextMeasurer, load_bold_system_font,
-    load_default_system_font, load_monospace_system_font,
+    FontData, SwashTextMeasurer, load_bold_system_font, load_default_system_font,
+    load_monospace_system_font,
 };
+use sagui_core::render::text_service::{ITALIC_SKEW_DEGREES, color_glyph, outline_glyph};
 
 struct CachedGlyph {
     left: i32,
     top: i32,
     width: usize,
     height: usize,
+    /// One byte of coverage a pixel, or 4 bytes of RGBA for a colour glyph.
     data: Box<[u8]>,
+    color: bool,
 }
 
 /// A clip in physical pixels: left, top, right and bottom.
@@ -454,20 +457,22 @@ impl SoftwareRenderer {
                 self.glyph_bytes = 0;
             }
             let glyph_opt = self.glyph_cache.entry(key).or_insert_with(|| {
-                let mut scaler = self
-                    .scale_cx
-                    .builder(drawn.face.as_ref())
-                    .size(size_key as f32)
-                    .hint(true)
-                    .build();
-                let image = Render::new(&[Source::Outline])
-                    .format(Format::Alpha)
-                    .transform(drawn.slant.then(|| {
+                let image = if drawn.color {
+                    let size = f32::from(size_key);
+                    color_glyph(&mut self.scale_cx, drawn.face, gid, size)?
+                } else {
+                    let mut scaler = self
+                        .scale_cx
+                        .builder(drawn.face.as_ref())
+                        .size(size_key as f32)
+                        .hint(true)
+                        .build();
+                    let slant = drawn.slant.then(|| {
                         let angle = Angle::from_degrees(ITALIC_SKEW_DEGREES);
                         GlyphTransform::skew(angle, Angle::ZERO)
-                    }))
-                    .embolden(drawn.strength(f32::from(size_key)))
-                    .render(&mut scaler, gid)?;
+                    });
+                    outline_glyph(&mut scaler, gid, slant, drawn.strength(f32::from(size_key)))?
+                };
                 self.glyph_bytes += image.data.len();
                 Some(CachedGlyph {
                     left: image.placement.left,
@@ -475,6 +480,7 @@ impl SoftwareRenderer {
                     width: image.placement.width as usize,
                     height: image.placement.height as usize,
                     data: image.data.into_boxed_slice(),
+                    color: drawn.color,
                 })
             });
 
@@ -498,31 +504,37 @@ impl SoftwareRenderer {
                     cursor_x += advance * self.dpi_scale;
                     continue;
                 }
+                let blend = |dst: &mut tiny_skia::PremultipliedColorU8, rgb: [u8; 3], cov| {
+                    let alpha = (u32::from(cov) * u32::from(color.a)) / 255;
+                    if alpha == 0 {
+                        return;
+                    }
+                    let inv = 255 - alpha;
+                    let mix = |over: u8, under: u8| {
+                        ((u32::from(over) * alpha + u32::from(under) * inv) / 255) as u8
+                    };
+                    if let Some(blended) = tiny_skia::PremultipliedColorU8::from_rgba(
+                        mix(rgb[0], dst.red()),
+                        mix(rgb[1], dst.green()),
+                        mix(rgb[2], dst.blue()),
+                        mix(255, dst.alpha()),
+                    ) {
+                        *dst = blended;
+                    }
+                };
                 for row in rows {
                     let start = (gy0 + row) as usize * pw as usize + (gx0 + cols.start) as usize;
-                    let coverage =
-                        &glyph.data[row as usize * gw..][cols.start as usize..cols.end as usize];
-                    for (dst, &cov) in pixels[start..start + cols.len()].iter_mut().zip(coverage) {
-                        let alpha = (u32::from(cov) * u32::from(color.a)) / 255;
-                        if alpha == 0 {
-                            continue;
+                    let line = &mut pixels[start..start + cols.len()];
+                    let first = row as usize * gw + cols.start as usize;
+                    if glyph.color {
+                        let image = &glyph.data.as_chunks::<4>().0[first..first + cols.len()];
+                        for (dst, &[r, g, b, a]) in line.iter_mut().zip(image) {
+                            blend(dst, [r, g, b], a);
                         }
-                        let inv = 255 - alpha;
-                        let blend = |over: u8, under: u8| {
-                            ((u32::from(over) * alpha + u32::from(under) * inv) / 255) as u8
-                        };
-                        let (r, g, b) = (
-                            blend(color.r, dst.red()),
-                            blend(color.g, dst.green()),
-                            blend(color.b, dst.blue()),
-                        );
-                        if let Some(blended) = tiny_skia::PremultipliedColorU8::from_rgba(
-                            r,
-                            g,
-                            b,
-                            blend(255, dst.alpha()),
-                        ) {
-                            *dst = blended;
+                    } else {
+                        let coverage = &glyph.data[first..first + cols.len()];
+                        for (dst, &cov) in line.iter_mut().zip(coverage) {
+                            blend(dst, [color.r, color.g, color.b], cov);
                         }
                     }
                 }
@@ -568,6 +580,7 @@ impl Renderer for SoftwareRenderer {
     fn replay(&mut self, list: &RenderList) {
         let s = self.dpi_scale as f32;
         for cmd in list.commands() {
+            // handles every RenderCommand
             match cmd {
                 RenderCommand::PushClip(rect) => {
                     self.clip_stack.push(*rect);
@@ -784,6 +797,7 @@ impl Renderer for SoftwareRenderer {
                     // count or cap-height estimate can erase trailing or tall ink.
                     self.draw_text_cmd(text, origin.x, origin.y, *font_size, font, *color);
                 }
+                _ => debug_assert!(false, "a new RenderCommand is not handled here"),
             }
         }
     }
@@ -823,6 +837,7 @@ fn brush_paint(brush: &Brush, s: f32) -> Paint<'static> {
         anti_alias: true,
         ..Paint::default()
     };
+    // handles every Brush
     match brush {
         Brush::Solid(c) => paint.set_color(to_sk_color(*c)),
         Brush::LinearGradient(g) => {
@@ -863,6 +878,10 @@ fn brush_paint(brush: &Brush, s: f32) -> Paint<'static> {
             } else {
                 paint.set_color(to_sk_color(brush.primary_color()));
             }
+        }
+        _ => {
+            debug_assert!(false, "a new Brush is not handled here");
+            paint.set_color(to_sk_color(brush.primary_color()))
         }
     }
     paint
@@ -1171,6 +1190,89 @@ mod text_tests {
             .zip(clipped.pixmap().pixels().as_chunks::<620>().0)
         {
             assert_eq!(mask[520..], full[520..]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod colour_emoji {
+    use super::*;
+    use sagui_core::geometry::Point;
+
+    mod test_font {
+        include!("../../sagui-core/src/render/text_service/test_font.rs");
+    }
+
+    fn scene(text: &str, size: f64, color: Color) -> RenderList {
+        let mut scene = RenderList::new();
+        scene.push(RenderCommand::DrawText {
+            text: text.into(),
+            origin: Point::new(2., 2.),
+            font_size: size,
+            font: Default::default(),
+            color,
+        });
+        scene
+    }
+
+    fn font() -> Option<FontData> {
+        FontData::from_bytes(test_font::colr_font())
+    }
+
+    /// The pixels of one colour, give or take the rounding of blending.
+    fn count(pixels: &[u8], rgb: [u8; 3]) -> usize {
+        let near = |p: &&[u8]| p.iter().zip(rgb).all(|(a, b)| a.abs_diff(b) <= 2);
+        let (pixels, _) = pixels.as_chunks::<4>();
+        pixels.iter().map(|p| &p[..3]).filter(near).count()
+    }
+
+    fn draw(renderer: &mut SoftwareRenderer, text: &str, color: Color) -> Vec<u8> {
+        renderer.begin_frame(128, 48, 1., Color::WHITE);
+        renderer.replay(&scene(text, 20., color));
+        renderer.end_frame();
+        renderer.pixmap().data().to_vec()
+    }
+
+    #[test]
+    fn an_emoji_keeps_its_colour_whatever_the_text_colour() {
+        let mut renderer = SoftwareRenderer::new(font());
+        // The ligature of the two is red.
+        let pixels = draw(&mut renderer, "👍🏽", Color::BLACK);
+        assert!(count(&pixels, [255, 0, 0]) > 300);
+        assert_eq!(count(&pixels, [0, 0, 255]), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn colour_bitmaps_are_not_drawn_on_windows() {
+        let font = FontData::from_bytes(test_font::font(true));
+        let pixels = draw(&mut SoftwareRenderer::new(font), "👍🏽", Color::BLACK);
+        assert_eq!(count(&pixels, [255, 0, 0]), 0);
+    }
+
+    #[test]
+    fn a_translucent_colour_fades_an_emoji() {
+        let mut renderer = SoftwareRenderer::new(font());
+        let pixels = draw(&mut renderer, "👍🏽", Color::rgba(0, 0, 0, 51));
+        assert!(count(&pixels, [255, 204, 204]) > 300);
+        assert_eq!(count(&pixels, [255, 0, 0]), 0);
+    }
+
+    #[test]
+    fn colour_glyphs_keep_to_the_cache_limit() {
+        let mut renderer = SoftwareRenderer::new(font());
+        renderer.begin_frame(64, 64, 1., Color::WHITE);
+        for size in 200..260 {
+            renderer.replay(&scene("😀👍❤\u{FE0F}", f64::from(size), Color::BLACK));
+            // One glyph may pass the limit, which the next one clears.
+            assert!(renderer.glyph_bytes < 8 * 1024 * 1024 + 512 * 1024);
+            let held: usize = renderer
+                .glyph_cache
+                .values()
+                .flatten()
+                .map(|g| g.data.len())
+                .sum();
+            assert_eq!(held, renderer.glyph_bytes);
         }
     }
 }

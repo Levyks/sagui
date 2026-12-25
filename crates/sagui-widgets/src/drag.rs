@@ -1,5 +1,5 @@
 //! What a data widget needs to take drops between its own rows. The gesture itself
-//! is `Cx::start_drag`; see `docs/drag-and-drop.md`.
+//! is `Cx::start_drag`; see `crates/sagui/docs/drag-and-drop.md`.
 
 use sagui_core::geometry::Rect;
 use sagui_core::render::PaintCx;
@@ -7,9 +7,11 @@ use sagui_core::render::PaintCx;
 /// Where a drop at some height of a row would go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DropEdge {
+    /// Above the row.
     Before,
     /// Onto the row, such as into a tree node.
     Into,
+    /// Below the row.
     After,
 }
 

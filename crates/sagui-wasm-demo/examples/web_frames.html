@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>sagui: frame times</title>
+<link rel="icon" href="data:,">
+<style>body { margin: 0; }</style>
+<div id="sagui-root"></div>
+<script type="module">
+  import init, {renderer_needs_font, start} from './web_frames.js';
+  await init();
+  const font = renderer_needs_font()
+    ? new Uint8Array(await (await fetch('./font.ttf')).arrayBuffer())
+    : new Uint8Array();
+  start(font);
+</script>

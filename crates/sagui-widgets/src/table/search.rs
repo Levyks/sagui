@@ -2,7 +2,7 @@
 //! tables that ask for it link this.
 use super::column::{MarkedText, Marks};
 use super::grid::{Highlight, Inner, Plugin};
-use crate::engine::Engine;
+use crate::engine::{Engine, Keyed};
 use sagui_core::{
     color::Color,
     geometry::Point,
@@ -35,6 +35,14 @@ pub(super) fn install<T: 'static, K: Clone + Eq + Hash + 'static>(
         crate::fold::matches_words(&row.join("\n"), text)
     })));
     engine.set_narrowing();
+    plugin(Keyed::clone(&engine), source)
+}
+
+/// The part that is the same for every item type.
+fn plugin<K: Clone + Eq + Hash + 'static>(
+    engine: Keyed<K>,
+    source: ReactiveProp<String>,
+) -> Box<dyn Plugin> {
     let asked = signal(String::new());
     let mut text = String::new();
     let searched = engine.clone();

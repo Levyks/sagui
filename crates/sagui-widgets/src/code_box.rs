@@ -114,6 +114,7 @@ into_code! {
     [F: Fn() -> String + 'static] F => |get| computed(get);
 }
 
+/// A box for code, with line numbers and highlighting. Made by [`code_box`].
 pub struct CodeBox {
     modifiers: sagui_core::tree::Modifiers,
     options: crate::form::InputOptions<String>,

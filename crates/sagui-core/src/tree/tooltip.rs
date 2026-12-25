@@ -17,8 +17,6 @@ use std::cell::Cell;
 use std::rc::Rc;
 use web_time::Duration;
 
-/// How long the pointer rests before a tooltip appears.
-const DELAY: Duration = Duration::from_millis(500);
 /// After a tooltip closes, a neighbour shows its own at once for this long.
 const WARM_FOR: Duration = Duration::from_millis(500);
 /// Where a tooltip that follows the pointer goes, past the pointer's own shape.
@@ -65,7 +63,8 @@ static DRIVER: Driver = Driver {
 pub struct Tooltip {
     content: Content,
     placement: TooltipPlacement,
-    delay: Duration,
+    /// `None` follows the theme.
+    delay: Option<Duration>,
     driver: &'static Driver,
 }
 
@@ -74,7 +73,7 @@ impl Tooltip {
         Self {
             content,
             placement: TooltipPlacement::default(),
-            delay: DELAY,
+            delay: None,
             driver: &DRIVER,
         }
     }
@@ -90,14 +89,16 @@ impl Tooltip {
         Self::new(Content::View(Rc::new(move |tree| content().build(tree))))
     }
 
+    /// Which side of its owner the tooltip appears on.
     pub fn placement(mut self, placement: TooltipPlacement) -> Self {
         self.placement = placement;
         self
     }
 
-    /// How long the pointer rests before the card appears. Default 500 ms.
+    /// How long the pointer rests before the card appears. The default is
+    /// `theme.motion.tooltip_delay`, 500 ms.
     pub fn delay(mut self, delay: Duration) -> Self {
-        self.delay = delay;
+        self.delay = Some(delay);
         self
     }
 }
@@ -163,7 +164,8 @@ impl UiTree {
             return;
         };
         if let Some(tooltip) = &self.nodes[id].props.tooltip {
-            let (driver, delay) = (tooltip.driver, tooltip.delay);
+            let driver = tooltip.driver;
+            let delay = tooltip.delay.unwrap_or(self.theme.motion.tooltip_delay);
             self.tooltips.driver = Some(driver);
             (driver.start)(self, delay);
         }
@@ -191,7 +193,8 @@ impl UiTree {
         let bounds = self.nodes[id].bounds;
         self.tooltips.pointer = Point::new(bounds.x0, bounds.y1);
         if let Some(tooltip) = &self.nodes[id].props.tooltip {
-            let (driver, delay) = (tooltip.driver, tooltip.delay);
+            let driver = tooltip.driver;
+            let delay = tooltip.delay.unwrap_or(self.theme.motion.tooltip_delay);
             self.tooltips.driver = Some(driver);
             (driver.start)(self, delay);
         }
@@ -304,6 +307,7 @@ impl UiTree {
 
     /// Whether the node and everything holding it is visible, so not on a hidden tab
     /// or in a closed expander.
+    #[inline(never)]
     pub(super) fn is_shown(&self, mut id: NodeId) -> bool {
         loop {
             let Some(node) = self.nodes.get(id) else {
@@ -380,34 +384,12 @@ struct BubbleWidget {
     lines: Vec<String>,
 }
 
-/// Breaks `text` into lines no wider than `width`, between words where it can.
+/// Breaks `text` into lines no wider than `width`, where [`crate::line_break`] allows.
 fn wrap(text: &str, width: f64, measure: impl Fn(&str) -> f64) -> Vec<String> {
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
-        let mut line = String::new();
-        for word in paragraph.split_inclusive(' ') {
-            let fits = |line: &str| measure(line.trim_end()) <= width;
-            let before = line.len();
-            line.push_str(word);
-            if fits(&line) {
-                continue;
-            }
-            line.truncate(before);
-            if !line.is_empty() {
-                lines.push(line.trim_end().to_string());
-                line.clear();
-            }
-            // A word longer than a line, or a script without spaces.
-            for c in word.chars() {
-                line.push(c);
-                if !fits(&line) && line.chars().count() > 1 {
-                    line.pop();
-                    lines.push(std::mem::take(&mut line));
-                    line.push(c);
-                }
-            }
-        }
-        lines.push(line.trim_end().to_string());
+        let ranges = crate::line_break::wrap(paragraph, true, &|s| measure(s) <= width);
+        lines.extend(ranges.into_iter().map(|r| paragraph[r].to_string()));
     }
     lines
 }
@@ -512,6 +494,19 @@ impl Widget for BubbleWidget {
 #[cfg(test)]
 mod tests {
     use super::wrap;
+
+    #[test]
+    fn paths_and_chinese_break_in_a_tooltip_as_elsewhere() {
+        let by_chars = |s: &str| s.chars().count() as f64;
+        assert_eq!(
+            wrap("see C:/Users/maria", 10.0, by_chars),
+            ["see", "C:/Users/", "maria"]
+        );
+        assert_eq!(
+            wrap("Name 漢字漢字漢字", 8.0, by_chars),
+            ["Name 漢字漢", "字漢字"]
+        );
+    }
 
     #[test]
     fn text_wraps_between_words_and_inside_words_that_do_not_fit() {

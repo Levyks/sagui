@@ -72,12 +72,15 @@ impl<F: Fn() -> bool + 'static> IntoBoolSource for F {
 /// a short text such as an emoji or a letter.
 #[derive(Clone)]
 pub enum ItemIcon {
+    /// A vector icon, drawn in the colour of the text.
     Vector(Icon),
+    /// A short text, such as an emoji or a letter.
     Text(TextSource),
 }
 
 /// What `icon(..)` accepts on menu items, tabs and navigation entries.
 pub trait IntoItemIcon {
+    /// Turns the value into the icon of an item.
     fn into_item_icon(self) -> ItemIcon;
 }
 
@@ -188,6 +191,7 @@ pub enum MenuItem {
     Action {
         label: TextSource,
         shortcut: Option<TextSource>,
+        /// Drawn before the label, if any.
         icon: Option<ItemIcon>,
         checked: Option<RwSignal<bool>>,
         enabled: BoolSource,
@@ -197,6 +201,7 @@ pub enum MenuItem {
     },
     Submenu {
         label: TextSource,
+        /// Drawn before the label, if any.
         icon: Option<ItemIcon>,
         enabled: BoolSource,
         items: Vec<MenuItem>,
@@ -360,6 +365,46 @@ pub struct PopupMenu {
     chain: Option<PopupHandle>,
     /// Lets the parent menu see that this submenu is gone.
     alive: Rc<()>,
+    entries: Option<Box<Entries>>,
+}
+
+/// What the menu of a tab strip says about its tabs beyond a [`MenuItem`].
+pub(crate) struct Entries {
+    /// The item of the selected tab, if it is in the menu.
+    pub current: Option<usize>,
+    /// Set where tabs can be closed from the menu.
+    pub closing: Option<Closing>,
+}
+
+/// Closing what the entries stand for. Only [`Closing::new`] refers to the code which
+/// does it, so that menus of applications without closable tabs link none of it.
+pub(crate) struct Closing {
+    /// By item: what closes the tab, for one that can be closed.
+    by_item: Vec<Option<Rc<dyn Fn()>>>,
+    /// What screen readers call closing.
+    #[cfg(feature = "a11y")]
+    name: String,
+    /// Handles what the crosses, Delete and the middle button do.
+    event: fn(&mut PopupMenuWidget, &mut Cx<'_>, &Event, Rect) -> Option<Propagation>,
+    #[cfg(feature = "a11y")]
+    act: fn(&mut PopupMenuWidget, &mut Cx<'_>, usize),
+}
+
+impl Closing {
+    pub fn new(by_item: Vec<Option<Rc<dyn Fn()>>>, name: &str) -> Self {
+        #[cfg(not(feature = "a11y"))]
+        let _ = name;
+        Self {
+            by_item,
+            #[cfg(feature = "a11y")]
+            name: name.to_owned(),
+            event: PopupMenuWidget::closing_event,
+            #[cfg(feature = "a11y")]
+            act: |menu, cx, idx| {
+                menu.close_entry(cx, idx);
+            },
+        }
+    }
 }
 
 pub fn popup_menu(items: impl IntoReactive<Vec<MenuItem>>) -> PopupMenu {
@@ -372,6 +417,7 @@ pub fn popup_menu(items: impl IntoReactive<Vec<MenuItem>>) -> PopupMenu {
         in_bar: false,
         chain: None,
         alive: Rc::default(),
+        entries: None,
     }
 }
 
@@ -383,6 +429,11 @@ pub(crate) fn localized_popup_menu(items: Vec<(Option<Message>, MenuItem)>) -> P
 }
 
 impl PopupMenu {
+    pub(crate) fn entries(mut self, entries: Entries) -> Self {
+        self.entries = Some(Box::new(entries));
+        self
+    }
+
     /// The narrowest the menu gets. Default: five control heights.
     pub fn min_width(mut self, w: f64) -> Self {
         self.min_width = Some(w);
@@ -418,6 +469,11 @@ struct PopupMenuWidget {
     hovered: Option<usize>,
     keyboard_highlight: Option<usize>,
     chain: Option<PopupHandle>,
+    entries: Option<Box<Entries>>,
+    /// The row the middle button went down on.
+    middle_pressed: Option<usize>,
+    /// The row whose cross is under the pointer.
+    over_cross: Option<usize>,
     open_submenu: Option<usize>,
     submenu_popup: Option<PopupHandle>,
     submenu_alive: Weak<()>,
@@ -470,6 +526,9 @@ impl View for PopupMenu {
                         hovered: None,
                         keyboard_highlight: None,
                         chain: self.chain,
+                        entries: self.entries,
+                        middle_pressed: None,
+                        over_cross: None,
                         open_submenu: None,
                         submenu_popup: None,
                         submenu_alive: Weak::new(),
@@ -725,12 +784,7 @@ impl PopupMenuWidget {
                 enabled, on_click, ..
             }) if enabled.eval() => {
                 on_click.clone()(cx);
-                // Close the whole menu chain, but not a popup it was opened from.
-                match self.chain {
-                    Some(chain) => cx.choose_popup_of(chain),
-                    None if cx.current_popup().is_some() => cx.choose_popup(),
-                    None => cx.close_popups(),
-                }
+                self.dismiss(cx);
                 true
             }
             Some(MenuItem::Submenu { enabled, items, .. }) if enabled.eval() => {
@@ -744,6 +798,104 @@ impl PopupMenuWidget {
     }
 }
 
+impl PopupMenuWidget {
+    /// Closes the whole menu chain, but not a popup it was opened from.
+    fn dismiss(&self, cx: &mut Cx<'_>) {
+        match self.chain {
+            Some(chain) => cx.choose_popup_of(chain),
+            None if cx.current_popup().is_some() => cx.choose_popup(),
+            None => cx.close_popups(),
+        }
+    }
+
+    fn closing(&self) -> Option<&Closing> {
+        self.entries.as_ref()?.closing.as_ref()
+    }
+
+    fn closer(&self, idx: usize) -> Option<&Rc<dyn Fn()>> {
+        self.closing()?.by_item.get(idx)?.as_ref()
+    }
+
+    fn is_current(&self, idx: usize) -> bool {
+        self.entries
+            .as_ref()
+            .is_some_and(|e| e.current == Some(idx))
+    }
+
+    /// Closes what the entry at `idx` stands for, if it can be, and the menu.
+    fn close_entry(&mut self, cx: &mut Cx<'_>, idx: usize) -> bool {
+        let Some(close) = self.closer(idx).cloned() else {
+            return false;
+        };
+        close();
+        cx.request_layout();
+        self.dismiss(cx);
+        true
+    }
+
+    /// The row whose cross is at `pos`: the end of a row that can be closed.
+    fn cross_at(&self, pos: Point, bounds: Rect) -> Option<usize> {
+        let idx = self.item_at(pos, bounds)?;
+        let width = self.look.mark + self.look.pad_x * 2.0;
+        (self.closer(idx).is_some() && pos.x >= self.item_rects[idx].x1 - width).then_some(idx)
+    }
+
+    /// What a menu which closes its entries does with `event` before its entries;
+    /// `None` leaves it to the menu.
+    fn closing_event(
+        &mut self,
+        cx: &mut Cx<'_>,
+        event: &Event,
+        bounds: Rect,
+    ) -> Option<Propagation> {
+        match *event {
+            // The strip below would close its selected tab instead.
+            Event::KeyDown {
+                key: Key::Delete, ..
+            } => {
+                if let Some(idx) = self.keyboard_highlight.or(self.hovered) {
+                    self.close_entry(cx, idx);
+                }
+            }
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Middle,
+                ..
+            } => self.middle_pressed = self.item_at(pos, bounds),
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Middle,
+                ..
+            } => {
+                // Only on the row it went down on.
+                if let Some(idx) = self.middle_pressed.take()
+                    && self.item_at(pos, bounds) == Some(idx)
+                {
+                    self.close_entry(cx, idx);
+                }
+            }
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                let idx = self.cross_at(pos, bounds)?;
+                self.close_entry(cx, idx);
+            }
+            Event::PointerMove { pos, .. } => {
+                let cross = self.cross_at(pos, bounds);
+                if cross != self.over_cross {
+                    self.over_cross = cross;
+                    cx.request_paint();
+                }
+                return None;
+            }
+            _ => return None,
+        }
+        Some(Propagation::Stop)
+    }
+}
+
 /// What one row of a menu shows.
 struct Row<'a> {
     label: &'a TextSource,
@@ -754,6 +906,8 @@ struct Row<'a> {
     danger: bool,
     active: bool,
     submenu: bool,
+    /// A cross at the end, and whether the pointer is on it.
+    cross: Option<bool>,
 }
 
 impl PopupMenuWidget {
@@ -794,7 +948,13 @@ impl PopupMenuWidget {
         }
         chrome::text(cx, row.label.eval(), x, mid, theme.typography.body, ink);
         let end = rect.x1 - look.pad_x;
-        if row.submenu {
+        if let Some(pointed) = row.cross {
+            let square = square(end - look.mark);
+            if pointed {
+                cx.fill_rounded_rect(chrome::rounded(square, theme.row.radius), c.pressed);
+            }
+            crate::icons::draw_close_x(cx, square.center(), look.mark * 0.22, c.muted);
+        } else if row.submenu {
             let center = Point::new(end - look.mark * 0.5, mid);
             crate::icons::disclosure(cx, center, false, quiet);
         } else if let Some(shortcut) = row.shortcut {
@@ -881,10 +1041,20 @@ impl Widget for PopupMenuWidget {
                     MenuItem::Separator => return None,
                 };
                 node.set_label(label.eval());
+                if self.is_current(i) {
+                    node.set_role(Role::MenuItemRadio);
+                    node.set_toggled(Toggled::True);
+                }
                 if enabled.eval() {
                     node.add_action(Action::Click);
                 } else {
                     node.set_disabled();
+                }
+                if self.closer(i).is_some()
+                    && let Some(closing) = self.closing()
+                {
+                    use crate::reorder::actions::{CLOSE, offer};
+                    offer(&mut node, CLOSE, &closing.name);
                 }
                 Some(sagui_core::tree::SemanticChild::new(
                     i.to_string(),
@@ -912,6 +1082,16 @@ impl Widget for PopupMenuWidget {
     }
 
     #[cfg(feature = "a11y")]
+    fn on_child_custom_action(&mut self, cx: &mut Cx<'_>, key: &str, id: i32) {
+        if id == crate::reorder::actions::CLOSE
+            && let Ok(index) = key.parse::<usize>()
+            && let Some(closing) = self.closing()
+        {
+            (closing.act)(self, cx, index);
+        }
+    }
+
+    #[cfg(feature = "a11y")]
     fn accessibility(
         &self,
         _bounds: Rect,
@@ -934,12 +1114,18 @@ impl Widget for PopupMenuWidget {
         let minimum = self
             .min_width
             .unwrap_or_else(|| f64::from(theme.metrics.control_height) * 5.0);
-        let look = MenuLook::new(theme, &self.items);
+        let mut look = MenuLook::new(theme, &self.items);
+        // The selected tab is ticked, in a column of its own beside the icons.
+        if self.entries.as_ref().is_some_and(|e| e.current.is_some()) {
+            look.checks = true;
+            look.shared = !look.icons;
+        }
         self.look = look;
         let mut w = minimum;
         self.shortcut_widths.clear();
-        for item in &self.items {
+        for (i, item) in self.items.iter().enumerate() {
             let trailing = match item {
+                _ if self.closer(i).is_some() => shortcut_gap + look.mark,
                 MenuItem::Action {
                     shortcut: Some(shortcut),
                     ..
@@ -1010,11 +1196,12 @@ impl Widget for PopupMenuWidget {
                             label,
                             icon: icon.as_ref(),
                             shortcut: shortcut.as_ref(),
-                            checked: checked.is_some_and(|c| c.get()),
+                            checked: checked.is_some_and(|c| c.get()) || self.is_current(i),
                             enabled: enabled.eval(),
                             danger: *danger,
                             active,
                             submenu: false,
+                            cross: self.closer(i).map(|_| self.over_cross == Some(i)),
                         },
                     ),
                     MenuItem::Submenu {
@@ -1034,6 +1221,7 @@ impl Widget for PopupMenuWidget {
                             danger: false,
                             active: active || self.open_submenu == Some(i),
                             submenu: true,
+                            cross: None,
                         },
                     ),
                 }
@@ -1075,6 +1263,12 @@ impl Widget for PopupMenuWidget {
             // The row under the pointer changed.
             self.hovered = None;
             return Propagation::Stop;
+        }
+        // After the scrollbar, which lies over the crosses.
+        if let Some(closing) = self.closing()
+            && let Some(done) = (closing.event)(self, cx, event, bounds)
+        {
+            return done;
         }
         match *event {
             Event::KeyDown { key, modifiers } => {
@@ -1135,6 +1329,8 @@ impl Widget for PopupMenuWidget {
                 Propagation::Continue
             }
             Event::PointerLeave => {
+                self.middle_pressed = None;
+                self.over_cross = None;
                 if self.hovered.is_some() {
                     self.hovered = None;
                     cx.request_paint();

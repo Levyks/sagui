@@ -65,11 +65,16 @@ pub(crate) fn apply_win11_backdrop(window: &Window, backdrop: sagui_core::style:
     use sagui_core::style::WindowBackdrop;
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
+    // handles every WindowBackdrop
     let backdrop_type: u32 = match backdrop {
         WindowBackdrop::None => return,
         WindowBackdrop::Mica => 2,    // DWMSBT_MAINWINDOW
         WindowBackdrop::Acrylic => 3, // DWMSBT_TRANSIENTWINDOW
         WindowBackdrop::Tabbed => 4,  // DWMSBT_TABBEDWINDOW
+        _ => {
+            debug_assert!(false, "a new WindowBackdrop is not handled here");
+            return;
+        }
     };
     const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
     if let Ok(handle) = window.window_handle()

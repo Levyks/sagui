@@ -2,7 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-/// Native OS open/save/folder picker dialog builder.
+/// Native OS open/save/folder picker dialog builder, for the desktop alone. Its calls
+/// wait until the dialog closes, and the window does not draw meanwhile. To open or save
+/// a file on every platform, without waiting, use `sagui::system::pick_files` and
+/// `save_file`.
 #[derive(Debug, Default, Clone)]
 pub struct FileDialog {
     title: Option<String>,

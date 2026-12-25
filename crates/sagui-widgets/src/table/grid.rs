@@ -617,6 +617,7 @@ pub(crate) struct Inner {
 pub(crate) struct TableWidget {
     pub inner: Inner,
     pub plugins: Vec<Box<dyn Plugin>>,
+    pub(crate) clicks: crate::clicks::Clicks,
 }
 
 impl Inner {
@@ -865,20 +866,9 @@ impl Inner {
         let mut cut = false;
         if wrap {
             for part in full.split('\n') {
-                let mut line = String::new();
-                for word in part.split_whitespace() {
-                    let longer = if line.is_empty() {
-                        word.to_owned()
-                    } else {
-                        format!("{line} {word}")
-                    };
-                    if line.is_empty() || measure(&longer) <= avail {
-                        line = longer;
-                    } else {
-                        lines.push(std::mem::replace(&mut line, word.to_owned()));
-                    }
-                }
-                lines.push(line);
+                let joined = crate::rich_text::collapsed(part);
+                let ranges = sagui_core::line_break::wrap(&joined, true, &|s| measure(s) <= avail);
+                lines.extend(ranges.into_iter().map(|r| joined[r].to_string()));
             }
         } else {
             lines.push(full.replace('\n', " "));
@@ -1542,6 +1532,11 @@ impl Widget for TableWidget {
                 inner.core.scroll.x,
                 body.width() + inner.core.columns.max_scroll(),
             )
+    }
+
+    fn touch_info(&self, _: Rect) -> sagui_core::tree::TouchInfo {
+        let max = self.inner.core.max_offset();
+        sagui_core::tree::TouchInfo::scrolls(self.inner.core.body, max.x > 0.5, max.y > 0.5)
     }
 
     fn claims_touch_drag(&self, p: Point, _: f64, _: f64, _: Rect) -> bool {

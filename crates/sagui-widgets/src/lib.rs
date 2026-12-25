@@ -2,6 +2,7 @@
 
 #[macro_use]
 mod text_role;
+mod text_tools;
 
 // All concrete builders expose the same modifiers. A single property pass
 // at build time preserves their inherent methods regardless of modifier order.
@@ -216,11 +217,21 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::fill_width(()));
             self
         }
+        /// The width of the parent up to `max_width`, in the middle of it.
+        pub fn centered(
+            mut self,
+            max_width: impl sagui_core::reactive::IntoReactive<f64>,
+        ) -> Self {
+            self.modifiers
+                .push(sagui_core::tree::ViewExt::centered((), max_width));
+            self
+        }
         pub fn hug_width(mut self) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::hug_width(()));
             self
         }
+        /// Lets the view be dragged, carrying what `payload` returns when the drag starts.
         pub fn draggable<Payload: 'static>(
             mut self,
             payload: impl Fn() -> Payload + 'static,
@@ -229,11 +240,13 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::draggable((), payload));
             self
         }
+        /// Which effects, such as copying or moving, a drag of this view offers.
         pub fn drag_effects(mut self, effects: sagui_core::event::DragDropEffects) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::drag_effects((), effects));
             self
         }
+        /// What follows the pointer while this view is dragged.
         pub fn drag_preview<Preview: sagui_core::tree::View + 'static>(
             mut self,
             view: impl Fn() -> Preview + 'static,
@@ -242,6 +255,7 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::drag_preview((), view));
             self
         }
+        /// Called when a drag of this view ends, with what the target did or `None`.
         pub fn on_drag_end(
             mut self,
             f: impl FnMut(Option<sagui_core::event::DragDropEffects>) + 'static,
@@ -250,6 +264,7 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::on_drag_end((), f));
             self
         }
+        /// Takes values of type `Payload` dropped on this view.
         pub fn on_drop<Payload: 'static>(
             mut self,
             f: impl FnMut(Payload, sagui_core::event::DropInfo) + 'static,
@@ -258,6 +273,7 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::on_drop((), f));
             self
         }
+        /// Refuses the dropped values for which `f` says `false`.
         pub fn accept_drop<Payload: 'static>(
             mut self,
             f: impl Fn(&Payload) -> bool + 'static,
@@ -266,16 +282,19 @@ macro_rules! common_modifiers {
                 .push(sagui_core::tree::ViewExt::accept_drop((), f));
             self
         }
+        /// Which effects a drop on this view may have.
         pub fn drop_effects(mut self, effects: sagui_core::event::DragDropEffects) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::drop_effects((), effects));
             self
         }
+        /// Called with `true` when a drag this view would take is over it, and `false` when not.
         pub fn on_drag_over(mut self, f: impl FnMut(bool) + 'static) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::on_drag_over((), f));
             self
         }
+        /// Whether the view is outlined while a drag it would take is over it.
         pub fn drop_highlight(mut self, highlight: bool) -> Self {
             self.modifiers
                 .push(sagui_core::tree::ViewExt::drop_highlight((), highlight));
@@ -291,8 +310,10 @@ pub mod button;
 pub mod calendar;
 pub mod canvas;
 pub mod checkbox;
+mod clicks;
 mod collapse;
 pub mod colorpicker;
+mod control_line;
 pub mod custom_paint;
 mod fold;
 pub mod select;
@@ -324,6 +345,7 @@ mod edit_command;
 mod engine;
 pub mod expander;
 pub mod extra_buttons;
+mod fit;
 pub mod form;
 mod list_reorder;
 pub mod reorder;
@@ -349,16 +371,19 @@ pub use virtual_list::{VirtualGrid, VirtualItems, VirtualList, virtual_grid, vir
 mod code_box;
 mod code_indent;
 pub mod managed_dialogs;
+mod markup_link;
 pub mod menu;
 pub mod misc;
 pub mod multiline_textbox;
 pub mod nav_view;
 pub mod numeric;
+mod page_stack;
 pub mod password;
 pub mod popup;
 pub mod progress;
 pub mod progress_ring;
 pub mod radio;
+mod refresh;
 pub mod responsive;
 pub mod rich_text;
 pub mod scroll;
@@ -369,6 +394,7 @@ pub mod slider;
 pub mod split_button;
 pub mod splitter;
 pub mod stack;
+mod swipe;
 pub mod syntax;
 pub mod table;
 pub mod tabs;
@@ -384,6 +410,7 @@ pub mod toggle_button;
 pub mod toolbar;
 pub mod tooltip;
 pub mod tree;
+mod zoom;
 pub use tree::{CheckBehavior, CheckSet, CheckState, Tree, TreeLoad, TreeRow, tree};
 pub mod uniform_grid;
 pub mod viewbox;
@@ -409,7 +436,7 @@ pub use daterange::{DateRangePicker, date_range_picker};
 pub use decorators::{ControlTemplate, ShadowDecorator, shadow_decorator};
 #[cfg(feature = "devtools")]
 pub use devtools::{DevToolsOverlay, dev_tools_overlay};
-pub use dialog::{Dialog, dialog};
+pub use dialog::{Dialog, bottom_sheet, dialog};
 pub use dialog::{DialogButtons, dialog_buttons};
 pub use dock::{DockExt, DockItem, DockPanel, dock_panel};
 pub use drag::{DropEdge, drop_edge, paint_drop_mark};
@@ -442,12 +469,14 @@ pub use nav_view::{
     NavItem, NavigationView, PaneDisplayMode, nav_factory_item, nav_item, navigation_view,
 };
 pub use numeric::{NumberValue, NumericUpDown, numeric_up_down};
+pub use page_stack::{PageStack, Pages, page_stack};
 pub use palette::{CommandPalette, command_palette};
 pub use password::{PasswordBox, password_box};
 pub use popup::{Popup, PopupPlacement, popup};
 pub use progress::{ProgressBar, progress_bar};
 pub use radio::{IntoOptions, RadioGroup, radio_group};
 pub use radio::{RadioButton, radio_button};
+pub use refresh::{PullToRefresh, pull_to_refresh};
 pub use reorder::Reorder;
 pub use responsive::{Breakpoints, Responsive, breakpoints, responsive};
 pub use rich_text::{
@@ -462,13 +491,16 @@ pub use slider::{Slider, slider};
 pub use split_button::{DropDownButton, SplitButton, drop_down_button, split_button};
 pub use splitter::{Splitter, hsplitter, hsplitter_lengths, vsplitter, vsplitter_lengths};
 pub use stack::{Orientation, StackPanel, hstack, layers, spacer, vstack};
+pub use swipe::{SwipeAction, SwipeActions, swipe_action, swipe_actions};
 pub use syntax::{Language, LineState, Token, TokenKind, token_color};
 pub use table::{CellEditor, Column, Table, TableSelection, TableState, table, table_state};
 pub use tabs::{TabControl, TabItem, TabPlacement, tab_control, tab_factory_item, tab_item};
 pub use tabs::{TabDrag, TabLink, TabMove, tab_link};
+#[doc(hidden)]
+pub use text_edit::use_text_tools;
 pub use textbox::{TextBox, text_box};
 pub use timeinput::{TimeInput, time_input};
-pub use toast::{ToastId, ToastRef, Toasts, toasts};
+pub use toast::{ToastId, ToastPlacement, ToastRef, Toasts, toasts};
 pub use toggle::{ToggleSwitch, toggle_switch};
 pub use toolbar::{ToolBar, tool_bar, tool_bar_host};
 pub use tooltip::tooltip_view;
@@ -478,6 +510,7 @@ pub use uniform_grid::{UniformGrid, uniform_grid};
 pub use viewbox::{Stretch, StretchDirection, Viewbox, viewbox};
 pub use window_drag::{WindowDragArea, window_drag_area};
 pub use wrap::{WrapPanel, wrap_panel};
+pub use zoom::{Zoomable, zoomable};
 
 /// The text matching of the built-in searches, for filters of your own.
 pub mod search {
@@ -485,3 +518,15 @@ pub mod search {
 }
 pub use code_box::{CodeBox, IntoCode, code_box};
 pub use text_handle::{TextHandle, text_handle};
+
+use sagui_core::{id::NodeId, tree::UiTree};
+
+/// Reads a widget's source and builds it.
+type Build<'a> = Box<dyn FnOnce(&mut UiTree) -> NodeId + 'a>;
+
+/// `tree.mount` for the data widgets, out of line: inlined into a `build`, every
+/// item type would get a copy of it.
+#[inline(never)]
+fn mount_out_of_line(tree: &mut UiTree, make: Build<'_>) -> NodeId {
+    tree.mount(move |tree| make(tree))
+}

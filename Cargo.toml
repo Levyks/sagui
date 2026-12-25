@@ -10,9 +10,11 @@ members = [
     "crates/sagui-winit",
     "crates/sagui-wgpu",
     "crates/sagui-sw",
+    "crates/sagui-android",
     "crates/sagui-canvas",
     "crates/tiny-gdi",
     "crates/sagui-gdi",
+    "crates/sagui-native",
     "crates/sagui-d2d",
     "crates/sagui-wasm-demo",
     "crates/sagui-webview",
@@ -36,6 +38,7 @@ all = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
 # Internal crates
+sagui-android = { path = "crates/sagui-android", version = "0.4.1" }
 sagui-derive = { path = "crates/sagui-derive", version = "0.4.1" }
 sagui-core = { path = "crates/sagui-core", version = "0.4.1", default-features = false }
 sagui-widgets = { path = "crates/sagui-widgets", version = "0.4.1", default-features = false }
@@ -47,6 +50,7 @@ sagui-sw = { path = "crates/sagui-sw", version = "0.4.1" }
 sagui-canvas = { path = "crates/sagui-canvas", version = "0.4.1" }
 sagui-gdi = { path = "crates/sagui-gdi", version = "0.4.1" }
 sagui-d2d = { path = "crates/sagui-d2d", version = "0.4.1" }
+sagui-native = { path = "crates/sagui-native", version = "0.4.1" }
 tiny-gdi = { path = "crates/tiny-gdi", version = "0.4.1" }
 
 # Core data structures & geometry
@@ -65,12 +69,15 @@ chrono = { version = "0.4", default-features = false }
 winit = "0.30"
 accesskit = "0.25"
 accesskit_winit = "0.34"
-wgpu = "29"
+# Each target picks its APIs in `sagui-wgpu`.
+wgpu = { version = "29", default-features = false }
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
 tiny-skia = "0.12"
 softbuffer = "0.4"
 swash = "0.2"
+# Only the oracle of the COLRv1 tests; the version swash has.
+skrifa = { version = "0.50", default-features = false, features = ["std"] }
 tray-icon = "0.27"
 muda = "0.22"
 arboard = { version = "3", default-features = false }

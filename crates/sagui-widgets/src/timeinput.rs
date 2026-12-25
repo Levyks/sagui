@@ -19,6 +19,15 @@ use smallvec::SmallVec;
 use std::cell::Cell;
 use std::rc::Rc;
 
+/// A field for a time of day. Made by [`time_input`].
+///
+/// ```
+/// use sagui_core::reactive::signal;
+/// use sagui_widgets::{SimpleTime, time_input};
+///
+/// let start = signal(Some(SimpleTime::new(9, 30)));
+/// let field = time_input(start).label("Starts at");
+/// ```
 pub struct TimeInput {
     modifiers: sagui_core::tree::Modifiers,
     options: crate::form::InputOptions<Option<SimpleTime>>,
@@ -519,7 +528,9 @@ impl Widget for TimeWidget {
                 Propagation::Stop
             }
             Event::PointerWheel { delta_y, .. }
-                if state.contains(NodeFlags::FOCUSED) && delta_y.abs() > 0.01 =>
+                if state.contains(NodeFlags::FOCUSED)
+                    && delta_y.abs() > 0.01
+                    && event.scroll_delta(1.0).is_some() =>
             {
                 self.step(*delta_y > 0.0);
                 self.publish(cx);

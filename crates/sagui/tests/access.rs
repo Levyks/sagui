@@ -413,6 +413,58 @@ fn splits_accessibility() {
     assert!(on(&ui, Role::MenuItemCheckBox, "Wrap"));
 }
 
+// text with links, and text which can be copied
+
+fn texts_in(log: &Log) -> TestApp {
+    let log = log.clone();
+    mount(move || {
+        vstack((
+            markup_text_block(vec![
+                Run::new("Read the "),
+                Run::new("terms").link({
+                    let mut say = log.click("terms");
+                    move |_| say()
+                }),
+                Run::new("."),
+            ]),
+            text_block("Order 1234").selectable(true),
+        ))
+    })
+}
+
+fn text_keyboard() {
+    let log = Log::default();
+    let mut ui = texts_in(&log);
+    tab_to(&mut ui, Role::Link, "terms");
+    key(&mut ui, Key::Enter);
+    assert_eq!(log.take(), ["terms"]);
+    // The block that can be copied: a label, which says its text as its value.
+    tab_to(&mut ui, Role::Label, "");
+    ui.press_key(Key::Char('c'), Modifiers::CTRL);
+    assert_eq!(ui.clipboard_text().as_deref(), Some("Order 1234"));
+    walk("texts", &mut texts_in(&log));
+}
+
+fn text_accessibility() {
+    let log = Log::default();
+    let mut ui = texts_in(&log);
+    named("texts", &ui);
+    act(&mut ui, Role::Link, "terms", Action::Click);
+    assert_eq!(log.take(), ["terms"]);
+    let (target_node, node) = nodes(&ui)
+        .into_iter()
+        .find(|(_, n)| n.value() == Some("Order 1234"))
+        .expect("the copyable text");
+    let id = node.custom_actions()[0].id;
+    ui.perform_accessibility_action(ActionRequest {
+        action: Action::CustomAction,
+        target_tree: TreeId::ROOT,
+        target_node,
+        data: Some(ActionData::CustomAction(id)),
+    });
+    assert_eq!(ui.clipboard_text().as_deref(), Some("Order 1234"));
+}
+
 // check boxes, radios and switches
 
 fn choices(check: RwSignal<bool>, pick: RwSignal<i32>, switch: RwSignal<bool>) -> TestApp {
@@ -1064,6 +1116,95 @@ fn navigation_accessibility() {
     assert_eq!(get(&ui, Role::Button, toggle).is_expanded(), Some(true));
     act(&mut ui, Role::Button, toggle, Action::Click);
     assert_eq!(get(&ui, Role::Button, toggle).is_expanded(), Some(false));
+}
+
+// what a finger does, for everyone else
+
+fn paged(pages: Pages) -> TestApp {
+    mount(move || {
+        page_stack(
+            pages,
+            button("Open").on_click(move || pages.push("Details", || button("Inside"))),
+        )
+        .frame_height(200.0)
+    })
+}
+
+fn pages_keyboard() {
+    let pages = Pages::new();
+    let mut ui = paged(pages);
+    tab_to(&mut ui, Role::Button, "Open");
+    key(&mut ui, Key::Enter);
+    ui.run_until_idle();
+    assert_eq!(pages.depth(), 1);
+    tab_to(&mut ui, Role::Button, "Back");
+    key(&mut ui, Key::Enter);
+    ui.run_until_idle();
+    assert_eq!(pages.depth(), 0);
+    tab_to(&mut ui, Role::Button, "Open");
+}
+
+fn pages_accessibility() {
+    let pages = Pages::new();
+    let mut ui = paged(pages);
+    act(&mut ui, Role::Button, "Open", Action::Click);
+    ui.run_until_idle();
+    named("page_stack", &ui);
+    get(&ui, Role::Heading, "Details");
+    assert!(
+        !nodes(&ui).iter().any(|(_, n)| n.label() == Some("Open")),
+        "the page below is not there"
+    );
+    act(&mut ui, Role::Button, "Back", Action::Click);
+    assert_eq!(pages.depth(), 0);
+}
+
+fn swiped(log: &Log) -> TestApp {
+    let log = log.clone();
+    mount(move || {
+        let (star, remove) = (log.clone(), log.clone());
+        swipe_actions(button("Row")).trailing([
+            swipe_action("Star", move || star.say("star")),
+            swipe_action("Remove", move || remove.say("remove")).danger(),
+        ])
+    })
+}
+
+fn swipe_keyboard() {
+    let log = Log::default();
+    let mut ui = swiped(&log);
+    tab_to(&mut ui, Role::Button, "Row");
+    keys(&mut ui, &[Key::ContextMenu, Key::Down, Key::Enter]);
+    assert_eq!(log.take().len(), 1, "an action of the menu ran");
+}
+
+fn swipe_accessibility() {
+    let log = Log::default();
+    let mut ui = swiped(&log);
+    named("swipe_actions", &ui);
+    act(&mut ui, Role::Button, "Remove", Action::Click);
+    assert_eq!(log.take(), ["remove"]);
+}
+
+fn pulled(log: &Log) -> TestApp {
+    let log = log.clone();
+    mount(move || pull_to_refresh(button("Row"), false, move || log.say("load")))
+}
+
+fn refresh_keyboard() {
+    let log = Log::default();
+    let mut ui = pulled(&log);
+    tab_to(&mut ui, Role::Button, "Row");
+    key(&mut ui, Key::F(5));
+    assert_eq!(log.take(), ["load"]);
+}
+
+fn refresh_accessibility() {
+    let log = Log::default();
+    let mut ui = pulled(&log);
+    named("pull_to_refresh", &ui);
+    act(&mut ui, Role::Button, "Refresh", Action::Click);
+    assert_eq!(log.take(), ["load"]);
 }
 
 // tabs
@@ -2266,6 +2407,7 @@ table_of_controls! {
     buttons_keyboard, buttons_accessibility:
         "button" "icon_button" "repeat_button" "toggle_button" "button_group" "localized_button";
     splits_keyboard, splits_accessibility: "split_button" "drop_down_button" "popup_menu";
+    text_keyboard, text_accessibility: "text_block" "markup_text_block";
     choices_keyboard, choices_accessibility:
         "checkbox" "radio_group" "radio_button" "toggle_switch";
     sliders_keyboard, sliders_accessibility: "slider" "range_slider";
@@ -2276,7 +2418,10 @@ table_of_controls! {
     menu_bar_keyboard, menu_bar_accessibility: "menu_bar" "menu_item";
     context_menu_keyboard, context_menu_accessibility: "context_menu";
     popup_keyboard, popup_accessibility: "popup";
-    dialog_keyboard, dialog_accessibility: "dialog" "dialog_buttons";
+    dialog_keyboard, dialog_accessibility: "dialog" "bottom_sheet" "dialog_buttons";
+    pages_keyboard, pages_accessibility: "page_stack";
+    swipe_keyboard, swipe_accessibility: "swipe_actions" "swipe_action";
+    refresh_keyboard, refresh_accessibility: "pull_to_refresh";
     message_box_keyboard, message_box_accessibility: "message_box_view";
     tooltip_keyboard, tooltip_accessibility: "tooltip" "tooltip_view";
     toast_keyboard, toast_accessibility: "toast_host" "toasts";
@@ -2325,8 +2470,6 @@ const NOT_DRIVEN: &[(&str, &str)] = &[
     ("badge", "shows only"),
     ("count_pill", "shows only"),
     ("label", "shows only"),
-    ("text_block", "shows only"),
-    ("markup_text_block", "shows only"),
     ("access_text", "shows only"),
     ("glyph", "shows only"),
     ("prompt_icon", "shows only"),
@@ -2352,6 +2495,10 @@ const NOT_DRIVEN: &[(&str, &str)] = &[
     ("grid", "layout"),
     ("dock_panel", "layout"),
     ("viewbox", "layout"),
+    (
+        "zoomable",
+        "a closer look at a picture; nothing in it is out of reach",
+    ),
     ("shadow_decorator", "layout"),
     ("adorner_layer", "layout"),
     ("responsive", "layout"),
@@ -2372,6 +2519,7 @@ const NOT_DRIVEN: &[(&str, &str)] = &[
     ("token_color", "a helper"),
     ("syntax", "the module of the languages"),
     ("text_handle", "drives a text box, which has its own row"),
+    ("use_text_tools", "a switch for hosts"),
 ];
 
 /// Every lower case name that the widgets crate exports from its root, and that
@@ -2411,6 +2559,91 @@ fn exported() -> Vec<String> {
     found.sort();
     found.dedup();
     found
+}
+
+/// What `NOT_DRIVEN` excuses as "shows only", each with the text it must say.
+fn shown() -> Vec<(&'static str, Option<&'static str>, TestApp)> {
+    macro_rules! shown {
+        ($($name:literal $said:expr => $view:expr,)+) => {
+            vec![$(($name, $said, mount(move || $view))),+]
+        };
+    }
+    let pixel = || ImageData::from_rgba(1, 1, vec![0; 4]);
+    let path = || {
+        PathGeometry::new()
+            .move_to(Point::ZERO)
+            .line_to(Point::new(20., 20.))
+    };
+    shown![
+        "badge" Some("Draft") => badge("Draft"),
+        "count_pill" Some("7") => count_pill(7usize),
+        "label" Some("Name") => label("Name"),
+        "access_text" Some("File") => access_text("_File"),
+        "glyph" None => glyph(GlyphKind::ChevronDown),
+        "prompt_icon" None => prompt_icon(PromptIconKind::Warning),
+        "icon" None => icon(DASH),
+        "image_view" None => image_view(pixel()),
+        "shape_rect" None => shape_rect(20., 20.),
+        "shape_line" None => shape_line(Point::ZERO, Point::new(20., 20.)),
+        "shape_ellipse" None => shape_ellipse(20., 20.),
+        "path_shape" None => path_shape(path()),
+        "progress_bar" None => progress_bar(0.5),
+        "progress_ring" None => progress_ring(),
+        "skeleton" None => skeleton(),
+        "skeleton_text" None => skeleton_text(2),
+        "hseparator" None => hseparator(),
+        "vseparator" None => vseparator().height(20.),
+    ]
+}
+
+/// The excuse, proven: no Tab stop, nothing that assistive technology could do
+/// with it, nothing that a click changes, and what it says is said.
+#[test]
+fn what_only_shows_takes_nothing_and_says_what_it_shows() {
+    let shown = shown();
+    let mut excused: Vec<_> = NOT_DRIVEN
+        .iter()
+        .filter(|(_, why)| *why == "shows only")
+        .map(|(name, _)| *name)
+        .collect();
+    let mut proven: Vec<_> = shown.iter().map(|(name, ..)| *name).collect();
+    excused.sort_unstable();
+    proven.sort_unstable();
+    assert_eq!(excused, proven);
+    for (name, said, mut ui) in shown {
+        let all = nodes(&ui);
+        for (_, node) in &all {
+            if matches!(node.label(), Some("Before" | "After")) {
+                continue;
+            }
+            for action in [
+                Action::Click,
+                Action::Expand,
+                Action::SetValue,
+                Action::Increment,
+                Action::CustomAction,
+            ] {
+                assert!(!node.supports_action(action), "{name} offers {action:?}");
+            }
+        }
+        if let Some(said) = said {
+            assert!(
+                all.iter()
+                    .any(|(_, n)| n.label().or(n.value()) == Some(said)),
+                "{name} does not say {said:?}"
+            );
+        }
+        key(&mut ui, Key::Tab);
+        expect_focus(&ui, Role::Button, "Before");
+        let before = ui.bounds_of(ui.focused().unwrap());
+        key(&mut ui, Key::Tab);
+        expect_focus(&ui, Role::Button, "After");
+        let after = ui.bounds_of(ui.focused().unwrap());
+        let between = Point::new(10., (before.y1 + after.y0) / 2.);
+        ui.click_at(between);
+        ui.pump_frame();
+        assert!(!ui.has_open_popups(), "{name} opened something");
+    }
 }
 
 #[test]

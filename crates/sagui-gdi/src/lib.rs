@@ -22,10 +22,15 @@ fn to_rgba(c: Color) -> Rgba {
 
 /// Win32 `lfWeight` for each sagui weight.
 fn lf_weight(weight: FontWeight) -> u16 {
+    // handles every FontWeight
     match weight {
         FontWeight::Normal => 400,
         FontWeight::Semibold => 600,
         FontWeight::Bold => 700,
+        _ => {
+            debug_assert!(false, "a new FontWeight is not handled here");
+            400
+        }
     }
 }
 
@@ -186,6 +191,7 @@ fn with_paint(brush: &Brush, draw: impl FnOnce(&Paint<'_>)) {
         stops.iter().map(|s| (s.offset, to_rgba(s.color))).collect()
     };
     let at = |p: Point| (p.x as f32, p.y as f32);
+    // handles every Brush
     match brush {
         Brush::Solid(color) => draw(&Paint::Solid(to_rgba(*color))),
         Brush::LinearGradient(g) => draw(&Paint::Linear {
@@ -198,6 +204,10 @@ fn with_paint(brush: &Brush, draw: impl FnOnce(&Paint<'_>)) {
             radius: g.radius as f32,
             stops: &convert(&g.stops),
         }),
+        _ => {
+            debug_assert!(false, "a new Brush is not handled here");
+            draw(&Paint::Solid(to_rgba(brush.primary_color())))
+        }
     }
 }
 
@@ -393,6 +403,7 @@ impl Renderer for GdiRenderer {
             return;
         };
         for cmd in list.commands() {
+            // handles every RenderCommand
             match cmd {
                 RenderCommand::FillRect {
                     rect,
@@ -551,6 +562,7 @@ impl Renderer for GdiRenderer {
                 RenderCommand::PopClip => {
                     canvas.pop_clip();
                 }
+                _ => debug_assert!(false, "a new RenderCommand is not handled here"),
             }
         }
     }

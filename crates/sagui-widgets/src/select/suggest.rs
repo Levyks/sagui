@@ -28,6 +28,8 @@ struct Suggestions<T: Choice> {
     /// A suggestion the user took, for the input to apply.
     picked: RwSignal<Option<String>>,
     open: Rc<Cell<bool>>,
+    /// Down asked for the list, so it shows whatever it holds.
+    asked: bool,
     handle: Option<PopupHandle>,
 }
 
@@ -57,6 +59,7 @@ pub(crate) fn factory<T: Choice>(source: impl IntoSource<T> + 'static) -> Sugges
             query: signal(String::new()),
             picked: signal(None),
             open: Rc::default(),
+            asked: false,
             handle: None,
         })
     })
@@ -70,6 +73,19 @@ impl<T: Choice> Suggestions<T> {
         } else {
             reactive::untracked(|| self.engine.with(|rows| rows.len())) > 0
         }
+    }
+
+    /// Whether all that is offered is the text as it stands, so that taking it
+    /// would change nothing.
+    fn nothing_to_offer(&self) -> bool {
+        let text = self.query.get();
+        self.engine.status() == Status::Ready
+            && self.engine.with(|rows| {
+                rows.len() == 1
+                    && rows
+                        .item(0)
+                        .is_some_and(|item| item.label() == text.as_str())
+            })
     }
 
     /// `now` when the user asked for the list, rather than typed.
@@ -111,8 +127,10 @@ impl<T: Choice> Suggest for Suggestions<T> {
             self.close(cx);
             return;
         }
+        self.asked = false;
         self.look_up(text, false);
-        if !text.is_empty() && self.worth_showing(text) {
+        let nothing = reactive::untracked(|| self.nothing_to_offer());
+        if !text.is_empty() && self.worth_showing(text) && !nothing {
             self.show(cx);
         } else {
             self.close(cx);
@@ -123,6 +141,7 @@ impl<T: Choice> Suggest for Suggestions<T> {
         if self.open.get() {
             return false;
         }
+        self.asked = true;
         self.look_up(text, true);
         let idle = reactive::untracked(|| self.engine.status()) == Status::Idle;
         let shown = self.worth_showing(text) || self.engine.is_remote() && !idle;
@@ -136,6 +155,11 @@ impl<T: Choice> Suggest for Suggestions<T> {
         if let Some(handle) = self.handle.take().filter(|_| self.open.get()) {
             cx.close_popup_of(handle);
         }
+    }
+
+    fn outlived(&self) -> bool {
+        // An answer that came after the list opened.
+        self.nothing_to_offer() && !self.asked && self.open.get()
     }
 
     fn take(&mut self) -> Option<String> {
@@ -153,12 +177,12 @@ fn build_pane<T: Choice>(
     query: RwSignal<String>,
     picked: RwSignal<Option<String>>,
 ) -> NodeId {
-    let mut data = ListData::new(engine.clone(), None);
-    data.label = Some(Rc::new(|item: &T| item.label().into_owned()));
-    data.disabled = Some(Rc::new(T::disabled));
-    data.description = Some(Rc::new(|item: &T| {
-        item.description().map(|d| d.into_owned())
-    }));
+    let mut data = ListData::new(&engine, None);
+    data.set_label(&engine, Rc::new(|item: &T| item.label().into_owned()));
+    data.set_description(
+        &engine,
+        Rc::new(|item: &T| item.description().map(|d| d.into_owned())),
+    );
     data.query = Some(query);
     data.mark = Some(crate::fold::find);
     data.keep_missing = true;

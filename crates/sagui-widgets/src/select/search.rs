@@ -30,6 +30,8 @@ pub(crate) trait Editor {
     ) -> Propagation;
     fn paint(&self, cx: &mut PaintCx<'_>, rect: Rect, state: NodeFlags, placeholder: &str);
     fn caret(&self, rect: Rect) -> Rect;
+    /// For a finger, see `Widget::touch_info`.
+    fn selection_ends(&self, rect: Rect) -> Option<[Option<Rect>; 2]>;
     fn tick(&mut self, now: Duration) -> (bool, bool);
 }
 
@@ -67,6 +69,10 @@ impl Editor for Line {
 
     fn caret(&self, rect: Rect) -> Rect {
         self.0.caret_rect(rect)
+    }
+
+    fn selection_ends(&self, rect: Rect) -> Option<[Option<Rect>; 2]> {
+        self.0.selection_ends(rect)
     }
 
     fn tick(&mut self, now: Duration) -> (bool, bool) {

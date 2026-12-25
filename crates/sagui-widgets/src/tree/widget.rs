@@ -149,6 +149,7 @@ struct Seen {
 }
 
 pub(super) struct TreeWidget {
+    clicks: crate::clicks::Clicks,
     pub(super) options: Options,
     pub(super) items: Box<dyn TreeItems>,
     /// Where a Shift range starts. This and every other index is an entry of the
@@ -243,6 +244,7 @@ pub(super) fn insert(
             placed: None,
             fitted: HashMap::new(),
             hovered: None,
+            clicks: Default::default(),
             geo: Geo::default(),
             strings,
             retry_width: 0.,
@@ -1146,6 +1148,14 @@ impl Widget for TreeWidget {
     fn keeps_focus_on_press(&self, p: Point, b: Rect) -> bool {
         self.bar.hit_track(b, p, self.scroll, self.content_height())
     }
+    fn touch_info(&self, bounds: Rect) -> sagui_core::tree::TouchInfo {
+        sagui_core::tree::TouchInfo::scrolls(
+            bounds,
+            false,
+            self.content_height() > bounds.height() + 0.5,
+        )
+    }
+
     fn claims_touch_drag(&self, p: Point, _: f64, _: f64, b: Rect) -> bool {
         self.bar.hit_thumb(b, p, self.scroll, self.content_height())
     }
@@ -1323,10 +1333,22 @@ impl Widget for TreeWidget {
                 }
                 let (branch, open) = (e.branch(i), e.open);
                 let parts = self.parts(b, p, e.depth, e.icon.is_some());
+                let on_arrow = parts.arrow.contains(pos) && branch;
+                let on_row = !on_arrow && !parts.check.contains(pos);
+                let identity = e.identity;
+                let click_count = if on_row {
+                    match self.clicks.press(identity, pos, click_count) {
+                        Some(count) => count,
+                        None => return Propagation::Stop,
+                    }
+                } else {
+                    self.clicks.clear();
+                    click_count
+                };
                 self.current = Some(i);
-                if parts.arrow.contains(pos) && branch {
+                if on_arrow {
                     self.set_open(i, !open);
-                } else if parts.check.contains(pos) {
+                } else if !on_row {
                     self.toggle_check(i);
                 } else {
                     self.select(p, modifiers);
