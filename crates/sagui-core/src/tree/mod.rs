@@ -183,6 +183,28 @@ impl<'a> Cx<'a> {
             .is_some_and(|cx| cx.can_interact(id))
     }
 
+    /// In [`Event::PointerDown`] of the left button: whether the press is on a
+    /// focusable view inside this widget, such as a button or a check box. A row
+    /// that reacts to clicks leaves such a press to that view.
+    #[doc(hidden)]
+    pub fn pressed_control_inside(&self) -> bool {
+        let (Some(cx), Some(own)) = (&self.interaction, self.node) else {
+            return false;
+        };
+        let (mut at, mut control) = (cx.pressed, false);
+        while let Some(id) = at {
+            if id == own {
+                return control;
+            }
+            let Some(node) = cx.nodes.get(id) else {
+                break;
+            };
+            control |= node.flags.contains(NodeFlags::FOCUSABLE);
+            at = node.parent;
+        }
+        false
+    }
+
     /// In [`Event::PointerMove`]: the pointer is where it was, so the user did
     /// not move it. A list that opened or changed under a resting pointer must
     /// not take that for a choice.
