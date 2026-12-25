@@ -13,6 +13,11 @@ categories.workspace = true
 [lints]
 workspace = true
 
+# The Linux engine needs system libraries that docs.rs does not have.
+[package.metadata.docs.rs]
+default-target = "x86_64-pc-windows-msvc"
+targets = ["x86_64-pc-windows-msvc", "x86_64-apple-darwin", "wasm32-unknown-unknown"]
+
 [features]
 # A stand-in for the engine in headless tests.
 headless = []
@@ -22,7 +27,6 @@ sagui-core.workspace = true
 sagui-widgets.workspace = true
 
 # `os-webview` is wry itself; its GTK crates are dependencies of Linux targets only.
-# The default `x11` feature is left for Linux.
 [target.'cfg(windows)'.dependencies]
 wry = { version = "0.58", default-features = false, features = ["os-webview"] }
 # The versions wry links, for the focus events it does not expose.
@@ -35,7 +39,19 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
-# Linux has no engine yet; it would bring GTK in.
+# WebKitGTK, on X11. An application without a web view links none of this.
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android", target_os = "emscripten"))))'.dependencies]
+wry = { version = "0.58", default-features = false, features = ["os-webview", "x11"] }
+# The versions wry links, for what it does not expose.
+gtk = "0.19"
+gdkx11 = "0.19"
+javascriptcore = { package = "javascriptcore-rs", version = "2" }
+webkit2gtk = { version = "3", features = ["v2_38"] }
+x11rb = { version = "0.13", features = ["shape"] }
+x11-dl = "2.21"
+sagui-winit = { workspace = true, features = ["for-webview"] }
+winit.workspace = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 wry = { version = "0.58", default-features = false, features = ["os-webview"] }
 winit.workspace = true

@@ -10,6 +10,8 @@
     feature = "d2d",
     feature = "canvas",
     feature = "wgpu",
+    // `sagui-webview` alone, which leaves the choice to the application.
+    feature = "for-webview",
 )))]
 compile_error!(
     "sagui's windows need a renderer: enable the `native` feature, on by default, for the best \

@@ -35,6 +35,9 @@ tray = ["dep:tray-icon", "dep:muda", "dep:sagui-widgets", "gtk-loop"]
 # GTK's event loop beside the window's, on Linux and the BSDs, for the tray and
 # for `sagui-webview`. Nothing elsewhere.
 gtk-loop = ["dep:gtk", "dep:libc", "dep:x11-dl"]
+# What `sagui-webview` enables: a library that builds on the host without
+# choosing the application's renderer.
+for-webview = ["gtk-loop"]
 dialogs = ["dep:rfd"]
 
 [dependencies]

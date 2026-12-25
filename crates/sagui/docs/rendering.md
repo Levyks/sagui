@@ -104,7 +104,7 @@ The macOS list has never been run. A file that is missing or cannot be read is s
 
 The interface font is DejaVu Sans, else Noto Sans, else Liberation Sans, else what `fc-match` names; monospace and bold likewise. The desktop's chosen font is not asked for first.
 
-What was tried: Debian 13 in WSL2, **not a real Linux desktop**. On X11 (a virtual server without a window manager): drawing and fonts at scales 1 and 2, CJK and Thai, menus, popups, dialogs, tooltips, the wheel, dragging tabs, keyboard layouts, dead keys and compose, the clipboard between two programs, files dropped on a window (from a test program), cursor shapes, resizing, a second window, the file dialog through the desktop portal, light and dark through the portal as the setting changes, wgpu on a software Vulkan driver, and no processor use at rest. On Wayland (WSLg): windows open and draw, nothing else.
+What was tried: Debian 13 in WSL2, **not a real Linux desktop**. On X11 (a virtual server without a window manager): drawing and fonts at scales 1 and 2, CJK and Thai, menus, popups, dialogs, tooltips, the wheel, dragging tabs, keyboard layouts, dead keys and compose, the clipboard between two programs, files dropped on a window (from a test program), cursor shapes, resizing, a second window, the file dialog through the desktop portal, light and dark through the portal as the setting changes, wgpu on a software Vulkan driver, and no processor use at rest. Web views (`sagui-webview`) on the same X server. On Wayland (WSLg): small windows open and draw; with the gallery's size WSLg's compositor crashed, cause unknown.
 
 Not tried: a custom title bar's moving and maximizing, an input method, a screen reader, any real compositor or window manager. Known to be missing:
 

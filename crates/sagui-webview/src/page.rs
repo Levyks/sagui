@@ -60,7 +60,7 @@ pub(crate) struct Handlers {
 
 // Only an engine that hears of a page's moves asks these.
 #[cfg_attr(
-    not(any(windows, target_os = "macos", feature = "headless")),
+    not(any(windows, x11, target_os = "macos", feature = "headless")),
     allow(dead_code)
 )]
 impl Handlers {
@@ -115,7 +115,7 @@ pub(crate) trait Backend: NativeView {
 }
 
 /// What a backend is made from.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, x11)), allow(dead_code))]
 pub(crate) struct Start<'a> {
     pub host: &'a dyn Any,
     pub events: NativeEvents,
@@ -297,7 +297,9 @@ fn backend(start: Start<'_>) -> Result<Box<dyn Backend>, WebViewError> {
     return super::web::start(start);
     #[cfg(target_os = "macos")]
     return super::mac_view::start(start);
-    #[cfg(not(any(windows, target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(x11)]
+    return super::linux_view::start(start);
+    #[cfg(not(any(windows, x11, target_os = "macos", target_arch = "wasm32")))]
     {
         let _ = start;
         Err(WebViewError::Unsupported)
