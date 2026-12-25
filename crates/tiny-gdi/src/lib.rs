@@ -14,9 +14,9 @@ mod stub;
 mod win32;
 
 #[cfg(not(windows))]
-pub use stub::{GdiCanvas, GdiTextMeasurer};
+pub use stub::{GdiCanvas, GdiTextMeasurer, add_memory_font};
 #[cfg(windows)]
-pub use win32::{GdiCanvas, GdiTextMeasurer, Win32Hdc, Win32Hwnd};
+pub use win32::{GdiCanvas, GdiTextMeasurer, Win32Hdc, Win32Hwnd, add_memory_font};
 
 pub use shape::{LineCap, LineJoin, Paint, PathSeg, Shape, Stroke};
 

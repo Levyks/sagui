@@ -10,9 +10,11 @@ sagui_i18n::load! {
 }
 
 fn main() {
-    let locale = signal(packs::english());
+    // The one of the user, or the closest to it.
+    let locale = locale_for_user([packs::english(), packs::brazilian_portuguese()]);
+    let locale = signal(locale);
     App::new()
-        .title("sagui-i18n")
+        .title(translations().cart.title)
         .size(440, 460)
         .localization_signal(locale)
         .run(move || page(locale));

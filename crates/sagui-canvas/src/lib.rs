@@ -14,6 +14,6 @@ mod renderer;
 mod text;
 
 #[cfg(target_arch = "wasm32")]
-pub use renderer::CanvasRenderer;
+pub use renderer::{CanvasRenderer, register_font};
 #[cfg(target_arch = "wasm32")]
 pub use text::CanvasTextMeasurer;

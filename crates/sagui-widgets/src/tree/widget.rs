@@ -1258,6 +1258,7 @@ impl Widget for TreeWidget {
             }
         }
         self.link.publish(Point::new(0., self.scroll), max);
+        self.link.publish_viewport(bounds.size());
         // The cheap test first: asking the source reads a signal.
         if self.range().end >= self.model.flat.len() && self.items.has_more() {
             self.items.load_more();

@@ -76,9 +76,51 @@ Custom renderers may implement `FrameRenderer` directly. Low-level recorders and
 - Images use tightly packed RGBA8. wgpu uses textured quads with premultiplied interpolation, including images larger than 32 × 32. Each submitted batch retains its own texture binding, so a later atlas page cannot overwrite earlier text.
 - The unused transform stack, `PaintCx::with_transform`, `transform_decorator` and `rotation_decorator` were removed. In 0.3 none of the four backends applied the recorded affine commands. Position controls through layout. For transformed custom vector art, transform path points before drawing and handle input in the same coordinate system. General interactive subtree transforms are unsupported.
 
+## Fonts
+
+```rust
+use sagui::prelude::*;
+# fn main() {
+# let (regular, bold, code) = (Vec::new(), Vec::new(), Vec::new());
+
+// Usually `include_bytes!("../fonts/Inter-Regular.ttf").to_vec()`.
+let app = App::new()
+    .font("Inter", regular)
+    .font("Inter", bold)
+    .font("Plex Mono", code)
+    .ui_font("Inter")
+    .mono_font("Plex Mono");
+
+let title = label("Orders").font_family("Inter").font_weight(FontWeight::Number(500));
+# }
+```
+
+- `App::font(name, bytes)` brings a TTF or OTF file with the application, as often as you like. Files given one name make one family. The name is yours and need not be the one inside the file. A font stays until the process ends, and an application which never calls it links none of the code that loads one.
+- `App::ui_font` is what `FontFamily::System` stands for and `App::mono_font` what `FontFamily::Monospace` does. Both take a bundled or an installed family, and hold for the whole process.
+- `FontWeight::Number(100..=900)` asks for a weight by number. A family without it gives its nearest face, chosen as CSS does: 600 takes Bold, 500 the regular face, 300 a lighter face if there is one.
+- `FontSpec::tabular()` gives every digit the same width, so changing numbers do not move. Some fonts, Segoe UI among them, have such digits already.
+- `FontSpec::spacing(n)` adds `n` thousandths of the font size after every character. It may be negative.
+
+`font_bytes` still works: one file which replaces the default face of software, wgpu and canvas. A `ui_font` which names a bundled family wins over it.
+
+| | Direct2D | GDI | Software, wgpu | Canvas | Android |
+| --- | --- | --- | --- | --- | --- |
+| Bundled family by name | Yes, Windows 10 1703 and later | Yes | Yes | Yes, WOFF too | Yes |
+| Installed family by name | Yes | Yes | No, the default face | Yes | Yes |
+| Weight the family lacks | Nearest face, thickened for heavy weights | The system's nearest, thickened for heavy weights | Nearest face, thickened from 600 up | The browser's nearest, thickened for heavy weights | Nearest face, thickened from 600 up |
+| Bundled variable font | Real weights | Default weight only, thickened for heavy weights | Real weights | Real weights | Real weights |
+| Tabular digits | The font's `tnum` | The widest digit's room for each | The widest digit's room for each | The widest digit's room for each | The font's `tnum` |
+| Letter spacing | Yes | Yes, in whole pixels | Yes | Where the browser has canvas `letterSpacing` | Yes |
+
+Where a font's own `tnum` is used, a font without it keeps its digits as they are. Only the weight axis of a variable font is set; italic comes from a file of its own or from slanting. In Direct2D a weight between the named ones of a variable font takes Windows 10 1809.
+
+In the browser a bundled font loads in the background. The window shows only its background until the browser has read it, then lays the text out again.
+
+GDI and Direct2D find a font by the family name inside the file, so they are given a copy which carries your name. A font collection (`.ttc`) is for software and wgpu only.
+
 ## Text and snapshots
 
-Install the chosen renderer’s text measurer before the first layout. Software and wgpu share the optional `swash-text` service for resolving regular, bold and monospace faces, measuring and positioning glyphs. If there is no usable font they use a small bitmap fallback. Named families use the portable default face on these backends. Characters that face lacks come from system files, described [below](#characters-the-font-lacks). Native Windows backends use installed families. The software renderer in the browser needs TTF or OTF bytes through `App::font_bytes`. The Canvas renderer uses the browser's fonts; see [the browser guide](wasm.md#fonts).
+Install the chosen renderer’s text measurer before the first layout. Software and wgpu share the optional `swash-text` service for resolving regular, bold and monospace faces, measuring and positioning glyphs. If there is no usable font they use a small bitmap fallback. Of named families these backends know only the [bundled ones](#fonts); any other gets the default face. Characters that face lacks come from system files, described [below](#characters-the-font-lacks). Native Windows backends use bundled and installed families. The software renderer in the browser needs TTF or OTF bytes through `App::font_bytes`. The Canvas renderer uses the browser's fonts; see [the browser guide](wasm.md#fonts).
 
 Portable rendering maps Unicode scalars to glyphs and accumulates advances. Full script shaping and bidirectional layout remain unsupported. Combining marks and some emoji sequences can therefore render differently from native text even when editing respects a grapheme boundary. Native text hinting may also change line breaks at fractional scales.
 

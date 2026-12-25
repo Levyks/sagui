@@ -89,7 +89,7 @@ A middle press on the canvas does not start the page's autoscroll.
 With `canvas`, text uses the system UI font and `FontFamily::Monospace` the system's monospace font. To bring your own:
 
 - `App::font_bytes` takes one file (TTF, OTF or WOFF) and uses it for every weight. A variable font gives its real weights. A single static face is drawn as it is, so semibold and bold look like regular text. The window shows only its background until the browser has read the bytes.
-- For separate regular and bold files, declare the faces in the page and name the family with `App::font_family`:
+- `App::font` takes any number of files by name; see [fonts](rendering.md#fonts). Faces can also be declared in the page and named with `App::ui_font`:
 
 ```css
 @font-face { font-family: Mine; src: url(regular.woff2); font-weight: 400; }
@@ -97,7 +97,7 @@ With `canvas`, text uses the system UI font and `FontFamily::Monospace` the syst
 ```
 
   A face that loads after the first frame replaces the fallback text when it arrives. To avoid that change, wait for `document.fonts.load("14px Mine")` and `document.fonts.load("700 14px Mine")` before calling your startup function.
-- The monospace font cannot be replaced for the whole application. A widget can name another family with `FontFamily::named`.
+- `App::mono_font` replaces the monospace font for the whole application.
 
 Caret and selection positions come from measuring the text before them, so accents, emoji and CJK line up. sagui has no bidirectional layout: the browser draws Arabic and Hebrew correctly, but the caret and the selection inside a right-to-left run are in the wrong place.
 

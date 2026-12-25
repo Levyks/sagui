@@ -24,7 +24,7 @@ const COLOUR_GLYPH_PX: u16 = 256;
 const ATLAS_PADDING: u32 = 1;
 
 pub use sagui_core::render::text_service::{
-    FontData, Glyph, SwashTextMeasurer as WgpuTextMeasurer, load_default_system_font,
+    FontData, Glyph, SwashTextMeasurer as WgpuTextMeasurer, bundle_font, load_default_system_font,
 };
 use sagui_core::render::text_service::{
     ITALIC_SKEW_DEGREES, char_advance, color_glyph, glyph_rows, outline_glyph,
@@ -184,6 +184,7 @@ impl GlyphAtlas {
             let mut scaler = self
                 .scale_cx
                 .builder(font)
+                .normalized_coords(drawn.face.coords())
                 .size(size_key as f32)
                 .hint(true)
                 .build();
@@ -1106,7 +1107,7 @@ impl WgpuRenderer {
                     };
                     let font = font_data.as_ref();
                     let px_size = (*font_size as f32 * s).max(1.0);
-                    let metrics = font.metrics(&[]).scale(px_size);
+                    let metrics = font.metrics(font_data.coords()).scale(px_size);
                     let baseline_y = origin.y as f32 * s + metrics.ascent;
                     let mut pen_x = origin.x * dpi_scale;
                     let sc = self.current_scissor(s, width, height);
@@ -1132,7 +1133,8 @@ impl WgpuRenderer {
                             && glyph.height > 0
                         {
                             let group = atlas.bind_group.clone();
-                            let gx = pen_x.round() as f32 + glyph.left as f32;
+                            let pen = pen_x + drawn.offset * dpi_scale;
+                            let gx = pen.round() as f32 + glyph.left as f32;
                             let gy = baseline_y.round() - glyph.top as f32;
                             // A colour glyph is drawn as an image is, faded by
                             // the alpha of the text.
@@ -1529,10 +1531,8 @@ mod conformance {
         let ink = |pixels: &[u8]| pixels.chunks(4).map(|p| u64::from(p[0])).sum::<u64>();
         let plain = draw("设", regular.clone());
         assert!(plain != draw("置", regular.clone()), "two boxes");
-        let heavy = sagui_core::style::FontSpec {
-            weight: sagui_core::style::FontWeight::Bold,
-            ..regular.clone()
-        };
+        let mut heavy = regular.clone();
+        heavy.weight = sagui_core::style::FontWeight::Bold;
         let bold = draw("设", heavy);
         assert!(ink(&bold) > ink(&plain) * 21 / 20);
         // The atlas keeps both.

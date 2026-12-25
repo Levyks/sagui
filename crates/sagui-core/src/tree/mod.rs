@@ -2,6 +2,7 @@
 
 #[cfg(feature = "a11y")]
 mod a11y;
+mod autoscroll;
 mod drag;
 mod finger;
 mod input;
@@ -134,6 +135,8 @@ pub enum PendingAction {
     Haptic(Haptic),
     /// [`Cx::capture_pan`].
     CapturePan(&'static CapturedPan),
+    /// [`Cx::autoscroll_while_held`].
+    Autoscroll(fn(&mut UiTree, Option<web_time::Duration>) -> bool),
 }
 
 /// Context passed into widget `event` and user event callbacks.
@@ -1189,6 +1192,7 @@ pub struct UiTree {
     /// What the widget just asked about a drag answered.
     drop_allowed: Option<crate::event::DragDropEffects>,
     keep_pointer: bool,
+    autoscroll: Option<autoscroll::Autoscroll>,
     /// Whether what is being measured shares its line, see
     /// [`TreeLayoutCx::measure_in_line`].
     in_line: bool,
@@ -1462,6 +1466,7 @@ impl UiTree {
             drag: None,
             drop_allowed: None,
             keep_pointer: false,
+            autoscroll: None,
             in_line: false,
             long_press: None,
             file_target: None,
@@ -2825,6 +2830,9 @@ impl UiTree {
         }
         let mut any_active = self.gesture_tick(now);
         any_active |= self.tick_overscroll(now);
+        if let Some(held) = self.autoscroll {
+            any_active |= (held.run)(self, Some(now));
+        }
         while let Some(id) = ids.pop() {
             let (changed, active) = {
                 let Some(node) = self.nodes.get_mut(id) else {

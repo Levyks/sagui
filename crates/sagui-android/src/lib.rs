@@ -29,7 +29,7 @@ mod bridge;
 #[cfg(target_os = "android")]
 mod system;
 #[cfg(target_os = "android")]
-pub use bridge::{AndroidHost, languages};
+pub use bridge::{AndroidHost, languages, register_font};
 #[cfg(target_os = "android")]
 #[doc(hidden)]
 pub use host::start;

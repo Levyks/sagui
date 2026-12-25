@@ -10,9 +10,10 @@ use jni::refs::Global;
 use jni::sys::{jboolean, jfloat, jint, jlong};
 use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
 use sagui_core::event::{Key, Modifiers, MouseButton};
+use sagui_core::fonts::{self, FaceInfo};
 use sagui_core::geometry::Point;
 use sagui_core::platform::{AppConfig, Clipboard, PlatformHost, RootBuilder, UiDispatcher};
-use sagui_core::style::{FontSpec, FontWeight};
+use sagui_core::style::FontSpec;
 use sagui_core::touch::TouchPhase;
 use std::cell::{Cell, RefCell};
 use std::ffi::{CString, c_char, c_int};
@@ -141,33 +142,75 @@ fn picture(words: &[u32], width: u32, height: u32) -> Option<Vec<u8>> {
     })
 }
 
+/// The fonts given to `App::font`: the family, what the face is and the number
+/// Java knows its file by.
+static BUNDLED: Mutex<Vec<(String, FaceInfo, jint)>> = Mutex::new(Vec::new());
+
+/// Makes the TTF or OTF file in `bytes` a face of the family `name`. What
+/// `App::font` of the `sagui` crate calls.
+pub fn register_font(name: &str, bytes: &[u8]) {
+    let Some(info) = FaceInfo::read(bytes) else {
+        return warn(&format!("the font {name:?} is not a TTF or OTF file"));
+    };
+    let file = java(|env, class| {
+        let data = env.byte_array_from_slice(bytes)?;
+        env.call_static_method(
+            class,
+            jni_str!("addFont"),
+            jni_sig!("([B)I"),
+            &[(&data).into()],
+        )?
+        .i()
+    });
+    if let Some(file) = file.filter(|&file| file >= 0) {
+        BUNDLED.lock().unwrap().push((name.to_owned(), info, file));
+    }
+}
+
+/// The file of the face of `family` to draw with, the weight it is drawn at,
+/// whether it is italic and whether it is set to that weight.
+fn bundled(family: &str, weight: u16, italic: bool) -> (jint, u16, bool, bool) {
+    let faces = BUNDLED.lock().unwrap();
+    let ours = || faces.iter().filter(|face| face.0 == family);
+    let index = fonts::best_face(ours().map(|face| face.1), weight, italic);
+    match index.and_then(|index| ours().nth(index)) {
+        Some(&(_, info, file)) => match info.weight_range {
+            Some((low, high)) => (file, weight.clamp(low, high.max(low)), info.italic, true),
+            None => (file, info.weight, info.italic, false),
+        },
+        None => (-1, 400, false, false),
+    }
+}
+
 struct SystemFonts {
     family: Option<String>,
 }
 
 impl Fonts for SystemFonts {
     fn define(&self, id: u32, family: Option<&str>, monospace: bool, font: &FontSpec) {
+        let mono = fonts::mono_family();
         let family = match (family, monospace) {
             (Some(family), _) => family,
-            (None, true) => "monospace",
+            (None, true) => mono.as_deref().unwrap_or("monospace"),
             (None, false) => self.family.as_deref().unwrap_or("sans-serif"),
         };
-        // handles every FontWeight
-        let weight = match font.weight {
-            FontWeight::Normal => 400,
-            FontWeight::Semibold => 600,
-            FontWeight::Bold => 700,
-            _ => 400,
-        };
+        let weight = font.weight.value();
+        let (file, drawn, slanted, variable) = bundled(family, weight, font.italic);
         java(|env, class| {
             let family = env.new_string(family)?;
             let args = [
                 (id as jint).into(),
                 (&family).into(),
-                weight.into(),
+                jint::from(weight).into(),
                 font.italic.into(),
+                font.tabular.into(),
+                (f32::from(font.spacing) / 1000.0).into(),
+                file.into(),
+                jint::from(drawn).into(),
+                slanted.into(),
+                variable.into(),
             ];
-            let sig = jni_sig!("(ILjava/lang/String;IZ)V");
+            let sig = jni_sig!("(ILjava/lang/String;IZZFIIZZ)V");
             env.call_static_method(class, jni_str!("defineFont"), sig, &args)?;
             Ok(())
         });

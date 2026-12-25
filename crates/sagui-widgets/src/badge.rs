@@ -29,56 +29,52 @@ pub enum BadgeTone {
     Danger,
 }
 
+impl BadgeTone {
+    /// The fill and the ink of this tone, as a [`Badge`] has them, for a widget
+    /// that marks things of its own.
+    ///
+    /// ```
+    /// # use sagui_core::style::Theme;
+    /// # use sagui_widgets::BadgeTone;
+    /// let (fill, ink) = BadgeTone::Danger.colors(&Theme::sagui());
+    /// assert_eq!(ink, Theme::sagui().colors.danger);
+    /// ```
+    pub fn colors(self, theme: &Theme) -> (Color, Color) {
+        let c = theme.colors;
+        match self {
+            // A tint of its own ink, not a grey of its own: it stays a pill on a
+            // selected or hovered row, which is filled with those greys.
+            Self::Neutral => (c.muted.with_alpha(NEUTRAL_ALPHA), c.muted),
+            Self::Accent => (c.pill, c.on_pill),
+            Self::Success => (c.success_soft, c.success),
+            Self::Warning => (c.warning_soft, c.warning),
+            Self::Danger => (c.danger_soft, c.danger),
+        }
+    }
+}
+
 impl IntoReactive<BadgeTone> for BadgeTone {
     fn into_reactive(self) -> ReactiveProp<BadgeTone> {
         ReactiveProp::Static(self)
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Tone {
-    Neutral,
-    Accent,
-    Success,
-    Warning,
-    Danger,
-    /// A count of zero: muted text without a pill.
-    Empty,
-}
-
 /// How much of its ink tints the neutral pill.
 const NEUTRAL_ALPHA: u8 = 36;
 
-/// Fill and ink.
-fn colors(theme: &Theme, tone: Tone, disabled: bool) -> (Option<Color>, Color) {
+/// Fill and ink. No tone is a count of zero: muted text without a pill.
+fn colors(theme: &Theme, tone: Option<BadgeTone>, disabled: bool) -> (Option<Color>, Color) {
     let c = theme.colors;
     if disabled {
-        let fill = (tone != Tone::Empty).then_some(c.disabled_fill);
-        return (fill, c.disabled_text);
+        return (tone.map(|_| c.disabled_fill), c.disabled_text);
     }
     match tone {
-        // A tint of its own ink, not a grey of its own: it stays a pill on a
-        // selected or hovered row, which is filled with those greys.
-        Tone::Neutral => (Some(c.muted.with_alpha(NEUTRAL_ALPHA)), c.muted),
-        Tone::Accent => (Some(c.pill), c.on_pill),
-        Tone::Success => (Some(c.success_soft), c.success),
-        Tone::Warning => (Some(c.warning_soft), c.warning),
-        Tone::Danger => (Some(c.danger_soft), c.danger),
-        Tone::Empty => (None, c.muted),
+        Some(tone) => {
+            let (fill, ink) = tone.colors(theme);
+            (Some(fill), ink)
+        }
+        None => (None, c.muted),
     }
-}
-
-/// The fill and the ink of a badge with `tone`, for another widget that draws one.
-pub(crate) fn tone_colors(theme: &Theme, tone: BadgeTone) -> (Color, Color) {
-    let tone = match tone {
-        BadgeTone::Neutral => Tone::Neutral,
-        BadgeTone::Accent => Tone::Accent,
-        BadgeTone::Success => Tone::Success,
-        BadgeTone::Warning => Tone::Warning,
-        BadgeTone::Danger => Tone::Danger,
-    };
-    let (fill, ink) = colors(theme, tone, false);
-    (fill.unwrap_or(Color::TRANSPARENT), ink)
 }
 
 /// What a badge paints, for [`Badge::style`].
@@ -229,18 +225,9 @@ impl View for Badge {
 }
 
 impl BadgeWidget {
-    fn tone(&self) -> Tone {
-        if self.source.count && self.text == "0" {
-            Tone::Empty
-        } else {
-            match self.shown_tone {
-                BadgeTone::Neutral => Tone::Neutral,
-                BadgeTone::Accent => Tone::Accent,
-                BadgeTone::Success => Tone::Success,
-                BadgeTone::Warning => Tone::Warning,
-                BadgeTone::Danger => Tone::Danger,
-            }
-        }
+    fn tone(&self) -> Option<BadgeTone> {
+        let empty = self.source.count && self.text == "0";
+        (!empty).then_some(self.shown_tone)
     }
 }
 

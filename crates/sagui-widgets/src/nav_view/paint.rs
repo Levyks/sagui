@@ -11,7 +11,7 @@ use sagui_core::tree::NodeFlags;
 impl NavigationViewWidget {
     fn badge_colors(&self, theme: &Theme, i: usize) -> (Color, Color) {
         match (&self.items[i].tone, self.tones[i]) {
-            (Some((_, colors)), Some(tone)) => colors(theme, tone),
+            (Some((_, colors)), Some(tone)) => colors(tone, theme),
             _ => (theme.colors.pill, theme.colors.on_pill),
         }
     }

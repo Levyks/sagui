@@ -44,6 +44,23 @@ fn chosen_chain(backend: RenderBackend, _: Option<&str>) -> Vec<RenderBackend> {
     vec![backend]
 }
 
+/// Hands a font file to every renderer of this build, under the name `name`.
+/// What `App::font` of the `sagui` crate calls.
+#[doc(hidden)]
+pub fn register_font(name: &str, bytes: std::sync::Arc<[u8]>) {
+    #[cfg(has_canvas)]
+    renderers::canvas::register_font(name, &bytes);
+    #[cfg(has_d2d)]
+    renderers::d2d::register_font(name, &bytes);
+    #[cfg(has_gdi)]
+    renderers::gdi::register_font(name, &bytes);
+    #[cfg(has_sw)]
+    renderers::sw::bundle_font(name, bytes.clone());
+    #[cfg(has_wgpu)]
+    sagui_wgpu::bundle_font(name, bytes.clone());
+    let _ = (name, bytes);
+}
+
 #[cfg(test)]
 mod chain_tests;
 #[cfg(x11)]
