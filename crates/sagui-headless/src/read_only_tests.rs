@@ -61,7 +61,8 @@ fn read_only_date_and_time_fields_focus_and_copy_but_do_not_change() {
     let date = signal(Some(day));
     let range = signal(Some((day, SimpleDate::new(2024, 3, 12))));
     let time = signal(Some(SimpleTime::new(14, 5)));
-    let fields: [(Box<dyn FnOnce() -> TestHarness>, &str); 3] = [
+    type Mount = Box<dyn FnOnce() -> TestHarness>;
+    let fields: [(Mount, &str); 3] = [
         (
             Box::new(move || {
                 TestHarness::new(vstack((date_picker(date).clearable().read_only(true),)))

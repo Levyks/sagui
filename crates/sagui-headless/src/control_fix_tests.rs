@@ -383,7 +383,8 @@ fn replace_text_during_a_composition_makes_one_step_of_both() {
 
 #[test]
 fn replace_text_takes_any_range_a_host_sends() {
-    let ranges = [0..0, 0..999, 999..1000, 5..2, 2..4, 3..3];
+    let back = std::ops::Range { start: 5, end: 2 };
+    let ranges = [0..0, 0..999, 999..1000, back, 2..4, 3..3];
     for range in ranges {
         for composing in [false, true] {
             let (mut ui, value) = text_field(false, "aé👨‍👩‍👧z", 100);
@@ -394,7 +395,7 @@ fn replace_text_takes_any_range_a_host_sends() {
                 range: range.clone(),
                 text: "🇧🇷".into(),
                 selection: (999, 3),
-                composing: Some(998..2),
+                composing: Some(std::ops::Range { start: 998, end: 2 }),
             });
             compose(&mut ui, "x");
             compose(&mut ui, "");
