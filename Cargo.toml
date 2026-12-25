@@ -2,6 +2,8 @@
 resolver = "3"
 members = [
     "crates/sagui",
+    "crates/sagui-charts",
+    "crates/sagui-extras",
     "crates/sagui-core",
     "crates/sagui-derive",
     "crates/sagui-icons",
