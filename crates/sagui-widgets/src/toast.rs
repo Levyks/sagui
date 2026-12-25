@@ -146,6 +146,7 @@ impl Toasts {
 }
 
 impl ToastRef {
+    /// The id by which [`Toasts::dismiss`] removes this notification.
     pub fn id(self) -> ToastId {
         self.id
     }
@@ -182,11 +183,17 @@ impl ToastRef {
 /// and pushes the older ones away from it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ToastPlacement {
+    /// The top left corner.
     TopLeft,
+    /// Along the top, in the middle.
     TopCenter,
+    /// The top right corner.
     TopRight,
+    /// The bottom left corner.
     BottomLeft,
+    /// Along the bottom, in the middle.
     BottomCenter,
+    /// The bottom right corner, unless another is asked for.
     #[default]
     BottomRight,
 }
@@ -211,6 +218,17 @@ pub fn toast_host<V: View>(toasts: Toasts, child: V) -> ToastHost<V> {
     }
 }
 
+/// A view with notifications stacked over it. Made by [`toast_host`].
+///
+/// ```
+/// use sagui_widgets::{ToastPlacement, button, toast_host, toasts};
+///
+/// let notices = toasts();
+/// let save = button("Save").on_click(move || {
+///     notices.success("Saved");
+/// });
+/// let root = toast_host(notices, save).placement(ToastPlacement::TopRight);
+/// ```
 pub struct ToastHost<V> {
     modifiers: sagui_core::tree::Modifiers,
     toasts: Toasts,

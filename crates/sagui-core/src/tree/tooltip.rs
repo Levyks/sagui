@@ -89,6 +89,7 @@ impl Tooltip {
         Self::new(Content::View(Rc::new(move |tree| content().build(tree))))
     }
 
+    /// Which side of its owner the tooltip appears on.
     pub fn placement(mut self, placement: TooltipPlacement) -> Self {
         self.placement = placement;
         self

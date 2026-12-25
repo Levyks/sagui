@@ -306,6 +306,7 @@ pub enum Accent {
     Green,
     Teal,
     Cyan,
+    /// Any other colour.
     Custom(Color),
 }
 
@@ -753,6 +754,7 @@ impl ThemeSource {
 /// What `App::theme` accepts: a [`Theme`], a `(light, dark)` pair of themes, or
 /// a signal, memo or closure that yields one theme.
 pub trait IntoThemeSource {
+    /// Turns the value into the source the application reads its theme from.
     fn into_theme_source(self) -> ThemeSource;
 }
 

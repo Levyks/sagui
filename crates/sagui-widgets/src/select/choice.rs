@@ -39,6 +39,7 @@ pub trait Choice: 'static {
     /// What is selected. Keys must be unique among the items.
     type Key: Clone + Eq + Hash + 'static;
 
+    /// The key which stands for this item in the selection.
     fn key(&self) -> Self::Key;
 
     /// The text of the item. It is also what typing and search match.

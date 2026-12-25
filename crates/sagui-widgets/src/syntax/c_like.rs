@@ -20,6 +20,7 @@ use super::{LineState, Token, TokenKind, push};
 /// );
 /// ```
 pub struct CLike {
+    /// Words shown as keywords.
     pub keywords: &'static [&'static str],
     /// Words shown as type names.
     pub types: &'static [&'static str],
@@ -34,6 +35,7 @@ pub struct CLike {
 }
 
 impl CLike {
+    /// A language with no words, comments or strings, to start a definition from.
     pub const EMPTY: CLike = CLike {
         keywords: &[],
         types: &[],
@@ -46,7 +48,9 @@ impl CLike {
 
 /// One kind of string.
 pub struct Quote {
+    /// What the string starts with.
     pub open: &'static str,
+    /// What the string ends with.
     pub close: &'static str,
     /// The char that makes the next one part of the string. If it is the closing quote
     /// itself, two of them are one, as in SQL.
@@ -66,6 +70,7 @@ impl Quote {
         }
     }
 
+    /// Lets the string run on over line ends.
     pub const fn multiline(mut self) -> Self {
         self.multiline = true;
         self
@@ -80,6 +85,7 @@ impl Quote {
         self
     }
 
+    /// Takes every char as it is: no char escapes the next one.
     pub const fn no_escape(mut self) -> Self {
         self.escape = None;
         self

@@ -5,6 +5,7 @@
 //! What the keyboard does between the two is in `linux_keys`.
 
 use super::WebViewError;
+use super::bridge::{Bridge, HANDLER};
 use super::linux_keys::Keys;
 use super::page::{Backend, Command, Handlers, Loaded, Start, open_in_system, opens_outside};
 use gdkx11::X11Window;
@@ -17,12 +18,12 @@ use sagui_core::geometry::Rect;
 use sagui_core::tree::{NativeEvents, NativeFocus, NativePlacement, NativeView};
 use sagui_winit::gtk_loop::{self, GtkLoop};
 use std::cell::Cell;
-use std::hash::BuildHasher;
 use std::rc::Rc;
 use std::sync::Arc;
 use webkit2gtk::{
-    LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt, NetworkError,
-    PolicyDecisionExt, PolicyDecisionType, URIRequestExt, UserContentManagerExt, WebViewExt,
+    LoadEvent, NavigationAction, NavigationPolicyDecision, NavigationPolicyDecisionExt,
+    NetworkError, PolicyDecisionExt, PolicyDecisionType, PolicyError, URIRequestExt,
+    UserContentManagerExt, WebViewExt,
 };
 use winit::raw_window_handle::{
     HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
@@ -31,32 +32,10 @@ use wry::dpi::{PhysicalPosition, PhysicalSize};
 use wry::{WebContext, WebViewBuilder, WebViewExtUnix};
 use x11rb::connection::Connection;
 use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
-use x11rb::protocol::xproto::{ClipOrdering, ConnectionExt as _, InputFocus, Rectangle};
+use x11rb::protocol::xproto::{
+    ClipOrdering, ConnectionExt as _, InputFocus, QueryTreeReply, Rectangle,
+};
 use x11rb::rust_connection::RustConnection;
-
-/// Tells the slot when Tab goes past either end of the page. `TOKEN` sets these,
-/// and the page's own messages, apart from anything a frame inside it posts.
-const BRIDGE: &str = r#"(() => {
-  const raw = window.webkit.messageHandlers.sagui;
-  const post = raw.postMessage.bind(raw), say = t => post('TOKEN' + t);
-  if (LISTENS) Object.defineProperty(window, 'ipc', { value: Object.freeze({
-    postMessage: s => { if (typeof s === 'string') say('m' + s); } }) });
-  const list = () => [...document.querySelectorAll(
-    'a[href],button,input,select,textarea,iframe,[tabindex],[contenteditable=true]')]
-    .filter(e => !e.disabled && e.tabIndex >= 0 && e.getClientRects().length);
-  addEventListener('keydown', e => {
-    // Shift+Tab has no `key` here.
-    if (e.keyCode !== 9) return;
-    const all = list(), end = e.shiftKey ? all[0] : all[all.length - 1];
-    if (all.length && document.activeElement !== end) return;
-    e.preventDefault();
-    say(e.shiftKey ? 'back' : 'next');
-  }, true);
-  Object.defineProperty(window, 'saguiFocus', {value: last => {
-    const all = list();
-    (last ? all[all.length - 1] : all[0])?.focus();
-  }});
-})()"#;
 
 /// The view's X window, over a connection of its own.
 struct Child {
@@ -67,12 +46,44 @@ struct Child {
 }
 
 impl Child {
-    fn focus_is(&self) -> bool {
-        self.x
-            .get_input_focus()
-            .ok()
-            .and_then(|asked| asked.reply().ok())
-            .is_some_and(|reply| reply.focus == self.view)
+    fn input_focus(&self) -> Option<u32> {
+        let asked = self.x.get_input_focus().ok()?;
+        Some(asked.reply().ok()?.focus)
+    }
+
+    fn tree(&self, window: u32) -> Option<QueryTreeReply> {
+        self.x.query_tree(window).ok()?.reply().ok()
+    }
+
+    /// Whether `window` is `top` or somewhere inside it.
+    fn within(&self, mut window: u32, top: u32) -> bool {
+        // 0 is no window and 1 is wherever the pointer is.
+        while window > 1 {
+            if window == top {
+                return true;
+            }
+            let Some(tree) = self.tree(window) else {
+                break;
+            };
+            window = tree.parent;
+        }
+        false
+    }
+
+    /// Whether the keyboard is with the application: its window or inside it.
+    fn app_has_focus(&self) -> bool {
+        let focus = self.input_focus();
+        focus.is_some_and(|focus| self.within(focus, self.window))
+    }
+
+    /// The window `GTK` listens on, inside the one the view is moved and shaped
+    /// with. Keys sent to the outer one are heard by nobody, unless the pointer
+    /// happens to be over the page.
+    fn keyboard(&self) -> u32 {
+        let inner = self
+            .tree(self.view)
+            .and_then(|tree| tree.children.last().copied());
+        inner.unwrap_or(self.view)
     }
 
     fn focus(&self, window: u32) {
@@ -124,12 +135,13 @@ impl Child {
 
     fn give(&self) {
         self.keys.give();
-        self.focus(self.view);
+        self.focus(self.keyboard());
     }
 
     fn take(&self) {
         // Only if the view has it: the application may not be the active one.
-        if self.focus_is() {
+        let focus = self.input_focus();
+        if focus.is_some_and(|focus| self.within(focus, self.view)) {
             self.focus(self.window);
         }
         self.keys.take();
@@ -208,24 +220,11 @@ fn build(
         (placement.bounds.width() * placement.scale).max(1.0),
         (placement.bounds.height() * placement.scale).max(1.0),
     );
-    let random = std::collections::hash_map::RandomState::new();
-    let token = format!(
-        "{:016x}{:016x}:",
-        random.hash_one(1u8),
-        random.hash_one(2u8)
-    );
+    let bridge = Bridge::new();
     let by_app = Rc::new(Cell::new(false));
     let loaded = Rc::new(Cell::new(false));
     let mut context = Box::new(WebContext::new(data_folder));
     let (navigate, asked) = (handlers.clone(), by_app.clone());
-    let bridge = BRIDGE.replace("TOKEN", &token).replace(
-        "LISTENS",
-        if handlers.message.is_some() {
-            "true"
-        } else {
-            "false"
-        },
-    );
     let view = WebViewBuilder::new_with_web_context(&mut context)
         .with_visible(false)
         .with_focused(false)
@@ -234,7 +233,8 @@ fn build(
             size: size.into(),
         })
         .with_devtools(cfg!(debug_assertions))
-        .with_initialization_script(bridge)
+        // Into the top frame only, which keeps the token from the others.
+        .with_initialization_script(bridge.script(handlers.message.is_some(), false))
         .with_navigation_handler(move |url| navigate.allows(&url, asked.replace(false)))
         .build_as_child(host)
         .map_err(engine)?;
@@ -271,7 +271,7 @@ fn build(
         focused.focused();
         glib::Propagation::Proceed
     });
-    listen(&page, &handlers, &events, token, &loaded)?;
+    listen(&page, &handlers, &events, bridge, &loaded)?;
     let mut frame = Frame {
         page,
         view: Some(view),
@@ -305,7 +305,7 @@ fn listen(
     page: &webkit2gtk::WebView,
     handlers: &Rc<Handlers>,
     events: &NativeEvents,
-    token: String,
+    bridge: Bridge,
     loaded: &Rc<Cell<bool>>,
 ) -> Result<(), WebViewError> {
     let manager = page
@@ -313,25 +313,15 @@ fn listen(
         .ok_or_else(|| engine("the view takes no messages"))?;
     let (heard, leave) = (handlers.clone(), events.clone());
     let from = glib::object::ObjectExt::downgrade(page);
-    manager.connect_script_message_received(Some("sagui"), move |_, message| {
+    manager.connect_script_message_received(Some(HANDLER), move |_, message| {
         let Some(value) = message.js_value().filter(ValueExt::is_string) else {
             return;
         };
-        let text = value.to_str();
-        match text.strip_prefix(token.as_str()) {
-            Some("next") => leave.leave(false),
-            Some("back") => leave.leave(true),
-            Some(said) => {
-                if let Some(said) = said.strip_prefix('m') {
-                    let url = from.upgrade().and_then(|page| page.uri());
-                    heard.deliver(said.to_owned(), url.map(Into::into).unwrap_or_default());
-                }
-            }
-            // A frame inside the page, going round `window.ipc`.
-            None => {}
-        }
+        let url = from.upgrade().and_then(|page| page.uri());
+        let url = url.map(Into::into).unwrap_or_default();
+        bridge.heard(&value.to_str(), url, &heard, &leave);
     });
-    manager.register_script_message_handler("sagui");
+    manager.register_script_message_handler(HANDLER);
 
     // The first load decides whether there is a page to show. Later failures
     // are the engine's own error pages.
@@ -347,7 +337,13 @@ fn listen(
     page.connect_load_failed(move |_, _, _, error| {
         // Cancelled by the next load.
         if !error.matches(NetworkError::Cancelled) && waiting.replace(false) {
-            told.fail(&WebViewError::Load(error.to_string()), &lost);
+            // Only `on_navigate` interrupts a load of the app's own, at a redirect.
+            let why = if error.matches(PolicyError::FrameLoadInterruptedByPolicyChange) {
+                "on_navigate refused a redirect".to_owned()
+            } else {
+                error.to_string()
+            };
+            told.fail(&WebViewError::Load(why), &lost);
         }
         false
     });
@@ -364,17 +360,28 @@ fn listen(
         let action = decision
             .downcast_ref::<NavigationPolicyDecision>()
             .and_then(NavigationPolicyDecisionExt::navigation_action);
-        if let Some(action) = action
-            && action.is_user_gesture()
-            && let Some(url) = action.request().and_then(|request| request.uri())
-            && opens_outside(&url)
-        {
-            open_in_system(url.into());
+        if let Some(mut action) = action {
+            hand_outside(&mut action);
         }
         decision.ignore();
         true
     });
+    // `window.open` asks here instead, and gets no window.
+    page.connect_create(|_, action| {
+        hand_outside(&mut action.clone());
+        None
+    });
     Ok(())
+}
+
+/// Sends the address of a new window to the system, if a user asked for it.
+fn hand_outside(action: &mut NavigationAction) {
+    if action.is_user_gesture()
+        && let Some(url) = action.request().and_then(|request| request.uri())
+        && opens_outside(&url)
+    {
+        open_in_system(url.into());
+    }
 }
 
 impl Frame {
@@ -524,6 +531,12 @@ impl NativeView for Frame {
 
     fn take_focus(&mut self, how: NativeFocus) {
         if !self.visible {
+            return;
+        }
+        // The window is told it got the focus also as the window manager lets go
+        // of the keyboard after Alt+Tab, when it is another window that has it by
+        // then, and taking it would take the user back.
+        if how == NativeFocus::Restore && !self.child.app_has_focus() {
             return;
         }
         self.child.give();

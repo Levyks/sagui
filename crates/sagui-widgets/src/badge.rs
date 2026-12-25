@@ -24,6 +24,7 @@ pub enum BadgeTone {
     Accent,
     Success,
     Warning,
+    /// The theme's colour for errors and destructive actions.
     Danger,
 }
 
@@ -132,15 +133,19 @@ impl Badge {
         self.tone = tone.into_reactive();
         self
     }
+    /// Uses the accent colour.
     pub fn accent(self) -> Self {
         self.tone(BadgeTone::Accent)
     }
+    /// Uses the colour for success.
     pub fn success(self) -> Self {
         self.tone(BadgeTone::Success)
     }
+    /// Uses the colour for warnings.
     pub fn warning(self) -> Self {
         self.tone(BadgeTone::Warning)
     }
+    /// Uses the colour for errors and destructive actions.
     pub fn danger(self) -> Self {
         self.tone(BadgeTone::Danger)
     }

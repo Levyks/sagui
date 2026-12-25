@@ -116,6 +116,7 @@ pub enum Dismiss {
 #[non_exhaustive]
 pub enum CloseReason {
     Escape,
+    /// The pointer was pressed outside the popup.
     OutsidePress,
     /// The opener or the anchor was removed, hidden, disabled or scrolled away.
     OwnerGone,
@@ -611,6 +612,7 @@ impl UiTree {
         !self.overlays.is_empty()
     }
 
+    /// Whether the popup is open, or about to open.
     pub fn is_popup_open(&self, popup: PopupHandle) -> bool {
         self.overlays.iter().any(|o| o.handle == popup)
             || self.queued_popups.iter().any(|r| r.handle == popup)

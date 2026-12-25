@@ -29,6 +29,8 @@ fn main() {
                 password_box(text),
                 multi_line_text_box(text),
                 number_input(signal(1.0)),
+                text_block("text"),
+                markup_text_block(vec![Run::new("no link")]),
             )),
             vstack((
                 list(items, |i| i.id).label(|i| &i.name),

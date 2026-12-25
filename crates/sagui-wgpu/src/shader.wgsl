@@ -97,7 +97,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if kind == 4.0 {
         let texel = textureSampleLevel(atlas_tex, atlas_samp, in.uv, 0.0);
         let rgb = texel.rgb / max(texel.a, 0.0001);
-        return to_target_color(vec4<f32>(rgb, texel.a));
+        return to_target_color(vec4<f32>(rgb, texel.a * in.color.a));
     }
 
     if kind == 3.0 {

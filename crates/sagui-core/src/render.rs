@@ -1,4 +1,5 @@
 use crate::color::{Brush, Color, StrokeStyle};
+mod emoji_presentation;
 mod icon;
 #[cfg(feature = "swash-text")]
 pub mod text_service;
@@ -6,6 +7,7 @@ mod vector;
 use crate::geometry::{Point, Rect, RoundedRect, Size};
 use crate::style::{FontFamily, FontSpec, FontWeight, Theme};
 use crate::tree::Widget;
+pub use emoji_presentation::{emoji_sequence, is_emoji_presentation};
 pub use icon::Icon;
 use std::sync::Arc;
 
@@ -775,6 +777,9 @@ impl<'a> PaintCx<'a> {
         self.move_children = Some(move_and_fade_child);
     }
 
+    /// Says that some children are to be drawn away from where they were laid out,
+    /// so that [`Widget::child_paint_offset`](crate::tree::Widget)
+    /// is asked for each of them. Holds until the widget is painted again.
     pub fn move_children(&mut self) {
         // Handed over as a function, so that a program without such a widget
         // does not carry the code that moves drawing commands.
@@ -803,6 +808,7 @@ impl<'a> PaintCx<'a> {
         elapsed.as_secs_f64() / duration.as_secs_f64()
     }
 
+    /// A context which draws into `list` with `theme`, at `dpi_scale` physical pixels per DIP.
     pub fn with_theme(list: &'a mut RenderList, dpi_scale: f64, theme: &'a Theme) -> Self {
         Self {
             list,
@@ -831,6 +837,7 @@ impl<'a> PaintCx<'a> {
         self.diagnostics
     }
 
+    /// The theme of the widget being painted.
     #[inline]
     pub fn theme(&self) -> &'a Theme {
         self.theme
