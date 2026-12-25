@@ -1,7 +1,7 @@
 //! The steps that do not fit are in a menu, as they are in the trail.
 #![cfg(feature = "headless")]
 use sagui::widgets::{breadcrumbs, crumb};
-use sagui::{core::accesskit::Role, headless::TestApp, prelude::*};
+use sagui::{core::accesskit::Role, headless::TestApp};
 use std::{cell::Cell, rc::Rc};
 
 #[test]

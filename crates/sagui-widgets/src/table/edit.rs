@@ -255,10 +255,11 @@ impl Plugin for Editing {
             .active
             .as_ref()
             .is_some_and(|a| Some(a.token) == token && a.column == column);
-        if !same && self.commit_and_read(table) {
-            if let Some(row) = token.and_then(|token| table.model.row_of(token)) {
-                self.open(table, cx, row, column);
-            }
+        if !same
+            && self.commit_and_read(table)
+            && let Some(row) = token.and_then(|token| table.model.row_of(token))
+        {
+            self.open(table, cx, row, column);
         }
         true
     }
