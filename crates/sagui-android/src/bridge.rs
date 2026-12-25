@@ -247,6 +247,7 @@ extern "system" fn Java_dev_sagui_android_Sagui_start<'a>(
     dark: jboolean,
     reduced_motion: jboolean,
     text_scale: jfloat,
+    hold: jint,
 ) -> jint {
     enter(env, |env| {
         if JAVA.get().is_none() {
@@ -258,6 +259,7 @@ extern "system" fn Java_dev_sagui_android_Sagui_start<'a>(
         }
         with(|host| {
             host.set_look(dark, text_scale);
+            host.set_hold_time(hold);
             host.attach();
         });
         #[cfg(feature = "a11y")]
@@ -349,9 +351,13 @@ extern "system" fn Java_dev_sagui_android_Sagui_setLook<'a>(
     _: JClass<'a>,
     dark: jboolean,
     text_scale: jfloat,
+    hold: jint,
 ) {
     enter(env, |_| {
-        with(|host| host.set_look(dark, text_scale));
+        with(|host| {
+            host.set_look(dark, text_scale);
+            host.set_hold_time(hold);
+        });
         Ok(())
     })
 }

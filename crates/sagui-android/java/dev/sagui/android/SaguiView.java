@@ -13,6 +13,7 @@ import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.accessibility.AccessibilityManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -62,7 +63,7 @@ public final class SaguiView extends View {
     private void attach() {
         boolean still = Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled();
         Configuration config = getResources().getConfiguration();
-        Sagui.attach(this, isDark(config), still, config.fontScale);
+        Sagui.attach(this, isDark(config), still, config.fontScale, ViewConfiguration.getLongPressTimeout());
     }
 
     /** Takes the application back from a newer view, once this one is seen again. */
@@ -89,7 +90,14 @@ public final class SaguiView extends View {
     @Override
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (focused) claim();
+        if (!focused) return;
+        claim();
+        // The time for a long press can be changed without a new configuration.
+        look(getResources().getConfiguration());
+    }
+
+    private void look(Configuration config) {
+        Sagui.setLook(isDark(config), config.fontScale, ViewConfiguration.getLongPressTimeout());
     }
 
     @Override
@@ -124,7 +132,7 @@ public final class SaguiView extends View {
         super.onConfigurationChanged(config);
         // The display's size can be changed in the system's settings.
         scale = getResources().getDisplayMetrics().density;
-        Sagui.setLook(isDark(config), config.fontScale);
+        look(config);
         invalidate();
         sync();
     }

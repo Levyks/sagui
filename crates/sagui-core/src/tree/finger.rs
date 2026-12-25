@@ -138,6 +138,8 @@ pub(super) struct Finger {
     by_finger: bool,
     pub(super) fling: bool,
     pub(super) pan_start: bool,
+    /// How long a finger rests for a long press, where the system says so.
+    pub(super) hold: Option<Duration>,
     pub(super) pan_owner: Option<(NodeId, &'static CapturedPan)>,
     pub(super) haptic: Option<Haptic>,
     /// The widget that stopped the last bubbling event.
@@ -171,6 +173,7 @@ impl Finger {
     pub(super) fn share(&self, other: &mut Finger) {
         other.touch = self.touch;
         other.stretches = self.stretches;
+        other.hold = self.hold;
     }
 }
 
@@ -271,6 +274,13 @@ impl UiTree {
     pub fn use_touch_screen(&mut self) {
         self.finger.touch = Some(&TOUCH);
         self.use_drag_and_drop();
+    }
+
+    /// How long the user wants a finger to rest for a long press. Half a second unless
+    /// the host knows better.
+    #[doc(hidden)]
+    pub fn set_hold_time(&mut self, time: Duration) {
+        self.finger.hold = Some(time);
     }
 
     /// Lets content be pulled past its end, for a host that draws

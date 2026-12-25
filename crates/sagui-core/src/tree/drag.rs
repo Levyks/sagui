@@ -800,7 +800,7 @@ impl UiTree {
     /// Returns when to be called again.
     fn fire_long_press(&mut self, now: Duration) -> Option<Duration> {
         let (start, deadline) = self.long_press.take()?;
-        let at = deadline.unwrap_or(now + LONG_PRESS);
+        let at = deadline.unwrap_or_else(|| now + self.finger.hold.unwrap_or(LONG_PRESS));
         if now < at {
             self.long_press = Some((start, Some(at)));
             return Some(at);
