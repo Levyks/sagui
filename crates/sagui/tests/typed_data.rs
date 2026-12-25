@@ -50,6 +50,7 @@ fn typed_sort_filter_reload_and_accessible_cells() {
             ])
             .selected(selected)
             .filter(move |row| row.qty >= minimum.get())
+            .accessible_label("Stock")
     });
     let identity = ui.row("Bell").resolve().id;
     ui.row("Bell").cell("20 units").click();
@@ -255,6 +256,7 @@ fn custom_rows_remain_actionable_after_reorder_and_scroll() {
                 ]
             })
             .selected(selected)
+            .accessible_label("Stock")
     });
     ui.button("Choose Bell").click();
     assert_eq!(clicked.get(), 101);

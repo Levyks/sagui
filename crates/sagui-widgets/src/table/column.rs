@@ -8,8 +8,10 @@ use crate::rich_text::{Cutter, TextTrimming};
 use sagui_core::localization::{DateOrder, Localization};
 use sagui_core::style::FontSpec;
 use sagui_core::{
+    geometry::{BoxConstraints, Size},
+    id::NodeId,
     style::Alignment,
-    tree::{AnyView, Side, View, ViewExt},
+    tree::{AnyView, Side, Squeeze, TreeLayoutCx, View, ViewExt},
 };
 use std::{cmp::Ordering, rc::Rc};
 
@@ -61,6 +63,10 @@ pub(crate) struct Spec {
     pub font: FontSpec,
     /// Set by [`Column::trimming`].
     pub cut: Option<(TextTrimming, Cutter)>,
+    /// Set for a view column, so that the rows of its view keep to the cell.
+    pub squeeze: Option<Squeeze>,
+    /// Set by [`Column::hide_below`].
+    pub hide_below: Option<f64>,
 }
 
 pub(crate) enum Value<T: 'static> {
@@ -208,6 +214,8 @@ pub struct Column<T: 'static> {
     pub(crate) data: Data<T>,
     /// Set with the editor, so that tables without one do not link editing.
     pub(crate) editing: Option<fn() -> Box<dyn super::Plugin>>,
+    /// Set by [`Column::hide_below`], in the same way.
+    pub(crate) hiding: Option<fn() -> Box<dyn super::Plugin>>,
 }
 
 impl<T: 'static> std::fmt::Debug for Column<T> {
@@ -238,6 +246,8 @@ impl<T: 'static> Column<T> {
                 wrap: false,
                 font: FontSpec::default(),
                 cut: None,
+                squeeze: None,
+                hide_below: None,
             },
             data: Data {
                 value,
@@ -246,6 +256,7 @@ impl<T: 'static> Column<T> {
                 editor: None,
             },
             editing: None,
+            hiding: None,
         }
     }
 
@@ -338,7 +349,9 @@ impl<T: 'static> Column<T> {
         self
     }
 
-    /// A view in each cell. The builder runs once when the cell comes into view
+    /// A view in each cell. A row in it that is wider than the cell narrows its
+    /// widest views, so texts are cut. With [`wrap`](Self::wrap), the table's row
+    /// grows with the view. The builder runs once when the cell comes into view
     /// and gets a [`Row`] handle: read the item inside reactive closures, and a
     /// change to it updates the view in place, so an input keeps its focus and
     /// caret. Items are not compared, so there is no form that rebuilds only
@@ -351,11 +364,13 @@ impl<T: 'static> Column<T> {
         title: impl IntoTextSource,
         build: impl Fn(Row<T>) -> V + 'static,
     ) -> Self {
-        Self::new(
+        let mut column = Self::new(
             title,
             Value::View(Rc::new(move |row| build(row).boxed()), None),
             Alignment::Start,
-        )
+        );
+        column.spec.squeeze = Some(squeeze);
+        column
     }
 
     /// Check boxes that select rows, with a header box for all of them. Pinned
@@ -421,6 +436,22 @@ impl<T: 'static> Column<T> {
     /// by nature, such as a text field. `Stretch` gives any view the whole cell.
     pub fn align(mut self, align: Alignment) -> Self {
         self.spec.align = align;
+        self
+    }
+
+    /// Leaves the column out while the table is narrower than `width`. A column
+    /// left out has no place in the header, the keyboard's way, copies or the
+    /// column menu; a sort by it stays. At least one column of data always
+    /// shows: the one with the smallest width.
+    ///
+    /// ```
+    /// use sagui_widgets::Column;
+    ///
+    /// let size: Column<u64> = Column::number("Size", |n| *n as f64).hide_below(520);
+    /// ```
+    pub fn hide_below(mut self, width: impl Into<f64>) -> Self {
+        self.spec.hide_below = Some(width.into());
+        self.hiding = Some(super::narrow::plugin);
         self
     }
 
@@ -535,6 +566,37 @@ impl<T: 'static> Column<T> {
         self.data.editor = Some(Rc::new(editor));
         self.editing = Some(Editing::plugin);
         self
+    }
+}
+
+/// Takes width from the widest views first, so that the small ones, such as an
+/// icon or a badge, stay whole.
+fn squeeze(
+    cx: &mut TreeLayoutCx<'_>,
+    children: &[NodeId],
+    sizes: &mut [Size],
+    room: f64,
+    limits: BoxConstraints,
+) {
+    let mut widths: Vec<f64> = sizes.iter().map(|s| s.width).collect();
+    widths.sort_by(f64::total_cmp);
+    // The width that no child may pass for all of them to fit.
+    let mut left = room.max(0.);
+    let mut cap = f64::INFINITY;
+    for (i, &width) in widths.iter().enumerate() {
+        let share = left / (widths.len() - i) as f64;
+        if width > share {
+            cap = share;
+            break;
+        }
+        left -= width;
+    }
+    for (&child, size) in children.iter().zip(sizes) {
+        if size.width > cap {
+            let mut limits = limits;
+            limits.max.width = cap;
+            *size = cx.measure_child(child, limits);
+        }
     }
 }
 

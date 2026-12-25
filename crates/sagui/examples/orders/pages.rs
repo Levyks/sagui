@@ -25,6 +25,7 @@ pub fn customers(state: State) -> impl View {
                 Column::text("City", |c: &Customer| &c.city),
             ])
             .on_activate(show_orders)
+            .accessible_label("Customers")
             .row_menu(move |c: &Customer| {
                 let id = c.id;
                 vec![

@@ -124,6 +124,7 @@ fn a_view_follows_its_item_and_a_removed_item_does_not_panic() {
                 })
             })
             .selected(picked)
+            .accessible_label("People")
     });
     rows.update(|p| p.reverse());
     ui.pump_frame();
@@ -520,6 +521,7 @@ fn a_virtual_grid_fills_the_width_and_reflows() {
             button(format!("Cell {}", row.with(|n| *n)))
         })
         .gap(8.)
+        .accessible_label("Cells")
     });
     let y = |ui: &mut TestApp, n: u32| ui.button(&format!("Cell {n}")).bounds().y0;
     assert_eq!(y(&mut ui, 0), y(&mut ui, 3));
@@ -535,8 +537,12 @@ fn a_virtual_grid_fills_the_width_and_reflows() {
 fn accessibility_actions_select_a_row() {
     let rows = people(3);
     let selected = signal(None::<u32>);
-    let mut ui =
-        TestApp::builder().mount(|| list(rows, |p| p.id).label(|p| &p.name).selected(selected));
+    let mut ui = TestApp::builder().mount(|| {
+        list(rows, |p| p.id)
+            .label(|p| &p.name)
+            .selected(selected)
+            .accessible_label("People")
+    });
     ui.by_role(Role::ListBoxOption)
         .name("Person 2")
         .perform(Action::Click);
@@ -716,6 +722,7 @@ mod folding {
                 .collapsible_groups()
                 .filter(move |p| !hide.get() || p.id % 2 == 0)
                 .selected(selected)
+                .accessible_label("Teams")
         })
     }
 

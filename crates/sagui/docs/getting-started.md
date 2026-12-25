@@ -84,7 +84,7 @@ The root builder runs once per mount. The count and history handles are copyable
 
 ## Size the layout
 
-- `col![]` and `row![]` accept mixed view types. Rust also has a built-in `column!` macro. Use `sagui::column![]` if you prefer the longer spelling.
+- `col![]` and `row![]` accept mixed view types. Write `col!`, not `column!`: `column!` is a macro of Rust itself and gives a column number of the source code.
 - `.padding(20)` is the same on all sides. `Insets::uniform_xy(16., 8.)` takes one value for left and right and one for top and bottom, and `Insets::new(left, top, right, bottom)` takes all four.
 - The available height limits the history. Its `.flex(1)` requests the remaining space after the title, buttons, padding and gaps. `scroll` defaults to vertical scrolling, so `text(long_description).wrap()` gets a finite width.
 - Controls choose preferred widths. Override an individual control with `.fill_width()`, `.hug_width()` or `.width(180)`. Use `.stretch()` to fill the entire stack's cross axis.

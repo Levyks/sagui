@@ -173,6 +173,25 @@ impl TestHarness {
         );
         self.by_text(text).expect_visible();
     }
+    /// Which one of several alike `node` is: its kind, its place, the name
+    /// read before it and the first one inside it.
+    fn whereabouts(&self, node: &SemanticNode) -> String {
+        let all = self.semantics();
+        let at = all.iter().position(|n| n.id == node.id).unwrap_or(0);
+        let named = |n: &&SemanticNode| !n.name().trim().is_empty();
+        let before = all[..at].iter().rev().find(named).map(|n| n.name());
+        let inside = all[at + 1..]
+            .iter()
+            .find(|n| n.owner != node.owner && named(n))
+            .map(|n| n.name());
+        format!(
+            "{:?} at {:?}, after {:?}, with {:?} next",
+            node.node.role(),
+            node.bounds,
+            before.unwrap_or_default(),
+            inside.unwrap_or_default(),
+        )
+    }
     #[track_caller]
     pub fn assert_accessible(&self) {
         let mut ids = std::collections::HashSet::from([WINDOW_ROOT_ID]);
@@ -200,6 +219,19 @@ impl TestHarness {
                 assert!(
                     !n.name().trim().is_empty(),
                     "unnamed control\n{}",
+                    self.dump()
+                );
+            }
+            // A list in a dropdown takes no focus: its field names it.
+            if matches!(
+                n.node.role(),
+                Role::Grid | Role::Table | Role::Tree | Role::ListBox | Role::List
+            ) && n.node.supports_action(Action::Focus)
+            {
+                assert!(
+                    !n.name().trim().is_empty(),
+                    "unnamed table, list or tree: {}\n{}",
+                    self.whereabouts(&n),
                     self.dump()
                 );
             }

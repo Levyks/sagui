@@ -168,12 +168,21 @@ where
             Message::FileDocuments,
             Message::FileDownloads,
         ];
+        let locale = sagui_core::host::localization();
+        let places_name = move || {
+            let name = locale.and_then(|locale| {
+                locale.with(|l| Some(l.as_ref()?.message(Message::FilePlaces).to_owned()))
+            });
+            name.unwrap_or_default()
+        };
         let places = list(RwSignal::new(vec![0usize, 1, 2, 3]), |&place| place)
             .item(|row| localized_label(PLACES[row.with(|&place| place)]))
-            .selected(RwSignal::new(Some(0)));
+            .selected(RwSignal::new(Some(0)))
+            .accessible_label(places_name);
         let files = list(Memo::new(move || entries.get()), String::clone)
             .label(|name| name)
-            .selected(by_name(entries, selected.clone()));
+            .selected(by_name(entries, selected.clone()))
+            .accessible_label(title.clone());
 
         // Inside a dialog the dialog is the surface and takes the title's name.
         let in_dialog = crate::dialog::name_dialog(&title);

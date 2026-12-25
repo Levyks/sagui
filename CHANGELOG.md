@@ -42,6 +42,9 @@ A new look, new data controls, Android and an inspector, with breaking changes. 
 - For widgets of your own: `Transition` moves a value over time, `drop_edge` and `paint_drop_mark` show where a drop lands, and `Cx::request_paint_in` redraws a part.
 - The package has the README and the guides, and docs.rs shows them as `sagui::guide`. A documentation site with a live example of every control replaces the component catalog.
 - `info_bar`, `details`, `status_dot`, `metric_card` and `master_detail`.
+- `metric_card` takes `.line_tone(..)` and `.chart_beside(..)`, `toggle_button` an `.icon(..)`, table columns `.hide_below(..)` and lists `.activate_on_click()`.
+- `uniform_grid` has `.min_column_width(..)`: as many equal columns as fit, below each other in a narrow window.
+- `interval`, chart legends, `LocaleFormats::integer` and `number`, `sagui_i18n::grouped`, and lists that take a `Vec` or an array.
 - `table`: `.activate_on_click()` opens a row with one click, `.max_rows(n)` makes it as tall as its rows, `.frameless()` fits it in a card, `.row_tone(..)` tints rows, and `.header_style(..)` and `.cell_padding(..)` restyle one table.
 - Lists and tables keep what is on screen in place when rows arrive or are removed. `.follow_end(true)` follows new rows, `ScrollHandle::at_end()` and `unseen()` tell where the user is, and `list` has `.max_rows(n)` and `.frameless()` too.
 - Text can be shortened in the middle (`TextTrimming::MiddleEllipsis`), in labels, text blocks and table text columns. `.tooltip_when_cut()` shows the whole text only when it is cut, and `text_block(..).line_height(..)` sets the line height of one block.
@@ -103,6 +106,8 @@ A new look, new data controls, Android and an inspector, with breaking changes. 
 
 **Rendering and text**
 
+- Text of the software and wgpu renderers in fonts with a line gap, such as Consolas, sat higher than in GDI and Direct2D.
+- In a row with `align_controls`, text of another font stands on the same line as the text beside it.
 - The new default feature `native` picks the renderers: Direct2D with GDI behind it on Windows, Canvas 2D in the browser, software elsewhere. A default Windows or browser build no longer compiles the software renderer.
 - When a renderer fails for good, the application moves to the next one and keeps its state. `App::on_backend` and `Cx::backend_name` tell which is in use. `d2d-offscreen` draws with Direct2D without a window.
 - The software and wgpu renderers draw Chinese, Japanese, Korean, Thai, symbols and emoji with system fonts. They showed empty boxes before. Arabic and Hebrew still need GDI, Direct2D or the browser.
@@ -119,6 +124,7 @@ A new look, new data controls, Android and an inspector, with breaking changes. 
 
 **Look and behaviour**
 
+- Views in table cells shrink to the cell, and `wrap_panel` no longer wraps a line because of a rounding error.
 - `Theme::sagui()` is the default and `Theme::windows()` the Windows look, each light and dark, with accent, corner and density options. `App::theme_mode` switches while the app runs.
 - Every control takes its colours, corners, sizes and text from the theme, with tokens of their own for sliders, switches, progress bars, badges, toasts, tooltips, tabs, scroll bars, table headers, the bars of a phone and sheets.
 - `.style(..)` changes one check box, radio button, switch, slider, progress bar, badge or text field, and `.strip_style(..)` a tab strip.
@@ -147,6 +153,7 @@ A new look, new data controls, Android and an inspector, with breaking changes. 
 
 **Tests**
 
+- `assert_accessible` reports tables, lists and trees without a name.
 - `ui.select(..)` drives a select, and `ui.radio(..)` radio groups and `segmented`. A locator has the role shortcuts, such as `ui.row(..).checkbox(..)`, with `right_click` and `expect_error`, and `ui.cell(..).scroll_into_view()` reaches a row that is not on screen.
 - `expect_text` fails when text is only painted. Reduced motion is on by default.
 

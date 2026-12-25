@@ -92,7 +92,7 @@ Then comes the user's next language. Traditional and Simplified Chinese count as
 
 A parameter takes a text, a number, or a signal, memo or closure of one, and the text on screen follows it. Parameters come in the order the default language first uses them. A translation may use them in another order.
 
-Decimal numbers get the decimal separator of the language. Nothing groups thousands or limits decimals. To choose, pass a text you formatted yourself.
+Decimal numbers get the decimal separator of the language. Wrap a number, a signal or a closure in `sagui_i18n::grouped` to write its thousands apart, as in `t.cart.items(grouped(count))`. Nothing limits decimals. To choose, pass a text you formatted yourself.
 
 ## Plurals
 

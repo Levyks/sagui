@@ -8,6 +8,8 @@ For a window that asks a question, see [popups](popups.md). For rows, see
 
 ## Labels and text
 
+`button` and `toggle_button` take `.icon(..)`, drawn before the label.
+
 ```rust
 fn topic(name: RwSignal<String>, notes: RwSignal<String>) -> impl View {
     col![
@@ -167,7 +169,8 @@ metric_card("Devices online", move || online.get().to_string())
 A name, a large value and lines under it, all of which can be closures. The
 value and the lines are one line each, cut short when the card is too narrow.
 The card fills the width it is given. `chart` puts a view of your own at its
-foot. With `on_click` the whole card is a button.
+foot. `chart_beside` puts it at the end side of the value, and at the foot where the
+card is too narrow. `line_tone(BadgeTone::Warning)` colours the line below the value. With `on_click` the whole card is a button.
 
 ## Tool bar
 

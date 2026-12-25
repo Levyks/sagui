@@ -160,6 +160,8 @@ pub enum Message {
     MoveToNextTabs,
     /// Moves a tab to the previous connected strip of tabs.
     MoveToPreviousTabs,
+    /// Names the list of places, such as Home, in a file dialog.
+    FilePlaces,
     /// Makes a table column wider; an action for screen readers.
     WidenColumn,
     /// Makes a table column narrower.
@@ -193,7 +195,7 @@ pub enum Message {
 
 impl Message {
     /// Every message, for a locale pack or a test that has to cover them all.
-    pub const ALL: [Self; 97] = [
+    pub const ALL: [Self; 98] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -277,6 +279,7 @@ impl Message {
         Self::MoveRight,
         Self::MoveToNextTabs,
         Self::MoveToPreviousTabs,
+        Self::FilePlaces,
         Self::WidenColumn,
         Self::NarrowColumn,
         Self::PageFailed,
@@ -380,6 +383,7 @@ impl Message {
             Self::MoveRight => Some("Move right"),
             Self::MoveToNextTabs => Some("Move to the next tab group"),
             Self::MoveToPreviousTabs => Some("Move to the previous tab group"),
+            Self::FilePlaces => Some("Places"),
             Self::WidenColumn => Some("Wider"),
             Self::NarrowColumn => Some("Narrower"),
             _ => None,
@@ -590,6 +594,61 @@ impl LocaleFormats {
             );
         }
         formatted
+    }
+
+    /// A whole number for people, with its thousands apart as the language
+    /// writes them. Every bundled language groups by three digits.
+    ///
+    /// ```
+    /// use sagui_core::localization::LocaleFormats;
+    ///
+    /// assert_eq!(LocaleFormats::default().integer(-1234567), "-1,234,567");
+    /// ```
+    pub fn integer(&self, value: i64) -> String {
+        self.group(&value.to_string())
+    }
+
+    /// A number for people: `decimals` digits after the separator of the
+    /// language, and the thousands apart. A value that is not finite is written
+    /// as Rust writes it.
+    ///
+    /// ```
+    /// use sagui_core::localization::LocaleFormats;
+    ///
+    /// assert_eq!(LocaleFormats::default().number(12345.678, 2), "12,345.68");
+    /// ```
+    pub fn number(&self, value: f64, decimals: usize) -> String {
+        let written = format!("{value:.decimals$}");
+        if !value.is_finite() {
+            return written;
+        }
+        self.group(&written)
+    }
+
+    /// `written` as Rust writes a number, with the marks of the language.
+    fn group(&self, written: &str) -> String {
+        // What rounds to nothing has no sign.
+        let zero = written.bytes().all(|b| matches!(b, b'-' | b'0' | b'.'));
+        let (sign, digits) = match written.strip_prefix('-') {
+            Some(digits) => (if zero { "" } else { "-" }, digits),
+            None => ("", written),
+        };
+        let (whole, part) = match digits.split_once('.') {
+            Some((whole, part)) => (whole, Some(part)),
+            None => (digits, None),
+        };
+        let mut out = String::from(sign);
+        for (i, digit) in whole.chars().enumerate() {
+            if i > 0 && (whole.len() - i).is_multiple_of(3) {
+                out.push(self.group_separator());
+            }
+            out.push(digit);
+        }
+        if let Some(part) = part {
+            out.push(self.decimal_separator);
+            out.push_str(part);
+        }
+        out
     }
 }
 
@@ -879,6 +938,7 @@ pub mod packs {
                 (FilePath, "Caminho..."),
                 (FileCancel, "Cancelar"),
                 (FileOpen, "Abrir"),
+                (FilePlaces, "Locais"),
                 (NoItems, "Nenhum item"),
                 (Loading, "Carregando…"),
                 (LoadFailed, "Não foi possível carregar"),
@@ -1038,6 +1098,7 @@ pub mod packs {
                 (FilePath, "Ruta..."),
                 (FileCancel, "Cancelar"),
                 (FileOpen, "Abrir"),
+                (FilePlaces, "Lugares"),
                 (NoItems, "No hay elementos"),
                 (Loading, "Cargando…"),
                 (LoadFailed, "No se pudo cargar"),
@@ -1179,6 +1240,7 @@ pub mod packs {
                 (FilePath, "路径..."),
                 (FileCancel, "取消"),
                 (FileOpen, "打开"),
+                (FilePlaces, "位置"),
                 (NoItems, "没有项目"),
                 (Loading, "正在加载…"),
                 (LoadFailed, "加载失败"),
@@ -1345,6 +1407,7 @@ pub mod packs {
                 (FilePath, "Pfad..."),
                 (FileCancel, "Abbrechen"),
                 (FileOpen, "Öffnen"),
+                (FilePlaces, "Orte"),
                 (NoItems, "Keine Elemente"),
                 (Loading, "Wird geladen…"),
                 (LoadFailed, "Laden fehlgeschlagen"),
@@ -1508,6 +1571,7 @@ pub mod packs {
                 (FilePath, "Chemin d’accès..."),
                 (FileCancel, "Annuler"),
                 (FileOpen, "Ouvrir"),
+                (FilePlaces, "Emplacements"),
                 (NoItems, "Aucun élément"),
                 (Loading, "Chargement…"),
                 (LoadFailed, "Échec du chargement"),
@@ -1652,6 +1716,7 @@ pub mod packs {
                 (FilePath, "パス..."),
                 (FileCancel, "キャンセル"),
                 (FileOpen, "開く"),
+                (FilePlaces, "場所"),
                 (NoItems, "項目がありません"),
                 (Loading, "読み込み中…"),
                 (LoadFailed, "読み込めませんでした"),

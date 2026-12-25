@@ -185,6 +185,7 @@ fn permissions(pt: bool) -> impl View {
             .checked(checks)
             .expanded(expanded)
             .selected(selection)
+            .accessible_label("Permissions")
             .lazy(
                 |d| d.lazy,
                 move |_, request| {

@@ -8,6 +8,10 @@ use sagui_core::render::PaintCx;
 use sagui_core::style::Alignment;
 use sagui_core::tree::{NodeFlags, TreeLayoutCx, UiTree, View, ViewTuple, Widget};
 
+/// A panel placed at the width it measured gets it back through sums of its
+/// position, which may come out a hair narrower: that must not wrap a line.
+const SLACK: f64 = 0.01;
+
 pub struct WrapPanel<C> {
     modifiers: sagui_core::tree::Modifiers,
     h_spacing: ReactiveProp<f64>,
@@ -181,7 +185,7 @@ impl Widget for WrapPanelWidget {
                 size.width
             };
 
-            if items_on_line > 0 && line_w + needed > max_w {
+            if items_on_line > 0 && line_w + needed > max_w + SLACK {
                 total_w = total_w.max(line_w);
                 total_h += line_h + self.v_spacing;
                 line_w = size.width;
@@ -223,7 +227,8 @@ impl Widget for WrapPanelWidget {
             let mut end = start + 1;
             let mut width = size(start).width;
             let mut line_h = size(start).height;
-            while end < children.len() && width + self.h_spacing + size(end).width <= max_w {
+            while end < children.len() && width + self.h_spacing + size(end).width <= max_w + SLACK
+            {
                 width += self.h_spacing + size(end).width;
                 line_h = line_h.max(size(end).height);
                 end += 1;
@@ -270,7 +275,7 @@ impl WrapPanelWidget {
         let mut end = first + 1;
         while let Some(size) = self.child_sizes.get(end) {
             width += self.h_spacing + size.width;
-            if width > max_w {
+            if width > max_w + SLACK {
                 break;
             }
             end += 1;

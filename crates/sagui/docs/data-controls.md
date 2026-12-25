@@ -95,9 +95,9 @@ fn orders(rows: Signal<Vec<Order>>, open: Signal<Option<u64>>) -> impl View {
 }
 ```
 
-**Columns.** `text` borrows from the item, `computed` takes a `String`, `number` aligns to the end, sorts by value and groups thousands the way the language does (use `.format` for years and ids), `date` takes a `SimpleDate` or `Option<SimpleDate>`, writes it in the short form of the language and sorts by the calendar (`.format_date` writes it your way), `view` builds any view and `check` is the selection box. A view cell has nothing to sort, copy or find by text until you give it `.sort_key`, `.sort_by` or `.as_text`. Titles can be signals. Give a column an `.id` when its title can change, because saved widths, order and sort use it.
+**Columns.** `text` borrows from the item, `computed` takes a `String`, `number` aligns to the end, sorts by value and groups thousands the way the language does (use `.format` for years and ids), `date` takes a `SimpleDate` or `Option<SimpleDate>`, writes it in the short form of the language and sorts by the calendar (`.format_date` writes it your way), `view` builds any view and `check` is the selection box. A view cell has nothing to sort, copy or find by text until you give it `.sort_key`, `.sort_by` or `.as_text`. A view in a cell is as narrow as the cell: its texts are cut with an ellipsis or, with `.wrap()` on the column, wrap and make the row taller. Titles can be signals. Give a column an `.id` when its title can change, because saved widths, order and sort use it.
 
-**Sizes.** Columns share the width (`.flex`), or take `.width`, or `.auto_width()` from the header and the rows on screen, within `.min_width` and `.max_width`. When they do not fit, the table scrolls sideways; `.pin(Side::Left)` and `.pin(Side::Right)` keep a column in place. Drag a divider to resize and double click it to fit the content.
+**Sizes.** Columns share the width (`.flex`), or take `.width`, or `.auto_width()` from the header and the rows on screen, within `.min_width` and `.max_width`. When they do not fit, the table scrolls sideways; `.pin(Side::Left)` and `.pin(Side::Right)` keep a column in place. Drag a divider to resize and double click it to fit the content. `.hide_below(width)` leaves a column out while the table is narrower than that. Such a column is also out of the keyboard order, of what is copied and of the column menu, but a sort by it stays, and one column always shows.
 
 **Cells.** A `view` cell is built once and stays while its row does, so an input in it keeps the focus and the caret while data changes. It gets a `Row<T>`: read through `row.with(..)` inside a closure and the text follows the item. Cells scrolled out of view are dropped, so keep drafts in your model.
 
@@ -337,7 +337,7 @@ fn editable_names(names: Signal<Vec<(u64, String)>>, editing: Signal<Option<u64>
 
 ## Lists
 
-A list shows one column. Rows are a line of text from `.label` or `.format_label`, or a view of their own from `.item`. An `.item` view gets a `Row<T>`, a handle that reads the current item, so editing an item updates its row without building it again.
+A list shows one column. Lists, tables, trees and selects take a signal, a `remote` source, or a plain `Vec` or array that does not change. Rows are a line of text from `.label` or `.format_label`, or a view of their own from `.item`. An `.item` view gets a `Row<T>`, a handle that reads the current item, so editing an item updates its row without building it again.
 
 ```rust
 use sagui::prelude::*;
@@ -372,7 +372,7 @@ fn devices(rows: Signal<Vec<Device>>, picked: Signal<Vec<u64>>) -> impl View {
 
 - Keep `.label` next to `.item`: it is the row's accessible name and what typing searches.
 - `.selected` takes one key. `.selected_many` takes a `Vec` in the order chosen.
-- Up, Down, Page Up, Page Down, Home and End move the selection. Shift extends it, Ctrl moves without choosing, Space toggles, Ctrl+A selects all. Enter or a double click calls `.on_activate`. The menu key or Shift+F10 opens `.row_menu`.
+- Up, Down, Page Up, Page Down, Home and End move the selection. Shift extends it, Ctrl moves without choosing, Space toggles, Ctrl+A selects all. Enter or a double click calls `.on_activate`. `.activate_on_click()` calls it on one click or tap, as in a table. The menu key or Shift+F10 opens `.row_menu`.
 - Rows take the theme's row height, or the height of their view. `.row_height` sets it per item and is called for every item when the data changes.
 - `.group_by` headings stay at the top while their group scrolls.
 - `.group_by(..)` adds sticky headings. `.collapsible_groups()` lets them close their group: click a heading, or reach it with Up and Down and use Left, Right, Enter or Space. All start open, the list keeps which are closed by group name, and rows selected inside stay selected. A `.filter(..)` leaves closed groups closed.

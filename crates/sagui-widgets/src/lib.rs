@@ -310,6 +310,7 @@ pub mod button;
 pub mod calendar;
 pub mod canvas;
 pub mod checkbox;
+mod click_open;
 mod clicks;
 mod collapse;
 pub mod colorpicker;

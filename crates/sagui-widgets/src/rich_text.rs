@@ -151,6 +151,8 @@ pub struct TextBlock {
     /// Set by [`selectable`](TextBlock::selectable), so that an application which
     /// copies no text block links none of that.
     selectable: Option<(ReactiveProp<bool>, MountSelectable)>,
+    /// Set with a family of its own.
+    level: Option<crate::label::Level>,
 }
 
 type MountSelectable = fn(&mut UiTree, TextBlockWidget, ReactiveProp<bool>) -> NodeId;
@@ -175,6 +177,7 @@ pub fn text_block(text: impl IntoTextSource) -> TextBlock {
         breaker: None,
         trimming: ReactiveProp::Static(TextTrimming::None),
         cutter: None,
+        level: None,
         tip: None,
         line_height: None,
         alignment: ReactiveProp::Static(TextAlignment::Left),
@@ -238,6 +241,7 @@ impl TextBlock {
 
     pub fn family(mut self, family: impl IntoReactive<FontFamily>) -> Self {
         self.font_family = family.into_reactive();
+        self.level = Some(crate::label::level);
         self
     }
 
@@ -501,6 +505,8 @@ struct TextBlockWidget {
     line_height: f64,
     /// The height the text engine gives one line of glyphs.
     glyph_height: f64,
+    /// Zero, except for a block of another face.
+    drop: f64,
     source: TextBlock,
     raw_text: String,
     display_text: String,
@@ -545,6 +551,7 @@ impl View for TextBlock {
                 padding: Insets::ZERO,
                 line_height: 0.0,
                 glyph_height: 0.0,
+                drop: 0.0,
                 source: self,
                 raw_text: String::new(),
                 display_text: String::new(),
@@ -657,6 +664,9 @@ impl Widget for TextBlockWidget {
         self.glyph_height = cx
             .measure_text_styled("Ag", self.font_size, &self.font)
             .height;
+        if let Some(level) = self.source.level {
+            self.drop = level(cx, self.font_size, &self.font, self.glyph_height);
+        }
         let max_width = (constraints.max.width - self.padding.x_value()).max(0.0);
         let advance = |s: &str| cx.measure_text_styled(s, self.font_size, &self.font).width;
         let measure = |s: &str| inked_width(advance(s), &self.font, self.font_size);
@@ -708,6 +718,10 @@ impl Widget for TextBlockWidget {
             || self.cached_lines.iter().any(|line| line.width > width)
             || self.cached_lines.len() as f64 * self.line_height > height;
         report(cut.then_some(self.display_text.as_str()));
+    }
+
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        (self.drop, size.height)
     }
 
     fn paint_bounds(&self, bounds: Rect) -> Rect {
@@ -804,6 +818,10 @@ impl Selectable {
 }
 
 impl Widget for Selectable {
+    fn control_box(&self, size: Size) -> (f64, f64) {
+        self.text.control_box(size)
+    }
+
     fn localization_changed(&mut self, localization: &Localization) {
         localization
             .message(Message::Copy)
