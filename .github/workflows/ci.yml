@@ -240,4 +240,17 @@ jobs:
       - name: Browser size limit
         shell: pwsh
         run: ./scripts/check-size.ps1 -Limits benchmarks/size-limits-wasm.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # The routes example of the build above, in the runner's own Chrome, headless.
+      - name: Address, history and mouse side buttons in a browser
+        run: |
+          version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"/\1/p}' Cargo.lock)
+          test -n "$version"
+          wasm-bindgen --version 2>/dev/null | grep -qF "$version" || cargo install wasm-bindgen-cli --version "$version" --locked
+          wasm-bindgen --target web --no-typescript --out-dir target/web-tools/routes target/wasm32-unknown-unknown/release/examples/web_routes.wasm
+          cp crates/sagui-wasm-demo/examples/web_routes.html target/web-tools/routes/index.html
+          npm install --prefix target/web-tools --no-save playwright-core@1
+          node scripts/routes-smoke.mjs
       - run: cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo --examples --no-default-features --features sw
