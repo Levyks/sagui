@@ -185,6 +185,8 @@ pub(super) struct Slot {
     placed: Option<NativePlacement>,
     /// The view was told to take the keyboard, or took it itself.
     focused: bool,
+    /// To be given the keyboard again, though the tree never lost it.
+    retake: bool,
 }
 
 struct NativeState {
@@ -418,12 +420,13 @@ impl NativeState {
             let visible = placement.visible;
             // A hidden view gives the keyboard up, and gets it again when shown.
             slot.focused &= visible;
+            let retake = std::mem::take(&mut slot.retake);
             let Some(view) = &mut slot.view else { continue };
             if slot.placed.as_ref() != Some(&placement) {
                 view.place(&placement);
                 slot.placed = Some(placement);
             }
-            if !slot.focused && visible && tree.focused == Some(slot.id) {
+            if (!slot.focused || retake) && visible && tree.focused == Some(slot.id) {
                 slot.focused = true;
                 let by_key = tree.nodes[slot.id].flags.contains(NodeFlags::FOCUS_VISIBLE);
                 view.take_focus(match (by_key, tree.tab_back) {
@@ -462,8 +465,10 @@ impl Natives for NativeState {
     }
 
     fn refocus(&mut self, focused: Option<NodeId>) {
+        // Still counted as having it, so that it is released if the focus moves
+        // on before the next frame.
         if let Some(slot) = focused.and_then(|id| self.slot(id)) {
-            slot.focused = false;
+            slot.retake = true;
         }
     }
 
@@ -531,6 +536,7 @@ impl View for NativeSlot {
             status,
             placed: None,
             focused: false,
+            retake: false,
         });
         id
     }
@@ -1045,6 +1051,19 @@ mod tests {
         ui.tree.refocus_native_view();
         ui.frame();
         assert_eq!(ui.focus_log(), ["Restore"]);
+    }
+
+    #[test]
+    fn a_press_elsewhere_as_the_window_comes_back_still_releases_the_view() {
+        let mut ui = Ui::new(0.0);
+        ui.events().focused();
+        ui.frame();
+        ui.focus_log();
+        // Both before the next frame, as when a click activates the window.
+        ui.tree.refocus_native_view();
+        ui.tree.set_focus(Some(ui.before));
+        ui.frame();
+        assert_eq!(ui.focus_log(), ["release"]);
     }
 
     #[test]

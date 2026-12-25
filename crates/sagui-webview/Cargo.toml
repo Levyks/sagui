@@ -54,6 +54,10 @@ winit.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 wry = { version = "0.58", default-features = false, features = ["os-webview"] }
+# The versions wry links, for a message handler of our own.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSObject", "NSString", "NSURL", "NSURLRequest"] }
+objc2-web-kit = { version = "0.3", features = ["WKFrameInfo", "WKScriptMessage", "WKScriptMessageHandler", "WKUserContentController"] }
 winit.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

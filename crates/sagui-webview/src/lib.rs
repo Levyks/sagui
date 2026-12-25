@@ -24,7 +24,9 @@
 //! is input from a stranger. Compare the whole origin (scheme, host and port), with
 //! the `/` after it: `https://example.com.evil.test/` also starts with
 //! `https://example.com`. [`on_navigate`](WebView::on_navigate) keeps the view on
-//! your own pages in the first place. Frames inside the page cannot send.
+//! your own pages in the first place. A
+//! frame from elsewhere inside the page cannot send. A frame of the page's own
+//! origin can do all the page can.
 //!
 //! # What a page cannot do
 //!
@@ -104,7 +106,8 @@
 //! - While no page has the keyboard, the application grabs its keys on its own
 //!   window, so that the pointer resting over a page does not take what is typed
 //!   beside it.
-//! - A message sent from a frame inside a page is dropped.
+//! - [`on_navigate`](WebView::on_navigate) is asked about where frames inside a
+//!   page go too, which on Windows it is not.
 //! - A script run by the first page of a second or later view may see it at
 //!   200 by 200 pixels while it loads; its size follows at once.
 //!
@@ -117,7 +120,7 @@
 //!
 //! # Tests
 //!
-//! With the `headless` feature, [`testing::install`] puts a stand-in in place of
+//! With the `headless` feature, `testing::install` puts a stand-in in place of
 //! the engine, so that a headless test can see what a view was told and play the
 //! page's part.
 
@@ -128,6 +131,8 @@ use sagui_widgets::{label, localized_button, vstack};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+#[cfg(any(test, x11, target_os = "macos"))]
+mod bridge;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod clip;
 #[cfg(x11)]
