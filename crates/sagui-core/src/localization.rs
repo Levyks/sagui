@@ -176,11 +176,16 @@ pub enum Message {
     MarkInformation,
     /// As [`MarkError`](Self::MarkError).
     MarkHighlight,
+    /// How many entries the command palette lists; `{count}` is the number.
+    PaletteResults,
+    /// The command palette's entry that lists the rest of a group; `{}` is the
+    /// group.
+    PaletteShowMore,
 }
 
 impl Message {
     /// Every message, for a locale pack or a test that has to cover them all.
-    pub const ALL: [Self; 93] = [
+    pub const ALL: [Self; 95] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -274,6 +279,8 @@ impl Message {
         Self::MarkWarning,
         Self::MarkInformation,
         Self::MarkHighlight,
+        Self::PaletteResults,
+        Self::PaletteShowMore,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -290,6 +297,8 @@ impl Message {
             Self::MarkWarning => Some("Warning"),
             Self::MarkInformation => Some("Information"),
             Self::MarkHighlight => Some("Highlight"),
+            Self::PaletteResults => Some("Results: {count}"),
+            Self::PaletteShowMore => Some("Show more in {}"),
             Self::Delete => Some("Delete"),
             Self::SelectAll => Some("Select all"),
             Self::NoItems => Some("No items"),
@@ -784,6 +793,8 @@ pub mod packs {
                 (MarkWarning, "Warning"),
                 (MarkInformation, "Information"),
                 (MarkHighlight, "Highlight"),
+                (PaletteResults, "Results: {count}"),
+                (PaletteShowMore, "Show more in {}"),
             ],
             None,
         )
@@ -937,6 +948,8 @@ pub mod packs {
                 (MarkWarning, "Aviso"),
                 (MarkInformation, "Informação"),
                 (MarkHighlight, "Destaque"),
+                (PaletteResults, "Resultados: {count}"),
+                (PaletteShowMore, "Mostrar mais em {}"),
             ],
             None,
         )
@@ -1094,6 +1107,8 @@ pub mod packs {
                 (MarkWarning, "Advertencia"),
                 (MarkInformation, "Información"),
                 (MarkHighlight, "Resaltado"),
+                (PaletteResults, "Resultados: {count}"),
+                (PaletteShowMore, "Mostrar más en {}"),
             ],
             None,
         )
@@ -1233,6 +1248,8 @@ pub mod packs {
                 (MarkWarning, "警告"),
                 (MarkInformation, "信息"),
                 (MarkHighlight, "高亮"),
+                (PaletteResults, "结果：{count}"),
+                (PaletteShowMore, "显示“{}”中的更多结果"),
             ],
             None,
         )
@@ -1403,6 +1420,8 @@ pub mod packs {
                 (MarkWarning, "Warnung"),
                 (MarkInformation, "Hinweis"),
                 (MarkHighlight, "Markierung"),
+                (PaletteResults, "Ergebnisse: {count}"),
+                (PaletteShowMore, "Mehr in {} anzeigen"),
             ],
             None,
         )
@@ -1558,6 +1577,8 @@ pub mod packs {
                 (MarkWarning, "Avertissement"),
                 (MarkInformation, "Information"),
                 (MarkHighlight, "Surlignage"),
+                (PaletteResults, "Résultats : {count}"),
+                (PaletteShowMore, "Afficher plus dans {}"),
             ],
             None,
         )
@@ -1703,6 +1724,8 @@ pub mod packs {
                 (MarkWarning, "警告"),
                 (MarkInformation, "情報"),
                 (MarkHighlight, "ハイライト"),
+                (PaletteResults, "結果：{count}"),
+                (PaletteShowMore, "{} の結果をさらに表示"),
             ],
             None,
         )

@@ -293,3 +293,240 @@ fn the_highlighted_row_lines_up_with_the_search_box_and_clears_the_scrollbar() {
         }
     }
 }
+
+/// The names of the listed entries, after typing `text`.
+fn search(ui: &mut TestApp, text: &str) -> Vec<String> {
+    ui.press_key(Key::Char('a'), Modifiers::CTRL);
+    ui.press_key(Key::Backspace, Modifiers::empty());
+    ui.type_text(text);
+    listed(ui)
+}
+
+fn enter(ui: &mut TestApp) {
+    ui.press_key(Key::Enter, Modifiers::empty());
+}
+
+fn down(ui: &mut TestApp) {
+    ui.press_key(Key::Down, Modifiers::empty());
+}
+
+/// The highlighted entry: what Enter would take.
+fn highlighted(ui: &mut TestApp) -> String {
+    ui.semantics()
+        .iter()
+        .filter(|n| n.node.role() == Role::ListBoxOption && n.current)
+        .filter_map(|n| n.node.label().map(str::to_owned))
+        .collect()
+}
+
+/// What the live region of the dialog says.
+fn said(ui: &mut TestApp) -> String {
+    ui.semantics()
+        .iter()
+        .filter(|n| n.key.as_deref() == Some("results"))
+        .filter_map(|n| n.node.label().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn the_best_matches_come_first_across_groups() {
+    let mut ui = TestApp::builder().size(600, 600).mount(|| {
+        command_palette()
+            .group(
+                "One",
+                [
+                    palette_item(action("Alpha")).description("the log"),
+                    action("Catalog").into(),
+                    action("Old log").into(),
+                ],
+            )
+            .group("Two", [action("Logs"), action("Log"), action("Dialog")])
+            .group("Logging", [action("Beta")])
+            .shortcut(CTRL_K)
+    });
+    open(&mut ui);
+    assert_eq!(
+        search(&mut ui, "LOG"),
+        [
+            "Log", "Logs", "Old log", "Catalog", "Dialog", "Alpha", "Beta"
+        ]
+    );
+    assert_eq!(highlighted(&mut ui), "Log");
+    assert_eq!(said(&mut ui), "Results: 7");
+    // Several words in any order, also shared with the second line.
+    assert_eq!(search(&mut ui, "log old"), ["Old log"]);
+    assert_eq!(search(&mut ui, "log alpha"), ["Alpha"]);
+}
+
+#[test]
+fn results_come_from_the_data_and_follow_it() {
+    let names = signal(vec!["orders", "payments"]);
+    let log = Log::default();
+    let inner = log.clone();
+    let mut ui = TestApp::builder().size(600, 600).mount(move || {
+        let log = inner.clone();
+        command_palette()
+            .actions([action("Settings")])
+            .results("Streams", move |text| {
+                names
+                    .get()
+                    .into_iter()
+                    .filter(|name| search::matches_words(name, text))
+                    .map(|name| {
+                        palette_item(command(&log, name))
+                            .description("Stream")
+                            .trailing("2.1M messages")
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .shortcut(CTRL_K)
+    });
+    open(&mut ui);
+    assert_eq!(listed(&mut ui), ["Settings", "orders", "payments"]);
+    down(&mut ui);
+    down(&mut ui);
+    assert_eq!(highlighted(&mut ui), "payments");
+    // The data changes while it is open: the highlight stays on its result.
+    names.set(vec!["audit", "orders", "payments"]);
+    ui.run_until_idle();
+    assert_eq!(listed(&mut ui), ["Settings", "audit", "orders", "payments"]);
+    assert_eq!(highlighted(&mut ui), "payments");
+    assert_eq!(said(&mut ui), "Results: 4");
+    let row = ui
+        .semantics()
+        .into_iter()
+        .find(|n| n.node.label() == Some("audit"))
+        .unwrap();
+    assert_eq!(row.node.description(), Some("Stream, 2.1M messages"));
+    enter(&mut ui);
+    assert_eq!(*log.borrow(), ["payments"]);
+    open(&mut ui);
+    assert_eq!(search(&mut ui, "ord"), ["orders"]);
+    enter(&mut ui);
+    assert_eq!(*log.borrow(), ["payments", "orders"]);
+}
+
+#[test]
+fn a_group_lists_its_limit_and_shows_the_rest_on_demand() {
+    let log = Log::default();
+    let inner = log.clone();
+    let mut ui = TestApp::builder().size(600, 600).mount(move || {
+        let group = ["a1", "a2", "a3", "a4"].map(|name| command(&inner, name));
+        command_palette()
+            .group("Letters", group)
+            .actions([action("b1"), action("b2"), action("b3")])
+            .group_limit(2)
+            .shortcut(CTRL_K)
+    });
+    open(&mut ui);
+    let more = "Show more in Letters";
+    assert_eq!(listed(&mut ui), ["a1", "a2", more, "b1", "b2", "b3"]);
+    assert_eq!(said(&mut ui), "Results: 5");
+    down(&mut ui);
+    down(&mut ui);
+    assert_eq!(highlighted(&mut ui), more);
+    enter(&mut ui);
+    assert!(is_open(&mut ui));
+    assert_eq!(listed(&mut ui), ["a1", "a2", "a3", "a4", "b1", "b2", "b3"]);
+    assert_eq!(highlighted(&mut ui), "a3");
+    enter(&mut ui);
+    assert_eq!(*log.borrow(), ["a3"]);
+    // A click shows the rest too, and leaves it open.
+    open(&mut ui);
+    ui.by_role(Role::ListBoxOption).name(more).click();
+    assert!(is_open(&mut ui));
+    assert!(listed(&mut ui).contains(&"a4".to_owned()));
+}
+
+type Asked = Rc<RefCell<Vec<(Query, Reply<&'static str>)>>>;
+
+fn searching(log: &Log, asked: &Asked) -> TestApp {
+    let (log, asked) = (log.clone(), asked.clone());
+    TestApp::builder().size(600, 600).mount(move || {
+        let (log, asked) = (log.clone(), asked.clone());
+        let source = remote(move |query, reply| asked.borrow_mut().push((query, reply)));
+        command_palette()
+            .actions([command(&log, "Open order list")])
+            .remote_results("Orders", source, move |name: &&'static str| {
+                command(&log, name)
+            })
+            .shortcut(CTRL_K)
+    })
+}
+
+fn answer(ui: &mut TestApp, asked: &Asked, items: &[&'static str]) {
+    let (_, reply) = asked.borrow_mut().pop().expect("a request");
+    reply.page(items.to_vec(), false);
+    ui.run_until_idle();
+}
+
+fn pause(ui: &mut TestApp) {
+    ui.advance_time(std::time::Duration::from_millis(300));
+}
+
+#[test]
+fn slow_results_say_they_are_loading_and_enter_takes_nothing_unseen() {
+    let (log, asked) = (Log::default(), Asked::default());
+    let mut ui = searching(&log, &asked);
+    open(&mut ui);
+    assert_eq!(said(&mut ui), "Loading…");
+    answer(&mut ui, &asked, &["order 1", "order 2"]);
+    assert_eq!(said(&mut ui), "Results: 3");
+    assert_eq!(listed(&mut ui), ["Open order list", "order 1", "order 2"]);
+
+    // The old results stay, but are not for this text.
+    ui.type_text("order");
+    assert_eq!(said(&mut ui), "Loading…");
+    assert_eq!(highlighted(&mut ui), "order 1");
+    enter(&mut ui);
+    assert!(is_open(&mut ui));
+    assert!(log.borrow().is_empty());
+
+    // The user has not moved: the best match takes the highlight.
+    pause(&mut ui);
+    assert_eq!(asked.borrow().last().unwrap().0.text, "order");
+    answer(&mut ui, &asked, &["order 9", "order"]);
+    assert_eq!(highlighted(&mut ui), "order");
+    enter(&mut ui);
+    assert_eq!(*log.borrow(), ["order"]);
+}
+
+#[test]
+fn the_highlight_stays_where_the_user_put_it_when_results_arrive() {
+    let (log, asked) = (Log::default(), Asked::default());
+    let mut ui = searching(&log, &asked);
+    open(&mut ui);
+    answer(&mut ui, &asked, &[]);
+    ui.type_text("order");
+    pause(&mut ui);
+    assert_eq!(listed(&mut ui), ["Open order list"]);
+    // A command of the application can run while the search is on its way.
+    assert_eq!(highlighted(&mut ui), "Open order list");
+    answer(&mut ui, &asked, &["order 1", "order 2"]);
+    assert_eq!(highlighted(&mut ui), "order 1");
+    down(&mut ui);
+    assert_eq!(highlighted(&mut ui), "order 2");
+    // The same text asked again, with a better match before it.
+    ui.type_text("x");
+    ui.press_key(Key::Backspace, Modifiers::empty());
+    ui.run_until_idle();
+    assert_eq!(highlighted(&mut ui), "order 1");
+}
+
+#[test]
+fn a_search_that_fails_can_be_tried_again() {
+    let (log, asked) = (Log::default(), Asked::default());
+    let mut ui = searching(&log, &asked);
+    open(&mut ui);
+    let (_, reply) = asked.borrow_mut().pop().unwrap();
+    reply.fail("No connection");
+    ui.run_until_idle();
+    assert_eq!(said(&mut ui), "No connection");
+    ui.by_role(Role::Button).name("Retry").click();
+    answer(&mut ui, &asked, &["order 1"]);
+    assert_eq!(listed(&mut ui), ["Open order list", "order 1"]);
+    assert_eq!(said(&mut ui), "Results: 2");
+    // The search box still has the keyboard.
+    ui.type_text("zz");
+    assert!(listed(&mut ui).iter().all(|name| name == "order 1"));
+}

@@ -17,15 +17,15 @@ mod order;
 mod remote;
 mod row;
 mod selection;
-mod source;
+pub(crate) mod source;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use diff::Changed;
 pub(crate) use navigation::{Move, TypeAhead, step};
 pub(crate) use order::{Headings, SortBy, SortValue, Sorter, hide};
+pub(crate) use remote::{Delivery, Driver, Status, request};
 pub use remote::{Query, Remote, Reply, Sort, remote};
-pub(crate) use remote::{Status, request};
 pub use row::Row;
 pub(crate) use selection::Many;
 pub use selection::SelectedKeys;
@@ -35,7 +35,6 @@ pub(crate) use source::Source;
 
 use diff::{Keys, Page};
 use order::{Sorted, Visible};
-use remote::{Delivery, Driver};
 use sagui_core::{
     id::SignalId,
     reactive::{self, Memo, RwSignal, signal},

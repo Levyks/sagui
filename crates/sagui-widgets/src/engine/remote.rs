@@ -394,6 +394,9 @@ pub(crate) trait Control {
     /// A tracked counter of status and row changes.
     fn version(&self) -> u64;
     fn status(&self) -> Status;
+    /// The rows answer the text last given to [`set_text`](Self::set_text):
+    /// nothing is waiting for a pause, on its way or failed.
+    fn settled(&self) -> bool;
     fn total(&self) -> Option<usize>;
     fn has_more(&self) -> bool;
     fn load_more(&self);
@@ -843,6 +846,11 @@ impl Control for Controller {
         } else {
             Status::Ready
         }
+    }
+
+    fn settled(&self) -> bool {
+        let state = self.shared.state.borrow();
+        state.typed == state.text && !state.due && !state.loading_first()
     }
 
     fn total(&self) -> Option<usize> {

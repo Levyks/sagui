@@ -605,7 +605,7 @@ pub mod prelude {
     pub use sagui_widgets::InvalidDateTime;
     pub use sagui_widgets::ScrollBehavior;
     pub use sagui_widgets::search;
-    pub use sagui_widgets::{CommandPalette, command_palette};
+    pub use sagui_widgets::{CommandPalette, PaletteItem, command_palette, palette_item};
     pub use sagui_widgets::{DateRangePicker, date_range_picker};
     pub use sagui_widgets::{DateValue, SimpleTime};
     pub use sagui_widgets::{TimeInput, time_input};
