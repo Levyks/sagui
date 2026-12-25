@@ -2,7 +2,7 @@
 //! gestures and what views that come and go leave behind.
 
 use super::*;
-use sagui_core::reactive::signal;
+use sagui_core::reactive::{Effect, memo, signal};
 use sagui_widgets::{button, dyn_view, for_each, label, vstack};
 
 fn quiet(ui: &mut TestHarness) -> bool {
@@ -51,4 +51,26 @@ fn a_popup_goes_with_its_opener_before_what_is_in_it_is_asked() {
         assert!(quiet(&mut ui), "{before} views before");
         assert!(!ui.tree.has_open_popups());
     }
+}
+
+/// What the reactivity guide says to do in a row.
+#[test]
+fn a_memo_and_an_effect_of_a_row_that_read_with_get_outlive_it_quietly() {
+    let items = signal(vec![1, 2, 3]);
+    let mut ui = TestHarness::new(vstack((dyn_view(
+        move || items.with(Vec::len),
+        move |&len| {
+            let i = len - 1;
+            let name = memo(move || items.with(|v| v.get(i).copied()));
+            Effect::new(move || {
+                items.with(|v| v.get(i).copied());
+            });
+            label(move || format!("{:?}", name.get()))
+        },
+    ),)));
+    items.update(|v| {
+        v.pop();
+    });
+    assert!(quiet(&mut ui));
+    assert!(ui.drawn_texts().contains(&"Some(2)"));
 }
