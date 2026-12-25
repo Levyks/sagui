@@ -38,7 +38,19 @@ With `remember_window`, the main window opens where and as large as it was when 
 - Wayland neither tells a window where it is nor lets it choose, so only the size and whether it is maximized are kept.
 - It is written half a second after the window stops moving, and when the application ends. An application that is killed keeps what was written last.
 
-Only the main window is remembered.
+Secondary windows are remembered if they are opened with a name of their own. `size` is what the first one has:
+
+```rust,no_run
+use sagui::prelude::*;
+
+fn view() -> impl View {
+    button("Show the log").on_click_with(|cx| {
+        cx.open_window_remembered("log", "Log", Size::new(600.0, 400.0), text("..."));
+    })
+}
+```
+
+The name is 1 to 64 of `a`-`z`, `0`-`9`, `-` and `_`, and anything else panics. Without `remember_window` this is `open_window`. Windows of one name open at the same place, and what was written last counts.
 
 ## One copy at a time
 
@@ -46,7 +58,26 @@ With `single_instance`, a second start by the same user in the same session hand
 
 With any doubt the second start goes on as a first one: the running copy does not answer, is of another user, or ran as administrator while the second did not. A crash leaves nothing behind that stops the next start. At most 64 KiB of arguments are handed over; a start with more runs on its own.
 
-The second start ends inside `run`. What `main` does before that, it does too, so keep what is slow or must happen once (migrations, a log file) after the check, such as in the view or behind `App::on_dispatcher_ready`.
+### Before a slow start
+
+`App::single_instance` acts inside `run`, so a second start first does everything `main` does before it. If that is slow, or must happen once (migrations, a log file), ask at the start of `main`:
+
+```rust,no_run
+use sagui::prelude::*;
+
+fn main() {
+    if !sagui::is_first_instance("dev.example.notes") {
+        return;
+    }
+    // Open the database, then:
+    App::new()
+        .app_id("dev.example.notes")
+        .single_instance(|start| println!("{:?}", start.args))
+        .run(|| text("Notes"));
+}
+```
+
+On `false` the running copy already has the arguments and the folder. Second starts that arrive while the first one is still setting up are answered and wait for it. Without `App::single_instance` a second start still hands over and brings the window to the front, and the arguments go nowhere. The name must be the one of `App::app_id`: another one, or none, panics when the application starts. In a browser and on Android it is always `true`.
 
 - **Windows:** the taskbar button may only flash if Windows does not let the window take the front.
 - **Linux:** it needs `XDG_RUNTIME_DIR`, which desktop sessions set. A window manager may only mark the window as wanting attention, and on Wayland that is all an application can do.
@@ -56,12 +87,12 @@ The second start ends inside `run`. What `main` does before that, it does too, s
 
 | | Windows | macOS | Linux |
 | --- | --- | --- | --- |
-| window place (`remember_window`) | `%LOCALAPPDATA%\<app_id>\window` | `~/Library/Application Support/<app_id>/window` | `$XDG_STATE_HOME/<app_id>/window`, or `~/.local/state/<app_id>/window` |
+| window places (`remember_window`; `window-<name>` for a secondary one) | `%LOCALAPPDATA%\<app_id>\window` | `~/Library/Application Support/<app_id>/window` | `$XDG_STATE_HOME/<app_id>/window`, or `~/.local/state/<app_id>/window` |
 | the running copy (`single_instance`) | a mutex of the session, nothing on disk | `<app_id>.lock` and `.sock` in `$TMPDIR` | `<app_id>-<display>.lock` and `.sock` in `$XDG_RUNTIME_DIR` |
 
 The window file is two short lines of text. A file that is damaged, or that sagui did not write, is ignored.
 
-In a browser and on Android both calls do nothing: a page has no window of its own, and Android places the one there is and runs one copy by itself.
+In a browser and on Android these calls do nothing: a page has no window of its own, and Android places the one there is and runs one copy by itself.
 
 ## Size
 

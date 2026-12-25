@@ -155,6 +155,7 @@ fn permanent_failure_moves_on(event_loop: &mut EventLoop<TrayUserEvent>) {
         app.spawn_secondary_window(
             el,
             sagui_core::tree::NewWindowRequest {
+                remember: None,
                 title: "Detail".into(),
                 size: Size::new(240., 160.),
                 builder: Box::new(|tree| Probe::Secondary.build(tree)),
@@ -204,6 +205,7 @@ fn permanent_failure_moves_on(event_loop: &mut EventLoop<TrayUserEvent>) {
         app.spawn_secondary_window(
             el,
             sagui_core::tree::NewWindowRequest {
+                remember: None,
                 title: "Ask".into(),
                 size: Size::new(240., 160.),
                 builder: Box::new(|tree| tree.insert_widget(Asks(answer), Default::default())),
@@ -252,6 +254,7 @@ fn later_window_which_cannot_be_made(event_loop: &mut EventLoop<TrayUserEvent>) 
         app.spawn_secondary_window(
             el,
             sagui_core::tree::NewWindowRequest {
+                remember: None,
                 title: "Detail".into(),
                 size: Size::new(240., 160.),
                 builder: Box::new(|tree| Probe::Secondary.build(tree)),

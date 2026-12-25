@@ -462,11 +462,15 @@ fn disposing_owner_cancels_queued_timer_callback() {
 /// See [`App::on_backend`](crate::app::App::on_backend).
 pub type BackendCallback = Box<dyn FnMut(&'static str, Option<&str>)>;
 
-/// Part of a host that is linked only into an application that asks for it, such
-/// as for `App::remember_window`. The host calls it with itself before it opens a
-/// window.
+/// See [`App::app_id`](crate::app::App::app_id).
 #[doc(hidden)]
-pub type HostExtension = Box<dyn FnOnce(&mut dyn std::any::Any)>;
+#[derive(Default)]
+pub struct Identity {
+    pub app_id: Option<String>,
+    /// What parts of a host that are linked only where they are asked for, such as
+    /// `App::remember_window`, leave for it. Only the host knows its type.
+    pub extension: Option<Box<dyn std::any::Any>>,
+}
 
 /// What a second start of the application was started with, for
 /// `App::single_instance`.
@@ -510,12 +514,9 @@ pub struct AppConfig {
     pub font_family: Option<String>,
     /// Optional custom TTF/OTF font bytes (works on desktop `sw`/`wgpu` and WebAssembly).
     pub font_bytes: Option<std::sync::Arc<[u8]>>,
-    /// See [`App::app_id`](crate::app::App::app_id).
-    pub app_id: Option<String>,
-    /// What parts of a host that are linked only where they are asked for leave for
-    /// it, such as `App::remember_window`.
+    /// What `App::app_id` and what goes by it leave for the host.
     #[doc(hidden)]
-    pub extensions: Vec<HostExtension>,
+    pub identity: Option<Box<Identity>>,
     /// See [`App::mount_id`](crate::app::App::mount_id).
     pub mount_id: Option<String>,
     /// Optional window icon (`rgba`, `width`, `height`).
@@ -564,8 +565,7 @@ impl Default for AppConfig {
             tray: None,
             font_family: None,
             font_bytes: None,
-            app_id: None,
-            extensions: Vec::new(),
+            identity: None,
             mount_id: None,
             icon_rgba: None,
             backdrop: crate::style::WindowBackdrop::None,

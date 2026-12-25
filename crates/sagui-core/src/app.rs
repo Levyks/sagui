@@ -159,7 +159,7 @@ impl App {
             is_app_id(&id),
             "App::app_id: {id:?} is not like \"dev.example.notes\""
         );
-        self.config.app_id = Some(id);
+        self.config.identity.get_or_insert_default().app_id = Some(id);
         self
     }
 
@@ -301,7 +301,8 @@ impl App {
 
 /// It becomes a file name, a D-Bus name and part of a registry key, so nothing else is
 /// let in.
-fn is_app_id(id: &str) -> bool {
+#[doc(hidden)]
+pub fn is_app_id(id: &str) -> bool {
     let part = |part: &str| {
         !part.is_empty()
             && part

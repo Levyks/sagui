@@ -1,13 +1,10 @@
 //! A named mutex says who is first, and `WM_COPYDATA` to a window that only takes
 //! messages carries the rest. Both are of the session of the user.
 
-use super::{CLOSING, LARGEST, SecondStart, decode, receive};
-use sagui_core::platform::UiDispatcher;
-use std::cell::RefCell;
+use super::{LARGEST, arrived, decode};
 use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::ptr::{null, null_mut};
-use std::sync::atomic::Ordering;
 use web_time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
@@ -16,30 +13,13 @@ use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, FindWindowExW,
-    GetWindowThreadProcessId, HWND_MESSAGE, RegisterClassW, SMTO_ABORTIFHUNG, SendMessageTimeoutW,
-    WM_COPYDATA, WNDCLASSW,
+    AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowExW,
+    GetMessageW, GetWindowThreadProcessId, HWND_MESSAGE, RegisterClassW, SMTO_ABORTIFHUNG,
+    SendMessageTimeoutW, WM_COPYDATA, WNDCLASSW,
 };
 
 /// Marks a message as ours, and is the answer to one that was taken.
 const MARK: usize = 0x5347_0001;
-
-thread_local! {
-    /// Where the window's messages go once the application listens.
-    static DISPATCHER: RefCell<Option<UiDispatcher>> = const { RefCell::new(None) };
-    /// What came before that: the system delivers a message while a window is
-    /// being made, too.
-    static EARLY: RefCell<Vec<SecondStart>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Held until the process ends, which frees both, also after a crash.
-pub(crate) struct Claim;
-
-pub(super) enum Start {
-    First(Claim),
-    HandedOver,
-    Alone,
-}
 
 pub(super) fn bytes(string: &OsStr) -> Vec<u8> {
     string.encode_wide().flat_map(u16::to_le_bytes).collect()
@@ -55,28 +35,45 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-pub(super) fn claim(app_id: &str, message: &[u8]) -> Start {
+/// `false` if a running copy took the message. The mutex is held until the
+/// process ends, which frees it, also after a crash.
+pub(super) fn claim(app_id: &str, message: &[u8]) -> bool {
     let name = wide(&format!("Local\\sagui-instance-{app_id}"));
     // SAFETY: the name ends in a zero and lives through the call.
     let mutex: HANDLE = unsafe { CreateMutexW(null(), 0, name.as_ptr()) };
     // SAFETY: nothing ran since the call it asks about.
     let existed = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
     if mutex.is_null() {
-        return Start::Alone;
+        return true;
     }
     if !existed {
-        return match listener(&name) {
-            true => Start::First(Claim),
-            false => Start::Alone,
-        };
+        listen(name);
+        return true;
     }
     let handed = hand_over(&name, message);
     // SAFETY: the handle is ours and is not used again.
     unsafe { CloseHandle(mutex) };
-    match handed {
-        true => Start::HandedOver,
-        false => Start::Alone,
-    }
+    !handed
+}
+
+/// A thread of its own for the window, so that second starts are answered also
+/// while the application is busy. Returns once the window is there.
+fn listen(name: Vec<u16>) {
+    let (ready, made) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let listening = listener(&name);
+        let _ = ready.send(());
+        if listening {
+            // SAFETY: the message is ours and lives through the calls.
+            unsafe {
+                let mut message = std::mem::zeroed();
+                while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
+                    DispatchMessageW(&message);
+                }
+            }
+        }
+    });
+    let _ = made.recv();
 }
 
 /// The window that second starts look for, on the thread of the event loop, which
@@ -165,11 +162,7 @@ unsafe extern "system" fn procedure(
     // SAFETY: the system made `lparam` point to a copy of the structure and of what
     // it points to, for as long as this call takes.
     let data = unsafe { &*(lparam as *const COPYDATASTRUCT) };
-    if CLOSING.load(Ordering::Acquire)
-        || data.dwData != MARK
-        || data.lpData.is_null()
-        || data.cbData as usize > LARGEST
-    {
+    if data.dwData != MARK || data.lpData.is_null() || data.cbData as usize > LARGEST {
         return 0;
     }
     // SAFETY: as above, `cbData` bytes are there.
@@ -178,21 +171,5 @@ unsafe extern "system" fn procedure(
     let Some(second) = decode(bytes) else {
         return 0;
     };
-    // Not here: the event loop may be in the middle of something else.
-    DISPATCHER.with_borrow(|dispatcher| match dispatcher {
-        Some(dispatcher) => dispatcher.post(move || receive(second)),
-        None => EARLY.with_borrow_mut(|early| {
-            if early.len() < 16 {
-                early.push(second);
-            }
-        }),
-    });
-    MARK as LRESULT
-}
-
-pub(super) fn serve(_: Claim, dispatcher: UiDispatcher) {
-    for second in EARLY.take() {
-        dispatcher.post(move || receive(second));
-    }
-    DISPATCHER.set(Some(dispatcher));
+    if arrived(second) { MARK as LRESULT } else { 0 }
 }

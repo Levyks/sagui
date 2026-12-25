@@ -1,15 +1,16 @@
 //! `App::remember_window`: where the main window was, kept in a small file.
 
-use crate::WinitAppHandler;
+use crate::extra::{self, Moment};
 use sagui_core::app::App;
 use sagui_core::geometry::Size;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
 use std::thread::JoinHandle;
 use web_time::{Duration, Instant};
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event_loop::ActiveEventLoop;
-use winit::window::{Window, WindowAttributes};
+use winit::window::{Window, WindowAttributes, WindowId};
 
 /// How long a window is left alone before its place is written.
 const SETTLE: Duration = Duration::from_millis(500);
@@ -19,62 +20,32 @@ const HEADER: &str = "sagui-window 1";
 const SIZES: std::ops::RangeInclusive<f64> = 64.0..=16384.0;
 const FARTHEST: i32 = 100_000;
 
-/// What the handler asks of the memory, so that only an application that calls
-/// `remember_window` links it.
-pub(crate) trait Keep {
-    /// Puts the window where it was. `true` if the place was set.
-    fn place(
-        &self,
-        attrs: WindowAttributes,
-        event_loop: &ActiveEventLoop,
-        min: Option<Size>,
-        max: Option<Size>,
-    ) -> (WindowAttributes, bool);
-    /// The window moved or changed its size.
-    fn changed(&mut self);
-    /// Writes once the window was left alone, and says when to ask again.
-    fn tick(&mut self, window: &Window) -> Option<Instant>;
-    /// Writes at once, before the application ends.
-    fn save(&mut self, window: &Window);
-}
-
-/// Where the main window was and how large, when it was last closed.
+/// Where the windows were and how large, when they were last closed.
 #[doc(hidden)]
 pub fn remember_window(app: App) -> App {
-    app.configure_host(|config| {
-        config.extensions.push(Box::new(|host| {
-            let Some(host) = host.downcast_mut::<WinitAppHandler>() else {
-                return;
-            };
-            let Some(app_id) = &host.app_id else {
-                panic!("App::remember_window needs App::app_id");
-            };
-            host.keeper = Some(keeper(app_id, host.initial_size));
-        }));
-    })
+    let mut memory = Memory::default();
+    extra::add(app, move |moment| memory.at(moment))
 }
 
-fn keeper(app_id: &str, initial: Size) -> Box<dyn Keep> {
-    let path = state_dir(app_id).map(|dir| dir.join("window"));
-    let saved = path.as_deref().and_then(load);
-    Box::new(Keeper {
-        path,
-        saved,
-        initial: (initial.width, initial.height),
-        changed: None,
-        writing: None,
-    })
-}
-
-struct Keeper {
+#[derive(Default)]
+struct Memory {
     /// `None` where the system has no folder for it: nothing is kept.
-    path: Option<PathBuf>,
+    dir: Option<PathBuf>,
+    /// The window being made.
+    next: Option<Kept>,
+    windows: Vec<Kept>,
+    writing: Option<JoinHandle<()>>,
+}
+
+/// One window and its file.
+struct Kept {
+    file: PathBuf,
     /// What the file holds, or is about to.
     saved: Option<Saved>,
     /// The size a window that was never anything but maximized goes back to.
     initial: (f64, f64),
     changed: Option<Instant>,
-    writing: Option<JoinHandle<()>>,
+    window: Weak<Window>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -206,7 +177,7 @@ fn state_dir(app_id: &str) -> Option<PathBuf> {
     base.map(|base| base.join(app_id))
 }
 
-impl Keeper {
+impl Kept {
     /// What the window says now, on top of what was saved. Nothing changes while
     /// it is minimized or fullscreen, and a maximized one keeps its other size.
     fn read(&self, window: &Window) -> Option<Saved> {
@@ -237,38 +208,27 @@ impl Keeper {
         })
     }
 
-    fn keep(&mut self, window: &Window, wait: bool) {
+    /// What is to be written now, if anything.
+    fn update(&mut self) -> Option<(PathBuf, Saved)> {
         self.changed = None;
-        let now = self.read(window);
-        if let Some(writing) = self.writing.take() {
-            let _ = writing.join();
-        }
-        let (Some(path), Some(now)) = (&self.path, now) else {
-            return;
-        };
+        let now = self.read(&*self.window.upgrade()?)?;
         if self.saved == Some(now) {
-            return;
+            return None;
         }
         self.saved = Some(now);
-        if wait {
-            store(path, now);
-        } else {
-            let path = path.clone();
-            self.writing = Some(std::thread::spawn(move || store(&path, now)));
-        }
+        Some((self.file.clone(), now))
     }
-}
 
-impl Keep for Keeper {
+    /// Puts the window where it was.
     fn place(
-        &self,
-        mut attrs: WindowAttributes,
+        &mut self,
+        attrs: &mut WindowAttributes,
         event_loop: &ActiveEventLoop,
         min: Option<Size>,
         max: Option<Size>,
-    ) -> (WindowAttributes, bool) {
+    ) {
         let Some(saved) = self.saved else {
-            return (attrs, false);
+            return;
         };
         let screens: Vec<Screen> = event_loop
             .available_monitors()
@@ -281,36 +241,114 @@ impl Keep for Keeper {
             })
             .collect();
         let saved = restore(saved, &screens, min, max);
-        attrs = attrs
-            .with_inner_size(LogicalSize::new(saved.size.0, saved.size.1))
-            .with_maximized(saved.maximized);
+        attrs.inner_size = Some(LogicalSize::new(saved.size.0, saved.size.1).into());
+        attrs.maximized = saved.maximized;
         if let Some((x, y)) = saved.position {
-            attrs = attrs.with_position(PhysicalPosition::new(x, y));
+            attrs.position = Some(PhysicalPosition::new(x, y).into());
         }
-        (attrs, saved.position.is_some())
+    }
+}
+
+impl Memory {
+    fn at(&mut self, moment: &mut Moment<'_>) {
+        match moment {
+            Moment::Start { app_id, .. } => {
+                let Some(app_id) = app_id else {
+                    panic!("App::remember_window needs App::app_id");
+                };
+                self.dir = state_dir(app_id);
+            }
+            Moment::Make {
+                name,
+                attrs,
+                event_loop,
+                min,
+                max,
+            } => {
+                self.next = None;
+                let Some(dir) = &self.dir else {
+                    return;
+                };
+                let file = dir.join(match name {
+                    Some(name) => format!("window-{name}"),
+                    None => "window".to_owned(),
+                });
+                let initial = attrs.inner_size.map(|size| size.to_logical::<f64>(1.0));
+                let mut kept = Kept {
+                    saved: load(&file),
+                    file,
+                    initial: initial.map_or((0.0, 0.0), |s| (s.width, s.height)),
+                    changed: None,
+                    window: Weak::new(),
+                };
+                kept.place(attrs, event_loop, *min, *max);
+                self.next = Some(kept);
+            }
+            Moment::Made(window) => {
+                if let Some(mut kept) = self.next.take() {
+                    // A window manager may not listen about a window it does not
+                    // have yet.
+                    #[cfg(all(unix, not(target_os = "macos")))]
+                    if kept.saved.is_some_and(|saved| saved.maximized) {
+                        window.set_maximized(true);
+                    }
+                    kept.window = Arc::downgrade(window);
+                    self.windows.push(kept);
+                }
+            }
+            Moment::Changed(id) => {
+                if let Some(kept) = self.windows.iter_mut().find(|k| is(k, *id)) {
+                    kept.changed = Some(Instant::now());
+                }
+            }
+            Moment::Closing(id) => {
+                if let Some(index) = self.windows.iter().position(|k| is(k, *id)) {
+                    let write = self.windows.swap_remove(index).update();
+                    if let Some((file, saved)) = write {
+                        self.wait();
+                        self.writing = Some(std::thread::spawn(move || store(&file, saved)));
+                    }
+                }
+            }
+            Moment::Idle(next) => self.tick(next),
+            Moment::Exit => {
+                self.wait();
+                for (file, saved) in self.windows.iter_mut().filter_map(Kept::update) {
+                    store(&file, saved);
+                }
+            }
+        }
     }
 
-    fn changed(&mut self) {
-        self.changed = Some(Instant::now());
-    }
-
-    fn tick(&mut self, window: &Window) -> Option<Instant> {
-        let due = self.changed? + SETTLE;
+    /// Writes what was left alone long enough, and says when to ask again.
+    fn tick(&mut self, next: &mut Option<Instant>) {
         let now = Instant::now();
-        if now < due {
-            return Some(due);
+        let mut sooner = |at: Instant| *next = Some(next.map_or(at, |old| old.min(at)));
+        for kept in &mut self.windows {
+            let Some(due) = kept.changed.map(|at| at + SETTLE) else {
+                continue;
+            };
+            // The disk is slow: the next one waits, not this thread.
+            let busy = self.writing.as_ref().is_some_and(|w| !w.is_finished());
+            if now < due || busy {
+                sooner(due.max(now + SETTLE / 5));
+            } else if let Some((file, saved)) = kept.update() {
+                self.writing = Some(std::thread::spawn(move || store(&file, saved)));
+            }
         }
-        // The disk is slow: the next one waits, not this thread.
-        if self.writing.as_ref().is_some_and(|w| !w.is_finished()) {
-            return Some(now + SETTLE);
-        }
-        self.keep(window, false);
-        None
     }
 
-    fn save(&mut self, window: &Window) {
-        self.keep(window, true);
+    fn wait(&mut self) {
+        if let Some(writing) = self.writing.take() {
+            let _ = writing.join();
+        }
     }
+}
+
+fn is(kept: &Kept, id: WindowId) -> bool {
+    kept.window
+        .upgrade()
+        .is_some_and(|window| window.id() == id)
 }
 
 #[cfg(test)]

@@ -76,6 +76,45 @@ pub use sagui_d2d as d2d;
 pub use sagui_headless as headless;
 
 pub use sagui_core::app::App;
+
+/// Whether this is the first copy of the application that runs for this user's
+/// session, for the start of `main`, before anything slow or that must happen once:
+///
+/// ```no_run
+/// // In `main`:
+/// if !sagui::is_first_instance("dev.example.notes") {
+///     return;
+/// }
+/// // Then open the database, build the App and run it.
+/// ```
+///
+/// On `false` the running copy has this process's arguments and folder, so there
+/// is nothing left to do. `app_id` is the one given to [`App::app_id`]; another one
+/// makes the application panic when it starts. Second starts that arrive before
+/// [`App`] runs wait for it, then go to
+/// `App::single_instance`; without it, the window still comes to the front.
+///
+/// Always `true` in a browser and on Android. See the desktop guide.
+///
+/// # Panics
+///
+/// If `app_id` is not a name such as `dev.example.notes`.
+pub fn is_first_instance(app_id: &str) -> bool {
+    #[cfg(all(
+        feature = "winit",
+        not(any(target_arch = "wasm32", target_os = "android"))
+    ))]
+    return sagui_winit::is_first_instance(app_id);
+    #[cfg(not(all(
+        feature = "winit",
+        not(any(target_arch = "wasm32", target_os = "android"))
+    )))]
+    {
+        let _ = app_id;
+        true
+    }
+}
+
 pub use sagui_core::localization;
 /// Links, sharing, files, permissions and notifications, from
 /// [`sagui_core::system`]. See `docs/system.md`.
@@ -190,7 +229,8 @@ pub trait AppRunExt {
     /// hands its arguments and folder to `on_second_start` of the running one,
     /// whose window comes to the front, and ends with code 0.
     ///
-    /// It acts when the application runs, after what `main` did before. Needs
+    /// It acts when the application runs, after what `main` did before; see
+    /// [`is_first_instance`](crate::is_first_instance) to ask sooner. Needs
     /// [`App::app_id`]; see the desktop guide. Nothing in the browser.
     fn single_instance(
         self,

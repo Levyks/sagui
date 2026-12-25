@@ -786,6 +786,8 @@ mod desktop {
     #[test]
     fn both_are_asked_of_the_host() {
         let app = notes(signal(0));
-        assert_eq!(app.config().extensions.len(), 2);
+        let identity = app.config().identity.as_ref().unwrap();
+        assert_eq!(identity.app_id.as_deref(), Some("dev.example.notes"));
+        assert!(identity.extension.is_some());
     }
 }

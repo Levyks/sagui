@@ -30,72 +30,48 @@ fn a_broken_message_is_refused() {
 #[test]
 fn second_start() {
     if let Ok(app_id) = std::env::var("SAGUI_TEST_SECOND") {
-        claim(&app_id);
-        panic!("the second start did not hand over");
+        assert!(!claim(&app_id), "the second start did not hand over");
+        std::process::exit(0);
     }
-}
-
-/// Runs what arrives at the listener, as the event loop would.
-fn pump(tasks: &std::sync::mpsc::Receiver<Box<dyn FnOnce() + Send>>) {
-    #[cfg(windows)]
-    // SAFETY: the message is ours and the pointers live through the calls.
-    unsafe {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            DispatchMessageW, PM_REMOVE, PeekMessageW,
-        };
-        let mut message = std::mem::zeroed();
-        while PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
-            DispatchMessageW(&message);
-        }
-    }
-    while let Ok(task) = tasks.try_recv() {
-        task();
-    }
-    std::thread::sleep(std::time::Duration::from_millis(10));
 }
 
 #[test]
 fn a_second_process_hands_over_and_ends() {
     use std::{cell::RefCell, rc::Rc};
     let app_id = format!("dev.sagui.test{}", std::process::id());
-    let message = encode(OsString::new(), std::iter::empty());
-    let system::Start::First(claim) = system::claim(&app_id, &message) else {
-        // No runtime folder, as on a build server: nothing to try.
-        assert!(cfg!(unix) && std::env::var_os("XDG_RUNTIME_DIR").is_none());
+    assert!(claim(&app_id));
+    if cfg!(unix) && std::env::var_os("XDG_RUNTIME_DIR").is_none() {
+        // As on a build server: nothing to try.
         return;
+    }
+    let child = || {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["instance::tests::second_start", "--exact", "--quiet"])
+            .env("SAGUI_TEST_SECOND", &app_id)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap()
     };
+    // Before the application runs, as during a long setup.
+    assert!(child().success());
+
     let seen: Rc<RefCell<Vec<SecondStart>>> = Rc::default();
     let into = seen.clone();
+    RUNNING.with_borrow_mut(|running| {
+        running.handler = Some(Box::new(move |second| into.borrow_mut().push(second)));
+    });
     let (sender, tasks) = std::sync::mpsc::channel();
-    listen(
-        claim,
-        Box::new(move |second| into.borrow_mut().push(second)),
-        UiDispatcher::new(move |task| {
-            let _ = sender.send(task);
-        }),
-    );
-    let mut children: Vec<_> = (0..2)
-        .map(|_| {
-            std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["instance::tests::second_start", "--exact", "--quiet"])
-                .env("SAGUI_TEST_SECOND", &app_id)
-                .stdout(std::process::Stdio::null())
-                .spawn()
-                .unwrap()
-        })
-        .collect();
-    let started = web_time::Instant::now();
-    while seen.borrow().len() < 2 {
-        pump(&tasks);
-        assert!(started.elapsed().as_secs() < 20, "nothing arrived");
-    }
-    for child in &mut children {
-        while child.try_wait().unwrap().is_none() {
-            pump(&tasks);
-        }
-        assert!(child.wait().unwrap().success());
+    let dispatcher = UiDispatcher::new(move |task| {
+        let _ = sender.send(task);
+    });
+    start(Some(&app_id), &dispatcher);
+    assert!(child().success());
+    for _ in 0..2 {
+        tasks
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("nothing arrived")();
     }
     let seen = seen.borrow();
     assert_eq!(seen[0].args[0], "instance::tests::second_start");
-    assert_eq!(seen[0].cwd, std::env::current_dir().unwrap());
+    assert_eq!(seen[1].cwd, std::env::current_dir().unwrap());
 }

@@ -1,8 +1,7 @@
 //! A lock on a file says who is first, and a socket beside it carries the rest, in
 //! the folder of the session that only the user can enter.
 
-use super::{CLOSING, LARGEST, decode, receive};
-use sagui_core::platform::UiDispatcher;
+use super::{LARGEST, arrived, decode};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{Read, Write};
@@ -11,20 +10,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 use web_time::{Duration, Instant};
-
-/// The lock is held until the process ends, which frees it, also after a crash.
-pub(crate) struct Claim {
-    lock: File,
-    socket: UnixListener,
-}
-
-pub(super) enum Start {
-    First(Claim),
-    HandedOver,
-    Alone,
-}
 
 pub(super) fn bytes(string: &OsStr) -> Vec<u8> {
     string.as_bytes().to_vec()
@@ -61,9 +47,10 @@ fn place(app_id: &str) -> Option<String> {
     Some(format!("{}/{app_id}{dash}{display}", dir.to_str()?))
 }
 
-pub(super) fn claim(app_id: &str, message: &[u8]) -> Start {
+/// `false` if a running copy took the message.
+pub(super) fn claim(app_id: &str, message: &[u8]) -> bool {
     let Some(place) = place(app_id) else {
-        return Start::Alone;
+        return true;
     };
     let socket = PathBuf::from(format!("{place}.sock"));
     let lock = File::options()
@@ -72,12 +59,12 @@ pub(super) fn claim(app_id: &str, message: &[u8]) -> Start {
         .write(true)
         .open(format!("{place}.lock"));
     let Ok(lock) = lock else {
-        return Start::Alone;
+        return true;
     };
     // A file of another user would not have opened; this is for a folder of one.
     let owner = |path: &Path| path.metadata().map(|about| about.uid()).ok();
     if Path::new(&place).parent().and_then(owner) != lock.metadata().map(|about| about.uid()).ok() {
-        return Start::Alone;
+        return true;
     }
     // Two started at once: the first to lock listens, the other waits for that.
     let until = Instant::now() + Duration::from_secs(2);
@@ -85,19 +72,19 @@ pub(super) fn claim(app_id: &str, message: &[u8]) -> Start {
         if lock.try_lock().is_ok() {
             // What a crash left behind.
             let _ = std::fs::remove_file(&socket);
-            return match UnixListener::bind(&socket) {
-                Ok(socket) => Start::First(Claim { lock, socket }),
-                Err(_) => Start::Alone,
-            };
+            if let Ok(socket) = UnixListener::bind(&socket) {
+                listen(lock, socket);
+            }
+            return true;
         }
         // Not answered: it may just have ended, so the lock is tried again.
         if let Ok(stream) = UnixStream::connect(&socket)
             && hand_over(stream, message)
         {
-            return Start::HandedOver;
+            return false;
         }
         if Instant::now() >= until {
-            return Start::Alone;
+            return true;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -135,14 +122,15 @@ fn take(stream: &mut UnixStream) -> Option<Vec<u8>> {
     }
 }
 
-pub(super) fn serve(claim: Claim, dispatcher: UiDispatcher) {
+/// The lock is held by the thread until the process ends, which frees it, also
+/// after a crash.
+fn listen(lock: File, socket: UnixListener) {
     std::thread::spawn(move || {
-        let _lock = claim.lock;
+        let _lock = lock;
         // One at a time: who waits, waits in the system's queue.
-        for mut stream in claim.socket.incoming().flatten() {
+        for mut stream in socket.incoming().flatten() {
             let second = take(&mut stream).and_then(|message| decode(&message));
-            if let Some(second) = second.filter(|_| !CLOSING.load(Ordering::Acquire)) {
-                dispatcher.post(move || receive(second));
+            if second.is_some_and(arrived) {
                 let _ = stream.write_all(&[1]);
             }
         }
