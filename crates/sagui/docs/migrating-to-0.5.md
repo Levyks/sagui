@@ -29,6 +29,7 @@ For an application on 0.4.0 or 0.4.1 (on 0.4.0, also read [what 0.4.1 changed](#
 | `keyed_tabs` returned as `TabControl`, with a key that is not a `String` | `TabControl<K>`, from `sagui::widgets` |
 | your own trait on views with a method such as `width`, `max_width` or `centered`: E0034 | `ViewExt` has these now; rename yours or name the trait in the call |
 | `sagui::widgets::data`, `widgets::misc::segmented_control`, `widgets::syntax::tokenize` and the module of any removed control | the controls are at the root of `sagui::widgets` and in the prelude |
+| `Run { … }` as a literal, `run.on_click` | `Run::new(..)` with its methods; `.link(..)` makes a link |
 | `sagui::core::render::text_service`, `sagui::sw`, `RenderBackend::Software` | add the feature `sw` (`wgpu` also brings `text_service`), see [renderers](#default-renderers) |
 | `Cx::open_child_popup`, `popup_depth`, `trim_popups`; `UiTree::open_popup_for`, `trim_popups` | `Cx::popup(…)` and the returned `PopupHandle`; see [popups](popups.md) |
 | `DataObject` in `Event::DragOver`, `Drop` | `DragEvent`; see [drag and drop](drag-and-drop.md) |
