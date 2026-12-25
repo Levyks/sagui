@@ -110,13 +110,34 @@ impl OptionState {
 
 type OptionView<T> = Rc<dyn Fn(Row<T>, OptionState) -> AnyView>;
 
+// The code behind the optional parts that read items. Only the builder method
+// that asks for a part names it, so a select without it links none of it.
+
+/// Gives the rows of a pane the view of [`Select::option`].
+type OptionSetup<T, K> = Rc<
+    dyn Fn(
+        &Engine<T, K>,
+        &mut ListData<K>,
+        RwSignal<Vec<K>>,
+        RwSignal<String>,
+        Option<Predicate<T>>,
+    ),
+>;
+/// Gives the rows of a pane their second line.
+type DescribeSetup<T, K> = Rc<dyn Fn(&Engine<T, K>, &mut ListData<K>)>;
+/// Mounts the view of [`Select::value_view`].
+type ValueSetup<T, K> = Rc<dyn Fn(&Engine<T, K>, &mut TreeLayoutCx<'_>, &K) -> Option<Mounted>>;
+/// Whether a row on screen has this text, for [`Select::allow_custom`].
+type Labelled<T, K> = fn(&Engine<T, K>, &Label<T>, &str) -> bool;
+
 /// How the items behave, set by the builder.
 struct Config<T: 'static, K: 'static> {
     label: Label<T>,
     disabled: Option<Predicate<T>>,
-    option: Option<OptionView<T>>,
-    description: Option<Description<T>>,
-    value_view: Option<ValueView<T>>,
+    option: Option<OptionSetup<T, K>>,
+    description: Option<DescribeSetup<T, K>>,
+    value_view: Option<ValueSetup<T, K>>,
+    labelled: Option<Labelled<T, K>>,
     empty: Option<Slot>,
     loading: Option<Slot>,
     failed: Option<FailedSlot>,
@@ -181,9 +202,10 @@ struct Typed<T: 'static, K: 'static> {
     engine: Engine<T, K>,
     label: Label<T>,
     disabled: Option<Predicate<T>>,
-    option: Option<OptionView<T>>,
-    description: Option<Description<T>>,
-    value_view: Option<ValueView<T>>,
+    option: Option<OptionSetup<T, K>>,
+    description: Option<DescribeSetup<T, K>>,
+    value_view: Option<ValueSetup<T, K>>,
+    labelled: Option<Labelled<T, K>>,
 }
 
 impl<T: 'static, K: Clone + Eq + Hash + 'static> Items<K> for Typed<T, K> {
@@ -193,24 +215,12 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Items<K> for Typed<T, K> {
     }
 
     fn labelled(&self, wanted: &str) -> bool {
-        self.engine.with(|rows| {
-            (0..rows.len()).any(|row| {
-                rows.item(row)
-                    .is_some_and(|item| crate::fold::fold(&(self.label)(item)) == wanted)
-            })
-        })
+        self.labelled
+            .is_some_and(|labelled| labelled(&self.engine, &self.label, wanted))
     }
 
     fn value_view(&self, cx: &mut TreeLayoutCx<'_>, key: &K) -> Option<Mounted> {
-        let make = self.value_view.clone()?;
-        let engine = &self.engine;
-        let mut handle = None;
-        let node = cx.mount_child(|| {
-            let row = engine.row(key.clone());
-            handle = Some(row);
-            make(row)
-        });
-        handle.map(|row| (node, Box::new(move || row.touch()) as Box<dyn Fn()>))
+        (self.value_view.as_ref()?)(&self.engine, cx, key)
     }
 
     fn list(
@@ -221,22 +231,68 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Items<K> for Typed<T, K> {
     ) -> ListData<K> {
         let mut data = ListData::new(&self.engine, Some(selection));
         data.set_label(&self.engine, self.label.clone());
-        if let Some(description) = self.description.clone() {
-            data.set_description(&self.engine, description);
+        if let Some(describe) = &self.description {
+            describe(&self.engine, &mut data);
         }
-        if let Some(option) = self.option.clone() {
-            let make: ItemView<T, K> = Rc::new(move |row, key: &K| {
-                let key = key.clone();
-                let state = OptionState {
-                    selected: Rc::new(move || mirror.with(|keys| keys.contains(&key))),
-                    query,
-                };
-                option(row, state)
-            });
-            data.set_view(&self.engine, make, self.disabled.clone());
+        if let Some(option) = &self.option {
+            option(
+                &self.engine,
+                &mut data,
+                mirror,
+                query,
+                self.disabled.clone(),
+            );
         }
         data
     }
+}
+
+fn option_setup<T: 'static, K: Clone + Eq + Hash + 'static>(
+    option: OptionView<T>,
+) -> OptionSetup<T, K> {
+    Rc::new(move |engine, data, mirror, query, disabled| {
+        let option = option.clone();
+        let make: ItemView<T, K> = Rc::new(move |row, key: &K| {
+            let key = key.clone();
+            let state = OptionState {
+                selected: Rc::new(move || mirror.with(|keys| keys.contains(&key))),
+                query,
+            };
+            option(row, state)
+        });
+        data.set_view(engine, make, disabled);
+    })
+}
+
+fn describe_setup<T: 'static, K: Clone + Eq + Hash + 'static>(
+    description: Description<T>,
+) -> DescribeSetup<T, K> {
+    Rc::new(move |engine, data| data.set_description(engine, description.clone()))
+}
+
+fn value_setup<T: 'static, K: Clone + Eq + Hash + 'static>(make: ValueView<T>) -> ValueSetup<T, K> {
+    Rc::new(move |engine, cx, key| {
+        let mut handle = None;
+        let node = cx.mount_child(|| {
+            let row = engine.row(key.clone());
+            handle = Some(row);
+            make(row)
+        });
+        handle.map(|row| (node, Box::new(move || row.touch()) as Box<dyn Fn()>))
+    })
+}
+
+fn labelled<T: 'static, K: Clone + Eq + Hash + 'static>(
+    engine: &Engine<T, K>,
+    label: &Label<T>,
+    wanted: &str,
+) -> bool {
+    engine.with(|rows| {
+        (0..rows.len()).any(|row| {
+            rows.item(row)
+                .is_some_and(|item| crate::fold::fold(&label(item)) == wanted)
+        })
+    })
 }
 
 /// The values behind the field.
@@ -635,6 +691,7 @@ pub fn select<T: 'static, K: Clone + Eq + Hash + 'static>(
             option: None,
             description: None,
             value_view: None,
+            labelled: None,
             empty: None,
             loading: None,
             failed: None,
@@ -669,7 +726,9 @@ pub fn select<T: 'static, K: Clone + Eq + Hash + 'static>(
 pub fn select_of<T: Choice>(source: impl IntoSource<T> + 'static) -> Select<T, T::Key> {
     let mut select = select(source, T::key).format_label(|item| item.label().into_owned());
     select.config.disabled = Some(Rc::new(T::disabled));
-    select.config.description = Some(Rc::new(|item: &T| item.description().map(Cow::into_owned)));
+    select.config.description = Some(describe_setup(Rc::new(|item: &T| {
+        item.description().map(Cow::into_owned)
+    })));
     select.group = Some(Grouping::new(Rc::new(|item: &T| {
         item.group().map(Cow::into_owned).unwrap_or_default()
     })));
@@ -777,14 +836,16 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
         mut self,
         f: impl Fn(Row<T>, OptionState) -> W + 'static,
     ) -> Self {
-        self.config.option = Some(Rc::new(move |row, state| f(row, state).boxed()));
+        self.config.option = Some(option_setup(Rc::new(move |row, state| {
+            f(row, state).boxed()
+        })));
         self
     }
 
     /// Shows the chosen item in the closed field with a view of your own. Only
     /// for one item, and only while the item is among the items.
     pub fn value_view<W: View + 'static>(mut self, f: impl Fn(Row<T>) -> W + 'static) -> Self {
-        self.config.value_view = Some(Rc::new(move |row| f(row).boxed()));
+        self.config.value_view = Some(value_setup(Rc::new(move |row| f(row).boxed())));
         self
     }
 
@@ -859,6 +920,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R> Select<T,
         self = self.search();
         self.config.custom = Some(Rc::new(f));
         self.config.create = Some(create_command);
+        self.config.labelled = Some(labelled::<T, K>);
         self.config.wrap = Some(wrap);
         self
     }
@@ -1001,6 +1063,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static, V: SelectValue<K>, R: 'static> 
                     option: config.option,
                     description: config.description,
                     value_view: config.value_view,
+                    labelled: config.labelled,
                 }),
                 mirror: signal(keys.clone()),
                 query,
