@@ -6,7 +6,6 @@ use sagui::core::color::Brush;
 use sagui::core::render::RenderCommand;
 use sagui::headless::TestApp;
 use sagui::prelude::*;
-use sagui::widgets::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
