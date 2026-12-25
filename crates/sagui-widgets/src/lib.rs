@@ -494,11 +494,13 @@ pub use stack::{Orientation, StackPanel, hstack, layers, spacer, vstack};
 pub use swipe::{SwipeAction, SwipeActions, swipe_action, swipe_actions};
 pub use syntax::{Language, LineState, Token, TokenKind, token_color};
 pub use table::{CellEditor, Column, Table, TableSelection, TableState, table, table_state};
-pub use tabs::{TabControl, TabItem, TabPlacement, tab_control, tab_factory_item, tab_item};
+pub use tabs::{
+    TabControl, TabItem, TabPlacement, TabsStyle, tab_control, tab_factory_item, tab_item,
+};
 pub use tabs::{TabDrag, TabLink, TabMove, tab_link};
 #[doc(hidden)]
 pub use text_edit::use_text_tools;
-pub use textbox::{TextBox, text_box};
+pub use textbox::{InputStyle, TextBox, text_box};
 pub use timeinput::{TimeInput, time_input};
 pub use toast::{ToastId, ToastPlacement, ToastRef, Toasts, toasts};
 pub use toggle::{ToggleSwitch, toggle_switch};

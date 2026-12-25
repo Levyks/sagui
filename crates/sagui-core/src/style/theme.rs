@@ -236,6 +236,8 @@ pub struct FloatingTokens {
     pub padding: f32,
     /// Height of a menu row.
     pub row_height: f32,
+    /// Upper corner radius of a dialog that is a sheet at the bottom of the window.
+    pub sheet_radius: f32,
     /// Corner radius of the fill under a menu row.
     pub row_radius: f32,
     /// In a narrow window with controls of a size for touch, dialogs and the lists of
@@ -292,6 +294,48 @@ pub struct BadgeTokens {
 pub struct ToastTokens {
     /// Width in a window with room for it.
     pub width: f32,
+}
+
+/// Geometry of tab strips.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct TabsTokens {
+    /// Height of a horizontal strip.
+    pub height: f32,
+    /// Space left and right of a header.
+    pub padding_x: f32,
+    /// Corner radius of a card or pill and of the fill under the pointer.
+    pub radius: f32,
+    /// Thickness of the line under the chosen tab of an underline strip.
+    pub indicator: f32,
+}
+
+/// Thickness of scroll bar thumbs. Rows that scroll leave room for the wider one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct ScrollbarTokens {
+    /// At rest.
+    pub width: f32,
+    /// Under the pointer and while dragged.
+    pub hover_width: f32,
+}
+
+/// Geometry of tables.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct TableTokens {
+    /// Height of the row of column headers.
+    pub header_height: f32,
+}
+
+/// The bars of a phone.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct BarsTokens {
+    /// Height of the bar over a page of a `page_stack`, with its title.
+    pub page_height: f32,
+    /// Height of the bar along the bottom of a `navigation_view`.
+    pub bottom_height: f32,
 }
 
 /// Accent colour of a theme. `Indigo` and `Blue` are tuned by hand; the others
@@ -380,6 +424,10 @@ pub struct Theme {
     pub progress: ProgressTokens,
     pub badge: BadgeTokens,
     pub toast: ToastTokens,
+    pub tabs: TabsTokens,
+    pub scrollbar: ScrollbarTokens,
+    pub table: TableTokens,
+    pub bars: BarsTokens,
     /// Transition times.
     pub motion: MotionTokens,
     preset: Preset,
@@ -411,6 +459,10 @@ impl PartialEq for Theme {
             progress,
             badge,
             toast,
+            tabs,
+            scrollbar,
+            table,
+            bars,
             motion,
             preset,
             accent_colors,
@@ -431,6 +483,10 @@ impl PartialEq for Theme {
             && progress == other.progress
             && badge == other.badge
             && toast == other.toast
+            && tabs == other.tabs
+            && scrollbar == other.scrollbar
+            && table == other.table
+            && bars == other.bars
             && motion == other.motion
             && preset == other.preset
             && accent_colors == other.accent_colors
@@ -528,6 +584,7 @@ impl Theme {
                 radius: container_radius,
                 padding: 4.0,
                 row_height: 28.0,
+                sheet_radius: container_radius,
                 row_radius: check_radius,
                 sheets: true,
             },
@@ -546,6 +603,23 @@ impl Theme {
                 padding_y: 2.0,
             },
             toast: ToastTokens { width: 364.0 },
+            tabs: TabsTokens {
+                height: 36.0,
+                padding_x: 12.0,
+                radius,
+                indicator: 2.0,
+            },
+            scrollbar: ScrollbarTokens {
+                width: 4.0,
+                hover_width: 8.0,
+            },
+            table: TableTokens {
+                header_height: 32.0,
+            },
+            bars: BarsTokens {
+                page_height: 40.0,
+                bottom_height: 50.0,
+            },
             motion: MotionTokens {
                 fade: Duration::from_millis(100),
                 slide: Duration::from_millis(150),
@@ -645,6 +719,8 @@ impl Theme {
         self.container.radius = container;
         self.floating.radius = container;
         self.floating.row_radius = check;
+        self.floating.sheet_radius = container;
+        self.tabs.radius = radius;
         self
     }
 
@@ -665,6 +741,9 @@ impl Theme {
         self.input.padding_y = padding_y;
         self.row.height = height;
         self.floating.row_height = menu_row;
+        self.tabs.height = height + self.metrics.gap_label;
+        self.table.header_height = height;
+        self.bars.page_height = height + self.metrics.gap_label * 2.0;
         self
     }
 
@@ -675,6 +754,9 @@ impl Theme {
             return self;
         }
         let room = self.typography.body.line_height * (factor - 1.0);
+        // The bar along the bottom holds a caption under an icon.
+        self.bars.bottom_height += self.typography.caption.line_height * (factor - 1.0);
+        self.toast.width *= factor;
         let t = &mut self.typography;
         for style in [
             &mut t.title,
@@ -694,6 +776,9 @@ impl Theme {
             &mut self.input.height,
             &mut self.row.height,
             &mut self.floating.row_height,
+            &mut self.tabs.height,
+            &mut self.table.header_height,
+            &mut self.bars.page_height,
         ] {
             *height += room;
         }

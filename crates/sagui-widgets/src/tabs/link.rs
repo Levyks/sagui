@@ -494,7 +494,7 @@ impl<K: Clone + 'static, S: Clone + PartialEq + 'static> Reordering for Linked<K
         let (color, width, radius) = (
             theme.colors.accent,
             f64::from(theme.button.focus_width),
-            theme.button.radius,
+            theme.tabs.radius,
         );
         if self.empty_mark {
             let (strip, space) = (tabs.strip, tabs.look.space);

@@ -874,7 +874,13 @@ impl<'a> PaintCx<'a> {
     /// outline and a shadow made of offset rounded rectangles, without blur. The
     /// shadow reaches [`FLOATING_SHADOW`] past `bounds`.
     pub fn draw_floating(&mut self, bounds: Rect) {
-        let (c, radius) = (self.theme.colors, self.theme.floating.radius);
+        self.draw_floating_with(bounds, self.theme.floating.radius);
+    }
+
+    /// [`draw_floating`](Self::draw_floating) with corners of `radius`, for a sheet.
+    #[doc(hidden)]
+    pub fn draw_floating_with(&mut self, bounds: Rect, radius: f32) {
+        let c = self.theme.colors;
         // Widest and faintest first. Each layer adds to the ones under it.
         for (spread, drop, share) in [(3.0, 3.0, 5), (1.5, 2.0, 4), (0.5, 1.0, 3)] {
             let shape = Rect::new(

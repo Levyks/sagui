@@ -1,9 +1,10 @@
-use crate::chrome;
+use crate::chrome::{self, Restyle};
 use crate::drag::{DropEdge, drop_edge, paint_drop_mark};
 use crate::label::{IntoTextSource, TextSource};
 use crate::menu::{Closing, Entries, IntoItemIcon, ItemIcon, MenuItem, popup_menu};
 use crate::reorder::{MoveWords, Reorder, landed, order, step};
 use rustc_hash::{FxHashMap, FxHashSet};
+use sagui_core::color::Color;
 use sagui_core::event::{
     DragDropEffects, DragEvent, Event, Key, Modifiers, MouseButton, Propagation,
 };
@@ -129,6 +130,32 @@ pub enum TabStyle {
     Pill,
 }
 
+/// What the strip of a tab control paints, for
+/// [`strip_style`](TabControl::strip_style).
+///
+/// Each call gets the style that the theme gives and returns the one to paint.
+/// Later releases may add fields, so write a style from the given one, with
+/// `..s`: `TabsStyle { radius: 0.0, ..s }`.
+#[derive(Clone, Copy, Debug)]
+pub struct TabsStyle {
+    /// The line under the chosen tab of an underline strip.
+    pub indicator: Color,
+    /// Titles of the tabs that are not chosen.
+    pub text: Color,
+    /// Title of the chosen tab, and of the one under the pointer. The icon of the
+    /// chosen tab keeps the accent unless this is changed.
+    pub selected_text: Color,
+    /// Behind the chosen tab: the pill or the card. Transparent for an underline
+    /// strip, unless a colour is set.
+    pub selected_fill: Color,
+    /// Behind the tab under the pointer.
+    pub hover: Color,
+    /// Corner of a card or pill and of the fill under the pointer.
+    pub radius: f64,
+}
+
+type Custom = dyn Fn(TabsStyle, &Theme, NodeFlags) -> TabsStyle;
+
 /// A strip of tabs over their pages. `K` is what a tab is known by in
 /// [`on_reorder`](Self::on_reorder): the `String` key of its [`TabItem`], or the
 /// application's own key with [`keyed_tabs`].
@@ -145,6 +172,8 @@ pub struct TabControl<K = String> {
     keyed: bool,
     tabs: ReactiveProp<Vec<TabItem>>,
     style: TabStyle,
+    /// Set by `strip_style`.
+    restyle: Restyle<Custom>,
     placement: TabPlacement,
     closable: bool,
     on_close: Option<Box<dyn FnMut(usize)>>,
@@ -165,6 +194,7 @@ pub fn tab_control(selected: RwSignal<usize>, tabs: impl IntoReactive<Vec<TabIte
         keyed: false,
         tabs: tabs.into_reactive(),
         style: TabStyle::Underline,
+        restyle: None,
         placement: TabPlacement::Top,
         closable: false,
         on_close: None,
@@ -232,6 +262,7 @@ pub fn keyed_tabs<T: 'static, K: Clone + Eq + std::hash::Hash + 'static, V: View
         keyed: true,
         tabs,
         style: TabStyle::Underline,
+        restyle: None,
         placement: TabPlacement::Top,
         closable: false,
         on_close: None,
@@ -278,6 +309,24 @@ impl<K: 'static> TabControl<K> {
         self.style = style;
         self
     }
+
+    /// Adjusts the colours and corner of the strip. `f` receives the style the
+    /// theme gives and the state of the widget, and returns the style to paint.
+    /// The focus ring stays, and disabled tabs keep the disabled colour.
+    pub fn strip_style(
+        mut self,
+        f: impl Fn(TabsStyle, &Theme, NodeFlags) -> TabsStyle + 'static,
+    ) -> Self {
+        self.restyle = Some(Rc::new(Box::new(
+            move |style: TabsStyle, theme: &Theme, state: NodeFlags| {
+                let mut own = f(style, theme, state);
+                own.radius = own.radius.max(0.0);
+                own
+            },
+        )));
+        self
+    }
+
     pub fn placement(mut self, placement: TabPlacement) -> Self {
         self.placement = placement;
         self
@@ -351,6 +400,7 @@ struct TabControlWidget {
     strip: Rect,
     hovered_tab: Option<usize>,
     style: TabStyle,
+    restyle: Restyle<Custom>,
     placement: TabPlacement,
     closable: bool,
     /// Shared with the menu of the tabs that do not fit.
@@ -431,6 +481,7 @@ impl<K: 'static> View for TabControl<K> {
                     strip: Rect::ZERO,
                     hovered_tab: None,
                     style: self.style,
+                    restyle: self.restyle,
                     placement: self.placement,
                     closable: self.closable,
                     from_menu: self.from_menu,
@@ -467,9 +518,9 @@ impl TabLook {
         let m = theme.metrics;
         let control = f64::from(m.control_height);
         Self {
-            strip: control + f64::from(m.gap_label),
+            strip: f64::from(theme.tabs.height),
             row: f64::from(m.row_height),
-            pad: f64::from(theme.row.padding_x) + f64::from(m.gap_label),
+            pad: f64::from(theme.tabs.padding_x),
             gap: f64::from(theme.check.gap),
             space: f64::from(m.gap_label),
             icon: f64::from(m.icon_size),
@@ -599,7 +650,29 @@ impl TabControlWidget {
         }))
     }
 
-    fn paint_header(&self, cx: &mut PaintCx<'_>, i: usize, rect: Rect) {
+    /// The style of the theme, then what `strip_style` makes of it.
+    fn colors(&self, theme: &Theme, state: NodeFlags) -> TabsStyle {
+        let c = theme.colors;
+        let selected_fill = match self.style {
+            TabStyle::Underline => Color::TRANSPARENT,
+            TabStyle::Card => c.surface,
+            TabStyle::Pill => c.selection,
+        };
+        let style = TabsStyle {
+            indicator: c.accent,
+            text: c.muted,
+            selected_text: c.text,
+            selected_fill,
+            hover: c.hover,
+            radius: theme.tabs.radius.into(),
+        };
+        match &self.restyle {
+            Some(restyle) => restyle(style, theme, state),
+            None => style,
+        }
+    }
+
+    fn paint_header(&self, cx: &mut PaintCx<'_>, i: usize, rect: Rect, style: &TabsStyle) {
         let theme = *cx.theme();
         let c = theme.colors;
         let look = self.look;
@@ -607,9 +680,9 @@ impl TabControlWidget {
         let color = if !self.enabled[i] {
             c.disabled_text
         } else if active || self.hovered_tab == Some(i) {
-            c.text
+            style.selected_text
         } else {
-            c.muted
+            style.text
         };
         let mid = rect.center().y;
         let mut x = rect.x0 + look.pad;
@@ -620,7 +693,7 @@ impl TabControlWidget {
                 x + look.icon,
                 mid + look.icon * 0.5,
             );
-            let tint = if active && self.enabled[i] {
+            let tint = if active && self.enabled[i] && style.selected_text == c.text {
                 c.accent_ink
             } else {
                 color
@@ -1027,6 +1100,8 @@ impl Widget for TabControlWidget {
         if self.style != TabStyle::Pill {
             cx.fill_rect(edge(strip, 1.), c.hairline);
         }
+        let style = self.colors(&theme, state);
+        let radius = style.radius as f32;
         cx.with_clip(self.viewport, |cx| {
             for (i, (&shown, &rect)) in self.header_rects.iter().zip(&self.full_rects).enumerate() {
                 if shown.width() < 16. || shown.height() < 16. {
@@ -1034,15 +1109,19 @@ impl Widget for TabControlWidget {
                 }
                 let active = i == self.cached_selected;
                 let hovered = self.hovered_tab == Some(i) && self.enabled[i];
-                let pill = chrome::rounded(rect, theme.button.radius.max(theme.row.radius));
+                let pill = chrome::rounded(rect, radius);
                 if hovered && !active {
-                    cx.fill_rounded_rect(pill, c.hover);
+                    cx.fill_rounded_rect(pill, style.hover);
                 }
                 if active && self.enabled[i] {
                     match self.style {
                         // Drawn once, after the headers: it slides between them.
-                        TabStyle::Underline => {}
-                        TabStyle::Pill => cx.fill_rounded_rect(pill, c.selection),
+                        TabStyle::Underline => {
+                            if style.selected_fill != Color::TRANSPARENT {
+                                cx.fill_rounded_rect(pill, style.selected_fill);
+                            }
+                        }
+                        TabStyle::Pill => cx.fill_rounded_rect(pill, style.selected_fill),
                         TabStyle::Card => {
                             // A card open towards the page it belongs to.
                             let mut card = rect;
@@ -1052,31 +1131,31 @@ impl Widget for TabControlWidget {
                                 TabPlacement::Left => card.x1 = strip.x1,
                                 TabPlacement::Right => card.x0 = strip.x0,
                             }
-                            let shape = chrome::rounded(card, theme.button.radius);
-                            cx.fill_rounded_rect(shape, c.surface);
+                            let shape = chrome::rounded(card, radius);
+                            cx.fill_rounded_rect(shape, style.selected_fill);
                             cx.stroke_rounded_rect(shape, c.hairline, 1.);
-                            let mut join = edge(card, f64::from(theme.button.radius).max(1.5));
+                            let mut join = edge(card, f64::from(radius).max(1.5));
                             if self.vertical() {
                                 join = join.inset(Insets::new(0., -1., 0., -1.));
                             } else {
                                 join = join.inset(Insets::new(-1., 0., -1., 0.));
                             }
-                            cx.fill_rect(join, c.surface);
+                            cx.fill_rect(join, style.selected_fill);
                         }
                     }
                 }
                 if active && state.contains(NodeFlags::FOCUS_VISIBLE) {
-                    chrome::focus_ring(cx, rect.inset(-1.0), theme.button.radius);
+                    chrome::focus_ring(cx, rect.inset(-1.0), radius);
                 }
                 // A squeezed header must not ink over its neighbours.
-                cx.with_clip(rect, |cx| self.paint_header(cx, i, rect));
+                cx.with_clip(rect, |cx| self.paint_header(cx, i, rect, &style));
             }
             let chosen = self.cached_selected;
             if self.style == TabStyle::Underline
                 && let Some(&rect) = self.full_rects.get(chosen)
                 && self.enabled[chosen]
             {
-                let mut marker = edge(strip, 2.);
+                let mut marker = edge(strip, theme.tabs.indicator.into());
                 let origin = if self.vertical() { strip.y0 } else { strip.x0 };
                 let (near, far) = if self.vertical() {
                     (rect.y0 + look.space, rect.y1 - look.space)
@@ -1093,7 +1172,7 @@ impl Widget for TabControlWidget {
                 } else {
                     (marker.x0, marker.x1) = (near, far);
                 }
-                cx.fill_rect(marker, c.accent);
+                cx.fill_rect(marker, style.indicator);
             }
         });
         if let Some(reorder) = &self.reorder {
@@ -1101,7 +1180,7 @@ impl Widget for TabControlWidget {
         }
         if let Some(more) = self.more {
             if self.hovered_more {
-                cx.fill_rounded_rect(chrome::rounded(more, theme.button.radius), c.hover);
+                cx.fill_rounded_rect(chrome::rounded(more, radius), style.hover);
             }
             crate::icons::draw_chevron_down(cx, more.center(), c.muted);
         }
