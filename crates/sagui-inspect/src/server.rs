@@ -58,6 +58,7 @@ pub struct Connector {
     highlight: Option<(u32, NodeId)>,
     picking: bool,
     hovered: Option<(u32, NodeId)>,
+    acted: Option<u32>,
     before: Vec<Item>,
     revision: u64,
 }
@@ -93,6 +94,7 @@ impl Connector {
             highlight: None,
             picking: false,
             hovered: None,
+            acted: None,
             before: Vec::new(),
             revision: 0,
         }
@@ -224,6 +226,14 @@ impl Connector {
                 Some(index) => index,
                 None => return error("The window of this widget is closed.".into()),
             },
+            // The window that was acted in, which may have closed by that.
+            (None, None) if matches!(request.op, Op::Changes) => {
+                match numbers.iter().position(|n| Some(*n) == self.acted) {
+                    Some(index) => index,
+                    None if self.acted.is_none() => front,
+                    None => return error("The window has closed.".into()),
+                }
+            }
             (None, None) => front,
         };
         let status = |me: &Self, windows: &[Window<'_>]| {
@@ -347,6 +357,7 @@ impl Connector {
             }
             Op::Act { target, action } => {
                 engine::settle(window.tree);
+                self.acted = Some(number);
                 self.before = engine::outline(window.tree, None, false);
                 let done = engine::act(window.tree, target.as_deref(), &action);
                 if !after.touched.contains(&index) {

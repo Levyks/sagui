@@ -161,6 +161,16 @@ fn an_id_means_one_widget_of_one_window() {
     let status = app.status();
     assert_eq!(status.selected.as_ref(), Some(&delete));
     assert_eq!(status.selected_window, 0);
+    // What changed is asked about the window that was acted in, not the one in front.
+    let changes = app.ask(None, Op::Changes);
+    let Ok(Reply::Changes { changes }) = changes else {
+        panic!("{changes:?}")
+    };
+    // The button has the focus since it was pressed.
+    assert!(
+        changes.iter().all(|c| c.contains("Delete everything")),
+        "{changes:?}"
+    );
     // A new window does not get the number of the closed one.
     app.pages.push(page(72, || col![button("New")]));
     assert!(app.click(None, &keep).unwrap_err().contains("closed"));
@@ -168,6 +178,7 @@ fn an_id_means_one_widget_of_one_window() {
     assert!(new != keep && new != delete);
     app.pages.remove(0);
     assert_eq!(app.status().selected, None);
+    assert!(app.ask(None, Op::Changes).unwrap_err().contains("closed"));
 }
 
 #[test]
