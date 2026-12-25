@@ -1198,6 +1198,9 @@ pub struct UiTree {
     system_dark: RwSignal<Option<bool>>,
     system_scope: Option<std::rc::Rc<ReactiveScope>>,
     localization: Option<Localization>,
+    /// The same for [`host::localization`](crate::host::localization). Owned by
+    /// `system_scope` and shared with secondary trees.
+    locale: RwSignal<Option<Localization>>,
     localization_signal: Option<ReadSignal<Localization>>,
     last_reactive_epoch: u64,
     frozen_reactive_epoch: Option<u64>,
@@ -1246,6 +1249,7 @@ impl UiTree {
         tree.reduced_motion = self.reduced_motion;
         tree.today = self.today.clone();
         tree.system_dark = self.system_dark;
+        tree.locale = self.locale;
         tree.system_scope = self.system_scope.clone();
         self.finger.share(&mut tree.finger);
         tree
@@ -1300,7 +1304,8 @@ impl UiTree {
             node.flags.insert(NodeFlags::NEEDS_LAYOUT);
             node.last_constraints = None;
         }
-        self.localization = Some(localization);
+        self.localization = Some(localization.clone());
+        self.locale.set(Some(localization));
         self.needs_layout = true;
         self.needs_a11y = true;
         self.invalidate_all_paint();
@@ -1327,6 +1332,7 @@ impl UiTree {
     fn new_with_locale(localization: Option<Localization>) -> Self {
         let mut system_scope = ReactiveScope::new();
         let system_dark = system_scope.signal(None);
+        let locale = system_scope.signal(localization.clone());
         Self {
             nodes: SlotMap::with_key(),
             backend_name: None,
@@ -1394,6 +1400,7 @@ impl UiTree {
             system_dark,
             system_scope: Some(std::rc::Rc::new(system_scope)),
             localization,
+            locale,
             localization_signal: None,
             last_reactive_epoch: reactive::current_epoch(),
             frozen_reactive_epoch: None,
@@ -1702,6 +1709,7 @@ impl UiTree {
             timers: self.timers.clone(),
             today: self.today.clone(),
             system_dark: Some(self.system_dark),
+            locale: self.locale,
         });
         let mut scope = ReactiveScope::new();
         let node = scope.run(|| build(self));

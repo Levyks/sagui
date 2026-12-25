@@ -1,0 +1,16 @@
+# The default language. Its messages give the others their shape.
+language = "Language"
+
+[greetings]
+hello = "Hello!"
+welcome = "Welcome back, {name}!"
+
+[cart]
+title = "Your cart"
+items = { one = "{count} item", other = "{count} items" }
+weight = "Weight: {kilos} kg"
+add = "Add one"
+remove = "Remove one"
+
+[profile]
+name = "Your name"

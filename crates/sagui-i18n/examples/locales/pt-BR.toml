@@ -1,0 +1,15 @@
+language = "Idioma"
+
+[greetings]
+hello = "Olá!"
+welcome = "Que bom ver você de novo, {name}!"
+
+[cart]
+title = "Seu carrinho"
+items = { one = "{count} item", other = "{count} itens" }
+weight = "Peso: {kilos} kg"
+add = "Adicionar um"
+remove = "Remover um"
+
+[profile]
+name = "Seu nome"
