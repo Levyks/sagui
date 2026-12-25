@@ -14,7 +14,35 @@ pub(crate) fn name_process(id: &str) {
     }
 }
 
-#[cfg(not(windows))]
+/// For the notifications of Linux.
+#[cfg(x11)]
+static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// The application's title, which winit does not give back on X11 and Wayland.
+#[cfg(x11)]
+static TITLE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+#[cfg(x11)]
+pub(crate) fn keep_title(title: &str) {
+    let _ = TITLE.set(title.to_owned());
+}
+
+#[cfg(x11)]
+pub(crate) fn title() -> &'static str {
+    TITLE.get().map_or("", String::as_str)
+}
+
+#[cfg(x11)]
+pub(crate) fn app_id() -> Option<&'static str> {
+    ID.get().map(String::as_str)
+}
+
+#[cfg(x11)]
+pub(crate) fn name_process(id: &str) {
+    let _ = ID.set(id.to_owned());
+}
+
+#[cfg(not(any(windows, x11)))]
 pub(crate) fn name_process(_: &str) {}
 
 /// The class of a window on X11 and the application of one on Wayland, by which a

@@ -147,37 +147,6 @@ impl Look<'_> {
             .is_some_and(|i| i.flags.contains(NodeFlags::DISABLED))
     }
 
-    /// The part of a line whose letters are all in `clip`. `None` for a script that runs
-    /// from right to left, where the letters are in another order than their places.
-    fn readable(&self, run: &TextRun, clip: Rect) -> Option<String> {
-        let backwards = |c: char| matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fefc}');
-        if run.text.chars().any(backwards) {
-            return None;
-        }
-        // The font of the line is not known here, but its width is.
-        let width = |text: &str| self.tree.measure_plain(text, 14.0).width;
-        let scale = run.bounds.width() / width(&run.text).max(1.0);
-        let at = |end: usize| run.bounds.x0 + width(&run.text[..end]) * scale;
-        let mut part = String::new();
-        let mut left = run.bounds.x0;
-        for (i, c) in run.text.char_indices() {
-            let right = at(i + c.len_utf8());
-            if left >= clip.x0 - 0.5 && right <= clip.x1 + 0.5 {
-                part.push(c);
-            }
-            left = right;
-            if left > clip.x1 || i > 1000 {
-                break;
-            }
-        }
-        let part = part.trim();
-        Some(if part.chars().count() > 80 {
-            part.chars().take(77).collect::<String>() + "..."
-        } else {
-            part.to_owned()
-        })
-    }
-
     fn text(&self, run: &TextRun) -> Option<Problem> {
         let seen = run.visible_bounds();
         let text = run.text.trim();
@@ -200,14 +169,7 @@ impl Look<'_> {
             let what = if gone {
                 "is cut off completely".into()
             } else {
-                // Cut between two words it looks whole, so the number alone explains little.
-                match self.readable(run, clip) {
-                    Some(part) if part.is_empty() => {
-                        format!("is cut off by {cut:.0} px: not one letter shows whole")
-                    }
-                    Some(part) => format!("is cut off by {cut:.0} px: shows only {part:?}"),
-                    None => format!("is cut off by {cut:.0} px"),
-                }
+                format!("is cut off by {cut:.0} px")
             };
             return Some(self.problem(
                 "cut_off",
