@@ -18,9 +18,24 @@ def targets = [
     'x86'        : 'i686-linux-android',
 ]
 
+// Android Studio started from the Dock on macOS does not have the shell's PATH.
+def cargo = 'cargo'
+def path = System.getenv('PATH')
+def program = System.getProperty('os.name').startsWith('Windows') ? 'cargo.exe' : 'cargo'
+if (!path?.split(File.pathSeparator)?.any { new File(it, program).file }) {
+    def home = System.getenv('CARGO_HOME') ?: "${System.getProperty('user.home')}/.cargo"
+    def found = new File(home, "bin/${program}")
+    if (found.file) {
+        cargo = found.path
+        // For cargo to find rustc there too.
+        path = found.parent + File.pathSeparator + path
+    }
+}
+
 def metadata = new JsonSlurper().parseText(providers.exec {
     workingDir rustProject
-    commandLine 'cargo', 'metadata', '--format-version', '1'
+    if (cargo != 'cargo') environment 'PATH', path
+    commandLine cargo, 'metadata', '--format-version', '1'
 }.standardOutput.asText.get())
 
 def halves = metadata.packages.findAll { it.name == 'sagui-android' }
@@ -65,10 +80,12 @@ android.buildTypes.all { type ->
                 def under = target.replace('-', '_')
                 runs.exec.exec {
                     workingDir rustProject
-                    commandLine(['cargo', 'build', '--lib', '--target', target] + (release ? ['--release'] : []))
+                    // The linker's arguments go to rustc itself: a RUSTFLAGS variable of
+                    // the developer's would replace them in the environment.
+                    commandLine([cargo, 'rustc', '--lib', '--target', target] + (release ? ['--release'] : []) +
+                            ['--', "-Clink-arg=--target=${clang}", '-Clink-arg=-Wl,-z,max-page-size=16384'])
+                    if (cargo != 'cargo') environment 'PATH', path
                     environment "CARGO_TARGET_${upper}_LINKER", new File(prebuilt, "clang${exe}").path
-                    environment "CARGO_TARGET_${upper}_RUSTFLAGS",
-                            "-Clink-arg=--target=${clang} -Clink-arg=-Wl,-z,max-page-size=16384"
                     // For crates that compile C.
                     environment "CC_${under}", new File(prebuilt, "clang${exe}").path
                     environment "CFLAGS_${under}", "--target=${clang}"

@@ -14,8 +14,8 @@ rustup target add aarch64-linux-android x86_64-linux-android
 
 Copy [`templates/android`](https://github.com/Levyks/sagui/tree/main/templates/android) and change three names:
 
-- `name` and `[lib] name` in `Cargo.toml`
-- `rustLibrary`, `namespace` and `applicationId` in `android/app/build.gradle`
+- `name` in `Cargo.toml`, leaving `[lib] name` as it is
+- `namespace` and `applicationId` in `android/app/build.gradle`
 - `app_name` in `android/app/src/main/res/values/strings.xml`
 
 Outside this repository, also give sagui a version instead of a path in `Cargo.toml`. `ndkVersion` in `android/app/build.gradle` must be one you have installed, and `ANDROID_HOME` or `android/local.properties` must say where the SDK is.
@@ -25,6 +25,8 @@ Outside this repository, also give sagui a version instead of a path in `Cargo.t
 | see it on the desktop | `cargo run` |
 | install it on a phone or emulator | `cd android`, then `./gradlew installDebug` |
 | build for the store | `./gradlew bundleRelease`, after adding a [signing configuration](https://developer.android.com/build/building-cmdline#sign_cmdline) |
+
+The signing key and its passwords are not for the repository: the template's `.gitignore` leaves out `*.jks`, `*.keystore` and `keystore.properties`. Keep a copy somewhere safe, as an update must be signed with the same key.
 
 `-Pabi=x86_64` or `-Pabi=arm64-v8a` builds for one kind of device only, which is faster. Android Studio does it by itself. Open the `android` folder there.
 
@@ -49,16 +51,18 @@ The default features of sagui draw with the system's Canvas on Android and with 
 - The application gets the part of the window that no bar, notch or keyboard covers. Its background, and what a dialog dims it with, continue behind the bars.
 - Tapping a text field opens the keyboard. Suggestions, corrections and deletion work on the field's text. The field scrolls into view. Passwords and code are not suggested from.
 - Holding a word selects it, with handles, the system's magnifier and a bar with Cut, Copy and Paste. Holding anything else opens its context menu.
-- Back closes the topmost popup or dialog, then the top page of a `page_stack`, then whatever `.on_back(..)` asks for. With nothing to close it leaves the application, after asking `App::on_closing`.
+- Back closes the topmost popup or dialog, then the top page of a `page_stack`, then whatever `.on_back(..)` asks for. With nothing to close it leaves the application, after asking `App::on_closing`. `Cx::close_window` asks it too, as on the desktop.
 - Light and dark, the text size, rotation and split screen are followed live. "Remove animations" is read when the view is made.
 - Content pulled past its end stretches, and the phone vibrates when something is held, armed or moved step by step.
 - The application keeps its state while its process lives, also when Android makes a new activity. Save what must outlive the process yourself.
 - With the `a11y` feature, screen readers get the same information as on the desktop, through [AccessKit](https://accesskit.dev).
-- `ui_dispatcher()` works from any thread, and the clipboard holds text. A mouse and a hardware keyboard work as on the desktop.
+- `ui_dispatcher()` works from any thread, and the clipboard holds text. A mouse and a hardware keyboard work as on the desktop, dead keys for accents included.
 - Links, sharing, pickers, saving, permissions and notifications go through [`sagui::system`](system.md).
-- A panic becomes a Java exception with the same message. It is in `adb logcat` under `sagui`.
+- The id that `system::on_notification` hears is no proof of anything. Do not let a tap alone delete, pay or send: show what it is about and let the user act there.
+- One activity shows the application: the template's manifest has `launchMode="singleTask"`, so that no second one is made over it. Keep that line, also for an activity of your own.
+- A panic, also one in the function given to `android_main!`, becomes a Java exception with the same message. It is in `adb logcat` under `sagui`.
 
-`SaguiView` can also be placed in a layout of your own. Load the library with `System.loadLibrary` first. There is one application per process, shown by the newest view.
+`SaguiView` can also be placed in a layout of your own. Load the library with `System.loadLibrary` first. There is one application per process, shown by the newest view; an older one takes it back when its window is seen or gets the focus again.
 
 ## Limits
 
@@ -66,4 +70,6 @@ The default features of sagui draw with the system's Canvas on Android and with 
 - The user's text size changes the sizes of the theme. A size you give to one view, or a theme you give to `theme_scope`, stays as it is.
 - The keyboard is given the whole text of a field on every change, so very long documents will type slowly.
 - AccessKit's Android adapter has [open issues](https://github.com/AccessKit/accesskit/issues), such as changes of check boxes that TalkBack does not say.
+- When Android ends the process while a file picker or another screen of the system is in front, the answer is lost: the application starts anew and the callback never runs.
+- Android does not say that a permission is refused for good, so sagui notes a refusal in the folder that backups leave out. After a refusal, if the user allows the permission and takes it back in the system's settings without the application looking in between, `system::permission` may say `Denied` while a request would still ask. One refused only in the settings or by a device's administrator says `Prompt`.
 - `App::font_bytes` is ignored. `App::font_family` takes a family installed on the device.
