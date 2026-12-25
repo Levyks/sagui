@@ -13,6 +13,9 @@ pub struct App {
     config: AppConfig,
     /// A title of the main window that can change.
     title: Option<ReactiveProp<String>>,
+    /// Reads such texts again in the language of the application. Set by what
+    /// is given one, so that other programs have no code for it.
+    in_its_language: Option<fn(&mut AppConfig, Option<&ReactiveProp<String>>)>,
 }
 
 impl std::fmt::Debug for App {
@@ -46,6 +49,9 @@ impl App {
         };
         self.config.title = title;
         self.config.title_signal = None;
+        if changing.is_some() {
+            self.in_its_language = Some(in_its_language);
+        }
         self.title = changing;
         self
     }
@@ -156,6 +162,9 @@ impl App {
 
     /// Attaches a system tray icon (requires the `tray` feature on desktop hosts).
     pub fn tray_icon(mut self, tray: TrayIconConfig) -> Self {
+        if tray.tooltip_source.is_some() {
+            self.in_its_language = Some(in_its_language);
+        }
         self.config.tray = Some(tray);
         self
     }
@@ -358,8 +367,12 @@ impl App {
         V: View + 'static,
     {
         let title = self.title;
+        let mut config = self.config;
+        if let Some(read) = self.in_its_language {
+            read(&mut config, title.as_ref());
+        }
         host.run(
-            in_its_language(self.config, title.as_ref()),
+            config,
             Some(Box::new(move |tree| {
                 if let Some(title) = title {
                     tree.set_window_title(title);
@@ -371,7 +384,11 @@ impl App {
 
     /// Runs the application without a main window (e.g. a system-tray-only utility).
     pub fn run_windowless_with<H: PlatformHost>(self, host: H) {
-        host.run(in_its_language(self.config, self.title.as_ref()), None);
+        let mut config = self.config;
+        if let Some(read) = self.in_its_language {
+            read(&mut config, self.title.as_ref());
+        }
+        host.run(config, None);
     }
 }
 
@@ -413,13 +430,13 @@ fn an_app_id_is_a_name_that_is_safe_everywhere() {
 
 /// The texts of the window and the tray icon were read when they were given, maybe
 /// before the language was. The first window shows them in the right one.
-fn in_its_language(mut config: AppConfig, title: Option<&ReactiveProp<String>>) -> AppConfig {
+fn in_its_language(config: &mut AppConfig, title: Option<&ReactiveProp<String>>) {
     let tooltip = config
         .tray
         .as_ref()
         .and_then(|tray| tray.tooltip_source.clone());
     if title.is_none() && tooltip.is_none() {
-        return config;
+        return;
     }
     let locale = match config.localization_signal {
         Some(signal) => Some(signal.get_untracked()),
@@ -436,5 +453,4 @@ fn in_its_language(mut config: AppConfig, title: Option<&ReactiveProp<String>>) 
             }
         });
     });
-    config
 }
