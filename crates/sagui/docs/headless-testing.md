@@ -54,6 +54,8 @@ Use `button`, `input`, `checkbox`, `radio` (also a segment of `segmented`), `tab
 - `ui.by_text("Saved")` also finds such painted text, command by command, to look at it or click it.
 - Use `ui.text_runs()` for command-level text, owner node, measured line box and effective clip. `drawn_texts()` includes clipped commands. Neither a command nor an accessible name by itself proves that a pixel was visible.
 
+Text fields take PC shortcuts such as Ctrl+A in a test on every system, also on a Mac, where the Mac ones work as well. In an application on a Mac only the Mac ones do.
+
 `ui.clipboard_text()` reads the clipboard, and `ui.clipboard_files()` what `Cx::clipboard_set_files` last put there.
 
 A click targets a point inside the visible bounds and checks hit testing. A covered, disabled or offscreen target fails. Call `scroll_into_view()` explicitly to reveal a descendant, or a uniquely named item of an expanded tree, a table or a list, such as `ui.cell("Customer 400")` for a row that is not shown. Expand collapsed ancestors first. For accessibility-specific tests, `perform(action)` routes an AccessKit request directly.

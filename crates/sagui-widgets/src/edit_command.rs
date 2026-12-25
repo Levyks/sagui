@@ -200,12 +200,14 @@ impl KeyTable {
 
 /// The command bound to a key press on the current platform.
 pub(crate) fn command_for(key: Key, modifiers: Modifiers) -> Option<EditCommand> {
-    if cfg!(target_os = "macos") {
+    let mac = cfg!(target_os = "macos");
+    if mac && !sagui_core::host::pc_shortcuts() {
         return MAC.lookup(key, modifiers);
     }
     let command = PC.lookup(key, modifiers);
-    if cfg!(target_arch = "wasm32") {
-        // A browser may run on a Mac; its extra shortcuts do not clash with the PC ones.
+    if mac || cfg!(target_arch = "wasm32") {
+        // A browser may run on a Mac, and a test may be written for either; the extra
+        // shortcuts of the Mac do not clash with the PC ones.
         return command.or_else(|| MAC.lookup(key, modifiers));
     }
     command

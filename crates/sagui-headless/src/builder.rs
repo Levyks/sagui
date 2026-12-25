@@ -102,6 +102,7 @@ impl TestBuilder {
     }
 
     pub fn mount<V: View>(mut self, build: impl FnOnce() -> V) -> TestApp {
+        sagui_core::host::accept_pc_shortcuts();
         let root = self.tree.mount(|tree| build().build(tree));
         self.tree.set_root(root);
         let mut app = TestHarness {

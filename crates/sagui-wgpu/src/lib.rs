@@ -1496,12 +1496,14 @@ mod conformance {
             gpu.readback().unwrap()
         };
         let new = || WgpuRenderer::new_headless(96, 48).unwrap();
+        // A software GPU rounds a glyph differently at another place in the atlas.
+        let same = |a: &[u8], b: &[u8]| a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 2);
         let (normal, italic) = (draw(&mut new(), false), draw(&mut new(), true));
-        assert!(normal != italic);
+        assert!(!same(&normal, &italic));
         let mut gpu = new();
-        assert!(draw(&mut gpu, false) == normal && draw(&mut gpu, true) == italic);
+        assert!(same(&draw(&mut gpu, false), &normal) && same(&draw(&mut gpu, true), &italic));
         let mut gpu = new();
-        assert!(draw(&mut gpu, true) == italic && draw(&mut gpu, false) == normal);
+        assert!(same(&draw(&mut gpu, true), &italic) && same(&draw(&mut gpu, false), &normal));
     }
     #[test]
     fn a_borrowed_character_is_drawn_and_thickened_for_bold() {

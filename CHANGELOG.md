@@ -127,6 +127,7 @@ Fixes only. No public item was removed or renamed.
 - `.required()` messages follow the app's language. The `Form` derive still reports English.
 - An empty `select` opens a "No items" row. Long table and list text ends in an ellipsis, and custom cells line up with plain ones.
 - `number_input` documents its default range of 0 to 100. Debug builds warn when a value starts outside the range.
+- Tests: text fields take PC shortcuts such as Ctrl+A on a Mac too, so a test does the same on every system.
 - Tests: `by_text` treats a row and the text inside it as one match, failures list the nearest matches instead of the whole tree, and `sagui::headless::Role` is exported.
 
 ## 0.4.0

@@ -998,7 +998,7 @@ impl GdiTextMeasurer {
             SelectObject(self.mem_dc, old);
             found
         };
-        (found != 0).then(|| metrics.tmAscent as f32 / scale)
+        (found != 0).then_some(metrics.tmAscent as f32 / scale)
     }
 }
 

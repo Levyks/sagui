@@ -18,6 +18,7 @@ pub(crate) struct Host {
 }
 
 thread_local! {
+    static PC_SHORTCUTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static CURRENT: RefCell<Option<Host>> = const { RefCell::new(None) };
 }
 
@@ -98,4 +99,17 @@ pub fn ui_dispatcher() -> Option<UiDispatcher> {
             .as_ref()
             .and_then(|host| host.dispatcher.clone())
     })
+}
+
+/// Lets text fields on this thread take the shortcuts of a PC on a Mac as well, so that
+/// a headless test does the same everywhere.
+#[doc(hidden)]
+pub fn accept_pc_shortcuts() {
+    PC_SHORTCUTS.set(true);
+}
+
+/// See [`accept_pc_shortcuts`].
+#[doc(hidden)]
+pub fn pc_shortcuts() -> bool {
+    PC_SHORTCUTS.get()
 }
