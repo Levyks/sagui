@@ -7,6 +7,9 @@ use crate::reactive::{self, Bind, IntoReactive, ReactiveProp, RwSignal};
 use crate::style::{IntoThemeSource, ThemeMode, WindowBackdrop};
 use crate::tree::View;
 
+/// The type of `in_its_language` below.
+type InItsLanguage = fn(&mut AppConfig, Option<&ReactiveProp<String>>);
+
 /// Platform-agnostic builder for configuring and running a `sagui` application.
 #[derive(Default)]
 pub struct App {
@@ -15,7 +18,7 @@ pub struct App {
     title: Option<ReactiveProp<String>>,
     /// Reads such texts again in the language of the application. Set by what
     /// is given one, so that other programs have no code for it.
-    in_its_language: Option<fn(&mut AppConfig, Option<&ReactiveProp<String>>)>,
+    in_its_language: Option<InItsLanguage>,
 }
 
 impl std::fmt::Debug for App {
