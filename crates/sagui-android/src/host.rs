@@ -323,7 +323,7 @@ impl Host {
         self.ticking || self.touch.is_flinging() || self.tree.is_animating()
     }
 
-    pub(crate) fn typing(&self) -> Option<(NodeId, TextInputKind)> {
+    fn typing(&self) -> Option<(NodeId, TextInputKind)> {
         // Only text widgets have a caret to place a keyboard at.
         self.tree.ime_cursor_area()?;
         Some((self.tree.focused()?, self.tree.text_input_kind()))
