@@ -1458,7 +1458,10 @@ impl Widget for TreeWidget {
             Action::Click if self.mark(i).is_some() => self.toggle_check(i),
             Action::Click => {
                 if let Ok(pos) = self.model.flat.binary_search(&i) {
-                    self.select(pos, Modifiers::empty());
+                    // As in a list: a screen reader has no Ctrl, so a multiple
+                    // selection is ticked one by one.
+                    let ctrl = self.items.is_multiple().then_some(Modifiers::CTRL);
+                    self.select(pos, ctrl.unwrap_or_default());
                 }
                 if self.options.activate_on_click {
                     self.activate(i);
