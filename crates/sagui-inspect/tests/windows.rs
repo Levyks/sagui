@@ -43,9 +43,18 @@ impl App {
     }
 
     fn ask(&mut self, window: Option<usize>, op: Op) -> Result<Reply, String> {
+        self.ask_from(1, window, op)
+    }
+
+    fn ask_from(&mut self, from: u64, window: Option<usize>, op: Op) -> Result<Reply, String> {
         let (send, answer) = channel();
         let _ = self.jobs.send(Job {
-            request: Request { id: 1, window, op },
+            request: Request {
+                id: 1,
+                window,
+                from,
+                op,
+            },
             answer: Box::new(move |reply| {
                 let _ = send.send(reply);
             }),
@@ -119,6 +128,7 @@ impl App {
         let op = Op::Shot {
             target: target.map(str::to_owned),
             mark: true,
+            still: false,
         };
         assert!(matches!(self.ask(None, op), Ok(Reply::Picture(_))));
         self.drawn.borrow().clone()
@@ -265,4 +275,161 @@ fn the_outline_costs_nothing_for_each_frame() {
     }
     assert!(first > 0);
     assert!(start.elapsed() < once, "{:?} {once:?}", start.elapsed());
+}
+
+/// Behind a dialog the rest of the window says nothing to a screen reader, but it is drawn.
+#[test]
+fn a_password_behind_a_dialog_is_in_no_picture() {
+    let open = signal(false);
+    let tab = signal(0);
+    let mut app = App::new(vec![
+        page(1, || col![button("Other window")]),
+        page(2, move || {
+            col![
+                password_box(signal(String::from("hunter2"))).label("Password"),
+                show(
+                    move || tab.get() == 1,
+                    password_box(signal(String::from("hunter3"))).label("Second")
+                ),
+                dialog(open, || col![text("Sure?"), button("Yes")]),
+            ]
+        }),
+    ]);
+    // Shown, and then the page of the second one is hidden and shown again.
+    for name in ["Password", "Second"] {
+        tab.set(1);
+        app.tree(1);
+        let items = app.tree(1);
+        let field = items.iter().position(|i| i.name == name).unwrap();
+        let show = items[field..].iter().find(|i| i.kind == "button").unwrap();
+        let id = show.id.clone();
+        app.click(None, &id).unwrap();
+    }
+    let on_screen = |app: &App| -> Vec<String> {
+        let runs = app.pages[1].tree.text_runs();
+        let texts = runs.iter().map(|run| run.text.clone());
+        texts.filter(|t| t.contains("hunter")).collect()
+    };
+    assert_eq!(on_screen(&app).len(), 2);
+    let look = |app: &mut App| {
+        let op = Op::Shot {
+            target: None,
+            mark: true,
+            still: false,
+        };
+        assert!(app.ask(Some(1), op).is_ok());
+        let drawn = app.drawn.borrow().clone();
+        assert!(!drawn.is_empty());
+        assert!(!drawn.iter().any(|t| t.contains("hunter")), "{drawn:?}");
+        let problems = format!("{:?}", app.ask(Some(1), Op::Problems));
+        assert!(!problems.contains("hunter"), "{problems}");
+    };
+    open.set(true);
+    look(&mut app);
+    assert!(app.drawn.borrow().iter().any(|t| t == "Sure?"));
+    assert_eq!(on_screen(&app).len(), 2, "the user still sees them");
+    tab.set(0);
+    look(&mut app);
+    open.set(false);
+    tab.set(1);
+    look(&mut app);
+}
+
+#[test]
+fn a_shown_password_that_is_cut_off_is_not_quoted() {
+    let word = "hunter2 ".repeat(20);
+    let mut app = App::new(vec![page(1, move || {
+        col![password_box(signal(word)).label("Password").width(80)]
+    })]);
+    let items = app.tree(0);
+    let show = items.iter().find(|i| i.kind == "button").unwrap();
+    app.click(None, &show.id.clone()).unwrap();
+    let target = "Password".to_owned();
+    let told = format!("{:?}", app.ask(None, Op::Show { target }));
+    assert!(!told.contains("hunter"), "{told}");
+}
+
+/// A picture asks for no new frame, or an inspector would keep the application busy.
+#[test]
+fn hiding_passwords_leaves_nothing_to_draw() {
+    let mut app = App::new(vec![page(1, || {
+        col![password_box(signal(String::from("x"))).label("Password")]
+    })]);
+    app.ask(None, Op::Problems).unwrap();
+    assert!(!app.pages[0].tree.needs_redraw());
+}
+
+#[test]
+fn two_inspectors_do_not_mix_what_changed() {
+    let (one, two) = (signal(0), signal(0));
+    let mut app = App::new(vec![page(1, move || {
+        col![
+            button("One").on_click(move || one.update(|n| *n += 1)),
+            button("Two").on_click(move || two.update(|n| *n += 1)),
+            text(move || format!("one {}", one.get())),
+            text(move || format!("two {}", two.get())),
+        ]
+    })]);
+    let act = |target: &str| Op::Act {
+        target: Some(target.into()),
+        action: Action::Click,
+    };
+    let changes = |app: &mut App, from| format!("{:?}", app.ask_from(from, None, Op::Changes));
+    app.ask_from(1, None, act("One")).unwrap();
+    app.ask_from(2, None, act("Two")).unwrap();
+    let (first, second) = (changes(&mut app, 1), changes(&mut app, 2));
+    assert!(
+        first.contains("one 1") && first.contains("two 1"),
+        "{first}"
+    );
+    assert!(
+        !second.contains("one 1") && second.contains("two 1"),
+        "{second}"
+    );
+    app.ask_from(1, None, Op::Bye).unwrap();
+    assert!(!changes(&mut app, 1).contains("one 1"));
+    // Somebody who did nothing is told nothing.
+    assert!(!changes(&mut app, 3).contains("one 1"));
+}
+
+#[test]
+fn a_row_with_a_long_or_odd_key_can_be_used() {
+    let path = |n: i32| format!("C:/{}/a > b%20\u{200b}/file {n} ", "folder/".repeat(40));
+    let chosen = signal(None::<String>);
+    let mut app = App::new(vec![page(1, move || {
+        list(
+            signal((1..4).map(path).collect::<Vec<_>>()),
+            |p: &String| p.clone(),
+        )
+        .label(|_| "The same")
+        .selected(chosen)
+        .height(150)
+    })]);
+    let rows: Vec<String> = app
+        .tree(0)
+        .into_iter()
+        .filter(|i| i.name == "The same")
+        .map(|i| i.id)
+        .collect();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    app.click(None, &rows[1]).unwrap();
+    assert_eq!(chosen.get(), Some(path(2)));
+}
+
+#[test]
+fn who_only_looks_does_not_scroll() {
+    let mut app = App::new(vec![page(1, || {
+        scroll_viewer(for_each((0..40).collect::<Vec<i32>>(), |_, i| {
+            button(format!("Row {i}"))
+        }))
+    })]);
+    let shot = |target: &str| Op::Shot {
+        target: Some(target.into()),
+        mark: false,
+        still: true,
+    };
+    assert!(shot("Row 1").only_looks());
+    app.ask(None, shot("Row 1")).unwrap();
+    let said = app.ask(None, shot("Row 39")).unwrap_err();
+    assert!(said.contains("not all in view"), "{said}");
 }

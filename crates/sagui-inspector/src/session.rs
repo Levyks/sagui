@@ -2,7 +2,7 @@
 
 use sagui_inspect::client::{Client, apps};
 use sagui_inspect::protocol::{
-    Action, Card, Item, Op, Performance, Picture, Problem, Reply, Status,
+    Action, Card, Item, MORE, Op, Performance, Picture, Problem, Reply, Status,
 };
 use std::time::{Duration, Instant};
 
@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 pub struct Pick {
     pub pid: Option<u32>,
     pub app: Option<String>,
+    /// Only to look. The application itself refuses the rest then.
+    pub look: bool,
 }
 
 impl Pick {
@@ -59,8 +61,9 @@ impl Pick {
 
     pub fn open(&self) -> Result<Session, String> {
         Ok(Session {
-            client: Client::connect(&self.card()?)?,
+            client: Client::connect_to(&self.card()?, self.look)?,
             window: None,
+            look: self.look,
         })
     }
 }
@@ -76,6 +79,7 @@ fn names(cards: &[Card]) -> String {
 pub struct Session {
     pub client: Client,
     pub window: Option<usize>,
+    look: bool,
 }
 
 fn odd<T>(reply: Reply) -> Result<T, String> {
@@ -118,8 +122,17 @@ impl Session {
     }
 
     pub fn picture(&mut self, target: Option<String>, mark: bool) -> Result<Picture, String> {
-        match self.ask(Op::Shot { target, mark })? {
-            Reply::Picture(p) => Ok(p),
+        let shot = Op::Shot {
+            target,
+            mark,
+            still: self.look,
+        };
+        match self.ask(shot)? {
+            Reply::Picture(p) => {
+                // It goes on to others, who may trust it more than it deserves.
+                header(&p.bytes()?)?;
+                Ok(p)
+            }
             other => odd(other),
         }
     }
@@ -147,17 +160,21 @@ impl Session {
     pub fn wait(&mut self, text: &str, gone: bool, seconds: f64) -> Result<(), String> {
         let until = Instant::now() + Duration::from_secs_f64(seconds);
         loop {
-            let there = self
-                .tree(None, false)?
+            let items = self.tree(None, false)?;
+            let there = items
                 .iter()
-                .any(|i| i.line().contains(text));
-            if there != gone {
+                .any(|i| i.id != MORE && i.line().contains(text));
+            let whole = items.last().is_none_or(|i| i.id != MORE);
+            // What is left out may still be there.
+            if there != gone && (there || whole) {
                 return Ok(());
             }
             if Instant::now() > until {
                 return Err(format!(
                     "{text:?} {} after {seconds} seconds.",
-                    if gone {
+                    if !whole {
+                        "cannot be looked for everywhere, since the window has too many widgets: no answer"
+                    } else if gone {
                         "is still there"
                     } else {
                         "did not appear"
@@ -328,17 +345,84 @@ pub fn sheet(
     Ok((out, says))
 }
 
-fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+/// The most pixels of a picture each way.
+const SIDE: u32 = 8000;
+
+/// Reads the beginning of a picture and refuses what an application of ours does not send,
+/// before there is any memory for the rest.
+fn header(bytes: &[u8]) -> Result<png::Reader<std::io::Cursor<&[u8]>>, String> {
+    let limits = png::Limits {
+        bytes: SIDE as usize * SIDE as usize * 4,
+    };
+    let reader = png::Decoder::new_with_limits(std::io::Cursor::new(bytes), limits)
         .read_info()
         .map_err(|e| e.to_string())?;
-    let mut data = vec![
-        0;
-        reader
-            .output_buffer_size()
-            .ok_or("The picture is too large.")?
-    ];
-    let info = reader.next_frame(&mut data).map_err(|e| e.to_string())?;
-    data.truncate(info.buffer_size());
-    Ok((info.width as usize, info.height as usize, data))
+    let info = reader.info();
+    if info.width > SIDE || info.height > SIDE || info.width == 0 || info.height == 0 {
+        return Err(format!(
+            "The picture has {} x {} pixels, and {SIDE} each way are the most.",
+            info.width, info.height
+        ));
+    }
+    if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+        return Err("The picture is of a kind that sagui does not make.".into());
+    }
+    Ok(reader)
+}
+
+fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
+    let mut reader = header(bytes)?;
+    let (width, height) = (reader.info().width as usize, reader.info().height as usize);
+    let mut data = vec![0; width * height * 4];
+    if reader.output_buffer_size() != Some(data.len()) {
+        return Err("The picture is broken.".into());
+    }
+    let frame = reader.next_frame(&mut data).map_err(|e| e.to_string())?;
+    if frame.buffer_size() != data.len() {
+        return Err("The picture is broken.".into());
+    }
+    Ok((width, height, data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn png(width: u32, height: u32, color: png::ColorType, data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(color);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(data).unwrap();
+        drop(writer);
+        out
+    }
+
+    /// The same picture with another size in its header, and that signed again.
+    fn claims(mut png: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
+        png[16..20].copy_from_slice(&width.to_be_bytes());
+        png[20..24].copy_from_slice(&height.to_be_bytes());
+        let crc = !png[12..29].iter().fold(!0u32, |crc, byte| {
+            (0..8).fold(crc ^ u32::from(*byte), |c, _| {
+                (c >> 1) ^ (0xedb8_8320 & (c & 1).wrapping_neg())
+            })
+        });
+        png[29..33].copy_from_slice(&crc.to_be_bytes());
+        png
+    }
+
+    #[test]
+    fn a_picture_is_checked_before_there_is_memory_for_it() {
+        let good = png(2, 3, png::ColorType::Rgba, &[7; 24]);
+        assert_eq!(decode(&good).unwrap(), (2, 3, vec![7; 24]));
+        assert!(decode(&claims(good.clone(), 2, 3)).is_ok());
+        let huge = claims(good.clone(), 1_000_000, 1_000_000);
+        let said = decode(&huge).unwrap_err();
+        assert!(said.contains("the most"), "{said}");
+        assert!(decode(&png(4, 4, png::ColorType::Grayscale, &[1; 16])).is_err());
+        assert!(decode(&good[..good.len() / 2]).is_err());
+        assert!(decode(&claims(good.clone(), 2, 7000)).is_err());
+        assert!(decode(b"GIF89a").is_err());
+    }
 }

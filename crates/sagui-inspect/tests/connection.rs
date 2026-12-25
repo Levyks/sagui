@@ -98,12 +98,13 @@ fn only_an_inspector_with_the_token_is_served() {
     let said = raw(&card, &hello(&card.token, VERSION + 1)).unwrap();
     assert!(said.contains("Install the sagui-inspector"), "{said}");
 
-    // Strangers that say nothing get no thread each, and are gone soon.
+    // Strangers that say nothing get no thread each: the oldest have to go. The last ones
+    // are gone soon as well.
     let started = std::time::Instant::now();
-    let crowd: Vec<_> = (0..300)
+    let mut crowd: Vec<_> = (0..300)
         .map(|_| TcpStream::connect(("127.0.0.1", card.port)).unwrap())
         .collect();
-    std::thread::sleep(Duration::from_millis(200));
+    std::thread::sleep(Duration::from_millis(300));
     let turned_away = crowd
         .iter()
         .filter(|s| {
@@ -111,13 +112,16 @@ fn only_an_inspector_with_the_token_is_served() {
             s.set_read_timeout(Some(Duration::from_millis(5))).unwrap();
             match std::io::Read::read(&mut s, &mut [0]) {
                 Ok(n) => n == 0,
-                Err(e) => e.kind() == std::io::ErrorKind::ConnectionReset,
+                Err(e) => matches!(
+                    e.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                ),
             }
         })
         .count();
     assert!(turned_away >= 280, "{turned_away} of 300");
     // Also one that says a little all the time.
-    let mut slow = crowd.into_iter().next().unwrap();
+    let mut slow = crowd.pop().unwrap();
     while started.elapsed() < Duration::from_secs(6) && slow.write_all(b" ").is_ok() {
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -125,6 +129,50 @@ fn only_an_inspector_with_the_token_is_served() {
     assert_eq!(raw(&card, &" ".repeat(100_000)), None);
 
     let inspector = std::thread::spawn(move || {
+        // The places for strangers are all taken, again and again. We come in all the same.
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let siege = std::thread::spawn({
+            let (stop, port) = (stop.clone(), card.port);
+            move || {
+                let mut held = std::collections::VecDeque::new();
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    held.extend(TcpStream::connect(("127.0.0.1", port)));
+                    if held.len() > 40 {
+                        held.pop_front();
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        for i in 0..20 {
+            assert!(Client::connect(&card).is_ok(), "locked out at {i}");
+        }
+        // Who only looks is refused the rest by the application itself.
+        let mut looker = Client::connect_to(&card, true).unwrap();
+        assert!(looker.ask(None, Op::Status).is_ok());
+        let act = Op::Act {
+            target: Some("Save".into()),
+            action: Action::Click,
+        };
+        for op in [
+            act,
+            Op::Resize {
+                width: 300.0,
+                height: 300.0,
+            },
+            Op::Theme {
+                dark: Some(true),
+                keep: true,
+            },
+            Op::Raise,
+            Op::Pick { on: true },
+        ] {
+            let said = looker.ask(None, op).unwrap_err();
+            assert!(said.contains("look only"), "{said}");
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        siege.join().unwrap();
         let mut client = Client::connect(&card).unwrap();
         let tree = client.ask(
             None,

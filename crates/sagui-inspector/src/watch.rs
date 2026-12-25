@@ -119,6 +119,7 @@ impl Watch {
                 Pick {
                     pid: None,
                     app: self.pick.app.clone(),
+                    look: false,
                 }
                 .open()
             } else {
@@ -128,6 +129,7 @@ impl Watch {
         self.pick = Pick {
             pid: Some(session.client.card.pid),
             app: Some(session.client.card.app.clone()),
+            look: false,
         };
         news.dir = Some(session.client.card.dir.clone());
         self.session = Some(session);

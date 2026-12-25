@@ -67,6 +67,11 @@ fn on_device(_: &str) -> Vec<u32> {
 
 impl Client {
     pub fn connect(card: &Card) -> Result<Self, String> {
+        Self::connect_to(card, false)
+    }
+
+    /// With `look`, the application refuses whatever would change something.
+    pub fn connect_to(card: &Card, look: bool) -> Result<Self, String> {
         #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         let forward = card
             .device
@@ -96,6 +101,7 @@ impl Client {
             Op::Hello {
                 token: card.token.clone(),
                 version: VERSION,
+                look,
             },
         )?;
         Ok(client)
@@ -107,6 +113,7 @@ impl Client {
         let request = Request {
             id: self.next,
             window,
+            from: 0,
             op,
         };
         let mut line = serde_json::to_string(&request).map_err(|e| e.to_string())?;

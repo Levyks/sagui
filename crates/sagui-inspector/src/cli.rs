@@ -222,6 +222,7 @@ fn execute(command: &str, args: Vec<String>) -> Result<String, String> {
     let pick = Pick {
         pid: words.number("pid")?.map(|v| v as u32),
         app: words.option("app"),
+        look: false,
     };
     let window = whole(words.number("window")?);
     match command {
@@ -536,6 +537,7 @@ fn start(mut args: Vec<String>) -> Result<String, String> {
             let pick = Pick {
                 pid: Some(card.pid),
                 app: None,
+                look: false,
             };
             for _ in 0..50 {
                 if let Ok(status) = pick.open().and_then(|mut s| s.status())

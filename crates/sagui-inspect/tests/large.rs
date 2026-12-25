@@ -2,7 +2,7 @@
 #![cfg(all(feature = "engine", debug_assertions))]
 use sagui::core::tree::UiTree;
 use sagui::prelude::*;
-use sagui_inspect::engine::{details, outline, settle};
+use sagui_inspect::engine::{details, outline, settle, without_secrets};
 use sagui_inspect::problems;
 use std::time::Instant;
 
@@ -23,7 +23,7 @@ fn many(n: i32) -> UiTree {
 /// Against one pass over what all widgets mean, which nothing here can do without.
 #[test]
 fn a_window_with_ten_thousand_buttons_is_read_quickly() {
-    let tree = many(10_000);
+    let mut tree = many(10_000);
     let time = |f: &mut dyn FnMut()| {
         // The best of three, since other tests run at the same time.
         (0..3)
@@ -38,7 +38,12 @@ fn a_window_with_ten_thousand_buttons_is_read_quickly() {
     let pass = time(&mut || drop(tree.semantics()));
     let whole = time(&mut || drop(details(&tree, "Button 9000").unwrap()));
     let found = time(&mut || drop(problems::all(&tree, None)));
-    println!("one pass {pass:?}, details {whole:?}, problems {found:?}");
+    let hidden = time(&mut || without_secrets(&mut tree, |_| ()));
+    println!("one pass {pass:?}, details {whole:?}, problems {found:?}, hiding {hidden:?}");
+    assert!(
+        hidden < pass * 4,
+        "hiding passwords takes {hidden:?}, one pass {pass:?}"
+    );
     assert!(
         whole < pass * 2,
         "details take {whole:?}, one pass {pass:?}"

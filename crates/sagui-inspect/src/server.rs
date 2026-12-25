@@ -10,6 +10,7 @@ use sagui_core::id::NodeId;
 use sagui_core::render::{RenderCommand, RenderList};
 use sagui_core::tree::UiTree;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
 
 /// Draws a window, with what should be drawn on top. The text says if that is not how
@@ -58,8 +59,8 @@ pub struct Connector {
     highlight: Option<(u32, NodeId)>,
     picking: bool,
     hovered: Option<(u32, NodeId)>,
-    acted: Option<u32>,
-    before: Vec<Item>,
+    /// By connection: the window that was acted in last, and what it showed before.
+    acted: HashMap<u64, (u32, Vec<Item>)>,
     revision: u64,
 }
 
@@ -94,8 +95,7 @@ impl Connector {
             highlight: None,
             picking: false,
             hovered: None,
-            acted: None,
-            before: Vec::new(),
+            acted: HashMap::new(),
             revision: 0,
         }
     }
@@ -214,6 +214,10 @@ impl Connector {
     }
 
     fn reply(&mut self, request: Request, windows: &mut [Window<'_>], after: &mut After) -> Reply {
+        if matches!(request.op, Op::Bye) {
+            self.acted.remove(&request.from);
+            return Reply::Done;
+        }
         let numbers: Vec<u32> = windows.iter().map(|w| self.number(w.key)).collect();
         let front = windows.iter().position(|w| w.info.focused).unwrap_or(0);
         let index = match (
@@ -228,10 +232,12 @@ impl Connector {
             },
             // The window that was acted in, which may have closed by that.
             (None, None) if matches!(request.op, Op::Changes) => {
-                match numbers.iter().position(|n| Some(*n) == self.acted) {
-                    Some(index) => index,
-                    None if self.acted.is_none() => front,
-                    None => return error("The window has closed.".into()),
+                match self.acted.get(&request.from) {
+                    None => front,
+                    Some((acted, _)) => match numbers.iter().position(|n| n == acted) {
+                        Some(index) => index,
+                        None => return error("The window has closed.".into()),
+                    },
                 }
             }
             (None, None) => front,
@@ -279,15 +285,13 @@ impl Connector {
             ));
         };
         let number = numbers[index];
-        engine::in_window(number, || {
-            self.work(request.op, index, number, window, after)
-        })
+        engine::in_window(number, || self.work(request, index, number, window, after))
     }
 
     /// Does what is about one window.
     fn work(
         &mut self,
-        op: Op,
+        request: Request,
         index: usize,
         number: u32,
         window: &mut Window<'_>,
@@ -299,9 +303,10 @@ impl Connector {
                 .map(|t| engine::find(tree, t).map(|s| s.id))
                 .transpose()
         };
-        match op {
+        let from = request.from;
+        match request.op {
             // Answered for the whole application.
-            Op::Hello { .. } | Op::Status | Op::Theme { .. } => Reply::Done,
+            Op::Hello { .. } | Op::Bye | Op::Status | Op::Theme { .. } => Reply::Done,
             Op::Tree { under, full } => {
                 engine::settle(window.tree);
                 match find(window.tree, &under) {
@@ -313,7 +318,13 @@ impl Connector {
             }
             Op::Show { target } => {
                 engine::settle(window.tree);
-                match engine::details(window.tree, &target) {
+                let mut told = engine::details(window.tree, &target);
+                // Its problems quote what is drawn.
+                if told.as_ref().is_ok_and(|d| !d.problems.is_empty()) {
+                    told =
+                        engine::without_secrets(window.tree, |tree| engine::details(tree, &target));
+                }
+                match told {
                     Ok(details) => Reply::Details(Box::new(details)),
                     Err(message) => error(message),
                 }
@@ -357,27 +368,31 @@ impl Connector {
             }
             Op::Act { target, action } => {
                 engine::settle(window.tree);
-                self.acted = Some(number);
-                self.before = engine::outline(window.tree, None, false);
+                let before = engine::outline(window.tree, None, false);
+                self.acted.insert(from, (number, before));
                 let done = engine::act(window.tree, target.as_deref(), &action);
                 if !after.touched.contains(&index) {
                     after.touched.push(index);
                 }
                 match done {
-                    Ok(()) => self.changes(window.tree),
+                    Ok(()) => self.changes(from, window.tree),
                     Err(message) => error(message),
                 }
             }
             Op::Changes => {
                 engine::settle(window.tree);
-                self.changes(window.tree)
+                self.changes(from, window.tree)
             }
-            Op::Shot { target, mark } => {
+            Op::Shot {
+                target,
+                mark,
+                still,
+            } => {
                 engine::settle(window.tree);
                 after.redraw = true;
                 let picture = &mut window.picture;
                 engine::without_secrets(window.tree, |tree| {
-                    shot(tree, picture, target.as_deref(), mark)
+                    shot(tree, picture, target.as_deref(), mark, still)
                 })
             }
             Op::Resize { width, height } => {
@@ -399,10 +414,13 @@ impl Connector {
         }
     }
 
-    fn changes(&self, tree: &UiTree) -> Reply {
+    fn changes(&self, from: u64, tree: &UiTree) -> Reply {
         let now = engine::outline(tree, None, false);
         Reply::Changes {
-            changes: engine::differences(&self.before, &now),
+            changes: self
+                .acted
+                .get(&from)
+                .map_or(Vec::new(), |(_, before)| engine::differences(before, &now)),
         }
     }
 }
@@ -413,7 +431,21 @@ fn shot(
     picture: &mut Box<Picturing<'_>>,
     target: Option<&str>,
     mark: bool,
+    still: bool,
 ) -> Reply {
+    if let Some(target) = target.filter(|_| still) {
+        match engine::find(tree, target) {
+            Ok(spot) if spot.bounds.intersect(spot.clip) == spot.bounds => {}
+            Ok(spot) => {
+                return error(format!(
+                    "{} is not all in view, and an inspector that only looks does not scroll. Take \
+                     a picture of the window.",
+                    spot.text
+                ));
+            }
+            Err(message) => return error(message),
+        }
+    }
     let before = target.and_then(|t| engine::places(tree, t));
     let area = match target.map(|t| engine::reveal(tree, t)).transpose() {
         Ok(spot) => spot.map(|s| s.bounds.intersect(s.clip)),

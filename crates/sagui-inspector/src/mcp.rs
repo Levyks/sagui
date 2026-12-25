@@ -79,13 +79,17 @@ pub fn handle(pick: &Pick, may: May, message: &Value) -> Option<Value> {
                 return Some(fault(id, -32602, &format!("There is no tool {name:?}")));
             }
             let arguments = &params["arguments"];
-            let changes = ["width", "height", "theme"]
+            let changes = ["width", "height", "theme", "sheet"]
                 .iter()
-                .any(|k| !arguments[k].is_null());
+                .any(|k| !matches!(arguments[*k], Value::Null | Value::Bool(false)));
             let result = if may == May::Look && changes {
                 Err("This server only looks: it was started with --read-only.".into())
             } else {
-                call(pick, name, arguments)
+                let pick = Pick {
+                    look: may == May::Look,
+                    ..pick.clone()
+                };
+                call(&pick, name, arguments)
             };
             match result {
                 Ok(content) => json!({"content": content}),
@@ -199,6 +203,13 @@ fn tools(may: May) -> Vec<Value> {
     if may == May::Look {
         all.retain(|t| t["name"] != "act");
         for t in &mut all {
+            if t["name"] == "picture" {
+                t["description"] =
+                    "A picture of the window, or of one widget that is in view.".into();
+                if let Some(properties) = t["inputSchema"]["properties"].as_object_mut() {
+                    properties.remove("sheet");
+                }
+            }
             if t["name"] == "window" {
                 t["description"] = "The running applications and their windows.".into();
                 if let Some(properties) = t["inputSchema"]["properties"].as_object_mut() {
@@ -261,6 +272,7 @@ fn call(pick: &Pick, name: &str, a: &Value) -> Result<Vec<Value>, String> {
         pick = Pick {
             pid: None,
             app: Some(app.into()),
+            look: pick.look,
         };
     }
     let open = || -> Result<Session, String> {
@@ -384,6 +396,7 @@ mod tests {
             &Pick {
                 pid: None,
                 app: Some("no such application".into()),
+                look: false,
             },
             may,
             &message,
@@ -438,13 +451,18 @@ mod tests {
         assert_eq!(tools.len(), 4);
         let all = list.to_string();
         assert!(
-            !all.contains("\"act\"") && !all.contains("\"theme\"") && !all.contains("\"width\"")
+            !all.contains("\"act\"")
+                && !all.contains("\"theme\"")
+                && !all.contains("\"width\"")
+                && !all.contains("\"sheet\"")
         );
         let call = |name: &str, arguments: Value| {
             ask_as(May::Look, json!({"id": 2, "method": "tools/call", "params": {"name": name, "arguments": arguments}})).unwrap()
         };
         assert!(call("act", json!({"steps": [{"do": "click"}]}))["error"].is_object());
         let said = call("window", json!({"theme": "dark"})).to_string();
+        assert!(said.contains("--read-only"), "{said}");
+        let said = call("picture", json!({"sheet": true})).to_string();
         assert!(said.contains("--read-only"), "{said}");
     }
 }

@@ -6,8 +6,10 @@
 
 use sagui_inspect::client::apps;
 use sagui_inspect::job::Job;
+use sagui_inspect::limits::clean;
 use sagui_inspect::listen::{
-    Door, GREETING_TIME, Open, Place, Timed, free_number, listen, same, secret, write_private,
+    Door, GREETING_TIME, Open, Place, Stream, Timed, free_number, listen, same, secret,
+    write_private,
 };
 use sagui_inspect::proof::{next_key, prove};
 use sagui_inspect::protocol::{
@@ -288,9 +290,10 @@ pub fn serve() -> Result<(), String> {
 impl Bridge {
     fn wait(self: &Arc<Self>, listener: &TcpListener) {
         for stream in listener.incoming().flatten() {
-            let Some(place) = self.door.enter() else {
+            let Ok(close) = stream.closer() else {
                 continue;
             };
+            let place = self.door.enter(close);
             let bridge = self.clone();
             std::thread::spawn(move || {
                 let _ = bridge.greet(stream, place);
@@ -445,7 +448,8 @@ fn said<T: serde::de::DeserializeOwned>(page: &mut WebSocket<Timed<TcpStream>>) 
 
 /// A title as the name of an application in a list.
 fn tidy_name(title: &str) -> String {
-    let name: String = title.chars().filter(|c| !c.is_control()).take(60).collect();
+    let mut name = title.to_owned();
+    clean(&mut name, 60);
     let name = name.trim();
     if name.is_empty() { "page" } else { name }.to_owned()
 }
@@ -687,14 +691,13 @@ mod tests {
         let mut silent = page(address.port, &here, Some(SITE)).unwrap();
         assert!(silent.read().is_err());
         assert!(started.elapsed() < GREETING_TIME + Duration::from_secs(2));
-        // The rest is turned away at once, and there is room again afterwards.
+        // However many there are, they do not keep out who has the key.
         let crowd: Vec<_> = (0..40)
             .map(|_| TcpStream::connect(("127.0.0.1", address.port)).unwrap())
             .collect();
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(!alive(&address));
+        for _ in 0..5 {
+            assert!(alive(&address));
+        }
         drop(crowd);
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(alive(&address));
     }
 }

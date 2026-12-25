@@ -4,6 +4,7 @@ use crate::job::Job;
 #[cfg(not(target_os = "android"))]
 use crate::protocol::Card;
 use crate::protocol::{self, Answer, Op, Reply, Request, VERSION};
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 #[cfg(not(target_os = "android"))]
@@ -11,11 +12,11 @@ use std::net::{Ipv4Addr, TcpListener};
 use std::path::Path;
 #[cfg(not(target_os = "android"))]
 use std::path::PathBuf;
-use std::sync::Arc;
 #[cfg(not(target_os = "android"))]
 use std::sync::atomic::AtomicBool;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel, sync_channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// A line longer than this is not a request.
@@ -28,6 +29,7 @@ pub const GREETING_TIME: Duration = Duration::from_secs(3);
 pub trait Stream: Read + Write + Send + Sized {
     fn twin(&self) -> std::io::Result<Self>;
     fn patience(&self, time: Option<Duration>) -> std::io::Result<()>;
+    fn closer(&self) -> std::io::Result<Close>;
 }
 
 impl Stream for TcpStream {
@@ -37,6 +39,12 @@ impl Stream for TcpStream {
     }
     fn patience(&self, time: Option<Duration>) -> std::io::Result<()> {
         self.set_read_timeout(time)
+    }
+    fn closer(&self) -> std::io::Result<Close> {
+        let twin = self.try_clone()?;
+        Ok(Box::new(move || {
+            let _ = twin.shutdown(std::net::Shutdown::Both);
+        }))
     }
 }
 
@@ -69,16 +77,23 @@ impl<S: Write> Write for Timed<S> {
 }
 
 /// Counts connections, so that nobody can open threads without end. Those that have not
-/// shown yet who they are have few places of their own.
+/// shown yet who they are have few places of their own. When these are taken the oldest of
+/// them has to go, so that nobody can hold them against an inspector.
 #[derive(Default)]
 pub struct Door {
-    strangers: AtomicUsize,
+    strangers: Mutex<VecDeque<(u64, Close)>>,
     known: AtomicUsize,
+    next: AtomicU64,
 }
+
+/// Ends a connection from another thread.
+pub type Close = Box<dyn FnOnce() + Send>;
 
 /// One place, free again when dropped.
 pub struct Place {
     door: Arc<Door>,
+    /// Of this connection, never used again.
+    pub number: u64,
     known: bool,
 }
 
@@ -86,33 +101,47 @@ impl Door {
     const STRANGERS: usize = 16;
     const KNOWN: usize = 64;
 
-    /// `None` if there is no place.
-    pub fn enter(self: &Arc<Self>) -> Option<Place> {
-        let place = Place {
+    pub fn enter(self: &Arc<Self>, close: Close) -> Place {
+        // Not zero, which is nobody.
+        let number = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+        let mut strangers = self.strangers.lock().unwrap();
+        let oldest = (strangers.len() >= Self::STRANGERS)
+            .then(|| strangers.pop_front())
+            .flatten();
+        strangers.push_back((number, close));
+        drop(strangers);
+        if let Some((_, close)) = oldest {
+            close();
+        }
+        Place {
             door: self.clone(),
+            number,
             known: false,
-        };
-        (self.strangers.fetch_add(1, Ordering::Relaxed) < Self::STRANGERS).then_some(place)
+        }
     }
 }
 
 impl Place {
+    fn leave_strangers(&self) {
+        let mut strangers = self.door.strangers.lock().unwrap();
+        strangers.retain(|(number, _)| *number != self.number);
+    }
+
     /// It has shown who it is. `false` if there are too many of those.
     pub fn is_known(&mut self) -> bool {
+        self.leave_strangers();
         self.known = true;
-        self.door.strangers.fetch_sub(1, Ordering::Relaxed);
         self.door.known.fetch_add(1, Ordering::Relaxed) < Door::KNOWN
     }
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
-        let count = if self.known {
-            &self.door.known
+        if self.known {
+            self.door.known.fetch_sub(1, Ordering::Relaxed);
         } else {
-            &self.door.strangers
-        };
-        count.fetch_sub(1, Ordering::Relaxed);
+            self.leave_strangers();
+        }
     }
 }
 
@@ -120,13 +149,14 @@ impl Drop for Place {
 fn welcome<S: Stream + 'static>(
     stream: S,
     door: &Arc<Door>,
-    token: impl Fn() -> Option<String> + Send + 'static,
+    token: impl Fn(&str) -> bool + Send + 'static,
     jobs: &Sender<Job>,
     wake: &Arc<dyn Fn() + Send + Sync>,
 ) {
-    let Some(place) = door.enter() else {
+    let Ok(close) = stream.closer() else {
         return;
     };
+    let place = door.enter(close);
     let (jobs, wake) = (jobs.clone(), wake.clone());
     let _ = std::thread::Builder::new()
         .name("sagui-inspect".into())
@@ -189,7 +219,13 @@ pub fn listen(
                         return;
                     }
                     let token = token.clone();
-                    welcome(stream, &door, move || Some(token.clone()), &send, &wake);
+                    welcome(
+                        stream,
+                        &door,
+                        move |given| same(given, &token),
+                        &send,
+                        &wake,
+                    );
                 }
             }
         })?;
@@ -215,23 +251,36 @@ mod device {
         fn patience(&self, time: Option<Duration>) -> std::io::Result<()> {
             self.set_read_timeout(time)
         }
+        fn closer(&self) -> std::io::Result<Close> {
+            let twin = self.try_clone()?;
+            Ok(Box::new(move || {
+                let _ = twin.shutdown(std::net::Shutdown::Both);
+            }))
+        }
     }
 
     /// The system closes the socket with the process.
     pub struct Open;
 
-    /// The token of the inspector, which it writes into the private folder of this
-    /// application. The system lets it do that for debuggable applications only.
-    fn token() -> Option<String> {
+    /// Where inspectors write their tokens: into the private folder of this application. The
+    /// system lets them do that for debuggable applications only.
+    fn folder() -> Option<std::path::PathBuf> {
         use std::os::unix::fs::MetadataExt;
         let line = std::fs::read("/proc/self/cmdline").ok()?;
         let process = String::from_utf8(line.split(|b| *b == 0).next()?.to_vec()).ok()?;
         let package = process.split(':').next()?;
         // Each user of the device has 100,000 numbers.
         let user = std::fs::metadata("/proc/self").ok()?.uid() / 100_000;
-        let file = format!("/data/user/{user}/{package}/{}", protocol::DEVICE_TOKEN);
-        let token = std::fs::read_to_string(file).ok()?;
-        Some(token.trim().to_owned()).filter(|t| t.len() == 48)
+        Some(format!("/data/user/{user}/{package}/{}", protocol::DEVICE_TOKENS).into())
+    }
+
+    /// Whether one of the inspectors has this token.
+    fn token(given: &str) -> bool {
+        let files = folder().and_then(|f| std::fs::read_dir(f).ok());
+        files.into_iter().flatten().flatten().take(200).any(|file| {
+            std::fs::read_to_string(file.path())
+                .is_ok_and(|token| token.trim().len() == 48 && same(given, token.trim()))
+        })
     }
 
     /// Whether adb connects, and not another application on the device. On the computer
@@ -266,6 +315,10 @@ mod device {
         _dir: String,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> std::io::Result<(Receiver<Job>, Open)> {
+        // Those for an earlier process of this application.
+        if let Some(folder) = folder() {
+            let _ = std::fs::remove_dir_all(folder);
+        }
         let name = format!("{}{pid}", protocol::DEVICE_SOCKET);
         let listener = UnixListener::bind_addr(&SocketAddr::from_abstract_name(name)?)?;
         let (send, jobs) = channel();
@@ -376,6 +429,7 @@ pub fn same(a: &str, b: &str) -> bool {
 /// What an inspector did that must not stay when it is gone.
 #[derive(Default)]
 struct Left {
+    acts: bool,
     marks: bool,
     theme: bool,
 }
@@ -383,13 +437,17 @@ struct Left {
 fn serve(
     stream: impl Stream,
     place: Place,
-    token: &dyn Fn() -> Option<String>,
+    token: &dyn Fn(&str) -> bool,
     jobs: &Sender<Job>,
     wake: &dyn Fn(),
 ) {
     let mut left = Left::default();
+    let from = place.number;
     talk(stream, place, token, jobs, wake, &mut left);
     let mut undo = Vec::new();
+    if left.acts {
+        undo.push(Op::Bye);
+    }
     if left.marks {
         undo.extend([Op::Highlight { target: None }, Op::Pick { on: false }]);
     }
@@ -407,6 +465,7 @@ fn serve(
             request: Request {
                 id: 0,
                 window: None,
+                from,
                 op,
             },
             answer: Box::new(|_| {}),
@@ -418,7 +477,7 @@ fn serve(
 fn talk(
     stream: impl Stream,
     mut place: Place,
-    token: &dyn Fn() -> Option<String>,
+    token: &dyn Fn(&str) -> bool,
     jobs: &Sender<Job>,
     wake: &dyn Fn(),
     left: &mut Left,
@@ -432,6 +491,7 @@ fn talk(
         until: Some(Instant::now() + GREETING_TIME),
     });
     let mut known = false;
+    let mut looks = false;
     loop {
         let mut line = String::new();
         let longest = if known { LONGEST } else { GREETING };
@@ -439,21 +499,24 @@ fn talk(
             Ok(n) if n > 0 && line.ends_with('\n') => {}
             _ => return,
         }
-        let Ok(request) = serde_json::from_str::<Request>(&line) else {
+        let Ok(mut request) = serde_json::from_str::<Request>(&line) else {
             return;
         };
+        request.from = place.number;
         let id = request.id;
         if !known {
             let Op::Hello {
                 token: given,
                 version,
+                look,
             } = &request.op
             else {
                 return;
             };
-            if !token().is_some_and(|token| !token.is_empty() && same(given, &token)) {
+            if given.is_empty() || !token(given) {
                 return;
             }
+            looks = *look;
             if *version != VERSION {
                 let message = format!(
                     "The application speaks version {VERSION} and this inspector version {version}. \
@@ -475,7 +538,15 @@ fn talk(
             lines.get_mut().until = None;
             let _ = out.patience(None);
         }
+        if (looks && !request.op.only_looks()) || matches!(request.op, Op::Bye) {
+            let reply = error("This inspector was started to look only.".into());
+            if say(&mut out, &Answer { id, reply }).is_err() {
+                return;
+            }
+            continue;
+        }
         match request.op {
+            Op::Act { .. } => left.acts = true,
             Op::Highlight { .. } | Op::Pick { .. } => left.marks = true,
             Op::Theme { dark, keep } => left.theme = dark.is_some() && !keep,
             _ => {}

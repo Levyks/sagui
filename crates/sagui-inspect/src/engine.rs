@@ -63,7 +63,49 @@ pub fn window_of(target: &str) -> Option<u32> {
     }
 }
 
-pub fn parse_id(text: &str) -> Option<(NodeId, Option<&str>)> {
+/// A key as part of an id: without signs that would end it, or that nobody can see or type.
+pub fn key_text(key: &str) -> String {
+    let mut out = String::with_capacity(key.len());
+    let last = key.chars().count().saturating_sub(1);
+    for (i, c) in key.chars().enumerate() {
+        if matches!(c, '%' | '>')
+            || crate::limits::is_odd(c)
+            || (c.is_whitespace() && (c != ' ' || i == last))
+        {
+            let mut bytes = [0; 4];
+            for b in c.encode_utf8(&mut bytes).bytes() {
+                out += &format!("%{b:02X}");
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn key_of(text: &str) -> String {
+    let mut out = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let [first, more @ ..] = rest {
+        let hex = more
+            .get(..2)
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match hex.filter(|_| *first == b'%') {
+            Some(byte) => {
+                out.push(byte);
+                rest = &more[2..];
+            }
+            None => {
+                out.push(*first);
+                rest = more;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+pub fn parse_id(text: &str) -> Option<(NodeId, Option<String>)> {
     let text = text.strip_prefix('#')?;
     let (node, key) = match text.split_once('/') {
         Some((node, key)) => (node, Some(key)),
@@ -73,7 +115,10 @@ pub fn parse_id(text: &str) -> Option<(NodeId, Option<&str>)> {
     let (index, version) = node.split_once('.').unwrap_or((node, "1"));
     let raw =
         (u64::from(version.parse::<u32>().ok()?) << 32) | u64::from(index.parse::<u32>().ok()?);
-    Some((a11y_to_node_id(sagui_core::accesskit::NodeId(raw)), key))
+    Some((
+        a11y_to_node_id(sagui_core::accesskit::NodeId(raw)),
+        key.map(key_of),
+    ))
 }
 
 pub fn edges(r: Rect) -> [f64; 4] {
@@ -334,7 +379,7 @@ impl<'a> Reader<'a> {
             })
             .map(|n| {
                 let mut item = Item {
-                    id: format!("{}/{}", host.id, n.key.as_deref().unwrap_or("")),
+                    id: format!("{}/{}", host.id, key_text(n.key.as_deref().unwrap_or(""))),
                     bounds: edges(n.bounds),
                     source: host.source.clone(),
                     widget: host.widget.clone(),
@@ -402,14 +447,19 @@ pub fn outline(tree: &UiTree, under: Option<NodeId>, full: bool) -> Vec<Item> {
     if more > 0 {
         out.truncate(MOST);
         out.push(Item {
-            id: "#more".into(),
+            id: MORE.into(),
             kind: "more".into(),
-            name: format!("{more} widgets are left out. Look under one of those above."),
+            name: format!(
+                "{more} widgets are left out, so nothing here tells of them. Look under one of those above."
+            ),
             ..Item::default()
         });
     }
     out
 }
+
+/// The id of the last line of a tree that is not whole.
+pub const MORE: &str = crate::protocol::MORE;
 
 /// Widgets in one answer.
 const MOST: usize = 5000;
@@ -453,7 +503,7 @@ impl Spot {
         let id = id_text(self.id);
         self.key
             .as_ref()
-            .map_or(id.clone(), |key| format!("{id}/{key}"))
+            .map_or(id.clone(), |key| format!("{id}/{}", key_text(key)))
     }
 }
 
@@ -501,10 +551,7 @@ fn find_in(
             ));
         }
         let (id, key) = parse_id(target).ok_or(format!("{target} is not an id"))?;
-        if let Some(n) = nodes
-            .iter()
-            .find(|n| n.owner == id && n.key.as_deref() == key)
-        {
+        if let Some(n) = nodes.iter().find(|n| n.owner == id && n.key == key) {
             return Ok(spot(n));
         }
         let info = tree
@@ -1012,6 +1059,14 @@ pub fn differences(before: &[Item], after: &[Item]) -> Vec<String> {
             out.push(format!("gone: {line}"));
         }
     }
+    let whole = |items: &[Item]| items.last().is_none_or(|i| i.id != MORE);
+    if !whole(before) || !whole(after) {
+        out.retain(|line| !line.contains(MORE));
+        out.insert(
+            0,
+            "(This window has too many widgets to compare them all.)".into(),
+        );
+    }
     let more = out.len().saturating_sub(40);
     if more > 0 {
         out.truncate(40);
@@ -1270,27 +1325,9 @@ pub fn performance(tree: &UiTree) -> Performance {
 }
 
 /// Runs `f` with every password masked, also one that is shown now. For everything that
-/// looks at what is drawn.
+/// looks at what is drawn. It does not look for passwords first, since it could miss one:
+/// behind a dialog, on a page that is hidden.
 pub fn without_secrets<R>(tree: &mut UiTree, f: impl FnOnce(&mut UiTree) -> R) -> R {
-    // Masking lays everything out again, so only if there is something to mask.
-    let fields: Vec<NodeId> = tree
-        .semantics()
-        .iter()
-        .filter(|n| n.node.role() == Role::PasswordInput)
-        .map(|n| n.owner)
-        .collect();
-    let shown = !fields.is_empty()
-        && tree.text_runs().iter().any(|run| {
-            let mut letters = run.text.chars();
-            let first = letters.next();
-            letters.any(|c| Some(c) != first)
-                && fields
-                    .iter()
-                    .any(|f| run.owner == *f || tree.is_descendant_of(run.owner, *f))
-        });
-    if !shown {
-        return f(tree);
-    }
     tree.set_redact_secrets(true);
     settle(tree);
     let result = f(tree);

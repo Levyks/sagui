@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Both sides must have the same one.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Request {
@@ -11,6 +11,9 @@ pub struct Request {
     /// The window it is about. The first one, or the one in front, if not given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<usize>,
+    /// The connection it came through. Whoever listens says it, not the inspector.
+    #[serde(default)]
+    pub from: u64,
     #[serde(flatten)]
     pub op: Op,
 }
@@ -22,7 +25,12 @@ pub enum Op {
     Hello {
         token: String,
         version: u32,
+        /// This inspector only looks. Whatever changes something is refused from then on.
+        #[serde(default)]
+        look: bool,
     },
+    /// The connection is over. Said by whoever listens.
+    Bye,
     Status,
     Tree {
         #[serde(default)]
@@ -60,6 +68,9 @@ pub enum Op {
         /// Outlines the problems.
         #[serde(default)]
         mark: bool,
+        /// Without scrolling the widget into view.
+        #[serde(default)]
+        still: bool,
     },
     Resize {
         width: f64,
@@ -79,6 +90,21 @@ pub enum Op {
 }
 
 impl Op {
+    /// Whether it leaves the application as it is.
+    pub fn only_looks(&self) -> bool {
+        match self {
+            Self::Hello { .. }
+            | Self::Status
+            | Self::Tree { .. }
+            | Self::Show { .. }
+            | Self::Problems
+            | Self::Changes
+            | Self::Performance => true,
+            Self::Shot { target, still, .. } => target.is_none() || *still,
+            _ => false,
+        }
+    }
+
     /// The widget it is about.
     pub fn target(&self) -> Option<&str> {
         match self {
@@ -348,13 +374,16 @@ pub const WELCOME: &str = "welcome";
 /// The name of the socket of an application on an Android device, before its process id.
 pub const DEVICE_SOCKET: &str = "sagui-inspect-";
 
-/// Where an application on Android looks for the token, in its private folder. No backup
-/// takes this part of it.
-pub const DEVICE_TOKEN: &str = "no_backup/.sagui-inspect";
+/// Where an application on Android looks for tokens, in its private folder: a file for each
+/// inspector. No backup takes this part of it.
+pub const DEVICE_TOKENS: &str = "no_backup/sagui-inspect";
 
 /// What the address of a page carries after `#`, before the port, the name of a
 /// key and the key, with dots between them.
 pub const PAGE_KEY: &str = "sagui-inspect=";
+
+/// The id of the last line of a tree that is not whole.
+pub const MORE: &str = "#more";
 
 /// Where the cards are.
 pub fn cards_dir() -> std::path::PathBuf {

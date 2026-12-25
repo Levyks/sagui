@@ -83,13 +83,14 @@ fn kept() -> Option<web_sys::Storage> {
     web_sys::window()?.session_storage().ok()?
 }
 
-/// A word that nobody can guess.
-fn random() -> String {
+/// A word that nobody can guess. `None` if the browser has none, which must end it: a word
+/// that can be guessed proves nothing.
+fn random() -> Option<String> {
     let mut bytes = [0u8; 24];
-    if let Some(crypto) = web_sys::window().and_then(|w| w.crypto().ok()) {
-        let _ = crypto.get_random_values_with_u8_array(&mut bytes);
-    }
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    let crypto = web_sys::window()?.crypto().ok()?;
+    crypto.get_random_values_with_u8_array(&mut bytes).ok()?;
+    let word: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    (bytes != [0; 24]).then_some(word)
 }
 
 /// How far a connection has come.
@@ -101,11 +102,14 @@ enum Step {
 }
 
 fn open(link: Rc<Link>) {
+    let Some(mine) = random() else {
+        web_sys::console::warn_1(&"sagui-inspect: this browser gives no random numbers".into());
+        return;
+    };
     // Never another computer, whatever the address says.
     let Ok(socket) = WebSocket::new(&format!("ws://127.0.0.1:{}/", link.port)) else {
         return;
     };
-    let mine = random();
     let hello = serde_json::to_string(&PageHello {
         version: VERSION,
         key: link.key.borrow().0.clone(),

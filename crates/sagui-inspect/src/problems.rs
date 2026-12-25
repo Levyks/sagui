@@ -273,7 +273,7 @@ impl Look<'_> {
         let new = |kind: &str, what: String, fix: &str| {
             let mut problem = self.problem(kind, n.owner, widget.clone(), n.bounds, what, fix);
             if let Some(key) = key {
-                problem.target += &format!("/{key}");
+                problem.target += &format!("/{}", crate::engine::key_text(key));
             }
             Some(problem)
         };

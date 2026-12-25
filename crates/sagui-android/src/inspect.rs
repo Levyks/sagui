@@ -185,6 +185,7 @@ mod tests {
         let request = Request {
             id: 1,
             window: None,
+            from: 1,
             op,
         };
         let _ = jobs.send(Job {
@@ -224,6 +225,7 @@ mod tests {
         let shot = Op::Shot {
             target: None,
             mark: false,
+            still: false,
         };
         assert!(
             matches!(ask(&mut host, &jobs, shot), Reply::Picture(p) if (p.width, p.height) == (800, 1600))

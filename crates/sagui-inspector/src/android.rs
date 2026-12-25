@@ -5,7 +5,7 @@
 use sagui_inspect::adb;
 use sagui_inspect::client::{Client, apps};
 use sagui_inspect::listen::{free_number, secret, write_private};
-use sagui_inspect::protocol::{Card, DEVICE_TOKEN, Device, VERSION, cards_dir};
+use sagui_inspect::protocol::{Card, DEVICE_TOKENS, Device, VERSION, cards_dir};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -124,8 +124,10 @@ impl Phone {
             return Ok(card.clone());
         }
         let token = secret().map_err(|e| e.to_string())?;
+        // A file of its own, so that inspectors do not take the application from each other.
+        let file = secret().map_err(|e| e.to_string())?;
         let write = format!(
-            "run-as {package} sh -c 'umask 077 && mkdir -p no_backup && cat > {DEVICE_TOKEN}'"
+            "run-as {package} sh -c 'umask 077 && mkdir -p {DEVICE_TOKENS} && cat > {DEVICE_TOKENS}/{file}'"
         );
         adb::run(&["-s", &self.serial, "shell", &write], Some(&token)).map_err(|e| {
             format!("{package} cannot be given a token. Is it a debuggable build? {e}")
