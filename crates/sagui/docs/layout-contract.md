@@ -172,7 +172,7 @@ classic WPF anti-pattern, faithfully inherited. Correct structures:
 The overflow diagnostic flags this mistake immediately — the viewer's own bounds
 escape the stack, so `overflow: N` goes red.
 
-### Columns, rows and scrolling in 0.4
+### Columns, rows and scrolling
 
 A column defaults to natural width for buttons and labels. Inputs, cards, data controls and tracks prefer to fill the offered width. Use `.fill_width()` or `.hug_width()` for one child, `.align(Alignment::Start)` to opt into intrinsic widths throughout, and `.stretch()` to fill every slot. An explicit frame width is applied inside the slot. `.align_self(horizontal, vertical)` positions a framed view in its slot.
 
