@@ -90,6 +90,9 @@ $symbols = [ordered]@{
     'status dot'          = 'status_dot', 'Dot'
     'metric card'         = 'metric_card', 'Card'
     'master and detail'   = 'master_detail', 'Both'
+    'sidebar over routes' = 'routes', 'nav_routes'
+    'bundled fonts'       = 'fonts', 'renamed'
+    'the user''s languages' = 'languages', 'languages'
 }
 
 $flags = $env:RUSTFLAGS

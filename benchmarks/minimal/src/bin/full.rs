@@ -87,6 +87,9 @@ fn newer(items: RwSignal<Vec<Item>>, text: RwSignal<String>, router: Router<Rout
             button("delete").action(delete),
             router.view(move |route| label(route.0)),
             link("home", router, Route("/".into())),
+            nav_routes(router, vec![nav_route(Route("/".into()), "Home")], |route| {
+                label(route.0)
+            }),
             info_bar("bar").on_close(|| {}),
             details().item(detail("name", "value").copyable()),
             status_dot("on").pulse(true),
@@ -113,7 +116,13 @@ fn main() {
         .remember_window()
         .single_instance(|_| {});
     let router = router(Route("/".into()));
+    let languages = sagui::system::languages();
+    assert!(!languages.is_empty());
     let app = app
+        .localization(sagui::localization::for_user([
+            sagui::localization::packs::english(),
+        ]))
+        .font("Own", std::fs::read("own.ttf").unwrap_or_default())
         .spawner(|future| drop(std::thread::spawn(move || drop(future))))
         .routes(router, |path| Route(path.into()));
     app.touch_screen().run(move || {
