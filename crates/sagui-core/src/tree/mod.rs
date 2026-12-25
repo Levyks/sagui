@@ -1171,6 +1171,10 @@ type Relayout = fn(&mut UiTree, NodeId);
 /// What brings scopes and popups up to date, and the nodes of `theme_scope_with`.
 type Scopes = (fn(&mut UiTree) -> bool, Vec<NodeId>);
 
+/// Reads the title given with [`UiTree::set_window_title`], which alone links
+/// the code for it.
+type WindowTitle = Box<dyn Fn(&UiTree) -> String>;
+
 /// Arena-backed widget tree that owns all nodes, bounds, focus, overlays, signal subscriptions, and input state.
 pub struct UiTree {
     backend_name: Option<&'static str>,
@@ -1309,9 +1313,7 @@ pub struct UiTree {
     clipboard: Box<dyn Clipboard>,
     dispatcher: Option<UiDispatcher>,
     today: Option<crate::host::TodaySource>,
-    /// Reads the title given with [`UiTree::set_window_title`], which alone
-    /// links the code for it.
-    window_title: Option<Box<dyn Fn(&UiTree) -> String>>,
+    window_title: Option<WindowTitle>,
     timers: Timers,
     diagnostics: crate::diagnostics::FrameDiagnostics,
 }
