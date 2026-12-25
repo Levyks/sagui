@@ -67,6 +67,9 @@ impl<K: Clone + Eq + Hash + 'static> Rows<K> for TableRows<'_, K> {
     fn multiple(&self) -> bool {
         self.table.model.multiple()
     }
+    fn press_ticks(&self) -> bool {
+        self.table.core.specs.iter().any(|s| s.kind == Kind::Check)
+    }
     fn group(&self, row: usize) -> usize {
         group_of(self.engine, row)
     }

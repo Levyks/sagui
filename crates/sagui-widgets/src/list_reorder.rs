@@ -82,6 +82,9 @@ impl<K: Clone + Eq + Hash + 'static> Rows<K> for PaneRows<'_, K> {
     fn multiple(&self) -> bool {
         self.model.multiple()
     }
+    fn press_ticks(&self) -> bool {
+        self.model.checks()
+    }
     fn group(&self, row: usize) -> usize {
         group_of(self.engine, row)
     }

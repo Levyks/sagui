@@ -170,3 +170,46 @@ fn a_drag_from_the_second_press_does_not_activate() {
     ui.release_at(to);
     assert_eq!((count.get(), moves.get()), (0, 1));
 }
+
+#[test]
+fn a_drag_changes_no_tick() {
+    for kind in ["list", "table", "tree"] {
+        let picked: Set = signal(set(&[0, 1]));
+        let checks = signal(CheckSet::default());
+        let moves = Rc::new(Cell::new(0));
+        let moved = moves.clone();
+        let on = move || moved.set(moved.get() + 1);
+        let mut ui = match kind {
+            "list" => TestApp::builder().mount(move || {
+                list(four(), |i: &Item| i.0)
+                    .label(|i| &i.1)
+                    .selected_many(picked)
+                    .checkboxes()
+                    .on_reorder(move |_| on())
+            }),
+            "table" => TestApp::builder().mount(move || {
+                table(four(), |i: &Item| i.0)
+                    .columns([Column::check(), Column::text("Name", |i: &Item| &i.1)])
+                    .selected_many(picked)
+                    .on_reorder(move |_| on())
+            }),
+            _ => TestApp::builder().mount(move || {
+                tree(four(), |i: &Item| i.0)
+                    .label(|i| &i.1)
+                    .checked(checks)
+                    .toggle_on_label_click()
+                    .on_reorder(move |_| on())
+            }),
+        };
+        let at = |ui: &mut TestApp, name: &str| match kind {
+            "list" => ui.by_role(Role::ListBoxOption).name(name).center(),
+            "table" => ui.row(name).cell(name).center(),
+            _ => ui.tree_item(name).center(),
+        };
+        let (from, to) = (at(&mut ui, "R3"), at(&mut ui, "R0"));
+        ui.drag(from, to);
+        assert_eq!(moves.get(), 1, "{kind}");
+        assert_eq!(picked.get(), set(&[0, 1]), "{kind}");
+        assert_eq!(checks.get().checked().count(), 0, "{kind}");
+    }
+}

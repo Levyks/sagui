@@ -57,6 +57,10 @@ pub(crate) trait Rows<K> {
                     .iter()
                     .any(|&row| self.group(row) != self.group(target))
     }
+    /// Whether a plain press ticks or unticks, which a drag must not do.
+    fn press_ticks(&self) -> bool {
+        false
+    }
     /// The row and what goes with it: the selection, if it is part of it.
     fn moved_with(&self, row: usize) -> Vec<usize> {
         if self.multiple() && self.selected(row) {
@@ -273,7 +277,7 @@ impl<K: Clone + Eq + Hash + 'static> RowDrag<K> {
                 // Pressing a selection must not narrow it before it can be
                 // dragged, and a second press must not open what is then
                 // dragged: both wait for the release.
-                if *click_count > 1 || rows.multiple() && rows.selected(row) {
+                if *click_count > 1 || rows.press_ticks() || rows.multiple() && rows.selected(row) {
                     self.held = rows.key(row).map(|key| (key, event.clone()));
                     rows.set_cursor(row);
                     cx.request_layout();

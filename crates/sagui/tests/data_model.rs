@@ -257,14 +257,16 @@ fn list_run(seed: u64, ticks: bool) {
                     moved.borrow_mut().clear();
                     ui.drag(a.center(), b.center());
                     // A selected row drags the selection. Another goes alone, and
-                    // its press chooses it.
+                    // its press chooses it, unless that would change a tick.
                     let expected: Vec<u32> = if model.picked.contains(&from) {
                         rows.iter()
                             .copied()
                             .filter(|k| model.picked.contains(k))
                             .collect()
                     } else {
-                        model.choose(&rows, from, ticks, false);
+                        if !ticks {
+                            model.choose(&rows, from, false, false);
+                        }
                         vec![from]
                     };
                     let got = moved.borrow().clone();

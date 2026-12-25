@@ -145,6 +145,9 @@ impl<K: Clone + Eq + Hash + 'static> Rows<K> for Nodes<'_, K> {
     fn multiple(&self) -> bool {
         self.tree.items.is_multiple()
     }
+    fn press_ticks(&self) -> bool {
+        self.tree.options.toggle_on_label_click && self.tree.has_checks()
+    }
     fn name(&self, row: usize) -> String {
         self.label(row).to_owned()
     }
