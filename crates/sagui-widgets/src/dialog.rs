@@ -43,6 +43,7 @@ struct Handlers {
     cancel: Option<Action>,
 }
 
+/// A modal dialog inside the window. Made by [`dialog`], which has an example.
 pub struct Dialog<V> {
     open: Binding<bool>,
     /// Lives as long as the scope that declared the dialog, and so `open`.

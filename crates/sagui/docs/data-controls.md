@@ -381,7 +381,7 @@ A view that scrolls out of sight is dropped, and its state goes with it: focus, 
 
 Plain cells and headers that do not fit their column end in an ellipsis. Sorting, accessible names and `by_text` in tests keep the whole string, while `drawn_texts()` reports the shortened one that was painted. Custom cell content starts where plain text starts and is centred vertically in the row. A list or dropdown with nothing to show says "No items", in the current language. A custom locale can change it with `Message::NoItems`.
 
-A list's `.row` builder borrows an item. In edition 2024 a returned `impl View` borrows from every reference argument unless it says otherwise, so a helper for it adds `+ use<>`:
+A tree's `.row` builder borrows an item. In edition 2024 a returned `impl View` borrows from every reference argument unless it says otherwise, so a helper for it adds `+ use<>`:
 
 ```rust
 use sagui::prelude::*;

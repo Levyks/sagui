@@ -37,6 +37,33 @@ Release builds of this repository's catalog and of the small [counter](../../sag
 | Counter and text field | 1,030,710 / 380,969 | 2,157,544 / 762,530 |
 | Font the page must also load | none | 310,252 / 146,635 (Inter Regular) |
 
+### Frame times
+
+A [text field over a list of ten thousand rows](../../sagui-wasm-demo/examples/web_frames.rs), 720 × 460 at 100% scaling, in milliseconds. Medians of 60 frames with the 95th percentile after the slash; the first frame is the median of 7 loads. Measured on 24 December 2026 on an AMD Ryzen 7 8700F with 32 GB, Windows 11 (build 26300), headless Chrome 159.0.8154.113 and Firefox 162.0.2, while other builds were running on the machine.
+
+| Browser | Renderer | First frame, from navigation | Of which drawing it | Scroll | Typing |
+| --- | --- | --- | --- | --- | --- |
+| Chrome | `canvas` | 479 | 162 | 2.2 / 2.8 | 2.6 / 3.1 |
+| Chrome | `sw` | 1083 | 265 | 2.2 / 2.8 | 3.4 / 4.3 |
+| Firefox | `canvas` | 96 | 4.0 | 0.6 / 0.7 | 0.8 / 1.1 |
+| Firefox | `sw` | 132 | 3.0 | 1.1 / 1.7 | 1.5 / 2.1 |
+
+Scrolling and typing frames were the same from run to run within a millisecond, apart from one p95 of 7 ms. The first frame in Chrome was not: over three runs it took 383 to 1083 ms, so do not compare the renderers by it. The page and the module come from the loopback interface, so no download is counted. A frame here is the animation frame the application draws in, ended by reading one pixel back so that the canvas is rasterized inside it; it does not include the handling of the event before it or the browser putting the page on screen. Headless Chrome rasterizes on the CPU, so these are not the times of a browser drawing with the GPU.
+
+To measure again, with `playwright-core` installed as [below](#check-the-browser-integration):
+
+```powershell
+foreach ($renderer in 'canvas', 'sw') {
+    $features = if ($renderer -eq 'sw') { '--no-default-features', '--features', 'sw' } else { @() }
+    cargo build --release --target wasm32-unknown-unknown -p sagui-wasm-demo --example web_frames @features
+    $out = "target/web-tools/frames/$renderer"
+    wasm-bindgen --target web --no-typescript --out-dir $out target/wasm32-unknown-unknown/release/examples/web_frames.wasm
+    Copy-Item crates/sagui-wasm-demo/examples/web_frames.html "$out/index.html"
+    Copy-Item tests/consumer/fonts/Inter-Regular.ttf "$out/font.ttf"
+}
+node scripts/frame-times.mjs
+```
+
 ## Build your own application
 
 ```toml

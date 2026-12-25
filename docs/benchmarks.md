@@ -186,9 +186,9 @@ Notes on what these rows mean:
   binary (~2.6 MiB) but needs no GPU driver, idling at ~11 MiB everywhere.
 - GPU renderers pay their driver tax honestly: wgpu's ~83 MiB private is
   dominated by driver allocations, not sagui.
-- The cargo-default configuration (`cargo add sagui`) compiles only the `sw`
-  backend and measures identically to the Software row in practice — the
-  feature-gated DevTools overlay is dead-stripped when unused.
+- The cargo-default configuration of that day compiled only the `sw` backend and
+  measured the same as the Software row. Since 0.5, `cargo add sagui` draws with
+  Direct2D and GDI on Windows and does not compile the software renderer.
 
 ### Minimal counter (`counter.exe`, `--no-default-features --features winit,<backend>`)
 

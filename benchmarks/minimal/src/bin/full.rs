@@ -43,6 +43,8 @@ fn main() {
         vstack((
             vstack((
                 label("label").tooltip("tip"),
+                markup_text_block(vec![Run::new("link").link(|_| {})]),
+                text_block("copy me").selectable(true),
                 button("drag").draggable(|| 1u32),
                 button("copy").on_click_with(|cx| {
                     cx.clipboard_set_files(&["a".into()]);

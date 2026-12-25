@@ -78,12 +78,17 @@ pub struct RadioButton<T: PartialEq + Clone + 'static> {
     selected: Binding<T>,
     /// `None` follows the theme.
     font_size: Option<ReactiveProp<f64>>,
+    change: Option<Change<T>>,
 }
+
+type Change<T> = Box<dyn FnMut(T, &mut Cx<'_>)>;
 
 /// Creates a `RadioButton` bound to a shared model (no string group names needed).
 ///
-/// For a set of choices prefer [`radio_group`]: it is one Tab stop, arrow keys
-/// move the choice and it takes part in forms.
+/// This is the bare building block, for a choice laid out by hand. It has no
+/// label, hint, validation or place in a form: those belong to [`radio_group`],
+/// which is also one Tab stop in which the arrow keys move the choice. Prefer it
+/// for a set of choices.
 pub fn radio_button<T: PartialEq + Clone + 'static>(
     text: impl IntoTextSource,
     value: T,
@@ -95,10 +100,21 @@ pub fn radio_button<T: PartialEq + Clone + 'static>(
         value,
         selected: selected.bind(),
         font_size: None,
+        change: None,
     }
 }
 
 impl<T: PartialEq + Clone + 'static> RadioButton<T> {
+    /// Called with this button's value when the user chooses it and it was not
+    /// chosen already. Application writes are excluded.
+    pub fn on_change(self, mut handler: impl FnMut(T) + 'static) -> Self {
+        self.on_change_with(move |value, _| handler(value))
+    }
+    /// Like [`on_change`](Self::on_change), with the event context.
+    pub fn on_change_with(mut self, handler: impl FnMut(T, &mut Cx<'_>) + 'static) -> Self {
+        self.change = Some(Box::new(handler));
+        self
+    }
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
         self.font_size = Some(size.into_reactive());
         self
@@ -110,6 +126,7 @@ struct RadioButtonWidget<T: PartialEq + Clone + 'static> {
     text: String,
     value: T,
     selected: Binding<T>,
+    change: Option<Change<T>>,
     is_selected: bool,
     font_size_prop: Option<ReactiveProp<f64>>,
     font_size: Option<f64>,
@@ -134,6 +151,7 @@ impl<T: PartialEq + Clone + 'static> View for RadioButton<T> {
                 text: String::new(),
                 value: self.value,
                 selected: self.selected,
+                change: self.change,
                 is_selected: false,
                 font_size_prop: self.font_size,
                 font_size: None,
@@ -154,8 +172,12 @@ impl<T: PartialEq + Clone + 'static> RadioButtonWidget<T> {
             .unwrap_or_else(|| f64::from(theme.typography.body.size))
     }
     fn choose(&mut self, cx: &mut Cx<'_>) {
+        let chosen = self.selected.with(|v| *v == self.value);
         self.selected.set(self.value.clone());
         cx.request_paint();
+        if !chosen && let Some(change) = &mut self.change {
+            change(self.value.clone(), cx);
+        }
     }
 }
 
@@ -310,6 +332,7 @@ impl<T: PartialEq + Clone + 'static> Widget for RadioButtonWidget<T> {
 /// `Vec`, array or iterator, or a signal, memo or closure giving a `Vec`, which
 /// keeps the choices up to date. `M` only tells these apart and is inferred.
 pub trait IntoOptions<T: 'static, M> {
+    /// Turns the value into the choices, which follow it if it is reactive.
     fn into_options(self) -> ReactiveProp<Vec<T>>;
 }
 
@@ -399,6 +422,7 @@ macro_rules! choice_methods {
             self.choices.options.hint = Some(text.into_text_source());
             self
         }
+        /// Adds a rule for the value chosen; the message of an error is shown under the control.
         pub fn validate<E: Into<sagui_core::reactive::ValidationError>>(
             mut self,
             f: impl Fn(&T) -> Result<(), E> + 'static,
