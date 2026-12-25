@@ -2,11 +2,30 @@
 //! Draws one mapped glyph per Unicode scalar, without complex-script shaping.
 //! A character that the chosen face lacks is taken from a system file.
 use super::{FontFamily, FontSpec, FontWeight, Size, TextMeasurer};
+use smallvec::SmallVec;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use swash::FontRef;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod emoji;
 mod fallback;
+#[cfg(not(target_arch = "wasm32"))]
+mod gsub;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use emoji::color_glyph;
+
+/// A browser has no colour face to ask, so no glyph is marked as one.
+#[cfg(target_arch = "wasm32")]
+pub fn color_glyph(
+    _: &mut swash::scale::ScaleContext,
+    _: &FontData,
+    _: u16,
+    _: f32,
+) -> Option<swash::scale::image::Image> {
+    None
+}
 
 /// Lightweight handle to raw TTF/OTF font bytes (parsed lazily on demand by `swash`).
 #[derive(Clone)]
@@ -344,6 +363,8 @@ pub struct Glyph<'a> {
     pub slant: bool,
     /// Bold is asked of a face with no bold: 1 for Semibold, 2 for Bold.
     pub thicken: u8,
+    /// A colour emoji: draw it with [`color_glyph`], not in the text's colour.
+    pub color: bool,
 }
 
 impl Glyph<'_> {
@@ -357,7 +378,9 @@ impl Glyph<'_> {
     pub fn cache_size(&self, px: f32) -> u16 {
         // Sizes stop at 512, which leaves the top bits free.
         let size = px.round().clamp(1.0, 512.0) as u16;
-        size | (u16::from(self.slant) << 15) | (u16::from(self.thicken) << 13)
+        size | (u16::from(self.slant) << 15)
+            | (u16::from(self.thicken) << 13)
+            | (u16::from(self.color) << 12)
     }
 }
 
@@ -465,36 +488,85 @@ impl SwashTextMeasurer {
             0
         };
         let language = self.language.load(Ordering::Relaxed);
-        text.chars()
-            .filter(|&ch| ch < '\u{AD}' || !fallback::is_ignorable(ch))
-            .map(move |ch| {
-                let id = cmap.map(ch);
-                if id == 0
-                    && self.fallback
-                    && !ch.is_control()
-                    && let Some(found) = fallback::find(ch, language)
+        let single = move |ch: char| {
+            let id = cmap.map(ch);
+            if id == 0
+                && self.fallback
+                && !ch.is_control()
+                && let Some(found) = fallback::find(ch, language)
+            {
+                let other = found.face.as_ref();
+                let advance = other
+                    .glyph_metrics(&[])
+                    .scale(size as f32)
+                    .advance_width(found.glyph);
+                return Glyph {
+                    face: found.face,
+                    id: found.glyph,
+                    advance: f64::from(advance),
+                    slant: spec.italic,
+                    thicken: if found.pictorial { 0 } else { weight },
+                    color: false,
+                };
+            }
+            Glyph {
+                face,
+                id,
+                advance: f64::from(metrics.advance_width(id)),
+                slant,
+                thicken,
+                color: false,
+            }
+        };
+        let mut rest = text;
+        // What is left of an emoji sequence which is not one glyph, last first.
+        let mut queued = SmallVec::<[Glyph<'a>; 4]>::new();
+        std::iter::from_fn(move || {
+            loop {
+                if let Some(glyph) = queued.pop() {
+                    return Some(glyph);
+                }
+                let ch = rest.chars().next()?;
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(length) = crate::render::emoji_sequence(rest)
+                    && let Some((from, ids)) = self.colour_glyphs(face, &rest[..length])
                 {
-                    let other = found.face.as_ref();
-                    let advance = other
-                        .glyph_metrics(&[])
-                        .scale(size as f32)
-                        .advance_width(found.glyph);
-                    return Glyph {
-                        face: found.face,
-                        id: found.glyph,
-                        advance: f64::from(advance),
-                        slant: spec.italic,
-                        thicken: if found.pictorial { 0 } else { weight },
-                    };
+                    rest = &rest[length..];
+                    let metrics = from.as_ref().glyph_metrics(&[]).scale(size as f32);
+                    queued.extend(ids.iter().rev().map(|&id| Glyph {
+                        face: from,
+                        id,
+                        advance: f64::from(metrics.advance_width(id)),
+                        slant: false,
+                        thicken: 0,
+                        color: true,
+                    }));
+                    continue;
                 }
-                Glyph {
-                    face,
-                    id,
-                    advance: f64::from(metrics.advance_width(id)),
-                    slant,
-                    thicken,
+                rest = &rest[ch.len_utf8()..];
+                if ch < '\u{AD}' || !fallback::is_ignorable(ch) {
+                    return Some(single(ch));
                 }
-            })
+            }
+        })
+    }
+
+    /// The colour face which draws the emoji `sequence`, and its glyphs: the
+    /// app's own face if it has colour, else the system's.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn colour_glyphs<'a>(
+        &self,
+        face: &'a FontData,
+        sequence: &str,
+    ) -> Option<(&'a FontData, emoji::Ids)> {
+        let own = emoji::is_colour(face)
+            .then(|| emoji::glyphs(face, sequence))
+            .flatten();
+        if let Some(ids) = own {
+            return Some((face, ids));
+        }
+        let system = self.fallback.then(fallback::colour_face).flatten()?;
+        Some((system, emoji::glyphs(system, sequence)?))
     }
 
     fn measure_with(&self, spec: &FontSpec, text: &str, font_size: f64) -> Size {
