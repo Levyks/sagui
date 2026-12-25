@@ -163,7 +163,7 @@ impl Shared {
                 let command = &self.commands[i];
                 in_label(i).is_some()
                     || command.group.as_ref().is_some_and(|g| found(g.eval()))
-                    || command.action.keyword_text().is_some_and(&found)
+                    || command.action.keyword_text().is_some_and(found)
             })
             .collect();
         // What the label says comes before what only the group or keywords do.

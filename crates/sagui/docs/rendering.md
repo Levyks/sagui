@@ -105,12 +105,11 @@ The macOS list has never been run. A file that is missing or cannot be read is s
 
 The interface font is DejaVu Sans, else Noto Sans, else Liberation Sans, else what `fc-match` names; monospace and bold likewise. The desktop's chosen font is not asked for first.
 
-What was tried: Debian 13 in WSL2, **not a real Linux desktop**. On X11 (a virtual server without a window manager): drawing and fonts at scales 1 and 2, CJK and Thai, menus, popups, dialogs, tooltips, the wheel, dragging tabs, keyboard layouts, dead keys and compose, the clipboard between two programs, files dropped on a window (from a test program), cursor shapes, resizing, a second window, the file dialog through the desktop portal, wgpu on a software Vulkan driver, and no processor use at rest. On Wayland (WSLg): windows open and draw, nothing else.
+What was tried: Debian 13 in WSL2, **not a real Linux desktop**. On X11 (a virtual server without a window manager): drawing and fonts at scales 1 and 2, CJK and Thai, menus, popups, dialogs, tooltips, the wheel, dragging tabs, keyboard layouts, dead keys and compose, the clipboard between two programs, files dropped on a window (from a test program), cursor shapes, resizing, a second window, the file dialog through the desktop portal, light and dark through the portal as the setting changes, wgpu on a software Vulkan driver, and no processor use at rest. Web views (`sagui-webview`) on the same X server. On Wayland (WSLg): small windows open and draw; with the gallery's size WSLg's compositor crashed, cause unknown.
 
 Not tried: a custom title bar's moving and maximizing, an input method, a screen reader, any real compositor or window manager. Known to be missing:
 
-- The system's light or dark setting is not followed; set the theme yourself.
-- The tray needs GTK running beside the window's event loop, which sagui does not do yet: an application with a tray icon stops at start.
+- A tray icon needs GTK 3 and libayatana-appindicator (or libappindicator). Without the latter the application runs without an icon and says so. The system reports no clicks and shows no tooltip there, so only the menu works, and a menu meant to be drawn by sagui is the system's own.
 - Text copied from an application is gone once it quits, unless the desktop runs a clipboard manager.
 
 The locale's language tag picks the Han forms: `ja` takes the Japanese face first, `zh-TW`, `zh-HK` and `zh-Hant` the Traditional Chinese one, `ko` the Korean one, and everything else the Simplified Chinese one. A language change at runtime measures and draws the text again. Kana use a Japanese face once one has been read.
