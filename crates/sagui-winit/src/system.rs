@@ -6,6 +6,46 @@ use sagui_core::platform::UiDispatcher;
 use sagui_core::system::{self, SystemError, SystemHost};
 use std::rc::Rc;
 
+#[cfg(feature = "dialogs")]
+type Pick = fn(
+    system::FilePicker,
+    system::Reply<Vec<system::PickedFile>>,
+    UiDispatcher,
+) -> Result<(), SystemError>;
+#[cfg(feature = "dialogs")]
+type Save = fn(
+    String,
+    Vec<u8>,
+    system::Reply<Result<(), SystemError>>,
+    UiDispatcher,
+) -> Result<(), SystemError>;
+
+/// The dialogs, reached only through this, so that an application that picks and
+/// saves nothing does not carry them.
+#[cfg(feature = "dialogs")]
+struct Files {
+    pick: Pick,
+    save: Save,
+}
+
+#[cfg(feature = "dialogs")]
+thread_local! {
+    static FILES: std::cell::Cell<Option<&'static Files>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(feature = "dialogs")]
+fn files() -> Result<&'static Files, SystemError> {
+    FILES.get().ok_or(SystemError::Unsupported)
+}
+
+pub(crate) fn link_files() {
+    #[cfg(feature = "dialogs")]
+    FILES.set(Some(&Files {
+        pick: dialogs::pick,
+        save: dialogs::save,
+    }));
+}
+
 pub(crate) fn install(dispatcher: UiDispatcher) {
     system::install(Rc::new(Desktop { dispatcher }));
 }
@@ -29,7 +69,7 @@ impl SystemHost for Desktop {
         picker: system::FilePicker,
         done: system::Reply<Vec<system::PickedFile>>,
     ) -> Result<(), SystemError> {
-        dialogs::pick(picker, done, self.dispatcher.clone())
+        (files()?.pick)(picker, done, self.dispatcher.clone())
     }
 
     #[cfg(feature = "dialogs")]
@@ -40,7 +80,7 @@ impl SystemHost for Desktop {
         bytes: Vec<u8>,
         done: system::Reply<Result<(), SystemError>>,
     ) -> Result<(), SystemError> {
-        dialogs::save(name, bytes, done, self.dispatcher.clone())
+        (files()?.save)(name, bytes, done, self.dispatcher.clone())
     }
 }
 

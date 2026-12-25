@@ -42,8 +42,81 @@ pub use sagui_headless as headless;
 
 pub use sagui_core::app::App;
 pub use sagui_core::localization;
-/// Links, sharing, files, permissions and notifications. See `docs/system.md`.
-pub use sagui_core::system;
+/// Links, sharing, files, permissions and notifications, from
+/// [`sagui_core::system`]. See `docs/system.md`.
+pub mod system {
+    pub use sagui_core::system::*;
+
+    // Each function says which code it needs before it asks, so that an
+    // application carries the code of the services it calls and no other.
+    fn link_files() {
+        #[cfg(all(feature = "winit", not(target_os = "android")))]
+        sagui_winit::link_files();
+    }
+
+    fn link_share() {
+        #[cfg(all(feature = "winit", not(target_os = "android")))]
+        sagui_winit::link_share();
+    }
+
+    fn link_notifications() {
+        #[cfg(all(feature = "winit", not(target_os = "android")))]
+        sagui_winit::link_notifications();
+    }
+
+    /// [`sagui_core::system::share`].
+    pub fn share(share: Share) -> Result<(), SystemError> {
+        link_share();
+        sagui_core::system::share(share)
+    }
+
+    /// [`sagui_core::system::permission`].
+    pub fn permission(permission: Permission) -> PermissionState {
+        link_notifications();
+        sagui_core::system::permission(permission)
+    }
+
+    /// [`sagui_core::system::request_permission`].
+    pub fn request_permission(
+        permission: Permission,
+        done: impl FnOnce(PermissionState) + 'static,
+    ) -> Result<(), SystemError> {
+        link_notifications();
+        sagui_core::system::request_permission(permission, done)
+    }
+
+    /// [`sagui_core::system::notify`].
+    pub fn notify(notification: Notification) -> Result<(), SystemError> {
+        link_notifications();
+        sagui_core::system::notify(notification)
+    }
+
+    /// [`sagui_core::system::cancel_notification`].
+    pub fn cancel_notification(id: u32) -> Result<(), SystemError> {
+        link_notifications();
+        sagui_core::system::cancel_notification(id)
+    }
+
+    /// [`sagui_core::system::pick_files`].
+    pub fn pick_files(
+        picker: FilePicker,
+        done: impl FnOnce(Vec<PickedFile>) + 'static,
+    ) -> Result<(), SystemError> {
+        link_files();
+        sagui_core::system::pick_files(picker, done)
+    }
+
+    /// [`sagui_core::system::save_file`].
+    pub fn save_file(
+        name: &str,
+        mime: &str,
+        bytes: impl Into<Vec<u8>>,
+        done: impl FnOnce(Result<(), SystemError>) + 'static,
+    ) -> Result<(), SystemError> {
+        link_files();
+        sagui_core::system::save_file(name, mime, bytes, done)
+    }
+}
 pub use sagui_widgets::search;
 
 /// Convenience extension on `App` to run with the default enabled `PlatformHost`.
@@ -296,8 +369,8 @@ pub mod prelude {
         all(feature = "android", target_os = "android")
     ))]
     pub use crate::AppRunExt as _;
+    pub use crate::system;
     pub use sagui_core::platform::BackendCallback;
-    pub use sagui_core::system;
     #[cfg(feature = "chrono")]
     pub use sagui_widgets::InvalidDateTime;
     pub use sagui_widgets::ScrollBehavior;

@@ -6,7 +6,7 @@ use sagui_core::system::{
     self, FilePicker, Notification, Permission, PermissionState, PickedFile, Reply, Share,
     SystemError, SystemHost,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use wasm_bindgen::closure::Closure;
@@ -35,6 +35,61 @@ thread_local! {
 
 struct Browser {
     dispatcher: UiDispatcher,
+}
+
+type Pick = fn(&UiDispatcher, FilePicker, Reply<Vec<PickedFile>>) -> Result<(), SystemError>;
+type Save = fn(
+    &UiDispatcher,
+    String,
+    String,
+    Vec<u8>,
+    Reply<Result<(), SystemError>>,
+) -> Result<(), SystemError>;
+
+// Each service is reached only through what `link_*` sets, so that an
+// application downloads the code of the services it calls and no other.
+struct Files {
+    pick: Pick,
+    save: Save,
+}
+
+struct Notices {
+    state: fn() -> PermissionState,
+    ask: fn(&UiDispatcher, Reply<PermissionState>) -> Result<(), SystemError>,
+    notify: fn(&UiDispatcher, Notification) -> Result<(), SystemError>,
+    cancel: fn(u32) -> Result<(), SystemError>,
+}
+
+type Sharer = fn(Share) -> Result<(), SystemError>;
+
+thread_local! {
+    static FILES: Cell<Option<&'static Files>> = const { Cell::new(None) };
+    static SHARE: Cell<Option<Sharer>> = const { Cell::new(None) };
+    static NOTICES: Cell<Option<&'static Notices>> = const { Cell::new(None) };
+}
+
+pub(crate) fn link_share() {
+    SHARE.set(Some(share));
+}
+
+pub(crate) fn link_notifications() {
+    NOTICES.set(Some(&Notices {
+        state: notification_state,
+        ask: ask_to_notify,
+        notify,
+        cancel: cancel_notification,
+    }));
+}
+
+pub(crate) fn link_files() {
+    FILES.set(Some(&Files {
+        pick: pick_files,
+        save: save_file,
+    }));
+}
+
+fn files() -> Result<&'static Files, SystemError> {
+    FILES.get().ok_or(SystemError::Unsupported)
 }
 
 fn failed(error: JsValue) -> SystemError {
@@ -141,6 +196,162 @@ fn read_chosen(dispatcher: UiDispatcher) {
     });
 }
 
+fn pick_files(
+    dispatcher: &UiDispatcher,
+    picker: FilePicker,
+    done: Reply<Vec<PickedFile>>,
+) -> Result<(), SystemError> {
+    let document = window()?.document().ok_or(SystemError::Unsupported)?;
+    let body = document.body().ok_or(SystemError::Unsupported)?;
+    let input: web_sys::HtmlInputElement = document
+        .create_element("input")
+        .map_err(failed)?
+        .unchecked_into();
+    input.set_type("file");
+    input.set_accept(&picker.kinds.join(","));
+    input.set_multiple(picker.multiple);
+    input.set_hidden(true);
+    body.append_child(&input).map_err(failed)?;
+
+    let reader = dispatcher.clone();
+    let change = Listener::new(move |_| read_chosen(reader.clone()));
+    let cancelled = dispatcher.clone();
+    let element = input.clone();
+    let cancel = Listener::new(move |_| {
+        element.remove();
+        cancelled.post(move || done.send(Vec::new()));
+    });
+    for (event, listener) in [("change", &change), ("cancel", &cancel)] {
+        input
+            .add_event_listener_with_callback(event, listener.as_ref().unchecked_ref())
+            .map_err(failed)?;
+    }
+    input.click();
+    let old = PICKING.replace(Some(Picking {
+        input,
+        reply: done,
+        listeners: vec![change, cancel],
+    }));
+    // An older browser does not say that a picker was cancelled: end it here.
+    // A picker that was answered ignores this.
+    if let Some(old) = old {
+        old.input.remove();
+        let reply = old.reply;
+        dispatcher.post(move || reply.send(Vec::new()));
+        drop(old.listeners);
+    }
+    Ok(())
+}
+
+fn save_file(
+    dispatcher: &UiDispatcher,
+    name: String,
+    mime: String,
+    bytes: Vec<u8>,
+    done: Reply<Result<(), SystemError>>,
+) -> Result<(), SystemError> {
+    let window = window()?;
+    let document = window.document().ok_or(SystemError::Unsupported)?;
+    let options = web_sys::BlobPropertyBag::new();
+    options.set_type(&mime);
+    let blob =
+        web_sys::Blob::new_with_u8_array_sequence_and_options(&bytes_array(&bytes), &options)
+            .map_err(failed)?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(failed)?;
+    let link: web_sys::HtmlAnchorElement = document
+        .create_element("a")
+        .map_err(failed)?
+        .unchecked_into();
+    link.set_href(&url);
+    link.set_download(&name);
+    link.click();
+    // Later: the download reads the address after the click returns.
+    let revoke = Closure::once_into_js(move || {
+        let _ = web_sys::Url::revoke_object_url(&url);
+    });
+    let _ = window
+        .set_timeout_with_callback_and_timeout_and_arguments_0(revoke.unchecked_ref(), 60_000);
+    // A page is not told where the download went, or whether it did.
+    dispatcher.post(move || done.send(Ok(())));
+    Ok(())
+}
+
+fn share(share: Share) -> Result<(), SystemError> {
+    let navigator = window()?.navigator();
+    let send = function(&navigator, "share").ok_or(SystemError::Unsupported)?;
+    let data = share_data(&share)?;
+    if !share.files.is_empty() {
+        let can = function(&navigator, "canShare")
+            .and_then(|can| can.call1(&navigator, &data).ok())
+            .is_some_and(|can| can.is_truthy());
+        if !can {
+            return Err(SystemError::Unsupported);
+        }
+    }
+    let sent = send.call1(&navigator, &data).map_err(failed)?;
+    // Closing the sheet rejects the promise, which is no error to report.
+    IGNORE.with(|ignore| {
+        let _ = sent.unchecked_into::<Promise>().catch(ignore);
+    });
+    Ok(())
+}
+
+fn notification_state() -> PermissionState {
+    notifications().unwrap_or(PermissionState::Unsupported)
+}
+
+fn ask_to_notify(
+    dispatcher: &UiDispatcher,
+    done: Reply<PermissionState>,
+) -> Result<(), SystemError> {
+    notifications()?;
+    let asked = web_sys::Notification::request_permission().map_err(failed)?;
+    let dispatcher = dispatcher.clone();
+    let answered = Closure::once(move |_: JsValue| {
+        let state = notifications().unwrap_or(PermissionState::Unsupported);
+        dispatcher.post(move || done.send(state));
+    });
+    let _ = asked.then(&answered);
+    answered.forget();
+    Ok(())
+}
+
+fn notify(dispatcher: &UiDispatcher, notification: Notification) -> Result<(), SystemError> {
+    if notifications()? != PermissionState::Granted {
+        return Err(SystemError::Denied);
+    }
+    let id = notification.id;
+    let options = web_sys::NotificationOptions::new();
+    options.set_body(&notification.body);
+    options.set_tag(&format!("sagui-{id}"));
+    // Chrome on Android only shows them from a service worker, and throws here.
+    let shown =
+        web_sys::Notification::new_with_options(&notification.title, &options).map_err(failed)?;
+    let dispatcher = dispatcher.clone();
+    let target = shown.clone();
+    let click = Listener::new(move |_| {
+        if let Some(window) = web_sys::window() {
+            let _ = window.focus();
+        }
+        target.close();
+        dispatcher.post(move || system::notification_tapped(id));
+    });
+    shown.set_onclick(Some(click.as_ref().unchecked_ref()));
+    let old = SHOWN.with_borrow_mut(|all| all.insert(id, (shown, click)));
+    if let Some((old, _)) = old {
+        old.set_onclick(None);
+    }
+    Ok(())
+}
+
+fn cancel_notification(id: u32) -> Result<(), SystemError> {
+    if let Some((shown, _)) = SHOWN.with_borrow_mut(|all| all.remove(&id)) {
+        shown.set_onclick(None);
+        shown.close();
+    }
+    Ok(())
+}
+
 impl SystemHost for Browser {
     fn post(&self, task: Box<dyn FnOnce() + Send>) {
         self.dispatcher.post(task);
@@ -164,23 +375,7 @@ impl SystemHost for Browser {
     }
 
     fn share(&self, share: Share) -> Result<(), SystemError> {
-        let navigator = window()?.navigator();
-        let send = function(&navigator, "share").ok_or(SystemError::Unsupported)?;
-        let data = share_data(&share)?;
-        if !share.files.is_empty() {
-            let can = function(&navigator, "canShare")
-                .and_then(|can| can.call1(&navigator, &data).ok())
-                .is_some_and(|can| can.is_truthy());
-            if !can {
-                return Err(SystemError::Unsupported);
-            }
-        }
-        let sent = send.call1(&navigator, &data).map_err(failed)?;
-        // Closing the sheet rejects the promise, which is no error to report.
-        IGNORE.with(|ignore| {
-            let _ = sent.unchecked_into::<Promise>().catch(ignore);
-        });
-        Ok(())
+        (SHARE.get().ok_or(SystemError::Unsupported)?)(share)
     }
 
     fn pick_files(
@@ -188,46 +383,7 @@ impl SystemHost for Browser {
         picker: FilePicker,
         done: Reply<Vec<PickedFile>>,
     ) -> Result<(), SystemError> {
-        let document = window()?.document().ok_or(SystemError::Unsupported)?;
-        let body = document.body().ok_or(SystemError::Unsupported)?;
-        let input: web_sys::HtmlInputElement = document
-            .create_element("input")
-            .map_err(failed)?
-            .unchecked_into();
-        input.set_type("file");
-        input.set_accept(&picker.kinds.join(","));
-        input.set_multiple(picker.multiple);
-        input.set_hidden(true);
-        body.append_child(&input).map_err(failed)?;
-
-        let dispatcher = self.dispatcher.clone();
-        let change = Listener::new(move |_| read_chosen(dispatcher.clone()));
-        let dispatcher = self.dispatcher.clone();
-        let element = input.clone();
-        let cancel = Listener::new(move |_| {
-            element.remove();
-            dispatcher.post(move || done.send(Vec::new()));
-        });
-        for (event, listener) in [("change", &change), ("cancel", &cancel)] {
-            input
-                .add_event_listener_with_callback(event, listener.as_ref().unchecked_ref())
-                .map_err(failed)?;
-        }
-        input.click();
-        let old = PICKING.replace(Some(Picking {
-            input,
-            reply: done,
-            listeners: vec![change, cancel],
-        }));
-        // An older browser does not say that a picker was cancelled: end it here.
-        // A picker that was answered ignores this.
-        if let Some(old) = old {
-            old.input.remove();
-            let reply = old.reply;
-            self.dispatcher.post(move || reply.send(Vec::new()));
-            drop(old.listeners);
-        }
-        Ok(())
+        (files()?.pick)(&self.dispatcher, picker, done)
     }
 
     fn save_file(
@@ -237,35 +393,12 @@ impl SystemHost for Browser {
         bytes: Vec<u8>,
         done: Reply<Result<(), SystemError>>,
     ) -> Result<(), SystemError> {
-        let window = window()?;
-        let document = window.document().ok_or(SystemError::Unsupported)?;
-        let options = web_sys::BlobPropertyBag::new();
-        options.set_type(&mime);
-        let blob =
-            web_sys::Blob::new_with_u8_array_sequence_and_options(&bytes_array(&bytes), &options)
-                .map_err(failed)?;
-        let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(failed)?;
-        let link: web_sys::HtmlAnchorElement = document
-            .create_element("a")
-            .map_err(failed)?
-            .unchecked_into();
-        link.set_href(&url);
-        link.set_download(&name);
-        link.click();
-        // Later: the download reads the address after the click returns.
-        let revoke = Closure::once_into_js(move || {
-            let _ = web_sys::Url::revoke_object_url(&url);
-        });
-        let _ = window
-            .set_timeout_with_callback_and_timeout_and_arguments_0(revoke.unchecked_ref(), 60_000);
-        // A page is not told where the download went, or whether it did.
-        self.dispatcher.post(move || done.send(Ok(())));
-        Ok(())
+        (files()?.save)(&self.dispatcher, name, mime, bytes, done)
     }
 
     fn permission(&self, permission: Permission) -> PermissionState {
-        match permission {
-            Permission::Notifications => notifications().unwrap_or(PermissionState::Unsupported),
+        match (permission, NOTICES.get()) {
+            (Permission::Notifications, Some(notices)) => (notices.state)(),
             _ => PermissionState::Unsupported,
         }
     }
@@ -275,55 +408,19 @@ impl SystemHost for Browser {
         permission: Permission,
         done: Reply<PermissionState>,
     ) -> Result<(), SystemError> {
-        if permission != Permission::Notifications {
-            return Err(SystemError::Unsupported);
+        match (permission, NOTICES.get()) {
+            (Permission::Notifications, Some(notices)) => (notices.ask)(&self.dispatcher, done),
+            _ => Err(SystemError::Unsupported),
         }
-        notifications()?;
-        let asked = web_sys::Notification::request_permission().map_err(failed)?;
-        let dispatcher = self.dispatcher.clone();
-        let answered = Closure::once(move |_: JsValue| {
-            let state = notifications().unwrap_or(PermissionState::Unsupported);
-            dispatcher.post(move || done.send(state));
-        });
-        let _ = asked.then(&answered);
-        answered.forget();
-        Ok(())
     }
 
     fn notify(&self, notification: Notification) -> Result<(), SystemError> {
-        if notifications()? != PermissionState::Granted {
-            return Err(SystemError::Denied);
-        }
-        let id = notification.id;
-        let options = web_sys::NotificationOptions::new();
-        options.set_body(&notification.body);
-        options.set_tag(&format!("sagui-{id}"));
-        // Chrome on Android only shows them from a service worker, and throws here.
-        let shown = web_sys::Notification::new_with_options(&notification.title, &options)
-            .map_err(failed)?;
-        let dispatcher = self.dispatcher.clone();
-        let target = shown.clone();
-        let click = Listener::new(move |_| {
-            if let Some(window) = web_sys::window() {
-                let _ = window.focus();
-            }
-            target.close();
-            dispatcher.post(move || system::notification_tapped(id));
-        });
-        shown.set_onclick(Some(click.as_ref().unchecked_ref()));
-        let old = SHOWN.with_borrow_mut(|all| all.insert(id, (shown, click)));
-        if let Some((old, _)) = old {
-            old.set_onclick(None);
-        }
-        Ok(())
+        let notices = NOTICES.get().ok_or(SystemError::Unsupported)?;
+        (notices.notify)(&self.dispatcher, notification)
     }
 
     fn cancel_notification(&self, id: u32) -> Result<(), SystemError> {
-        if let Some((shown, _)) = SHOWN.with_borrow_mut(|all| all.remove(&id)) {
-            shown.set_onclick(None);
-            shown.close();
-        }
-        Ok(())
+        (NOTICES.get().ok_or(SystemError::Unsupported)?.cancel)(id)
     }
 
     fn reports_taps(&self) -> bool {

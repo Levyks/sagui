@@ -140,6 +140,31 @@ impl From<accesskit_winit::Event> for TrayUserEvent {
     }
 }
 
+// What `sagui::system` calls before a service, so that only the code of the
+// services an application calls is linked into it. A program that uses
+// `sagui_core::system` without `sagui` calls these itself.
+
+/// Makes `pick_files` and `save_file` work.
+pub fn link_files() {
+    #[cfg(not(target_arch = "wasm32"))]
+    system::link_files();
+    #[cfg(target_arch = "wasm32")]
+    web_system::link_files();
+}
+
+/// Makes `share` work, where there is a share sheet: in a browser.
+pub fn link_share() {
+    #[cfg(target_arch = "wasm32")]
+    web_system::link_share();
+}
+
+/// Makes notifications and their permission work, where there are any: in a
+/// browser.
+pub fn link_notifications() {
+    #[cfg(target_arch = "wasm32")]
+    web_system::link_notifications();
+}
+
 /// `PlatformHost` backed by `winit` (Windows, macOS, Linux X11/Wayland, and WebAssembly).
 #[derive(Debug, Clone, Copy)]
 pub struct WinitPlatformHost {
