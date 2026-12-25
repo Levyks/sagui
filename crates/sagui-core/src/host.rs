@@ -1,7 +1,7 @@
 //! Services a tree lends to the views it mounts: the UI dispatcher set by the
 //! host and the tree's timers.
 use crate::localization::Localization;
-use crate::reactive::{Memo, ReadSignal, RwSignal};
+use crate::reactive::{Memo, ReactiveScope, ReadSignal, RwSignal};
 use crate::{platform::UiDispatcher, timer::Timers};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -78,6 +78,23 @@ thread_local! {
     static CURRENT: RefCell<Option<Host>> = const { RefCell::new(None) };
     /// The locale of the tree that mounted a view last, for event handlers.
     static LOCALE: Cell<Option<RwSignal<Option<Localization>>>> = const { Cell::new(None) };
+}
+
+/// Remembers the locale of a new tree, for what is read before its first view, such as
+/// the title of a window. One that is in use stays.
+pub(crate) fn offer_locale(locale: RwSignal<Option<Localization>>) {
+    if !LOCALE.get().is_some_and(RwSignal::is_alive) {
+        LOCALE.set(Some(locale));
+    }
+}
+
+/// Runs `read` with `locale` as that of the application, which has no tree yet.
+pub(crate) fn with_locale<R>(locale: Option<Localization>, read: impl FnOnce() -> R) -> R {
+    let mut scope = ReactiveScope::new();
+    let previous = LOCALE.replace(Some(scope.signal(locale)));
+    let result = read();
+    LOCALE.set(previous);
+    result
 }
 
 /// Restores the previous host services when dropped.

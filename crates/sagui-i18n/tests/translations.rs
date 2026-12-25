@@ -1,4 +1,5 @@
 //! How messages meet the application's language and the ways to use a text.
+use sagui::core::platform::{AppConfig, PlatformHost, RootBuilder};
 use sagui::core::tree::UiTree;
 use sagui::headless::TestApp;
 use sagui::localization::{DateOrder, LocaleFormats, Localization, Message, packs};
@@ -183,4 +184,91 @@ fn a_language_without_a_pack_and_places_that_take_a_string() {
         .menu_builder(move || vec![TrayMenuItem::action(t.cart.add, || ())]);
     let items = tray.menu_builder.expect("a builder")();
     assert!(matches!(&items[0], TrayMenuItem::Action { label, .. } if label == "Add one"));
+}
+
+/// Portuguese in Brazil is the closest to that of Portugal, before the default.
+#[test]
+fn an_application_starts_in_the_closest_language_of_the_user() {
+    let packs = || [packs::english(), packs::brazilian_portuguese()];
+    assert_eq!(LANGUAGES, ["en", "pt-BR"]);
+    let ui = TestApp::new(text(""));
+    let starts_in = |user: &[&str]| {
+        ui.system().set_languages(user.iter().copied());
+        locale_for_user(packs()).formats().language_tag.clone()
+    };
+    assert_eq!(starts_in(&["pt-PT"]), "pt-BR");
+    assert_eq!(starts_in(&["fr", "pt-PT", "en"]), "pt-BR");
+    assert_eq!(starts_in(&["en-GB", "pt-BR"]), "en-US");
+    assert_eq!(starts_in(&["ja"]), "en-US");
+    assert_eq!(starts_in(&[]), "en-US");
+}
+
+#[test]
+#[should_panic(expected = "number 1 is \"pt-BR\", but the file is \"en\"")]
+fn the_packs_have_to_be_those_of_the_files() {
+    let _ = locale_for_user([packs::brazilian_portuguese(), packs::english()]);
+}
+
+/// Keeps what a window is made from, and makes its tree as a real host does.
+#[derive(Default, Clone)]
+struct Window(std::rc::Rc<std::cell::RefCell<Option<(AppConfig, UiTree)>>>);
+
+impl PlatformHost for Window {
+    fn run(self, config: AppConfig, build: Option<RootBuilder>) {
+        let mut tree = match config.localization_signal {
+            Some(locale) => UiTree::with_localization_signal(locale),
+            None => UiTree::new(),
+        };
+        let root = build.expect("a window")(&mut tree);
+        tree.set_root(root);
+        *self.0.borrow_mut() = Some((config, tree));
+    }
+}
+
+#[test]
+fn titles_and_tooltips_have_the_language_from_the_first_frame() {
+    let t = translations();
+    let locale = signal(packs::brazilian_portuguese());
+    let window = Window::default();
+    App::new()
+        .title(t.cart.title) // before the language is given
+        .tray_icon(TrayIconConfig::new(t.greetings.hello))
+        .localization_signal(locale)
+        .run_with(window.clone(), move || text(t.greetings.hello));
+    let made = window.0.take();
+    let (config, tree) = made.expect("the window");
+    assert_eq!(config.title, "Seu carrinho");
+    let tray = config.tray.expect("the icon");
+    assert_eq!(tray.tooltip, "Olá!");
+    assert_eq!(tree.window_title().as_deref(), Some("Seu carrinho"));
+    // The host asks right after the change, before it updates the tree.
+    locale.set(packs::english());
+    assert_eq!(tree.window_title().as_deref(), Some("Your cart"));
+    assert_eq!(tray.tooltip_source.expect("live").eval(), "Hello!");
+}
+
+#[test]
+fn placeholders_and_busy_messages_follow_the_language() {
+    let t = translations();
+    let locale = signal(packs::english());
+    let chosen = signal(None::<String>);
+    let mut app = TestApp::with_localization_signal(
+        col![
+            select(signal(vec!["a".to_owned()]), |s: &String| s.clone())
+                .label(|s| s)
+                .selected(chosen)
+                .placeholder(t.cart.title),
+            busy_indicator(true, text("page")).message(t.greetings.hello),
+        ],
+        locale,
+    );
+    let drawn = |app: &TestApp| app.drawn_texts().join("|");
+    assert!(drawn(&app).contains("Your cart") && drawn(&app).contains("Hello!"));
+    locale.set(packs::brazilian_portuguese());
+    app.pump_frame();
+    let now = drawn(&app);
+    assert!(
+        now.contains("Seu carrinho") && now.contains("Olá!"),
+        "{now}"
+    );
 }

@@ -44,7 +44,8 @@ sagui_i18n::load! {
 }
 
 fn main() {
-    let locale = signal(packs::english());
+    let locale = locale_for_user([packs::english(), packs::brazilian_portuguese()]);
+    let locale = signal(locale);
     App::new().localization_signal(locale).run(move || {
         let t = translations();
         let name = signal("Ana".to_owned());
@@ -61,7 +62,26 @@ fn main() {
 
 The paths start at the folder of `Cargo.toml`. The names are language tags with `_` for `-`. `translations()` is made where the macro is called, so put the call in a module, say `texts`, to use it from the whole application. Calling it costs nothing.
 
-One signal switches everything: your texts, sagui's words, dates and numbers. The [example](https://github.com/Levyks/sagui/blob/main/crates/sagui-i18n/examples/cart.rs) runs with `cargo run -p sagui-i18n --example cart`.
+`locale_for_user` starts the application in [the user's language](#the-language-of-the-user). One signal switches everything: your texts, sagui's words, dates and numbers. The [example](https://github.com/Levyks/sagui/blob/main/crates/sagui-i18n/examples/cart.rs) runs with `cargo run -p sagui-i18n --example cart`.
+
+## The language of the user
+
+`load!` declares `locale_for_user`. Give it a `Localization` for each file, in the same order:
+
+```rust,ignore
+let locale = locale_for_user([packs::english(), packs::brazilian_portuguese()]);
+```
+
+It reads the languages the user chose in the system and returns the closest one you have. Your texts and sagui's own words come from the same choice, so they are never in two languages. A pack that does not belong to its file is a panic at the start, and a missing one a compile error.
+
+The user's languages are tried in their order. For each:
+
+1. the same language and country,
+2. the same language in another country, the likely one first: someone in Portugal gets Brazilian Portuguese before English, and someone in Mexico gets Latin American Spanish before that of Spain.
+
+Then comes the user's next language. Traditional and Simplified Chinese count as two languages, as do Cyrillic and Latin Serbian, until nothing else is left. When nothing fits, the first language of `load!` is shown.
+
+`LANGUAGES` has the tags of your files, for a list to choose from. To keep a choice the user made in the application, store its tag and use it instead of asking the system. For parts of this alone, see [localization](localization.md#the-language-of-the-user).
 
 ## Messages
 
@@ -99,7 +119,7 @@ Messages that `fr.toml` lacks show the default language, and a build warning lis
 
 ## Where a text is not live
 
-Labels, buttons, captions, hints, tooltips, menus and column titles take a message as it is and follow the language. Some places take a plain `String` instead. There a message gives its text as it is at that moment:
+Labels, buttons, captions, hints, placeholders, tooltips, menus, column titles, window titles and the tooltip of a tray icon take a message as it is and follow the language. Some places take a plain `String` instead. There a message gives its text as it is at that moment:
 
 ```rust,ignore
 toasts.success(t.cart.saved);

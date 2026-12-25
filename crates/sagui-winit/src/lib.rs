@@ -115,6 +115,7 @@ pub mod gtk_loop;
 mod inspect;
 #[cfg(all(feature = "inspect", debug_assertions, target_arch = "wasm32"))]
 mod inspect_page;
+mod languages;
 #[cfg(any(target_arch = "wasm32", test))]
 mod mirror;
 mod motion;
@@ -146,6 +147,7 @@ mod win32;
 mod x11;
 
 pub use backend::RenderBackend;
+pub use languages::languages;
 
 use backend::{RenderFrameTimings, WindowRenderer};
 #[cfg(not(target_arch = "wasm32"))]

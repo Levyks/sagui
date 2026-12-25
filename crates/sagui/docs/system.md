@@ -39,6 +39,7 @@ fn view() -> impl View {
 
 | Call | What it does |
 | --- | --- |
+| `languages()` | the languages the user chose, preferred first; also before the application starts, see [localization](localization.md#the-language-of-the-user) |
 | `open_url(url)` | opens an `http`, `https`, `mailto`, `tel`, `sms` or `geo` address; no other scheme |
 | `share(Share::text("..").title("..").url("..").file(name, mime, bytes))` | offers it to another application |
 | `pick_files(FilePicker::new().images().multiple(), done)` | `done` gets the files, none if cancelled |
