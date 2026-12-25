@@ -539,3 +539,52 @@ mod centred_page {
         }
     }
 }
+
+/// crates/sagui/docs/theming.md
+mod look {
+    use sagui::prelude::*;
+
+    fn paper() -> Theme {
+        Theme::sagui().radius(2.0).configure(|t| {
+            t.slider.thumb = 20.0;
+            t.slider.track = 6.0;
+            t.toggle.width = 44.0;
+            t.toggle.height = 24.0;
+            t.progress.height = 10.0;
+            t.badge.radius = Some(2.0);
+        })
+    }
+
+    fn network(volume: Signal<f64>, wifi: Signal<bool>) -> impl View {
+        let form = col![
+            toggle_switch("Wi-Fi", wifi).style(|style, theme, _state, on| ToggleStyle {
+                track: if on {
+                    theme.colors.success
+                } else {
+                    style.track
+                },
+                ..style
+            }),
+            slider(volume, 0.0, 100.0).style(|style, theme, _state| SliderStyle {
+                fill: theme.colors.text,
+                border: theme.colors.text,
+                ..style
+            }),
+            progress_bar(volume),
+            badge("Connected").success(),
+        ]
+        .gap(12.0);
+        theme_scope(paper(), form)
+    }
+
+    #[test]
+    fn the_look_reaches_the_controls() {
+        let mut ui = sagui::headless::TestApp::new(network(signal(40.0), signal(true)));
+        ui.expect_text("Connected");
+        assert_eq!(
+            ui.by_role(sagui::headless::Role::Switch).bounds().height(),
+            32.0
+        );
+        ui.assert_accessible();
+    }
+}
