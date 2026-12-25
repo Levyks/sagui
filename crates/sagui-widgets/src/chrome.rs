@@ -3,6 +3,7 @@
 //! paints through here follows `.radius(..)`, `.density(..)` and both presets.
 
 use crate::CheckState;
+use crate::checkbox::CheckStyle;
 use sagui_core::animation::Lerp;
 use sagui_core::color::Color;
 use sagui_core::geometry::{Point, Rect, RoundedRect, Size};
@@ -13,6 +14,11 @@ use sagui_core::tree::{NodeFlags, TreeLayoutCx};
 pub(crate) fn rounded(rect: Rect, radius: f32) -> RoundedRect {
     RoundedRect::from_rect(rect, f64::from(radius))
 }
+
+/// What the `.style(...)` of a control left: one thin pointer. The method wraps
+/// the closure in all that only a styled control needs, so that the others do
+/// not carry it.
+pub(crate) type Restyle<F> = Option<std::rc::Rc<Box<F>>>;
 
 /// Keyboard focus around a button-like control: a ring outside, after a gap.
 /// `radius` is the control's own corner.
@@ -111,36 +117,61 @@ pub(crate) fn check_box_lit(
     disabled: bool,
     hover: f64,
 ) {
-    let theme = cx.theme();
-    let (c, check) = (theme.colors, theme.check);
-    let half = f64::from(check.size) * 0.5;
-    let shape = rounded(
-        Rect::new(
-            center.x - half,
-            center.y - half,
-            center.x + half,
-            center.y + half,
+    let style = check_style(cx.theme(), state, disabled, hover);
+    paint_check(cx, center, state, style);
+}
+
+/// The colours and corner the theme gives a check box.
+pub(crate) fn check_style(
+    theme: &Theme,
+    state: CheckState,
+    disabled: bool,
+    hover: f64,
+) -> CheckStyle {
+    let c = theme.colors;
+    let (background, border, mark) = match () {
+        () if state == CheckState::Unchecked && disabled => {
+            (c.disabled_fill, Some(c.field), c.surface)
+        }
+        () if state == CheckState::Unchecked => (
+            mix(c.surface, c.hover, hover),
+            Some(mix(c.control, c.text, hover)),
+            c.on_accent,
         ),
-        check.radius,
+        () if disabled => (c.field, None, c.surface),
+        () => (c.accent, None, c.on_accent),
+    };
+    CheckStyle {
+        background,
+        border,
+        mark,
+        radius: theme.check.radius.into(),
+    }
+}
+
+pub(crate) fn paint_check(
+    cx: &mut PaintCx<'_>,
+    center: Point,
+    state: CheckState,
+    style: CheckStyle,
+) {
+    let check = cx.theme().check;
+    let half = f64::from(check.size) * 0.5;
+    let square = Rect::new(
+        center.x - half,
+        center.y - half,
+        center.x + half,
+        center.y + half,
     );
-    if state == CheckState::Unchecked {
-        let (fill, edge) = match () {
-            () if disabled => (c.disabled_fill, c.field),
-            () => (
-                mix(c.surface, c.hover, hover),
-                mix(c.control, c.text, hover),
-            ),
-        };
-        cx.fill_rounded_rect(shape, fill);
+    let shape = RoundedRect::from_rect(square, style.radius);
+    cx.fill_rounded_rect(shape, style.background);
+    if let Some(edge) = style.border {
         cx.stroke_rounded_rect(shape, edge, 1.0);
+    }
+    if state == CheckState::Unchecked {
         return;
     }
-    let (fill, ink) = if disabled {
-        (c.field, c.surface)
-    } else {
-        (c.accent, c.on_accent)
-    };
-    cx.fill_rounded_rect(shape, fill);
+    let ink = style.mark;
     let unit = f64::from(check.size) / 16.0;
     let at = |x: f64, y: f64| Point::new(center.x + x * unit, center.y + y * unit);
     let width = 1.8 * unit;

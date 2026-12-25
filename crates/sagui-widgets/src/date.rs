@@ -197,8 +197,11 @@ impl SimpleDate {
 /// How it is shown, with 12 or 24 hours, follows the locale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct SimpleTime {
+    /// Hour of the day, 0 to 23.
     pub hour: u8,
+    /// Minute of the hour, 0 to 59.
     pub minute: u8,
+    /// Second of the minute, 0 to 59.
     pub second: u8,
 }
 
@@ -212,6 +215,7 @@ impl SimpleTime {
         }
     }
 
+    /// The same time at another second; a value above 59 counts as 59.
     pub const fn with_second(mut self, second: u8) -> Self {
         self.second = if second > 59 { 59 } else { second };
         self

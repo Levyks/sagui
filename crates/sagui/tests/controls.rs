@@ -495,6 +495,9 @@ fn sizes_come_from_the_theme() {
     let theme = Theme::sagui().configure(|t| {
         t.button.height = 70.0;
         t.check.size = 40.0;
+        t.toggle.height = 42.0;
+        t.slider.thumb = 40.0;
+        t.progress.height = 15.0;
         t.metrics.icon_size = 50.0;
         t.typography.caption.line_height = 36.0;
     });
@@ -850,4 +853,33 @@ fn a_labelled_box_takes_the_control_height_and_a_bare_one_does_not() {
             assert!(ui.by_test_id("bare").bounds().height() < control);
         }
     }
+}
+
+#[test]
+fn a_radio_button_reports_the_users_choice() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let picked = signal(1u32);
+    let said = Rc::new(RefCell::new(Vec::new()));
+    let log = said.clone();
+    let mut ui = sagui::headless::TestApp::builder()
+        .size(300, 200)
+        .mount(move || {
+            let (a, b) = (log.clone(), log.clone());
+            col![
+                radio_button("One", 1u32, picked).on_change(move |v| a.borrow_mut().push(v)),
+                radio_button("Two", 2u32, picked)
+                    .on_change_with(move |v, _| b.borrow_mut().push(v)),
+            ]
+        });
+    ui.radio("Two").click();
+    assert_eq!(*said.borrow(), [2]);
+    ui.radio("Two").click();
+    assert_eq!(*said.borrow(), [2], "it was chosen already");
+    ui.radio("One")
+        .perform(sagui::core::accesskit::Action::Click);
+    assert_eq!(*said.borrow(), [2, 1]);
+    picked.set(2);
+    ui.pump_frame();
+    assert_eq!(*said.borrow(), [2, 1], "not the application's own writes");
 }

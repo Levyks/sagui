@@ -21,6 +21,8 @@ $ErrorActionPreference = 'Stop'
 # names appear in symbols.
 $symbols = [ordered]@{
     'code box'            = 'code_box', 'Code'
+    'markup links'        = 'markup_link', 'LinkWidget'
+    'copyable text'       = 'rich_text', 'Selectable'
     'Rust highlighting'   = 'syntax', 'rust'
     'XML highlighting'    = 'syntax', 'xml'
     'keyword highlighting' = 'syntax', 'c_like'
