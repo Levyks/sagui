@@ -12,7 +12,7 @@ use sagui_core::id::{NodeId, SignalId};
 use sagui_core::localization::Message;
 use sagui_core::reactive::{self, Binding, RwSignal, signal};
 use sagui_core::render::PaintCx;
-use sagui_core::style::Theme;
+use sagui_core::style::{FontFamily, FontSpec, FontWeight, Theme};
 use sagui_core::tree::{Cx, Modifiers, NodeFlags, TreeLayoutCx, UiTree, View, ViewExt, Widget};
 use smallvec::{SmallVec, smallvec};
 
@@ -289,6 +289,20 @@ fn text_value(tree: &mut UiTree, text: TextSource, mono: bool) -> NodeId {
     area.build(tree, Default::default(), None)
 }
 
+/// How a value is shown, which decides where it stands in its row.
+#[derive(Clone, Copy)]
+enum Kind {
+    /// A text box, as tall as its lines.
+    Boxed {
+        mono: bool,
+    },
+    /// One line cut to fit.
+    Cut {
+        mono: bool,
+    },
+    View,
+}
+
 enum Part {
     Title {
         node: usize,
@@ -297,9 +311,8 @@ enum Part {
         name: TextSource,
         shown: String,
         lines: Vec<String>,
-        /// The value's child, and whether it is a text box.
         value: usize,
-        text: bool,
+        kind: Kind,
         copy: Option<(usize, RwSignal<bool>)>,
     },
 }
@@ -311,6 +324,10 @@ struct Placed {
     height: f64,
     name_height: f64,
     value: Size,
+    /// From the top of the row to the top of the first line of the name, and
+    /// how far down a value is moved to share its baseline.
+    name_top: f64,
+    drop: f64,
 }
 
 impl View for Details {
@@ -340,25 +357,25 @@ impl View for Details {
                     } = *row;
                     let index = children.len();
                     let mut copied = None;
-                    let text = match value {
+                    let kind = match value {
                         Value::Text(text) => {
                             copied = Some(text.clone());
-                            let (node, boxed) = match cut {
+                            let (node, kind) = match cut {
                                 Some((trimming, mount)) => {
-                                    (mount(tree, text, mono, trimming), false)
+                                    (mount(tree, text, mono, trimming), Kind::Cut { mono })
                                 }
-                                None => (text_value(tree, text, mono), true),
+                                None => (text_value(tree, text, mono), Kind::Boxed { mono }),
                             };
                             named(tree, node, name.clone());
                             children.push(node);
-                            boxed
+                            kind
                         }
                         Value::View(view) => {
                             let node = view(tree);
                             let group = tree.insert_widget(Group::default(), smallvec![node]);
                             named(tree, group, name.clone());
                             children.push(group);
-                            false
+                            Kind::View
                         }
                     };
                     let copy = copy.and_then(|(other, mount)| {
@@ -373,7 +390,7 @@ impl View for Details {
                         shown: String::new(),
                         lines: Vec::new(),
                         value: index,
-                        text,
+                        kind,
                         copy,
                     });
                 }
@@ -559,6 +576,17 @@ impl Widget for Table {
                 *lines = wrap_lines(shown, names, TextWrapping::Wrap, &measure, Some(broken));
             }
         }
+        // Where a line of a face has its baseline in a box as tall as an input,
+        // which is where a text box and a centred line put it.
+        let baseline = |font: FontSpec| {
+            let glyphs = cx.measure_text_styled("Ag", size, &font).height;
+            let above = ((input - glyphs) * 0.5).max(0.0);
+            cx.text_baseline(size, &font).map(|at| above + at)
+        };
+        let of_name = crate::chrome::font(body);
+        let name_ascent = cx.text_baseline(size, &of_name);
+        let of_body = baseline(of_name);
+        let of_mono = baseline(FontSpec::new(FontFamily::Monospace, FontWeight::Normal));
         let mut y = 0.0;
         for (index, (part, placed)) in self.parts.iter().zip(&mut self.placed).enumerate() {
             if index > 0 {
@@ -578,7 +606,11 @@ impl Widget for Table {
                     placed.height = placed.value.height;
                 }
                 Part::Row {
-                    lines, value, copy, ..
+                    lines,
+                    value,
+                    kind,
+                    copy,
+                    ..
                 } => {
                     let beside = if self.stacked {
                         0.0
@@ -598,12 +630,27 @@ impl Widget for Table {
                         cx.measure_child(children[*at], square);
                     }
                     placed.name_height = lines.len().max(1) as f64 * line;
+                    // How far the value's baseline is above the name's.
+                    let value_at = match kind {
+                        Kind::Boxed { mono: true } | Kind::Cut { mono: true } => of_mono,
+                        _ => of_body,
+                    };
+                    let rise = match (self.stacked, of_body, value_at) {
+                        (false, Some(name), Some(value)) => name - value,
+                        _ => 0.0,
+                    };
+                    placed.drop = rise.max(0.0);
+                    placed.name_top = match (of_body, name_ascent) {
+                        _ if self.stacked => (line * 0.5) - size * 0.665,
+                        (Some(at), Some(ascent)) => at - ascent + (-rise).max(0.0),
+                        _ => input * 0.5 - size * 0.665,
+                    };
                     // The first line of a name stands where that of a value box does.
-                    let name = placed.name_height + (input - line).max(0.0);
+                    let name = placed.name_height + (input - line).max(0.0) + (-rise).max(0.0);
                     placed.height = if self.stacked {
                         placed.name_height + placed.value.height.max(input)
                     } else {
-                        name.max(placed.value.height).max(input)
+                        name.max(placed.value.height + placed.drop).max(input)
                     };
                 }
             }
@@ -628,18 +675,18 @@ impl Widget for Table {
                     );
                 }
                 Part::Row {
-                    value, text, copy, ..
+                    value, kind, copy, ..
                 } => {
                     let (x, y) = if self.stacked {
                         (bounds.x0, top + placed.name_height)
                     } else {
                         (bounds.x0 + self.names + column, top)
                     };
-                    let origin = if *text {
-                        Point::new(x, y)
-                    } else {
-                        let down = ((input - placed.value.height) * 0.5).max(0.0);
-                        Point::new(x, y + down)
+                    let down = ((input - placed.value.height) * 0.5).max(0.0);
+                    let origin = match kind {
+                        Kind::Boxed { .. } => Point::new(x, y + placed.drop),
+                        Kind::Cut { .. } => Point::new(x, y + down + placed.drop),
+                        Kind::View => Point::new(x, y + down),
                     };
                     cx.arrange_child(
                         children[*value],
@@ -666,7 +713,6 @@ impl Widget for Table {
         let (_, between) = gaps(&theme);
         let body = theme.typography.body;
         let line = f64::from(body.line_height);
-        let input = f64::from(theme.input.height);
         for (index, (part, placed)) in self.parts.iter().zip(&self.placed).enumerate() {
             let Part::Row { lines, .. } = part else {
                 continue;
@@ -681,15 +727,10 @@ impl Widget for Table {
                     1.0,
                 );
             }
-            let first = if self.stacked {
-                top + line * 0.5
-            } else {
-                top + input * 0.5
-            };
             for (i, text) in lines.iter().enumerate() {
-                let y = first + i as f64 * line;
-                let color = theme.colors.muted;
-                crate::chrome::text(cx, text.clone(), bounds.x0, y, body, color);
+                let at = Point::new(bounds.x0, top + placed.name_top + i as f64 * line);
+                let (size, font) = (f64::from(body.size), crate::chrome::font(body));
+                cx.draw_text_styled(text.clone(), at, size, font, theme.colors.muted);
             }
         }
     }

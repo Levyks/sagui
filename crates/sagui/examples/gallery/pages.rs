@@ -54,14 +54,13 @@ fn section(title: &'static str, body: impl View + 'static) -> impl View {
         .stretch()
 }
 
-/// Sections side by side, sharing the width equally.
+/// Sections side by side, or one under the other in a narrow window.
 fn columns(left: impl View + 'static, right: impl View + 'static) -> impl View {
-    row![
-        col![left.boxed()].stretch().flex(1),
-        col![right.boxed()].stretch().flex(1),
-    ]
-    .gap(24)
-    .align(Alignment::Start)
+    wrap_panel((
+        col![left.boxed()].stretch().width(420.0),
+        col![right.boxed()].stretch().width(420.0),
+    ))
+    .spacing(24.0)
 }
 
 /// Controls in a line, wrapping when the column is narrow.
@@ -471,16 +470,15 @@ fn dates() -> impl View {
         second: 0,
     }));
 
-    let calendars = row![
+    let calendars = wrap_panel((
         col![text("Calendar").field_label(), calendar(day)].gap(8),
         col![
             text("Choosing a month").field_label(),
             calendar(day).mode(CalendarMode::Year)
         ]
         .gap(8),
-    ]
-    .gap(24)
-    .align(Alignment::Start);
+    ))
+    .spacing(24.0);
 
     let fields = col![
         date_picker(due).label("Due date").clearable(),
@@ -550,9 +548,9 @@ fn data() -> impl View {
         .columns([
             Column::check(),
             Column::text("Crate", |p: &Package| p.name).flex(1),
-            Column::view("Kind", |row: Row<Package>| badge(row.with(|p| p.kind))).width(88),
+            Column::view("Kind", |row: Row<Package>| badge(row.with(|p| p.kind))).width(80),
             Column::number("Files", |p: &Package| p.files)
-                .width(64)
+                .width(56)
                 .footer(|rows| rows.map(|p| p.files).sum::<u32>().to_string()),
         ])
         .selected_many(signal(vec!["sagui-widgets"]))
@@ -706,7 +704,7 @@ fn metrics() -> impl View {
     let picked = signal(0);
     col![
         row![
-            metric_card("Devices online", "1 284")
+            metric_card("Online now", "1 284")
                 .icon(icons::SERVER)
                 .line("of 1 300")
                 .flex(1),
@@ -900,7 +898,7 @@ fn feedback(toasts: Toasts) -> impl View {
     );
     let dots = section(
         "Status dots",
-        row![
+        wrap_panel((
             status_line(status_dot("Idle"), "Idle"),
             status_line(status_dot("Selected").accent(), "Selected"),
             status_line(status_dot("Online").success(), "Online"),
@@ -908,9 +906,9 @@ fn feedback(toasts: Toasts) -> impl View {
             status_line(status_dot("Offline").danger(), "Offline"),
             status_line(status_dot("Reading").success().pulse(syncing), "Reading"),
             toggle_switch("Pulse", syncing),
-        ]
-        .gap(16)
-        .align(Alignment::Center),
+        ))
+        .spacing_xy(16.0, 8.0)
+        .align_controls(),
     );
 
     page(
@@ -1093,9 +1091,13 @@ fn layout() -> impl View {
         "Layout",
         "Moving between pages and arranging what is on them.",
         col![
-            row![navigating.flex(1), panels.flex(1), more.flex(1),]
-                .gap(20)
-                .align(Alignment::Start),
+            // Three columns, or fewer in a narrow window.
+            wrap_panel((
+                navigating.width(270.0),
+                panels.width(270.0),
+                more.width(270.0),
+            ))
+            .spacing(20.0),
             section(
                 "Sidebar with sections, a header and a footer",
                 card(sidebar()).padding(Insets::uniform(1.0))
@@ -1128,7 +1130,7 @@ fn sidebar() -> impl View {
             // Level with the icons of the items.
             row![either(
                 move || folded.get(),
-                text("R").heading(),
+                text("M").heading(),
                 text("Meters").heading(),
             )]
             .padding(Insets::new(8.0, 0.0, 8.0, 0.0))
