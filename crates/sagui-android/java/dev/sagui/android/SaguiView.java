@@ -141,6 +141,11 @@ public final class SaguiView extends View {
         sync();
     }
 
+    /**
+     * Always the whole window. Small views of their own for what moves made Android draw
+     * 21 times fewer pixels for two spinners, and the phone it was measured on drew the
+     * same current from its battery: showing a frame at all is what costs.
+     */
     @Override
     protected void onDraw(Canvas canvas) {
         if (getWidth() == 0 || getHeight() == 0 || !Sagui.shows(this)) return;

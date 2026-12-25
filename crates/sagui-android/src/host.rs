@@ -805,6 +805,7 @@ pub(crate) mod tests {
     #[test]
     fn a_spinner_keeps_asking_for_frames() {
         let mut host = host(|| progress_ring().size(24.0));
+        assert_ne!(host.state(ms(0)).0 & State::REDRAW, 0, "the first frame");
         for frame in 1..6 {
             host.frame(ms(frame * 16), 400.0, 800.0, 1.0);
             assert_ne!(
