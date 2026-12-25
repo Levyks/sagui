@@ -6,7 +6,16 @@ use smallvec::SmallVec;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use swash::FontRef;
+use swash::scale::image::Image;
+use swash::scale::{Render, Scaler, Source};
+use swash::zeno::Transform;
 
+// COLRv1 emoji, for the desktops which ship such a font.
+#[cfg(any(
+    test,
+    all(unix, not(target_os = "android"), not(target_vendor = "apple"))
+))]
+mod colr;
 #[cfg(not(target_arch = "wasm32"))]
 mod emoji;
 mod fallback;
@@ -25,6 +34,25 @@ pub fn color_glyph(
     _: f32,
 ) -> Option<swash::scale::image::Image> {
     None
+}
+
+/// The coverage of a glyph's outline, one byte a pixel, transformed and then
+/// thickened by `strength` pixels.
+///
+/// The renderers and the color glyphs all draw through this one call, which
+/// lets `swash` leave out the bitmap code that only color bitmaps need.
+#[doc(hidden)]
+#[inline(never)]
+pub fn outline_glyph(
+    scaler: &mut Scaler<'_>,
+    id: u16,
+    transform: Option<Transform>,
+    strength: f32,
+) -> Option<Image> {
+    Render::new(&[Source::Outline])
+        .transform(transform)
+        .embolden(strength)
+        .render(scaler, id)
 }
 
 /// Lightweight handle to raw TTF/OTF font bytes (parsed lazily on demand by `swash`).

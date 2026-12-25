@@ -36,4 +36,5 @@ web-time.workspace = true
 accesskit = { workspace = true, optional = true }
 
 [dev-dependencies]
+skrifa.workspace = true
 unicode-segmentation.workspace = true

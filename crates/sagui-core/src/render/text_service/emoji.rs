@@ -5,29 +5,132 @@ use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::sync::{LazyLock, Mutex};
 use swash::scale::image::{Content, Image};
-use swash::scale::{Render, ScaleContext, Source, StrikeWith};
+use swash::scale::{ScaleContext, Scaler};
 use swash::tag_from_bytes;
+use swash::zeno::Placement;
 
 pub(super) type Ids = SmallVec<[u16; 4]>;
+
+/// Where colour bitmaps are drawn. The emoji font of Windows has outlines, so
+/// applications there are spared the PNG decoder.
+const BITMAPS: bool = cfg!(any(test, not(windows)));
 
 /// Whether the face has glyphs in colour.
 pub(super) fn is_colour(face: &FontData) -> bool {
     let font = face.as_ref();
-    [b"CBDT", b"sbix", b"COLR"]
-        .iter()
+    let tags: &[&[u8; 4]] = if BITMAPS {
+        &[b"COLR", b"CBDT", b"sbix"]
+    } else {
+        &[b"COLR"]
+    };
+    tags.iter()
         .any(|tag| font.table(tag_from_bytes(tag)).is_some())
 }
 
 /// The colour image of a glyph at `size` pixels to the em, 4 bytes a pixel with
 /// straight alpha. `None` when the glyph has no colour.
 pub fn color_glyph(scale: &mut ScaleContext, face: &FontData, id: u16, size: f32) -> Option<Image> {
+    #[cfg(any(
+        test,
+        all(unix, not(target_os = "android"), not(target_vendor = "apple"))
+    ))]
+    if let Some(image) = super::colr::image(scale, face, id, size) {
+        return Some(image);
+    }
     let mut scaler = scale.builder(face.as_ref()).size(size).build();
-    Render::new(&[
-        Source::ColorOutline(0),
-        Source::ColorBitmap(StrikeWith::BestFit),
-    ])
-    .render(&mut scaler, id)
-    .filter(|image| image.content == Content::Color)
+    layered(&mut scaler, face, id).or_else(|| bitmap(&mut scaler, id))
+}
+
+#[cfg(any(test, not(windows)))]
+fn bitmap(scaler: &mut Scaler, id: u16) -> Option<Image> {
+    let image = scaler.scale_color_bitmap(id, swash::scale::StrikeWith::BestFit);
+    image.filter(|image| image.content == Content::Color)
+}
+
+#[cfg(not(any(test, not(windows))))]
+fn bitmap(_: &mut Scaler, _: u16) -> Option<Image> {
+    None
+}
+
+/// No emoji has this many layers, or is this large in pixels; a damaged font may
+/// say so.
+const LAYERS: u16 = 1024;
+const SIDE: i32 = 4096;
+
+/// The layers of a `COLR` version 0 glyph, painted over each other.
+///
+/// `swash` would do this too, but asking its renderer for color brings the
+/// bitmap code into every build. Each layer is drawn here as text is.
+fn layered(scaler: &mut Scaler, face: &FontData, id: u16) -> Option<Image> {
+    let font = face.as_ref();
+    let colr = font.table(tag_from_bytes(b"COLR"))?;
+    let short = |at: usize| Some(u16::from_be_bytes(*colr.get(at..)?.first_chunk()?));
+    let long = |at: usize| Some(u32::from_be_bytes(*colr.get(at..)?.first_chunk()?) as usize);
+    let (bases, records) = (long(4)?, long(8)?);
+    let base = (0..usize::from(short(2)?))
+        .map(|i| bases.saturating_add(6 * i))
+        .find(|&at| short(at) == Some(id))?;
+    let first = usize::from(short(base + 2)?);
+    let count = short(base + 4)?.min(LAYERS);
+    let palette = font.color_palettes().next()?;
+    let mut layers = Vec::new();
+    for i in first..first + usize::from(count) {
+        let at = records.saturating_add(4 * i);
+        let mask = super::outline_glyph(scaler, short(at)?, None, 0.)?;
+        // A layer without a color of its own takes a gray, as in `swash`.
+        let index = short(at.saturating_add(2))?;
+        let color = (index < palette.len()).then(|| palette.get(index));
+        layers.push((mask, color.unwrap_or([128, 128, 128, 255])));
+    }
+    let inked = || {
+        layers
+            .iter()
+            .map(|(mask, _)| mask.placement)
+            .filter(|p| p.width > 0 && p.height > 0)
+    };
+    let left = inked().map(|p| p.left).min()?;
+    let top = inked().map(|p| p.top).max()?;
+    let right = inked()
+        .map(|p| p.left.saturating_add_unsigned(p.width))
+        .max()?;
+    let bottom = inked()
+        .map(|p| p.top.saturating_sub_unsigned(p.height))
+        .min()?;
+    let (width, height) = (right.saturating_sub(left), top.saturating_sub(bottom));
+    if width > SIDE || height > SIDE {
+        return None;
+    }
+    let (width, height) = (width as u32, height as u32);
+    let mut data = vec![0; width as usize * height as usize * 4];
+    for (mask, [r, g, b, alpha]) in &layers {
+        let place = mask.placement;
+        let rows = mask.data.chunks_exact((place.width as usize).max(1));
+        for (y, row) in ((top - place.top) as usize..).zip(rows) {
+            let start = y * width as usize + (place.left - left) as usize;
+            for (pixel, &covered) in data[start * 4..].as_chunks_mut::<4>().0.iter_mut().zip(row) {
+                let over = u32::from(covered) * u32::from(*alpha) / 255;
+                let under = u32::from(pixel[3]) * (255 - over) / 255;
+                if over + under == 0 {
+                    continue;
+                }
+                for (old, new) in pixel.iter_mut().zip([r, g, b]) {
+                    let mixed = u32::from(*new) * over + u32::from(*old) * under;
+                    *old = (mixed / (over + under)) as u8;
+                }
+                pixel[3] = (over + under) as u8;
+            }
+        }
+    }
+    let mut image = Image::new();
+    image.content = Content::Color;
+    image.placement = Placement {
+        left,
+        top,
+        width,
+        height,
+    };
+    image.data = data;
+    Some(image)
 }
 
 /// What each face made of each sequence, so that no frame reads the tables
@@ -114,6 +217,19 @@ mod tests {
         let face = service.resolve(&spec).unwrap();
         let glyphs = service.glyphs(&spec, face, text, 20.);
         glyphs.map(|g| (g.id, g.color)).collect()
+    }
+
+    #[test]
+    fn layers_of_a_colr_glyph_are_drawn_in_their_colour() {
+        let face = FontData::from_bytes(test_font::colr_font()).expect("the test font");
+        let mut scale = ScaleContext::new();
+        let image = color_glyph(&mut scale, &face, 4, 64.0).expect("a colour glyph");
+        let place = image.placement;
+        assert_eq!(place.left, 0);
+        assert!(place.width >= 79 && place.top >= 59 && place.height >= 75);
+        let middle = (place.height / 2 * place.width + place.width / 2) as usize * 4;
+        assert_eq!(image.data[middle..middle + 4], [255, 0, 0, 255]);
+        assert!(color_glyph(&mut scale, &face, 5, 64.0).is_none());
     }
 
     #[test]

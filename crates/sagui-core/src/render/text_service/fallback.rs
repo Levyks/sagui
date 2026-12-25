@@ -112,6 +112,7 @@ const FILES: [&[&str]; 9] = [
         "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
         "/usr/share/fonts/noto/NotoColorEmoji.ttf",
         "/usr/share/fonts/google-noto-color-emoji-fonts/NotoColorEmoji.ttf",
+        "/usr/share/fonts/google-noto-color-emoji-fonts/Noto-COLRv1.ttf",
         "/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf",
     ],
 ];

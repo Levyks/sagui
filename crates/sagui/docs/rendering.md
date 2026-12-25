@@ -124,9 +124,11 @@ Software and wgpu draw colour from a font of the application's own if it has col
 
 | Kind of colour font | Example | Software and wgpu |
 | --- | --- | --- |
-| Pictures (`CBDT`, `sbix`) | Noto Color Emoji on Debian and Ubuntu | Colour |
+| Pictures (`CBDT`, `sbix`) | Noto Color Emoji on Debian and Ubuntu | Colour, except on Windows, where the decoder is left out |
 | Flat layers (`COLR` version 0) | Segoe UI Emoji | Colour |
-| Gradient paints (`COLR` version 1) | Noto Color Emoji on Fedora 39 and later | Not drawn: one colour if Noto Emoji is installed, else a box |
+| Gradient paints (`COLR` version 1) | Noto Color Emoji on Fedora 39 and later | Colour on Linux and the BSDs. Elsewhere only the flat layers, where the font has them too |
+
+A version 1 font is drawn at its default shape: variation settings are not applied. A glyph which needs a paint this reader does not know, or blending by hue, saturation, colour or luminosity, is drawn as if the font had no colour for it: in one colour from another font, or as a box.
 
 Sequences such as flags, skin tones, keycaps and families become one picture where the font joins them with plain ligatures. Where it needs more than that, the parts are shown side by side: Segoe UI Emoji's families, for example. The browser draws emoji itself with `canvas`; the software renderer in the browser has none.
 
