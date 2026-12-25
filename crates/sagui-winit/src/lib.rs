@@ -353,6 +353,10 @@ impl PlatformHost for WinitPlatformHost {
     }
 }
 
+/// A browser has no tray, so no popup ever opens there. Saying so here lets the
+/// code for them be left out.
+const TRAY_POPUPS: bool = cfg!(not(target_arch = "wasm32"));
+
 struct TrayPopupWindow {
     schedule: FrameSchedule,
     window: Arc<Window>,
@@ -986,6 +990,9 @@ impl WinitAppHandler {
     }
 
     fn redraw_tray_popup(&mut self, index: usize) {
+        if !TRAY_POPUPS {
+            return;
+        }
         let theme = self.tree.theme();
         let Some(popup) = self.tray_popups.get_mut(index) else {
             return;
@@ -1215,6 +1222,9 @@ impl WinitAppHandler {
     }
 
     fn process_popup_external_requests(&mut self, event_loop: &ActiveEventLoop, source_idx: usize) {
+        if !TRAY_POPUPS {
+            return;
+        }
         let Some(popup) = self.tray_popups.get_mut(source_idx) else {
             return;
         };
@@ -1789,10 +1799,11 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
             self.request_reactive_redraws();
         }
         // Handle events directed at any floating rendered tray popup / submenu window.
-        if let Some(idx) = self
-            .tray_popups
-            .iter()
-            .position(|p| p.window.id() == window_id)
+        if TRAY_POPUPS
+            && let Some(idx) = self
+                .tray_popups
+                .iter()
+                .position(|p| p.window.id() == window_id)
         {
             #[cfg(feature = "a11y")]
             {
