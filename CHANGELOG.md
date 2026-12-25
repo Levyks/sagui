@@ -47,6 +47,13 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - `table`: typed `Column` values, horizontal scrolling, pinned columns, editing in cells, check boxes, sorting by several columns, resizing, reordering, hiding, groups, totals, expandable rows, search, copying to a spreadsheet, and rows that load from a server.
 - `list` and `tree`: groups that close, check boxes, search, several selected rows, rows of different heights, connector lines, and drag to reorder with a keyboard equivalent.
 - `text_input(..).suggestions(..)`, `date_range_picker`, `time_input`, `range_slider`, `segmented`, `radio_group`, `badge`, `breadcrumbs`, `empty_state`, `skeleton`, `virtual_list`, `virtual_grid`, `form_field` and `command_palette`.
+- `dialog`, a card over the window with a title, default and cancel actions and a veto on closing, its buttons laid out by `dialog_buttons`. See [Popups and dialogs](crates/sagui/docs/popups.md).
+- `toasts()`, the handle that shows notifications, with a kind, an action and a duration, and removes them.
+- `icon_button`, a button with an icon and a name; `icon(..)`, an icon as a view; `count_pill` and `tooltip_view`.
+- `breakpoints` and `responsive`, for another layout when there is less room.
+- Popups opened from code, with `cx.popup(view)`, choose their side and alignment, where focus goes and what closes them.
+- `scroll_handle` reads and moves a scroll position, `debounce` runs something after input pauses, and `system_dark` and `ui_dispatcher` are for code of your own.
+- For widgets of your own: `Transition` moves a value over time, and `drop_edge` and `paint_drop_mark` show where a drop lands.
 - Drag and drop between views, and files dropped on a view with `drop_zone`.
 - `code_box` for code, JSON and XML, with highlighting, line numbers and a read-only form. Languages are values such as `syntax::JSON`, and you can define your own. Enter keeps the indentation, Tab and Shift+Tab indent, and Escape then Tab leaves the box.
 - `text_handle` reads and sets the selection of a text box, inserts, replaces, scrolls and undoes. Undo stores changes instead of copies, and typing in long texts is many times faster.
