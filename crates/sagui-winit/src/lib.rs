@@ -1612,6 +1612,16 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 self.tree
                     .set_reduced_motion(motion::system_reduced_motion());
             }
+            // A file dialog belongs to the window the user works in. A menu from the
+            // tray is gone by the time one opens.
+            #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+            {
+                let secondary = self.secondary_windows.iter().map(|w| &w.window);
+                let mut windows = self.window.iter().chain(secondary);
+                if let Some(window) = windows.find(|w| w.id() == window_id) {
+                    system::set_parent(window);
+                }
+            }
         }
         if let WindowEvent::ModifiersChanged(mods) = &event {
             self.modifiers = map_modifiers(mods.state());

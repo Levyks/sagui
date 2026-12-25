@@ -128,6 +128,8 @@ fn open(url: &str) -> Result<(), SystemError> {
     Ok(())
 }
 
+#[cfg(all(test, windows, feature = "dialogs"))]
+pub(crate) use dialogs::parent;
 #[cfg(feature = "dialogs")]
 pub(crate) use dialogs::set_parent;
 
@@ -149,6 +151,11 @@ mod dialogs {
 
     pub(crate) fn set_parent(window: &Arc<Window>) {
         PARENT.set(Arc::downgrade(window));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn parent() -> Option<Arc<Window>> {
+        PARENT.with_borrow(Weak::upgrade)
     }
 
     fn dialog() -> rfd::AsyncFileDialog {
@@ -195,12 +202,10 @@ mod dialogs {
     ) -> Result<(), SystemError> {
         let mut dialog = dialog();
         if let Some(extensions) = picker.extensions() {
-            let name = if picker.images_only() {
-                "Images"
-            } else {
-                "Files"
-            };
-            dialog = dialog.add_filter(name, &extensions);
+            // A filter must have a name, and the patterns read the same in every
+            // language.
+            let patterns: Vec<String> = extensions.iter().map(|e| format!("*.{e}")).collect();
+            dialog = dialog.add_filter(patterns.join(", "), &extensions);
         }
         // The dialog is made here, on the UI thread, as macOS wants it.
         let answer: std::pin::Pin<Box<dyn Future<Output = Vec<rfd::FileHandle>> + Send>> =
