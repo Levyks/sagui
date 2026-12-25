@@ -250,7 +250,7 @@ macro_rules! area_methods {
 }
 pub(crate) use area_methods;
 
-struct TextAreaWidget {
+pub(crate) struct TextAreaWidget {
     buf: TextBuffer,
     shown: bool,
     placeholder_source: TextSource,
@@ -303,6 +303,44 @@ struct TextAreaWidget {
 }
 
 impl TextAreaWidget {
+    pub(crate) fn finger_event(
+        &mut self,
+        cx: &mut Cx<'_>,
+        event: &Event,
+        bounds: Rect,
+    ) -> Propagation {
+        match *event {
+            Event::LongPress { pos } => {
+                let (idx, _, under) = self.hit(pos, bounds);
+                self.buf.hold(idx, under, false);
+                self.upstream = false;
+                self.goal_x = None;
+                cx.request_paint();
+            }
+            Event::MoveSelection { end, pos } => {
+                let (idx, upstream, _) = self.hit(pos, bounds);
+                self.buf.move_end(end, idx);
+                self.upstream = upstream && self.buf.caret == idx;
+                self.goal_x = None;
+                self.after_move(cx, bounds);
+            }
+            Event::TextTools { area } => self.buf.open_tools(cx, area, self.policy()),
+            _ => return Propagation::Continue,
+        }
+        Propagation::Stop
+    }
+
+    /// The caret at both ends of the selection, `None` for one out of view.
+    pub(crate) fn selection_ends(&self, bounds: Rect) -> [Option<Rect>; 2] {
+        let (start, end) = self.buf.selection_or_caret();
+        [(start, false), (end, end > start)].map(|(idx, upstream)| {
+            let row = self.row_of(idx, upstream);
+            let caret = self.caret_at(self.x_in_row(idx, row), row, bounds);
+            let shown = bounds.inflate(2.0, 0.0).contains(caret.center());
+            shown.then_some(caret)
+        })
+    }
+
     fn font(&self) -> FontSpec {
         if self.code.is_some() {
             FontSpec::new(FontFamily::Monospace, FontWeight::Normal)
@@ -884,25 +922,10 @@ impl TextAreaWidget {
                 cx.request_paint();
                 Propagation::Stop
             }
-            Event::LongPress { pos } => {
-                let (idx, _, under) = self.hit(*pos, bounds);
-                self.buf.hold(idx, under, false);
-                self.upstream = false;
-                self.goal_x = None;
-                cx.request_paint();
-                Propagation::Stop
-            }
-            Event::MoveSelection { end, pos } => {
-                let (idx, upstream, _) = self.hit(*pos, bounds);
-                self.buf.move_end(*end, idx);
-                self.upstream = upstream && self.buf.caret == idx;
-                self.goal_x = None;
-                self.after_move(cx, bounds);
-                Propagation::Stop
-            }
-            Event::TextTools { area } => {
-                self.buf.open_tools(cx, *area, policy);
-                Propagation::Stop
+            Event::LongPress { .. } | Event::MoveSelection { .. } | Event::TextTools { .. } => {
+                crate::text_edit::fingers().map_or(Propagation::Continue, |fingers| {
+                    (fingers.on_area)(self, cx, event, bounds)
+                })
             }
             Event::PointerMove { pos, .. } if self.buf.is_dragging() => {
                 self.drag_to(*pos, bounds);
@@ -1283,16 +1306,10 @@ impl Widget for TextAreaWidget {
     }
 
     fn touch_info(&self, bounds: Rect) -> sagui_core::tree::TouchInfo {
-        let (start, end) = self.buf.selection_or_caret();
-        let ends = [(start, false), (end, end > start)].map(|(idx, upstream)| {
-            let row = self.row_of(idx, upstream);
-            let caret = self.caret_at(self.x_in_row(idx, row), row, bounds);
-            let shown = bounds.inflate(2.0, 0.0).contains(caret.center());
-            shown.then_some(caret)
-        });
+        let ends = crate::text_edit::fingers().map(|fingers| (fingers.area_ends)(self, bounds));
         let (x, y) = (self.max_scroll_x(bounds), self.max_scroll_y(bounds));
         sagui_core::tree::TouchInfo {
-            selection: Some(ends),
+            selection: ends,
             scrolls: Some((bounds, x > 0.5, y > 0.5)),
         }
     }

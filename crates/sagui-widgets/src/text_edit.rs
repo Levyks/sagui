@@ -7,6 +7,7 @@
 use crate::edit_command::{EditCommand, Motion, command_for};
 use crate::mask::Mask;
 use crate::menu::{MenuItem, localized_popup_menu};
+use crate::text_area::TextAreaWidget;
 use crate::text_boundary::{self as boundary, char_to_byte};
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, ImeEvent, MouseButton, Propagation};
@@ -27,16 +28,28 @@ use unicode_segmentation::UnicodeSegmentation;
 const MAX_UNDO: usize = 200;
 
 /// What a finger does in text.
-struct Fingers {
+pub(crate) struct Fingers {
     open: fn(&TextBuffer, &mut Cx<'_>, Rect, EditPolicy),
     hold: fn(&mut TextBuffer, usize, usize, bool),
     move_end: fn(&mut TextBuffer, bool, usize),
+    on_line: fn(&mut SingleLineEditor, &mut Cx<'_>, &Event, Rect) -> Propagation,
+    line_ends: fn(&SingleLineEditor, Rect) -> Option<[Option<Rect>; 2]>,
+    pub on_area: fn(&mut TextAreaWidget, &mut Cx<'_>, &Event, Rect) -> Propagation,
+    pub area_ends: fn(&TextAreaWidget, Rect) -> [Option<Rect>; 2],
+}
+
+pub(crate) fn fingers() -> Option<&'static Fingers> {
+    TOOLS.get()
 }
 
 static FINGERS: Fingers = Fingers {
     open: TextBuffer::open_tools_now,
     hold: TextBuffer::hold_now,
     move_end: TextBuffer::move_end_now,
+    on_line: SingleLineEditor::finger_event,
+    line_ends: SingleLineEditor::selection_ends_now,
+    on_area: TextAreaWidget::finger_event,
+    area_ends: TextAreaWidget::selection_ends,
 };
 
 thread_local! {
@@ -1454,8 +1467,32 @@ impl SingleLineEditor {
         (nearest, over)
     }
 
+    fn finger_event(&mut self, cx: &mut Cx<'_>, event: &Event, bounds: Rect) -> Propagation {
+        let policy = self.policy();
+        match *event {
+            Event::LongPress { pos } => {
+                let (idx, over) = self.hit(pos.x, bounds);
+                self.buf.hold(idx, over, policy.concealed);
+            }
+            Event::MoveSelection { end, pos } => {
+                self.buf.move_end(end, self.hit(pos.x, bounds).0);
+                self.reveal_caret(bounds);
+            }
+            Event::TextTools { area } => self.buf.open_tools(cx, area, policy),
+            _ => return Propagation::Continue,
+        }
+        cx.request_paint();
+        Propagation::Stop
+    }
+
     /// For `Widget::touch_info`.
     pub fn selection_ends(&self, bounds: Rect) -> Option<[Option<Rect>; 2]> {
+        TOOLS
+            .get()
+            .and_then(|fingers| (fingers.line_ends)(self, bounds))
+    }
+
+    fn selection_ends_now(&self, bounds: Rect) -> Option<[Option<Rect>; 2]> {
         let (x0, x1) = self.view(bounds);
         let (start, end) = self.buf.selection_or_caret();
         Some([start, end].map(|idx| {
@@ -1666,21 +1703,10 @@ impl SingleLineEditor {
                 cx.request_paint();
                 Propagation::Stop
             }
-            Event::LongPress { pos } => {
-                let (idx, over) = self.hit(pos.x, bounds);
-                self.buf.hold(idx, over, policy.concealed);
-                cx.request_paint();
-                Propagation::Stop
-            }
-            Event::MoveSelection { end, pos } => {
-                self.buf.move_end(*end, self.hit(pos.x, bounds).0);
-                self.reveal_caret(bounds);
-                cx.request_paint();
-                Propagation::Stop
-            }
-            Event::TextTools { area } => {
-                self.buf.open_tools(cx, *area, policy);
-                Propagation::Stop
+            Event::LongPress { .. } | Event::MoveSelection { .. } | Event::TextTools { .. } => {
+                TOOLS.get().map_or(Propagation::Continue, |fingers| {
+                    (fingers.on_line)(self, cx, event, bounds)
+                })
             }
             Event::PointerMove { pos, .. } if self.buf.is_dragging() => {
                 let before = (self.buf.caret, self.buf.anchor, self.scroll_x);

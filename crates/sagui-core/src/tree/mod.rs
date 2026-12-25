@@ -1014,6 +1014,10 @@ struct Node {
     scopes: Vec<ReactiveScope>,
 }
 
+/// The size of text the user wants, and how to get it: only a host that asks for it
+/// links that.
+type ScaleText = (fn(Theme, f32) -> Theme, f32);
+
 /// [`UiTree::mark_layout_dirty`], as handed over by what needs it.
 type Relayout = fn(&mut UiTree, NodeId);
 
@@ -1111,7 +1115,7 @@ pub struct UiTree {
     theme_base: ThemeSource,
     theme_mode: Option<ReactiveProp<ThemeMode>>,
     /// How large the user wants text, see `set_text_scale`.
-    text_scale: f32,
+    text_scale: Option<ScaleText>,
     /// What `theme_source` last gave.
     source_theme: Theme,
     /// The system's appearance, `None` where the host was not told, and the
@@ -1303,7 +1307,7 @@ impl UiTree {
             theme_source: None,
             theme_base: ThemeSource::Fixed(Theme::sagui()),
             theme_mode: None,
-            text_scale: 1.0,
+            text_scale: None,
             source_theme: Theme::sagui(),
             system_dark,
             system_scope: Some(std::rc::Rc::new(system_scope)),
@@ -1409,8 +1413,8 @@ impl UiTree {
     /// The size of text the user chose in the system, 1 being the usual one. The theme
     /// follows it; a size given to a single view does not.
     pub fn set_text_scale(&mut self, scale: f32) {
-        if self.text_scale != scale {
-            self.text_scale = scale;
+        if self.text_scale.map_or(1.0, |(_, scale)| scale) != scale {
+            self.text_scale = Some((Theme::scale_text, scale));
             self.compose_theme();
         }
     }
@@ -1432,7 +1436,10 @@ impl UiTree {
                 },
                 other => other.resolve(chosen.unwrap_or_default(), system.get()),
             };
-            theme.scale_text(scale)
+            match scale {
+                Some((scale_text, factor)) => scale_text(theme, factor),
+                None => theme,
+            }
         };
         self.apply_theme_source(ReactiveProp::Dynamic(std::rc::Rc::new(compose)));
     }
