@@ -1,4 +1,6 @@
 //! Values of `details` cut to one line, and copying a view value.
+#![cfg(feature = "headless")]
+
 use sagui::{headless::TestApp, prelude::*};
 use sagui_core::render::{RenderCommand, TextMeasurer};
 use sagui_core::style::FontSpec;

@@ -1,5 +1,5 @@
 //! `icon_svg!`: SVG files of an application as icons.
-#![cfg(feature = "derive")]
+#![cfg(all(feature = "derive", feature = "headless"))]
 use sagui::core::accesskit::Role;
 use sagui::core::color::Color;
 use sagui::core::geometry::Rect;
