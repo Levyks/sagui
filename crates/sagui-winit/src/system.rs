@@ -128,7 +128,7 @@ fn open(url: &str) -> Result<(), SystemError> {
     Ok(())
 }
 
-#[cfg(all(test, windows, feature = "dialogs"))]
+#[cfg(all(test, windows, has_sw, feature = "dialogs"))]
 pub(crate) use dialogs::parent;
 #[cfg(feature = "dialogs")]
 pub(crate) use dialogs::set_parent;
@@ -153,7 +153,7 @@ mod dialogs {
         PARENT.set(Arc::downgrade(window));
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, windows, has_sw))]
     pub(crate) fn parent() -> Option<Arc<Window>> {
         PARENT.with_borrow(Weak::upgrade)
     }
