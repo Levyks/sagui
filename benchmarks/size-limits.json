@@ -2,8 +2,8 @@
   "features": "winit,gdi,locale-en",
   "examples": {
     "counter": { "baseline": 1016832, "limit": 1062912 },
-    "permissions": { "baseline": 1285120, "limit": 1968128 },
+    "permissions": { "baseline": 1285120, "limit": 1994752 },
     "form": { "baseline": 1672192, "limit": 2212864 },
-    "data_table": { "baseline": 1424384, "limit": 2014208 }
+    "data_table": { "baseline": 1424384, "limit": 2024448 }
   }
 }

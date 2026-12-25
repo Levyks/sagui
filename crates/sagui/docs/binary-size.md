@@ -15,11 +15,11 @@ profile settings.
 
 | Settings | counter | form |
 |---|---:|---:|
-| stock | 1.12 MiB | 2.21 MiB |
-| `lto = "fat"`, `codegen-units = 1` | 0.98 MiB | 2.05 MiB |
-| `strip = true` | 1.12 MiB | 2.21 MiB |
-| `panic = "abort"` | 0.77 MiB | 1.43 MiB |
-| all of them | 0.69 MiB | 1.37 MiB |
+| stock | 1.15 MiB | 2.30 MiB |
+| `lto = "fat"`, `codegen-units = 1` | 1.00 MiB | 2.09 MiB |
+| `strip = true` | 1.15 MiB | 2.30 MiB |
+| `panic = "abort"` | 0.78 MiB | 1.48 MiB |
+| all of them | 0.70 MiB | 1.40 MiB |
 
 ```toml
 [profile.release]
@@ -29,7 +29,7 @@ strip = true
 panic = "abort"
 ```
 
-**`lto` and `codegen-units = 1`** remove 7 to 12%. The cost is build time: the
+**`lto` and `codegen-units = 1`** remove 9 to 13%. The cost is build time: the
 release build no longer uses several cores for the last step, and relinking
 after a small change takes much longer.
 
@@ -62,11 +62,11 @@ for the first time adds its code once. Then each further page adds:
 | A further page with | stock | `panic = "abort"` |
 |---|---:|---:|
 | text, a check box and two buttons | 10 KiB | 4 KiB |
-| a form of five fields with its own struct | 22 KiB | 10 KiB |
-| a table of an item type used before | 10 KiB | 5 KiB |
+| a form of five fields with its own struct | 21 KiB | 10 KiB |
+| a table of an item type used before | 9 KiB | 5 KiB |
 | a table of a new item type | 73 KiB | 30 KiB |
 | a list of a new item type | 30 KiB | 15 KiB |
-| a tree of a new item type | 38 KiB | 21 KiB |
+| a tree of a new item type | 39 KiB | 23 KiB |
 | a select of a new item type | 36 KiB | 18 KiB |
 
 Growth is linear in the number of pages. Measure it for your toolchain with
@@ -87,18 +87,18 @@ matters to you:
 Sizes in bytes. "fat LTO" is the profile of this repository (`lto = "fat"`,
 `codegen-units = 1`, `strip`); "abort" is stock release with `panic = "abort"`.
 `scripts/check-size.ps1` fails when an example is over its limit in
-`benchmarks/size-limits.json`, about 3% above these sizes.
+`benchmarks/size-limits.json`, about 1% above these sizes.
 
 | Example | Version | fat LTO | stock | abort |
 |---|---|---:|---:|---:|
 | counter | 0.4.0 | 1,013,760 | 1,149,440 | 822,272 |
-| | 0.5.0 | 1,031,168 (+2%) | 1,175,040 (+2%) | 802,304 (-2%) |
+| | 0.5.0 | 1,052,672 (+4%) | 1,208,320 (+5%) | 821,760 (0%) |
 | permissions | 0.4.0 | 1,282,560 | 1,397,760 | 966,144 |
-| | 0.5.0 | 1,910,784 (+49%) | 2,095,104 (+50%) | 1,377,280 (+43%) |
+| | 0.5.0 | 1,974,784 (+54%) | 2,179,584 (+56%) | 1,428,992 (+48%) |
 | form | 0.4.0 | 1,672,192 | 1,757,696 | 1,218,048 |
-| | 0.5.0 | 2,147,840 (+28%) | 2,319,872 (+32%) | 1,498,112 (+23%) |
+| | 0.5.0 | 2,189,312 (+31%) | 2,409,472 (+37%) | 1,553,408 (+28%) |
 | data_table | 0.4.0 | 1,423,360 | 1,526,272 | 1,091,584 |
-| | 0.5.0 | 1,954,816 (+37%) | 2,104,832 (+38%) | 1,414,144 (+30%) |
+| | 0.5.0 | 2,004,480 (+41%) | 2,195,968 (+44%) | 1,472,512 (+35%) |
 
 Why the three grew:
 
