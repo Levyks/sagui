@@ -54,6 +54,8 @@ mod mirror;
 mod motion;
 #[cfg(target_arch = "wasm32")]
 mod page_share;
+#[cfg(x11)]
+mod portal;
 mod recovery;
 mod secondary;
 #[cfg(target_arch = "wasm32")]
@@ -532,12 +534,20 @@ impl WinitAppHandler {
     }
 
     /// Tells the tree what the system looks like. winit knows on Windows, macOS
-    /// and the web.
+    /// and the web; elsewhere the desktop portal is asked.
     fn read_system_theme(&mut self, event_loop: &ActiveEventLoop) {
         self.read_system_theme = false;
         if let Some(os) = event_loop.system_theme() {
             self.tree
                 .set_system_dark(Some(os == winit::window::Theme::Dark));
+        }
+        #[cfg(x11)]
+        if self.tree.follows_system_theme() {
+            let proxy = self.proxy.clone();
+            let dark = portal::dark(move || {
+                let _ = proxy.send_event(TrayUserEvent::ReactiveWake);
+            });
+            self.tree.set_system_dark(dark);
         }
     }
 
@@ -1301,6 +1311,10 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         #[cfg(target_arch = "wasm32")]
         self.type_and_follow();
+        #[cfg(x11)]
+        {
+            self.read_system_theme |= portal::take_changed();
+        }
         if self.read_system_theme {
             self.read_system_theme(event_loop);
             self.request_reactive_redraws();
