@@ -105,11 +105,20 @@ fn virtual_id(owner: NodeId, key: &str) -> A11yId {
 
 impl UiTree {
     pub fn semantics(&self) -> Vec<SemanticNode> {
+        // Nothing behind a modal popup exists for queries or assistive technology.
+        self.semantics_from(modal_floor(&self.overlays))
+    }
+
+    /// Also what is behind a modal popup, for a developer tool.
+    #[cfg(feature = "inspect")]
+    pub fn semantics_of_all(&self) -> Vec<SemanticNode> {
+        self.semantics_from(None)
+    }
+
+    fn semantics_from(&self, floor: Option<usize>) -> Vec<SemanticNode> {
         let mut nodes = Vec::new();
         let viewport =
             crate::geometry::Rect::from_origin_size(crate::geometry::Point::ORIGIN, self.viewport);
-        // Nothing behind a modal popup exists for queries or assistive technology.
-        let floor = modal_floor(&self.overlays);
         if floor.is_none()
             && let Some(root) = self.root
         {

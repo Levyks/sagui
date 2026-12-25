@@ -15,9 +15,9 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | --- | --- |
 | Baseline | `0a1853f` on `main`, tag `v0.4.0`, not pushed or published |
 | Active release | 0.5.0. Integrated on branch `release/0.5` in the worktree `.claude/worktrees/int`. The main checkout stays on `main` at 0.4.1, because the license generator uses it by path |
-| Progress | 144/152 tasks. 0.4.1: 16/16, 0.5.0: 128/136 |
-| Next action | M29 to M32, then E04, E07, E08 |
-| Last verified task | N06 |
+| Progress | 145/152 tasks. 0.4.1: 16/16, 0.5.0: 129/136 |
+| Next action | M29, M31, M32, M34, then E04, E07, E08 |
+| Last verified task | M30 |
 | Waiting on the author | Nothing blocks 0.4.1. See "Open questions" before starting 0.5.0 |
 
 **After a context reset:** read this file, run `git status --short --branch` and `git log -3 --oneline`, and look at the current diff before resuming. Leave the untracked `design/`, `review/` and `framework-bench/` folders alone.
@@ -77,6 +77,7 @@ The sections inside 0.5.0 are an order of work, not separate releases. There are
 | 2026-12-24, 6034054 | E03 I10 M12 | full check with 2,225 tests; 8 tests of links that failed before; frame times in Chrome and Firefox in wasm.md | no real screen reader was used; Safari never tried |
 | 2026-12-24, 02a1083 | M33 | 2,251 tests on Windows, 2,259 on Debian; 1,236 glyphs equal to an independent reader; 100,000 damaged fonts | Fedora's own font and desktop never tried |
 | 2026-12-24, 1b7da9c | N06 | 2,397 tests; draw commands equal to before over 33,800 and 10,224 frames; all sizes within limits | none |
+| 2026-12-25, 2ced037 | M30 | three independent reviews with attacks; tried by the author with an AI agent; an application without the feature is byte for byte the same | a real phone, macOS and Linux windows; browser other than Chrome and Firefox |
 
 ## Decisions already made
 
@@ -398,7 +399,7 @@ table(orders, |o| o.id)
 - [x] **M27** Ship the documentation with the crate (asked for by the author on 2026-12-24): today the package has no README and no guides. Plan: a `README.md` in `crates/sagui` that is also the front page of the repository; the guides move to `crates/sagui/docs` and appear on docs.rs as a `guide` module from the same files; links that work on GitHub, in the package and on docs.rs; fragments marked so that they are not doctests while the compiled examples stay tested; the web catalog, 0.4 migration and benchmark notes stay outside; a README line for every other published crate; a CI check of the package contents. Done last, since every other task edits these files.
 - [x] **M28** `cargo add sagui` gives the best setup for each platform without choosing features (asked for by the author on 2026-12-24): Direct2D falling back to GDI on Windows, Canvas 2D in the browser, software on Linux and macOS, through one default feature resolved by target. Software and every other renderer stay selectable, a default Windows or browser build neither links nor compiles what it does not use, and README and guides start from `cargo add sagui`.
 - [ ] **M29** Android (the author wants it in 0.5.0, 2026-12-24; built in another session on `wip/android`): the system's own Canvas in a view, text input, accessibility and a Gradle template; Android becomes the `native` renderer of its target. Say what was tried on which phone and what is missing.
-- [ ] **M30** The inspector (the author wants it in 0.5.0; built in another session on `wip/inspector`): `sagui-inspect` as a window, a command line and an MCP server for running applications. An application without the `inspect` feature carries none of it, and the connection is safe by default.
+- [x] **M30** The inspector (the author wants it in 0.5.0; built in another session on `wip/inspector`): `sagui-inspect` as a window, a command line and an MCP server for running applications. An application without the `inspect` feature carries none of it, and the connection is safe by default.
 - [ ] **M31** The documentation site (the author wants it in 0.5.0; built in another session on `wip/w-site`) replaces the web catalog, updated to the final state of everything else. Publishing it needs the author's yes.
 - [ ] **M32** The best experience on touch screens (the author: "all of it, I want it to be the best possible experience", 2026-12-24; built in the Android session, in pieces): selecting text by touch with handles and a Cut, Copy, Paste bar, the user's font size; a page stack tied to Back, a bottom bar and a side pane that becomes one; sheets that dialogs and dropdowns use on small screens, pull to refresh, swipe actions; vibration, stretch at the end of a scroll, pinch to zoom; links, sharing, files and photos, permissions, notifications. In core and widgets for every touch screen, and not linked where unused. iOS is not part of 0.5.0 (the author, 2026-12-24).
 - [x] **M33** Emoji in colour: Direct2D, and the software renderer and wgpu with bitmap and COLR fonts, joined sequences, text symbols unchanged (found while running on Linux, 2026-12-24).

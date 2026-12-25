@@ -118,6 +118,8 @@ jobs:
           cargo check -p sagui --no-default-features --features winit,sw,locale-en --examples
           # A browser application's own tests build it for the desktop.
           cargo clippy -p sagui --no-default-features --features winit,canvas,headless,locale-en -- -D warnings
+          # With the renderers of a default build, which --all-features never leaves alone.
+          cargo clippy -p sagui --all-targets --features inspect -- -D warnings
           cargo check -p sagui --features locale-pt-br,locale-es-es,locale-zh-cn,locale-de-de,locale-fr-fr,locale-ja-jp,devtools,dialogs --examples
           cargo test -p sagui --features headless,derive,pixels,locale-pt-br --tests
           cargo test -p sagui --features headless --example form --example data_table --example permissions --example counter

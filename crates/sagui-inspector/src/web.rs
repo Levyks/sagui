@@ -563,6 +563,7 @@ mod tests {
 
     #[test]
     fn an_origin_is_what_a_browser_says() {
+        sagui_inspect::protocol::keep_cards_in(std::env::temp_dir().join("sagui-inspect-tests"));
         assert_eq!(
             origin("http://LocalHost:80/a?b#c").unwrap(),
             "http://localhost"
@@ -576,6 +577,7 @@ mod tests {
     /// Also when it answers with everything it was told.
     #[test]
     fn another_program_on_the_port_learns_nothing_and_is_not_trusted() {
+        sagui_inspect::protocol::keep_cards_in(std::env::temp_dir().join("sagui-inspect-tests"));
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let address = Address {
             port: listener.local_addr().unwrap().port(),
@@ -604,6 +606,7 @@ mod tests {
 
     #[test]
     fn only_a_page_with_a_link_is_listed_and_a_link_works_once() {
+        sagui_inspect::protocol::keep_cards_in(std::env::temp_dir().join("sagui-inspect-tests"));
         let (bridge, address) = start();
         let port = address.port;
         let here = format!("127.0.0.1:{port}");
@@ -682,6 +685,7 @@ mod tests {
 
     #[test]
     fn a_stranger_has_little_time_and_room() {
+        sagui_inspect::protocol::keep_cards_in(std::env::temp_dir().join("sagui-inspect-tests"));
         let (_bridge, address) = start();
         let here = format!("127.0.0.1:{}", address.port);
         let mut loud = page(address.port, &here, Some(SITE)).unwrap();

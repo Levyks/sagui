@@ -41,6 +41,26 @@ cargo test -p sagui --features headless --test checkable_tree
 
 For an existing 0.3 application, start with the [migration guide](https://github.com/Levyks/sagui/blob/main/docs/migration-0.4.md) and [release notes](https://github.com/Levyks/sagui/blob/main/CHANGELOG.md).
 
+## Inspector, for you and your AI agent
+
+`sagui-inspect` looks into your running application and uses it, like the developer tools of a browser: which line of code made a widget, why it has its size, and which text is cut off. People use its window (Ctrl+Shift+I in the application), scripts its commands, and coding agents its MCP server.
+
+```sh
+cargo install sagui-inspector
+sagui-inspect run -- cargo run --features sagui/inspect
+claude mcp add sagui-inspect -- sagui-inspect mcp
+```
+
+The first line installs it, the second starts your application so that it can be inspected, and the third is for Claude Code. Other agents take the command `sagui-inspect` with the argument `mcp` as a server on standard input and output. An agent with a terminal needs no server. Every action says what changed on screen:
+
+```text
+$ sagui-inspect fill Email nope
+input "Email" #7: "nope", focused, error: "Enter a work email address."
+button "Discard" #17: enabled
+```
+
+A release build contains none of it. See the [inspector guide](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/inspector.md), and give your agent the [guide for AI agents](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/ai-agents.md), which `cargo add sagui` puts on your disk with all the others.
+
 ## Platform support
 
 | Platform | Status | What a default build draws with | Also selectable |
@@ -94,7 +114,7 @@ fn increments() {
 | [Reactivity matrix](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/reactivity.md) | binding API reference and invalidation contracts |
 | [Headless testing](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/headless-testing.md) | deterministic windowless UI tests with `TestHarness` + `VirtualClock` |
 | [Inspector](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/inspector.md) | look into a running application and use it: on the desktop, in a browser and on Android |
-| [AI agents](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/ai-agents.md) | what to tell a coding agent that builds with sagui |
+| [AI agents](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/ai-agents.md) | for a coding agent that builds with sagui: what to read, common mistakes, how to check its work |
 | [WebAssembly](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/wasm.md) | build and run sagui in the browser |
 | [Android](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/android.md) | build and run sagui on a phone |
 | [Views for phones](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/phone.md) | pages, sheets, a bottom bar and gestures |
