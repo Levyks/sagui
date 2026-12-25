@@ -60,9 +60,11 @@ fn u32_at(data: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?))
 }
 
-/// The tag, checksum, offset and length of each table of the face whose offset
-/// table is at `start`.
-fn tables(data: &[u8], start: usize) -> Option<Vec<([u8; 4], u32, usize, usize)>> {
+/// The tag, checksum, offset and length of a table of a font.
+type Table = ([u8; 4], u32, usize, usize);
+
+/// The tables of the face whose offset table is at `start`.
+fn tables(data: &[u8], start: usize) -> Option<Vec<Table>> {
     if !matches!(
         u32_at(data, start)?,
         0x0001_0000 | 0x4F54_544F | 0x7472_7565

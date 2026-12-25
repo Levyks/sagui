@@ -51,10 +51,12 @@ struct Flight {
     quiet: bool,
 }
 
+type FailedView = Rc<dyn Fn(String, Rc<dyn Fn()>) -> AnyView>;
+
 #[derive(Default, Clone)]
 struct Looks {
     loading: Option<Rc<dyn Fn() -> AnyView>>,
-    failed: Option<Rc<dyn Fn(String, Rc<dyn Fn()>) -> AnyView>>,
+    failed: Option<FailedView>,
 }
 
 struct Shared {
@@ -681,10 +683,13 @@ fn default_loading(gap: f64) -> impl View {
 
 type Done<T> = Box<dyn FnOnce(Option<Result<T, String>>)>;
 
+/// What is told of an answer, kept to be called once it is there.
+type Then<T> = RefCell<Option<Rc<dyn Fn(T)>>>;
+
 struct Acting<A, T: 'static> {
     start: Box<dyn Fn(A, Done<T>) -> Option<Task>>,
-    succeeded: RefCell<Option<Rc<dyn Fn(T)>>>,
-    failed: RefCell<Option<Rc<dyn Fn(String)>>>,
+    succeeded: Then<T>,
+    failed: Then<String>,
     task: RefCell<Option<Task>>,
     gone: Cell<bool>,
 }

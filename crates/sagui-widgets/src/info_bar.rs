@@ -17,6 +17,9 @@ use smallvec::{SmallVec, smallvec};
 type Build = Box<dyn FnOnce(&mut UiTree) -> NodeId>;
 type Close = Box<dyn FnMut()>;
 
+/// Puts the close button in the tree.
+type MountClose = fn(&mut UiTree, RwSignal<u32>) -> NodeId;
+
 /// The view made by [`info_bar`].
 pub struct InfoBar {
     modifiers: sagui_core::tree::Modifiers,
@@ -24,7 +27,7 @@ pub struct InfoBar {
     title: Option<TextSource>,
     tone: ReactiveProp<BadgeTone>,
     actions: Vec<Build>,
-    close: Option<(Close, fn(&mut UiTree, RwSignal<u32>) -> NodeId)>,
+    close: Option<(Close, MountClose)>,
 }
 
 /// A message that stays where it is put until the application takes it away,

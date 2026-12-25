@@ -79,6 +79,9 @@ struct Paths<R: 'static> {
     unknown: Box<dyn Fn(&str) -> R>,
 }
 
+/// How a host hears of the changes of page.
+type Told = Rc<dyn Fn(RouteStep)>;
+
 /// What a router keeps that nothing on screen follows.
 struct Side<R: 'static> {
     guards: RefCell<Vec<Guard<R>>>,
@@ -88,7 +91,7 @@ struct Side<R: 'static> {
     /// The question for which the browser was sent back to the current page.
     rolled_back: Cell<u64>,
     paths: RefCell<Option<Rc<Paths<R>>>>,
-    host: RefCell<Option<Rc<dyn Fn(RouteStep)>>>,
+    host: RefCell<Option<Told>>,
 }
 
 enum Change<R> {

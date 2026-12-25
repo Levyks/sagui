@@ -56,6 +56,9 @@ type MakeSearch<T, K> =
 type Marks = Rc<Cell<column::Marks>>;
 type MakeTone<T, K> = Box<dyn FnOnce(Engine<T, K>) -> tone::Paint>;
 
+/// Makes the plugin that gives a table the height of its rows.
+type MakeRows = fn(usize) -> Box<dyn Plugin>;
+
 /// A keyed table of any item type. See [`table`].
 pub struct Table<T: 'static, K: 'static> {
     modifiers: sagui_core::tree::Modifiers,
@@ -91,7 +94,7 @@ pub struct Table<T: 'static, K: 'static> {
     slots: Slots,
     /// Function pointers and closures, so that only their methods link them.
     open: Option<fn() -> Box<dyn Plugin>>,
-    max_rows: Option<(usize, fn(usize) -> Box<dyn Plugin>)>,
+    max_rows: Option<(usize, MakeRows)>,
     tone: Option<MakeTone<T, K>>,
     frameless: bool,
     header_style: Option<TextStyle>,
@@ -556,7 +559,7 @@ struct Parts {
     marks: Marks,
     search: Option<Box<dyn Plugin>>,
     open: Option<fn() -> Box<dyn Plugin>>,
-    max_rows: Option<(usize, fn(usize) -> Box<dyn Plugin>)>,
+    max_rows: Option<(usize, MakeRows)>,
     tone: Option<tone::Paint>,
     frameless: bool,
     header_style: Option<TextStyle>,

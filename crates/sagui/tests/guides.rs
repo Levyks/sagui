@@ -1793,8 +1793,8 @@ mod feedback {
     struct State;
 
     impl State {
-        fn name(self) -> &'static str {
-            "Online"
+        fn name(self) -> String {
+            "Online".into()
         }
         fn tone(self) -> BadgeTone {
             BadgeTone::Success
