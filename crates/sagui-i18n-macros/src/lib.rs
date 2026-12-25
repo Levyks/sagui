@@ -5,6 +5,7 @@ mod dictionary;
 
 use dictionary::Dictionary;
 use proc_macro::TokenStream;
+use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::{Ident, LitStr, Token, parse_macro_input};
 
@@ -19,7 +20,8 @@ struct Languages(Vec<Language>);
 
 impl Parse for Language {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
-        let name = input.parse()?;
+        // `is`, `as` and `in` are languages too.
+        let name = input.call(Ident::parse_any)?;
         input.parse::<Token![:]>()?;
         if input.peek(LitStr) {
             let file = input.parse()?;
@@ -73,6 +75,24 @@ pub fn load(input: TokenStream) -> TokenStream {
         .into()
 }
 
+/// `pt_br` is `pt-BR`, `zh_hant_tw` is `zh-Hant-TW`.
+fn tag(name: &str) -> String {
+    let mut parts = name.split('_');
+    let mut tag = parts.next().unwrap_or_default().to_lowercase();
+    for part in parts {
+        tag.push('-');
+        match part.len() {
+            2 => tag.push_str(&part.to_uppercase()),
+            4 => {
+                tag.push_str(&part[..1].to_uppercase());
+                tag.push_str(&part[1..].to_lowercase());
+            }
+            _ => tag.push_str(part),
+        }
+    }
+    tag
+}
+
 fn build(languages: &[Language]) -> syn::Result<proc_macro2::TokenStream> {
     let root = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
     let mut errors: Option<syn::Error> = None;
@@ -86,7 +106,7 @@ fn build(languages: &[Language]) -> syn::Result<proc_macro2::TokenStream> {
     let mut loaded: Vec<(Dictionary, String)> = Vec::new();
     for Language { name, file, .. } in languages {
         let path = std::path::Path::new(&root).join(file.value());
-        let tag = name.to_string().replace('_', "-");
+        let tag = tag(&name.unraw().to_string());
         let read = std::fs::read_to_string(&path).map_err(|e| vec![e.to_string()]);
         match read.and_then(|text| Dictionary::parse(&tag, &text)) {
             Ok(dictionary) => loaded.push((dictionary, path.to_string_lossy().into_owned())),

@@ -92,6 +92,25 @@ pub(crate) fn call_on<R>(
     result.map_err(|error| warn(&error.to_string())).ok()
 }
 
+/// The languages the user chose for the application or the phone, preferred first.
+pub fn languages() -> Vec<String> {
+    let tags = java(|env, _| {
+        let class = env.find_class(jni_str!("android/os/LocaleList"))?;
+        let sig = jni_sig!("()Landroid/os/LocaleList;");
+        let list = env
+            .call_static_method(class, jni_str!("getDefault"), sig, &[])?
+            .l()?;
+        let sig = jni_sig!("()Ljava/lang/String;");
+        let tags = env
+            .call_method(list, jni_str!("toLanguageTags"), sig, &[])?
+            .l()?;
+        Ok(env.cast_local::<JString>(tags)?.to_string())
+    });
+    let tags = tags.unwrap_or_default();
+    let tags = tags.split(',').filter(|tag| !tag.is_empty());
+    tags.map(str::to_owned).collect()
+}
+
 fn wake() {
     java(|env, class| {
         env.call_static_method(class, jni_str!("wake"), jni_sig!("()V"), &[])?;

@@ -1,5 +1,8 @@
 //! Language packs and formatting for Sagui's built-in controls.
 
+mod closest;
+
+pub use closest::closest;
 use std::sync::Arc;
 
 /// Stable keys for strings owned by Sagui.

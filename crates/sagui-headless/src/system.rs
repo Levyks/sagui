@@ -26,6 +26,7 @@ struct State {
     /// What the user will say when asked.
     answers: HashMap<Permission, PermissionState>,
     showing: Vec<Notification>,
+    languages: Option<Vec<String>>,
 }
 
 /// The system of a [`TestHarness`](crate::TestHarness), from
@@ -54,6 +55,12 @@ impl FakeSystem {
     /// From now on every request answers `error`; `None` to work again.
     pub fn fail_with(&self, error: impl Into<Option<SystemError>>) {
         self.state.borrow_mut().fails = error.into();
+    }
+
+    /// The languages of the user, preferred first. US English until this is called.
+    pub fn set_languages<L: Into<String>>(&self, tags: impl IntoIterator<Item = L>) {
+        let tags = tags.into_iter().map(Into::into).collect();
+        self.state.borrow_mut().languages = Some(tags);
     }
 
     /// The addresses opened, in order.
@@ -141,6 +148,11 @@ impl FakeSystem {
 impl SystemHost for FakeSystem {
     fn post(&self, task: Box<dyn FnOnce() + Send>) {
         self.dispatcher.post(task);
+    }
+
+    fn languages(&self) -> Option<Vec<String>> {
+        let set = self.state.borrow().languages.clone();
+        Some(set.unwrap_or_else(|| vec!["en-US".to_owned()]))
     }
 
     fn open_url(&self, url: &str) -> Result<(), SystemError> {

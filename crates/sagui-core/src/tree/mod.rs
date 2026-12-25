@@ -1329,6 +1329,10 @@ impl UiTree {
     /// ```
     pub fn window_title(&self) -> Option<String> {
         let title = self.window_title.as_ref()?;
+        // A host reads the title before it updates the tree.
+        if let Some(signal) = self.localization_signal {
+            self.share_locale(&signal.get_untracked());
+        }
         Some(reactive::untracked(|| title.eval()))
     }
 
@@ -1364,6 +1368,18 @@ impl UiTree {
         self.apply_localization(signal.get_untracked());
     }
 
+    /// Tells [`host::localization`](crate::host::localization).
+    fn share_locale(&self, localization: &Localization) {
+        let same = |known: &Option<Localization>| {
+            known
+                .as_ref()
+                .is_some_and(|known| known.same_catalog(localization))
+        };
+        if !self.locale.with_untracked(same) {
+            self.locale.set(Some(localization.clone()));
+        }
+    }
+
     fn apply_localization(&mut self, localization: Localization) {
         if self
             .localization
@@ -1381,8 +1397,8 @@ impl UiTree {
             node.flags.insert(NodeFlags::NEEDS_LAYOUT);
             node.last_constraints = None;
         }
-        self.localization = Some(localization.clone());
-        self.locale.set(Some(localization));
+        self.share_locale(&localization);
+        self.localization = Some(localization);
         self.needs_layout = true;
         self.needs_a11y = true;
         self.invalidate_all_paint();
@@ -1410,6 +1426,7 @@ impl UiTree {
         let mut system_scope = ReactiveScope::new();
         let system_dark = system_scope.signal(None);
         let locale = system_scope.signal(localization.clone());
+        crate::host::offer_locale(locale);
         Self {
             nodes: SlotMap::with_key(),
             backend_name: None,

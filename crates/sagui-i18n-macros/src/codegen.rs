@@ -167,7 +167,8 @@ pub fn module(
     };
     let value = output.group("", &languages[0].0.root);
     let types = output.types;
-    let tags = languages.iter().map(|(d, _)| &d.tag);
+    let tags: Vec<_> = languages.iter().map(|(d, _)| &d.tag).collect();
+    let count = tags.len();
     let warnings = warnings(unfinished);
     let files = languages.iter().map(|(_, path)| path);
     quote! {
@@ -179,6 +180,19 @@ pub fn module(
             #(const _: &[u8] = ::core::include_bytes!(#files);)*
             #(#types)*
             pub(super) const ALL: Messages = #value;
+        }
+        /// The languages of the files, the default one first.
+        #[allow(dead_code)]
+        pub const LANGUAGES: [&str; #count] = [#(#tags),*];
+        /// The closest to the languages the user chose in the system. Takes a
+        /// `Localization` for each file of `load!`, in the same order.
+        #[allow(dead_code)]
+        #[must_use]
+        pub fn locale_for_user(
+            packs: [::sagui::localization::Localization; #count],
+        ) -> ::sagui::localization::Localization {
+            ::sagui_i18n::__private::check(&packs, &LANGUAGES);
+            ::sagui::localization::for_user(packs)
         }
         /// Every message, as `t.group.name`. It costs nothing to call.
         #[inline(always)]
