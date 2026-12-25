@@ -1293,6 +1293,18 @@ impl IntoReactive<String> for &String {
     }
 }
 
+impl IntoReactive<String> for Box<str> {
+    fn into_reactive(self) -> ReactiveProp<String> {
+        ReactiveProp::Static(self.into())
+    }
+}
+
+impl IntoReactive<String> for std::borrow::Cow<'_, str> {
+    fn into_reactive(self) -> ReactiveProp<String> {
+        ReactiveProp::Static(self.into_owned())
+    }
+}
+
 impl<T: Clone + 'static> IntoReactive<T> for RwSignal<T> {
     fn into_reactive(self) -> ReactiveProp<T> {
         ReactiveProp::Dynamic(std::rc::Rc::new(move || self.get()))
@@ -1613,6 +1625,17 @@ pub fn track_reads<R>(f: impl FnOnce() -> R) -> (R, FxHashSet<SignalId>) {
     let tracking = ReadTracking::start();
     let result = f();
     (result, tracking.finish())
+}
+
+/// Records `ids`, read inside a nested [`track_reads`], as read by the enclosing
+/// evaluation too.
+#[doc(hidden)]
+pub fn track_again(ids: &FxHashSet<SignalId>) {
+    RUNTIME.with(|rt| {
+        if let Some(deps) = rt.borrow_mut().tracking_stack.last_mut() {
+            deps.extend(ids);
+        }
+    });
 }
 
 /// Runs f without recording any reactive dependencies on the enclosing evaluation.

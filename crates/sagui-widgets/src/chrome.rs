@@ -38,10 +38,11 @@ pub(crate) fn focus_ring(cx: &mut PaintCx<'_>, bounds: Rect, radius: f32) {
 /// bottom edge of the Windows theme, and the focused, invalid and disabled looks.
 #[cfg_attr(all(feature = "inspect", debug_assertions), track_caller)]
 pub(crate) fn field(cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags, invalid: bool) {
-    field_with(cx, bounds, state, invalid, false, &None, |_| {});
+    field_with(cx, bounds, state, invalid, false, &None, |_, _| {});
 }
 
-/// [`field`], with `inside` painting over the background and under the outline.
+/// [`field`], with `inside` painting over the background and under the outline,
+/// in the style that `restyle` gave.
 /// A `read_only` field has a hairline around it until it is focused.
 pub(crate) fn field_with(
     cx: &mut PaintCx<'_>,
@@ -50,7 +51,7 @@ pub(crate) fn field_with(
     invalid: bool,
     read_only: bool,
     restyle: &crate::textbox::InputRestyle,
-    inside: impl FnOnce(&mut PaintCx<'_>),
+    inside: impl FnOnce(&mut PaintCx<'_>, &crate::textbox::InputStyle),
 ) {
     let theme = cx.theme();
     let (c, input) = (theme.colors, theme.input);
@@ -88,7 +89,7 @@ pub(crate) fn field_with(
     }
     let shape = rounded(bounds, radius);
     cx.fill_rounded_rect(shape, style.background);
-    inside(cx);
+    inside(cx, &style);
     cx.stroke_rounded_rect(shape, style.border, 1.0);
     if c.field_bottom != c.field && !disabled && !invalid && (focused || !read_only) {
         let inset = f64::from(radius) * 0.5;

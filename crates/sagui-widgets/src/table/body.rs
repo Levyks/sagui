@@ -13,18 +13,16 @@ use sagui_core::{
 pub(crate) fn paint(table: &Inner, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
     let theme = cx.theme();
     let c = theme.colors;
-    let frame = crate::chrome::rounded(bounds, theme.container.radius);
-    cx.fill_rounded_rect(frame, c.surface);
-    cx.stroke_rounded_rect(
-        frame,
-        if state.contains(NodeFlags::FOCUS_VISIBLE) {
-            c.focus_ring
-        } else {
-            c.hairline
-        },
-        1.,
-    );
     let core = &table.core;
+    let focus = state.contains(NodeFlags::FOCUS_VISIBLE);
+    if core.border > 0. {
+        let frame = crate::chrome::rounded(bounds, theme.container.radius);
+        cx.fill_rounded_rect(frame, c.surface);
+        cx.stroke_rounded_rect(frame, if focus { c.focus_ring } else { c.hairline }, 1.);
+    } else if focus {
+        let frame = crate::chrome::rounded(bounds.inset(-0.5), theme.row.radius);
+        cx.stroke_rounded_rect(frame, c.focus_ring, 1.);
+    }
     cx.with_clip(core.body, |cx| {
         for shown in &table.frame {
             match core.line(shown.line) {
@@ -68,6 +66,9 @@ fn row_line(table: &Inner, cx: &mut PaintCx<'_>, shown: &Shown, row: usize, stat
     let enabled = table.model.enabled(row);
     let hovered = enabled && core.hover == Hover::Line(shown.line);
     crate::chrome::row(cx, area, focused, selected, hovered);
+    if let Some(tone) = &core.tone {
+        tone(cx, row, area);
+    }
     for &column in &core.shown {
         let spec = &core.specs[column];
         let (Some((x0, x1)), (z0, z1)) = (core.span(column), core.zone(column)) else {
@@ -275,9 +276,9 @@ fn footer(table: &Inner, cx: &mut PaintCx<'_>) {
     let hairline = cx.theme().colors.hairline;
     cx.fill_rect(
         Rect::new(
-            core.bounds.x0 + 1.,
+            core.bounds.x0 + core.border,
             core.footer.y0,
-            core.bounds.x1 - 1.,
+            core.bounds.x1 - core.border,
             core.footer.y0 + 1.,
         ),
         hairline,
@@ -308,9 +309,9 @@ pub(crate) fn paint_overlay(table: &Inner, cx: &mut PaintCx<'_>, _state: NodeFla
     if core.strip.height() > 0. {
         cx.fill_rect(
             Rect::new(
-                core.bounds.x0 + 1.,
+                core.bounds.x0 + core.border,
                 core.strip.y0,
-                core.bounds.x1 - 1.,
+                core.bounds.x1 - core.border,
                 core.strip.y0 + 1.,
             ),
             c.hairline,
@@ -426,7 +427,8 @@ fn pointer_row(
                 let edited = column.is_some_and(|column| {
                     TableWidget::begin(&mut widget.inner, &mut widget.plugins, cx, row, column)
                 });
-                if !edited {
+                // With `.activate_on_click()` the first click already did.
+                if !edited && !widget.inner.core.opens {
                     widget.inner.model.activate(row);
                 }
             }

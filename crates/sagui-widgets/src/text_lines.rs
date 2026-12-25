@@ -28,7 +28,7 @@ pub(crate) struct LineInfo {
     /// Char index of the line's first char in the whole text.
     pub start: usize,
     /// Byte index of the same.
-    byte: usize,
+    pub byte: usize,
     pub chars: Vec<char>,
     /// `xs[i]` = x offset of the caret before char `i` (`len + 1` entries).
     pub xs: Vec<f64>,
@@ -246,6 +246,13 @@ impl Lines {
         for row in &mut self.line_first_row[after..] {
             *row = *row + added - (r1 - r0);
         }
+    }
+
+    /// The bytes of line `line`, without its line break, in a text of `len` bytes.
+    pub fn bytes_of(&self, line: usize, len: usize) -> Range<usize> {
+        let start = self.lines.get(line).map_or(0, |l| l.byte);
+        let end = self.lines.get(line + 1).map_or(len, |l| l.byte - 1);
+        start..end.max(start)
     }
 
     /// Splits logical lines into visual rows (one row per line unless there is a width

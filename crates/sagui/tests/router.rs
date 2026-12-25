@@ -1,0 +1,439 @@
+//! `router`: the history, the pages it keeps, Back and Forward, the focus, guards,
+//! links, and what a host does with the routes of `App::routes`.
+#![cfg(all(feature = "headless", feature = "a11y"))]
+
+use sagui::core::accesskit::Role;
+use sagui::core::command::{KeyChord, action};
+use sagui::core::event::{Event, MouseButton};
+use sagui::core::host::{RouteStep, routes};
+use sagui::headless::TestApp;
+use sagui::prelude::*;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+const NONE: Modifiers = Modifiers::empty();
+
+#[derive(Clone, Debug, PartialEq)]
+enum Route {
+    Home,
+    Server(String),
+    Editor,
+    Missing(String),
+}
+
+impl RoutePath for Route {
+    fn to_path(&self) -> String {
+        match self {
+            Route::Home => "/".into(),
+            Route::Server(name) => PathParts::new(["servers", name]).to_string(),
+            Route::Editor => "/editor".into(),
+            Route::Missing(path) => path.clone(),
+        }
+    }
+
+    fn from_path(path: &str) -> Option<Self> {
+        match PathParts::parse(path).segments()[..] {
+            [] => Some(Route::Home),
+            ["servers", name] => Some(Route::Server(name.into())),
+            ["editor"] => Some(Route::Editor),
+            _ => None,
+        }
+    }
+}
+
+fn server(name: &str) -> Route {
+    Route::Server(name.into())
+}
+
+type Log = Rc<RefCell<Vec<String>>>;
+
+/// A page with a title, a field whose draft is its own and two buttons.
+fn page(router: Router<Route>, route: Route, built: &Log) -> impl View + use<> {
+    let name = format!("{route:?}");
+    built.borrow_mut().push(name.clone());
+    let draft = signal(String::new());
+    col![
+        label(name.clone()),
+        text_box(draft).accessible_label(format!("Draft {name}")),
+        button(format!("Next of {name}")).on_click(move || router.go(server("next"))),
+        link("To the editor", router, Route::Editor),
+    ]
+}
+
+fn app(router: Router<Route>, built: &Log, keep: usize) -> TestApp {
+    let built = built.clone();
+    TestApp::builder().size(600, 600).mount(move || {
+        col![
+            button("Sidebar"),
+            router
+                .view(move |route| page(router, route, &built))
+                .keep(keep),
+        ]
+    })
+}
+
+fn shows(ui: &TestApp, text: &str) -> bool {
+    ui.semantics().iter().any(|n| n.name() == text)
+}
+
+fn focused(ui: &TestApp) -> String {
+    let id = ui.focused();
+    ui.semantics()
+        .iter()
+        .find(|n| Some(n.owner) == id && n.key.is_none())
+        .map_or_else(String::new, |n| n.name().to_owned())
+}
+
+fn mouse(ui: &mut TestApp, button: MouseButton) {
+    let pos = Point::new(500.0, 500.0);
+    ui.dispatch(Event::PointerDown {
+        pos,
+        button,
+        click_count: 1,
+        modifiers: NONE,
+    });
+    ui.dispatch(Event::PointerUp {
+        pos,
+        button,
+        modifiers: NONE,
+    });
+    ui.pump_frame();
+}
+
+#[test]
+fn the_history_goes_back_and_forward() {
+    let router = router(Route::Home);
+    assert!(!router.can_go_back() && !router.can_go_forward());
+    router.go(Route::Home);
+    assert!(!router.can_go_back(), "the current route adds no entry");
+    router.go(server("a"));
+    router.go(server("b"));
+    router.back();
+    assert_eq!(router.current(), server("a"));
+    assert!(router.can_go_back() && router.can_go_forward());
+    router.forward();
+    assert_eq!(router.current(), server("b"));
+    router.back();
+    router.go(Route::Editor);
+    assert!(!router.can_go_forward(), "going drops what was ahead");
+    router.replace(server("c"));
+    router.back();
+    assert_eq!(router.current(), server("a"));
+    router.back();
+    router.back();
+    assert_eq!(router.current(), Route::Home);
+}
+
+#[test]
+fn pages_keep_their_state_and_hidden_ones_are_out_of_reach() {
+    let router = router(Route::Home);
+    let built = Log::default();
+    let mut ui = app(router, &built, 10);
+    ui.input("Draft Home").fill("half written");
+    router.go(server("a"));
+    ui.pump_frame();
+    assert!(!shows(&ui, "Home") && !shows(&ui, "Draft Home"));
+    // Tab walks what is on screen only.
+    let mut seen = Vec::new();
+    for _ in 0..10 {
+        ui.press_key(Key::Tab, NONE);
+        seen.push(focused(&ui));
+    }
+    assert!(seen.iter().all(|name| !name.ends_with("Home")), "{seen:?}");
+    router.back();
+    ui.pump_frame();
+    assert_eq!(
+        ui.input("Draft Home").resolve().node.value(),
+        Some("half written")
+    );
+    router.forward();
+    ui.pump_frame();
+    assert_eq!(
+        *built.borrow(),
+        ["Home", "Server(\"a\")"],
+        "each was built once"
+    );
+    ui.assert_accessible();
+}
+
+#[test]
+fn old_and_replaced_pages_are_built_again() {
+    let router = router(Route::Home);
+    let built = Log::default();
+    let mut ui = app(router, &built, 2);
+    for name in ["a", "b"] {
+        router.go(server(name));
+        ui.pump_frame();
+    }
+    router.back();
+    ui.pump_frame();
+    router.back();
+    ui.pump_frame();
+    assert_eq!(built.borrow().iter().filter(|p| *p == "Home").count(), 2);
+    built.borrow_mut().clear();
+    router.replace(server("r"));
+    ui.pump_frame();
+    router.replace(Route::Home);
+    ui.pump_frame();
+    assert_eq!(*built.borrow(), ["Server(\"r\")", "Home"]);
+}
+
+#[test]
+fn a_hidden_page_takes_no_shortcut() {
+    let router = router(Route::Home);
+    let ran = Log::default();
+    let log = ran.clone();
+    let mut ui = TestApp::new(router.view(move |route| {
+        let log = log.clone();
+        let save = action("Save")
+            .shortcut(KeyChord::new(Key::Char('s'), Modifiers::CTRL))
+            .run(move || log.borrow_mut().push(format!("{route:?}")));
+        button(save)
+    }));
+    router.go(server("a"));
+    ui.pump_frame();
+    ui.press_key(Key::Char('s'), Modifiers::CTRL);
+    assert_eq!(*ran.borrow(), ["Server(\"a\")"]);
+}
+
+#[test]
+fn alt_arrows_and_the_mouse_buttons_move_from_anywhere() {
+    let router = router(Route::Home);
+    let mut ui = app(router, &Log::default(), 10);
+    router.go(server("a"));
+    ui.pump_frame();
+    // With the focus outside the router.
+    ui.button("Sidebar").click();
+    ui.press_key(Key::Left, Modifiers::ALT);
+    assert_eq!(router.current(), Route::Home);
+    ui.press_key(Key::Left, Modifiers::ALT);
+    assert_eq!(router.current(), Route::Home);
+    ui.press_key(Key::Right, Modifiers::ALT);
+    assert_eq!(router.current(), server("a"));
+    mouse(&mut ui, MouseButton::Back);
+    assert_eq!(router.current(), Route::Home);
+    mouse(&mut ui, MouseButton::Forward);
+    assert_eq!(router.current(), server("a"));
+    assert!(ui.go_back());
+    assert_eq!(router.current(), Route::Home);
+    assert!(
+        !ui.go_back(),
+        "on the first page Back leaves the application"
+    );
+}
+
+#[test]
+fn back_takes_the_innermost_first() {
+    let router = router(Route::Home);
+    let (open, pages) = (signal(false), Pages::new());
+    let mut ui = TestApp::builder().size(600, 600).mount(move || {
+        stack![
+            router.view(move |_| page_stack(pages, label("Home"))),
+            dialog(open, || label("Sure?")),
+        ]
+    });
+    router.go(server("a"));
+    ui.pump_frame();
+    pages.push_bare(|| button("Inner"));
+    open.set(true);
+    ui.pump_frame();
+    assert!(ui.go_back());
+    assert!(!open.get() && pages.depth() == 1);
+    assert!(ui.go_back());
+    assert!(pages.depth() == 0 && router.current() == server("a"));
+    assert!(ui.go_back());
+    assert_eq!(router.current(), Route::Home);
+
+    // The same by the keys, with the focus beside the page stack.
+    router.go(server("a"));
+    ui.pump_frame();
+    pages.push_bare(|| label("Inner"));
+    ui.pump_frame();
+    ui.press_key(Key::Left, Modifiers::ALT);
+    assert!(pages.depth() == 0 && router.current() == server("a"));
+}
+
+#[test]
+fn the_focus_goes_to_the_page_and_back_to_what_was_used() {
+    let router = router(Route::Home);
+    let mut ui = app(router, &Log::default(), 10);
+    ui.button("Next of Home").click();
+    assert_eq!(focused(&ui), "Draft Server(\"next\")");
+    ui.press_key(Key::Left, Modifiers::ALT);
+    assert_eq!(focused(&ui), "Next of Home");
+    // Another part of the window keeps it.
+    ui.button("Sidebar").click();
+    router.forward();
+    ui.pump_frame();
+    assert_eq!(focused(&ui), "Sidebar");
+}
+
+#[test]
+fn a_guard_holds_a_change_until_it_is_let_through() {
+    let router = router(Route::Home);
+    let dirty = signal(true);
+    let held = signal(None::<Leaving<Route>>);
+    let mut ui = TestApp::new(router.view(move |route| {
+        if route == Route::Editor {
+            router.guard(move |leaving| {
+                if dirty.get() {
+                    assert_eq!(leaving.from(), &Route::Editor);
+                    held.set(Some(leaving));
+                }
+                !dirty.get()
+            });
+        }
+        label(format!("{route:?}"))
+    }));
+    router.go(Route::Editor);
+    ui.pump_frame();
+    router.go(server("a"));
+    assert_eq!(router.current(), Route::Editor);
+    let first = held.get().unwrap();
+    assert_eq!(first.to(), &server("a"));
+    // Back is held too, and only the last question can be answered.
+    assert!(ui.go_back());
+    assert_eq!(router.current(), Route::Editor);
+    first.proceed();
+    assert_eq!(router.current(), Route::Editor);
+    held.get().unwrap().proceed();
+    assert_eq!(router.current(), Route::Home);
+    // The guard is for its page: elsewhere nothing is asked.
+    router.go(server("b"));
+    assert_eq!(router.current(), server("b"));
+    router.back();
+    router.forward();
+    assert_eq!(router.current(), server("b"));
+}
+
+#[test]
+fn a_link_works_by_pointer_keyboard_and_screen_reader() {
+    let router = router(Route::Home);
+    let mut ui = app(router, &Log::default(), 10);
+    ui.by_role(Role::Link).name("To the editor").click();
+    assert_eq!(router.current(), Route::Editor);
+    router.back();
+    ui.pump_frame();
+    // The focus is back on the link.
+    ui.press_key(Key::Enter, NONE);
+    assert_eq!(router.current(), Route::Editor);
+    router.back();
+    ui.pump_frame();
+    // Ctrl has no new tab to open here.
+    ui.press_key(Key::Enter, Modifiers::CTRL);
+    assert_eq!(router.current(), Route::Editor);
+}
+
+/// A router linked as `App::routes` does, with what it tells a host.
+fn linked() -> (Router<Route>, Rc<RefCell<Vec<RouteStep>>>) {
+    let router = router(Route::Home);
+    let _app = App::new().routes(router, |path| Route::Missing(path.into()));
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let log = told.clone();
+    routes()
+        .unwrap()
+        .listen(Box::new(move |step| log.borrow_mut().push(step)));
+    (router, told)
+}
+
+fn paths(step: &RouteStep) -> Vec<&str> {
+    match step {
+        RouteStep::Push(trail) | RouteStep::Replace(trail) => {
+            trail.iter().map(|(_, path)| path.as_str()).collect()
+        }
+        _ => panic!("{step:?}"),
+    }
+}
+
+#[test]
+fn a_host_hears_of_each_change_and_moves_the_router() {
+    let (router, told) = linked();
+    let host = routes().unwrap();
+    host.start("/");
+    router.go(server("a b"));
+    router.go(Route::Editor);
+    let steps = told.take();
+    assert_eq!(paths(&steps[0]), ["/"]);
+    assert_eq!(paths(&steps[2]), ["/", "/servers/a%20b", "/editor"]);
+    let RouteStep::Push(trail) = steps[2].clone() else {
+        panic!("{steps:?}");
+    };
+    // The browser's Back, twice at once, and Forward.
+    host.moved(trail[..1].to_vec());
+    assert_eq!(router.current(), Route::Home);
+    host.moved(trail.clone());
+    assert_eq!(router.current(), Route::Editor);
+    assert!(told.take().is_empty(), "the host is there already");
+    router.back();
+    assert_eq!(
+        told.take(),
+        [RouteStep::Go {
+            by: -1,
+            key: trail[1].0
+        }]
+    );
+}
+
+#[test]
+fn a_held_browser_back_is_undone_and_redone() {
+    let (router, told) = linked();
+    let host = routes().unwrap();
+    router.go(Route::Editor);
+    let RouteStep::Push(trail) = told.take().remove(0) else {
+        panic!();
+    };
+    let held = Rc::new(RefCell::new(None));
+    let slot = held.clone();
+    router.guard(move |leaving| {
+        slot.borrow_mut().replace(leaving);
+        false
+    });
+    host.moved(trail[..1].to_vec());
+    assert_eq!(router.current(), Route::Editor);
+    assert_eq!(
+        told.take(),
+        [RouteStep::Go {
+            by: 1,
+            key: trail[1].0
+        }]
+    );
+    held.take().unwrap().proceed();
+    assert_eq!(router.current(), Route::Home);
+    assert_eq!(
+        told.take(),
+        [RouteStep::Go {
+            by: -1,
+            key: trail[0].0
+        }]
+    );
+}
+
+#[test]
+fn a_reload_and_paths_from_outside() {
+    let (router, _told) = linked();
+    let host = routes().unwrap();
+    host.restore(vec![(1, "/".into()), (7, "/servers/x".into())]);
+    assert_eq!(router.current(), server("x"));
+    router.back();
+    assert_eq!(router.current(), Route::Home);
+    router.go(server("y"));
+    // Forward to an entry the router no longer knows.
+    host.moved(vec![(1, "/".into()), (7, "/servers/x".into())]);
+    assert_eq!(router.current(), server("x"));
+
+    host.open_url("meters://servers/nats%2001");
+    assert_eq!(router.current(), server("nats 01"));
+    host.open_url("https://example.com/nowhere");
+    assert_eq!(router.current(), Route::Missing("/nowhere".into()));
+
+    let args = |list: &[&str]| list.iter().map(Into::into).collect::<Vec<_>>();
+    host.arguments(&args(&["--verbose", "/editor"]), false);
+    assert_eq!(router.current(), Route::Editor);
+    // A file of this system is not a page.
+    let file = std::env::current_exe().unwrap();
+    host.arguments(&args(&["--verbose", file.to_str().unwrap(), "//x"]), false);
+    assert_eq!(router.current(), Route::Editor);
+    router.back();
+    host.arguments(&args(&["/servers/z"]), true);
+    assert_eq!(router.current(), server("z"));
+}

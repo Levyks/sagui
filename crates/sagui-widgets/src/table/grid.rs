@@ -18,8 +18,8 @@ use sagui_core::{
     localization::{Localization, Message},
     reactive::{self, RwSignal},
     render::PaintCx,
-    style::{FontFamily, FontSpec, FontWeight, Theme},
-    tree::{AnyView, ChildClip, Cx, NodeFlags, Side, TreeLayoutCx, Widget},
+    style::{FontFamily, FontSpec, FontWeight, TextStyle, Theme},
+    tree::{AnyView, ChildClip, CursorType, Cx, NodeFlags, Side, TreeLayoutCx, Widget},
 };
 use std::rc::Rc;
 
@@ -67,22 +67,36 @@ pub(crate) struct Look {
     pub font: f64,
     pub line: f64,
     pub heading: f64,
+    pub heading_line: f64,
+    pub heading_weight: FontWeight,
 }
 
 impl Look {
-    fn of(theme: &Theme) -> Self {
+    /// The face of the column titles.
+    pub fn heading_face(&self) -> FontSpec {
+        FontSpec::new(FontFamily::System, self.heading_weight)
+    }
+
+    fn of(theme: &Theme, heading: Option<TextStyle>, padding: Option<f64>) -> Self {
+        let header = f64::from(theme.table.header_height);
+        let title = heading.unwrap_or(theme.typography.label);
         Self {
             row: f64::from(theme.row.height),
-            header: f64::from(theme.table.header_height),
+            // A larger style of the table's own needs more room.
+            header: heading.map_or(header, |style| {
+                header.max(f64::from(style.line_height) + 8.)
+            }),
             bar: Scrollbar::HIT_WIDTH.max(crate::chrome::scrollbar_gutter(theme)),
-            pad: f64::from(theme.row.padding_x),
+            pad: padding.unwrap_or(f64::from(theme.row.padding_x)),
             text: f64::from(theme.typography.body.line_height),
             inset: f64::from(theme.floating.padding),
             check: f64::from(theme.check.size),
             icon: f64::from(theme.metrics.icon_size),
             font: f64::from(theme.typography.body.size),
             line: f64::from(theme.typography.body.line_height),
-            heading: f64::from(theme.typography.label.size),
+            heading: f64::from(title.size),
+            heading_line: f64::from(title.line_height),
+            heading_weight: heading.map_or(FontWeight::Semibold, |style| style.weight),
         }
     }
 
@@ -248,6 +262,13 @@ pub(crate) struct Core {
     pub strip: Rect,
     pub marks: Rc<std::cell::Cell<Marks>>,
     pub footer: Rect,
+    /// A click on a row activates it.
+    pub opens: bool,
+    /// The width of the frame: 0 without one.
+    pub border: f64,
+    pub header_style: Option<TextStyle>,
+    pub cell_padding: Option<f64>,
+    pub tone: Option<super::tone::Paint>,
 }
 
 /// A footer text and its measured width.
@@ -339,10 +360,9 @@ impl Core {
     }
 
     pub fn max_offset(&self) -> Point {
-        Point::new(
-            self.columns.max_scroll(),
-            (self.height_of_content() - self.body.height()).max(0.),
-        )
+        let y = self.height_of_content() - self.body.height();
+        // Less than the scroll bar shows is rounding, and must not take the wheel.
+        Point::new(self.columns.max_scroll(), if y > 0.5 { y } else { 0. })
     }
 
     pub fn clamp(&self, offset: Point) -> Point {
@@ -364,6 +384,9 @@ impl Core {
             .min(top)
             .max(top + height.min(visible) - visible);
         self.scroll = self.clamp(self.scroll);
+        // Following stops if that left the end.
+        let max = self.max_offset();
+        self.link.moved(self.scroll, max);
     }
 
     pub fn ensure_column(&mut self, column: usize) {
@@ -611,6 +634,14 @@ pub(crate) trait Plugin {
         None
     }
     fn localize(&mut self, _localization: &Localization) {}
+    /// The height the table asks for, if this plugin decides it.
+    fn height(&self, _table: &Inner, _theme: &Theme) -> Option<f64> {
+        None
+    }
+    /// The cursor over what the pointer is on.
+    fn cursor(&self) -> Option<CursorType> {
+        None
+    }
     fn pending(&mut self, _table: &mut Inner, _cx: &mut Cx<'_>) {}
 }
 
@@ -628,8 +659,8 @@ pub(crate) struct Inner {
     pub headings: Vec<Fitted>,
     pub frame: Vec<Shown>,
     text_probe: Size,
-    /// The first line on screen and how far into it the view starts.
-    anchor: Option<(u64, f64)>,
+    /// Rows the view is held by, with where each started.
+    anchor: Vec<(u64, f64)>,
     reanchor: bool,
     pub slots: Slots,
     /// Set by a search, to mark what it found.
@@ -637,6 +668,8 @@ pub(crate) struct Inner {
     slot_view: Option<(SlotState, NodeId)>,
     pub vbar: Scrollbar,
     pub hbar: Scrollbar,
+    /// The height of the view standing for the state, 0 without one.
+    pub slot_height: f64,
 }
 
 pub(crate) struct TableWidget {
@@ -658,13 +691,14 @@ impl Inner {
             headings: Vec::new(),
             frame: Vec::new(),
             text_probe: Size::ZERO,
-            anchor: None,
+            anchor: Vec::new(),
             reanchor: false,
             slots,
             highlight: None,
             slot_view: None,
             vbar: Scrollbar::default(),
             hbar: Scrollbar::horizontal(),
+            slot_height: 0.,
         }
     }
 
@@ -681,7 +715,7 @@ impl Inner {
             apply_sort(core, &mut *self.model);
             core.scroll.y = 0.;
             core.hover = Hover::None;
-            self.anchor = None;
+            self.anchor.clear();
             self.retained.clear();
         }
         core.arrange_order();
@@ -785,8 +819,6 @@ impl Inner {
         }
         self.core.scroll = next;
         self.core.hover = Hover::None;
-        self.anchor = None;
-        self.reanchor = false;
         self.retained.clear();
         let max = self.core.max_offset();
         self.core.link.user_scrolled(next, max);
@@ -828,32 +860,62 @@ impl Inner {
         core.lines.grow(extra.into_iter().collect());
     }
 
-    /// Keeps the first row on screen where it is when rows above it changed.
+    /// Keeps the first row on screen where it is when rows above it changed,
+    /// or the next one that is left.
     fn keep_position(&mut self) {
         if !std::mem::take(&mut self.reanchor) || self.core.scroll.y <= 0. {
             return;
         }
-        let Some((token, offset)) = self.anchor else {
-            return;
-        };
-        if let Some(line) = self.row_token_line(token) {
-            self.core.scroll.y = self.core.lines.top(line) + offset;
+        let found = self.anchor.iter().find_map(|&(token, start)| {
+            let top = self.core.lines.top(self.row_token_line(token)?);
+            Some((token, start, top))
+        });
+        if let Some((token, start, top)) = found {
+            self.core.scroll.y += top - start;
+            // A second round only adds what changed since.
+            self.anchor = vec![(token, top)];
         }
     }
 
     fn save_position(&mut self) {
-        self.anchor = self.frame.iter().find_map(|shown| {
-            Some((
-                shown.token?,
-                self.core.scroll.y - self.core.lines.top(shown.line),
-            ))
-        });
+        let lines = &self.core.lines;
+        let start = lines.at(self.core.scroll.y);
+        self.anchor = self
+            .frame
+            .iter()
+            .filter(|shown| shown.line >= start)
+            .filter_map(|shown| Some((shown.token?, lines.top(shown.line))))
+            .collect();
+        // Some far below, should all of those be removed.
+        let mut ahead = self.frame.len().max(1);
+        let count = self.core.line_count();
+        let mut far = Vec::new();
+        while start + ahead < count {
+            far.push(start + ahead);
+            ahead *= 2;
+        }
+        // And the last one, which outlives anything dropped from the front.
+        if count > start + self.frame.len() {
+            far.push(count - 1);
+        }
+        for line in far {
+            if let Line::Row(row) = self.core.line(line)
+                && let Some(token) = self.model.token(row)
+            {
+                self.anchor.push((token, self.core.lines.top(line)));
+            }
+        }
     }
 
     fn areas(&mut self, bounds: Rect, slot_height: f64) {
         let core = &mut self.core;
-        let inner = bounds.inset(-1.);
-        let inset = core.look.inset.min(inner.width() / 2.);
+        let inner = bounds.inset(-core.border);
+        // Without a frame the rows go to the edges of what is around.
+        let inset = if core.border > 0. {
+            core.look.inset.min(inner.width() / 2.)
+        } else {
+            0.
+        };
         let top = (inner.y0 + core.look.header).min(inner.y1);
         // Totals of no rows are only an empty strip.
         let footer = if core.has_footer && core.rows > 0 {
@@ -933,7 +995,11 @@ impl Inner {
     fn content_width(&self, cx: &mut TreeLayoutCx<'_>, column: usize) -> f64 {
         let look = self.core.look;
         // Titles are drawn in semibold, which can be much wider.
-        let title = cx.measure_text_styled(&self.core.titles[column], look.heading, &SEMIBOLD);
+        let title = cx.measure_text_styled(
+            &self.core.titles[column],
+            look.heading,
+            &look.heading_face(),
+        );
         // Room for the sort chevron.
         let mut width = title.width + look.icon;
         let first = self.frame.first().map_or(0, |s| s.row.unwrap_or(0));
@@ -1237,7 +1303,7 @@ impl Inner {
                     self.core.titles[column].clone(),
                     avail,
                     look.heading,
-                    &SEMIBOLD,
+                    &look.heading_face(),
                     false,
                     None,
                 );
@@ -1264,7 +1330,7 @@ impl Inner {
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, bounds: Rect) {
-        self.core.look = Look::of(cx.theme());
+        self.core.look = Look::of(cx.theme(), self.core.header_style, self.core.cell_padding);
         if let Some(row) = self.core.row_height {
             self.core.look.row = row;
         }
@@ -1276,7 +1342,8 @@ impl Inner {
         }
         self.core.look.text = probe.height;
         let slot = self.prepare_slot(cx, bounds);
-        self.areas(bounds, slot.map_or(0., |(_, size)| size.height));
+        self.slot_height = slot.map_or(0., |(_, size)| size.height);
+        self.areas(bounds, self.slot_height);
         let before = self.core.scroll;
         let restored = self.core.link.restore(&mut self.core.scroll);
         let reanchor = self.reanchor;
@@ -1296,6 +1363,9 @@ impl Inner {
             self.core.scroll = self.core.clamp(self.core.scroll);
             if round == 0 && !restored {
                 self.scroll_to_request(cx);
+            }
+            if self.core.link.following() {
+                self.core.scroll.y = self.core.max_offset().y;
             }
             self.reanchor = reanchor;
             let mut changed = self.realize(cx);
@@ -1343,7 +1413,7 @@ impl Inner {
         self.core.link = link;
         if let Some(next) = next {
             self.core.scroll = self.core.clamp(next);
-            self.anchor = None;
+            self.anchor.clear();
             self.retained.clear();
         }
     }
@@ -1522,6 +1592,10 @@ impl Widget for TableWidget {
         true
     }
 
+    fn cursor(&self) -> Option<CursorType> {
+        self.plugins.iter().find_map(|p| p.cursor())
+    }
+
     fn debug_name(&self) -> &'static str {
         "Table"
     }
@@ -1615,8 +1689,13 @@ impl Widget for TableWidget {
     }
 
     fn measure(&mut self, cx: &mut TreeLayoutCx<'_>, _: &[NodeId], c: BoxConstraints) -> Size {
-        let row = f64::from(cx.theme().row.height);
-        c.constrain(Size::new(row * 15., row * 6.25))
+        let theme = cx.theme();
+        let row = f64::from(theme.row.height);
+        let height = self
+            .plugins
+            .iter()
+            .find_map(|p| p.height(&self.inner, theme));
+        c.constrain(Size::new(row * 15., height.unwrap_or(row * 6.25)))
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, _: &[NodeId], bounds: Rect) {

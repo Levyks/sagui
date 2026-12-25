@@ -402,6 +402,18 @@ extern "system" fn Java_dev_sagui_android_Sagui_setLook<'a>(
     })
 }
 
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_sagui_android_Sagui_hidden<'a>(
+    env: EnvUnowned<'a>,
+    _: JClass<'a>,
+    hidden: jboolean,
+) {
+    enter(env, |_| {
+        with(|host| host.set_hidden(hidden));
+        Ok(())
+    })
+}
+
 /// Both halves are floats, in DIPs.
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_sagui_android_Sagui_magnified<'a>(
@@ -608,7 +620,9 @@ mod a11y {
             HOST.with(|host| {
                 let host = host.try_borrow().ok()?;
                 let host = host.as_ref()?;
-                Some(host.tree.build_accessibility_update(&host.title))
+                let title = host.tree.window_title();
+                let title = title.as_deref().unwrap_or(&host.title);
+                Some(host.tree.build_accessibility_update(title))
             })
         }
     }
@@ -640,7 +654,9 @@ mod a11y {
             let Some(host) = host else { return };
             A11Y.with_borrow_mut(|adapter| {
                 if let Some(adapter) = adapter {
-                    adapter.update_if_active(|| host.tree.build_accessibility_update(&host.title));
+                    let title = host.tree.window_title();
+                    let title = title.as_deref().unwrap_or(&host.title);
+                    adapter.update_if_active(|| host.tree.build_accessibility_update(title));
                 }
             });
         });

@@ -103,6 +103,11 @@ mod mirror;
 mod motion;
 #[cfg(target_arch = "wasm32")]
 mod page_share;
+#[cfg(target_arch = "wasm32")]
+mod web_history;
+#[cfg(target_arch = "wasm32")]
+#[doc(hidden)]
+pub use web_history::link_routes;
 #[cfg(x11)]
 mod portal;
 mod recovery;
@@ -785,13 +790,18 @@ impl WinitAppHandler {
     }
 
     fn request_reactive_redraws(&mut self) {
-        if let Some(signal) = self.title_signal {
-            let next = signal.get_untracked();
-            if next != self.title {
-                self.title = next;
-                if let Some(window) = &self.window {
-                    window.set_title(&self.title);
-                }
+        let title = match self.title_signal {
+            Some(signal) => Some(signal.get_untracked()),
+            None => self.tree.window_title(),
+        };
+        if let Some(next) = title
+            && next != self.title
+        {
+            self.title = next;
+            if let Some(window) = &self.window {
+                window.set_title(&self.title);
+                // For the name of the window that screen readers have.
+                window.request_redraw();
             }
         }
         self.tree.process_reactive_updates();
@@ -801,6 +811,13 @@ impl WinitAppHandler {
             window.request_redraw();
         }
         for secondary in &mut self.secondary_windows {
+            if let Some(next) = secondary.tree.window_title()
+                && next != secondary.title
+            {
+                secondary.window.set_title(&next);
+                secondary.title = next;
+                secondary.window.request_redraw();
+            }
             secondary.tree.set_theme(self.tree.theme());
             secondary
                 .tree
@@ -1837,6 +1854,7 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 WindowEvent::RedrawRequested => self.redraw_tray_popup(idx),
                 WindowEvent::Occluded(value) => {
                     let p = &mut self.tray_popups[idx];
+                    p.tree.set_window_hidden(value);
                     p.schedule.reset(&mut p.tree, &p.window, value);
                 }
                 WindowEvent::CursorMoved { position, .. } => {
@@ -1985,11 +2003,17 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                 }
             }
             WindowEvent::Occluded(value) => {
+                self.tree.set_window_hidden(value);
                 if let Some(w) = &self.window {
                     self.schedule.reset(&mut self.tree, w, value);
                 }
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                // Windows says nothing of a minimised window but its size.
+                #[cfg(windows)]
+                if let Some(w) = &self.window {
+                    self.tree.set_window_hidden(w.is_minimized() == Some(true));
+                }
                 if let (Some(sig), Some(w)) = (&self.maximized_signal, &self.window) {
                     let is_max = w.is_maximized();
                     if sig.get() != is_max {

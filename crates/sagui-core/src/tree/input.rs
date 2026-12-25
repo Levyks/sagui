@@ -275,6 +275,12 @@ impl UiTree {
                 if leaves && !taken && !self.focus_asked {
                     self.blur_to(pos, hit);
                 }
+                if !taken
+                    && matches!(button, MouseButton::Back | MouseButton::Forward)
+                    && let Some(keys) = self.history_keys
+                {
+                    keys(self, button == MouseButton::Forward);
+                }
                 if button == MouseButton::Left
                     && !self.keep_pointer
                     && let Some(driver) = self.dnd
@@ -477,6 +483,13 @@ impl UiTree {
                 if handled && Some(start) == self.focused && menu.is_none() {
                     self.show_focus_after(key, modifiers);
                 }
+            }
+            if !handled
+                && modifiers == Modifiers::ALT
+                && matches!(key, Key::Left | Key::Right)
+                && let Some(keys) = self.history_keys
+            {
+                handled = keys(self, key == Key::Right);
             }
         }
         self.event_used = handled || key == Key::Tab;

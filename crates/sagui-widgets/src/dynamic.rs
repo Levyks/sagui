@@ -1,6 +1,7 @@
 //! Structural & dynamic UI combinators (equivalent to MewUI's `IsVisible`, `ContentControl`,
 //! `TransitionContentControl`, `ItemsControl`, `AdornerLayer`, and `BusyIndicator`).
 
+use crate::label::{IntoTextSource, TextSource};
 use crate::stack::Orientation;
 use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::animation::{AnimatedValue, Easing};
@@ -1045,7 +1046,7 @@ impl Widget for AdornerLayerWidget {
 pub struct BusyIndicator<C> {
     modifiers: sagui_core::tree::Modifiers,
     busy: ReactiveProp<bool>,
-    message: Option<String>,
+    message: Option<TextSource>,
     content: C,
 }
 
@@ -1060,8 +1061,18 @@ pub fn busy_indicator<C: View>(busy: impl IntoReactive<bool>, content: C) -> Bus
 }
 
 impl<C> BusyIndicator<C> {
-    pub fn message(mut self, msg: impl Into<String>) -> Self {
-        self.message = Some(msg.into());
+    /// Text under the spinner, also the name screen readers announce. It takes
+    /// what a label takes, so it can follow the language:
+    ///
+    /// ```
+    /// use sagui_core::reactive::signal;
+    /// use sagui_widgets::{busy_indicator, label};
+    /// let busy = signal(true);
+    /// let saving = signal("Saving".to_owned());
+    /// let view = busy_indicator(busy, label("Form")).message(saving);
+    /// ```
+    pub fn message(mut self, msg: impl IntoTextSource) -> Self {
+        self.message = Some(msg.into_text_source());
         self
     }
 }
@@ -1069,7 +1080,10 @@ impl<C> BusyIndicator<C> {
 struct BusyIndicatorWidget {
     busy: ReactiveProp<bool>,
     cached_busy: bool,
+    source: Option<TextSource>,
     message: Option<String>,
+    /// The message changed in the last update, so the card needs measuring.
+    resized: bool,
     angle: f64,
     /// Measured so that the card can be sized around it.
     message_size: Size,
@@ -1090,7 +1104,9 @@ impl<C: View> View for BusyIndicator<C> {
                 BusyIndicatorWidget {
                     busy: self.busy,
                     cached_busy: false,
-                    message: self.message,
+                    source: self.message,
+                    message: None,
+                    resized: false,
                     angle: 0.0,
                     message_size: Size::ZERO,
                 },
@@ -1108,7 +1124,11 @@ impl Widget for BusyIndicatorWidget {
     }
 
     fn reactive_invalidation(&self) -> ReactiveInvalidation {
-        ReactiveInvalidation::PaintOnly
+        if self.resized {
+            ReactiveInvalidation::Layout
+        } else {
+            ReactiveInvalidation::PaintOnly
+        }
     }
 
     // What the scrim hides from the pointer is out of reach by other ways too.
@@ -1117,9 +1137,14 @@ impl Widget for BusyIndicatorWidget {
     }
 
     fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
-        let (next, deps) = reactive::track_reads(|| self.busy.eval());
-        let changed = next != self.cached_busy;
+        let ((next, message), deps) = reactive::track_reads(|| {
+            let message = self.source.as_ref().map(TextSource::eval);
+            (self.busy.eval(), message)
+        });
+        self.resized = message != self.message;
+        let changed = next != self.cached_busy || self.resized;
         self.cached_busy = next;
+        self.message = message;
         (changed, deps)
     }
 

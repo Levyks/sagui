@@ -49,6 +49,7 @@ pub struct LiveTray {
     menu_items: Vec<TrayMenuItem>,
     menu_builder: Option<TrayMenuBuilder>,
     tooltip_signal: Option<sagui_core::reactive::RwSignal<String>>,
+    tooltip_source: Option<sagui_core::reactive::ReactiveProp<String>>,
     cached_tooltip: String,
     native_callbacks: HashMap<MenuId, Rc<dyn Fn()>>,
     disambiguator: TrayClickDisambiguator,
@@ -136,6 +137,7 @@ impl LiveTray {
             menu_items: initial_items,
             menu_builder: config.menu_builder,
             tooltip_signal: config.tooltip_signal,
+            tooltip_source: config.tooltip_source,
             cached_tooltip,
             native_callbacks,
             disambiguator: TrayClickDisambiguator::new(),
@@ -153,8 +155,12 @@ impl LiveTray {
     /// Rendered menus use the latest snapshot; native OS menus remain creation-time
     /// structures, except on Linux, where a rendered menu is shown as a native one.
     pub fn sync_live_model(&mut self) {
-        if let Some(signal) = self.tooltip_signal {
-            let next = signal.get_untracked();
+        let next = match (self.tooltip_signal, &self.tooltip_source) {
+            (Some(signal), _) => Some(signal.get_untracked()),
+            (None, Some(source)) => Some(sagui_core::reactive::untracked(|| source.eval())),
+            (None, None) => None,
+        };
+        if let Some(next) = next {
             if next != self.cached_tooltip {
                 self.cached_tooltip = next;
                 let _ = self.tray.set_tooltip(Some(&self.cached_tooltip));

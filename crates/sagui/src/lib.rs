@@ -334,6 +334,63 @@ impl AppRunExt for App {
     }
 }
 
+/// Links a [`Router`](prelude::Router) with what is around the application.
+pub trait AppRoutesExt {
+    /// Makes the pages of `router` reachable from outside: the browser's address,
+    /// Back, Forward and reload follow it, a link opens it on Android, and on the
+    /// desktop it takes a path from the arguments of a start, also of a second one
+    /// with `App::single_instance`. `unknown` gives the route of a path that no
+    /// route has. See `docs/navigation.md`.
+    ///
+    /// ```
+    /// use sagui::prelude::*;
+    ///
+    /// #[derive(Clone, PartialEq)]
+    /// enum Route {
+    ///     Home,
+    ///     Missing(String),
+    /// }
+    ///
+    /// impl RoutePath for Route {
+    ///     fn to_path(&self) -> String {
+    ///         match self {
+    ///             Route::Home => "/".into(),
+    ///             Route::Missing(path) => path.clone(),
+    ///         }
+    ///     }
+    ///     fn from_path(path: &str) -> Option<Self> {
+    ///         (path == "/").then_some(Route::Home)
+    ///     }
+    /// }
+    ///
+    /// let router = router(Route::Home);
+    /// let app = App::new().routes(router, |path| Route::Missing(path.to_owned()));
+    /// ```
+    fn routes<R: sagui_widgets::RoutePath + Clone + PartialEq + 'static>(
+        self,
+        router: sagui_widgets::Router<R>,
+        unknown: impl Fn(&str) -> R + 'static,
+    ) -> Self;
+}
+
+impl AppRoutesExt for App {
+    fn routes<R: sagui_widgets::RoutePath + Clone + PartialEq + 'static>(
+        self,
+        router: sagui_widgets::Router<R>,
+        unknown: impl Fn(&str) -> R + 'static,
+    ) -> Self {
+        sagui_widgets::link_routes(router, unknown);
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        if let Some(routes) = sagui_core::host::routes() {
+            let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+            routes.arguments(&args, true);
+        }
+        #[cfg(all(feature = "winit", target_arch = "wasm32"))]
+        sagui_winit::link_routes();
+        self
+    }
+}
+
 /// Names the function that starts the application on Android, for a library that
 /// also builds for the desktop. Does nothing on other systems.
 ///
@@ -453,6 +510,7 @@ pub mod widget_prelude {
 }
 
 pub mod prelude {
+    pub use crate::AppRoutesExt as _;
     pub use crate::ClipboardFiles;
     pub use crate::form;
     pub use crate::{column as col, dock, grid, row, stack};
@@ -522,6 +580,7 @@ pub mod prelude {
     pub use sagui_widgets::SelectedKeys;
     pub use sagui_widgets::tabs::{TabStyle, keyed_tabs};
     pub use sagui_widgets::tooltip_view;
+    pub use sagui_widgets::{Action, Load, LoadState, load, task};
     pub use sagui_widgets::{Breadcrumbs, Crumb, breadcrumbs, crumb};
     pub use sagui_widgets::{
         CalendarMode, CanvasExt, CanvasItem, ContentTransitionKind, ControlTemplate, DockExt,
@@ -534,20 +593,23 @@ pub mod prelude {
         dock_panel, drop_down_button, dyn_view, either, expander, file_dialog_view, for_each,
         for_each_keyed, glyph, group_box, hseparator, hsplitter, hsplitter_lengths, hstack,
         image_view, items_control, label, localized_button, markup_text_block, menu_bar,
-        message_box_view, multi_line_text_box, nav_factory_item, nav_item, navigation_view,
-        numeric_up_down, orient_image, password_box, path_shape, popup, progress_bar,
-        progress_ring, prompt_icon, radio_button, repeat_button, scroll_viewer, segmented,
-        shadow_decorator, shape_ellipse, shape_line, shape_rect, show, slider, split_button,
-        tab_control, tab_factory_item, tab_item, text_block, text_box, toast_host, toggle_button,
-        toggle_switch, tool_bar, tool_bar_host, tooltip, transition_content, uniform_grid, viewbox,
-        vseparator, vsplitter, vsplitter_lengths, vstack, window_drag_area, wrap_panel,
+        message_box_view, multi_line_text_box, nav_factory_item, nav_item, nav_section,
+        navigation_view, numeric_up_down, orient_image, password_box, path_shape, popup,
+        progress_bar, progress_ring, prompt_icon, radio_button, repeat_button, scroll_viewer,
+        segmented, shadow_decorator, shape_ellipse, shape_line, shape_rect, show, slider,
+        split_button, tab_control, tab_factory_item, tab_item, text_block, text_box, toast_host,
+        toggle_button, toggle_switch, tool_bar, tool_bar_host, tooltip, transition_content,
+        uniform_grid, viewbox, vseparator, vsplitter, vsplitter_lengths, vstack, window_drag_area,
+        wrap_panel,
     };
     pub use sagui_widgets::{
         CellEditor, Column, Table, TableSelection, TableState, table, table_state,
     };
     pub use sagui_widgets::{CheckBehavior, CheckSet, CheckState, Tree, TreeLoad, TreeRow, tree};
     pub use sagui_widgets::{Choice, OptionState, Select, select, select_of};
+    pub use sagui_widgets::{CodeBox, CodeMark, IntoCode, MarkTone, code_box, syntax};
     pub use sagui_widgets::{CodeBox, IntoCode, code_box, syntax};
+    pub use sagui_widgets::{Detail, Details, detail, detail_view, details};
     pub use sagui_widgets::{Dialog, bottom_sheet, dialog};
     pub use sagui_widgets::{DialogButtons, dialog_buttons};
     pub use sagui_widgets::{DropEdge, drop_edge, paint_drop_mark};
@@ -558,8 +620,10 @@ pub mod prelude {
     };
     pub use sagui_widgets::{FormControl, ValidationReply, form_field};
     pub use sagui_widgets::{IconView, icon};
+    pub use sagui_widgets::{InfoBar, MasterDetail, MetricCard, StatusDot};
     pub use sagui_widgets::{IntoItemIcon, ItemIcon};
     pub use sagui_widgets::{IntoSource, Query, Remote, Reply, Sort, remote};
+    pub use sagui_widgets::{Leaving, PathParts, RoutePath, Router, link, router};
     pub use sagui_widgets::{List, list};
     pub use sagui_widgets::{Pages, page_stack};
     pub use sagui_widgets::{ScrollHandle, scroll_handle};
@@ -588,6 +652,7 @@ pub mod prelude {
         password_box as password_input, scroll_viewer as scroll, tab_control as tabs,
         tab_item as tab, text_block as text, text_box as text_input, vstack as column,
     };
+    pub use sagui_widgets::{info_bar, master_detail, metric_card, status_dot};
     pub use sagui_widgets::{layers as stack, spacer};
     pub use sagui_widgets::{pull_to_refresh, zoomable};
 
@@ -605,7 +670,7 @@ pub mod prelude {
     pub use sagui_widgets::InvalidDateTime;
     pub use sagui_widgets::ScrollBehavior;
     pub use sagui_widgets::search;
-    pub use sagui_widgets::{CommandPalette, command_palette};
+    pub use sagui_widgets::{CommandPalette, PaletteItem, command_palette, palette_item};
     pub use sagui_widgets::{DateRangePicker, date_range_picker};
     pub use sagui_widgets::{DateValue, SimpleTime};
     pub use sagui_widgets::{TimeInput, time_input};

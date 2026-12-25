@@ -1,0 +1,685 @@
+//! [`line_chart`]: one or several series over time, with axes and a tooltip.
+
+use crate::{
+    palette::series_color,
+    scale::{Axis, Runs, extent, reduce, time_label, time_ticks},
+    strings::{Strings, strings},
+};
+use sagui::core::id::SignalId;
+use sagui::core::reactive::{self, FxHashSet, ReactiveProp};
+use sagui::core::tree::ReactiveInvalidation;
+use sagui::localization::{LocaleFormats, Localization};
+use sagui::widget_prelude::*;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+type Format = Rc<dyn Fn(f64) -> String>;
+
+/// A line chart of the series added with [`series`](LineChart::series) over
+/// `times`, in seconds since the Unix epoch, ascending. A value that is not
+/// finite is a gap.
+///
+/// Resting the pointer on it shows the values of the nearest time. With the
+/// focus, Left and Right move along the times, Page Up and Page Down jump by a
+/// tenth, Home and End go to the ends and Escape hides the line.
+///
+/// ```
+/// use sagui::prelude::*;
+/// let view = sagui_charts::line_chart(vec![0.0, 60.0])
+///     .series("Inbound", vec![2.0, 3.0])
+///     .accessible_label("Messages");
+/// ```
+pub fn line_chart(times: impl IntoReactive<Vec<f64>>) -> LineChart {
+    LineChart {
+        times: times.into_reactive(),
+        series: Vec::new(),
+        area: false,
+        offset: 0.,
+        format: None,
+    }
+}
+
+/// See [`line_chart`].
+pub struct LineChart {
+    times: ReactiveProp<Vec<f64>>,
+    series: Vec<SeriesSource>,
+    area: bool,
+    offset: f64,
+    format: Option<Format>,
+}
+
+struct SeriesSource {
+    name: ReactiveProp<String>,
+    values: ReactiveProp<Vec<f64>>,
+    color: Option<Color>,
+}
+
+impl LineChart {
+    /// Adds a line. `values` has one value for each time.
+    pub fn series(
+        mut self,
+        name: impl IntoReactive<String>,
+        values: impl IntoReactive<Vec<f64>>,
+    ) -> Self {
+        self.series.push(SeriesSource {
+            name: name.into_reactive(),
+            values: values.into_reactive(),
+            color: None,
+        });
+        self
+    }
+
+    /// The colour of the series added last, instead of
+    /// [`series_color`](crate::series_color).
+    pub fn color(mut self, color: Color) -> Self {
+        if let Some(series) = self.series.last_mut() {
+            series.color = Some(color);
+        }
+        self
+    }
+
+    /// Fills below each line. The value axis then starts at zero unless some
+    /// value is negative.
+    pub fn area(mut self) -> Self {
+        self.area = true;
+        self
+    }
+
+    /// How far ahead of UTC the time labels are. Default: UTC.
+    pub fn utc_offset(mut self, minutes: i32) -> Self {
+        self.offset = f64::from(minutes) * 60.;
+        self
+    }
+
+    /// Writes a value in the tooltip and for screen readers, such as with its
+    /// unit. Default: at most two decimals, in the locale's form.
+    pub fn format_value(mut self, format: impl Fn(f64) -> String + 'static) -> Self {
+        self.format = Some(Rc::new(format));
+        self
+    }
+}
+
+impl View for LineChart {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        let formats = LocaleFormats::default();
+        tree.insert_widget(
+            Chart {
+                source: self.times,
+                series: self
+                    .series
+                    .into_iter()
+                    .map(|source| Series {
+                        source,
+                        name: String::new(),
+                        values: Vec::new(),
+                    })
+                    .collect(),
+                times: Vec::new(),
+                area: self.area,
+                offset: self.offset,
+                format: self.format,
+                strings: strings("en"),
+                formats,
+                axis: Axis::new(None, false, 4.),
+                gutter: 0.,
+                line: 16.,
+                time_width: 40.,
+                tip_width: 0.,
+                summary: String::new(),
+                cache: RefCell::default(),
+                version: 0,
+                hover: None,
+                cursor: None,
+            },
+            Default::default(),
+        )
+    }
+}
+
+struct Series {
+    source: SeriesSource,
+    name: String,
+    values: Vec<f64>,
+}
+
+/// What the reduced points were made for.
+type CacheKey = (u64, u64);
+
+struct Chart {
+    source: ReactiveProp<Vec<f64>>,
+    series: Vec<Series>,
+    times: Vec<f64>,
+    area: bool,
+    offset: f64,
+    format: Option<Format>,
+    strings: &'static Strings,
+    formats: LocaleFormats,
+    axis: Axis,
+    /// Measured in `arrange`: painting cannot measure text.
+    gutter: f64,
+    line: f64,
+    time_width: f64,
+    tip_width: f64,
+    summary: String,
+    cache: RefCell<Option<(CacheKey, Vec<Runs>)>>,
+    version: u64,
+    /// Where the pointer is, across the window.
+    hover: Option<f64>,
+    /// The time the keys chose.
+    cursor: Option<usize>,
+}
+
+/// Space above the plot, so that the top label is not cut.
+const TOP: f64 = 8.;
+
+impl Chart {
+    /// The number of times that have a place.
+    fn len(&self) -> usize {
+        self.times.len()
+    }
+
+    fn span(&self) -> (f64, f64) {
+        match (self.times.first(), self.times.last()) {
+            (Some(&from), Some(&to)) if to > from => (from, to),
+            (Some(&at), _) => (at - 1., at + 1.),
+            _ => (0., 1.),
+        }
+    }
+
+    fn plot(&self, bounds: Rect) -> Rect {
+        let x0 = bounds.x0 + self.gutter;
+        let y0 = bounds.y0 + TOP;
+        Rect::new(
+            x0,
+            y0,
+            (bounds.x1 - 8.).max(x0 + 1.),
+            (bounds.y1 - self.line - 6.).max(y0 + 1.),
+        )
+    }
+
+    fn x_of(&self, plot: Rect, time: f64) -> f64 {
+        let (from, to) = self.span();
+        plot.x0 + (time - from) / (to - from) * plot.width()
+    }
+
+    fn y_of(&self, plot: Rect, value: f64) -> f64 {
+        let Axis { low, high, .. } = self.axis;
+        plot.y1 - (value - low) / (high - low) * plot.height()
+    }
+
+    /// The time whose line is under `x`.
+    fn nearest(&self, plot: Rect, x: f64) -> Option<usize> {
+        if self.times.is_empty() {
+            return None;
+        }
+        let (from, to) = self.span();
+        let time = from + (x - plot.x0) / plot.width() * (to - from);
+        let after = self.times.partition_point(|&t| t < time);
+        Some(match after {
+            0 => 0,
+            n if n == self.len() => n - 1,
+            n if time - self.times[n - 1] <= self.times[n] - time => n - 1,
+            n => n,
+        })
+    }
+
+    fn shown(&self, plot: Rect) -> Option<usize> {
+        self.hover
+            .and_then(|x| self.nearest(plot, x))
+            .or(self.cursor.map(|i| i.min(self.len().saturating_sub(1))))
+            .filter(|&i| i < self.len())
+    }
+
+    fn value_text(&self, value: f64) -> String {
+        if !value.is_finite() {
+            return "–".into();
+        }
+        if let Some(format) = &self.format {
+            return format(value);
+        }
+        let decimals = if value == value.round() {
+            0
+        } else if (value * 10.) == (value * 10.).round() {
+            1
+        } else {
+            2
+        };
+        self.formats.format_decimal(value, decimals)
+    }
+
+    /// A time as the tooltip writes it: with seconds when times are that close.
+    fn time_text(&self, index: usize) -> String {
+        let (from, to) = self.span();
+        let close = (to - from) / (self.len().max(2) - 1) as f64;
+        let step = if close < 60. { 1. } else { 60. };
+        let clock = time_label(self.times[index], self.offset, step, &self.formats);
+        if to - from >= 86_400. {
+            let date = time_label(self.times[index], self.offset, 86_400., &self.formats);
+            format!("{date} {clock}")
+        } else {
+            clock
+        }
+    }
+
+    /// The time and each series' value there, in one line.
+    #[cfg(feature = "a11y")]
+    fn point_text(&self, index: usize) -> String {
+        let mut text = self.time_text(index);
+        for series in &self.series {
+            let value = series.values.get(index).copied().unwrap_or(f64::NAN);
+            text += &format!(", {} {}", series.name, self.value_text(value));
+        }
+        text
+    }
+
+    fn summarize(&self) -> String {
+        let s = self.strings;
+        let lines: Vec<String> = self
+            .series
+            .iter()
+            .map(|series| {
+                let values = &series.values[..series.values.len().min(self.len())];
+                match (values.iter().rfind(|v| v.is_finite()), extent(values)) {
+                    (Some(&latest), Some((low, high))) => format!(
+                        "{}: {} {}, {} {}, {} {}",
+                        series.name,
+                        s.latest,
+                        self.value_text(latest),
+                        s.lowest,
+                        self.value_text(low),
+                        s.highest,
+                        self.value_text(high),
+                    ),
+                    _ => format!("{}: {}", series.name, s.no_data),
+                }
+            })
+            .collect();
+        if lines.is_empty() || self.times.is_empty() {
+            return s.no_data.to_owned();
+        }
+        format!(
+            "{} – {}. {}",
+            self.time_text(0),
+            self.time_text(self.len() - 1),
+            lines.join(". ")
+        )
+    }
+
+    fn tooltip(&self, cx: &mut PaintCx<'_>, bounds: Rect, x: f64, index: usize) {
+        let theme = cx.theme();
+        let (text, muted) = (theme.colors.text, theme.colors.muted);
+        let size = f64::from(theme.typography.caption.size);
+        let line = self.line;
+        let width = self.tip_width.min(bounds.width() - 8.).max(0.);
+        let height = line * (self.series.len() + 1) as f64 + 12.;
+        // Beside the line, on the side with more room.
+        let left = if x + 12. + width <= bounds.x1 - 2. {
+            x + 12.
+        } else {
+            (x - 12. - width).max(bounds.x0 + 2.)
+        };
+        let top = bounds.y0 + TOP;
+        let rect = Rect::new(left, top, left + width, top + height);
+        cx.draw_floating(rect);
+        cx.draw_text(
+            self.time_text(index),
+            Point::new(left + 8., top + 6.),
+            size,
+            muted,
+        );
+        for (i, series) in self.series.iter().enumerate() {
+            let y = top + 6. + line * (i + 1) as f64;
+            let color = series
+                .source
+                .color
+                .unwrap_or_else(|| series_color(cx.theme(), i));
+            cx.fill_circle(Point::new(left + 12., y + size * 0.65), 3.5, color);
+            let value = series.values.get(index).copied().unwrap_or(f64::NAN);
+            cx.draw_text(
+                format!("{}  {}", series.name, self.value_text(value)),
+                Point::new(left + 20., y),
+                size,
+                text,
+            );
+        }
+    }
+}
+
+/// A run of points as a line, with the fill under it if asked. A lone point,
+/// between two gaps, is a dot.
+pub(crate) fn paint_run(
+    cx: &mut PaintCx<'_>,
+    run: &[(f64, f64)],
+    place: &dyn Fn((f64, f64)) -> Point,
+    plot: Rect,
+    color: Color,
+    area: bool,
+    width: f64,
+) {
+    let [first, rest @ ..] = run else {
+        return;
+    };
+    let first = place(*first);
+    if rest.is_empty() {
+        cx.fill_circle(first, width, color);
+        return;
+    }
+    let path = rest
+        .iter()
+        .fold(PathGeometry::new().move_to(first), |path, &p| {
+            path.line_to(place(p))
+        });
+    if area {
+        let end = place(rest[rest.len() - 1]);
+        let fill = path
+            .clone()
+            .line_to(Point::new(end.x, plot.y1))
+            .line_to(Point::new(first.x, plot.y1))
+            .close();
+        cx.fill_path(
+            fill,
+            sagui::prelude::Brush::LinearGradient(LinearGradient {
+                start: Point::new(plot.x0, plot.y0),
+                end: Point::new(plot.x0, plot.y1),
+                stops: vec![
+                    GradientStop::new(0., color.with_alpha(64)),
+                    GradientStop::new(1., color.with_alpha(0)),
+                ],
+            }),
+        );
+    }
+    let mut style = StrokeStyle::solid(width);
+    style.join = StrokeLineJoin::Round;
+    cx.stroke_path(path, color, style);
+}
+
+impl Widget for Chart {
+    fn initial_flags(&self) -> NodeFlags {
+        NodeFlags::FOCUSABLE
+    }
+
+    fn prefers_fill_width(&self) -> bool {
+        true
+    }
+
+    fn localization_changed(&mut self, localization: &Localization) {
+        self.formats = localization.formats().clone();
+        self.strings = strings(&self.formats.language_tag);
+        self.summary = self.summarize();
+    }
+
+    fn update_reactive(&mut self) -> (bool, FxHashSet<SignalId>) {
+        reactive::track_reads(|| {
+            self.times = self.source.eval();
+            for series in &mut self.series {
+                series.name = series.source.name.eval();
+                series.values = series.source.values.eval();
+            }
+            let n = self.times.len();
+            let range = extent(
+                self.series
+                    .iter()
+                    .flat_map(|s| &s.values[..s.values.len().min(n)]),
+            );
+            self.axis = Axis::new(range, self.area, 4.);
+            self.summary = self.summarize();
+            self.version += 1;
+            true
+        })
+    }
+
+    fn reactive_invalidation(&self) -> ReactiveInvalidation {
+        // The labels may be wider now.
+        ReactiveInvalidation::Layout
+    }
+
+    fn measure(&mut self, _: &mut TreeLayoutCx<'_>, _: &[NodeId], limits: BoxConstraints) -> Size {
+        let width = if limits.max.width.is_finite() {
+            limits.max.width
+        } else {
+            400.
+        };
+        limits.constrain(Size::new(width, 200.))
+    }
+
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, _: &[NodeId], _: Rect) {
+        let size = f64::from(cx.theme().typography.caption.size);
+        let width = |text: &str| cx.measure_text(text, size);
+        self.line = width("0").height.ceil();
+        self.gutter = self
+            .axis
+            .ticks()
+            .map(|t| width(&self.axis.label(t, &self.formats)).width)
+            .fold(0., f64::max)
+            .ceil()
+            + 8.;
+        // The widest of the clock's forms.
+        self.time_width = width(&time_label(86_399., 0., 60., &self.formats))
+            .width
+            .max(width(&time_label(0., 0., 86_400., &self.formats)).width);
+        let mut tip = if self.times.is_empty() {
+            0.
+        } else {
+            width(&self.time_text(self.len() - 1)).width + 16.
+        };
+        for series in &self.series {
+            let values = &series.values;
+            let (low, high) = extent(values).unwrap_or_default();
+            let latest = values.iter().rfind(|v| v.is_finite()).copied();
+            for value in [low, high, latest.unwrap_or_default()] {
+                let text = format!("{}  {}", series.name, self.value_text(value));
+                tip = f64::max(tip, width(&text).width + 30.);
+            }
+        }
+        self.tip_width = tip.ceil();
+        cx.request_paint();
+    }
+
+    fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
+        let theme = cx.theme();
+        let colors = theme.colors;
+        let size = f64::from(theme.typography.caption.size);
+        let plot = self.plot(bounds);
+        let dashed = StrokeStyle::dashed(1., [3., 3.]);
+        for tick in self.axis.ticks() {
+            let y = self.y_of(plot, tick);
+            let line = PathGeometry::new()
+                .move_to(Point::new(plot.x0, y))
+                .line_to(Point::new(plot.x1, y));
+            cx.stroke_path(line, colors.hairline, dashed.clone());
+            cx.draw_text(
+                self.axis.label(tick, &self.formats),
+                Point::new(bounds.x0, y - self.line * 0.5),
+                size,
+                colors.muted,
+            );
+        }
+        if self.times.is_empty() || self.series.is_empty() {
+            cx.draw_text(
+                self.strings.no_data,
+                Point::new(plot.x0 + 8., plot.center().y - self.line),
+                size,
+                colors.muted,
+            );
+        } else {
+            let (from, to) = self.span();
+            let most = (plot.width() / (self.time_width + 24.)) as usize;
+            let (step, ticks) = time_ticks(from, to, self.offset, most);
+            for tick in ticks {
+                let label = time_label(tick, self.offset, step, &self.formats);
+                // Painting cannot measure: half of the widest label.
+                let x = (self.x_of(plot, tick) - self.time_width * 0.5)
+                    .min(bounds.x1 - self.time_width)
+                    .max(bounds.x0);
+                cx.draw_text(label, Point::new(x, plot.y1 + 4.), size, colors.muted);
+            }
+        }
+
+        let columns = (plot.width() * cx.dpi_scale()).max(1.).round();
+        let mut cache = self.cache.borrow_mut();
+        let key = (self.version, columns as u64);
+        if cache.as_ref().is_none_or(|c| c.0 != key) {
+            let (from, to) = self.span();
+            let runs = self
+                .series
+                .iter()
+                .map(|series| {
+                    let values = &series.values[..series.values.len().min(self.len())];
+                    reduce(values, |i| (self.times[i] - from) / (to - from) * columns)
+                })
+                .collect();
+            *cache = Some((key, runs));
+        }
+        let place = |(x, v): (f64, f64)| {
+            Point::new(plot.x0 + x / columns * plot.width(), self.y_of(plot, v))
+        };
+        for (i, runs) in cache.iter().flat_map(|c| c.1.iter().enumerate()) {
+            let color = self.series[i]
+                .source
+                .color
+                .unwrap_or_else(|| series_color(cx.theme(), i));
+            for run in runs {
+                paint_run(cx, run, &place, plot, color, self.area, 1.75);
+            }
+        }
+
+        if state.contains(NodeFlags::FOCUS_VISIBLE) {
+            let theme = cx.theme();
+            let ring = RoundedRect::from_rect(bounds, f64::from(theme.row.radius));
+            cx.stroke_rounded_rect(
+                ring,
+                theme.colors.focus_ring,
+                f64::from(theme.button.focus_width),
+            );
+        }
+    }
+
+    fn paint_overlay(&self, cx: &mut PaintCx<'_>, bounds: Rect, _: NodeFlags) {
+        let plot = self.plot(bounds);
+        let Some(index) = self.shown(plot) else {
+            return;
+        };
+        let x = self.x_of(plot, self.times[index]);
+        let theme = cx.theme();
+        let (control, surface) = (theme.colors.control, theme.colors.surface);
+        cx.draw_line(Point::new(x, plot.y0), Point::new(x, plot.y1), control, 1.);
+        for (i, series) in self.series.iter().enumerate() {
+            let Some(&value) = series.values.get(index).filter(|v| v.is_finite()) else {
+                continue;
+            };
+            let center = Point::new(x, self.y_of(plot, value));
+            let color = series
+                .source
+                .color
+                .unwrap_or_else(|| series_color(cx.theme(), i));
+            cx.fill_circle(center, 5., surface);
+            cx.fill_circle(center, 3.5, color);
+        }
+        self.tooltip(cx, bounds, x, index);
+    }
+
+    fn event(
+        &mut self,
+        cx: &mut Cx<'_>,
+        event: &Event,
+        bounds: Rect,
+        state: NodeFlags,
+    ) -> Propagation {
+        if state.contains(NodeFlags::DISABLED) {
+            return Propagation::Continue;
+        }
+        let plot = self.plot(bounds);
+        match *event {
+            Event::PointerMove { pos, .. } | Event::PointerDown { pos, .. } => {
+                let before = self.shown(plot);
+                self.hover = bounds.contains(pos).then_some(pos.x);
+                // The pointer takes over from the keys.
+                self.cursor = None;
+                if before != self.shown(plot) {
+                    cx.request_paint();
+                }
+            }
+            Event::PointerLeave | Event::PointerCancel => {
+                if self.hover.take().is_some() {
+                    cx.request_paint();
+                }
+            }
+            Event::FocusLost => {
+                if self.cursor.take().is_some() {
+                    cx.request_paint();
+                }
+            }
+            Event::KeyDown { key, modifiers } if modifiers.is_empty() && self.len() > 0 => {
+                let last = self.len() - 1;
+                let at = self.shown(plot);
+                let jump = (self.len() / 10).max(1);
+                let next = match key {
+                    Key::Left => Some(at.map_or(last, |i| i.saturating_sub(1))),
+                    Key::Right => Some(at.map_or(0, |i| (i + 1).min(last))),
+                    Key::PageDown => Some(at.map_or(last, |i| i.saturating_sub(jump))),
+                    Key::PageUp => Some(at.map_or(0, |i| (i + jump).min(last))),
+                    Key::Home => Some(0),
+                    Key::End => Some(last),
+                    Key::Escape if at.is_some() => None,
+                    _ => return Propagation::Continue,
+                };
+                self.cursor = next;
+                self.hover = None;
+                cx.request_paint();
+                return Propagation::Stop;
+            }
+            _ => {}
+        }
+        Propagation::Continue
+    }
+
+    #[cfg(feature = "a11y")]
+    fn accessibility(&self, bounds: Rect, _: NodeFlags) -> Option<sagui::core::accesskit::Node> {
+        use sagui::core::accesskit::{Action, Node, Role};
+        // A slider along the times: screen readers read its value as it moves.
+        let mut node = Node::new(Role::Slider);
+        node.set_label(self.strings.chart);
+        node.set_description(self.summary.as_str());
+        let last = self.len().saturating_sub(1);
+        let at = self.shown(self.plot(bounds)).unwrap_or(last);
+        node.set_numeric_value(at as f64);
+        node.set_min_numeric_value(0.);
+        node.set_max_numeric_value(last as f64);
+        node.set_numeric_value_step(1.);
+        if at < self.len() {
+            node.set_value(self.point_text(at));
+        }
+        node.add_action(Action::Focus);
+        node.add_action(Action::Increment);
+        node.add_action(Action::Decrement);
+        node.add_action(Action::SetValue);
+        Some(node)
+    }
+
+    #[cfg(feature = "a11y")]
+    fn on_accessibility_action(
+        &mut self,
+        cx: &mut Cx<'_>,
+        request: &sagui::core::accesskit::ActionRequest,
+        bounds: Rect,
+        state: NodeFlags,
+    ) {
+        use sagui::core::accesskit::{Action, ActionData};
+        if state.contains(NodeFlags::DISABLED) || self.times.is_empty() {
+            return;
+        }
+        let last = self.len() - 1;
+        let at = self.shown(self.plot(bounds)).unwrap_or(last);
+        let next = match (request.action, &request.data) {
+            (Action::Increment, _) => (at + 1).min(last),
+            (Action::Decrement, _) => at.saturating_sub(1),
+            (Action::SetValue, Some(ActionData::NumericValue(v))) => {
+                v.clamp(0., last as f64) as usize
+            }
+            _ => return,
+        };
+        self.cursor = Some(next);
+        self.hover = None;
+        cx.request_paint();
+    }
+}

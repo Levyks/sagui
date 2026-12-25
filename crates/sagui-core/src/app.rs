@@ -3,8 +3,7 @@
 use crate::color::Color;
 use crate::geometry::Size;
 use crate::platform::{AppConfig, PlatformHost, TrayIconConfig, UiDispatcher};
-use crate::reactive::RwSignal;
-use crate::reactive::{Bind, IntoReactive};
+use crate::reactive::{self, Bind, IntoReactive, ReactiveProp, RwSignal};
 use crate::style::{IntoThemeSource, ThemeMode, WindowBackdrop};
 use crate::tree::View;
 
@@ -12,6 +11,8 @@ use crate::tree::View;
 #[derive(Default)]
 pub struct App {
     config: AppConfig,
+    /// A title of the main window that can change.
+    title: Option<ReactiveProp<String>>,
 }
 
 impl std::fmt::Debug for App {
@@ -28,9 +29,24 @@ impl App {
         Self::default()
     }
 
-    pub fn title(mut self, title: impl Into<String>) -> Self {
-        self.config.title = title.into();
+    /// The title of the main window. A signal or closure, such as one that
+    /// reads the language, renames the window when it changes.
+    ///
+    /// ```
+    /// use sagui_core::app::App;
+    /// use sagui_core::reactive::signal;
+    /// let unread = signal(3);
+    /// let app = App::new().title(move || format!("Inbox ({})", unread.get()));
+    /// assert_eq!(app.config().title, "Inbox (3)");
+    /// ```
+    pub fn title(mut self, title: impl IntoReactive<String>) -> Self {
+        let (title, changing) = match title.into_reactive() {
+            ReactiveProp::Static(title) => (title, None),
+            changing => (reactive::untracked(|| changing.eval()), Some(changing)),
+        };
+        self.config.title = title;
         self.config.title_signal = None;
+        self.title = changing;
         self
     }
 
@@ -38,6 +54,7 @@ impl App {
     pub fn title_signal(mut self, title: RwSignal<String>) -> Self {
         self.config.title = title.get_untracked();
         self.config.title_signal = Some(title.read_only());
+        self.title = None;
         self
     }
 
@@ -234,6 +251,23 @@ impl App {
         self
     }
 
+    /// Runs the futures of [`load`](crate::task) and `task` on another executor,
+    /// such as tokio's, instead of polling them on the UI thread. The answers
+    /// still arrive on the UI thread. It applies to the thread that calls it, which
+    /// is the one that runs the application.
+    ///
+    /// ```ignore
+    /// let handle = runtime.handle().clone();
+    /// App::new().spawner(move |future| {
+    ///     handle.spawn(future);
+    /// })
+    /// ```
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn spawner(self, spawn: impl Fn(crate::task::BoxFuture) + 'static) -> Self {
+        crate::task::set_spawner(spawn);
+        self
+    }
+
     pub fn min_size(mut self, width: f64, height: f64) -> Self {
         self.config.min_size = Some(Size::new(width.max(1.0), height.max(1.0)));
         self
@@ -294,9 +328,13 @@ impl App {
         H: PlatformHost,
         V: View + 'static,
     {
+        let title = self.title;
         host.run(
             self.config,
             Some(Box::new(move |tree| {
+                if let Some(title) = title {
+                    tree.set_window_title(title);
+                }
                 tree.mount(|tree| build_root().build(tree))
             })),
         );

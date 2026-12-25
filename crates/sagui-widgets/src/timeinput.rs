@@ -42,6 +42,7 @@ pub struct TimeInput {
     placeholder: Option<TextSource>,
     min: Option<ReactiveProp<SimpleTime>>,
     max: Option<ReactiveProp<SimpleTime>>,
+    style: crate::textbox::InputRestyle,
 }
 
 /// A time of day typed segment by segment, on a 12 or 24 hour clock as the
@@ -65,6 +66,7 @@ pub fn time_input(value: impl Bind<Option<SimpleTime>>) -> TimeInput {
         placeholder: None,
         min: None,
         max: None,
+        style: None,
     }
 }
 
@@ -125,6 +127,8 @@ impl TimeInput {
         self.width = Some(width.into_reactive());
         self.hug_width()
     }
+
+    crate::textbox::input_style_method!(style);
 
     common_modifiers!();
     common_height!();
@@ -197,6 +201,7 @@ impl View for TimeInput {
             button: Rect::ZERO,
             armed: false,
             focused: false,
+            style: self.style,
         };
         let id = self.options.insert(tree, self.value, widget);
         modifiers.apply(tree, id)
@@ -257,6 +262,7 @@ struct TimeWidget {
     /// A press landed on the clear button.
     armed: bool,
     focused: bool,
+    style: crate::textbox::InputRestyle,
 }
 
 impl TimeWidget {
@@ -592,7 +598,15 @@ impl Widget for TimeWidget {
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
         let quiet = self.read_only;
-        chrome::field_with(cx, bounds, state, self.invalid.get(), quiet, &None, |_| {});
+        chrome::field_with(
+            cx,
+            bounds,
+            state,
+            self.invalid.get(),
+            quiet,
+            &self.style,
+            |_, _| {},
+        );
         let theme = cx.theme();
         let c = theme.colors;
         let body = theme.typography.body;

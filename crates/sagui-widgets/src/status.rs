@@ -274,9 +274,15 @@ impl StatusArea {
     }
 }
 
-fn default_failed(message: String, retry: Retry, gap: f64) -> AnyView {
+pub(crate) fn default_failed(message: String, retry: Retry, gap: f64) -> AnyView {
+    // Without words of its own, such as after a panic.
+    let text = if message.is_empty() {
+        crate::label::localized_label(Message::LoadFailed)
+    } else {
+        crate::label(message)
+    };
     crate::vstack((
-        crate::label(message),
+        text,
         crate::localized_button(Message::Retry).on_click(move || retry()),
     ))
     .gap(gap)

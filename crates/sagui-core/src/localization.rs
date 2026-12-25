@@ -168,11 +168,28 @@ pub enum Message {
     PageUnsupported,
     /// How the keyboard leaves a code box, where Tab indents.
     CodeBoxLeave,
+    /// The kind of a marked range of code, said by screen readers.
+    MarkError,
+    /// As [`MarkError`](Self::MarkError).
+    MarkWarning,
+    /// As [`MarkError`](Self::MarkError).
+    MarkInformation,
+    /// As [`MarkError`](Self::MarkError).
+    MarkHighlight,
+    /// How many entries the command palette lists; `{count}` is the number.
+    PaletteResults,
+    /// The command palette's entry that lists the rest of a group; `{}` is the
+    /// group.
+    PaletteShowMore,
+    /// Said after a value is copied by its button.
+    Copied,
+    /// Shown by a button whose action broke without saying why.
+    ActionFailed,
 }
 
 impl Message {
     /// Every message, for a locale pack or a test that has to cover them all.
-    pub const ALL: [Self; 89] = [
+    pub const ALL: [Self; 97] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -262,6 +279,14 @@ impl Message {
         Self::OpenInBrowser,
         Self::PageUnsupported,
         Self::CodeBoxLeave,
+        Self::MarkError,
+        Self::MarkWarning,
+        Self::MarkInformation,
+        Self::MarkHighlight,
+        Self::PaletteResults,
+        Self::PaletteShowMore,
+        Self::Copied,
+        Self::ActionFailed,
     ];
 
     /// English text of keys added after the first release, so that custom catalogs written
@@ -274,6 +299,14 @@ impl Message {
             Self::OpenInBrowser => Some("Open in browser"),
             Self::PageUnsupported => Some("Web pages cannot be shown here"),
             Self::CodeBoxLeave => Some("Press Escape, then Tab to leave"),
+            Self::MarkError => Some("Error"),
+            Self::MarkWarning => Some("Warning"),
+            Self::MarkInformation => Some("Information"),
+            Self::MarkHighlight => Some("Highlight"),
+            Self::PaletteResults => Some("Results: {count}"),
+            Self::PaletteShowMore => Some("Show more in {}"),
+            Self::Copied => Some("Copied"),
+            Self::ActionFailed => Some("That did not work"),
             Self::Delete => Some("Delete"),
             Self::SelectAll => Some("Select all"),
             Self::NoItems => Some("No items"),
@@ -764,6 +797,14 @@ pub mod packs {
                 (HexColor, "Hex color"),
                 (InvalidColor, "Enter a color such as #2563EB"),
                 (ColorSwatches, "Preset colors"),
+                (MarkError, "Error"),
+                (MarkWarning, "Warning"),
+                (MarkInformation, "Information"),
+                (MarkHighlight, "Highlight"),
+                (PaletteResults, "Results: {count}"),
+                (PaletteShowMore, "Show more in {}"),
+                (Copied, "Copied"),
+                (ActionFailed, "That did not work"),
             ],
             None,
         )
@@ -913,6 +954,14 @@ pub mod packs {
                 (HexColor, "Cor hexadecimal"),
                 (InvalidColor, "Informe uma cor como #2563EB"),
                 (ColorSwatches, "Cores predefinidas"),
+                (MarkError, "Erro"),
+                (MarkWarning, "Aviso"),
+                (MarkInformation, "Informação"),
+                (MarkHighlight, "Destaque"),
+                (PaletteResults, "Resultados: {count}"),
+                (PaletteShowMore, "Mostrar mais em {}"),
+                (Copied, "Copiado"),
+                (ActionFailed, "Não foi possível concluir"),
             ],
             None,
         )
@@ -1066,6 +1115,14 @@ pub mod packs {
                 (HexColor, "Color hexadecimal"),
                 (InvalidColor, "Introduce un color como #2563EB"),
                 (ColorSwatches, "Colores predefinidos"),
+                (MarkError, "Error"),
+                (MarkWarning, "Advertencia"),
+                (MarkInformation, "Información"),
+                (MarkHighlight, "Resaltado"),
+                (PaletteResults, "Resultados: {count}"),
+                (PaletteShowMore, "Mostrar más en {}"),
+                (Copied, "Copiado"),
+                (ActionFailed, "No se pudo completar"),
             ],
             None,
         )
@@ -1201,6 +1258,14 @@ pub mod packs {
                 (HexColor, "十六进制颜色"),
                 (InvalidColor, "请输入颜色，例如 #2563EB"),
                 (ColorSwatches, "预设颜色"),
+                (MarkError, "错误"),
+                (MarkWarning, "警告"),
+                (MarkInformation, "信息"),
+                (MarkHighlight, "高亮"),
+                (PaletteResults, "结果：{count}"),
+                (PaletteShowMore, "显示“{}”中的更多结果"),
+                (Copied, "已复制"),
+                (ActionFailed, "操作失败"),
             ],
             None,
         )
@@ -1367,6 +1432,14 @@ pub mod packs {
                 (HexColor, "Hex-Farbe"),
                 (InvalidColor, "Farbe wie #2563EB eingeben"),
                 (ColorSwatches, "Vorgegebene Farben"),
+                (MarkError, "Fehler"),
+                (MarkWarning, "Warnung"),
+                (MarkInformation, "Hinweis"),
+                (MarkHighlight, "Markierung"),
+                (PaletteResults, "Ergebnisse: {count}"),
+                (PaletteShowMore, "Mehr in {} anzeigen"),
+                (Copied, "Kopiert"),
+                (ActionFailed, "Das hat nicht geklappt"),
             ],
             None,
         )
@@ -1518,6 +1591,14 @@ pub mod packs {
                 (HexColor, "Couleur hexadécimale"),
                 (InvalidColor, "Saisissez une couleur comme #2563EB"),
                 (ColorSwatches, "Couleurs prédéfinies"),
+                (MarkError, "Erreur"),
+                (MarkWarning, "Avertissement"),
+                (MarkInformation, "Information"),
+                (MarkHighlight, "Surlignage"),
+                (PaletteResults, "Résultats : {count}"),
+                (PaletteShowMore, "Afficher plus dans {}"),
+                (Copied, "Copié"),
+                (ActionFailed, "L’action a échoué"),
             ],
             None,
         )
@@ -1659,6 +1740,14 @@ pub mod packs {
                 (HexColor, "16進カラー"),
                 (InvalidColor, "#2563EB のように入力してください"),
                 (ColorSwatches, "プリセットの色"),
+                (MarkError, "エラー"),
+                (MarkWarning, "警告"),
+                (MarkInformation, "情報"),
+                (MarkHighlight, "ハイライト"),
+                (PaletteResults, "結果：{count}"),
+                (PaletteShowMore, "{} の結果をさらに表示"),
+                (Copied, "コピーしました"),
+                (ActionFailed, "操作に失敗しました"),
             ],
             None,
         )

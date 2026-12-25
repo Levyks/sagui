@@ -47,7 +47,6 @@ pub(crate) struct SecondaryWindow {
     pub(crate) ime_area: Option<Rect>,
     pub(crate) touch: TouchGesture,
     pub(crate) schedule: FrameSchedule,
-    #[cfg(feature = "a11y")]
     pub(crate) title: String,
     #[cfg(feature = "a11y")]
     pub(crate) a11y_adapter: accesskit_winit::Adapter,
@@ -141,7 +140,6 @@ impl WinitAppHandler {
             ime_area: None,
             touch: TouchGesture::new(),
             schedule: FrameSchedule::default(),
-            #[cfg(feature = "a11y")]
             title: req.title,
             #[cfg(feature = "a11y")]
             a11y_adapter,
@@ -236,6 +234,7 @@ impl WinitAppHandler {
             }
             WindowEvent::Occluded(value) => {
                 let sec = &mut self.secondary_windows[idx];
+                sec.tree.set_window_hidden(value);
                 sec.schedule.reset(&mut sec.tree, &sec.window, value);
             }
             WindowEvent::Focused(false) => {
@@ -254,6 +253,9 @@ impl WinitAppHandler {
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 if let Some(sec) = self.secondary_windows.get_mut(idx) {
+                    #[cfg(windows)]
+                    sec.tree
+                        .set_window_hidden(sec.window.is_minimized() == Some(true));
                     sec.schedule.reset(&mut sec.tree, &sec.window, false);
                 }
             }

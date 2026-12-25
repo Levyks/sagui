@@ -119,6 +119,12 @@ const BACK: KeyChord = KeyChord {
     modifiers: Modifiers::empty(),
 };
 
+/// The same the other way, for a host with a Forward button.
+const FORWARD: KeyChord = KeyChord {
+    key: Key::F(0),
+    modifiers: Modifiers::SHIFT,
+};
+
 /// How far content was pulled past its end, for the host to show.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
@@ -402,10 +408,43 @@ impl UiTree {
         self.action_bindings.push((node, action));
     }
 
+    /// While `node` is shown and `active` says so, Alt+Right and the forward button
+    /// of a mouse run `run`. From then on those, Alt+Left and the back button also
+    /// work where the focus or the pointer is outside the view that goes back.
+    #[doc(hidden)]
+    pub fn on_forward(
+        &mut self,
+        node: NodeId,
+        active: impl Fn() -> bool + 'static,
+        run: impl Fn() + 'static,
+    ) {
+        let action = crate::command::action(String::new())
+            .shortcut(FORWARD)
+            .enabled(active)
+            .run(run);
+        self.action_bindings.push((node, action));
+        self.history_keys = Some(Self::take_history_key);
+    }
+
+    /// Alt+Left and the like, which nothing under the focus or the pointer took.
+    fn take_history_key(&mut self, forward: bool) -> bool {
+        // A popup is above the pages.
+        if self.has_open_popups() {
+            return false;
+        }
+        let chord = if forward { FORWARD } else { BACK };
+        self.handler(chord).is_some_and(UiAction::invoke)
+    }
+
     fn back_handler(&self) -> Option<UiAction> {
+        self.handler(BACK)
+    }
+
+    /// The innermost of what listens for `chord`.
+    fn handler(&self, chord: KeyChord) -> Option<UiAction> {
         let mut found = None;
         for &(node, action) in &self.action_bindings {
-            if action.key() == Some(BACK)
+            if action.key() == Some(chord)
                 && self.can_interact(node)
                 && self.is_shown(node)
                 && action.is_enabled()

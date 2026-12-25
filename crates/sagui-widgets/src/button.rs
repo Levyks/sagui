@@ -59,6 +59,8 @@ pub struct Button {
     text_icon: Option<String>,
     shortcut: Option<TextSource>,
     busy: ReactiveProp<bool>,
+    /// What went wrong with its [`action`](Button::action).
+    failure: Option<Box<dyn Fn() -> Option<String>>>,
     icon_only: bool,
 
     on_click: Option<ClickHandler>,
@@ -113,6 +115,7 @@ fn plain(text: impl IntoTextSource) -> Button {
         text_icon: None,
         shortcut: None,
         busy: ReactiveProp::Static(false),
+        failure: None,
         icon_only: false,
         on_click: None,
     }
@@ -208,6 +211,30 @@ impl Button {
         self
     }
 
+    /// Runs `action` on a click. The button is [`busy`](Self::busy) until it is
+    /// over and so cannot start it twice. After a failure it has a red outline,
+    /// with the message as its tooltip and for screen readers. It replaces
+    /// `on_click` and `busy`. An action that takes an argument is run from
+    /// `on_click` instead.
+    ///
+    /// ```ignore
+    /// let delete = task(move |()| async move { api.delete(id).await });
+    /// button("Delete stream").danger().action(delete)
+    /// ```
+    pub fn action<T: 'static>(mut self, action: crate::Action<(), T>) -> Self {
+        let name = self.icon_only.then(|| self.text.clone());
+        self.modifiers.push(ViewExt::with_tooltip((), move || {
+            action
+                .error()
+                .filter(|message| !message.is_empty())
+                .or_else(|| name.as_ref().map(TextSource::eval))
+                .unwrap_or_default()
+        }));
+        self.failure = Some(Box::new(move || action.error()));
+        self.busy(move || action.busy())
+            .on_click(move || action.run(()))
+    }
+
     pub fn font_size(mut self, size: impl IntoReactive<f64>) -> Self {
         self.font_size = Some(size.into_reactive());
         self
@@ -281,6 +308,10 @@ struct ButtonWidget {
     text: String,
     shortcut: String,
     busy: bool,
+    failure: Option<String>,
+    /// Said of a failure that has no words of its own.
+    #[cfg_attr(not(feature = "a11y"), allow(dead_code))]
+    failed_text: String,
     /// Turns of the busy spinner.
     phase: f64,
     font_size: Option<f64>,
@@ -335,6 +366,8 @@ impl View for Button {
                 text,
                 shortcut: String::new(),
                 busy: false,
+                failure: None,
+                failed_text: String::new(),
                 phase: 0.0,
                 font_size: None,
                 padding: None,
@@ -368,6 +401,11 @@ impl Widget for ButtonWidget {
     fn localization_changed(&mut self, localization: &Localization) {
         if let Some(key) = self.source.text_key {
             localization.message(key).clone_into(&mut self.text);
+        }
+        if self.source.failure.is_some() {
+            localization
+                .message(Message::ActionFailed)
+                .clone_into(&mut self.failed_text);
         }
     }
 
@@ -403,8 +441,11 @@ impl Widget for ButtonWidget {
             layout |= update_override(&self.source.padding, &mut self.padding);
             let radius = update_override(&self.source.corner_radius, &mut self.corner_radius);
             let busy = self.source.busy.update(&mut self.busy);
+            let failure = self.source.failure.as_ref().and_then(|failure| failure());
+            let failed = self.failure != failure;
+            self.failure = failure;
             self.layout_changed = layout;
-            layout | radius | busy
+            layout | radius | busy | failed
         })
     }
 
@@ -545,6 +586,9 @@ impl Widget for ButtonWidget {
                 style.background = Color::TRANSPARENT;
             }
         }
+        if self.failure.is_some() {
+            style.border = Some(theme.colors.danger);
+        }
         paint_surface(cx, bounds, &style);
         if state.contains(NodeFlags::FOCUS_VISIBLE) {
             crate::chrome::focus_ring(cx, bounds, style.radius as f32);
@@ -605,6 +649,15 @@ impl Widget for ButtonWidget {
         node.set_label(self.text.clone());
         if !self.shortcut.is_empty() {
             node.set_keyboard_shortcut(self.shortcut.clone());
+        }
+        if let Some(failure) = &self.failure {
+            let said = if failure.is_empty() {
+                &self.failed_text
+            } else {
+                failure
+            };
+            node.set_description(said.clone());
+            node.set_live(sagui_core::accesskit::Live::Polite);
         }
         if self.busy {
             node.set_busy();

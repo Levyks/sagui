@@ -1,7 +1,7 @@
 use crate::color::Color;
 use crate::geometry::Size;
 use crate::id::NodeId;
-use crate::reactive::{Binding, RwSignal};
+use crate::reactive::{self, Binding, IntoReactive, ReactiveProp, RwSignal};
 use crate::style::{Theme, ThemeMode, ThemeSource};
 use crate::tree::UiTree;
 use std::rc::Rc;
@@ -197,6 +197,8 @@ pub type TrayMenuBuilder = Rc<dyn Fn() -> Vec<TrayMenuItem>>;
 /// Configuration for a system tray icon attached to a `sagui` application.
 pub struct TrayIconConfig {
     pub tooltip: String,
+    /// A tooltip given to [`new`](TrayIconConfig::new) as a signal or closure.
+    pub tooltip_source: Option<ReactiveProp<String>>,
     /// Optional reactive tooltip signal for dynamic tray tooltip updates.
     pub tooltip_signal: Option<RwSignal<String>>,
     pub menu_mode: TrayMenuMode,
@@ -215,6 +217,7 @@ impl Default for TrayIconConfig {
     fn default() -> Self {
         Self {
             tooltip: "sagui".to_owned(),
+            tooltip_source: None,
             tooltip_signal: None,
             menu_mode: TrayMenuMode::Rendered,
             icon_rgba: None,
@@ -228,15 +231,31 @@ impl Default for TrayIconConfig {
 }
 
 impl TrayIconConfig {
-    pub fn new(tooltip: impl Into<String>) -> Self {
+    /// An icon with this tooltip. A signal or closure, such as one that reads
+    /// the language, changes the tooltip of the icon when it changes.
+    ///
+    /// ```
+    /// use sagui_core::platform::TrayIconConfig;
+    /// use sagui_core::reactive::signal;
+    /// let jobs = signal(2);
+    /// let tray = TrayIconConfig::new(move || format!("{} jobs", jobs.get()));
+    /// assert_eq!(tray.tooltip, "2 jobs");
+    /// ```
+    pub fn new(tooltip: impl IntoReactive<String>) -> Self {
+        let (tooltip, tooltip_source) = match tooltip.into_reactive() {
+            ReactiveProp::Static(tooltip) => (tooltip, None),
+            changing => (reactive::untracked(|| changing.eval()), Some(changing)),
+        };
         Self {
-            tooltip: tooltip.into(),
+            tooltip,
+            tooltip_source,
             ..Self::default()
         }
     }
 
     pub fn tooltip_signal(mut self, sig: RwSignal<String>) -> Self {
         self.tooltip_signal = Some(sig);
+        self.tooltip_source = None;
         self
     }
 

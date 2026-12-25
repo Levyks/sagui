@@ -200,6 +200,7 @@ fn build_pane<T: Choice>(
         picker: Some(picker),
         separators: false,
         bare: false,
+        ..PaneStyle::default()
     };
     ListPane::insert(tree, Box::new(data), style, StatusViews::default(), None)
 }

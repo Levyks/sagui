@@ -2,6 +2,7 @@
 //! that open the dropdown. Not generic over the items.
 
 use super::{chips::Strip, search::Editor};
+use crate::label::TextSource;
 use crate::rich_text::{TextTrimming, trim_line};
 use rustc_hash::FxHashSet;
 use sagui_core::tree::TextInputState;
@@ -104,8 +105,11 @@ pub(crate) struct SelectField {
     pub editor: Option<Box<dyn Editor>>,
     pub chips: Option<Box<dyn Strip>>,
     pub clearable: bool,
+    /// What `placeholder` shows, evaluated again when a signal it read changes.
+    pub placeholder_source: TextSource,
     pub placeholder: String,
     pub placeholder_key: Option<Message>,
+    pub style: crate::textbox::InputRestyle,
     /// Set by the form field around it while it shows an error.
     pub invalid: Rc<Cell<bool>>,
     handle: Option<PopupHandle>,
@@ -136,7 +140,7 @@ impl SelectField {
         editor: Option<Box<dyn Editor>>,
         chips: Option<Box<dyn Strip>>,
         clearable: bool,
-        placeholder: String,
+        placeholder_source: TextSource,
     ) -> Self {
         Self {
             model,
@@ -145,8 +149,10 @@ impl SelectField {
             editor,
             chips,
             clearable,
-            placeholder,
+            placeholder_source,
+            placeholder: String::new(),
             placeholder_key: None,
+            style: None,
             invalid: Rc::default(),
             handle: None,
             query: String::new(),
@@ -361,11 +367,17 @@ impl Widget for SelectField {
             None => (false, FxHashSet::default()),
         };
         let (changed, more) = reactive::track_reads(|| {
+            let hinted = self.placeholder_key.is_none() && {
+                let next = self.placeholder_source.eval();
+                let changed = next != self.placeholder;
+                self.placeholder = next;
+                changed
+            };
             let _ = self.open.changed.get();
             let _ = self.link.query.get();
             self.open.dismissed.set(false);
             let closed = !self.is_open();
-            self.model.sync(closed) | (self.busy != self.model.busy())
+            hinted | self.model.sync(closed) | (self.busy != self.model.busy())
         });
         deps.extend(more);
         self.busy = self.model.busy();
@@ -500,7 +512,8 @@ impl Widget for SelectField {
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
-        crate::chrome::field(cx, bounds, state, self.invalid.get());
+        let invalid = self.invalid.get();
+        crate::chrome::field_with(cx, bounds, state, invalid, false, &self.style, |_, _| {});
         let theme = *cx.theme();
         let colors = theme.colors;
         let size = f64::from(theme.typography.body.size);

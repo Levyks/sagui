@@ -173,6 +173,10 @@ fn receive(second: SecondStart) {
         #[cfg(all(unix, not(target_os = "macos")))]
         window.request_user_attention(Some(winit::window::UserAttentionType::Informational));
     }
+    // A path among the arguments, for `App::routes`.
+    if let Some(routes) = sagui_core::host::routes() {
+        routes.arguments(&second.args, false);
+    }
     if let Some(mut handler) = handler {
         handler(second);
         RUNNING.with_borrow_mut(|running| running.handler = Some(handler));

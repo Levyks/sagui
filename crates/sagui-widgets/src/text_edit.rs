@@ -327,6 +327,8 @@ pub(crate) struct TextBuffer {
     undo_stack: Vec<Change>,
     redo_stack: Vec<Change>,
     damage: Option<Damage>,
+    /// The application wrote the text since a widget last looked.
+    pub written: bool,
     last_edit: Option<EditKind>,
     preedit: Option<Preedit>,
     /// The characters an on-screen keyboard is composing. They are part of the text.
@@ -349,6 +351,7 @@ impl TextBuffer {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             damage: None,
+            written: false,
             last_edit: None,
             preedit: None,
             underline: None,
@@ -818,6 +821,7 @@ impl TextBuffer {
             // not bring back the contents of another document.
             let (from, to, new) = difference(&self.cached_text, &next);
             self.splice(from, to, new);
+            self.written = true;
             self.forget_history();
             self.clamp_indices();
         }
@@ -1567,7 +1571,7 @@ impl SingleLineEditor {
         let invalid = self.invalid.as_ref().is_some_and(|i| i.get());
         let quiet = self.read_only && !self.plain;
         let restyle = &self.restyle;
-        crate::chrome::field_with(cx, bounds, state, invalid, quiet, restyle, |_| {});
+        crate::chrome::field_with(cx, bounds, state, invalid, quiet, restyle, |_, _| {});
         self.paint_text(cx, bounds, state, placeholder);
     }
 

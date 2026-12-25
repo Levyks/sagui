@@ -6,7 +6,7 @@
 //! or across it ("cross"), so vertical and horizontal share the arithmetic.
 
 use crate::scroll::{
-    Reveal, RowKey, ScrollHandle, ScrollLink, Scrollbar, ScrollbarOutcome, reveal_offset,
+    Arrivals, Reveal, RowKey, ScrollHandle, ScrollLink, Scrollbar, ScrollbarOutcome, reveal_offset,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use sagui_core::{
@@ -36,6 +36,26 @@ pub(crate) trait RowViews {
     /// The item a [`ScrollHandle::scroll_to_key`] request means.
     fn find(&self, _key: RowKey<'_>) -> Option<usize> {
         None
+    }
+    /// Remembers the identity of these items: with `newest`, for counting new
+    /// rows (see [`Arrivals::mark`]), else for holding the view in place.
+    fn hold(&mut self, _newest: bool, _items: &[usize]) {}
+    /// The first of those still there: which, and its place now. With `newest`,
+    /// the answer of [`Arrivals::through`] instead of the place.
+    fn held(&self, _newest: bool) -> Option<(usize, usize)> {
+        None
+    }
+}
+
+struct Newest<'a>(&'a mut dyn RowViews);
+
+impl Arrivals for Newest<'_> {
+    fn mark(&mut self, rows: &[usize]) {
+        self.0.hold(true, rows);
+    }
+
+    fn through(&self) -> Option<usize> {
+        self.0.held(true).map(|(_, through)| through)
     }
 }
 
@@ -142,6 +162,12 @@ pub(crate) struct VirtualRows {
     pub realized: Range<usize>,
     reveal: Option<usize>,
     dpi: f64,
+    /// Keep what is on screen in place when the items change.
+    pub holds: bool,
+    /// The items changed since the last layout.
+    pub changed: bool,
+    /// Items held by the owner and where each started.
+    held: Vec<(usize, f64)>,
 }
 
 impl VirtualRows {
@@ -176,7 +202,101 @@ impl VirtualRows {
             realized: 0..0,
             reveal: None,
             dpi: 1.,
+            holds: false,
+            changed: false,
+            held: Vec::new(),
         }
+        .along()
+    }
+
+    fn along(mut self) -> Self {
+        self.link.sideways(self.horizontal);
+        self
+    }
+
+    /// Stays at the end while items arrive.
+    pub fn follow_end(&mut self) {
+        self.link.follow_end();
+    }
+
+    pub fn following(&self) -> bool {
+        self.link.following()
+    }
+
+    fn follow(&mut self) {
+        if self.link.following() {
+            self.scroll = self.snapped(f64::MAX);
+        }
+    }
+
+    /// How long the first `rows` rows are, a group header counting as one of
+    /// them, as in a table.
+    pub fn span(&self, rows: usize) -> f64 {
+        if rows >= self.lines() + self.groups.len() {
+            return self.content();
+        }
+        // The header of group `g` is the row at `groups[g] + g`.
+        let headers = (0..self.groups.len())
+            .take_while(|&g| self.groups[g] + g < rows)
+            .count();
+        self.extents.before(rows - headers) + headers as f64 * self.header - self.gap
+    }
+
+    /// Items added or removed above the view do not move what is being read.
+    /// At the very top the view stays at the top.
+    fn hold_position(&mut self, views: &dyn RowViews) {
+        if !std::mem::take(&mut self.changed) || self.lanes != 1 {
+            return;
+        }
+        let Some((nth, now)) = views.held(false) else {
+            return;
+        };
+        let Some(&(before, start)) = self.held.get(nth) else {
+            return;
+        };
+        // Measured lengths are kept by position: move them with their items,
+        // as when rows are dropped at the front.
+        if self.measured
+            && now != before
+            && let Extents::Sizes { sizes, valid, .. } = &mut self.extents
+        {
+            let len = sizes.len();
+            if now < before {
+                sizes.drain(..(before - now).min(len));
+            } else {
+                sizes.splice(0..0, std::iter::repeat_n(f64::NAN, now - before));
+            }
+            sizes.resize(len, f64::NAN);
+            *valid = 0;
+            self.extents.settle();
+        }
+        if self.scroll > 0. && now < self.lines() {
+            self.scroll += self.line_start(now) - start;
+        }
+    }
+
+    /// Remembers the items on screen, and some far below them in case all of
+    /// those are removed.
+    fn save_position(&mut self, views: &mut dyn RowViews) {
+        self.held.clear();
+        if !self.holds || self.lanes != 1 {
+            return;
+        }
+        let lines = self.lines();
+        let first = self.line_at(self.scroll);
+        let end = self.line_at(self.scroll + self.view_length()) + 1;
+        let mut items: Vec<usize> = (first..end.min(lines)).collect();
+        let mut ahead = items.len().max(1);
+        while first + ahead < lines {
+            items.push(first + ahead);
+            ahead *= 2;
+        }
+        // And the last one, which outlives anything dropped from the front.
+        if end < lines {
+            items.push(lines - 1);
+        }
+        self.held = items.iter().map(|&i| (i, self.line_start(i))).collect();
+        views.hold(false, &items);
     }
 
     fn lines(&self) -> usize {
@@ -373,6 +493,8 @@ impl VirtualRows {
         let start = self.header_start(group);
         let lowest = start + self.header - self.view_length();
         self.scroll = self.snapped(self.scroll.max(lowest).min(start));
+        self.link
+            .moved(self.point(self.scroll), self.point(self.max_scroll()));
     }
 
     /// The part of the viewport items are seen through: below a header that is
@@ -513,6 +635,7 @@ impl VirtualRows {
         if first && self.count == 0 {
             self.link.restore_again();
         }
+        self.hold_position(views);
         // Scrolled to the end, a footer that appears is brought into sight.
         let grown = self.footer - std::mem::replace(&mut self.footer_seen, self.footer);
         if grown > 0. && !first && self.scroll >= self.max_scroll() - grown - 0.5 {
@@ -552,6 +675,10 @@ impl VirtualRows {
         }
         if let Some(item) = reveal {
             self.scroll = self.snapped(self.offset_showing(item));
+            self.link
+                .moved(self.point(self.scroll), self.point(self.snapped(f64::MAX)));
+        } else {
+            self.follow();
         }
         if first && self.count == 0 {
             self.scroll = waiting;
@@ -560,6 +687,11 @@ impl VirtualRows {
         if self.count > 0 {
             self.link
                 .publish(self.point(self.scroll), self.point(self.snapped(f64::MAX)));
+            let seen = self.last_seen();
+            self.link.arrivals(&mut Newest(views), self.count, seen);
+            self.save_position(views);
+        } else if !first {
+            self.link.emptied();
         }
         if before != (self.scroll, self.realized.clone(), self.viewport) {
             cx.request_paint();
@@ -577,6 +709,7 @@ impl VirtualRows {
         let mut ids = Vec::new();
         // Measuring changes sizes, which can change what is in sight.
         for _ in 0..4 {
+            self.follow();
             if let Some(item) = reveal {
                 self.scroll = self.offset_showing(item);
             }
@@ -587,6 +720,17 @@ impl VirtualRows {
             }
         }
         ids
+    }
+
+    /// The last item whose end is in sight.
+    fn last_seen(&self) -> usize {
+        let line = self.line_at(self.scroll + self.view_length());
+        let cut = self.line_start(line) + self.extents.size(line) - self.gap
+            > self.scroll + self.view_length() + 0.5;
+        (line + usize::from(!cut))
+            .saturating_mul(self.lanes)
+            .min(self.count)
+            .saturating_sub(1)
     }
 
     fn build(&mut self, cx: &mut TreeLayoutCx<'_>, views: &mut dyn RowViews) -> Vec<NodeId> {

@@ -35,6 +35,73 @@ is built once and kept while another is shown, so what was typed in it stays.
 A pane that is open over the page closes after a choice, on Escape, on a press
 beside it and when focus leaves it. Meanwhile the page is out of reach.
 
+### Sections, header and footer
+
+```rust,ignore
+let mut items = vec![nav_item("Orders", orders()).icon(icons::INBOX)];
+items.extend(nav_section("Data", [
+    nav_item("Meters", meters()),
+    nav_item("Queue", queue()).badge("12 late").badge_tone(BadgeTone::Warning),
+]));
+navigation_view(page, items)
+    .header(|folded| either(move || folded.get(), mark(), logo_and_name()))
+    .footer_items(vec![nav_item("Settings", settings())])
+    .footer(|folded| either(move || folded.get(), status_mark(), status_line()))
+```
+
+`nav_section` puts a title over a group. It returns the items, so join sections
+and single items in one list. The list can be a signal or a closure, as before.
+Where the pane is folded the title becomes a gap, and a screen reader reads the
+group by its name.
+
+Indices count items only, not titles. `footer_items` come after the others, in
+the keyboard order and in indices: above, "Settings" is page 3.
+
+`header` and `footer` are views of your own. Each is built once and is told
+whether the pane is folded, so it can show a short form. Read that inside
+`either`, `show` or a closure. When the items do not fit they scroll, and the
+header, the footer items and the footer stay. In a window too short for the
+header and footer alone, the items get no room.
+
+A badge is hidden while the pane is folded. Its tone says nothing to a screen
+reader, so let the text say it. A folded item shows its name beside it, under
+the pointer and at the keyboard highlight. `compact_width` sets how wide the
+folded pane is.
+
+With `LeftMinimal`, or `Auto` in a narrow window, the whole pane opens over the
+page, header and footer too. With `bottom_bar`, footer items are destinations
+like the others, and the bar shows no titles, header or footer. They are in the
+pane that opens from the bar's last place, which is there with more than five
+destinations. With five or fewer, a phone does not show the header or the footer
+at all.
+
+## A list and its details
+
+```rust,ignore
+let device = signal(None::<u32>);
+master_detail(
+    (move || device.get().is_some(), move |_| device.set(None)),
+    device_list(device),
+    device_page(device),
+)
+.empty(empty_state("Choose a device"))
+.list_width((move || settings.width(), move |w| settings.set_width(w)))
+```
+
+`master_detail` takes whether something is chosen, the list and the details. It
+writes `false` when the user goes back, so clear the selection there. Both views
+stay alive: the details have to follow the selection themselves.
+
+The divider is dragged, or moved with Left and Right when it has the focus.
+`list_width` keeps its place; `min_list` and `min_detail` limit it. Below
+`narrow_below`, the sum of the two by default, one side shows at a time. Back
+then returns to the list: the arrow over the details, the back button of a mouse,
+Alt+Left or the Back gesture of a phone. With nothing chosen, Back is left to
+what is outside.
+
+Pages that link to one another, with a history and addresses, take a router: see
+[routes](navigation.md).
+
 ## Tabs
 
 `tab_control` takes the index of the selected tab and a list of `tab_item`s. For
@@ -115,6 +182,24 @@ whichever hides less, never the whole of the focused control. Screen readers
 announce warnings and errors at once. A message the user needs in order to go on,
 such as why a form could not be saved, belongs in the form as well.
 
+## Info bar
+
+```rust,ignore
+info_bar("The device has not reported since yesterday.")
+    .title("Out of date")
+    .warning()
+    .action(button("Read now").on_click(read))
+
+show(move || !closed.get(), info_bar("Saved").success().on_close(move || closed.set(true)))
+```
+
+A message that stays on the page until the application takes it away. It is grey
+information by default, or `success()`, `warning()` or `danger()`, each with its
+own mark. Screen readers announce it when it appears, and only `danger()`
+interrupts them. In a narrow place the actions go under the text. `on_close` adds
+a close button and is what takes the bar away; if the keyboard closed it, the
+focus moves on to what follows.
+
 ## Badges
 
 ```rust,ignore
@@ -128,6 +213,18 @@ A badge is a short status in a pill. It takes no focus and no clicks. `tone(..)`
 takes a `BadgeTone` or a signal of one. The text should say the status by itself,
 since colour alone tells some people nothing. `count_pill` shows zero muted,
 without the pill.
+
+## Status dot
+
+```rust,ignore
+status_dot("Online").success()
+status_dot(move || link.get().name()).tone(move || link.get().tone()).pulse(busy)
+```
+
+A small dot in the colour of a tone. The name is required: it is what a screen
+reader says. Show it in text beside the dot too, or as a tooltip, for people who
+cannot tell the colours apart. `pulse` sends rings out of the dot while something
+is going on. With reduced motion it holds still.
 
 ## Empty states
 

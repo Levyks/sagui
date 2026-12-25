@@ -100,6 +100,7 @@ fn increments() {
 | [Getting started](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/getting-started.md) | ten-minute tutorial: signals, memos, effects, keyed collections, layout rules |
 | [Migration to 0.5](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/migrating-to-0.5.md) | upgrading from 0.4: compile errors by old name and silent changes |
 | [Migration to 0.4](https://github.com/Levyks/sagui/blob/main/docs/migration-0.4.md) | breaking changes, typed styles, shared actions and worker communication |
+| [Async](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/async.md) | loading, actions, streams, tokio and how to test them |
 | [Forms](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/forms.md) | validation, reset, live field projections and optional derives |
 | [Theming](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/theming.md) | presets, accent, density, system light/dark, tokens and text presets |
 | [Data controls](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/data-controls.md) | typed tables, lists, selection and virtualization |
@@ -109,6 +110,7 @@ fn increments() {
 | [Drag and drop](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/drag-and-drop.md) | reordering, drop zones and files from the system |
 | [Icons](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/icons.md) | the Lucide set and your own icons |
 | [Navigation and feedback](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/navigation-and-feedback.md) | navigation, tabs, toasts, badges, empty states, segmented and date ranges |
+| [Routes](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/navigation.md) | router, history, links, browser addresses, deep links |
 | [Checkable trees](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/tree.md) | mixed states, cascading, lazy loading and custom rows |
 | [Binary size](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/binary-size.md) | release settings, what each further page costs, what `panic = "abort"` changes |
 | [Rendering](https://github.com/Levyks/sagui/blob/main/crates/sagui/docs/rendering.md) | backend contracts, damage, supported operations and text limits |

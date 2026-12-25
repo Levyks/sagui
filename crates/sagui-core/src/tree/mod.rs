@@ -183,6 +183,28 @@ impl<'a> Cx<'a> {
             .is_some_and(|cx| cx.can_interact(id))
     }
 
+    /// In [`Event::PointerDown`] of the left button: whether the press is on a
+    /// focusable view inside this widget, such as a button or a check box. A row
+    /// that reacts to clicks leaves such a press to that view.
+    #[doc(hidden)]
+    pub fn pressed_control_inside(&self) -> bool {
+        let (Some(cx), Some(own)) = (&self.interaction, self.node) else {
+            return false;
+        };
+        let (mut at, mut control) = (cx.pressed, false);
+        while let Some(id) = at {
+            if id == own {
+                return control;
+            }
+            let Some(node) = cx.nodes.get(id) else {
+                break;
+            };
+            control |= node.flags.contains(NodeFlags::FOCUSABLE);
+            at = node.parent;
+        }
+        false
+    }
+
     /// In [`Event::PointerMove`]: the pointer is where it was, so the user did
     /// not move it. A list that opened or changed under a resting pointer must
     /// not take that for a choice.
@@ -236,17 +258,42 @@ impl<'a> Cx<'a> {
     }
 
     /// Requests the platform host to spawn a new secondary top-level window.
+    ///
+    /// A `title` given as a signal or closure, such as one that reads the
+    /// language, renames the window when it changes.
+    ///
+    /// ```
+    /// use sagui_core::geometry::Size;
+    /// use sagui_core::reactive::signal;
+    /// use sagui_core::tree::{Cx, UiTree, View};
+    ///
+    /// fn open(cx: &mut Cx<'_>, view: impl View + 'static) {
+    ///     let lines = signal(0);
+    ///     let title = move || format!("Log ({})", lines.get());
+    ///     cx.open_window(title, Size::new(600.0, 400.0), view);
+    /// }
+    /// ```
     pub fn open_window<V: View + 'static>(
         &mut self,
-        title: impl Into<String>,
+        title: impl IntoReactive<String>,
         size: Size,
         view: V,
     ) {
+        // Only one that can change goes with the view into the window's tree.
+        let (title, changing) = match title.into_reactive() {
+            ReactiveProp::Static(title) => (title, None),
+            changing => (reactive::untracked(|| changing.eval()), Some(changing)),
+        };
         self.pending_actions
             .push(PendingAction::OpenWindow(NewWindowRequest {
-                title: title.into(),
+                title,
                 size,
-                builder: Box::new(move |tree| view.build(tree)),
+                builder: Box::new(move |tree| {
+                    if let Some(title) = changing {
+                        tree.set_window_title(title);
+                    }
+                    view.build(tree)
+                }),
                 remember: None,
             }));
     }
@@ -262,7 +309,7 @@ impl<'a> Cx<'a> {
     pub fn open_window_remembered<V: View + 'static>(
         &mut self,
         name: impl Into<String>,
-        title: impl Into<String>,
+        title: impl IntoReactive<String>,
         size: Size,
         view: V,
     ) {
@@ -1178,6 +1225,8 @@ pub struct UiTree {
     covered_focus: Option<(NodeId, bool)>,
     /// Optional keyboard shortcut map + command router wired into `dispatch_event`.
     action_bindings: Vec<(NodeId, crate::command::UiAction)>,
+    /// Set by [`on_forward`](UiTree::on_forward), so that only a router links it.
+    history_keys: Option<fn(&mut UiTree, bool) -> bool>,
     input_map: crate::command::InputMap,
     command_router: crate::command::CommandRouter,
     dpi_scale: f64,
@@ -1197,6 +1246,9 @@ pub struct UiTree {
     /// scope that owns it. Secondary trees share the signal.
     system_dark: RwSignal<Option<bool>>,
     system_scope: Option<std::rc::Rc<ReactiveScope>>,
+    /// Whether this tree's window is out of sight, and the scope that owns the
+    /// signal. Each window has its own.
+    window_hidden: (ReactiveScope, RwSignal<bool>),
     localization: Option<Localization>,
     /// The same for [`host::localization`](crate::host::localization). Owned by
     /// `system_scope` and shared with secondary trees.
@@ -1217,6 +1269,7 @@ pub struct UiTree {
     clipboard: Box<dyn Clipboard>,
     dispatcher: Option<UiDispatcher>,
     today: Option<crate::host::TodaySource>,
+    window_title: Option<ReactiveProp<String>>,
     timers: Timers,
     diagnostics: crate::diagnostics::FrameDiagnostics,
 }
@@ -1253,6 +1306,30 @@ impl UiTree {
         tree.system_scope = self.system_scope.clone();
         self.finger.share(&mut tree.finger);
         tree
+    }
+
+    /// What the window showing this tree is called. A host reads it with
+    /// [`window_title`](Self::window_title) after signals change.
+    ///
+    /// ```
+    /// use sagui_core::tree::UiTree;
+    /// let mut tree = UiTree::new();
+    /// tree.set_window_title("Log");
+    /// assert_eq!(tree.window_title().as_deref(), Some("Log"));
+    /// ```
+    pub fn set_window_title(&mut self, title: impl IntoReactive<String>) {
+        self.window_title = Some(title.into_reactive());
+    }
+
+    /// The title given with [`set_window_title`](Self::set_window_title), as it
+    /// reads now. `None` if the window was not given one through its tree.
+    ///
+    /// ```
+    /// assert_eq!(sagui_core::tree::UiTree::new().window_title(), None);
+    /// ```
+    pub fn window_title(&self) -> Option<String> {
+        let title = self.window_title.as_ref()?;
+        Some(reactive::untracked(|| title.eval()))
     }
 
     /// Set by the host before the first view is built, so that
@@ -1387,6 +1464,7 @@ impl UiTree {
             focus_moves: 0,
             covered_focus: None,
             action_bindings: Vec::new(),
+            history_keys: None,
             input_map: crate::command::InputMap::new(),
             command_router: crate::command::CommandRouter::new(),
             dpi_scale: 1.0,
@@ -1397,6 +1475,11 @@ impl UiTree {
             text_scale: None,
             source_theme: Theme::sagui(),
             scopes: None,
+            window_hidden: {
+                let mut scope = ReactiveScope::new();
+                let hidden = scope.signal(false);
+                (scope, hidden)
+            },
             system_dark,
             system_scope: Some(std::rc::Rc::new(system_scope)),
             localization,
@@ -1417,6 +1500,7 @@ impl UiTree {
             clipboard: Box::new(MemoryClipboard::new()),
             dispatcher: None,
             today: None,
+            window_title: None,
             timers: Timers::default(),
             diagnostics: crate::diagnostics::FrameDiagnostics::new(),
         }
@@ -1470,6 +1554,13 @@ impl UiTree {
         self.system_dark.set_if_changed(dark);
         // At once, for a host that draws right after.
         self.follow_theme_source();
+    }
+
+    /// Tells the tree that nothing of its window can be seen, or that it can
+    /// again. Hosts call it; views read it through
+    /// [`window_hidden`](crate::host::window_hidden).
+    pub fn set_window_hidden(&mut self, hidden: bool) {
+        self.window_hidden.1.set_if_changed(hidden);
     }
 
     /// Whether a change of the system's appearance changes the theme, which is
@@ -1710,6 +1801,7 @@ impl UiTree {
             today: self.today.clone(),
             system_dark: Some(self.system_dark),
             locale: self.locale,
+            window_hidden: Some(self.window_hidden.1),
         });
         let mut scope = ReactiveScope::new();
         let node = scope.run(|| build(self));

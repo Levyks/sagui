@@ -6,12 +6,14 @@ mod clipboard;
 pub use clipboard::set_files_on;
 #[cfg(feature = "a11y")]
 mod query;
+mod replies;
 #[cfg(feature = "a11y")]
 mod select;
 mod system;
 pub use builder::TestBuilder;
 #[cfg(feature = "a11y")]
 pub use query::Locator;
+pub use replies::{Replies, Request};
 /// The role used by [`TestHarness::by_role`](TestApp::by_role) and found on every semantic node.
 #[cfg(feature = "a11y")]
 pub use sagui_core::accesskit::Role;
@@ -234,6 +236,13 @@ impl TestHarness {
         self.tree.theme()
     }
 
+    /// Stands for the window being minimised, or the page or activity going to
+    /// the background, and coming back.
+    pub fn set_window_hidden(&mut self, hidden: bool) {
+        self.tree.set_window_hidden(hidden);
+        self.pump_frame();
+    }
+
     /// What the application asked of the system, and what it will be told.
     pub fn system(&self) -> FakeSystem {
         self.system.clone()
@@ -349,6 +358,25 @@ impl TestHarness {
             modifiers: Modifiers::empty(),
         });
         self.pump_frame();
+    }
+
+    /// The title of a window from [`take_windows`](Self::take_windows), as it
+    /// reads now. `None` for the window that the test mounted itself.
+    ///
+    /// ```
+    /// use sagui_headless::TestApp;
+    /// use sagui_widgets::button;
+    /// use sagui_core::geometry::Size;
+    ///
+    /// let mut ui = TestApp::new(button("Log").on_click_with(|cx| {
+    ///     cx.open_window("Log", Size::new(300.0, 200.0), button("Clear"));
+    /// }));
+    /// ui.by_text("Log").click();
+    /// let log = ui.take_windows().remove(0);
+    /// assert_eq!(log.window_title().as_deref(), Some("Log"));
+    /// ```
+    pub fn window_title(&self) -> Option<String> {
+        self.tree.window_title()
     }
 
     pub fn take_window_commands(&mut self) -> Vec<sagui_core::tree::WindowCommand> {

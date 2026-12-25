@@ -30,6 +30,7 @@ pub(crate) struct Setup {
     pub read_only: ReactiveProp<bool>,
     pub width: Option<ReactiveProp<f64>>,
     pub presets: Vec<(TextSource, (SimpleDate, SimpleDate))>,
+    pub style: crate::textbox::InputRestyle,
 }
 
 impl Default for Setup {
@@ -41,6 +42,7 @@ impl Default for Setup {
             read_only: false.into_reactive(),
             width: None,
             presets: Vec::new(),
+            style: None,
         }
     }
 }
@@ -49,6 +51,7 @@ impl Default for Setup {
 macro_rules! date_methods {
     () => {
         limit_methods!(setup.limits);
+        crate::textbox::input_style_method!(setup.style);
 
         /// Shown while the field is empty.
         pub fn placeholder(mut self, text: impl crate::label::IntoTextSource) -> Self {
@@ -234,6 +237,7 @@ impl FieldSpec {
         editor.invalid = Some(invalid);
         editor.read_only = self.range;
         editor.plain = true;
+        editor.restyle = setup.style;
         let separator = tree.localization().formats().date_separator;
         editor.buf.rules.accept = Some(Rc::new(move |c: char| {
             c.is_ascii_digit() || matches!(c, '/' | '-' | '.' | ' ') || c == separator

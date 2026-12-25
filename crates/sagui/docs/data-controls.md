@@ -113,6 +113,29 @@ fn orders(rows: Signal<Vec<Order>>, open: Signal<Option<u64>>) -> impl View {
 
 **Keys.** Arrows, Home, End and Page Up and Down move; Shift extends and Ctrl moves without selecting. Space toggles, Ctrl+A selects all, Escape clears a multiple selection, Ctrl+C copies. Left and Right scroll, or open and close a detail or group. Up from the first row reaches the header: Enter sorts, Shift+Left and Right resize, Ctrl+Left and Right reorder, the menu key opens the column menu.
 
+**Rows that open something.** `.on_activate` runs on a double click or Enter. Add `.activate_on_click()` to run it on one click or tap, with a hand cursor over the rows. The click also selects the row. A press on a button, link, check box or field inside a row does only that. A drag, a Ctrl or Shift click, the check and chevron columns and disabled rows do not activate, and a double click activates once.
+
+**On a page.** `.max_rows(n)` makes the table as tall as its rows, up to `n` of them, and then it scrolls. The header, footer and sideways scroll bar are on top of that, a group header counts as a row, and an empty table is tall enough for what it says. `.frameless()` removes the border, background and corners, for a table inside a card. A wheel turn over a table that cannot scroll that way moves the page around it.
+
+**Looks of one table.** `.header_style(TextStyle { .. })` sets the text of the column titles and `.cell_padding(px)` the space left and right inside cells, without a theme change. `.row_tone(|item| ..)` tints single rows with a `BadgeTone`; selection and hover stay visible. Say the same in a cell too, since colour is not enough on its own.
+
+```rust
+use sagui::prelude::*;
+
+fn consumers(rows: Signal<Vec<(u32, u32)>>, open: Signal<Option<u32>>) -> impl View {
+    table(rows, |c| c.0)
+        .columns([
+            Column::number("Consumer", |c: &(u32, u32)| c.0),
+            Column::number("Used", |c: &(u32, u32)| c.1),
+        ])
+        .on_activate(move |id| open.set(Some(id)))
+        .activate_on_click()
+        .row_tone(|c| (c.1 >= 100).then_some(BadgeTone::Warning))
+        .max_rows(8)
+        .frameless()
+}
+```
+
 Coming from 0.4: `.column_text`, `.column`, `.column_view`, `.cell_view`, `.column_width` and `.sort_by` on the table are now `Column` values passed to `.columns`.
 
 ## Select
@@ -378,6 +401,52 @@ fn photos(names: Signal<Vec<(u64, String)>>) -> impl View {
 ```
 
 A view that scrolls out of sight is dropped, and its state goes with it: focus, a half typed draft, an open section. Keep what must last in your model, by key. Without `.key`, views are told apart by position, so set it when items are inserted or removed. `.item_size` fixes the length of every item, which is cheaper than measuring, and `.horizontal()` lays them side by side.
+
+## Live data
+
+For rows that keep arriving, such as a log or a message stream. `list`, `table` and `virtual_list` work the same way.
+
+**What is on screen stays.** Rows inserted above, or removed from the front, do not move what is being read. If the first row in sight is removed, the next one that is left stays where it was. A view at the very top stays at the top, so a feed with the newest rows first shows what came in. This needs keys: a `virtual_list` of a `Vec` signal or a count without `.key` tells rows apart by position and cannot hold them.
+
+**Following the end.** `.follow_end(true)` starts at the end and stays there while rows arrive. Scrolling up, by wheel, finger, keyboard or scroll bar, stops it. Coming back to the end, or `scroll_to_bottom()`, starts it again. It also starts again when everything fits in the view.
+
+**What is new.** A `ScrollHandle` tells whether the view is at its end with `at_end()`, and with `unseen()` how many rows arrived below what the user has seen.
+
+```rust
+use sagui::prelude::*;
+
+fn log(lines: RwSignal<Vec<(u64, String)>>) -> impl View {
+    let at = scroll_handle();
+    col![
+        list(lines, |line| line.0)
+            .label(|line| &line.1)
+            .follow_end(true)
+            .scroll_handle(at)
+            .flex(1),
+        button(move || format!("{} new messages", at.unseen()))
+            .on_click(move || at.scroll_to_bottom())
+            .visible(move || at.unseen() > 0),
+    ]
+}
+```
+
+To keep the last 10,000 lines, push and drain in the same update:
+
+```rust
+use sagui::prelude::*;
+
+fn add(lines: RwSignal<Vec<(u64, String)>>, more: Vec<(u64, String)>) {
+    lines.update(|lines| {
+        lines.extend(more);
+        let extra = lines.len().saturating_sub(10_000);
+        lines.drain(..extra);
+    });
+}
+```
+
+`unseen()` counts in the order of the source, so it means little in a sorted or grouped table.
+
+**A short list on a page.** `.max_rows(n)` makes a list as tall as its rows, up to `n` of them, and `.frameless()` removes its border, background and corners, as on a table. A group header counts as a row.
 
 ## Text, empty lists and cell helpers
 
