@@ -17,6 +17,7 @@ mod keyboard;
 mod layout;
 mod menu;
 mod model;
+mod narrow;
 mod opening;
 mod picks;
 mod reorder;
@@ -537,6 +538,7 @@ struct Parts {
     state: Option<TableState>,
     has_footer: bool,
     editing: Option<fn() -> Box<dyn Plugin>>,
+    hiding: Option<fn() -> Box<dyn Plugin>>,
     copy: Option<fn(bool) -> Box<dyn Plugin>>,
     copy_headers: bool,
     menu: Option<fn() -> Box<dyn Plugin>>,
@@ -598,6 +600,7 @@ fn assemble(
         state,
         saved: Default::default(),
         shown: Vec::new(),
+        narrow: Vec::new(),
         columns: Default::default(),
         auto: vec![None; columns],
         fit: None,
@@ -655,6 +658,9 @@ fn assemble(
 
     let waker = signal(0);
     let mut plugins: Vec<Box<dyn Plugin>> = Vec::new();
+    if let Some(hiding) = parts.hiding {
+        plugins.push(hiding());
+    }
     plugins.extend(parts.search);
     if let Some(editing) = parts.editing {
         plugins.push(editing());
@@ -710,8 +716,10 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
             let mut specs = Vec::with_capacity(self.columns.len());
             let mut data: Vec<Data<T>> = Vec::with_capacity(self.columns.len());
             let mut editing = None;
+            let mut hiding = None;
             for column in self.columns {
                 editing = editing.or(column.editing);
+                hiding = hiding.or(column.hiding);
                 specs.push(column.spec);
                 data.push(column.data);
             }
@@ -757,6 +765,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for Table<T, K> {
                 state: self.state,
                 has_footer,
                 editing,
+                hiding,
                 copy: self.copy,
                 copy_headers: self.copy_headers,
                 menu: menu_plugin,

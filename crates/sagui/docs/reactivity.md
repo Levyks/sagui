@@ -75,6 +75,16 @@ fn products(names: Signal<Vec<String>>) -> impl View {
 }
 ```
 
+## Something every so often
+
+```rust,ignore
+interval(Duration::from_secs(2), move || tick.update(|n| *n += 1));
+```
+
+`interval` runs on the UI thread and stops with the view or scope that made it.
+It does not run while the window is hidden, and a late run does not catch up on
+the periods it missed. Headless tests move it with `advance_time`.
+
 ## Worker threads
 
 Signals, writes, memos and effects are local to their UI thread. Only send transferable data to a worker. Obtain a `UiDispatcher` through `App::on_dispatcher_ready` and create the receiving channel on that UI thread inside a mount or `ReactiveScope::run`.

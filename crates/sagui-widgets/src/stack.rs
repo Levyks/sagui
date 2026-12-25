@@ -282,6 +282,21 @@ impl Widget for StackPanelWidget {
             }
         }
 
+        // In a table cell the row has to keep to the width of the cell.
+        if !vertical
+            && main_axis > available
+            && let Some(squeeze) = cx.squeeze()
+        {
+            let before: f64 = self.child_sizes.iter().map(|s| s.width).sum();
+            let room = available - (main_axis - before);
+            squeeze(cx, children, &mut self.child_sizes, room, child_constraints);
+            main_axis += self.child_sizes.iter().map(|s| s.width).sum::<f64>() - before;
+            cross_axis = self
+                .child_sizes
+                .iter()
+                .fold(0.0, |tallest, s| tallest.max(s.height));
+        }
+
         // Freeze children that hit a limit and redistribute the remaining
         // space among the rest. If minima cannot fit, report real overflow.
         let mut weight = flex.iter().map(|f| f.1).sum::<f64>();

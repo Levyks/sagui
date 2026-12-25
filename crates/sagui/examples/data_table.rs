@@ -117,6 +117,7 @@ fn build() -> impl View {
                     Column::text("Status", |row: &Package| row.status).width(80),
                 ])
                 .selected(selected)
+                .accessible_label("Crates")
                 .row_menu(move |row: &Package| {
                     let id = row.id;
                     vec![MenuItem::action("Remove", move |_| {

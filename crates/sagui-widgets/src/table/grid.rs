@@ -211,6 +211,9 @@ pub(crate) struct Core {
     pub saved: Saved,
     /// Visible columns in screen order.
     pub shown: Vec<usize>,
+    /// Columns that the width of the table leaves out, see
+    /// [`Column::hide_below`](crate::Column::hide_below).
+    pub narrow: Vec<usize>,
     pub columns: Columns,
     /// Measured widths of auto columns.
     pub auto: Vec<Option<f64>>,
@@ -501,7 +504,7 @@ impl Core {
             }
         }
         let hidden = self.saved.hidden.as_deref().unwrap_or_default();
-        order.retain(|&c| !hidden.contains(&self.ids[c]));
+        order.retain(|&c| !hidden.contains(&self.ids[c]) && !self.narrow.contains(&c));
         let zone = |c: &usize| match self.specs[*c].pin {
             Some(Side::Left) => 0,
             Some(Side::Right) => 2,
@@ -626,6 +629,8 @@ pub(crate) trait Plugin {
     fn begin(&mut self, _table: &mut Inner, _cx: &mut Cx<'_>, _row: usize, _column: usize) -> bool {
         false
     }
+    /// Runs before the table is laid out `width` wide.
+    fn fit(&mut self, _table: &mut Inner, _width: f64) {}
     fn arrange(&mut self, _table: &mut Inner, _cx: &mut TreeLayoutCx<'_>) {}
     fn paint(&self, _table: &Inner, _cx: &mut PaintCx<'_>) {}
     #[cfg(feature = "a11y")]
@@ -1121,7 +1126,10 @@ impl Inner {
                         let zone = self.core.zone(column);
                         let clip =
                             Rect::new(x0.max(zone.0), y0, x1.min(zone.1), shown.y1).intersect(body);
-                        place(cx, cell.node, spec, &look, x0, x1, y0, shown.y1);
+                        let height = place(cx, cell.node, spec, &look, x0, x1, y0, shown.y1);
+                        if spec.wrap {
+                            wrapped = wrapped.max(height.ceil() + 2.);
+                        }
                         self.children.push((cell.node, positive(clip)));
                         self.mounted.insert((token, column), cell);
                     } else if let Some(text) = self.model.cell(row, column) {
@@ -1483,7 +1491,7 @@ fn place(
     x1: f64,
     y0: f64,
     y1: f64,
-) {
+) -> f64 {
     use sagui_core::style::Alignment;
     let left = x0 + look.pad;
     let area = Rect::new(
@@ -1492,7 +1500,16 @@ fn place(
         (x1 - look.pad).max(left),
         (y1 - 1.).max(y0 + 1.),
     );
-    let size = cx.measure_child(node, BoxConstraints::loose(area.size()));
+    let mut room = area.size();
+    if spec.wrap {
+        // As tall as it likes: the row grows to it.
+        room.height = f64::INFINITY;
+    }
+    let limits = BoxConstraints::loose(room);
+    let size = match spec.squeeze {
+        Some(squeeze) => cx.measure_squeezed(node, limits, squeeze),
+        None => cx.measure_child(node, limits),
+    };
     let y = (y0 + y1 - size.height) * 0.5;
     // A field fills its cell. Anything else is as wide as its content, so that
     // a badge stays a pill and a button lines up with the text of other cells.
@@ -1508,6 +1525,7 @@ fn place(
         Alignment::End => (area.x1 - size.width, size.width),
     };
     cx.arrange_child(node, Rect::new(x, y, x + width, y + size.height));
+    size.height
 }
 
 impl TableWidget {
@@ -1710,6 +1728,9 @@ impl Widget for TableWidget {
     }
 
     fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, _: &[NodeId], bounds: Rect) {
+        for plugin in &mut self.plugins {
+            plugin.fit(&mut self.inner, bounds.width());
+        }
         self.inner.arrange(cx, bounds);
         for plugin in &mut self.plugins {
             plugin.arrange(&mut self.inner, cx);

@@ -92,7 +92,7 @@ impl Configure {
 
     fn menu(&self, table: &Inner) -> Vec<MenuItem> {
         (0..table.core.specs.len())
-            .filter(|&c| Self::movable(table, c))
+            .filter(|&c| Self::movable(table, c) && !table.core.narrow.contains(&c))
             .map(|c| MenuItem::checkable(table.core.titles[c].clone(), self.checks[c].0))
             .collect()
     }
@@ -115,7 +115,11 @@ impl Plugin for Configure {
         let state = table.core.state;
         let hidden = state.hidden();
         let visible = (0..table.core.specs.len())
-            .filter(|&c| Self::movable(table, c) && !hidden.contains(&table.core.ids[c]))
+            .filter(|&c| {
+                Self::movable(table, c)
+                    && !hidden.contains(&table.core.ids[c])
+                    && !table.core.narrow.contains(&c)
+            })
             .count();
         for (column, (check, applied)) in self.checks.iter_mut().enumerate() {
             let id = &table.core.ids[column];

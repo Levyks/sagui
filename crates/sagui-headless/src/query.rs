@@ -203,6 +203,18 @@ impl TestHarness {
                     self.dump()
                 );
             }
+            // A list in a dropdown takes no focus: its field names it.
+            if matches!(
+                n.node.role(),
+                Role::Grid | Role::Table | Role::Tree | Role::ListBox | Role::List
+            ) && n.node.supports_action(Action::Focus)
+            {
+                assert!(
+                    !n.name().trim().is_empty(),
+                    "unnamed table, list or tree\n{}",
+                    self.dump()
+                );
+            }
         }
         if let Some(id) = self.focused() {
             assert!(

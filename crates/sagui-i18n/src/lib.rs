@@ -39,7 +39,7 @@
 mod argument;
 mod plural;
 
-pub use argument::{Argument, Count, Value};
+pub use argument::{Argument, Count, Grouped, Value, grouped};
 /// Reads the language files, relative to the package, and declares `translations()`.
 ///
 /// ```
@@ -217,15 +217,20 @@ impl Entry {
                 let formats = locale.formats();
                 self.render(
                     closest(&[&formats.language_tag], self.tags).unwrap_or(0),
-                    formats.decimal_separator,
+                    (formats.decimal_separator, formats.group_separator()),
                     values,
                 )
             }
-            None => self.render(0, '.', values),
+            None => self.render(0, ('.', ','), values),
         }
     }
 
-    fn render(&self, language: usize, decimal: char, values: &[(&'static str, Read)]) -> String {
+    fn render(
+        &self,
+        language: usize,
+        marks: (char, char),
+        values: &[(&'static str, Read)],
+    ) -> String {
         let values: Vec<_> = values.iter().map(|(name, read)| (*name, read())).collect();
         let language = match self.texts[language] {
             Message::Missing => 0,
@@ -247,12 +252,12 @@ impl Entry {
                 }
             }
         };
-        fill(template, decimal, &values)
+        fill(template, marks, &values)
     }
 }
 
 /// Replaces each `{name}`. The macro has checked the braces.
-fn fill(template: &str, decimal: char, values: &[(&str, Value)]) -> String {
+fn fill(template: &str, (decimal, group): (char, char), values: &[(&str, Value)]) -> String {
     let mut out = String::with_capacity(template.len() + 16);
     let mut rest = template;
     while let Some(at) = rest.find(['{', '}']) {
@@ -265,7 +270,7 @@ fn fill(template: &str, decimal: char, values: &[(&str, Value)]) -> String {
         }
         let end = after.find('}').unwrap_or(after.len());
         if let Some((_, value)) = values.iter().find(|(name, _)| *name == &after[..end]) {
-            value.write(decimal, &mut out);
+            value.write(decimal, group, &mut out);
         }
         rest = after.get(end + 1..).unwrap_or("");
     }
@@ -280,6 +285,6 @@ mod tests {
     #[test]
     fn braces_and_values() {
         let values = [("a", Value::Float(1.5)), ("b", Value::Text("{a}".into()))];
-        assert_eq!(fill("{{x}} {a} {b}!", ',', &values), "{x} 1,5 {a}!");
+        assert_eq!(fill("{{x}} {a} {b}!", (',', '.'), &values), "{x} 1,5 {a}!");
     }
 }

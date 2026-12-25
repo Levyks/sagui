@@ -39,6 +39,7 @@ fn permission_flow() {
             .selected(selected)
             .checked(checks)
             .on_check(move |_, _| clicks.update(|n| *n += 1))
+            .accessible_label("Permissions")
     });
     ui.tree_item("Zeus NG").expand();
     ui.tree_item("Configuration").check();
@@ -764,6 +765,7 @@ fn loaded_children_show_loading_failure_retry_and_empty_rows() {
         )
         .label(|n| &n.1)
         .expanded(expanded)
+        .accessible_label("Folders")
         .load_children(|n| n.2, move |_, reply| out.borrow_mut().push(reply))
     });
     ui.tree_item("First").expand();

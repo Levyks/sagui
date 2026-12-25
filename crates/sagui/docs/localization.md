@@ -97,6 +97,8 @@ Each catalog includes formatting rules and messages.
   vs `31/12/2026` in Brazilian Portuguese vs `2026-12-31` in ISO-style locales
 - **Decimal separator**: `1.25` vs `1,25` — used by `number_input` and number
   formatting (`format_decimal`)
+- **Grouping**: `formats().integer(1234567)` and `formats().number(1234.5, 2)`
+  write thousands apart in groups of three, with the separators of the language
 - **Month and weekday names**, full and abbreviated, including the calendar's
   first-day-of-week column mapping (`month_name`, `weekday_label`,
   `format_month_year`, `format_date`)

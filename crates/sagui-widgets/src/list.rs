@@ -9,6 +9,7 @@ use crate::list_fold;
 use crate::list_reorder::{self, PaneReorder};
 use crate::{
     CheckState,
+    click_open::ClickOpen,
     engine::{
         Engine, IntoSource, Keyed, Move, Row, SelectedKeys, Selection, Selector, Status, TypeAhead,
         step,
@@ -29,7 +30,9 @@ use sagui_core::{
     reactive::{self, Bind, Binding, Effect, IntoReactive, ReactiveProp, RwSignal, signal},
     render::PaintCx,
     style::{FontSpec, Theme},
-    tree::{AnyView, ChildClip, Cx, NodeFlags, TreeLayoutCx, UiTree, View, ViewExt, Widget},
+    tree::{
+        AnyView, ChildClip, CursorType, Cx, NodeFlags, TreeLayoutCx, UiTree, View, ViewExt, Widget,
+    },
 };
 use std::{cell::Cell, hash::Hash, ops::Range, rc::Rc};
 
@@ -125,6 +128,10 @@ pub(crate) trait ListModel: RowViews {
     fn near(&mut self, _rows: Range<usize>) {}
     fn retry(&self) -> Retry;
     /// Collapsible groups, handed to the pane once.
+    /// What `.activate_on_click()` installs.
+    fn take_open(&mut self) -> Option<Box<dyn PaneOpen>> {
+        None
+    }
     fn take_fold(&mut self) -> Option<Box<dyn PaneFold>> {
         None
     }
@@ -308,6 +315,55 @@ pub(crate) trait PaneFold {
     fn action(&mut self, pane: &mut ListPane, cx: &mut Cx<'_>, key: &str) -> bool;
 }
 
+/// A click that activates a row, installed by `.activate_on_click()`.
+pub(crate) trait PaneOpen {
+    fn event(&mut self, pane: &mut ListPane, cx: &mut Cx<'_>, event: &Event)
+    -> Option<Propagation>;
+    fn cursor(&self) -> Option<CursorType>;
+}
+
+impl PaneOpen for ClickOpen {
+    fn event(
+        &mut self,
+        pane: &mut ListPane,
+        cx: &mut Cx<'_>,
+        event: &Event,
+    ) -> Option<Propagation> {
+        // A button or the like in a row has the press to itself.
+        if let Event::PointerDown {
+            pos,
+            button: MouseButton::Left,
+            ..
+        } = *event
+            && pane.rows.item_at(pos).is_some()
+            && cx.pressed_control_inside()
+        {
+            self.forget();
+            return Some(Propagation::Stop);
+        }
+        let target = |pos: Point| {
+            let row = pane.rows.item_at(pos)?;
+            // The check box only ticks.
+            let ticked = pane.ticks() && pos.x < pane.rows.item_rect(row).x0 + pane.rows.lead * 1.5;
+            (!ticked && pane.model.enabled(row)).then(|| (row, pane.model.id(row)))
+        };
+        if let Some(row) = ClickOpen::event(self, event, target) {
+            cx.request_layout();
+            pane.model.activate(row);
+        }
+        None
+    }
+
+    fn cursor(&self) -> Option<CursorType> {
+        self.over.then_some(CursorType::Pointer)
+    }
+}
+
+/// Only `.activate_on_click()` links this.
+fn click_open() -> Box<dyn PaneOpen> {
+    Box::<ClickOpen>::default()
+}
+
 /// The non-generic list widget.
 pub(crate) struct ListPane {
     clicks: crate::clicks::Clicks,
@@ -339,6 +395,7 @@ pub(crate) struct ListPane {
     opened: bool,
     /// Set for collapsible groups.
     fold: Option<Box<dyn PaneFold>>,
+    open: Option<Box<dyn PaneOpen>>,
 }
 
 impl ListPane {
@@ -356,6 +413,7 @@ impl ListPane {
             resized,
             fold: model.take_fold(),
             reorder: model.take_reorder(),
+            open: model.take_open(),
             model,
             rows: VirtualRows::new(false, handle),
             style,
@@ -905,6 +963,10 @@ impl Widget for ListPane {
         }
     }
 
+    fn cursor(&self) -> Option<CursorType> {
+        self.open.as_ref().and_then(|open| open.cursor())
+    }
+
     fn has_pending_change(&self) -> bool {
         self.reorder.as_ref().is_some_and(|r| r.unsettled())
     }
@@ -1160,6 +1222,13 @@ impl Widget for ListPane {
             self.hover = None;
             return taken;
         }
+        if let Some(mut open) = self.open.take() {
+            let taken = open.event(self, cx, event);
+            self.open = Some(open);
+            if let Some(taken) = taken {
+                return taken;
+            }
+        }
         if let Some(reorder) = &mut self.reorder {
             if matches!(event, Event::PendingChange) {
                 reorder.settle(&mut *self.model, &mut self.rows, cx);
@@ -1243,7 +1312,8 @@ impl Widget for ListPane {
                         || self.ticks();
                     self.model
                         .choose(row, toggle, modifiers.contains(Modifiers::SHIFT));
-                    if picker || click_count == 2 {
+                    // With `.activate_on_click()` the release does it.
+                    if picker || click_count == 2 && self.open.is_none() {
                         self.activate(cx, row);
                     }
                 }
@@ -1454,6 +1524,7 @@ pub(crate) struct ListData<K: 'static> {
     pub(crate) fold: Option<Box<dyn PaneFold>>,
     /// The items the view is held by, and those new rows are counted from.
     held: [Vec<Option<K>>; 2],
+    open: Option<Box<dyn PaneOpen>>,
 }
 
 impl<K: Clone + Eq + Hash + 'static> ListData<K> {
@@ -1490,6 +1561,7 @@ impl<K: Clone + Eq + Hash + 'static> ListData<K> {
             mark: None,
             reorder: None,
             fold: None,
+            open: None,
             held: Default::default(),
         }
     }
@@ -1583,6 +1655,10 @@ impl<K: Clone + Eq + Hash + 'static> RowViews for ListData<K> {
 }
 
 impl<K: Clone + Eq + Hash + 'static> ListModel for ListData<K> {
+    fn take_open(&mut self) -> Option<Box<dyn PaneOpen>> {
+        self.open.take()
+    }
+
     fn sync(&mut self) -> Synced {
         let mut synced = Synced::default();
         let revision = self.engine.revision();
@@ -1788,6 +1864,7 @@ pub struct List<T: 'static, K: 'static> {
     status: StatusViews,
     handle: Option<ScrollHandle>,
     reorder: Option<list_reorder::Make<K>>,
+    open: Option<fn() -> Box<dyn PaneOpen>>,
     reorder_any_view: bool,
     follow_end: bool,
     max_rows: Option<usize>,
@@ -1846,6 +1923,7 @@ pub fn list<T: 'static, K: Clone + Eq + Hash + 'static>(
         reorder: None,
         reorder_any_view: false,
         follow_end: false,
+        open: None,
         max_rows: None,
         frameless: false,
     }
@@ -2006,6 +2084,25 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> List<T, K> {
     /// Enter or a double click on a row.
     pub fn on_activate(mut self, f: impl Fn(&K) + 'static) -> Self {
         self.on_activate = Some(Rc::new(f));
+        self
+    }
+
+    /// One click activates a row, which [`on_activate`](Self::on_activate) is
+    /// told, as on a table: for a list that leads elsewhere. The pointer is a
+    /// hand over the rows. A click with Ctrl or Shift only selects, a drag does
+    /// nothing, and a button in a row keeps its press.
+    ///
+    /// ```
+    /// use sagui_core::reactive::signal;
+    /// use sagui_widgets::list;
+    /// let pages = signal(vec!["Ada".to_owned()]);
+    /// let view = list(pages, |name| name.clone())
+    ///     .label(|name| name)
+    ///     .on_activate(|name| println!("open {name}"))
+    ///     .activate_on_click();
+    /// ```
+    pub fn activate_on_click(mut self) -> Self {
+        self.open = Some(click_open);
         self
     }
 
@@ -2174,6 +2271,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> View for List<T, K> {
                 heights(&engine, &mut data, None);
             }
             data.on_activate = self.on_activate;
+            data.open = self.open.map(|make| make());
             if let Some(menu) = self.menu {
                 menu(&engine, &mut data, None);
             }
