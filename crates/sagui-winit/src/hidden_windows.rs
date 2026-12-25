@@ -554,12 +554,17 @@ fn hidden_native_window_lifecycle() {
     services.app.hidden = true;
     event_loop.run_app_on_demand(&mut services).unwrap();
 
+    modal::cases(&mut event_loop);
+
     #[cfg(has_gdi)]
     recovery::cases(&mut event_loop);
 }
 
 #[cfg(has_gdi)]
 mod recovery;
+
+#[path = "hidden_windows/modal.rs"]
+mod modal;
 
 struct ServicesCase {
     app: WinitAppHandler,
