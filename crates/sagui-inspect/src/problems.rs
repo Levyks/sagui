@@ -8,7 +8,7 @@ use sagui_core::geometry::{Point, Rect};
 use sagui_core::id::NodeId;
 use sagui_core::style::Theme;
 use sagui_core::tree::{NodeFlags, SemanticNode, TextRun, UiTree};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A picture of the window, to compare colours in.
 pub struct Pixels {
@@ -45,8 +45,40 @@ impl Pixels {
 
 struct Look<'a> {
     tree: &'a UiTree,
-    nodes: Vec<SemanticNode>,
+    nodes: &'a [SemanticNode],
+    /// Places in `nodes` by widget.
+    by_owner: HashMap<NodeId, Vec<usize>>,
+    /// Buttons that are busy.
+    busy: HashSet<NodeId>,
     whole: Rect,
+}
+
+/// Problems in one answer.
+const MOST: usize = 300;
+
+impl<'a> Look<'a> {
+    fn new(tree: &'a UiTree, nodes: &'a [SemanticNode]) -> Self {
+        let mut by_owner: HashMap<NodeId, Vec<usize>> = HashMap::new();
+        for (i, n) in nodes.iter().enumerate() {
+            by_owner.entry(n.owner).or_default().push(i);
+        }
+        Self {
+            tree,
+            nodes,
+            by_owner,
+            busy: nodes
+                .iter()
+                .filter(|n| n.node.role() == Role::Button && n.node.is_busy())
+                .map(|n| n.owner)
+                .collect(),
+            whole: Rect::from_origin_size(Point::ORIGIN, tree.viewport()),
+        }
+    }
+
+    fn of(&self, id: NodeId) -> impl Iterator<Item = &SemanticNode> {
+        let places = self.by_owner.get(&id).map_or(&[][..], Vec::as_slice);
+        places.iter().map(|i| &self.nodes[*i])
+    }
 }
 
 impl Look<'_> {
@@ -102,19 +134,12 @@ impl Look<'_> {
     }
 
     fn role(&self, id: NodeId) -> Option<Role> {
-        self.nodes
-            .iter()
-            .find(|n| n.owner == id && n.key.is_none())
-            .map(|n| n.node.role())
+        self.of(id).find(|n| n.key.is_none()).map(|n| n.node.role())
     }
 
     /// Disabled, or a button that is busy: nobody has to read it now.
     fn off(&self, id: NodeId) -> bool {
-        if self.nodes.iter().any(|n| {
-            n.node.role() == Role::Button
-                && n.node.is_busy()
-                && (n.owner == id || self.tree.is_descendant_of(id, n.owner))
-        }) {
+        if self.busy.contains(&id) || self.above(id).any(|(up, _)| self.busy.contains(&up)) {
             return true;
         }
         self.tree
@@ -191,11 +216,9 @@ impl Look<'_> {
             || run.color.a < 255
             || self.off(run.owner)
             // A row or item that its widget draws itself.
-            || self.nodes.iter().any(|n| {
-                n.owner == run.owner
-                    && n.node.is_disabled()
-                    && n.bounds.contains(run.bounds.center())
-            })
+            || self
+                .of(run.owner)
+                .any(|n| n.node.is_disabled() && n.bounds.contains(run.bounds.center()))
         {
             return None;
         }
@@ -314,15 +337,43 @@ impl Look<'_> {
 
 /// All problems on show, the worst kinds first. Colours are only looked at with a picture.
 pub fn all(tree: &UiTree, pixels: Option<&Pixels>) -> Vec<Problem> {
-    let look = Look {
+    find(tree, &tree.semantics(), pixels, |_| true, |_| true)
+}
+
+/// The problems of one widget, without its colours.
+pub fn of(tree: &UiTree, nodes: &[SemanticNode], id: NodeId, key: Option<&str>) -> Vec<Problem> {
+    find(
         tree,
-        nodes: tree.semantics(),
-        whole: Rect::from_origin_size(Point::ORIGIN, tree.viewport()),
-    };
-    let runs = tree.text_runs();
+        nodes,
+        None,
+        |owner| owner == id && key.is_none(),
+        |n| n.owner == id && n.key.as_deref() == key,
+    )
+}
+
+fn find(
+    tree: &UiTree,
+    nodes: &[SemanticNode],
+    pixels: Option<&Pixels>,
+    widget: impl Fn(NodeId) -> bool,
+    control: impl Fn(&SemanticNode) -> bool,
+) -> Vec<Problem> {
+    let look = Look::new(tree, nodes);
+    let mut runs = tree.text_runs();
+    runs.retain(|run| widget(run.owner));
     let mut out: Vec<Problem> = runs.iter().filter_map(|run| look.text(run)).collect();
-    out.extend(look.nodes.iter().filter_map(|n| look.control(n)));
-    for &(parent, child) in tree.overflowing() {
+    out.extend(
+        nodes
+            .iter()
+            .filter(|n| control(n))
+            .filter_map(|n| look.control(n)),
+    );
+    for &(parent, child) in tree
+        .overflowing()
+        .iter()
+        .filter(|(_, child)| widget(*child))
+        .take(MOST)
+    {
         let (Some(p), Some(c)) = (tree.bounds(parent), tree.bounds(child)) else {
             continue;
         };
@@ -335,28 +386,24 @@ pub fn all(tree: &UiTree, pixels: Option<&Pixels>) -> Vec<Problem> {
         if y > 0.5 {
             ways.push(format!("{y:.0} px down"));
         }
-        out.push(
-            look.problem(
-                "overflow",
-                child,
-                crate::engine::outline(tree, Some(child), true)
-                    .first()
-                    .map_or(String::new(), |i| i.line()),
-                c,
-                format!(
-                    "sticks out of {} by {}",
-                    id_text(parent),
-                    ways.join(" and ")
-                ),
-                "Put it in scroll(..), wrap it with wrap_panel((..)), or give a sibling .flex(1).",
+        out.push(look.problem(
+            "overflow",
+            child,
+            crate::engine::line_of(tree, nodes, child),
+            c,
+            format!(
+                "sticks out of {} by {}",
+                id_text(parent),
+                ways.join(" and ")
             ),
-        );
+            "Put it in scroll(..), wrap it with wrap_panel((..)), or give a sibling .flex(1).",
+        ));
     }
     if let Some(pixels) = pixels {
         out.extend(runs.iter().filter_map(|run| look.contrast(run, pixels)));
     }
     // A control out of reach takes its texts along.
-    let lost: Vec<String> = out
+    let lost: HashSet<String> = out
         .iter()
         .filter(|p| p.kind == "unreachable")
         .map(|p| p.target.split('/').next().unwrap_or("").to_owned())
@@ -365,7 +412,8 @@ pub fn all(tree: &UiTree, pixels: Option<&Pixels>) -> Vec<Problem> {
         p.kind != "cut_off" || !p.what.ends_with("completely") || !lost.contains(&p.target)
     });
     // The same text can be painted twice, and a widget can overflow with its text.
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     out.retain(|p| seen.insert((p.kind.clone(), p.target.clone(), p.widget.clone())));
+    out.truncate(MOST);
     out
 }

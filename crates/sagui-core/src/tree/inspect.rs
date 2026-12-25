@@ -136,6 +136,19 @@ impl UiTree {
         }
     }
 
+    /// Has one widget scroll what is inside it, until `target` shows.
+    pub fn scroll_inside(&mut self, id: NodeId, target: Rect) {
+        let scrolled = self.nodes.get_mut(id).is_some_and(|n| {
+            let bounds = n.bounds;
+            n.widget
+                .as_mut()
+                .is_some_and(|w| w.scroll_to_rect(bounds, target))
+        });
+        if scrolled {
+            self.invalidate_all_layout();
+        }
+    }
+
     /// Parents and children of the last layout where the child sticks out.
     pub fn overflowing(&self) -> &[(NodeId, NodeId)] {
         &self.overflow

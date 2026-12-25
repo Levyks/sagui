@@ -38,6 +38,7 @@ impl Host {
             scale,
             dark: self.tree.theme().dark,
             focused: true,
+            maximized: false,
             renderer: self.tree.backend_name().unwrap_or("").to_owned(),
         };
         let picture = move |tree: &mut UiTree, marks: &[RenderCommand]| {
@@ -73,6 +74,7 @@ impl Host {
             ))
         };
         let after = inspector.connector.answer(&mut [Window {
+            key: 0,
             info,
             tree: &mut self.tree,
             picture: Box::new(picture),

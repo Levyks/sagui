@@ -772,7 +772,10 @@ impl WinitAppHandler {
         let phase_start = Instant::now();
         self.tree.paint(&mut self.render_list);
         #[cfg(all(feature = "inspect", debug_assertions))]
-        Self::inspector_marks(&mut self.inspector, 0, &self.tree, &mut self.render_list);
+        if let Some(window) = &self.window {
+            let key = window.id().into();
+            Self::inspector_marks(&mut self.inspector, key, &self.tree, &mut self.render_list);
+        }
         if let Some(window) = &self.window {
             update_ime_area(window, &self.tree, &mut self.ime_area);
         }
@@ -2009,6 +2012,12 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     };
                     let dragging = self.tree.is_dragging();
                     self.tree.dispatch_event(&ev);
+                    #[cfg(all(
+                        feature = "inspect",
+                        debug_assertions,
+                        not(target_arch = "wasm32")
+                    ))]
+                    self.inspector_opens(&event, self.tree.event_used());
                     #[cfg(target_arch = "wasm32")]
                     if let Some(page) = &self.page_share {
                         page.used(self.tree.event_used());

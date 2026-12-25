@@ -9,6 +9,7 @@ use sagui_core::geometry::{Point, Rect};
 use sagui_core::id::NodeId;
 use sagui_core::render::{RenderCommand, RenderList};
 use sagui_core::tree::UiTree;
+use std::cell::RefCell;
 use std::sync::mpsc::Receiver;
 
 /// Draws a window, with what should be drawn on top. The text says if that is not how
@@ -18,6 +19,8 @@ pub type Picturing<'a> =
 
 /// One window, as the host lends it for an answer.
 pub struct Window<'a> {
+    /// What the host knows the window by, never used again for another one.
+    pub key: u64,
     pub info: WindowInfo,
     pub tree: &'a mut UiTree,
     /// Draws the window as it is now, with what should be drawn on top. The text says
@@ -32,6 +35,7 @@ pub struct After {
     pub touched: Vec<usize>,
     pub redraw: bool,
     pub resize: Option<(usize, f64, f64)>,
+    pub maximize: Option<usize>,
     pub raise: Option<usize>,
 }
 
@@ -43,11 +47,17 @@ pub struct Connector {
     _open: Option<crate::listen::Open>,
     name: String,
     pid: u32,
-    /// Window and widget.
-    selected: Option<(usize, NodeId)>,
-    highlight: Option<(usize, NodeId)>,
+    /// The keys of the windows there were. The place of one is its number, which is part of
+    /// the ids of its widgets.
+    keys: Vec<u64>,
+    /// The words of the outline, made anew only for another widget, since that reads the
+    /// whole window.
+    title: RefCell<Option<(u32, NodeId, String)>>,
+    /// Number of the window, and widget.
+    selected: Option<(u32, NodeId)>,
+    highlight: Option<(u32, NodeId)>,
     picking: bool,
-    hovered: Option<(usize, NodeId)>,
+    hovered: Option<(u32, NodeId)>,
     before: Vec<Item>,
     revision: u64,
 }
@@ -77,6 +87,8 @@ impl Connector {
             _open: None,
             name,
             pid: 0,
+            keys: Vec::new(),
+            title: RefCell::default(),
             selected: None,
             highlight: None,
             picking: false,
@@ -95,9 +107,19 @@ impl Connector {
         self.picking
     }
 
+    fn number(&mut self, key: u64) -> u32 {
+        let at = self.keys.iter().position(|k| *k == key);
+        let at = at.unwrap_or_else(|| {
+            self.keys.push(key);
+            self.keys.len() - 1
+        });
+        at as u32
+    }
+
     /// The pointer moved while picking. True if another widget is under it now.
-    pub fn point_at(&mut self, window: usize, tree: &UiTree, at: Point) -> bool {
-        let now = tree.node_at(at).map(|id| (window, id));
+    pub fn point_at(&mut self, window: u64, tree: &UiTree, at: Point) -> bool {
+        let number = self.number(window);
+        let now = tree.node_at(at).map(|id| (number, id));
         std::mem::replace(&mut self.hovered, now) != now
     }
 
@@ -113,8 +135,9 @@ impl Connector {
     }
 
     /// What to draw above a window: an outline of the widget in question.
-    pub fn marks(&self, window: usize, tree: &UiTree) -> Vec<RenderCommand> {
-        let of = |it: Option<(usize, NodeId)>| {
+    pub fn marks(&mut self, window: u64, tree: &UiTree) -> Vec<RenderCommand> {
+        let window = self.number(window);
+        let of = |it: Option<(u32, NodeId)>| {
             it.filter(|(w, _)| *w == window)
                 .and_then(|(_, id)| Some((id, tree.bounds(id)?)))
         };
@@ -138,18 +161,16 @@ impl Connector {
                 width: 1.5,
             },
         ];
-        let item = engine::outline(tree, Some(id), true).into_iter().next();
+        let mut title = self.title.borrow_mut();
+        if title
+            .as_ref()
+            .is_none_or(|(w, i, _)| (*w, *i) != (window, id))
+        {
+            *title = Some((window, id, engine::title(tree, id)));
+        }
         let says = format!(
             "{}  {:.0} x {:.0}",
-            item.map_or(String::new(), |i| if i.name.is_empty() {
-                i.kind
-            } else {
-                format!(
-                    "{} {:?}",
-                    i.kind,
-                    i.name.chars().take(30).collect::<String>()
-                )
-            }),
+            title.as_ref().map_or("", |(_, _, says)| says),
             bounds.width(),
             bounds.height()
         );
@@ -191,19 +212,31 @@ impl Connector {
     }
 
     fn reply(&mut self, request: Request, windows: &mut [Window<'_>], after: &mut After) -> Reply {
+        let numbers: Vec<u32> = windows.iter().map(|w| self.number(w.key)).collect();
         let front = windows.iter().position(|w| w.info.focused).unwrap_or(0);
-        let index = request.window.unwrap_or(front);
+        let index = match (
+            request.window,
+            request.op.target().and_then(engine::window_of),
+        ) {
+            (Some(index), _) => index,
+            // An id says which window it is in.
+            (None, Some(number)) => match numbers.iter().position(|n| *n == number) {
+                Some(index) => index,
+                None => return error("The window of this widget is closed.".into()),
+            },
+            (None, None) => front,
+        };
         let status = |me: &Self, windows: &[Window<'_>]| {
-            let chosen = me.selected.filter(|(w, id)| {
-                windows
-                    .get(*w)
-                    .is_some_and(|w| w.tree.bounds(*id).is_some())
+            let chosen = me.selected.and_then(|(number, id)| {
+                let at = numbers.iter().position(|n| *n == number)?;
+                windows[at].tree.bounds(id)?;
+                Some((at, engine::in_window(number, || engine::id_text(id))))
             });
             Reply::Status(Status {
                 app: me.name.clone(),
                 pid: me.pid,
                 revision: me.revision,
-                selected: chosen.map(|(_, id)| engine::id_text(id)),
+                selected: chosen.as_ref().map(|(_, id)| id.clone()),
                 selected_window: chosen.map_or(0, |(w, _)| w),
                 picking: me.picking,
                 windows: windows
@@ -222,20 +255,43 @@ impl Connector {
         if matches!(request.op, Op::Status | Op::Hello { .. }) {
             return status(self, windows);
         }
+        if let Op::Theme { dark, .. } = request.op {
+            for w in windows.iter_mut() {
+                w.tree.try_dark(dark);
+            }
+            after.redraw = true;
+            return Reply::Done;
+        }
         let count = windows.len();
         let Some(window) = windows.get_mut(index) else {
             return error(format!(
                 "There is no window {index}. The application has {count}."
             ));
         };
+        let number = numbers[index];
+        engine::in_window(number, || {
+            self.work(request.op, index, number, window, after)
+        })
+    }
+
+    /// Does what is about one window.
+    fn work(
+        &mut self,
+        op: Op,
+        index: usize,
+        number: u32,
+        window: &mut Window<'_>,
+        after: &mut After,
+    ) -> Reply {
         let find = |tree: &UiTree, target: &Option<String>| -> Result<Option<NodeId>, String> {
             target
                 .as_deref()
                 .map(|t| engine::find(tree, t).map(|s| s.id))
                 .transpose()
         };
-        match request.op {
-            Op::Hello { .. } | Op::Status => Reply::Done,
+        match op {
+            // Answered for the whole application.
+            Op::Hello { .. } | Op::Status | Op::Theme { .. } => Reply::Done,
             Op::Tree { under, full } => {
                 engine::settle(window.tree);
                 match find(window.tree, &under) {
@@ -254,14 +310,17 @@ impl Connector {
             }
             Op::Problems => {
                 engine::settle(window.tree);
-                let pixels = (window.picture)(window.tree, &[]).map(|(p, _)| p);
+                let picture = &mut window.picture;
                 Reply::Problems {
-                    problems: problems::all(window.tree, pixels.as_ref()),
+                    problems: engine::without_secrets(window.tree, |tree| {
+                        let pixels = picture(tree, &[]).map(|(p, _)| p);
+                        problems::all(tree, pixels.as_ref())
+                    }),
                 }
             }
             Op::Select { target } => match find(window.tree, &target) {
                 Ok(id) => {
-                    self.selected = id.map(|id| (index, id));
+                    self.selected = id.map(|id| (number, id));
                     after.redraw = true;
                     Reply::Done
                 }
@@ -269,7 +328,8 @@ impl Connector {
             },
             Op::Highlight { target } => match find(window.tree, &target) {
                 Ok(id) => {
-                    let next = id.map(|id| (index, id));
+                    let next = id.map(|id| (number, id));
+                    self.title.replace(None);
                     after.redraw |= next != self.highlight;
                     self.highlight = next;
                     Reply::Done
@@ -303,43 +363,11 @@ impl Connector {
             }
             Op::Shot { target, mark } => {
                 engine::settle(window.tree);
-                let area = match target
-                    .as_deref()
-                    .map(|t| engine::reveal(window.tree, t))
-                    .transpose()
-                {
-                    Ok(spot) => spot.map(|s| s.bounds.intersect(s.clip)),
-                    Err(message) => return error(message),
-                };
                 after.redraw = true;
-                let mut marks = Vec::new();
-                if mark {
-                    let pixels = (window.picture)(window.tree, &[]).map(|(p, _)| p);
-                    let red = Color {
-                        r: 0xe5,
-                        g: 0x1c,
-                        b: 0x23,
-                        a: 255,
-                    };
-                    for p in problems::all(window.tree, pixels.as_ref()) {
-                        let [x0, y0, x1, y1] = p.bounds;
-                        marks.push(RenderCommand::StrokeRect {
-                            rect: Rect::new(x0, y0, x1, y1).inset(-1.5),
-                            brush: Brush::Solid(red),
-                            width: 2.0,
-                        });
-                    }
-                }
-                match (window.picture)(window.tree, &marks) {
-                    Some((pixels, note)) => match encode(&pixels, area) {
-                        Ok(mut picture) => {
-                            picture.note = note;
-                            Reply::Picture(picture)
-                        }
-                        Err(message) => error(message),
-                    },
-                    None => error("This build has no renderer that can make a picture. Enable the feature sw.".into()),
-                }
+                let picture = &mut window.picture;
+                engine::without_secrets(window.tree, |tree| {
+                    shot(tree, picture, target.as_deref(), mark)
+                })
             }
             Op::Resize { width, height } => {
                 if !(80.0..=8000.0).contains(&width) || !(60.0..=8000.0).contains(&height) {
@@ -348,11 +376,8 @@ impl Connector {
                 after.resize = Some((index, width, height));
                 Reply::Done
             }
-            Op::Theme { dark, .. } => {
-                for w in windows.iter_mut() {
-                    w.tree.try_dark(dark);
-                }
-                after.redraw = true;
+            Op::Maximize => {
+                after.maximize = Some(index);
                 Reply::Done
             }
             Op::Performance => Reply::Performance(engine::performance(window.tree)),
@@ -369,6 +394,54 @@ impl Connector {
             changes: engine::differences(&self.before, &now),
         }
     }
+}
+
+/// A picture of a window or of one widget, which is scrolled into view for it and back.
+fn shot(
+    tree: &mut UiTree,
+    picture: &mut Box<Picturing<'_>>,
+    target: Option<&str>,
+    mark: bool,
+) -> Reply {
+    let before = target.and_then(|t| engine::places(tree, t));
+    let area = match target.map(|t| engine::reveal(tree, t)).transpose() {
+        Ok(spot) => spot.map(|s| s.bounds.intersect(s.clip)),
+        Err(message) => return error(message),
+    };
+    let mut marks = Vec::new();
+    if mark {
+        let pixels = picture(tree, &[]).map(|(p, _)| p);
+        let red = Color {
+            r: 0xe5,
+            g: 0x1c,
+            b: 0x23,
+            a: 255,
+        };
+        for p in problems::all(tree, pixels.as_ref()) {
+            let [x0, y0, x1, y1] = p.bounds;
+            marks.push(RenderCommand::StrokeRect {
+                rect: Rect::new(x0, y0, x1, y1).inset(-1.5),
+                brush: Brush::Solid(red),
+                width: 2.0,
+            });
+        }
+    }
+    let reply = match picture(tree, &marks) {
+        Some((pixels, note)) => match encode(&pixels, area) {
+            Ok(mut picture) => {
+                picture.note = note;
+                Reply::Picture(picture)
+            }
+            Err(message) => error(message),
+        },
+        None => error(
+            "This build has no renderer that can make a picture. Enable the feature sw.".into(),
+        ),
+    };
+    if let Some(before) = before {
+        engine::scroll_back(tree, &before);
+    }
+    reply
 }
 
 fn error(message: String) -> Reply {

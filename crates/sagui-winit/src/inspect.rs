@@ -190,6 +190,7 @@ fn info(window: &Window, tree: &UiTree) -> WindowInfo {
         scale: window.scale_factor(),
         dark: tree.theme().dark,
         focused: window.has_focus(),
+        maximized: window.is_maximized(),
         renderer: tree.backend_name().unwrap_or("").to_owned(),
     }
 }
@@ -222,6 +223,7 @@ impl WinitAppHandler {
             if let Some(window) = &self.window {
                 let picture = painter(self.background, window.scale_factor());
                 windows.push(Lent {
+                    key: window.id().into(),
                     info: info(window, &self.tree),
                     tree: &mut self.tree,
                     picture,
@@ -233,6 +235,7 @@ impl WinitAppHandler {
             }
             for (w, picture) in self.secondary_windows.iter_mut().zip(others) {
                 windows.push(Lent {
+                    key: w.window.id().into(),
                     info: info(&w.window, &w.tree),
                     tree: &mut w.tree,
                     picture,
@@ -261,6 +264,9 @@ impl WinitAppHandler {
             window.set_maximized(false);
             let _ = window.request_inner_size(LogicalSize::new(width, height));
             window.request_redraw();
+        }
+        if let Some(window) = after.maximize.and_then(|index| self.nth_window(index)) {
+            window.set_maximized(true);
         }
         if let Some(index) = after.raise
             && let Some(window) = self.nth_window(index)
@@ -291,19 +297,35 @@ impl WinitAppHandler {
     /// The outline of the picked widget, and the end of a frame.
     pub(crate) fn inspector_marks(
         inspector: &mut Option<Inspector>,
-        index: usize,
+        window: u64,
         tree: &UiTree,
         list: &mut RenderList,
     ) {
         if let Some(inspector) = inspector {
             inspector.connector.drew();
-            for mark in inspector.connector.marks(index, tree) {
+            for mark in inspector.connector.marks(window, tree) {
                 list.push(mark);
             }
         }
     }
 
-    /// Takes what belongs to the inspector: its shortcut, and the pointer while picking.
+    /// Opens the inspector with Ctrl+Shift+I, unless the application used the keys itself.
+    /// In a browser they are those of its own developer tools.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn inspector_opens(&self, event: &winit::event::KeyEvent, used: bool) {
+        use sagui_core::event::Modifiers;
+        if !used
+            && self.inspector.is_some()
+            && event.state == ElementState::Pressed
+            && !event.repeat
+            && self.modifiers == Modifiers::CTRL | Modifiers::SHIFT
+            && matches!(map_key(&event.logical_key), Some(Key::Char('i' | 'I')))
+        {
+            launch();
+        }
+    }
+
+    /// Takes what belongs to the inspector while picking: the pointer and Escape.
     pub(crate) fn inspector_takes(&mut self, id: WindowId, event: &WindowEvent) -> bool {
         let Some(inspector) = &mut self.inspector else {
             return false;
@@ -316,17 +338,6 @@ impl WinitAppHandler {
             && event.state == ElementState::Pressed
         {
             let key = map_key(&event.logical_key);
-            // In a browser these are the keys of its own developer tools.
-            #[cfg(not(target_arch = "wasm32"))]
-            if self.modifiers
-                == sagui_core::event::Modifiers::CTRL | sagui_core::event::Modifiers::SHIFT
-                && matches!(key, Some(Key::Char('i' | 'I')))
-            {
-                if !event.repeat {
-                    launch();
-                }
-                return true;
-            }
             if inspector.connector.picking() && key == Some(Key::Escape) {
                 inspector.connector.stop_picking();
                 self.repaint_for_inspector();
@@ -348,27 +359,31 @@ impl WinitAppHandler {
         if !inspector.connector.picking() {
             return false;
         }
-        let main = usize::from(self.window.is_some());
-        let (index, tree, scale) = if self.window.as_ref().is_some_and(|w| w.id() == id) {
-            (
-                0,
-                &self.tree,
-                self.window.as_ref().map_or(1.0, |w| w.scale_factor()),
-            )
-        } else if let Some(at) = self
-            .secondary_windows
-            .iter()
-            .position(|w| w.window.id() == id)
-        {
-            let w = &self.secondary_windows[at];
-            (main + at, &w.tree, w.window.scale_factor())
+        let key = u64::from(id);
+        let (tree, scale) = if let Some(w) = self.window.as_ref().filter(|w| w.id() == id) {
+            (&self.tree, w.scale_factor())
+        } else if let Some(w) = self.secondary_windows.iter().find(|w| w.window.id() == id) {
+            (&w.tree, w.window.scale_factor())
         } else {
             return false;
         };
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 let at = Point::new(position.x / scale, position.y / scale);
-                if inspector.connector.point_at(index, tree, at) {
+                if inspector.connector.point_at(key, tree, at) {
+                    self.repaint_for_inspector();
+                }
+                true
+            }
+            // A finger shows what is under it, and takes that when it is lifted.
+            WindowEvent::Touch(touch) => {
+                let at = Point::new(touch.location.x / scale, touch.location.y / scale);
+                let mut changed = inspector.connector.point_at(key, tree, at);
+                if touch.phase == winit::event::TouchPhase::Ended {
+                    inspector.connector.take();
+                    changed = true;
+                }
+                if changed {
                     self.repaint_for_inspector();
                 }
                 true

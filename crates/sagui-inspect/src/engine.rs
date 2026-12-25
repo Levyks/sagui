@@ -8,6 +8,7 @@ use sagui_core::id::NodeId;
 use sagui_core::render::RenderList;
 use sagui_core::tree::inspect::{NodeInfo, in_sagui};
 use sagui_core::tree::{SemanticNode, UiTree, a11y_to_node_id, node_id_to_a11y};
+use std::cell::Cell;
 use std::collections::HashMap;
 
 /// Brings layout, semantics and painted text up to date, as before a frame.
@@ -23,13 +24,42 @@ pub fn settle(tree: &mut UiTree) {
     }
 }
 
+thread_local! {
+    /// The number of the window that is read, which is part of its ids.
+    static WINDOW: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Runs `f` for the window with this number: ids made in it name the window, and ids of
+/// other windows are refused.
+pub fn in_window<R>(number: u32, f: impl FnOnce() -> R) -> R {
+    let before = WINDOW.replace(number);
+    let result = f();
+    WINDOW.set(before);
+    result
+}
+
+/// `#12`, or `#2:12` in the window with number 2.
 pub fn id_text(id: NodeId) -> String {
     let raw = node_id_to_a11y(id).0;
     let (version, index) = (raw >> 32, raw & 0xffff_ffff);
+    let window = match WINDOW.get() {
+        0 => String::new(),
+        number => format!("{number}:"),
+    };
     if version == 1 {
-        format!("#{index}")
+        format!("#{window}{index}")
     } else {
-        format!("#{index}.{version}")
+        format!("#{window}{index}.{version}")
+    }
+}
+
+/// The number of the window that an id names. `None` for anything else than an id.
+pub fn window_of(target: &str) -> Option<u32> {
+    let text = target.trim().strip_prefix('#')?;
+    let node = text.split(['/', ' ']).next()?;
+    match node.split_once(':') {
+        Some((number, _)) => number.parse().ok(),
+        None => Some(0),
     }
 }
 
@@ -39,8 +69,10 @@ pub fn parse_id(text: &str) -> Option<(NodeId, Option<&str>)> {
         Some((node, key)) => (node, Some(key)),
         None => (text, None),
     };
+    let node = node.split_once(':').map_or(node, |(_, node)| node);
     let (index, version) = node.split_once('.').unwrap_or((node, "1"));
-    let raw = (version.parse::<u64>().ok()? << 32) | index.parse::<u64>().ok()?;
+    let raw =
+        (u64::from(version.parse::<u32>().ok()?) << 32) | u64::from(index.parse::<u32>().ok()?);
     Some((a11y_to_node_id(sagui_core::accesskit::NodeId(raw)), key))
 }
 
@@ -180,7 +212,10 @@ fn states(tree: &UiTree, n: &SemanticNode) -> Vec<String> {
     if node.invalid().is_some() {
         add(
             true,
-            &format!("error: {}", short(node.description().unwrap_or("invalid"))),
+            &format!(
+                "error: {:?}",
+                short(node.description().unwrap_or("invalid"))
+            ),
         );
     }
     let seen = n.visible_bounds();
@@ -248,8 +283,13 @@ struct Branch {
 
 impl<'a> Reader<'a> {
     fn new(tree: &'a UiTree) -> Self {
+        Self::of(tree, tree.semantics())
+    }
+
+    /// Reading what all widgets mean takes most of the time, so it is done once.
+    fn of(tree: &'a UiTree, nodes: Vec<SemanticNode>) -> Self {
         let (mut own, mut drawn) = (HashMap::new(), HashMap::<_, Vec<_>>::new());
-        for n in tree.semantics() {
+        for n in nodes {
             if n.key.is_some() {
                 drawn.entry(n.owner).or_default().push(n);
             } else {
@@ -286,7 +326,8 @@ impl<'a> Reader<'a> {
         let Some(all) = self.drawn.get(&owner) else {
             return Vec::new();
         };
-        let known = |id| all.iter().any(|n| n.id == id);
+        let ids: std::collections::HashSet<_> = all.iter().map(|n| n.id).collect();
+        let known = |id| ids.contains(&id);
         all.iter()
             .filter(|n| {
                 n.parent == parent || (parent == node_id_to_a11y(owner) && !known(n.parent))
@@ -357,7 +398,43 @@ pub fn outline(tree: &UiTree, under: Option<NodeId>, full: bool) -> Vec<Item> {
     };
     let mut out = Vec::new();
     flatten(branches, 0, &mut out);
+    let more = out.len().saturating_sub(MOST);
+    if more > 0 {
+        out.truncate(MOST);
+        out.push(Item {
+            id: "#more".into(),
+            kind: "more".into(),
+            name: format!("{more} widgets are left out. Look under one of those above."),
+            ..Item::default()
+        });
+    }
     out
+}
+
+/// Widgets in one answer.
+const MOST: usize = 5000;
+
+/// The line of one widget, without looking at any other.
+pub(crate) fn line_of(tree: &UiTree, nodes: &[SemanticNode], id: NodeId) -> String {
+    let own = nodes.iter().find(|n| n.owner == id && n.key.is_none());
+    tree.node_info(id)
+        .map_or(String::new(), |info| describe(tree, &info, own).line())
+}
+
+/// What the outline in the application says about a widget: its kind and name.
+pub fn title(tree: &UiTree, id: NodeId) -> String {
+    let nodes = tree.semantics();
+    let own = nodes.iter().find(|n| n.owner == id && n.key.is_none());
+    let Some(info) = tree.node_info(id) else {
+        return String::new();
+    };
+    let item = describe(tree, &info, own);
+    if item.name.is_empty() {
+        item.kind
+    } else {
+        let name: String = item.name.chars().take(30).collect();
+        format!("{} {name:?}", item.kind)
+    }
 }
 
 /// A place to act on.
@@ -382,9 +459,13 @@ impl Spot {
 
 /// Finds one widget: `#12`, `Save`, `button Save`, or `dialog Delete > button Delete`.
 pub fn find(tree: &UiTree, target: &str) -> Result<Spot, String> {
+    find_among(tree, &tree.semantics(), target)
+}
+
+fn find_among(tree: &UiTree, nodes: &[SemanticNode], target: &str) -> Result<Spot, String> {
     let mut within: Option<Spot> = None;
     for part in target.split(" > ") {
-        within = Some(find_in(tree, part.trim(), within.as_ref())?);
+        within = Some(find_in(tree, nodes, part.trim(), within.as_ref())?);
     }
     within.ok_or_else(|| "Name a widget, such as Save, \"button Save\" or #12.".into())
 }
@@ -407,9 +488,18 @@ fn unquote(text: &str) -> &str {
         .unwrap_or(text)
 }
 
-fn find_in(tree: &UiTree, target: &str, within: Option<&Spot>) -> Result<Spot, String> {
-    let nodes = tree.semantics();
+fn find_in(
+    tree: &UiTree,
+    nodes: &[SemanticNode],
+    target: &str,
+    within: Option<&Spot>,
+) -> Result<Spot, String> {
     if target.starts_with('#') {
+        if window_of(target).is_some_and(|w| w != WINDOW.get()) {
+            return Err(format!(
+                "{target} is in another window. Look at its tree again."
+            ));
+        }
         let (id, key) = parse_id(target).ok_or(format!("{target} is not an id"))?;
         if let Some(n) = nodes
             .iter()
@@ -536,6 +626,55 @@ pub fn reveal(tree: &mut UiTree, target: &str) -> Result<Spot, String> {
         }
     }
     Ok(spot)
+}
+
+/// Where a widget and all around it are, to scroll back to later.
+pub struct Places {
+    target: String,
+    spot: Rect,
+    /// From the widget up.
+    path: Vec<(NodeId, Rect)>,
+}
+
+pub fn places(tree: &UiTree, target: &str) -> Option<Places> {
+    let spot = find(tree, target).ok()?;
+    let mut path = Vec::new();
+    let mut at = Some(spot.id);
+    while let Some(info) = at.and_then(|id| tree.node_info(id)) {
+        path.push((info.id, info.bounds));
+        at = info.parent;
+    }
+    Some(Places {
+        target: spot.target(),
+        spot: spot.bounds,
+        path,
+    })
+}
+
+/// Undoes what [`reveal`] scrolled.
+pub fn scroll_back(tree: &mut UiTree, before: &Places) {
+    let Ok(spot) = find(tree, &before.target) else {
+        return;
+    };
+    let moved = |was: Rect, is: Rect| (is.x0 - was.x0, is.y0 - was.y0);
+    let mut inner = moved(before.spot, spot.bounds);
+    let mut scrolled = Vec::new();
+    for (id, was) in &before.path {
+        let Some(is) = tree.bounds(*id) else { return };
+        let own = moved(*was, is);
+        // What is inside moved, and this did not: it scrolled.
+        let by = (inner.0 - own.0, inner.1 - own.1);
+        if by.0.abs() > 0.5 || by.1.abs() > 0.5 {
+            scrolled.push((*id, by));
+        }
+        inner = own;
+    }
+    for (id, (x, y)) in scrolled {
+        if let Some(b) = tree.bounds(id) {
+            tree.scroll_inside(id, Rect::new(b.x0 + x, b.y0 + y, b.x1 + x, b.y1 + y));
+        }
+        settle(tree);
+    }
 }
 
 /// The point to press, if the pointer can get there.
@@ -964,9 +1103,11 @@ fn reason(tree: &UiTree, info: &NodeInfo<'_>, wide: bool) -> String {
 }
 
 pub fn details(tree: &UiTree, target: &str) -> Result<Details, String> {
-    let spot = find(tree, target)?;
+    let nodes = tree.semantics();
+    let spot = find_among(tree, &nodes, target)?;
     let info = tree.node_info(spot.id).ok_or("This widget is gone.")?;
-    let reader = Reader::new(tree);
+    let problems = crate::problems::of(tree, &nodes, spot.id, spot.key.as_deref());
+    let reader = Reader::of(tree, nodes);
     let mut item = describe(tree, &info, reader.own.get(&spot.id));
     let mut spoken = reader.own.get(&spot.id);
     if let Some(key) = &spot.key {
@@ -1090,11 +1231,6 @@ pub fn details(tree: &UiTree, target: &str) -> Result<Details, String> {
         at = i.parent;
     }
     path.reverse();
-    let target = item.id.clone();
-    let problems = crate::problems::all(tree, None)
-        .into_iter()
-        .filter(|p| p.target == target)
-        .collect();
     Ok(Details {
         item,
         sections: vec![
@@ -1131,4 +1267,34 @@ pub fn performance(tree: &UiTree) -> Performance {
         texts: s.primitives.texts,
         overflowing: s.overflow_count,
     }
+}
+
+/// Runs `f` with every password masked, also one that is shown now. For everything that
+/// looks at what is drawn.
+pub fn without_secrets<R>(tree: &mut UiTree, f: impl FnOnce(&mut UiTree) -> R) -> R {
+    // Masking lays everything out again, so only if there is something to mask.
+    let fields: Vec<NodeId> = tree
+        .semantics()
+        .iter()
+        .filter(|n| n.node.role() == Role::PasswordInput)
+        .map(|n| n.owner)
+        .collect();
+    let shown = !fields.is_empty()
+        && tree.text_runs().iter().any(|run| {
+            let mut letters = run.text.chars();
+            let first = letters.next();
+            letters.any(|c| Some(c) != first)
+                && fields
+                    .iter()
+                    .any(|f| run.owner == *f || tree.is_descendant_of(run.owner, *f))
+        });
+    if !shown {
+        return f(tree);
+    }
+    tree.set_redact_secrets(true);
+    settle(tree);
+    let result = f(tree);
+    tree.set_redact_secrets(false);
+    settle(tree);
+    result
 }

@@ -132,8 +132,8 @@ impl WinitAppHandler {
         sec.tree.paint(&mut sec.render_list);
         #[cfg(all(feature = "inspect", debug_assertions))]
         {
-            let index = idx + usize::from(self.window.is_some());
-            Self::inspector_marks(&mut self.inspector, index, &sec.tree, &mut sec.render_list);
+            let key = sec.window.id().into();
+            Self::inspector_marks(&mut self.inspector, key, &sec.tree, &mut sec.render_list);
         }
         sec.tree.sync_native_views(&sec.window);
         update_ime_area(&sec.window, &sec.tree, &mut sec.ime_area);
@@ -294,11 +294,19 @@ impl WinitAppHandler {
                         };
                         sec.tree.dispatch_event(&ev);
                     }
+                    #[cfg(all(feature = "inspect", debug_assertions, not(target_arch = "wasm32")))]
+                    let used = sec.tree.event_used();
                     if event.state == ElementState::Pressed
                         && let Some(text) = typed_text(event.text.as_deref(), modifiers)
                     {
                         sec.tree.dispatch_event(&Event::TextInput(text.to_owned()));
                     }
+                    #[cfg(all(
+                        feature = "inspect",
+                        debug_assertions,
+                        not(target_arch = "wasm32")
+                    ))]
+                    self.inspector_opens(&event, used);
                 }
             }
             WindowEvent::Ime(ime) => {

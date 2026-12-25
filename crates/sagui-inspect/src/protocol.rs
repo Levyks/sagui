@@ -65,6 +65,7 @@ pub enum Op {
         width: f64,
         height: f64,
     },
+    Maximize,
     /// Shows the application in light or dark. `None` is its own choice.
     Theme {
         dark: Option<bool>,
@@ -75,6 +76,21 @@ pub enum Op {
     Performance,
     /// Brings the window to the front.
     Raise,
+}
+
+impl Op {
+    /// The widget it is about.
+    pub fn target(&self) -> Option<&str> {
+        match self {
+            Self::Show { target } => Some(target),
+            Self::Tree { under: target, .. }
+            | Self::Select { target }
+            | Self::Highlight { target }
+            | Self::Act { target, .. }
+            | Self::Shot { target, .. } => target.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -158,6 +174,8 @@ pub struct WindowInfo {
     pub scale: f64,
     pub dark: bool,
     pub focused: bool,
+    #[serde(default)]
+    pub maximized: bool,
     pub renderer: String,
 }
 

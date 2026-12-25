@@ -98,6 +98,7 @@ fn only_an_inspector_with_the_token_is_served() {
             break;
         }
         let mut windows = [Window {
+            key: 0,
             info: WindowInfo::default(),
             tree: &mut tree,
             picture: Box::new(|_, _| None),
