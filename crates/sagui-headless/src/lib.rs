@@ -689,3 +689,6 @@ mod popup_tests;
 
 #[cfg(test)]
 mod control_fix_tests;
+
+#[cfg(test)]
+mod read_only_tests;

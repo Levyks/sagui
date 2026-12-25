@@ -82,6 +82,8 @@ A multiline editor takes `.max_length(n)`, `.show_count()` and `.rows(min, max)`
 
 The Show button of a password input is a tab stop; the clear button is not. A read-only field has a quieter outline and no clear or step buttons.
 
+Number, date and time fields take `.read_only(..)` too: they can be focused and copied, the calendar does not open, and keys and the wheel change nothing. Number fields take `.placeholder(..)`, and `time_input` also has `.clearable()`, `.placeholder(..)`, `.min(..)` and `.max(..)`, which work as on `date_picker`: a time outside the limits is kept and shown as an error.
+
 ```rust
 let cpf = signal(String::new());
 text_input(cpf)

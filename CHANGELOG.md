@@ -126,6 +126,9 @@ A new look and new data controls, with breaking changes. Read [Migrating from 0.
 - `Theme::LIGHT` and `Theme::DARK` are gone: use `Theme::sagui().light()` and `.dark()`.
 - `FontSpec` has a new field: build it with `FontSpec::new`.
 - The theme, table column, popup, toast and drag APIs changed. `number_input` takes any number type and has no default range. Validators return any error that converts, so `Err("..".into())` becomes `Err("..")`.
+- `date_picker` and the other date and time fields take `.read_only(..)`, and number fields take `.placeholder(..)`.
+- `SimpleDate::new` limits a month or day that does not exist, so 31 February is the last day of February.
+  `SimpleDate::try_new` refuses it instead.
 - Tooltips wait 500 ms, required fields say so in words, and buttons inside fields act on release.
 - `Run::on_click` is no longer a public field: make a link with `.link(..)`.
 

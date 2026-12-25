@@ -1,4 +1,5 @@
 use crate::adornment::{Adornments, Slots, adornment_methods};
+use crate::label::TextSource;
 use crate::text_edit::SingleLineEditor;
 use rustc_hash::FxHashSet;
 use sagui_core::event::{Event, Key, MouseButton, Propagation};
@@ -277,6 +278,7 @@ pub struct NumericUpDown<T: NumberValue = f64> {
     grouping: bool,
     around: Adornments,
     restyle: crate::textbox::InputRestyle,
+    placeholder: Option<TextSource>,
 }
 
 /// The default width; `.width(..)` overrides it.
@@ -316,6 +318,7 @@ pub fn numeric_up_down<T: NumberValue>(value: impl Bind<T>) -> NumericUpDown<T> 
         grouping: true,
         around: Adornments::default(),
         restyle: None,
+        placeholder: None,
     }
 }
 
@@ -372,6 +375,12 @@ impl<T: NumberValue> NumericUpDown<T> {
     /// years, ports and other numbers that are names.
     pub fn grouping(mut self, grouping: bool) -> Self {
         self.grouping = grouping;
+        self
+    }
+
+    /// A hint shown while the field is empty.
+    pub fn placeholder(mut self, text: impl crate::label::IntoTextSource) -> Self {
+        self.placeholder = Some(text.into_text_source());
         self
     }
 
@@ -451,6 +460,8 @@ impl<T: NumberValue> View for NumericUpDown<T> {
         let (children, slots) = self.around.build(tree, focused, None);
         let widget = NumericWidget {
             narrow: narrowed::<T>,
+            placeholder_source: self.placeholder,
+            placeholder: String::new(),
             resets,
             seen_resets: 0,
             before: None,
@@ -503,6 +514,8 @@ fn narrowed<T: NumberValue>(number: Number) -> Number {
 
 struct NumericWidget {
     narrow: fn(Number) -> Number,
+    placeholder_source: Option<TextSource>,
+    placeholder: String,
     resets: RwSignal<u32>,
     seen_resets: u32,
     /// What the value was when typing began, to go back to if the text is
@@ -739,6 +752,10 @@ impl Widget for NumericWidget {
             let format_changed = self.decimals_prop.update(&mut self.decimals);
             let step_changed = self.step_prop.update(&mut self.step);
             let read_only = self.read_only_prop.update(&mut self.editor.read_only);
+            let hint = self.placeholder_source.as_ref().map(TextSource::eval);
+            let hint = hint.unwrap_or_default();
+            let hinted = hint != self.placeholder;
+            self.placeholder = hint;
             let resets = self.resets.get();
             let reset = std::mem::replace(&mut self.seen_resets, resets) != resets;
             if value_changed || format_changed || reset {
@@ -746,7 +763,7 @@ impl Widget for NumericWidget {
             }
             self.layout_changed =
                 width || text_changed || value_changed || format_changed || read_only || reset;
-            self.layout_changed || range_changed || step_changed
+            self.layout_changed || range_changed || step_changed || hinted
         });
         deps.extend(text_deps);
         (changed, deps)
@@ -837,7 +854,7 @@ impl Widget for NumericWidget {
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, bounds: Rect, state: NodeFlags) {
-        self.editor.paint(cx, bounds, state, "");
+        self.editor.paint(cx, bounds, state, &self.placeholder);
         let theme = cx.theme();
         let c = theme.colors;
         let icon = f64::from(theme.metrics.icon_size);
@@ -969,6 +986,9 @@ impl Widget for NumericWidget {
             Number::Float(v) => v,
         };
         let mut node = Node::new(Role::SpinButton);
+        if !self.placeholder.is_empty() {
+            node.set_placeholder(self.placeholder.clone());
+        }
         if let Some(value) = self.cached {
             node.set_numeric_value(float(value));
         }
