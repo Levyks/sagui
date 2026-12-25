@@ -108,15 +108,22 @@ final class Keyboard extends BaseInputConnection {
         Selection.setSelection(copy, knownAnchor, knownCaret);
     }
 
-    /** The application may have changed the text or the selection. */
-    void refresh() {
+    /**
+     * The application may have changed the text or the selection. {@code byKey} is true
+     * if a key did, which the keyboard may have sent itself.
+     */
+    void refresh(boolean byKey) {
         if (!mirrored || batches > 0) return;
         int anchor = knownAnchor, caret = knownCaret;
+        boolean composing = getComposingSpanStart(copy) >= 0;
         String text = Sagui.changedText();
         take(text);
-        if (text != null) {
+        if (text != null && (composing || !byKey)) {
             // The word being composed is gone, so the keyboard has to start over.
             view.restartKeyboard();
+        } else if (text != null) {
+            // Starting over would end a Backspace that is held down.
+            tellSelection();
         } else if (anchor != knownAnchor || caret != knownCaret) {
             tellSelection();
         }
