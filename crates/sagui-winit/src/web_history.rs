@@ -1,19 +1,20 @@
 //! The browser's address and history, kept in step with the router of
 //! `App::routes`. Only `link_routes` refers to this.
 //!
-//! Each entry of the history holds, as its state, the key and path of every page up
-//! to it, so that a reload or a jump of several entries can be followed.
+//! Each entry of the history holds, as its state, its place among them and the key
+//! and path of the pages up to it, so that a reload or a jump of several entries can
+//! be followed.
 //!
 //! `history.go` takes effect later, so one is under way at a time and what comes
 //! meanwhile waits for it.
 
 use sagui_core::host::{RouteService, RouteStep};
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{Event, History, MouseEvent, PopStateEvent, Url, Window};
+use web_sys::{Event, History, PopStateEvent, Url, Window};
 
 /// What tells a state of ours from another.
 const MARK: &str = "sagui-route";
@@ -24,8 +25,10 @@ struct Web {
     service: Rc<dyn RouteService>,
     /// The folder of the application, from `<base href>`, without the `/` at its end.
     base: String,
-    /// The position of the browser among the pages.
-    at: Cell<usize>,
+    /// The place of the browser among the entries of the application.
+    at: Cell<i32>,
+    /// The place of each page.
+    places: RefCell<HashMap<u64, i32>>,
     queue: RefCell<VecDeque<RouteStep>>,
     /// The key of the page that `history.go` is on its way to.
     waiting: Cell<Option<u64>>,
@@ -51,8 +54,10 @@ impl Web {
             match step {
                 RouteStep::Push(trail) => self.write(&trail, true),
                 RouteStep::Replace(trail) => self.write(&trail, false),
-                RouteStep::Go { by, key } if by != 0 => {
-                    if self.history.go_with_delta(by as i32).is_ok() {
+                RouteStep::Go { key } => {
+                    let place = self.places.borrow().get(&key).copied();
+                    let by = place.map_or(0, |place| place - self.at.get());
+                    if by != 0 && self.history.go_with_delta(by).is_ok() {
                         self.waiting.set(Some(key));
                     }
                 }
@@ -65,7 +70,8 @@ impl Web {
         let Some((_, path)) = trail.last() else {
             return;
         };
-        let mut state = MARK.to_owned();
+        let place = self.at.get() + i32::from(push);
+        let mut state = format!("{MARK}\n{place}");
         for (key, path) in trail {
             state.push_str(&format!("\n{key} {}", path.replace('\n', "%0A")));
         }
@@ -76,7 +82,16 @@ impl Web {
         } else {
             self.history.replace_state_with_url(&state, "", Some(&url))
         };
-        self.at.set(trail.len() - 1);
+        self.stand(place, trail);
+    }
+
+    /// The browser is at `place`, on the last page of `trail`.
+    fn stand(&self, place: i32, trail: &[(u64, String)]) {
+        self.at.set(place);
+        let mut places = self.places.borrow_mut();
+        for (&(key, _), place) in trail.iter().rev().zip((0..=place).rev()) {
+            places.insert(key, place);
+        }
     }
 
     /// The path of the address, with the query, inside the application's folder.
@@ -100,13 +115,13 @@ impl Web {
     }
 
     fn popped(&self, state: &JsValue) {
-        let Some(trail) = parse(state) else {
+        let Some((place, trail)) = parse(state) else {
             return;
         };
         let Some(&(key, _)) = trail.last() else {
             return;
         };
-        self.at.set(trail.len() - 1);
+        self.stand(place, &trail);
         let expected = self.waiting.take();
         if expected == Some(key) {
             self.drain();
@@ -120,18 +135,21 @@ impl Web {
     }
 }
 
-fn parse(state: &JsValue) -> Option<Vec<(u64, String)>> {
+/// The place and the pages of a state of ours.
+fn parse(state: &JsValue) -> Option<(i32, Vec<(u64, String)>)> {
     let state = state.as_string()?;
     let mut lines = state.split('\n');
     if lines.next() != Some(MARK) {
         return None;
     }
-    lines
+    let place = lines.next()?.parse().ok()?;
+    let trail = lines
         .map(|line| {
             let (key, path) = line.split_once(' ')?;
             Some((key.parse().ok()?, path.to_owned()))
         })
-        .collect()
+        .collect::<Option<_>>()?;
+    Some((place, trail))
 }
 
 /// The path of `<base href>`, or nothing without one.
@@ -168,6 +186,7 @@ pub fn link_routes() {
         service,
         window: window.clone(),
         at: Cell::new(0),
+        places: RefCell::default(),
         queue: RefCell::default(),
         waiting: Cell::new(None),
     });
@@ -175,9 +194,11 @@ pub fn link_routes() {
     web.service.listen(Box::new(move |step| told.step(step)));
     // After a reload the history still knows the pages.
     let state = web.history.state().unwrap_or(JsValue::NULL);
-    match parse(&state).filter(|trail| trail.last().is_some_and(|(_, path)| web.shows(path))) {
-        Some(trail) => {
-            web.at.set(trail.len() - 1);
+    let kept =
+        parse(&state).filter(|(_, trail)| trail.last().is_some_and(|(_, path)| web.shows(path)));
+    match kept {
+        Some((place, trail)) => {
+            web.stand(place, &trail);
             web.service.restore(trail);
         }
         None => web.service.start(&web.path()),
@@ -189,23 +210,4 @@ pub fn link_routes() {
             popped.popped(&event.state());
         }
     });
-    // The back and forward buttons of a mouse go to the application, which would
-    // otherwise move twice. Where it has nowhere to go, the browser moves.
-    let ours = Rc::new(Cell::new(false));
-    for kind in ["pointerdown", "mousedown", "mouseup"] {
-        let (web, ours) = (web.clone(), ours.clone());
-        listen(&window, kind, move |event| {
-            let Some(mouse) = event.dyn_ref::<MouseEvent>() else {
-                return;
-            };
-            if !matches!(mouse.button(), 3 | 4) {
-                return;
-            }
-            if kind == "pointerdown" {
-                ours.set(web.service.can_move(mouse.button() == 4));
-            } else if ours.get() {
-                event.prevent_default();
-            }
-        });
-    }
 }

@@ -57,6 +57,11 @@ pub use sagui_widgets as widgets;
 #[cfg(feature = "icons")]
 pub use sagui_icons as icons;
 
+/// An [`Icon`](core::render::Icon) from an SVG file of the application, read while
+/// compiling: `sagui::icon_svg!("icons/logo.svg")`.
+#[cfg(feature = "derive")]
+pub use sagui_derive::icon_svg;
+
 #[cfg(all(feature = "winit", not(target_os = "android")))]
 pub use sagui_winit as winit;
 
@@ -439,8 +444,9 @@ pub trait AppRoutesExt {
     /// Makes the pages of `router` reachable from outside: the browser's address,
     /// Back, Forward and reload follow it, a link opens it on Android, and on the
     /// desktop it takes a path from the arguments of a start, also of a second one
-    /// with `App::single_instance`. `unknown` gives the route of a path that no
-    /// route has. See `docs/navigation.md`.
+    /// with `App::single_instance`. `unknown` gives the route of an address or a
+    /// link that no route has; on the desktop such an argument is left alone. See
+    /// `docs/navigation.md`.
     ///
     /// ```
     /// use sagui::prelude::*;
@@ -754,6 +760,7 @@ pub mod prelude {
     };
     pub use sagui_widgets::{info_bar, master_detail, metric_card, status_dot};
     pub use sagui_widgets::{layers as stack, spacer};
+    pub use sagui_widgets::{nav_route, nav_routes};
     pub use sagui_widgets::{pull_to_refresh, zoomable};
 
     #[cfg(feature = "devtools")]

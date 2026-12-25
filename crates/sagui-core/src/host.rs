@@ -49,8 +49,8 @@ pub enum RouteStep {
     Push(Vec<(u64, String)>),
     /// Another page instead of the current one.
     Replace(Vec<(u64, String)>),
-    /// `by` pages forward, or back if negative, to the page with `key`.
-    Go { by: isize, key: u64 },
+    /// Back or forward to the page with `key`, which the host has been told of.
+    Go { key: u64 },
     /// The path to show beside this one, as in a new tab.
     Open(String),
 }

@@ -1,7 +1,7 @@
 //! What a host needs of a router: paths in and out. Only `App::routes` refers to
 //! this, so an application without it carries none of it.
 
-use super::{Change, Entry, History, KEY, Paths, RoutePath, Router};
+use super::{Change, Entry, History, KEY, LIMIT, Paths, RoutePath, Router};
 use sagui_core::host::{RouteService, RouteStep};
 use std::ffi::OsString;
 use std::rc::Rc;
@@ -43,7 +43,8 @@ impl<R: Clone + PartialEq + 'static> Service<R> {
     fn entries(&self, trail: &[(u64, String)]) -> Option<Vec<Rc<Entry<R>>>> {
         let paths = self.paths()?;
         let history = self.0.history();
-        let entries = trail.iter().map(|(key, path)| {
+        let last = &trail[trail.len().saturating_sub(LIMIT)..];
+        let entries = last.iter().map(|(key, path)| {
             KEY.set(KEY.get().max(*key));
             let known = history
                 .entries
@@ -85,13 +86,10 @@ impl<R: Clone + PartialEq + 'static> RouteService for Service<R> {
         let Some(paths) = self.paths() else {
             return;
         };
-        let path = args
-            .iter()
-            .filter_map(|arg| arg.to_str())
-            .find(|arg| arg.starts_with('/') && !arg.starts_with("//"));
-        // A file of this system is not a page.
-        let path = path
-            .filter(|path| (paths.read)(path).is_some() || !std::path::Path::new(path).exists());
+        // Only what a route knows: `/silent` and the like are flags.
+        let path = args.iter().filter_map(|arg| arg.to_str()).find(|arg| {
+            arg.starts_with('/') && !arg.starts_with("//") && (paths.read)(arg).is_some()
+        });
         match path {
             Some(path) if first => self.start(path),
             Some(path) => self.go(path),
@@ -114,26 +112,24 @@ impl<R: Clone + PartialEq + 'static> RouteService for Service<R> {
         let (Some(_), Some(last)) = (self.paths(), trail.last()) else {
             return;
         };
-        let (router, position) = (self.0, trail.len() - 1);
+        let router = self.0;
         let history = router.history();
-        let known = history
-            .entries
-            .get(position)
-            .is_some_and(|entry| entry.key == last.0);
-        let entries = if known {
-            Some(history.entries.clone())
-        } else {
-            // After a jump past what the router knows.
-            self.entries(&trail)
+        let known = history.entries.iter().position(|entry| entry.key == last.0);
+        let to = match known {
+            Some(index) => History {
+                entries: history.entries.clone(),
+                index,
+            },
+            // A page the router has forgotten, or had not heard of.
+            None => {
+                let Some(entries) = self.entries(&trail) else {
+                    return;
+                };
+                let index = entries.len() - 1;
+                History { entries, index }
+            }
         };
-        let Some(entries) = entries else {
-            return;
-        };
-        let to = History {
-            entries,
-            index: position,
-        };
-        if to.current().key == history.current().key && to.index == history.index {
+        if to.current().key == history.current().key {
             return;
         }
         router.request(Change::Jump { to, here: true }, 0);

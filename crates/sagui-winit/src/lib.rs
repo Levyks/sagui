@@ -2095,6 +2095,13 @@ impl ApplicationHandler<TrayUserEvent> for WinitAppHandler {
                     },
                 };
                 self.tree.dispatch_event(&ev);
+                #[cfg(target_arch = "wasm32")]
+                if state == ElementState::Pressed
+                    && matches!(btn, MouseButton::Back | MouseButton::Forward)
+                    && let Some(page) = &self.page_share
+                {
+                    page.side_button(self.tree.event_used());
+                }
                 if self.tree.needs_redraw()
                     && let Some(w) = &self.window
                 {

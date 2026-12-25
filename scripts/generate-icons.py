@@ -3,14 +3,17 @@
 
 Usage: python scripts/generate-icons.py <path to lucide-static>
 
-<path> is the unpacked `lucide-static` npm package (it has `icons/*.svg` and
-`LICENSE`). Nothing is downloaded. Every generated icon is compared with the
+<path> is the unpacked `lucide-static` npm package (it has `icons/*.svg`,
+`icon-nodes.json` and `LICENSE`). Nothing is downloaded. Every icon of
+`icon-nodes.json` is generated, under its current name: the older names that
+`icons/` also has are left out. Every generated icon is compared with the
 exact source geometry, and the run fails if any point is more than
 MAX_ERROR units (of the 24-unit grid) away.
 
 The opcode format is documented on `sagui_core::render::Icon`.
 """
 
+import json
 import math
 import pathlib
 import re
@@ -20,45 +23,20 @@ import sys
 import xml.etree.ElementTree as ET
 
 VERSION = "1.96.0"
-MAX_ERROR = 0.1
+# A dot is drawn 0.1 long, which rounding can leave 0.14 from its source.
+MAX_ERROR = 0.15
+# Names that `sagui-icons` has had and that Lucide has since renamed, so that
+# programs that use them still build. The value is the current name.
+FORMER = {
+    "bold": "letter-b",
+    "circle-alert": "circle-exclamation-point",
+    "history": "rotate-ccw-clock",
+    "trash-2": "trash",
+    "triangle-alert": "triangle-exclamation-point",
+    "unlink": "link-broken",
+}
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CRATE = ROOT / "crates" / "sagui-icons"
-
-NAMES = """
-file file-text file-plus file-minus file-x file-check file-search
-files folder folder-open folder-plus save save-all copy scissors clipboard
-clipboard-check clipboard-list clipboard-paste undo redo pencil pen-line
-type bold italic underline link unlink paperclip bookmark
-menu house x check plus minus ellipsis ellipsis-vertical
-chevron-up chevron-down chevron-left chevron-right
-chevrons-left chevrons-right chevrons-up-down
-arrow-up arrow-down arrow-left arrow-right arrow-up-down arrow-left-right
-external-link maximize minimize minimize-2 move
-refresh-cw refresh-ccw loader-circle
-info circle-alert triangle-alert circle-check circle-x circle-question-mark
-circle square square-check ban bell bell-off shield shield-check
-play pause skip-back skip-forward volume-2 volume-x mic mic-off
-
-user users user-plus user-minus log-in log-out
-settings settings-2 sliders-horizontal wrench
-database hard-drive server cpu monitor smartphone tablet laptop keyboard
-usb plug
-wifi wifi-off bluetooth globe cloud cloud-upload cloud-download download upload
-share-2
-panel-left panel-right panel-top panel-bottom columns-2 layout-grid layout-dashboard
-
-table list list-ordered list-checks list-tree list-filter
-calendar calendar-days clock timer history
-lock lock-open key eye eye-off
-search funnel arrow-up-narrow-wide arrow-down-wide-narrow zoom-in zoom-out
-tag tags
-message-square message-circle mail mail-open send inbox
-printer trash-2 archive
-power zap activity terminal code chart-line chart-column gauge
-star heart sun moon
-""".split()
-
-NAMES = list(dict.fromkeys(NAMES))
 
 MOVE, LINE, QUAD, CUBIC, CLOSE = range(5)
 SNAP_X, SNAP_Y = 0x10, 0x20
@@ -393,23 +371,40 @@ def sample_exact(subpaths):
     return lines
 
 
-def distance(p, lines):
-    best = math.inf
-    for line in lines:
+def farthest(lines, others, worst):
+    """The larger of `worst` and the distance from any sample of `lines` to
+    `others`. A point is done as soon as something is within the worst seen so
+    far, and the search starts where the last one ended, which is near."""
+    segments = []
+    for line in others:
         for a, b in zip(line, line[1:] or line):
             dx, dy = b[0] - a[0], b[1] - a[1]
-            length = dx * dx + dy * dy
-            t = 0 if length == 0 else max(0, min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length))
-            best = min(best, math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy))
-    return best
+            segments.append((a[0], a[1], dx, dy, dx * dx + dy * dy))
+    count, at = len(segments), 0
+    for line in lines:
+        for x, y in line[::4] + line[-1:]:
+            best = math.inf
+            for step in range(count):
+                # Outwards from the last one: at, at+1, at-1, at+2, ..
+                i = (at + (step + 1 >> 1 if step & 1 else -(step >> 1))) % count
+                ax, ay, dx, dy, length = segments[i]
+                px, py = x - ax, y - ay
+                t = 0 if length == 0 else (px * dx + py * dy) / length
+                t = 0 if t < 0 else 1 if t > 1 else t
+                ex, ey = px - t * dx, py - t * dy
+                d = ex * ex + ey * ey
+                if d < best:
+                    best, nearest = d, i
+                    if best <= worst * worst:
+                        break
+            at = nearest
+            worst = max(worst, math.sqrt(best))
+    return worst
 
 
-def error(exact, got):
-    """Hausdorff distance, sampled."""
-    return max(
-        max(distance(p, got) for line in exact for p in line[::4] + line[-1:]),
-        max(distance(p, exact) for line in got for p in line[::4] + line[-1:]),
-    )
+def error(exact, got, worst):
+    """Hausdorff distance, sampled, if it is above `worst`."""
+    return farthest(got, exact, farthest(exact, got, worst))
 
 
 def constant(name):
@@ -420,16 +415,18 @@ def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     source = pathlib.Path(sys.argv[1])
+    names = json.loads((source / "icon-nodes.json").read_text(encoding="utf-8"))
     icons, worst = [], (0.0, "")
-    for name in sorted(NAMES):
+    for name in sorted(names):
         svg = ET.parse(source / "icons" / f"{name}.svg").getroot()
         try:
             subpaths = [s for element in svg for s in subpaths_of_element(element)]
             data = encode(subpaths)
         except ValueError as e:
             sys.exit(f"{name}: {e}")
-        e = error(sample_exact(subpaths), decode(data))
-        worst = max(worst, (e, name))
+        e = error(sample_exact(subpaths), decode(data), worst[0])
+        if e > worst[0]:
+            worst = (e, name)
         icons.append((name, data))
     if worst[0] > MAX_ERROR:
         sys.exit(f"{worst[1]} is {worst[0]:.3f} units away from its source")
@@ -445,6 +442,9 @@ def main():
         out.append(f"/// Lucide `{name}`.")
         body = ", ".join(map(str, data))
         out.append(f"pub const {constant(name)}: Icon = Icon::from_data(&[{body}]);")
+    for old, name in FORMER.items():
+        out.append(f"/// [`{constant(name)}`] under its earlier name, `{old}`.")
+        out.append(f"pub const {constant(old)}: Icon = {constant(name)};")
     out += [
         "",
         "/// Every icon with its constant name, for pickers and galleries. Using it",

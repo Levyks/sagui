@@ -1,0 +1,9 @@
+<!-- Written for this test in the manner of outline sets with a clear background. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" style="fill: none; stroke: currentColor; stroke-width: 1.5">
+  <title>Thin</title>
+  <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
+  <g transform="translate(2, 2)" stroke-linecap="round">
+    <rect x="1" y="1" width="18" height="18" rx="3"/>
+    <polyline points="5,10 9,14 15,6"/>
+  </g>
+</svg>

@@ -1223,6 +1223,74 @@ mod readme {
     }
 }
 
+/// crates/sagui/docs/navigation.md
+mod routes {
+    use sagui::prelude::*;
+
+    #[derive(Clone, PartialEq)]
+    enum Route {
+        Overview,
+        Servers,
+        Server(String),
+        Settings,
+        NotFound(String),
+    }
+
+    impl RoutePath for Route {
+        fn to_path(&self) -> String {
+            match self {
+                Route::Overview => "/".into(),
+                Route::Servers => "/servers".into(),
+                Route::Server(name) => PathParts::new(["servers", name]).to_string(),
+                Route::Settings => "/settings".into(),
+                Route::NotFound(path) => path.clone(),
+            }
+        }
+
+        fn from_path(path: &str) -> Option<Self> {
+            match PathParts::parse(path).segments()[..] {
+                [] => Some(Route::Overview),
+                ["servers"] => Some(Route::Servers),
+                ["servers", name] => Some(Route::Server(name.into())),
+                ["settings"] => Some(Route::Settings),
+                _ => None,
+            }
+        }
+    }
+
+    fn console(router: Router<Route>) -> impl View {
+        let items = vec![
+            nav_route(Route::Overview, "Overview"),
+            nav_route(Route::Servers, "Servers").covers(|route| matches!(route, Route::Server(_))),
+        ];
+        nav_routes(router, items, move |route| match route {
+            Route::Overview => text("All is well").boxed(),
+            Route::Servers => link("nats-01", router, Route::Server("nats-01".into())).boxed(),
+            Route::Server(name) => text(name).boxed(),
+            Route::Settings => text("Settings").boxed(),
+            Route::NotFound(path) => text(format!("Nothing at {path}")).boxed(),
+        })
+        .footer_items(vec![nav_route(Route::Settings, "Settings")])
+    }
+
+    fn app() -> App {
+        let router = router(Route::Overview);
+        App::new().routes(router, |path| Route::NotFound(path.into()))
+    }
+
+    #[test]
+    fn the_sidebar_shows_the_page_of_the_route() {
+        let router = router(Route::Overview);
+        let mut ui = sagui::headless::TestApp::builder()
+            .size(1200, 600)
+            .mount(move || console(router));
+        router.go(Route::Server("nats-01".into()));
+        ui.pump_frame();
+        ui.by_text("nats-01").expect_visible();
+        let _linked = app;
+    }
+}
+
 /// crates/sagui/docs/custom-widgets.md
 mod own_log {
     use sagui::core::accesskit::{Node, Role};
@@ -1452,6 +1520,7 @@ fn the_snippets_are_the_ones_compiled() {
         "../../README.md",
         "docs/controls.md",
         "docs/custom-widgets.md",
+        "docs/navigation.md",
     ] {
         // The README is outside the package.
         let Ok(text) = std::fs::read_to_string(root.join(file)) else {
