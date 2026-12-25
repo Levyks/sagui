@@ -7,7 +7,7 @@ use sagui_core::{
     id::NodeId,
     localization::{Localization, Message},
     render::PaintCx,
-    tree::{AnyView, TreeLayoutCx, UiTree, ViewExt},
+    tree::{AnyView, NodeFlags, TreeLayoutCx, UiTree, View, ViewExt, Widget},
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -279,13 +279,87 @@ pub(crate) fn default_failed(message: String, retry: Retry, gap: f64) -> AnyView
     let text = if message.is_empty() {
         crate::label::localized_label(Message::LoadFailed)
     } else {
-        crate::label(message)
+        crate::label(message.clone())
     };
     crate::vstack((
-        text,
+        Failure {
+            text: text.boxed(),
+            message,
+        },
         crate::localized_button(Message::Retry).on_click(move || retry()),
     ))
     .gap(gap)
     .align(sagui_core::style::Alignment::Center)
     .boxed()
+}
+
+/// The words of a failure, read out when they appear: nothing else on screen
+/// says that a request is over.
+struct Failure {
+    text: AnyView,
+    /// Empty for the words of the locale.
+    message: String,
+}
+
+impl View for Failure {
+    fn build(self, tree: &mut UiTree) -> NodeId {
+        let text = self.text.build(tree);
+        let said = Said {
+            message: self.message,
+            fallback: String::new(),
+            size: Size::ZERO,
+        };
+        tree.insert_widget(said, smallvec::smallvec![text])
+    }
+}
+
+struct Said {
+    message: String,
+    fallback: String,
+    size: Size,
+}
+
+impl Widget for Said {
+    fn debug_name(&self) -> &'static str {
+        "load_failure"
+    }
+
+    fn semantic_leaf(&self) -> bool {
+        true
+    }
+
+    fn localization_changed(&mut self, localization: &Localization) {
+        localization
+            .message(Message::LoadFailed)
+            .clone_into(&mut self.fallback);
+    }
+
+    fn measure(
+        &mut self,
+        cx: &mut TreeLayoutCx<'_>,
+        children: &[NodeId],
+        constraints: BoxConstraints,
+    ) -> Size {
+        self.size = cx.measure_child(children[0], constraints);
+        self.size
+    }
+
+    fn arrange(&mut self, cx: &mut TreeLayoutCx<'_>, children: &[NodeId], bounds: Rect) {
+        cx.arrange_child(children[0], bounds);
+    }
+
+    fn paint(&self, _: &mut PaintCx<'_>, _: Rect, _: NodeFlags) {}
+
+    #[cfg(feature = "a11y")]
+    fn accessibility(&self, _: Rect, _: NodeFlags) -> Option<sagui_core::accesskit::Node> {
+        use sagui_core::accesskit::{Live, Node, Role};
+        let mut node = Node::new(Role::Status);
+        node.set_live(Live::Polite);
+        node.set_label(if self.message.is_empty() {
+            self.fallback.clone()
+        } else {
+            self.message.clone()
+        });
+        Some(node)
+    }
 }

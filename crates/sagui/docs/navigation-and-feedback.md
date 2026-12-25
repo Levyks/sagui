@@ -37,7 +37,7 @@ beside it and when focus leaves it. Meanwhile the page is out of reach.
 
 ### Sections, header and footer
 
-```rust,ignore
+```rust
 let mut items = vec![nav_item("Orders", orders()).icon(icons::INBOX)];
 items.extend(nav_section("Data", [
     nav_item("Meters", meters()),
@@ -77,15 +77,18 @@ at all.
 
 ## A list and its details
 
-```rust,ignore
+```rust
 let device = signal(None::<u32>);
 master_detail(
-    (move || device.get().is_some(), move |_| device.set(None)),
+    Binding::new(move || device.get().is_some(), move |_| device.set(None)),
     device_list(device),
     device_page(device),
 )
 .empty(empty_state("Choose a device"))
-.list_width((move || settings.width(), move |w| settings.set_width(w)))
+.list_width(Binding::new(
+    move || settings.width.get(),
+    move |w| settings.width.set(w),
+))
 ```
 
 `master_detail` takes whether something is chosen, the list and the details. It
@@ -184,13 +187,19 @@ such as why a form could not be saved, belongs in the form as well.
 
 ## Info bar
 
-```rust,ignore
-info_bar("The device has not reported since yesterday.")
-    .title("Out of date")
-    .warning()
-    .action(button("Read now").on_click(read))
-
-show(move || !closed.get(), info_bar("Saved").success().on_close(move || closed.set(true)))
+```rust
+col![
+    info_bar("The device has not reported since yesterday.")
+        .title("Out of date")
+        .warning()
+        .action(button("Read now").on_click(read)),
+    show(
+        move || !closed.get(),
+        info_bar("Saved")
+            .success()
+            .on_close(move || closed.set(true))
+    ),
+]
 ```
 
 A message that stays on the page until the application takes it away. It is grey
@@ -216,9 +225,13 @@ without the pill.
 
 ## Status dot
 
-```rust,ignore
-status_dot("Online").success()
-status_dot(move || link.get().name()).tone(move || link.get().tone()).pulse(busy)
+```rust
+col![
+    status_dot("Online").success(),
+    status_dot(move || link.get().name())
+        .tone(move || link.get().tone())
+        .pulse(busy),
+]
 ```
 
 A small dot in the colour of a tone. The name is required: it is what a screen

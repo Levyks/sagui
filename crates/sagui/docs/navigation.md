@@ -8,7 +8,7 @@ one another, `page_stack`. See [navigation and feedback](navigation-and-feedback
 
 ## The router
 
-```rust,ignore
+```rust
 #[derive(Clone, PartialEq)]
 enum Route {
     Overview,
@@ -19,9 +19,9 @@ enum Route {
 let router = router(Route::Overview);
 
 router.view(move |route| match route {
-    Route::Overview => overview(router).any(),
-    Route::Servers => servers(router).any(),
-    Route::Server(name) => server(router, name).any(),
+    Route::Overview => overview(router).boxed(),
+    Route::Servers => servers(router).boxed(),
+    Route::Server(name) => server(router, name).boxed(),
 })
 ```
 
@@ -70,7 +70,7 @@ A text field that uses Alt+Left itself, as on a Mac, keeps it.
 A guard is asked before a page is left. Made while a page is built, it is for that
 page and goes with it; made elsewhere, it is asked about every change.
 
-```rust,ignore
+```rust
 let asking = signal(None::<Leaving<Route>>);
 router.guard(move |leaving| {
     if !dirty.get() {
@@ -92,13 +92,14 @@ closing the browser tab, does not ask.
 
 To be reached from outside, a route is written as a path and read back:
 
-```rust,ignore
+```rust
 impl RoutePath for Route {
     fn to_path(&self) -> String {
         match self {
             Route::Overview => "/".into(),
             Route::Servers => "/servers".into(),
             Route::Server(name) => PathParts::new(["servers", name]).to_string(),
+            Route::NotFound(path) => path.clone(),
         }
     }
 
@@ -111,7 +112,11 @@ impl RoutePath for Route {
         }
     }
 }
+```
 
+Then hand the router to the application:
+
+```rust
 App::new()
     .routes(router, |path| Route::NotFound(path.into()))
     .run(app)

@@ -4,7 +4,7 @@ Sagui needs no async runtime. A future is polled on the UI thread and woken thro
 
 ## Load one thing
 
-```rust,ignore
+```rust
 let selected = signal(1);
 let server = load(move || {
     let id = selected.get();          // a change loads again
@@ -32,8 +32,8 @@ The handle is `Copy`:
 | `every(duration)` | refresh on a timer |
 | `loading_view(..)`, `error_view(..)` | your own views in place of the defaults |
 
-```rust,ignore
-let streams = load(move || { async move { api.streams().await } })
+```rust
+let streams = load(move || async move { api.streams().await })
     .every(Duration::from_secs(5))
     .loading_view(|| skeleton_text(4))
     .error_view(|message, retry| {
@@ -49,13 +49,15 @@ let streams = load(move || { async move { api.streams().await } })
 
 For what the user starts, such as a deletion:
 
-```rust,ignore
+```rust
 let delete = task(move |()| {
     let name = name.get();
     async move { api.delete_stream(name).await }
 })
 .on_success(move |()| streams.refresh())
-.on_error(move |message| notes.danger(message));
+.on_error(move |message| {
+    notes.danger(message);
+});
 
 button("Delete stream").danger().action(delete)
 ```
@@ -66,7 +68,7 @@ The button is busy until it is over, keeps the keyboard focus and cannot start i
 
 Tell the application how to start a future:
 
-```rust,ignore
+```rust
 let runtime = tokio::runtime::Runtime::new()?;
 let handle = runtime.handle().clone();
 App::new()
@@ -84,7 +86,7 @@ The future and its result have to be `Send` on native targets, with or without a
 
 For many messages, such as a subscription, use `UiDispatcher::batches`. It delivers what arrived as one `Vec`, at most once per frame. Its queue has a limit; when it is full, the oldest message is dropped and counted.
 
-```rust,ignore
+```rust
 let lines = signal(Vec::new());
 let sender = ui_dispatcher().unwrap().batches(1_000, move |batch: Vec<String>| {
     lines.update(|lines| lines.extend(batch));
@@ -105,10 +107,10 @@ std::thread::spawn(move || {
 
 `sagui::headless::Replies` stands for the server. The test answers, fails or leaves each request waiting, and no real time passes.
 
-```rust,ignore
+```rust
 let replies = Replies::<String>::new();
 let server = replies.clone();
-let mut ui = TestApp::new(page(move || server.request()));
+let mut ui = TestApp::builder().mount(move || page(move || server.request()));
 ui.by_text("Loading…").expect_count(1);
 replies.fail("no route to host");
 ui.run_tasks();

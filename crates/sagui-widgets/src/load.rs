@@ -467,7 +467,6 @@ impl View for LoadView {
                 error: None,
                 phase: 0.0,
                 name: String::new(),
-                failed_name: String::new(),
                 lost: None,
             },
             SmallVec::new(),
@@ -486,7 +485,6 @@ struct Loaded {
     phase: f64,
     #[cfg_attr(not(feature = "a11y"), allow(dead_code))]
     name: String,
-    failed_name: String,
     /// The focus was on something that was taken away, such as Retry, and
     /// waits for what comes in its place. Whether it showed.
     lost: Option<bool>,
@@ -518,9 +516,6 @@ impl Widget for Loaded {
         localization
             .message(Message::Loading)
             .clone_into(&mut self.name);
-        localization
-            .message(Message::LoadFailed)
-            .clone_into(&mut self.failed_name);
     }
 
     fn hit_test_visible(&self) -> bool {
@@ -550,11 +545,6 @@ impl Widget for Loaded {
                 let id = tree.mount(|tree| match &looks.failed {
                     Some(make) => make(shown, retry).build(tree),
                     None => crate::status::default_failed(shown, retry, gap).build(tree),
-                });
-                // Screen readers would not learn of it otherwise: nothing moves.
-                tree.announce(match message.is_empty() {
-                    true => self.failed_name.clone(),
-                    false => message.clone(),
                 });
                 (message, id)
             });
