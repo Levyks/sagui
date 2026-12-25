@@ -5,6 +5,8 @@ members = [
     "crates/sagui-core",
     "crates/sagui-derive",
     "crates/sagui-icons",
+    "crates/sagui-i18n",
+    "crates/sagui-i18n-macros",
     "crates/sagui-widgets",
     "crates/sagui-headless",
     "crates/sagui-winit",
@@ -44,6 +46,7 @@ sagui-android = { path = "crates/sagui-android", version = "0.5.0" }
 sagui-derive = { path = "crates/sagui-derive", version = "0.5.0" }
 sagui-core = { path = "crates/sagui-core", version = "0.5.0", default-features = false }
 sagui-widgets = { path = "crates/sagui-widgets", version = "0.5.0", default-features = false }
+sagui-i18n-macros = { path = "crates/sagui-i18n-macros", version = "0.5.0" }
 sagui-icons = { path = "crates/sagui-icons", version = "0.5.0" }
 sagui-headless = { path = "crates/sagui-headless", version = "0.5.0", default-features = false }
 sagui-winit = { path = "crates/sagui-winit", version = "0.5.0", default-features = false }

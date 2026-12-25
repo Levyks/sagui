@@ -1,0 +1,23 @@
+[package]
+name = "sagui-i18n"
+description = "Typed translations for sagui applications"
+publish = false # a prototype
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sagui-core.workspace = true
+sagui-widgets.workspace = true
+sagui-i18n-macros.workspace = true
+
+[dev-dependencies]
+sagui = { path = "../sagui", features = ["headless", "locale-pt-br"] }

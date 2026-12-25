@@ -1,8 +1,9 @@
 //! Services a tree lends to the views it mounts: the UI dispatcher set by the
 //! host and the tree's timers.
-use crate::reactive::{Memo, RwSignal};
+use crate::localization::Localization;
+use crate::reactive::{Memo, ReadSignal, RwSignal};
 use crate::{platform::UiDispatcher, timer::Timers};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// Reads the current date: year, month (1 to 12) and day of the month.
@@ -15,11 +16,14 @@ pub(crate) struct Host {
     pub timers: Timers,
     pub today: Option<TodaySource>,
     pub system_dark: Option<RwSignal<Option<bool>>>,
+    pub locale: RwSignal<Option<Localization>>,
 }
 
 thread_local! {
     static PC_SHORTCUTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static CURRENT: RefCell<Option<Host>> = const { RefCell::new(None) };
+    /// The locale of the tree that mounted a view last, for event handlers.
+    static LOCALE: Cell<Option<RwSignal<Option<Localization>>>> = const { Cell::new(None) };
 }
 
 /// Restores the previous host services when dropped.
@@ -33,6 +37,7 @@ impl Drop for Entered {
 }
 
 pub(crate) fn enter(host: Host) -> Entered {
+    LOCALE.set(Some(host.locale));
     Entered(CURRENT.with(|current| current.replace(Some(host))))
 }
 
@@ -85,6 +90,17 @@ pub fn system_dark() -> Memo<bool> {
     let signal =
         CURRENT.with(|current| current.borrow().as_ref().and_then(|host| host.system_dark));
     Memo::new(move || signal.and_then(|signal| signal.get()) == Some(true))
+}
+
+/// The locale of the tree that is mounting the current view, live. Outside a mount,
+/// such as in an event handler, it is that of the tree that mounted a view last.
+/// `None` before the first view. For crates that translate an application's own text.
+pub fn localization() -> Option<ReadSignal<Option<Localization>>> {
+    CURRENT
+        .with(|current| current.borrow().as_ref().map(|host| host.locale))
+        .or_else(|| LOCALE.get())
+        .filter(|locale| locale.is_alive())
+        .map(RwSignal::read_only)
 }
 
 /// The dispatcher of the tree that is mounting the current view.
