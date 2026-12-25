@@ -2022,6 +2022,28 @@ impl WinitAppHandler {
     }
 }
 
+/// The renderers to try for an app which named `backend`.
+///
+/// Only that one, except where `WGPU_BACKEND` asks `wgpu` for OpenGL alone on
+/// Windows, which is not built: `wgpu` says so and the other renderers follow.
+fn chosen_chain(backend: RenderBackend, wgpu_backend: Option<&str>) -> Vec<RenderBackend> {
+    #[cfg_attr(not(all(windows, has_wgpu)), allow(unused_mut))]
+    let mut chain = vec![backend];
+    #[cfg(all(windows, has_wgpu))]
+    if backend == RenderBackend::Wgpu
+        && wgpu_backend.is_some_and(|asked| {
+            ["gl", "gles", "opengl"]
+                .iter()
+                .any(|gl| asked.trim().eq_ignore_ascii_case(gl))
+        })
+    {
+        let others = RenderBackend::fallback_chain();
+        chain.extend(others.into_iter().filter(|&other| other != backend));
+    }
+    let _ = wgpu_backend;
+    chain
+}
+
 #[cfg(test)]
 mod theme_tests {
     use sagui_core::style::{Accent, IntoThemeSource, Theme};
@@ -2060,27 +2082,6 @@ mod no_renderer {
     fn starting_a_window_says_which_features_bring_a_renderer() {
         WinitPlatformHost::new().run(AppConfig::default(), None);
     }
-}
-
-/// The renderers to try for an app which named `backend`.
-///
-/// Only that one, except where `WGPU_BACKEND` asks `wgpu` for OpenGL alone on
-/// Windows, which is not built: `wgpu` says so and the other renderers follow.
-fn chosen_chain(backend: RenderBackend, wgpu_backend: Option<&str>) -> Vec<RenderBackend> {
-    let mut chain = vec![backend];
-    #[cfg(all(windows, has_wgpu))]
-    if backend == RenderBackend::Wgpu
-        && wgpu_backend.is_some_and(|asked| {
-            ["gl", "gles", "opengl"]
-                .iter()
-                .any(|gl| asked.trim().eq_ignore_ascii_case(gl))
-        })
-    {
-        let others = RenderBackend::fallback_chain();
-        chain.extend(others.into_iter().filter(|&other| other != backend));
-    }
-    let _ = wgpu_backend;
-    chain
 }
 
 #[cfg(all(test, windows, has_wgpu))]

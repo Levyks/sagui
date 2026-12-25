@@ -115,7 +115,7 @@ pub(crate) trait Backend: NativeView {
 }
 
 /// What a backend is made from.
-#[cfg_attr(not(any(windows, feature = "headless")), allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) struct Start<'a> {
     pub host: &'a dyn Any,
     pub events: NativeEvents,
