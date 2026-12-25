@@ -344,9 +344,15 @@ impl DateWidget {
         self.editor.measure(|s| cx.measure_text(s, font_size));
     }
 
-    fn set_value(&mut self, cx: &mut Cx<'_>, value: Span) {
-        self.cached = value;
+    /// Writes the value and notes what the model kept, so that is not taken for
+    /// a change from outside.
+    fn store(&mut self, value: Span) {
         self.value.set(value);
+        self.cached = self.value.get_untracked();
+    }
+
+    fn set_value(&mut self, cx: &mut Cx<'_>, value: Span) {
+        self.store(value);
         self.show_value();
         self.measure_text(cx);
         cx.request_layout();
@@ -368,8 +374,7 @@ impl DateWidget {
                 _ => return,
             }
         };
-        self.cached = next;
-        self.value.set(next);
+        self.store(next);
     }
 
     fn commit(&mut self, cx: &mut Cx<'_>) {

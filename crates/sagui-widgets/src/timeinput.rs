@@ -278,8 +278,9 @@ impl TimeWidget {
             self.text_error.set_if_changed(None);
         }
         if time != self.cached {
-            self.cached = time;
             self.value.set(time);
+            // What the model kept, which is shown when the field is left.
+            self.cached = self.value.get_untracked();
         }
         cx.request_paint();
     }
@@ -295,6 +296,13 @@ impl TimeWidget {
         self.pending = None;
         self.shown = true;
         self.text_error.set_if_changed(None);
+    }
+
+    /// Shows what the model kept, if it is not what was typed.
+    fn show_stored(&mut self) {
+        if self.assembled().is_some() && self.assembled() != self.cached {
+            self.load();
+        }
     }
 
     fn move_to(&mut self, segment: isize) {
@@ -552,6 +560,7 @@ impl Widget for TimeWidget {
                 self.active = 0;
                 self.pending = None;
                 let partial = self.assembled().is_none() && self.parts.iter().any(Option::is_some);
+                self.show_stored();
                 if partial {
                     let error = ValidationError::keyed(Message::InvalidTime);
                     self.text_error.set_if_changed(Some(error));
@@ -571,6 +580,12 @@ impl Widget for TimeWidget {
                     Key::Up => self.step(true),
                     Key::Down => self.step(false),
                     Key::Backspace | Key::Delete => self.clear(),
+                    // Not consumed: Enter may also submit a form.
+                    Key::Enter => {
+                        self.show_stored();
+                        cx.request_paint();
+                        return Propagation::Continue;
+                    }
                     _ => return Propagation::Continue,
                 }
                 self.publish(cx);

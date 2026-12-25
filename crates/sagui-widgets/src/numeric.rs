@@ -447,6 +447,8 @@ impl<T: NumberValue> View for NumericUpDown<T> {
         let focused = signal(false);
         let (children, slots) = self.around.build(tree, focused, None);
         let widget = NumericWidget {
+            narrow: narrowed::<T>,
+            before: None,
             locale: tree.localization().clone(),
             editor,
             typed: false,
@@ -483,7 +485,22 @@ impl<T: NumberValue> View for NumericUpDown<T> {
     }
 }
 
+/// `number` as the value's type keeps it. An `f32` holds 1.1 as a slightly
+/// different `f64`, which the field has to compare with. Integers are exact.
+fn narrowed<T: NumberValue>(number: Number) -> Number {
+    if T::INTEGER {
+        return number;
+    }
+    T::from_number(Some(number))
+        .and_then(|value| value.number())
+        .unwrap_or(number)
+}
+
 struct NumericWidget {
+    narrow: fn(Number) -> Number,
+    /// What the value was when typing began, to go back to if the text is
+    /// more than the type holds.
+    before: Option<Number>,
     locale: Localization,
     editor: SingleLineEditor,
     /// The text was typed and may differ from the formatted value.
@@ -550,10 +567,16 @@ impl NumericWidget {
         self.editor.measure(|s| cx.measure_text(s, font_size));
     }
 
-    /// Sets the value and shows it formatted.
-    fn set_value(&mut self, cx: &mut Cx<'_>, value: Option<Number>) {
-        self.cached = value;
+    /// Writes the value and notes what the model made of it, which may round,
+    /// clamp or refuse. So that is not taken for a change from outside.
+    fn store(&mut self, value: Option<Number>) {
         self.value.set(value);
+        self.cached = self.value.get_untracked();
+    }
+
+    /// Sets the value and shows what is stored, formatted.
+    fn set_value(&mut self, cx: &mut Cx<'_>, value: Option<Number>) {
+        self.store(value);
         self.show_value();
         self.measure_text(cx);
         cx.request_layout();
@@ -569,11 +592,15 @@ impl NumericWidget {
             None if self.integer => Number::Int(0),
             None => Number::Float(0.0),
         };
-        self.set_value(cx, Some(next.clamp(self.range).rounded(self.decimals)));
+        let next = (self.narrow)(next.clamp(self.range).rounded(self.decimals));
+        self.set_value(cx, Some(next));
     }
 
     /// Applies a number while it is being typed, leaving the text alone.
     fn apply_typed(&mut self) {
+        if !self.typed {
+            self.before = self.cached;
+        }
         self.typed = true;
         self.text_error.set_if_changed(None);
         let text = self.editor.cached_text();
@@ -584,12 +611,13 @@ impl NumericWidget {
             None
         } else {
             match parse(text, self.integer, &self.locale) {
-                Some(v) if v.within(self.range) => Some(v.rounded(self.decimals)),
+                Some(v) if (self.narrow)(v).within(self.range) => {
+                    Some((self.narrow)(v.rounded(self.decimals)))
+                }
                 _ => return,
             }
         };
-        self.cached = next;
-        self.value.set(next);
+        self.store(next);
     }
 
     fn commit(&mut self, cx: &mut Cx<'_>) {
@@ -604,7 +632,7 @@ impl NumericWidget {
         let Some(number) = parse(text, self.integer, &self.locale) else {
             return self.set_value(cx, self.cached);
         };
-        let number = number.rounded(self.decimals);
+        let number = (self.narrow)(number.rounded(self.decimals));
         if number.within(self.range) {
             self.set_value(cx, Some(number));
         } else if self.clamp {
@@ -612,6 +640,8 @@ impl NumericWidget {
         } else if number.within(self.limits) {
             self.set_value(cx, Some(number));
         } else {
+            // Not what was typed up to the digit that was too much either.
+            self.store(self.before);
             self.typed = false;
             let style = Style {
                 decimals: self.decimals,
@@ -978,7 +1008,8 @@ impl Widget for NumericWidget {
                     _ => None,
                 };
                 if let Some(number) = number {
-                    self.set_value(cx, Some(number.clamp(self.range)));
+                    let number = (self.narrow)(number).clamp(self.range);
+                    self.set_value(cx, Some(number));
                 }
             }
             _ => {}

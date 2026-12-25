@@ -686,3 +686,6 @@ mod popup_placement_tests;
 
 #[cfg(all(test, feature = "a11y"))]
 mod popup_tests;
+
+#[cfg(test)]
+mod control_fix_tests;

@@ -1,0 +1,211 @@
+//! What the field holds and shows when the model keeps something else than what
+//! was typed, and after a form reset.
+use super::*;
+use sagui_core::accesskit::Role;
+use sagui_core::event::{Key, Modifiers};
+use sagui_core::reactive::{Binding, RwSignal, signal};
+use sagui_widgets::{
+    NumberValue, NumericUpDown, SimpleDate, SimpleTime, date_picker, numeric_up_down, time_input,
+    vstack,
+};
+
+const NONE: Modifiers = Modifiers::empty();
+const CTRL: Modifiers = Modifiers::CTRL;
+
+fn field<T: NumberValue>(view: NumericUpDown<T>) -> TestHarness {
+    let mut ui = TestHarness::new(vstack((view,)));
+    ui.press_key(Key::Tab, NONE);
+    ui
+}
+
+/// Replaces the text of the focused field, one character at a time.
+fn retype(ui: &mut TestHarness, text: &str) {
+    ui.press_key(Key::Char('a'), CTRL);
+    for c in text.chars() {
+        ui.type_text(&c.to_string());
+        ui.pump_frame();
+    }
+}
+
+/// What is painted, which for a lone field is its text.
+fn shown(ui: &TestHarness) -> String {
+    ui.drawn_texts().join("|")
+}
+
+fn enter(ui: &mut TestHarness) {
+    ui.press_key(Key::Enter, NONE);
+    ui.pump_frame();
+}
+
+#[test]
+fn an_f32_field_stores_what_is_typed() {
+    for typed in ["1.15", "0.25", "0.15", "2.05", "1234.5"] {
+        let value = signal(0.0f32);
+        let mut ui = field(numeric_up_down(value).decimals(2).grouping(false));
+        retype(&mut ui, typed);
+        assert_eq!(shown(&ui), typed, "while typing");
+        enter(&mut ui);
+        assert_eq!(value.get(), typed.parse::<f32>().unwrap());
+    }
+    let value = signal(None::<f32>);
+    let mut ui = field(numeric_up_down(value).decimals(2));
+    retype(&mut ui, "1.15");
+    assert_eq!(value.get(), Some(1.15));
+}
+
+#[test]
+fn a_typed_bound_of_an_f32_range_applies_while_typing() {
+    let value = signal(0.5f32);
+    let mut ui = field(numeric_up_down(value).decimals(1).range(0.1, 0.7));
+    retype(&mut ui, "0.7");
+    assert_eq!(value.get(), 0.7);
+    retype(&mut ui, "0.1");
+    assert_eq!(value.get(), 0.1);
+}
+
+#[test]
+fn integers_are_stored_exactly_or_refused() {
+    let value = signal(0i64);
+    let mut ui = field(numeric_up_down(value).grouping(false));
+    for typed in [
+        "9007199254740993",
+        "-9223372036854775808",
+        "9223372036854775807",
+    ] {
+        retype(&mut ui, typed);
+        enter(&mut ui);
+        assert_eq!(value.get().to_string(), typed);
+    }
+    retype(&mut ui, "9223372036854775808");
+    enter(&mut ui);
+    assert_eq!(value.get(), i64::MAX, "not a prefix of what was refused");
+    assert!(
+        shown(&ui).contains("9223372036854775808|"),
+        "{}",
+        shown(&ui)
+    );
+
+    let value = signal(7u8);
+    let mut ui = field(numeric_up_down(value));
+    retype(&mut ui, "256");
+    enter(&mut ui);
+    assert_eq!(value.get(), 7);
+    assert!(shown(&ui).contains("256|"), "{}", shown(&ui));
+}
+
+#[test]
+fn buttons_keys_and_wheel_step_an_f32_without_drift() {
+    let value = signal(0.0f32);
+    let mut ui = field(numeric_up_down(value).decimals(1).step(0.1));
+    let at = ui.by_role(Role::SpinButton).center();
+    for i in 0..10 {
+        match i % 2 {
+            0 => ui.press_key(Key::Up, NONE),
+            _ => ui.wheel_at(at, 0.0, 40.0),
+        }
+        ui.pump_frame();
+    }
+    assert_eq!(value.get(), 1.0);
+    assert_eq!(shown(&ui), "1.0");
+}
+
+/// A model that keeps multiples of five, at most 100, or refuses odd numbers.
+fn lossy(kind: &str, stored: RwSignal<i32>) -> Binding<i32> {
+    let write: fn(i32) -> Option<i32> = match kind {
+        "rounds" => |v| Some((v + 2) / 5 * 5),
+        "clamps" => |v| Some(v.min(100)),
+        _ => |v| (v % 2 == 0).then_some(v),
+    };
+    Binding::new(
+        move || stored.get(),
+        move |v| {
+            if let Some(v) = write(v) {
+                stored.set(v);
+            }
+        },
+    )
+}
+
+#[test]
+fn a_lossy_model_leaves_typing_alone_and_shows_what_it_kept_after_enter_or_blur() {
+    for (kind, typed, kept) in [
+        ("rounds", "123", 125),
+        ("clamps", "999", 100),
+        ("refuses", "25", 2),
+    ] {
+        for blur in [false, true] {
+            let stored = signal(0);
+            let mut ui = TestHarness::new(vstack((
+                numeric_up_down(lossy(kind, stored)),
+                sagui_widgets::button("other"),
+            )));
+            ui.press_key(Key::Tab, NONE);
+            retype(&mut ui, typed);
+            assert!(
+                shown(&ui).starts_with(typed),
+                "{kind} typing: {}",
+                shown(&ui)
+            );
+            if blur {
+                ui.press_key(Key::Tab, NONE);
+                ui.pump_frame();
+            } else {
+                enter(&mut ui);
+            }
+            assert_eq!(stored.get(), kept, "{kind}");
+            assert!(
+                shown(&ui).starts_with(&format!("{kept}|")),
+                "{kind}: {}",
+                shown(&ui)
+            );
+        }
+    }
+}
+
+#[derive(Default)]
+struct Order {
+    quantity: i32,
+}
+
+#[test]
+fn a_projected_field_is_read_back_at_once() {
+    let order = signal(Order::default());
+    let mut ui = field(numeric_up_down(
+        order.slice(|o| &o.quantity, |o| &mut o.quantity),
+    ));
+    retype(&mut ui, "123");
+    assert_eq!(shown(&ui), "123");
+    enter(&mut ui);
+    assert_eq!(order.with(|o| o.quantity), 123);
+    assert_eq!(shown(&ui), "123");
+}
+
+#[test]
+fn a_lossy_date_or_time_model_leaves_typing_alone() {
+    let stored = signal(None::<SimpleDate>);
+    let first_of_month = Binding::new(
+        move || stored.get(),
+        move |v: Option<SimpleDate>| stored.set(v.map(|d| SimpleDate::new(d.year, d.month, 1))),
+    );
+    let mut ui = TestHarness::new(vstack((date_picker(first_of_month),)));
+    ui.press_key(Key::Tab, NONE);
+    retype(&mut ui, "12/24/2026");
+    assert_eq!(shown(&ui), "12/24/2026");
+    enter(&mut ui);
+    assert_eq!(shown(&ui), "12/01/2026");
+
+    let stored = signal(None::<SimpleTime>);
+    let whole_hours = Binding::new(
+        move || stored.get(),
+        move |v: Option<SimpleTime>| stored.set(v.map(|t| SimpleTime::new(t.hour, 0))),
+    );
+    let mut ui = TestHarness::new(vstack((time_input(whole_hours),)));
+    ui.press_key(Key::Tab, NONE);
+    for digit in ["0", "9", "4", "5"] {
+        ui.type_text(digit);
+        ui.pump_frame();
+    }
+    assert!(shown(&ui).starts_with("09|45"), "{}", shown(&ui));
+    enter(&mut ui);
+    assert!(shown(&ui).starts_with("09|00"), "{}", shown(&ui));
+}
