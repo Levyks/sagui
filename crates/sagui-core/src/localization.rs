@@ -436,15 +436,32 @@ pub struct LocaleFormats {
 /// field by field. A built-in pack gives them too, as `packs::...().formats().clone()`.
 /// A loop in place of a copy of the allocation for each name.
 #[inline(never)]
-fn owned<const N: usize>(names: &[&str; N]) -> [String; N] {
-    std::array::from_fn(|i| names[i].to_owned())
+fn fill(into: &mut [String], names: &[&str]) {
+    for (into, name) in into.iter_mut().zip(names) {
+        *into = (*name).to_owned();
+    }
 }
 
 impl Default for LocaleFormats {
     fn default() -> Self {
-        Self {
+        let mut formats = Self {
             language_tag: "en-US".into(),
-            months: owned(&[
+            months: Default::default(),
+            abbreviated_months: Default::default(),
+            weekdays: Default::default(),
+            first_weekday: Weekday::Sunday,
+            date_order: DateOrder::MonthDayYear,
+            date_separator: '/',
+            month_year: "{month} {year}".into(),
+            decimal_separator: '.',
+            weekday_names: Default::default(),
+            long_date: "{weekday}, {day} {month} {year}".into(),
+            hour12: true,
+            day_periods: Default::default(),
+        };
+        fill(
+            &mut formats.months,
+            &[
                 "January",
                 "February",
                 "March",
@@ -457,17 +474,21 @@ impl Default for LocaleFormats {
                 "October",
                 "November",
                 "December",
-            ]),
-            abbreviated_months: owned(&[
+            ],
+        );
+        fill(
+            &mut formats.abbreviated_months,
+            &[
                 "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-            ]),
-            weekdays: owned(&["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]),
-            first_weekday: Weekday::Sunday,
-            date_order: DateOrder::MonthDayYear,
-            date_separator: '/',
-            month_year: "{month} {year}".into(),
-            decimal_separator: '.',
-            weekday_names: owned(&[
+            ],
+        );
+        fill(
+            &mut formats.weekdays,
+            &["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"],
+        );
+        fill(
+            &mut formats.weekday_names,
+            &[
                 "Sunday",
                 "Monday",
                 "Tuesday",
@@ -475,11 +496,10 @@ impl Default for LocaleFormats {
                 "Thursday",
                 "Friday",
                 "Saturday",
-            ]),
-            long_date: "{weekday}, {day} {month} {year}".into(),
-            hour12: true,
-            day_periods: owned(&["AM", "PM"]),
-        }
+            ],
+        );
+        fill(&mut formats.day_periods, &["AM", "PM"]);
+        formats
     }
 }
 
