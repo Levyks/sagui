@@ -3,6 +3,7 @@
 mod closest;
 
 pub use closest::closest;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 /// Stable keys for strings owned by Sagui.
@@ -584,7 +585,7 @@ impl std::error::Error for MissingMessage {}
 #[derive(Clone, Debug)]
 struct Catalog {
     formats: LocaleFormats,
-    messages: [String; Message::ALL.len()],
+    messages: [Cow<'static, str>; Message::ALL.len()],
 }
 
 /// A complete locale for Sagui controls. Clones share the catalog.
@@ -599,18 +600,17 @@ impl Localization {
         messages: impl IntoIterator<Item = (Message, impl Into<String>)>,
         fallback: Option<&Self>,
     ) -> Result<Self, MissingMessage> {
-        let mut catalog = std::array::from_fn(|_| String::new());
+        let mut catalog = std::array::from_fn(|_| Cow::Borrowed(""));
         for (key, text) in messages {
-            catalog[key as usize] = text.into();
+            catalog[key as usize] = Cow::Owned(text.into());
         }
         for key in Message::ALL {
             let entry = &mut catalog[key as usize];
             if entry.is_empty() {
-                *entry = fallback
-                    .map(|f| f.message(key))
-                    .or(key.default_text())
-                    .ok_or(MissingMessage(key))?
-                    .to_owned();
+                *entry = match fallback {
+                    Some(fallback) => fallback.0.messages[key as usize].clone(),
+                    None => Cow::Borrowed(key.default_text().ok_or(MissingMessage(key))?),
+                };
             }
         }
         Ok(Self(Arc::new(Catalog {
@@ -619,8 +619,33 @@ impl Localization {
         })))
     }
 
+    /// A bundled pack. The texts stay where they are in the program, and a test
+    /// sees that none is missing.
+    #[cfg(any(
+        feature = "locale-en",
+        feature = "locale-pt-br",
+        feature = "locale-de-de",
+        feature = "locale-es-es",
+        feature = "locale-fr-fr",
+        feature = "locale-ja-jp",
+        feature = "locale-zh-cn"
+    ))]
+    fn packed(formats: LocaleFormats, texts: &[(Message, &'static str)]) -> Self {
+        let mut messages = std::array::from_fn(|_| Cow::Borrowed(""));
+        for &(key, text) in texts {
+            messages[key as usize] = Cow::Borrowed(text);
+        }
+        for key in Message::ALL {
+            let entry: &mut Cow<'static, str> = &mut messages[key as usize];
+            if entry.is_empty() {
+                *entry = Cow::Borrowed(key.default_text().unwrap_or_default());
+            }
+        }
+        Self(Arc::new(Catalog { formats, messages }))
+    }
+
     pub fn with_override(mut self, key: Message, text: impl Into<String>) -> Self {
-        Arc::make_mut(&mut self.0).messages[key as usize] = text.into();
+        Arc::make_mut(&mut self.0).messages[key as usize] = Cow::Owned(text.into());
         self
     }
 
@@ -706,53 +731,13 @@ pub mod packs {
     #[cfg(feature = "locale-en")]
     pub fn english() -> Localization {
         use Message::*;
-        Localization::new(
+        // The other texts are those of `default_text`: one copy in the program.
+        Localization::packed(
             LocaleFormats::default(),
-            [
+            &[
                 (Cut, "Cut"),
                 (Copy, "Copy"),
                 (Paste, "Paste"),
-                (Undo, "Undo"),
-                (Redo, "Redo"),
-                (Delete, "Delete"),
-                (SelectAll, "Select all"),
-                (Required, "This field is required"),
-                (Close, "Close"),
-                (MoreItems, "More"),
-                (RangeMinimum, "Minimum"),
-                (RangeMaximum, "Maximum"),
-                (ToggleNavigation, "Toggle navigation"),
-                (Back, "Back"),
-                (Refresh, "Refresh"),
-                (Zoom, "Zoom"),
-                (SplitterName, "Resize"),
-                (MoveUp, "Move up"),
-                (MoveDown, "Move down"),
-                (MoveIntoAbove, "Move into the item above"),
-                (MoveOut, "Move out a level"),
-                (MoveLeft, "Move left"),
-                (MoveRight, "Move right"),
-                (MoveToNextTabs, "Move to the next tab group"),
-                (MoveToPreviousTabs, "Move to the previous tab group"),
-                (WidenColumn, "Wider"),
-                (NarrowColumn, "Narrower"),
-                (CommandPalette, "Command palette"),
-                (SearchCommands, "Search commands"),
-                (NoCommands, "No matching commands"),
-                (
-                    ReorderMoved,
-                    "Moved {name} to position {position} of {total}",
-                ),
-                (
-                    ReorderMovedMany,
-                    "Moved {count} items to position {position} of {total}",
-                ),
-                (
-                    ReorderMovedUnnamed,
-                    "Moved the item to position {position} of {total}",
-                ),
-                (ReorderMovedInto, "Moved {name} into {target}"),
-                (ReorderMovedManyInto, "Moved {count} items into {target}"),
                 (PasswordShow, "Show"),
                 (PasswordHide, "Hide"),
                 (FileHome, "Home"),
@@ -762,63 +747,15 @@ pub mod packs {
                 (FilePath, "Path..."),
                 (FileCancel, "Cancel"),
                 (FileOpen, "Open"),
-                (NoItems, "No items"),
-                (Loading, "Loading…"),
-                (LoadFailed, "Could not load"),
-                (Retry, "Retry"),
-                (PageFailed, "This page could not be shown"),
-                (OpenInBrowser, "Open in browser"),
-                (PageUnsupported, "Web pages cannot be shown here"),
-                (CodeBoxLeave, "Press Escape, then Tab to leave"),
-                (TypeToSearch, "Type to search"),
-                (Remove, "Remove {}"),
-                (Create, "Create “{}”"),
-                (RequiredMarker, "(required)"),
-                (Checking, "Checking…"),
-                (CheckFailed, "Could not check this value"),
-                (NumberTooSmall, "Must be at least {value}"),
-                (NumberTooLarge, "Must be at most {value}"),
-                (ClearText, "Clear"),
-                (OpenCalendar, "Open calendar"),
-                (PreviousMonth, "Previous month"),
-                (NextMonth, "Next month"),
-                (PreviousYear, "Previous years"),
-                (NextYear, "Next years"),
-                (InvalidDate, "Enter a valid date"),
-                (DateTooEarly, "Choose a date on or after {value}"),
-                (DateTooLate, "Choose a date on or before {value}"),
-                (DateUnavailable, "This date is not available"),
-                (InvalidTime, "Enter a complete time"),
-                (Hour, "Hour"),
-                (Minute, "Minute"),
-                (Second, "Second"),
-                (DayPeriod, "AM or PM"),
-                (Hue, "Hue"),
-                (Saturation, "Saturation"),
-                (Brightness, "Brightness"),
-                (Opacity, "Opacity"),
-                (HexColor, "Hex color"),
-                (InvalidColor, "Enter a color such as #2563EB"),
-                (ColorSwatches, "Preset colors"),
-                (MarkError, "Error"),
-                (MarkWarning, "Warning"),
-                (MarkInformation, "Information"),
-                (MarkHighlight, "Highlight"),
-                (PaletteResults, "Results: {count}"),
-                (PaletteShowMore, "Show more in {}"),
-                (Copied, "Copied"),
-                (ActionFailed, "That did not work"),
             ],
-            None,
         )
-        .expect("complete English catalog")
     }
 
     /// Brazilian Portuguese widget text, calendar names, and formatting.
     #[cfg(feature = "locale-pt-br")]
     pub fn brazilian_portuguese() -> Localization {
         use Message::*;
-        Localization::new(
+        Localization::packed(
             LocaleFormats {
                 language_tag: "pt-BR".into(),
                 months: [
@@ -862,7 +799,7 @@ pub mod packs {
                 hour12: false,
                 day_periods: ["AM", "PM"].map(str::to_owned),
             },
-            [
+            &[
                 (Cut, "Recortar"),
                 (Copy, "Copiar"),
                 (Paste, "Colar"),
@@ -966,16 +903,14 @@ pub mod packs {
                 (Copied, "Copiado"),
                 (ActionFailed, "Não foi possível concluir"),
             ],
-            None,
         )
-        .expect("catálogo pt-BR completo")
     }
 
     /// Spanish (Spain) widget text, calendar names, and formatting.
     #[cfg(feature = "locale-es-es")]
     pub fn spanish() -> Localization {
         use Message::*;
-        Localization::new(
+        Localization::packed(
             LocaleFormats {
                 language_tag: "es-ES".into(),
                 months: [
@@ -1019,7 +954,7 @@ pub mod packs {
                 hour12: false,
                 day_periods: ["a. m.", "p. m."].map(str::to_owned),
             },
-            [
+            &[
                 (Cut, "Cortar"),
                 (Copy, "Copiar"),
                 (Paste, "Pegar"),
@@ -1127,16 +1062,14 @@ pub mod packs {
                 (Copied, "Copiado"),
                 (ActionFailed, "No se pudo completar"),
             ],
-            None,
         )
-        .expect("complete Spanish catalog")
     }
 
     /// Simplified Chinese (China) widget text, calendar names, and formatting.
     #[cfg(feature = "locale-zh-cn")]
     pub fn simplified_chinese() -> Localization {
         use Message::*;
-        Localization::new(
+        Localization::packed(
             LocaleFormats {
                 language_tag: "zh-CN".into(),
                 months: [
@@ -1169,7 +1102,7 @@ pub mod packs {
                 hour12: false,
                 day_periods: ["上午", "下午"].map(str::to_owned),
             },
-            [
+            &[
                 (Cut, "剪切"),
                 (Copy, "复制"),
                 (Paste, "粘贴"),
@@ -1270,16 +1203,14 @@ pub mod packs {
                 (Copied, "已复制"),
                 (ActionFailed, "操作失败"),
             ],
-            None,
         )
-        .expect("complete Simplified Chinese catalog")
     }
 
     /// German (Germany) widget text, calendar names, and formatting.
     #[cfg(feature = "locale-de-de")]
     pub fn german() -> Localization {
         use Message::*;
-        Localization::new(
+        Localization::packed(
             LocaleFormats {
                 language_tag: "de-DE".into(),
                 months: [
@@ -1322,7 +1253,7 @@ pub mod packs {
                 hour12: false,
                 day_periods: ["AM", "PM"].map(str::to_owned),
             },
-            [
+            &[
                 (Cut, "Ausschneiden"),
                 (Copy, "Kopieren"),
                 (Paste, "Einfügen"),
@@ -1444,16 +1375,14 @@ pub mod packs {
                 (Copied, "Kopiert"),
                 (ActionFailed, "Das hat nicht geklappt"),
             ],
-            None,
         )
-        .expect("complete German catalog")
     }
 
     /// French (France) widget text, calendar names, and formatting.
     #[cfg(feature = "locale-fr-fr")]
     pub fn french() -> Localization {
         use Message::*;
-        Localization::new(
+        Localization::packed(
             LocaleFormats {
                 language_tag: "fr-FR".into(),
                 months: [
@@ -1490,7 +1419,7 @@ pub mod packs {
                 hour12: false,
                 day_periods: ["AM", "PM"].map(str::to_owned),
             },
-            [
+            &[
                 (Cut, "Couper"),
                 (Copy, "Copier"),
                 (Paste, "Coller"),
@@ -1603,16 +1532,14 @@ pub mod packs {
                 (Copied, "Copié"),
                 (ActionFailed, "L’action a échoué"),
             ],
-            None,
         )
-        .expect("complete French catalog")
     }
 
     /// Japanese (Japan) widget text, calendar names, and formatting.
     #[cfg(feature = "locale-ja-jp")]
     pub fn japanese() -> Localization {
         use Message::*;
-        Localization::new(
+        Localization::packed(
             LocaleFormats {
                 language_tag: "ja-JP".into(),
                 months: [
@@ -1645,7 +1572,7 @@ pub mod packs {
                 hour12: false,
                 day_periods: ["午前", "午後"].map(str::to_owned),
             },
-            [
+            &[
                 (Cut, "切り取り"),
                 (Copy, "コピー"),
                 (Paste, "貼り付け"),
@@ -1752,9 +1679,7 @@ pub mod packs {
                 (Copied, "コピーしました"),
                 (ActionFailed, "操作に失敗しました"),
             ],
-            None,
         )
-        .expect("complete Japanese catalog")
     }
 }
 
