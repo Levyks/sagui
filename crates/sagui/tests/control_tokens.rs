@@ -246,7 +246,31 @@ fn a_style_changes_only_its_own_control() {
             c
         }
     });
+    let paint = |s: CheckStyle| CheckStyle {
+        background: PINK,
+        mark: PINK,
+        ..s
+    };
+    let radio = changed(move |styled| {
+        let c = radio_button("", 1, signal(1));
+        if styled {
+            c.style(move |s, _, _, _| paint(s))
+        } else {
+            c
+        }
+    });
+    let group = changed(move |styled| {
+        let c = radio_group([1, 2], signal(1)).format_label(|v| v.to_string());
+        if styled {
+            c.style(move |s, _, _, _| paint(s))
+        } else {
+            c
+        }
+    });
     for (name, found, count) in [
+        // The chosen circle and its dot, then the other circle.
+        ("radio button", radio, 2),
+        ("radio group", group, 3),
         ("check box", check, 1),
         ("switch", switch, 2),
         ("slider", one, 4),
@@ -388,5 +412,88 @@ fn a_radius_larger_than_the_control_is_clamped() {
     });
     for (w, h, radius) in boxes(&ui) {
         assert!(radius <= w.min(h) * 0.5, "{w} x {h}, radius {radius}");
+    }
+}
+
+#[test]
+fn a_disabled_radio_keeps_the_disabled_colours() {
+    let theme = Theme::sagui();
+    let loud = |s: CheckStyle| CheckStyle {
+        background: PINK,
+        mark: PINK,
+        border: Some(PINK),
+        ..s
+    };
+    for chosen in [1, 2] {
+        let plain = mount(theme, || {
+            radio_button("a", 1, signal(chosen)).enabled(false)
+        });
+        let styled = mount(theme, || {
+            radio_button("a", 1, signal(chosen))
+                .style(move |s, _, _, _| loud(s))
+                .enabled(false)
+        });
+        assert_eq!(frame(&plain), frame(&styled));
+    }
+}
+
+#[test]
+fn a_radio_style_sees_each_option_on_its_own() {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let log = seen.clone();
+    let mut ui = mount(Theme::sagui(), move || {
+        radio_group([1, 2, 3], signal(1))
+            .format_label(|v| v.to_string())
+            .disabled_if(|v| *v == 3)
+            .style(move |s, _, state, selected| {
+                log.borrow_mut().push((selected, state));
+                s
+            })
+    });
+    use sagui::core::tree::NodeFlags;
+    let flags = |flag| {
+        seen.borrow()
+            .iter()
+            .map(|(selected, state)| (*selected, state.contains(flag)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        flags(NodeFlags::DISABLED),
+        [(true, false), (false, false), (false, true)]
+    );
+    seen.borrow_mut().clear();
+    ui.press_key(Key::Tab, Modifiers::empty());
+    ui.pump_frame();
+    let focused = seen
+        .borrow()
+        .iter()
+        .filter(|(_, state)| state.contains(NodeFlags::FOCUS_VISIBLE))
+        .count();
+    assert_eq!(focused, 1);
+}
+
+#[test]
+fn a_radio_is_round_unless_its_style_squares_it() {
+    let circles = |ui: &TestApp| {
+        ui.commands()
+            .iter()
+            .filter(|c| matches!(c, RenderCommand::FillCircle { .. }))
+            .count()
+    };
+    let with = |radius: f64| {
+        mount(Theme::sagui(), || {
+            radio_button("", 1, signal(1)).style(move |s, _, _, _| CheckStyle { radius, ..s })
+        })
+    };
+    let round = with(1e9);
+    assert_eq!((circles(&round), boxes(&round).len()), (2, 0));
+    let square = with(3.0);
+    assert_eq!(circles(&square), 0);
+    let found = boxes(&square);
+    let wanted = [(16.0, 16.0, 3.0), (6.4, 6.4, 1.2)];
+    assert_eq!(found.len(), 2);
+    for ((w, h, r), (ww, wh, wr)) in found.into_iter().zip(wanted) {
+        let off = (w - ww).abs() + (h - wh).abs() + (r - wr).abs();
+        assert!(off < 0.001, "{w} x {h}, radius {r}");
     }
 }
