@@ -462,6 +462,24 @@ fn disposing_owner_cancels_queued_timer_callback() {
 /// See [`App::on_backend`](crate::app::App::on_backend).
 pub type BackendCallback = Box<dyn FnMut(&'static str, Option<&str>)>;
 
+/// What a second start of the application was started with, for
+/// `App::single_instance`.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct SecondStart {
+    /// The arguments, without the name of the program.
+    pub args: Vec<std::ffi::OsString>,
+    /// The folder it was started in, which relative paths in the arguments are from.
+    pub cwd: std::path::PathBuf,
+}
+
+impl SecondStart {
+    #[doc(hidden)]
+    pub fn new(args: Vec<std::ffi::OsString>, cwd: std::path::PathBuf) -> Self {
+        Self { args, cwd }
+    }
+}
+
 pub struct AppConfig {
     pub benchmark: bool,
     pub console_shutdown: bool,
@@ -488,6 +506,12 @@ pub struct AppConfig {
     pub font_bytes: Option<std::sync::Arc<[u8]>>,
     /// See [`App::app_id`](crate::app::App::app_id).
     pub app_id: Option<String>,
+    /// What `App::remember_window` leaves for the host.
+    #[doc(hidden)]
+    pub remember_window: Option<Box<dyn std::any::Any>>,
+    /// What `App::single_instance` leaves for the host.
+    #[doc(hidden)]
+    pub single_instance: Option<Box<dyn std::any::Any>>,
     /// See [`App::mount_id`](crate::app::App::mount_id).
     pub mount_id: Option<String>,
     /// Optional window icon (`rgba`, `width`, `height`).
@@ -537,6 +561,8 @@ impl Default for AppConfig {
             font_family: None,
             font_bytes: None,
             app_id: None,
+            remember_window: None,
+            single_instance: None,
             mount_id: None,
             icon_rgba: None,
             backdrop: crate::style::WindowBackdrop::None,

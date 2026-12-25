@@ -268,6 +268,13 @@ impl App {
         self
     }
 
+    /// For what a host adds to `App` only where it is asked for.
+    #[doc(hidden)]
+    pub fn configure_host(mut self, configure: impl FnOnce(&mut AppConfig)) -> Self {
+        configure(&mut self.config);
+        self
+    }
+
     pub fn config(&self) -> &AppConfig {
         &self.config
     }

@@ -67,7 +67,7 @@ rfd = { workspace = true, optional = true }
 objc2-app-kit = { version = "0.2.2", default-features = false, features = ["NSAccessibility", "NSWorkspace"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { workspace = true, features = ["Win32_Security", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 # The crate winit already links, to ask where the pointer is during a file drag.
 [target.'cfg(all(unix, not(any(target_vendor = "apple", target_os = "android", target_os = "emscripten"))))'.dependencies]

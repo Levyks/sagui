@@ -183,6 +183,19 @@ pub trait AppRunExt {
         build_root: impl FnOnce() -> V + 'static,
     );
     fn run_windowless(self);
+    /// Opens the main window where and as large as it was closed, maximized if it
+    /// was. Needs [`App::app_id`]; see the desktop guide. Nothing in the browser.
+    fn remember_window(self) -> Self;
+    /// Lets one copy of the application run for a user's session: a second start
+    /// hands its arguments and folder to `on_second_start` of the running one,
+    /// whose window comes to the front, and ends with code 0.
+    ///
+    /// It acts when the application runs, after what `main` did before. Needs
+    /// [`App::app_id`]; see the desktop guide. Nothing in the browser.
+    fn single_instance(
+        self,
+        on_second_start: impl FnMut(sagui_core::platform::SecondStart) + 'static,
+    ) -> Self;
     /// Adds what a finger needs on a touch screen: handles and a bar with Cut, Copy and
     /// Paste for text, and context menus by holding. In the browser and on Android every
     /// application has it. On the desktop it is asked for, since most screens there have
@@ -223,6 +236,26 @@ impl AppRunExt for App {
 
     fn run_windowless(self) {
         self.run_windowless_with(sagui_winit::WinitPlatformHost::new());
+    }
+
+    fn remember_window(self) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        return sagui_winit::remember_window(self);
+        #[cfg(target_arch = "wasm32")]
+        self
+    }
+
+    fn single_instance(
+        self,
+        on_second_start: impl FnMut(sagui_core::platform::SecondStart) + 'static,
+    ) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        return sagui_winit::single_instance(self, on_second_start);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = on_second_start;
+            self
+        }
     }
 }
 
@@ -270,6 +303,13 @@ pub trait AppRunExt {
     fn run<V: sagui_core::tree::View + 'static>(self, build_root: impl FnOnce() -> V + 'static);
     /// Every application has a touch screen here, so there is nothing to add.
     fn touch_screen(self) -> Self;
+    /// Nothing here: a phone has one window, which it places itself.
+    fn remember_window(self) -> Self;
+    /// Nothing here: the system runs one copy of an application.
+    fn single_instance(
+        self,
+        on_second_start: impl FnMut(sagui_core::platform::SecondStart) + 'static,
+    ) -> Self;
 }
 
 #[cfg(all(feature = "android", target_os = "android"))]
@@ -280,6 +320,14 @@ impl AppRunExt for App {
     }
 
     fn touch_screen(self) -> Self {
+        self
+    }
+
+    fn remember_window(self) -> Self {
+        self
+    }
+
+    fn single_instance(self, _: impl FnMut(sagui_core::platform::SecondStart) + 'static) -> Self {
         self
     }
 }
@@ -356,6 +404,7 @@ pub mod prelude {
     pub use sagui_core::geometry::{Affine, Insets, Point, Rect, Size};
     pub use sagui_core::host::{system_dark, ui_dispatcher};
     pub use sagui_core::id::NodeId;
+    pub use sagui_core::platform::SecondStart;
     pub use sagui_core::platform::{
         DispatcherMergeKey, DispatcherPriority, PlatformHost, TrayClickDisambiguator,
         TrayIconConfig, TrayMenuItem, TrayMenuMode, UiDispatcher, WindowStartupLocation,
