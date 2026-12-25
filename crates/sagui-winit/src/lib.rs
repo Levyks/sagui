@@ -96,6 +96,8 @@ mod today;
 #[cfg(all(feature = "tray", not(target_arch = "wasm32")))]
 pub mod tray;
 #[cfg(target_arch = "wasm32")]
+mod web_clipboard;
+#[cfg(target_arch = "wasm32")]
 mod web_system;
 #[cfg(windows)]
 mod win32;
@@ -528,6 +530,15 @@ impl WinitAppHandler {
         #[cfg(not(target_arch = "wasm32"))]
         if let Ok(clip) = arboard::Clipboard::new() {
             tree.set_clipboard(OsClipboard(clip));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let proxy = proxy.clone();
+            tree.set_clipboard(web_clipboard::WebClipboard {
+                wake: Rc::new(move || {
+                    let _ = proxy.send_event(TrayUserEvent::ReactiveWake);
+                }),
+            });
         }
 
         WinitAppHandler {
@@ -2134,6 +2145,18 @@ impl WinitAppHandler {
         };
         for event in agent.take() {
             self.tree.dispatch_event(&event);
+        }
+        if web_clipboard::take_read(self.tree.focused()) {
+            let (key, modifiers) = (Key::Char('v'), Modifiers::CTRL);
+            self.tree.dispatch_event(&Event::KeyDown { key, modifiers });
+            self.tree.dispatch_event(&Event::KeyUp { key, modifiers });
+            web_clipboard::drop_given();
+        }
+        // A menu that opened over a field leaves it the one to paste into.
+        if self.tree.ime_cursor_area().is_some() {
+            web_clipboard::set_field(self.tree.focused());
+        } else if !self.tree.has_open_popups() {
+            web_clipboard::set_field(None);
         }
         agent.sync(&mut self.tree);
         if self.tree.needs_redraw()

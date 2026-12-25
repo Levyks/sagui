@@ -78,6 +78,13 @@ pub trait Clipboard {
     fn get_text(&mut self) -> Option<String>;
     fn set_text(&mut self, text: &str);
 
+    /// The text for a paste into a text field. A host that can only get it later
+    /// returns `None` and has the field paste again when it has it.
+    #[doc(hidden)]
+    fn paste_text(&mut self) -> Option<String> {
+        self.get_text()
+    }
+
     /// The clipboard itself, for what only some can do, such as files: the
     /// caller asks for a type it knows, so that the code for it is linked only
     /// where it is called.
