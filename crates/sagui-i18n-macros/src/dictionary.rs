@@ -20,6 +20,15 @@ pub struct Dictionary {
     pub root: Vec<(String, Node)>,
 }
 
+/// What sets a translation apart from the default language.
+#[derive(Default)]
+pub struct Differences {
+    /// Messages it does not have, with a text of the default language.
+    pub missing: Vec<(String, String)>,
+    /// What is wrong in it, with the line.
+    pub mistakes: Vec<String>,
+}
+
 /// The plural forms whole numbers need in a language, and those it may also have.
 fn forms_of(tag: &str) -> Option<(&'static [&'static str], &'static [&'static str])> {
     let language = tag.split('-').next().unwrap_or(tag).to_lowercase();
@@ -249,27 +258,31 @@ impl Dictionary {
     }
 
     /// What is wrong with `other`, a translation of this one.
-    pub fn differences(&self, other: &Self) -> Vec<String> {
+    pub fn differences(&self, other: &Self) -> Differences {
         let (mine, theirs) = (self.messages(), other.messages());
-        let mut errors = Vec::new();
+        let mut found = Differences::default();
         for (path, message, _) in &mine {
             let Some((_, translated, line)) = theirs.iter().find(|(p, ..)| p == path) else {
-                errors.push(format!("`{path}` is missing: {:?}", message.texts()[0]));
+                found
+                    .missing
+                    .push((path.clone(), message.texts()[0].to_owned()));
                 continue;
             };
             if matches!(message, Message::Plural(_)) != matches!(translated, Message::Plural(_)) {
-                errors.push(format!(
+                found.mistakes.push(format!(
                     "line {line}: `{path}` has plural forms in only one of the languages"
                 ));
                 continue;
             }
             let wanted: BTreeSet<_> = message.parameters().into_iter().collect();
-            let found: BTreeSet<_> = translated.parameters().into_iter().collect();
-            for name in wanted.difference(&found) {
-                errors.push(format!("line {line}: `{path}` does not use {{{name}}}"));
+            let used: BTreeSet<_> = translated.parameters().into_iter().collect();
+            for name in wanted.difference(&used) {
+                found
+                    .mistakes
+                    .push(format!("line {line}: `{path}` does not use {{{name}}}"));
             }
-            for name in found.difference(&wanted) {
-                errors.push(format!(
+            for name in used.difference(&wanted) {
+                found.mistakes.push(format!(
                     "line {line}: `{path}` uses {{{name}}}, which `{}` does not have",
                     self.tag
                 ));
@@ -277,10 +290,12 @@ impl Dictionary {
         }
         for (path, _, line) in &theirs {
             if !mine.iter().any(|(p, ..)| p == path) {
-                errors.push(format!("line {line}: `{path}` is not in `{}`", self.tag));
+                found
+                    .mistakes
+                    .push(format!("line {line}: `{path}` is not in `{}`", self.tag));
             }
         }
-        errors
+        found
     }
 }
 
@@ -290,36 +305,41 @@ mod tests {
 
     const EN: &str = "[a]\nhello = \"Hello, {name}!\"\nitems = { one = \"{count} item\", other = \"{count} items\" }\n";
 
-    fn against_english(tag: &str, text: &str) -> Vec<String> {
+    fn against_english(tag: &str, text: &str) -> (Vec<String>, Vec<String>) {
         let english = Dictionary::parse("en", EN).unwrap_or_else(|e| panic!("{e:?}"));
         match Dictionary::parse(tag, text) {
-            Ok(other) => english.differences(&other),
-            Err(errors) => errors,
+            Ok(other) => {
+                let found = english.differences(&other);
+                let missing = found.missing.into_iter().map(|(path, _)| path);
+                (missing.collect(), found.mistakes)
+            }
+            Err(mistakes) => (Vec::new(), mistakes),
         }
     }
 
     #[test]
     fn a_complete_translation_has_no_errors() {
         let text = "[a]\nitems = { one = \"{count} item\", other = \"{count} itens\" }\nhello = \"Olá, {name}!\"";
-        assert_eq!(against_english("pt-BR", text), [] as [&str; 0]);
+        assert_eq!(against_english("pt-BR", text), (vec![], vec![]));
     }
 
     #[test]
     fn mistakes_name_the_key_and_the_line() {
         let text = "[a]\nhello = \"Olá, {nome}!\"\nbye = \"Tchau\"";
+        let (missing, mistakes) = against_english("pt-BR", text);
+        assert_eq!(missing, ["a.items"]);
         assert_eq!(
-            against_english("pt-BR", text),
+            mistakes,
             [
                 "line 2: `a.hello` does not use {name}",
                 "line 2: `a.hello` uses {nome}, which `en` does not have",
-                "`a.items` is missing: \"{count} item\"",
                 "line 3: `a.bye` is not in `en`",
             ]
         );
         let russian =
             "[a]\nhello = \"{name}\"\nitems = { one = \"a\", two = \"b\", other = \"c\" }";
         assert_eq!(
-            against_english("ru", russian),
+            against_english("ru", russian).1,
             [
                 "line 3: `a.items` has no `few`, which `ru` needs",
                 "line 3: `a.items` has no `many`, which `ru` needs",

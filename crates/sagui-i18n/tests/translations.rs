@@ -1,7 +1,7 @@
 //! How messages meet the application's language and the ways to use a text.
 use sagui::core::tree::UiTree;
 use sagui::headless::TestApp;
-use sagui::localization::packs;
+use sagui::localization::{DateOrder, LocaleFormats, Localization, Message, packs};
 use sagui::prelude::*;
 
 sagui_i18n::load! {
@@ -103,4 +103,84 @@ fn parameters_take_values_signals_memos_and_closures() {
             "Welcome back, Bia!",
         ]
     );
+}
+
+mod unfinished {
+    #![allow(deprecated)] // the warning that lists what is missing
+    sagui_i18n::load! {
+        en: "examples/locales/en.toml",
+        fr: partial("tests/locales/fr.toml"),
+    }
+}
+
+#[test]
+fn a_partial_language_borrows_from_the_default() {
+    let t = unfinished::translations();
+    let mut app = TestApp::builder().locale(french()).mount(move || {
+        col![
+            text(t.greetings.hello),
+            text(t.greetings.welcome("Ana")),
+            // In the plural form of English, which in French would be `one`.
+            text(t.cart.items(0)),
+            text(t.cart.weight(1.5)),
+        ]
+    });
+    app.expect_text("Bonjour !");
+    app.expect_text("Welcome back, Ana!");
+    app.expect_text("0 items");
+    app.expect_text("Weight: 1,5 kg");
+}
+
+/// A language sagui has no pack for in this build: only its formats are given.
+fn french() -> Localization {
+    let mut formats = LocaleFormats::default();
+    formats.language_tag = "fr-CA".into();
+    formats.decimal_separator = ',';
+    Localization::new(
+        formats,
+        [(Message::Close, "Fermer")],
+        Some(&packs::english()),
+    )
+    .unwrap()
+}
+
+// From here on, the code of the guide.
+
+fn italian() -> Localization {
+    let mut formats = LocaleFormats::default();
+    formats.language_tag = "it-IT".into();
+    formats.decimal_separator = ',';
+    formats.date_order = DateOrder::DayMonthYear;
+    formats.hour12 = false;
+    Localization::new(
+        formats,
+        [
+            (Message::Required, "Campo obbligatorio"),
+            (Message::Close, "Chiudi"),
+        ],
+        Some(&packs::english()),
+    )
+    .expect("English has every message")
+}
+
+#[test]
+fn a_language_without_a_pack_and_places_that_take_a_string() {
+    let t = translations();
+    let toasts = toasts();
+    let mut app = TestApp::builder().locale(italian()).mount(move || {
+        let page = col![
+            text(t.greetings.hello),
+            button("Save").on_click(move || {
+                toasts.success(t.cart.title);
+            }),
+        ];
+        toast_host(toasts, page)
+    });
+    app.expect_text("Hello!");
+    app.button("Save").click();
+    app.expect_text("Your cart");
+    let tray = TrayIconConfig::new(t.cart.title)
+        .menu_builder(move || vec![TrayMenuItem::action(t.cart.add, || ())]);
+    let items = tray.menu_builder.expect("a builder")();
+    assert!(matches!(&items[0], TrayMenuItem::Action { label, .. } if label == "Add one"));
 }

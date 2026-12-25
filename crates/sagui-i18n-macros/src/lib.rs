@@ -8,23 +8,59 @@ use proc_macro::TokenStream;
 use syn::parse::{Parse, ParseStream};
 use syn::{Ident, LitStr, Token, parse_macro_input};
 
-struct Languages(Vec<(Ident, LitStr)>);
+struct Language {
+    name: Ident,
+    file: LitStr,
+    /// Whether messages may be missing, written `partial("...")`.
+    partial: bool,
+}
+
+struct Languages(Vec<Language>);
+
+impl Parse for Language {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let name = input.parse()?;
+        input.parse::<Token![:]>()?;
+        if input.peek(LitStr) {
+            let file = input.parse()?;
+            return Ok(Self {
+                name,
+                file,
+                partial: false,
+            });
+        }
+        let word: Ident = input.parse()?;
+        if word != "partial" {
+            return Err(syn::Error::new(
+                word.span(),
+                "expected a file, or partial(\"file\")",
+            ));
+        }
+        let inside;
+        syn::parenthesized!(inside in input);
+        let file = inside.parse()?;
+        Ok(Self {
+            name,
+            file,
+            partial: true,
+        })
+    }
+}
 
 impl Parse for Languages {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
-        let mut all = Vec::new();
-        while !input.is_empty() {
-            let name = input.parse()?;
-            input.parse::<Token![:]>()?;
-            all.push((name, input.parse()?));
-            if !input.is_empty() {
-                input.parse::<Token![,]>()?;
-            }
+        let all: Vec<_> = input
+            .parse_terminated(Language::parse, Token![,])?
+            .into_iter()
+            .collect();
+        match all.first() {
+            None => Err(input.error("name a language and its file: en: \"locales/en.toml\"")),
+            Some(first) if first.partial => Err(syn::Error::new(
+                first.name.span(),
+                "the first language is the default, which cannot be partial",
+            )),
+            Some(_) => Ok(Self(all)),
         }
-        if all.is_empty() {
-            return Err(input.error("name a language and its file: en: \"locales/en.toml\""));
-        }
-        Ok(Self(all))
     }
 }
 
@@ -37,7 +73,7 @@ pub fn load(input: TokenStream) -> TokenStream {
         .into()
 }
 
-fn build(languages: &[(Ident, LitStr)]) -> syn::Result<proc_macro2::TokenStream> {
+fn build(languages: &[Language]) -> syn::Result<proc_macro2::TokenStream> {
     let root = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
     let mut errors: Option<syn::Error> = None;
     let mut fail = |file: &LitStr, message: String| {
@@ -48,7 +84,7 @@ fn build(languages: &[(Ident, LitStr)]) -> syn::Result<proc_macro2::TokenStream>
         }
     };
     let mut loaded: Vec<(Dictionary, String)> = Vec::new();
-    for (name, file) in languages {
+    for Language { name, file, .. } in languages {
         let path = std::path::Path::new(&root).join(file.value());
         let tag = name.to_string().replace('_', "-");
         let read = std::fs::read_to_string(&path).map_err(|e| vec![e.to_string()]);
@@ -58,14 +94,23 @@ fn build(languages: &[(Ident, LitStr)]) -> syn::Result<proc_macro2::TokenStream>
         }
     }
     // Compared only when each could be read, or one mistake is told many times.
+    let mut unfinished = Vec::new();
     if loaded.len() == languages.len() {
-        for ((other, _), (_, file)) in loaded.iter().zip(languages).skip(1) {
-            let differences = loaded[0].0.differences(other);
-            differences.into_iter().for_each(|e| fail(file, e));
+        for ((other, _), Language { file, partial, .. }) in loaded.iter().zip(languages).skip(1) {
+            let found = loaded[0].0.differences(other);
+            found.mistakes.into_iter().for_each(|e| fail(file, e));
+            if !partial {
+                for (path, text) in found.missing {
+                    fail(file, format!("`{path}` is missing: {text:?}"));
+                }
+            } else if !found.missing.is_empty() {
+                let paths = found.missing.into_iter().map(|(path, _)| path);
+                unfinished.push((file.clone(), paths.collect::<Vec<_>>()));
+            }
         }
     }
     match errors {
         Some(errors) => Err(errors),
-        None => Ok(codegen::module(&loaded)),
+        None => Ok(codegen::module(&loaded, &unfinished)),
     }
 }

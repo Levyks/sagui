@@ -3,7 +3,7 @@
 use crate::dictionary::{Dictionary, FORMS, Message, Node};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use syn::Ident;
+use syn::{Ident, LitStr};
 
 fn ident(name: &str) -> Ident {
     // A key such as `type` is a keyword in Rust.
@@ -36,7 +36,7 @@ fn form(at: usize) -> Ident {
 /// The text of `path` in every language.
 fn entry(path: &str, all: &[Vec<(String, &Message, usize)>]) -> TokenStream {
     let texts = all.iter().map(|language| {
-        // Languages were compared, so each has the message.
+        // Only a partial language may lack it.
         let message = language
             .iter()
             .find(|(p, ..)| p == path)
@@ -50,7 +50,7 @@ fn entry(path: &str, all: &[Vec<(String, &Message, usize)>]) -> TokenStream {
                 quote!(::sagui_i18n::__private::Message::Plural(&[#(#forms),*]))
             }
             Some(Message::Text(text)) => quote!(::sagui_i18n::__private::Message::Text(#text)),
-            None => quote!(),
+            None => quote!(::sagui_i18n::__private::Message::Missing),
         }
     });
     quote!(&::sagui_i18n::__private::Entry { tags: TAGS, texts: &[#(#texts),*] })
@@ -132,7 +132,35 @@ impl Output<'_> {
     }
 }
 
-pub fn module(languages: &[(Dictionary, String)]) -> TokenStream {
+/// A build warning for each unfinished language, at the file in the macro call. Only a
+/// deprecated item gives a macro one, and it keeps the reader's `#[allow(deprecated)]`.
+fn warnings(unfinished: &[(LitStr, Vec<String>)]) -> impl Iterator<Item = TokenStream> {
+    const LISTED: usize = 20;
+    unfinished.iter().map(|(file, missing)| {
+        let mut note = format!("{} lacks {} of the messages", file.value(), missing.len());
+        for path in missing.iter().take(LISTED) {
+            note.push_str("\n  ");
+            note.push_str(path);
+        }
+        if missing.len() > LISTED {
+            note.push_str(&format!("\n  and {} more", missing.len() - LISTED));
+        }
+        let name = Ident::new("unfinished_translation", file.span());
+        quote! {
+            const _: () = {
+                #[deprecated(note = #note)]
+                #[allow(non_upper_case_globals)]
+                const #name: () = ();
+                #name
+            };
+        }
+    })
+}
+
+pub fn module(
+    languages: &[(Dictionary, String)],
+    unfinished: &[(LitStr, Vec<String>)],
+) -> TokenStream {
     let mut output = Output {
         all: languages.iter().map(|(d, _)| d.messages()).collect(),
         types: Vec::new(),
@@ -140,8 +168,10 @@ pub fn module(languages: &[(Dictionary, String)]) -> TokenStream {
     let value = output.group("", &languages[0].0.root);
     let types = output.types;
     let tags = languages.iter().map(|(d, _)| &d.tag);
+    let warnings = warnings(unfinished);
     let files = languages.iter().map(|(_, path)| path);
     quote! {
+        #(#warnings)*
         #[allow(dead_code, non_camel_case_types)]
         mod __messages {
             pub(super) const TAGS: &[&str] = &[#(#tags),*];
